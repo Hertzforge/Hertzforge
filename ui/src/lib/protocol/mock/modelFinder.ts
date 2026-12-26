@@ -447,11 +447,18 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			'model_finder.set_ceiling': (params, conn) => {
 				host.own(conn);
 				person(conn);
+				const percent = Number(params.ceiling_percent);
+				if (!(percent > 0 && percent <= 100)) bad('ceiling_percent', 'A ceiling is above 0 and at most 100 percent.');
+				if (run?.ceiling.typed && isLive() && 'operator' in params) {
+					const was = run.ceiling.typed;
+					const { reason, at_unix } = change(params, conn);
+					if (percent > was.given[was.given.length - 1].percent) refuse('ceiling_raise', 'The ceiling is not raised once the run is armed.');
+					update({ ceiling: { ...run.ceiling, typed: { ...was, given: [...was.given, { percent, ...signed(params, conn), reason, at_unix }] } } });
+					return { state: run, check };
+				}
 				const r = need('set_ceiling', 'configured');
 				const changed = change(params, conn);
 				const name = 'operator' in params ? signed(params, conn) : null;
-				const percent = Number(params.ceiling_percent);
-				if (!(percent > 0 && percent <= 100)) bad('ceiling_percent', 'A ceiling is above 0 and at most 100 percent.');
 				const plan = planOf(config as FinderConfig, percent);
 				const typed = name && { for: { design: r.identity.design.name, part_number: r.identity.design.part_number ?? null, unit: r.identity.unit?.serial ?? null, setup_sha256: `sha256:${'0'.repeat(64)}` }, given: [{ percent, ...name, reason: changed.reason, at_unix: changed.at_unix }], highest_percent: null };
 				update({ plan, ceiling: { ...(r.ceiling.needed && { needed: true }), percent, changed, ...(typed && { typed }) }, progress: { ...r.progress, left_s: plan.time_s } });

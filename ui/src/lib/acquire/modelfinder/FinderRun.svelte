@@ -17,6 +17,7 @@
 	import FinderEndCard from './FinderEndCard.svelte';
 	import FinderHere from './FinderHere.svelte';
 	import FinderHoldCard from './FinderHoldCard.svelte';
+	import FinderLowerCeiling from './FinderLowerCeiling.svelte';
 	import FinderMark from './FinderMark.svelte';
 	import FinderMatrix from './FinderMatrix.svelte';
 	import FinderPlaying from './FinderPlaying.svelte';
@@ -222,6 +223,7 @@
 
 					<section class="aq-panel" aria-labelledby="mf-rprot-t"><div class="aq-head"><h2 id="mf-rprot-t">Protections</h2></div><FinderProtections {finder} />
 						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}.</p>
+						<FinderLowerCeiling {finder} />
 					</section>
 					{#if finder.record && s.state !== 'finished'}<section class="aq-panel"><RunRecordLine record={finder.record} ended={false} /></section>{/if}
 					{#if finder.log.length}

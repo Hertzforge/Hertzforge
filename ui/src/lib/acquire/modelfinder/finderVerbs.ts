@@ -90,6 +90,12 @@ export function surveyAgainAction(ctx: FinderVerbContext & { run: (Pick<FinderRu
 	return gateOf(ctx)(ctx.run?.state === 'finished' && !!ctx.run.closing?.may_survey_again, 'survey the article again', refusedHere(ctx));
 }
 
+/** Lowering the ceiling a person typed, once the run is armed. It is never raised in a run. */
+export function lowerCeilingAction(ctx: FinderVerbContext): ActionState {
+	const state = ctx.run?.state ?? 'none';
+	return gateOf(ctx)(finderIsLive(ctx.run) && !!ctx.run?.ceiling?.typed, 'lower the ceiling', state === 'stopping' ? 'The run is already ramping down.' : null);
+}
+
 /** Changing the ceiling or a protection: a person's act on the applied setup, before it is armed. */
 export function settingAction(ctx: FinderVerbContext): ActionState {
 	const state = ctx.run?.state ?? 'none';

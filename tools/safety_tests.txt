@@ -762,6 +762,17 @@ sds-control  src/model_finder/run_tests.rs  a_stop_or_an_abort_does_not_hide_a_t
 sds-control  src/model_finder/run_tests.rs  a_hold_is_met_after_the_rows_are_numbered_anew  arm-gate  a hold follows the channel and not the number of its row
 sds-control  src/model_finder/fault_injection.rs  a_fault_is_given_to_the_simulator_and_to_no_other_station  arm-gate  the fault hook of the tests is given to the simulator and to no other station
 sds-control  src/model_finder/fault_injection.rs  a_release_build_has_no_fault_hook  arm-gate  the fault hook of the tests cannot be compiled into a release build
+sds-control  src/model_finder/hardware_tests.rs  behind_the_gate_a_hardware_station_is_neither_opened_nor_locked  arm-gate  a hardware station selected for Model Finder is refused, not opened and not locked, whatever is typed
+sds-control  src/model_finder/hardware_tests.rs  a_station_is_cleared_by_its_class_alone  arm-gate  what clears a station for Model Finder is for one class, and no test can clear one that is not emulated
+sds-control  src/model_finder/hardware_tests.rs  a_station_the_gate_did_not_pass_is_not_armed  arm-gate  a Model Finder run arms no station but the one the gate passed
+sds-control  src/model_finder/hardware_tests.rs  a_station_another_program_holds_is_not_opened  arm-gate  a Model Finder run opens no station whose hardware lock another program holds
+sds-control  src/model_finder/hardware_tests.rs  the_lock_is_let_go_of_on_every_way_out  run-thread-failure  a Model Finder run holds the hardware lock to its end and lets go of it on a stop, an abort, a lost station, a panic and a hold
+sds-control  src/model_finder/hardware_tests.rs  no_station_is_opened_without_a_typed_ceiling  drive-ceiling  a Model Finder run opens no hardware station without a ceiling a person typed
+sds-control  src/model_finder/hardware_tests.rs  a_ceiling_lowered_in_the_climb_holds_on_the_station  drive-ceiling  a ceiling lowered in a climb on a station holds for all that is played after it, and is not raised
+sds-control  src/model_finder/hardware_tests.rs  a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator  drive-ceiling  a climb on a station plays that station, and nothing over the ceiling a person typed
+sds-control  src/model_finder/run_tests.rs  a_requested_abort_is_not_called_the_stations_fault  drive-abort  the log names an abort a person asked for as that and a fault as the station's
+hertzforge-hal-ni  src/config.rs  an_output_is_opened_at_the_narrowest_range_that_covers_its_row  drive-ceiling  an analog output is opened at the narrowest range that covers its channel table row
+hertzforge-hal-ni  src/config.rs  an_output_row_its_device_can_not_play_is_refused_by_name  drive-ceiling  a drive row over what its output can play is refused by name
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

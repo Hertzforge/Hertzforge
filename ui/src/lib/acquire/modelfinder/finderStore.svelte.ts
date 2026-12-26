@@ -44,9 +44,9 @@ import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
-import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, finderIsLive, finderPrimary, type FinderVerbContext, lowerCeilingAction, releaseAction, settingAction, surveyAgainAction } from './finderVerbs';
 import { findingWords } from './finderSetup';
-import { chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
+import { ceilingInForce, chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -315,6 +315,11 @@ export class ModelFinderStore {
 	/** Whether the ceiling and the protections can be changed now, and why not. */
 	get setting(): ActionState {
 		return settingAction(this.verbContext);
+	}
+
+	/** Whether the typed ceiling can be lowered in the run now, and why not. */
+	get lowering(): ActionState {
+		return lowerCeilingAction(this.verbContext);
 	}
 
 	// ---- what the run's plots show ----------------------------------------------------------
@@ -838,6 +843,12 @@ export class ModelFinderStore {
 		if (operator !== undefined && !operator.trim()) return false;
 		if (!this.setting.enabled || !reason.trim() || !Number.isFinite(ceiling_percent)) return false;
 		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim(), ...(operator !== undefined && { operator: operator.trim() }) });
+	}
+
+	/** Lower the ceiling a person typed while the run is live. The service refuses a higher one. */
+	async lowerCeiling(ceiling_percent: number, reason: string, operator: string): Promise<boolean> {
+		if (!this.lowering.enabled || !reason.trim() || !operator.trim() || !(ceiling_percent > 0 && !!this.now && ceiling_percent < ceilingInForce(this.now.ceiling))) return false;
+		return this.change('Lower the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim(), operator: operator.trim() });
 	}
 
 	private async change(words: string, method: string, params: Record<string, unknown>): Promise<boolean> {

@@ -538,13 +538,7 @@ fn stream(args: &Args, devices: &[DiscoveredDevice], c: &mut Checks) {
                 table_index: Some(i as u32 + 1),
             })
             .collect(),
-        ao_phys
-            .iter()
-            .map(|p| AoAssign {
-                physical: p.clone(),
-                table_index: None,
-            })
-            .collect(),
+        ao_phys.iter().map(|p| AoAssign::new(p.clone())).collect(),
     );
     // The rate + block ride the acquisition request now, not the task plan.
     let acq = hertzforge_hal::AcquisitionConfig::new(args.rate, args.block);

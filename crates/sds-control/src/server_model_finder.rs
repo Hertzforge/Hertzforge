@@ -16,7 +16,7 @@ use crate::model_finder::run::{
     configured_view, refuse, state_json, wrong_state, ArmContext, Configured, FinderRun,
     FinderView, Release, OPERATOR_STOP,
 };
-use crate::model_finder::{self, view};
+use crate::model_finder::{self, view, Cleared};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::pulse::rails::{now_unix, Shared};
 use crate::station;
@@ -25,6 +25,7 @@ use crate::table::{self, Item, Report};
 use hertzforge_article_model::header::Role;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_module_abi::StationClass;
+use hertzforge_random_laws::CatalogEntry;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,11 +105,13 @@ fn reason_param(params: &Map<String, Value>) -> Result<String, MethodError> {
 }
 
 impl super::Inner {
-    /// The station a verb that drives may go on with: the gate first, whatever else is set,
-    /// and then the class the ceiling's rule is asked for.
-    fn finder_gate(&self) -> Result<StationClass, MethodError> {
-        model_finder::simulator_only(self.stations.class())?;
-        Ok(self.finder_class())
+    /// The gate a verb that drives goes through first, whatever else is set.
+    fn finder_gate(&self) -> Result<Cleared, MethodError> {
+        #[cfg(test)]
+        if let Some(cleared) = self.model_finder_cleared {
+            return Ok(cleared);
+        }
+        model_finder::simulator_only(self.stations.class())
     }
 
     /// The selected station's class, as the ceiling's rule sees it.
@@ -126,12 +129,12 @@ impl super::Inner {
         conn: &Conn,
         verb: &str,
         state: &str,
-    ) -> Result<(Arc<FinderRun>, StationClass), MethodError> {
+    ) -> Result<(Arc<FinderRun>, Cleared), MethodError> {
         self.session.require_controller(conn.id)?;
-        let class = self.finder_gate()?;
+        let cleared = self.finder_gate()?;
         let run = Service::finder_in(self, conn, verb, state)?;
-        run.ceiling_rule(class, &self.table.table)?;
-        Ok((run, class))
+        run.ceiling_rule(self.finder_class(), &self.table.table)?;
+        Ok((run, cleared))
     }
 }
 
@@ -540,15 +543,15 @@ impl Service {
         };
         // A law file is resolved before the run is taken, off the service's lock. A survey
         // is not shaped by a law.
-        let (factory, law) = match again {
-            true => (None, None),
+        let (factory, law, law_entry) = match again {
+            true => (None, None, None),
             false => self.finder_law(&run).await?,
         };
         let by = self.sender(conn).await;
         let ctx = {
             let inner = self.inner.lock().await;
             // The station and the run as they are now, in one look with the arm.
-            let (now, class) = inner.finder_cleared(conn, verb, from)?;
+            let (now, cleared) = inner.finder_cleared(conn, verb, from)?;
             if !Arc::ptr_eq(&now, &run) {
                 return Err(refuse(
                     "wrong_state",
@@ -593,7 +596,11 @@ impl Service {
                 run.mark_starting();
             }
             ArmContext {
-                class,
+                cleared,
+                class: inner.finder_class(),
+                selection: inner.stations.selected().clone(),
+                scanner: self.opts.scanner.clone(),
+                bind: self.opts.bind.clone(),
                 table: tbl,
                 plant: inner.stations.given_plant().cloned(),
                 data_root: self.opts.data_root.clone(),
@@ -604,6 +611,7 @@ impl Service {
                 sim_speed: self.sim_speed(),
                 factory,
                 law,
+                law_entry,
                 by,
             }
         };
@@ -620,16 +628,18 @@ impl Service {
         (
             Option<Arc<dyn hertzforge_random_laws::MimoLawFactory>>,
             Option<(Value, Option<crate::record::LawFile>)>,
+            Option<CatalogEntry>,
         ),
         MethodError,
     > {
         let Some((id, params)) = run.wire.law.clone() else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let controls = run.facts.controls;
         let refused = |e: String| refuse("arm_refused", format!("The law could not be used: {e}."));
         self.with_catalog(move |cat| {
-            let info = cat.entry(&id).map(|e| laws::law_info(&e));
+            let entry = cat.entry(&id);
+            let info = entry.as_ref().map(laws::law_info);
             let (_, factory, file) =
                 crate::mimo::adapter::law_in(cat, &id, &params, controls).map_err(refused)?;
             let bytes = match &file {
@@ -647,7 +657,7 @@ impl Service {
                 "builtin": factory.is_none(), "params": params,
                 "file": bytes.as_ref().map(|b| b.0.as_str()),
             });
-            Ok((factory, Some((record, bytes))))
+            Ok((factory, Some((record, bytes)), entry))
         })
         .await
     }
@@ -902,5 +912,22 @@ impl Service {
     /// what the ceiling's rule asks there. The gate itself still sees the simulator.
     pub(crate) async fn stand_in_for(&self, class: StationClass) {
         self.inner.lock().await.model_finder_stands_in = Some(class);
+    }
+
+    /// Go on as if the gate were open for the emulated station that is selected, for the
+    /// tests of the hardware path. One that is not emulated fails the test.
+    pub(crate) async fn clear_emulated(&self) {
+        let mut inner = self.inner.lock().await;
+        inner.model_finder_cleared = Some(Cleared::emulated(inner.stations.class()));
+    }
+
+    /// Go on with what the gate gave for another station.
+    pub(crate) async fn clear_with(&self, cleared: Cleared) {
+        self.inner.lock().await.model_finder_cleared = Some(cleared);
+    }
+
+    /// The run as it is configured.
+    pub(crate) async fn finder_run(&self) -> Arc<FinderRun> {
+        self.inner.lock().await.model_finder.clone().unwrap()
     }
 }

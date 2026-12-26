@@ -4,10 +4,11 @@
 use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
-use super::view;
+use super::{simulator_only, view};
 use crate::mimo::holds::{channels_of, Holds};
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
+use crate::station::{DriverScanner, Selection};
 use crate::stored_model::Signed;
 use hertzforge_article_model::holds::Held;
 use hertzforge_article_model::ledger::Verdict;
@@ -261,7 +262,11 @@ impl Bench {
             .collect();
         let plant = crate::sim_plant::PlantFile::load(&path, &sha).unwrap();
         ArmContext {
+            cleared: simulator_only(StationClass::HertzforgeSim).unwrap(),
             class: StationClass::HertzforgeSim,
+            selection: Selection::Sim,
+            scanner: Arc::new(DriverScanner),
+            bind: "ws://127.0.0.1:0/".into(),
             table: self.run.table.clone(),
             plant: Some(Arc::new(plant)),
             data_root: self.dir.0.clone(),
@@ -275,6 +280,7 @@ impl Bench {
             sim_speed: 0.0,
             factory: None,
             law: None,
+            law_entry: None,
             by: "Test".into(),
         }
     }
@@ -1386,7 +1392,7 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
 
 /// The holds that are open on the bench's channels.
 fn open_holds(b: &Bench) -> Vec<Held> {
-    let channels = b.run.channels(&b.run.table);
+    let channels = b.run.channels(&Selection::Sim, &b.run.table);
     Holds::on(&b.dir.0, channels).met(None).open
 }
 
@@ -2052,6 +2058,44 @@ fn a_stop_or_an_abort_does_not_hide_a_trip() {
     assert_eq!(b.run.trip_end(&own).outcome, "tripped");
     let station = Trip::Station("emergency stop".into());
     assert_eq!(b.run.trip_end(&station).outcome, "aborted");
+}
+
+/// The log names an abort a person asked for as that, and a fault as the station's.
+#[test]
+fn a_requested_abort_is_not_called_the_stations_fault() {
+    let refusal = || {
+        Trip::Station(format!(
+            "io error: {}",
+            hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL
+        ))
+    };
+    let said = |b: &Bench| {
+        let all: Vec<String> = (b.run.shared.log_since(0).0.iter())
+            .map(|e| e.to_json().to_string())
+            .collect();
+        all.join("\n")
+    };
+    let b = Bench::started("abort-words", configuration(), |_| Box::new(|_, _| {}));
+    b.run.end("aborted", "Test");
+    ended(&b.run);
+    b.run.trip_end(&refusal());
+    let log = said(&b);
+    assert!(
+        log.contains("the station stopped on the abort that Test asked for"),
+        "{log}"
+    );
+    assert!(!log.contains("the station's fault"), "{log}");
+    // Another fault is the station's, also when an abort was asked for.
+    b.run.trip_end(&Trip::Station("device link lost".into()));
+    let log = said(&b);
+    assert!(
+        log.contains("the station's fault: device link lost"),
+        "{log}"
+    );
+    // The same words with nobody asking are the station's.
+    let b = Bench::started("abort-unasked", configuration(), |_| Box::new(|_, _| {}));
+    b.run.trip_end(&refusal());
+    assert!(said(&b).contains("the station's fault"));
 }
 
 /// The run asks for itself, whoever arms it.

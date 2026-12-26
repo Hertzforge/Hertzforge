@@ -390,8 +390,14 @@ The reason is that the four things `docs/model-finder.md` asks for are not all t
 resonances, a burst stood 10 dB or more over a limit for 12 and for 36 seconds. In the second, with a later engine, a burst on such a structure stood
 6 dB or more over for 10 seconds against a line of 8, and the dose went over its line. `docs/model-finder.md`
 states what must be true before the gate can change, and what is not proven. The gate is one function, `model_finder::simulator_only` in
-`crates/sds-control/src/model_finder/mod.rs`, called by every one of those verbs and again on the
-station once it is opened.
+`crates/sds-control/src/model_finder/mod.rs`. Every one of those verbs asks it, and a run opens its station only with the
+word it gives and only when the station that was built is the one it was given for. No setting, variable or build option makes that
+word.
+
+**Behind the gate** a run opens the station that is selected, as every other test does, and never the simulator in its place. It takes
+the lock on the station's hardware when it is armed (`hardware_busy` when another program holds it) and holds it to its
+end, however it ends, and again for a survey taken again. It is armed only with a ceiling a person typed. This is tested on an
+emulated station, by unit tests that alone are let past the gate, and has not been run on a shaker.
 
 **The fault hook** is for tests of the safety behavior and for nothing else. In a debug build, and with the simulator
 as the station, the variable `HERTZFORGE_SIM_FAULT_FILE` names a file, `{"input": 1, "gain": 0.1}`, and while the file is there that one

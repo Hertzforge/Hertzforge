@@ -12,7 +12,8 @@ use super::ceiling::{self, For, Given, InForce};
 use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
-use crate::mimo::adapter::RunStation;
+use super::Cleared;
+use crate::mimo::adapter::{hardware_law_gate, RunStation};
 use crate::mimo::holds::{channels_of, Holds, FINDER};
 use crate::mimo::model::{by_age, left_open, station_of};
 use crate::protocol::{num, ErrorCode, MethodError};
@@ -22,7 +23,7 @@ use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
 use crate::record::{folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::server::note_methods::append_to_folder;
-use crate::station;
+use crate::station::{self, NiScanner, Selection};
 use crate::stored_model::Signed;
 use hertzforge_article_model::header::{
     GateBasis, Gates, Run as SourceRun, Software, Source, Time,
@@ -38,7 +39,8 @@ use hertzforge_model_finder::{
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::ramp::DriveRamp;
-use hertzforge_random_laws::MimoLawFactory;
+use hertzforge_random_laws::{CatalogEntry, MimoLawFactory};
+use hertzforge_station::lock::{LockError, LockGuard};
 use hertzforge_station::{BackendKind, StationBackend, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -141,12 +143,18 @@ struct EndRequest {
 
 /// What an arm needs from the service.
 pub struct ArmContext {
+    /// The gate's word that the station may be driven.
+    pub cleared: Cleared,
     /// The selected station's class, as the ceiling's rule sees it.
     pub class: StationClass,
+    pub selection: Selection,
+    pub scanner: Arc<dyn NiScanner>,
+    /// The service's own address, by which the lock names it.
+    pub bind: String,
     pub table: ChannelTable,
     /// The plant the simulator holds, if any.
     pub plant: Option<Arc<crate::sim_plant::PlantFile>>,
-    /// The service's own data root, which has its register of holds.
+    /// The service's own data root, which has its register of holds and the hardware lock.
     pub data_root: PathBuf,
     pub records_root: PathBuf,
     pub revision: u64,
@@ -156,7 +164,20 @@ pub struct ArmContext {
     /// The factory of a law that is not built in, its record and its file.
     pub factory: Option<Arc<dyn MimoLawFactory>>,
     pub law: Option<(Value, Option<LawFile>)>,
+    /// The catalog's entry for that law.
+    pub law_entry: Option<CatalogEntry>,
     pub by: String,
+}
+
+impl ArmContext {
+    /// How fast the run is paced, against the wall clock; 0 where the station has a clock of
+    /// its own.
+    fn pace(&self) -> f64 {
+        match self.selection {
+            Selection::Sim => self.sim_speed,
+            _ => 0.0,
+        }
+    }
 }
 
 /// The service's handle on one configured run.
@@ -627,19 +648,37 @@ impl FinderRun {
         });
     }
 
-    /// The simulator, built for this run.
-    fn station(&self, ctx: &ArmContext) -> Result<(StationBackend, StationSpec), MethodError> {
+    /// The selected station, built for this run: the simulator with what it plays, or the
+    /// hardware as every other test builds it, with the lock that keeps other programs off it.
+    fn station(&self, ctx: &ArmContext) -> Result<Station, MethodError> {
         let fs = self.ready.loop_cfg.fs_hz;
-        let sim = super::sim_station(ctx.plant.as_deref(), fs, &ctx.table)?;
-        let spec = StationSpec {
-            sim,
-            ..StationSpec::default()
-        };
-        // The simulator by name, whatever is selected by now.
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
-        let mut built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
-            .map_err(station::build_refusal)?;
-        super::simulator_only(built.station)?;
+        let (mut built, spec) = match &ctx.selection {
+            Selection::Sim => {
+                let sim = super::sim_station(ctx.plant.as_deref(), fs, &ctx.table)?;
+                let spec = StationSpec {
+                    sim,
+                    ..StationSpec::default()
+                };
+                let built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec);
+                (built.map_err(station::build_refusal)?, Some(spec))
+            }
+            hardware => {
+                let plan = station::hardware_plan(hardware, &ctx.table, fs)?;
+                (station::build(&plan, &*ctx.scanner)?, None)
+            }
+        };
+        // What was built is what the gate passed.
+        if built.station != ctx.cleared.class() {
+            return Err(refuse(
+                "arm_refused",
+                "The station is not the one that was selected. Scan for it and select it again.",
+            ));
+        }
+        let hardware = match built.station.is_hardware() {
+            false => None,
+            true => Some(hold_hardware(ctx, &built.provenance.station_label)?),
+        };
         #[cfg(debug_assertions)]
         {
             let title = &self.wire.title;
@@ -649,17 +688,21 @@ impl FinderRun {
         if let Some(around) = lock(&self.around).take() {
             built.backend = around(built.backend);
         }
-        Ok((built, spec))
+        Ok(Station {
+            built,
+            spec,
+            hardware,
+        })
     }
 
-    /// The station's channels the run uses, named as a start of any other test on them names
-    /// them, so each meets the other's holds. A run is on the simulator, which has no devices.
-    pub(super) fn channels(&self, table: &ChannelTable) -> Vec<String> {
+    /// The channels of the station `on` that the run uses, named as a start of any other test
+    /// on them names them, so each meets the other's holds.
+    pub(super) fn channels(&self, on: &Selection, table: &ChannelTable) -> Vec<String> {
         let setup = self.wire.first();
         let used = (setup.controls.iter().map(|c| c.channel))
             .chain(setup.limits.iter().map(|l| l.channel))
             .chain(setup.drives.iter().map(|d| d.channel));
-        channels_of("sim", Vec::new(), used, table)
+        channels_of(on.kind(), on.devices(), used, table)
     }
 
     /// The station, the engine and the record, armed. Nothing is driven.
@@ -667,12 +710,21 @@ impl FinderRun {
         let fs = self.ready.loop_cfg.fs_hz;
         let arm_refused = |m: String| refuse("arm_refused", m);
         // A hold this run raises has to have a place.
-        let channels = self.channels(&ctx.table);
+        let channels = self.channels(&ctx.selection, &ctx.table);
         let on_setup = Holds::on(&ctx.data_root, channels.clone());
         on_setup.gate(&[])?;
-        let (built, spec) = self.station(&ctx)?;
-        // As the service saw the station, and as it was built.
+        if let Some((id, _)) = &self.wire.law {
+            hardware_law_gate(ctx.selection.kind(), id, ctx.law_entry.as_ref())?;
+        }
+        // As the service saw the station, before anything is opened, and as it was built.
         self.ceiling_rule(ctx.class, &ctx.table)?;
+        self.ceiling_rule(ctx.cleared.class(), &ctx.table)?;
+        let speed = ctx.pace();
+        let Station {
+            hardware,
+            built,
+            spec,
+        } = self.station(&ctx)?;
         self.ceiling_rule(built.station, &ctx.table)?;
         let table = ctx.table;
         let station = built.backend;
@@ -744,7 +796,7 @@ impl FinderRun {
                 table: &table,
                 revision: ctx.revision,
                 class: built.station,
-                sim: station::sim_identity(&spec.sim),
+                sim: (spec.as_ref()).map_or(Value::Null, |s| station::sim_identity(&s.sim)),
                 provenance: &built.provenance,
                 devices: &ctx.devices,
                 caps: &caps,
@@ -834,7 +886,7 @@ impl FinderRun {
                 dirty: build["dirty"].as_bool(),
             },
             parent_model: None,
-            simulated_structure: Some(station::structure_name(&spec.sim.plant)),
+            simulated_structure: spec.map(|s| station::structure_name(&s.sim.plant)),
             typed: None,
         };
         Ok(Live {
@@ -854,7 +906,7 @@ impl FinderRun {
                 run_uid,
                 stated,
             },
-            speed: ctx.sim_speed,
+            speed,
             bursts: Vec::new(),
             released: Vec::new(),
             notes: 0,
@@ -862,6 +914,7 @@ impl FinderRun {
             seen: None,
             part: String::new(),
             started: None,
+            hardware,
         })
     }
 
@@ -1277,8 +1330,15 @@ impl FinderRun {
             Trip::Kinematic { .. } | Trip::DriveRms { .. } | Trip::OverCeiling { .. }
         );
         if let Trip::Station(all) = trip {
-            self.shared
-                .add_log("note", format!("the station's fault: {all}"));
+            let asked = all.contains(hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL);
+            let words = match self.requested().filter(|_| asked) {
+                Some(r) => format!(
+                    "the station stopped on the abort that {} asked for: {all}",
+                    r.by
+                ),
+                None => format!("the station's fault: {all}"),
+            };
+            self.shared.add_log("note", words);
         }
         match self.requested() {
             Some(r) if r.outcome == "aborted" && !own => aborted_end(&r),
@@ -1751,6 +1811,8 @@ impl FinderRun {
         let map = records::end_map(&live.origin.run_uid, &v.json, Some(self.frame()));
         // The station goes first: it is stopped and the taps are closed.
         let Live {
+            // First, so that it is let go of last on every way out of here.
+            hardware,
             mut finder,
             record,
             status,
@@ -1778,6 +1840,7 @@ impl FinderRun {
             }
             let _ = guarded(|| drop(finder));
         }
+        drop(hardware);
         record.finish_whole(map, lost.as_deref());
         self.publish(v);
         *lock(&self.over) = Some(over);
@@ -1846,17 +1909,18 @@ impl FinderRun {
             let e = refuse("nothing_to_survey", "What this run measured is gone.");
             return refused(v, e, true);
         };
-        match guarded(|| self.begin_again(&mut kept, &ctx)) {
-            Ok(Ok(())) => {}
+        let hardware = match guarded(|| self.begin_again(&mut kept, &ctx)) {
+            Ok(Ok(hardware)) => hardware,
             Ok(Err(e)) => {
                 *lock(&self.kept) = Some(kept);
                 return refused(v, e, false);
             }
             Err(why) => {
                 let e = MethodError::internal(format!("the survey failed as it began: {why}"));
+                drop(kept);
                 return refused(v, e, true);
             }
-        }
+        };
         self.shared.add_log_data(
             "operator",
             format!("survey taken again by {by}"),
@@ -1864,7 +1928,7 @@ impl FinderRun {
         );
         self.tell_again(&kept.finder, &v);
         let _ = reply.send(Ok(()));
-        let failed = guarded(|| self.play_again(&mut kept, &v, ctx.sim_speed)).err();
+        let failed = guarded(|| self.play_again(&mut kept, &v, ctx.pace())).err();
         self.settle_ceiling();
         let held = kept.finder.decided().cloned();
         if let Some(d) = &held {
@@ -1890,9 +1954,14 @@ impl FinderRun {
                 self.shared
                     .add_log("survey_again", format!("the survey failed: {why}"));
                 v.json["closing"]["may_survey_again"] = Value::from(false);
+                // The station goes with the engine, and then the lock.
+                drop(kept);
+                drop(hardware);
                 return self.finished_again(v);
             }
         };
+        // The engine let go of the station as the survey ended.
+        drop(hardware);
         if let Some(d) = &held {
             let mut words = format!(
                 "{} {} {STAYS_OPEN}",
@@ -1918,16 +1987,24 @@ impl FinderRun {
         self.finished_again(v);
     }
 
-    /// The simulator opened again and the survey begun on it. Nothing is driven yet.
-    fn begin_again(&self, kept: &mut Kept, ctx: &ArmContext) -> Result<(), MethodError> {
+    /// The station opened again and the survey begun on it, with the lock on its hardware.
+    /// Nothing is driven yet.
+    fn begin_again(
+        &self,
+        kept: &mut Kept,
+        ctx: &ArmContext,
+    ) -> Result<Option<LockGuard>, MethodError> {
         // A hold this survey raises has to have a place, as at an arm.
         kept.origin.holds.gate(&[])?;
         let finder = &mut kept.finder;
-        let (built, _) = self.station(ctx)?;
+        let Station {
+            hardware, built, ..
+        } = self.station(ctx)?;
+        self.ceiling_rule(built.station, &ctx.table)?;
         // Its samples are not kept: the record's streams are closed.
         let tap = |n: usize| tap::pair(n, rrec::TAP_BLOCK_FRAMES, 1).0;
         self.shared.station_frame.store(0, Ordering::SeqCst);
-        let recorded = Recording::wrap(
+        let recorded = Recording::in_step(
             built.backend,
             tap(rrec::input_rows(&ctx.table).len()),
             tap(rrec::drive_rows(&ctx.table).len()),
@@ -1946,7 +2023,7 @@ impl FinderRun {
         if let (Some(_), Some(ramp)) = (self.requested(), finder.drive_ramp()) {
             ramp.request_stop();
         }
-        Ok(())
+        Ok(hardware)
     }
 
     fn play_again(&self, kept: &mut Kept, was: &FinderView, speed: f64) {
@@ -2052,6 +2129,28 @@ impl FinderRun {
     }
 }
 
+/// A run's station. The lock comes first, so that it is let go of after the station.
+struct Station {
+    hardware: Option<LockGuard>,
+    built: StationBackend,
+    /// What the simulator plays; none on hardware.
+    spec: Option<StationSpec>,
+}
+
+/// Take the lock on the station's hardware, as every test that drives it does.
+fn hold_hardware(ctx: &ArmContext, label: &str) -> Result<LockGuard, MethodError> {
+    hertzforge_station::lock::acquire(&ctx.data_root, &ctx.bind, label).map_err(|e| match e {
+        LockError::Held(h) => refuse(
+            "hardware_busy",
+            format!(
+                "Another program holds the station's hardware: {}",
+                h.advice()
+            ),
+        ),
+        LockError::Io(m) => refuse("arm_refused", format!("The station refused to arm: {m}")),
+    })
+}
+
 /// A hold's name, what the state says of it and why.
 type HoldWords = (&'static str, String, Vec<String>);
 
@@ -2120,6 +2219,8 @@ struct Live {
     part: String,
     /// When a person started it: on this process's clock, and in Unix seconds.
     started: Option<(Instant, f64)>,
+    /// The lock on the station's hardware, last so that it is let go of after the station.
+    hardware: Option<LockGuard>,
 }
 
 impl Live {

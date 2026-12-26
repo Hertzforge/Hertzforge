@@ -753,6 +753,10 @@ struct Inner {
     /// Finder on the simulator. No build but this crate's own unit tests has it.
     #[cfg(test)]
     model_finder_stands_in: Option<hertzforge_module_abi::StationClass>,
+    /// An emulated station is cleared as if the gate were open, for the tests of the hardware
+    /// path. No build but this crate's own unit tests has it.
+    #[cfg(test)]
+    model_finder_cleared: Option<crate::model_finder::Cleared>,
     model_finder_log_sent: (String, u64),
     sim: SimSlot,
     /// The last `random.state` sent, and how much of the current run's log.
@@ -1522,6 +1526,8 @@ impl Service {
                 model_finder_ceiling: None,
                 #[cfg(test)]
                 model_finder_stands_in: None,
+                #[cfg(test)]
+                model_finder_cleared: None,
                 model_finder_log_sent: (String::new(), 0),
                 sim: SimSlot::default(),
                 state_key: String::new(),

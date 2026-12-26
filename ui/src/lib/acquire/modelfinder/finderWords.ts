@@ -327,6 +327,9 @@ export function typedCeilingWords(c: FinderCeiling): string | null {
 	return `Ceiling typed by ${first.by}: ${n(first.percent, 4)}% of the highest test${lowered.map((g) => `, lowered to ${n(g.percent, 4)}% by ${g.by}`).join('')}. ${top === null ? 'No level was played.' : `Highest level played: ${n(top, 3)}%.`}`;
 }
 
+/** The ceiling in force, percent of the highest test: the last a person typed, else the plan's. */
+export const ceilingInForce = (c: FinderCeiling): number => c.typed?.given.at(-1)?.percent ?? c.percent;
+
 export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again' };
 
 const CLOSING_MARKS: Record<FinderReading['verdict'], Mark> = { current: 'pass', came_back: 'pass', coming_back: 'returning', different: 'warn', not_judged_setup: 'unknown', not_judged_burst: 'unknown', not_measured: 'unknown', compared_only: 'compared' };

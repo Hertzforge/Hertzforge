@@ -825,6 +825,8 @@ pub struct PlantLoop {
     gap_stop: Option<StopReason>,
     /// Whether the last segment ended in a trip or a fault: no gap feed follows one.
     last_segment_stopped: bool,
+    /// Drive frames the station has accepted since the output last started from cold.
+    accepted: u64,
 }
 
 /// What a gap feed played between two segments ([`PlantLoop::take_fed`]).
@@ -894,6 +896,8 @@ struct FeederExit {
     carry_watchdog: Vec<ChannelLimiter>,
     /// Frames emitted, zero-filled ones included.
     emitted: usize,
+    /// Drive frames the station accepted meanwhile.
+    accepted: u64,
     zero_filled: usize,
     interleaved: Vec<f64>,
     stop: Option<StopReason>,
@@ -995,6 +999,7 @@ fn run_gap_feed(
         sink = VecCaptureSink::new();
     }
     FeederExit {
+        accepted: engine.accepted_frames(),
         carry_queue: engine.take_output_queue(),
         carry_watchdog: engine.watchdog_integrators(),
         emitted: step.pos,
@@ -1265,6 +1270,7 @@ impl PlantLoop {
             recent_gaps: VecDeque::new(),
             gap_stop: None,
             last_segment_stopped: false,
+            accepted: 0,
             block_observer: None,
             drive_ramp: None,
             fs_hz: cfg.fs_hz,
@@ -1369,9 +1375,19 @@ impl PlantLoop {
     /// 2026-08-03 backlog fix made engage a full suspend/resume and the doc
     /// outlived the byte - corrected 2026-08-08.)
     pub fn suspend(&mut self) {
+        let _ = self.suspend_played();
+    }
+
+    /// [`Self::suspend`], and the drive frames the output played since it last started from
+    /// cold: those the station accepted, which it plays out before it stops, and its own
+    /// ramp to zero after them. What the loop still held is not in it, as no station was
+    /// given it. It is not so of HERTZFORGE-SIM, which lets go of what it holds at a stop.
+    pub fn suspend_played(&mut self) -> u64 {
         let _ = self.halt_feeder();
         let _ = self.backend.stop();
         self.mark_drive_discontinuity();
+        let ramp = self.backend.take_stop_drive().len() / self.n_out.max(1);
+        std::mem::take(&mut self.accepted) + ramp as u64
     }
 
     /// [`Self::suspend`] for a hold the run goes on from: the lag it has measured is the
@@ -1541,6 +1557,7 @@ impl PlantLoop {
             }
         };
         self.backend = exit.backend;
+        self.accepted += exit.accepted;
         self.carry_queue = exit.carry_queue;
         self.carry_watchdog = Some(exit.carry_watchdog);
         for (i, &o) in exit.overloads.iter().enumerate() {
@@ -1734,6 +1751,7 @@ impl PlantLoop {
                     }
                 }
             }
+            self.accepted += prefilled_frames as u64;
             let start_r = self.backend.start();
             let space_before = self.backend.output_space();
             if cold && station_diag_enabled() {
@@ -1809,6 +1827,7 @@ impl PlantLoop {
                 .with_ramp(self.drive_ramp.clone(), self.fs_hz);
             let mut sink = VecCaptureSink::new();
             let report = engine.run_ticks(&mut self.backend, &mut step, &mut sink, ticks);
+            self.accepted += engine.accepted_frames();
             // AO free space right after the last write of the segment.
             // `output_space` is FREE room, so a LARGE value means the queue is
             // nearly EMPTY - i.e. the drive about to play is nearly exhausted

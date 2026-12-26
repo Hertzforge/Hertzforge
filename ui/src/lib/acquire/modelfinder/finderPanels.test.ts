@@ -16,9 +16,10 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import FinderLowerCeiling from './FinderLowerCeiling.svelte';
 import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 import StateChip from '../StateChip.svelte';
-import { finderActions, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, lowerCeilingAction, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -36,7 +37,7 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, lowering: lowerCeilingAction(c), holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
 
 describe('the ceiling a person types for the article', () => {
@@ -51,6 +52,16 @@ describe('the ceiling a person types for the article', () => {
 	it('is read-only on a seat that does not hold control', () => {
 		expect(disabled(panel(before, false), 'mf-typed-name')).toBe(true);
 		expect(words(panel(before, false))).toContain('Take control to change this.');
+	});
+	it('can be lowered on the run screen while the run is live, and shows who lowered it last', () => {
+		const lower = (now: FinderRun, controller = true) => render(FinderLowerCeiling, { props: { finder: finder(now, { lowering: lowerCeilingAction(ctx({ run: now, setup: 'applied', controller })) }) } }).body;
+		const live = { ...TYPED, state: 'running', hold: null } as FinderRun;
+		expect(words(lower(live))).toMatch(/Lowered to 60% by A\. Person: Lowered while it was held\. .*Lower the Ceiling/);
+		expect(lower(live)).toContain('aria-disabled="false"');
+		expect(lower(live, false)).toContain('aria-disabled="true"');
+		expect(words(lower(live, false))).toContain('Take control to lower the ceiling.');
+		// one nobody typed is not lowered in a run, and one of a run that ended or is not armed neither
+		for (const now of [PLAYING, before, { ...live, state: 'finished' } as FinderRun]) expect(lower(now)).not.toContain('mf-lower"');
 	});
 	it('is named with the highest level played, and certifies nothing, on the end card', () => {
 		const ended = { ...DONE, ceiling: TYPED.ceiling } as FinderRun;

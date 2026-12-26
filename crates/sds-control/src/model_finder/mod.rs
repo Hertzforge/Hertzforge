@@ -20,6 +20,8 @@ pub mod config;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub mod fault_injection;
+#[cfg(test)]
+mod hardware_tests;
 pub mod records;
 pub mod run;
 #[cfg(test)]
@@ -40,15 +42,43 @@ use hertzforge_station::SimPlantSpec;
 /// the over-test experiment failed on structures with steep, lightly damped resonances.
 /// `docs/model-finder.md` lists the four things that must be true before this changes;
 /// meeting them is not itself leave to change it.
-pub fn simulator_only(class: StationClass) -> Result<(), MethodError> {
+///
+/// It is the one place this is decided. A run opens its station with the [`Cleared`] given
+/// here and with nothing else, so a station that did not pass cannot be opened.
+pub fn simulator_only(class: StationClass) -> Result<Cleared, MethodError> {
     if class == StationClass::HertzforgeSim {
-        return Ok(());
+        return Ok(Cleared { class });
     }
     Err(MethodError::named(
         ErrorCode::Refused,
         "simulator_only",
         "The Model Finder runs only on the simulator. Select the simulator to run it.",
     ))
+}
+
+/// The word of [`simulator_only`] that a station of this class may be driven. Nothing else
+/// in a build of the service makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cleared {
+    class: StationClass,
+}
+
+impl Cleared {
+    /// The class it was given for: a station of another is not opened with it.
+    pub fn class(self) -> StationClass {
+        self.class
+    }
+
+    /// Clear an emulated station, for this crate's own unit tests of the hardware path. The
+    /// compiler leaves it out of every library and every program, debug or release.
+    #[cfg(test)]
+    pub(crate) fn emulated(class: StationClass) -> Cleared {
+        assert!(
+            class.is_hardware() && !crate::station::is_physical(class),
+            "a test drives no hardware: {class:?}"
+        );
+        Cleared { class }
+    }
 }
 
 /// The simulator a run plays: with several drives what a test with several drives plays,

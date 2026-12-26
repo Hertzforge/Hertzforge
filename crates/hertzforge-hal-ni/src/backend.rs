@@ -52,7 +52,7 @@
 //! (`crate::control_thread`).
 
 use crate::clock::{provisional_abort_latency, resolve_clock, ClockKey, ProvisionalAbortLatency};
-use crate::config::{AiDeviceLimit, AiInterface, NiConfig};
+use crate::config::{AiDeviceLimit, AiInterface, AoDeviceRanges, NiConfig};
 use crate::error::NiError;
 use crate::ffi::{self, val, Driver, Task, WarningLog};
 use hertzforge_channel_table::ChannelTable;
@@ -809,6 +809,31 @@ impl NiBackend {
         Ok(out)
     }
 
+    /// Each output device's ranges, read from the driver. A device whose ranges cannot be
+    /// read is left out, with a warning, so its rows go unchecked rather than refused.
+    fn ao_device_ranges(&self) -> Result<Vec<AoDeviceRanges>, NiError> {
+        let d = self.drv()?;
+        let mut out = Vec::new();
+        for dev in self.cfg.output_devices() {
+            let product = self
+                .identity(&dev)
+                .map(|i| i.product.clone())
+                .unwrap_or_default();
+            let read = d.dev_ao_voltage_rngs(&dev);
+            match read.map(|r| AoDeviceRanges::from_ranges(&dev, &product, &r)) {
+                Ok(Some(r)) => out.push(r),
+                none => {
+                    let why = none.err().map_or("none given".into(), |e| e.to_string());
+                    self.warnings.push(format!(
+                        "{dev}: output ranges not readable ({why}); its rows' ranges were not \
+                         checked"
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The chassis every device in the task set shares, if there is exactly one.
     ///
     /// A cross-chassis set has no single `ai/SampleClock` terminal to route to,
@@ -851,6 +876,8 @@ impl NiBackend {
         self.read_device_identity()?;
         let limits = self.ai_device_limits()?;
         self.cfg.validate_ai_ranges(&limits)?;
+        let ranges = self.ao_device_ranges()?;
+        self.cfg.choose_ao_ranges(&ranges)?;
 
         self.sensitivity_mv_per_eu = self
             .cfg
@@ -1005,8 +1032,8 @@ impl NiBackend {
             self.ao = Some(ao);
             let (regen_back, commit_err) = {
                 let d = self.driver.as_ref().expect("driver loaded above");
-                let range = self.cfg.ao_range_v;
                 for a in &self.cfg.ao_assignments {
+                    let range = a.range_v;
                     d.create_ao_voltage_chan(ao, &a.physical, -range, range)?;
                     // The BACKSTOP for every path that never reaches
                     // `emergency_stop`'s taper. Not the device default: the
@@ -1296,23 +1323,16 @@ impl NiBackend {
     /// every outcome is a warning, because this runs on the stop and abort paths,
     /// which must not fail.
     fn zero_outputs_after_cut_taper(&mut self) {
-        let physical: Vec<String> = self
-            .cfg
-            .ao_assignments
-            .iter()
-            .map(|a| a.physical.clone())
-            .collect();
-        if physical.is_empty() {
+        let outputs = &self.cfg.ao_assignments;
+        if outputs.is_empty() {
             return;
         }
-        let range = self.cfg.ao_range_v;
+        let physical: Vec<String> = outputs.iter().map(|a| a.physical.clone()).collect();
+        let at: Vec<(String, f64)> = (outputs.iter())
+            .map(|a| (a.physical.clone(), a.range_v))
+            .collect();
         let outcome = match self.drv() {
-            Ok(d) => zero_ao_on_demand(
-                d,
-                &format!("hertzforge_ao_zero_{}", task_name_seq()),
-                &physical,
-                range,
-            ),
+            Ok(d) => zero_ao_on_demand(d, &format!("hertzforge_ao_zero_{}", task_name_seq()), &at),
             Err(e) => Err(e),
         };
         match outcome {
@@ -1536,7 +1556,7 @@ impl AoZeroOps for Driver {
 const ZERO_WRITE_TIMEOUT_S: f64 = 1.0;
 
 /// Drive `physical` to 0 V through a short-lived ON-DEMAND task named `name`:
-/// create it, add each AO channel at `+/-range_v` (the main task's range), START
+/// create it, add each AO channel at the main task's range for it, START
 /// it, write ONE frame of zeros, then stop and clear it.
 ///
 /// No sample clock is configured, so the task is on-demand: a write to it while it
@@ -1550,13 +1570,12 @@ const ZERO_WRITE_TIMEOUT_S: f64 = 1.0;
 pub(crate) fn zero_ao_on_demand<Z: AoZeroOps + ?Sized>(
     z: &Z,
     name: &str,
-    physical: &[String],
-    range_v: f64,
+    physical: &[(String, f64)],
 ) -> Result<(), NiError> {
     let t = z.create_task(name)?;
     let written = (|| {
-        for p in physical {
-            z.create_ao_voltage_chan(t, p, -range_v, range_v)?;
+        for (p, range_v) in physical {
+            z.create_ao_voltage_chan(t, p, -range_v, *range_v)?;
         }
         z.start_task(t)?;
         let zeros = vec![0.0f64; physical.len()];
@@ -1717,7 +1736,6 @@ impl Backend for NiBackend {
         self.cfg = NiConfig {
             ai_buffer_blocks: self.cfg.ai_buffer_blocks,
             lookahead_blocks: self.cfg.lookahead_blocks,
-            ao_range_v: self.cfg.ao_range_v,
             ..fresh
         };
         self.acq = *acq;
@@ -2441,7 +2459,11 @@ impl Backend for NiBackend {
         let mut step: f64 = 0.0;
         for dev in devices {
             let bits = ao_resolution_bits(&self.identity(&dev)?.product)?;
-            step = step.max(2.0 * self.cfg.ao_range_v / 2f64.powi(bits as i32));
+            let own = self.cfg.ao_assignments.iter();
+            let range_v = own
+                .filter(|a| crate::ffi::device_of(&a.physical) == dev)
+                .fold(0.0, |m: f64, a| m.max(a.range_v));
+            step = step.max(2.0 * range_v / 2f64.powi(bits as i32));
         }
         Some(step)
     }
@@ -2511,10 +2533,7 @@ mod tests {
 
     fn ao(n: usize) -> Vec<AoAssign> {
         (0..n)
-            .map(|i| AoAssign {
-                physical: format!("Mod2/ao{i}"),
-                table_index: None,
-            })
+            .map(|i| AoAssign::new(format!("Mod2/ao{i}")))
             .collect()
     }
 
@@ -3310,12 +3329,15 @@ mod tests {
         }
     }
 
-    fn two_ao() -> Vec<String> {
-        vec!["cDAQ1Mod2/ao0".into(), "cDAQ1Mod2/ao1".into()]
+    fn two_ao() -> Vec<(String, f64)> {
+        vec![
+            ("cDAQ1Mod2/ao0".into(), 10.0),
+            ("cDAQ1Mod2/ao1".into(), 5.0),
+        ]
     }
 
     /// The whole sequence: an on-demand task on every AO channel at the main
-    /// task's range, STARTED before its one-frame zero write (the shared binding
+    /// task's range for it, STARTED before its one-frame zero write (the shared binding
     /// passes autoStart = false), then stopped and cleared.
     ///
     /// RED-MUTATION: move the start after the write, write a non-zero frame, or
@@ -3323,13 +3345,13 @@ mod tests {
     #[test]
     fn the_zero_write_is_one_frame_of_zeros_on_a_started_on_demand_task() {
         let z = ZeroOps::new(None, (0, 1));
-        zero_ao_on_demand(&z, "hertzforge_ao_zero_7", &two_ao(), 10.0).expect("zeroed");
+        zero_ao_on_demand(&z, "hertzforge_ao_zero_7", &two_ao()).expect("zeroed");
         assert_eq!(
             z.calls(),
             vec![
                 "create hertzforge_ao_zero_7",
                 "chan cDAQ1Mod2/ao0 -10..10",
-                "chan cDAQ1Mod2/ao1 -10..10",
+                "chan cDAQ1Mod2/ao1 -5..5",
                 "start",
                 "write 1 1 [0.0, 0.0]",
                 "stop",
@@ -3346,26 +3368,23 @@ mod tests {
     fn a_refused_zero_write_reports_and_never_leaves_its_task_behind() {
         for fail in ["chan", "start", "write"] {
             let z = ZeroOps::new(Some(fail), (0, 1));
-            let e = zero_ao_on_demand(&z, "t", &two_ao(), 10.0).expect_err(fail);
+            let e = zero_ao_on_demand(&z, "t", &two_ao()).expect_err(fail);
             assert_eq!(e.daqmx_code(), Some(-50103), "{fail}");
             let calls = z.calls();
             assert_eq!(&calls[calls.len() - 2..], ["stop", "clear"], "{fail}");
         }
         let z = ZeroOps::new(Some("create"), (0, 1));
-        assert!(zero_ao_on_demand(&z, "t", &two_ao(), 10.0).is_err());
+        assert!(zero_ao_on_demand(&z, "t", &two_ao()).is_err());
         assert_eq!(z.calls(), vec!["create t"]);
 
         for write in [(-200473, 0), (0, 0)] {
             let z = ZeroOps::new(None, write);
-            assert!(
-                zero_ao_on_demand(&z, "t", &two_ao(), 10.0).is_err(),
-                "{write:?}"
-            );
+            assert!(zero_ao_on_demand(&z, "t", &two_ao()).is_err(), "{write:?}");
             assert_eq!(z.calls().last().map(String::as_str), Some("clear"));
         }
         // A positive status is a driver WARNING and the write succeeded.
         let z = ZeroOps::new(None, (200_000, 1));
-        assert!(zero_ao_on_demand(&z, "t", &two_ao(), 10.0).is_ok());
+        assert!(zero_ao_on_demand(&z, "t", &two_ao()).is_ok());
     }
 
     #[test]
