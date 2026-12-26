@@ -797,10 +797,15 @@ def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     """Run an edit in place of `params['specification']` as a step of the derivation its
     `derivation` param names, saying what it did to the levels; with none named, just run it. A
     step that lowers by `decibels` as a margin is held to `below_zero`."""
-    if not params.get('derivation'):
-        yield
-        return
+    from .ops_specify_tailor import keeps_notches  # it reads this module
+
     name = params['specification']
+    if not params.get('derivation'):
+        # an agent's outside a derivation is a preview, which refuses what the edit would
+        kept_notches = keeps_notches(project, op_id, [name])
+        yield
+        kept_notches([name])
+        return
     before = project[name]
     lowered = below_zero(project, params, [name], decibels)
     with step_of(project, op_id, params, stage, {'specification': [name]}) as step:

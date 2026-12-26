@@ -7,12 +7,16 @@ import json
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
+from hertzforge.core.compliance import record_at
+from hertzforge.core.derivation import open_findings
 from hertzforge.core.environment import content_hash
 from hertzforge.service.protocol import ProtocolError
 
-from .test_specify_agents import ask
-from .test_specify_tailor import WATCHED, agreed, cache, issued, tailored  # noqa: F401 (fixture)
+from .specify_clients import Client
+from .test_specify_agents import ask, failed, judged
+from .test_specify_tailor import WATCHED, agreed, cache, derived, issued, tailored  # noqa: F401 (fixture)
 
 AT = 300.0
 FLAT = '20, 0.02\n1900, 0.02'
@@ -27,8 +31,6 @@ def notched():
 
 
 def level(project, name, at=AT):
-    from hertzforge.core.compliance import record_at
-
     return float(np.real(record_at(project[name], 0, np.array([at]))[0]))
 
 
@@ -122,3 +124,83 @@ def test_with_what_a_person_notched_gone_an_agent_does_not_notch_it_again(notche
     with pytest.raises(ProtocolError, match='for a person to loosen') as no:
         tailored(project, 'Helper', policy='Policy', limits=f'{WATCHED}: 0.05')
     assert no.value.reason == 'person_only'
+
+
+IN_PLACE = ['project.edit_specification', 'project.set_breakpoint', 'project.remove_breakpoint',
+            'project.scale_specification']
+
+
+@pytest.mark.parametrize('op', IN_PLACE)
+def test_a_preview_refuses_what_the_run_would(notched, op):
+    project, name, made = notched
+    before = content_hash(project[made]), len(project[name].steps)
+    said = [Client(project, 'Helper').op(op.removeprefix('project.'), preview=preview, **given(op, name, made))
+            for preview in (True, False)]
+    assert [each.ok for each in said] == [False, False]
+    assert {each.error['reason'] for each in said} == {'person_only'}
+    assert said[0].error['message'] == said[1].error['message']
+    assert Client(project).op(op.removeprefix('project.'), preview=True, **given(op, name, made)).ok
+    assert (content_hash(project[made]), len(project[name].steps)) == before
+
+
+@pytest.fixture
+def lowered():
+    """(project, derivation, specification): levels a person lowered by 6 dB, with no notch."""
+    project, name, made = derived(), 'Record', 'Spec'
+    accept_no_check(project)
+    scaled(project, None, name, made, -6.0)
+    return project, name, made
+
+
+def raised(project, name):
+    return [each for step in project[name].steps for entry in step.get('quality', ())
+            for each in entry.get('findings', ()) if each['kind'] == 'agent_raised']
+
+
+def scaled(project, agent, name, made, decibels):
+    """Every breakpoint typed again, as a hand edit does, this many dB up."""
+    spec = project[made]
+    levels = np.real(record_at(spec, 0, spec.abscissa)) * 10 ** (decibels / 10) / 9.80665 ** 2
+    text = '\n'.join(f'{f:.12g}, {level:.12g}'
+                     for f, level in zip(spec.abscissa, levels, strict=True))
+    given = {'derivation': name} if name else {}
+    ask(project, agent, 'project.edit_specification', specification=made, breakpoints=text, **given)
+
+
+def test_levels_a_person_lowered_and_an_agent_raised_are_a_finding(lowered):
+    project, name, made = lowered
+    theirs = len(project[name].steps)
+    scaled(project, 'Helper', name, made, -1.0)
+    assert not raised(project, name)
+    scaled(project, 'Helper', name, made, 4.0)
+    (found,) = raised(project, name)
+    assert found['measured'] == pytest.approx(4.0, abs=0.01) and found['person_only']
+    assert f'step {theirs}, ' in found['effect'] and '"Helper"' in found['effect']
+    # no agent accepts it, and nothing is ready while it is open
+    waiting = [each for each in open_findings(project, project[name])
+               if 'raised by an agent' in each.finding]
+    assert waiting and waiting[0].severity == 'blocks'
+    given = {'derivation': name, 'finding': waiting[0].finding, 'text': 'Looked at', 'by': 'A. Person'}
+    with pytest.raises(ProtocolError) as no:
+        ask(project, 'Helper', 'project.accept_derivation_finding', **given)
+    assert no.value.reason == 'person_only'
+    said = judged('specify.ready_to_issue', project, derivation=name)
+    assert 'nothing_blocks' in failed(said) and 'raised by an agent' in json.dumps(said)
+    ask(project, None, 'project.accept_derivation_finding', **given)
+    assert not [each for each in open_findings(project, project[name])
+                if 'raised by an agent' in each.finding and each.severity == 'blocks']
+
+
+def test_a_persons_own_change_of_mind_is_no_finding(lowered):
+    project, name, made = lowered
+    scaled(project, None, name, made, 6.0)
+    scaled(project, 'Helper', name, made, 2.0)
+    assert not raised(project, name)
+
+
+def test_an_edit_outside_the_derivation_is_a_persons_lowering_too(lowered):
+    project, name, made = lowered
+    scaled(project, None, name, made, 6.0)
+    scaled(project, None, None, made, -3.0)
+    scaled(project, 'Helper', name, made, 1.0)
+    assert len(raised(project, name)) == 1

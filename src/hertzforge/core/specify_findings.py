@@ -384,6 +384,8 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'order_not_documents': ('Margin and floor in the other order', 'reorder', ('keep',), False),
     # any operation that combines sources (`service.stated_terms`)
     'terms_not_applied': ('Weight or uncertainty not applied', 'review', ('keep',), True),
+    # an agent's step over what a person's own had lowered (`service.levels_lowered`)
+    'agent_raised': ('Levels a person lowered, raised by an agent', 'review', ('keep',), True),
     # a swept sine specification
     'sine_notched': ('Sine profile notched', 'keep', (), False),
     'sweeps_not_stated': ('Number of sweeps not stated', 'review', ('keep',), True),

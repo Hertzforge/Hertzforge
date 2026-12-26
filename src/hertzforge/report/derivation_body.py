@@ -67,7 +67,7 @@ _WORDS = {
 _ELSEWHERE = frozenset((
     'step', 'operation', 'record', 'channels', 'share_used', 'share_valid', 'frames',
     'frames_unmasked', 'equivalent_frames', 'repairs', 'bands_not_valid', 'notes', 'findings',
-    'applied', 'carried', 'made', 'minimum_workmanship', 'records_read', 'class', 'signature',
+    'applied', 'levels_moved', 'carried', 'made', 'minimum_workmanship', 'records_read', 'class', 'signature',
     'digest', 'averaging_from', 'breakpoints', 'segments', 'mixed_levels', 'margin', 'realizable',
     'events_counted', 'one_record_stated_db', 'of_seconds', 'part_kept_s', 'filters', 'taper_s',
     'estimator', 'limit_over', 'ceilings', 'sha256', 'window_used', 'marks_before', 'marks', 'rigid',
