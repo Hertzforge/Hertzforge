@@ -3,6 +3,7 @@ limit that was not the one used."""
 
 import pytest
 
+from hertzforge import Project
 from hertzforge.core.derivation import open_findings
 from hertzforge.service import agent_levels
 
@@ -55,3 +56,18 @@ def test_what_an_agent_chose_is_listed_by_label_and_value():
         project['R'].event)) if each.kind == 'agent_chose']
     assert f'in step {len(project["R"].steps)}: ' in found.finding
     assert 'Change 1.5 dB' in found.finding, found.finding
+
+
+def test_a_refusal_goes_on_to_what_there_is():
+    project = issued()
+    agent = Client(project, 'Helper', agent_levels.PLAN)
+    for name in ('', 'Nothing of the kind'):
+        answer = agent.ask('project.derivation_status', derivation=name)
+        assert not answer.ok and 'it has Record' in answer.said, answer.said
+    none = Client(Project('Empty'), 'Helper', agent_levels.PLAN)
+    assert 'project.start_derivation' in none.ask('project.derivation_status', derivation='').said
+    # and never to what only a person may run
+    answer = agent.op('add_derivation_step', derivation='Record', stage='check_issue',
+                      operation='project.issue_derivation')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and ': run it' not in answer.said

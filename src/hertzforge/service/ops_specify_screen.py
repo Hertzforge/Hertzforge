@@ -671,7 +671,9 @@ class _Before:
         if held is None:
             if acting.agent() is not None and (carried or acts or not by_agent):
                 raise refused(f'{copy}, which holds what a person found and decided, is not as '
-                              f'{derivation} left it; a person screens it again', 'person_only')
+                              f'{derivation} left it; a person screens it again. Tell the person: '
+                              'that the copy changed, and that they screen it again with Screen '
+                              'Data', 'person_only')
             return
         self.found = (carried or []) if by_agent else [
             each for _number, each in kept.in_force(held)]
@@ -828,7 +830,9 @@ def _screen_data(project: Any, params: Resolved) -> list[dict]:
         earlier = _screens_before(project, derivation, names)
     if params['afresh'] and derivation and acting.agent() is not None:
         raise refused('screening afresh drops what a person stated and decided, and is a '
-                      'person\'s alone', 'person_only')
+                      'person\'s alone; screen again without afresh, which keeps it. Tell the '
+                      'person: what you would have dropped and why, and that they screen it afresh '
+                      'with Screen Data', 'person_only')
     before = {} if params['afresh'] else {name: _Before(project, derivation, name)
                                           for name in names}
     stated, chosen, said_kept = _stated(before, params)
@@ -1056,7 +1060,9 @@ class _Work:
                           f', not {_action(action)}')
         if finding.person_only and acting.agent() is not None and not self.decided:
             raise refused(f'finding {number}, {finding.title.lower()}, is a person\'s to settle: '
-                          'no default does', 'person_only')
+                          'no default does. Tell the person: the finding word for word and the '
+                          'action you recommend, and that they settle it with Apply Action',
+                          'person_only')
         if held.get('done'):
             raise refused(f'finding {number} was settled by {_action(held["action"])}, which '
                           'changed the record; screen the record again, afresh, to undo it')

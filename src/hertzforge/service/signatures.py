@@ -65,7 +65,8 @@ def ask(before: Mapping[int, tuple[str, TestSeries, dict[str, str]]], project: M
     agent, said = acting.agent(), '; '.join(gone)
     if agent is not None:
         raise refused(f'this would leave a signature not standing, which is for a person to '
-                      f'decide; agent "{agent}" may not. {said}', 'person_only')
+                      f'decide; agent "{agent}" may not. {said}. Tell the person: what you would change '
+                      'and why, and that they make the change and sign again', 'person_only')
     if not acting.may_void():
         raise refused(f'This leaves {"a signature" if len(gone) == 1 else "signatures"} not '
                       f'standing. {said}. Nothing was changed. Go on, and sign again after, or '

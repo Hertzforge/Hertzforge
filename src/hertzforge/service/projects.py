@@ -1123,10 +1123,12 @@ def a_persons_to_remove(project: Any, names: Iterable[str], doing: str = 'removi
     for name in names:
         if isinstance(project.get(name), DerivationRecord):
             raise refused(f'{name} is a derivation record, and removing one is a person\'s act; '
-                          f'agent "{agent}" may not', 'person_only')
+                          f'agent "{agent}" may not. Tell the person: why it is to go, and that '
+                          'they remove it in the project', 'person_only')
         if name in issued:
             raise refused(f'{issued[name]}, rests on {name}, so {doing} it is a person\'s act; '
-                          f'agent "{agent}" may not', 'person_only')
+                          f'agent "{agent}" may not. Tell the person: why you would, and that they '
+                          'do it in the project', 'person_only')
 
 
 def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:

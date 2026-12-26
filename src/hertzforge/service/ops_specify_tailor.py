@@ -368,14 +368,15 @@ def _agent_stands(project: Any, params: Mapping[str, Any], op_id: str) -> None:
         raise refused(f'agent "{agent}" does not tailor under a policy whose signature does not '
                       f'stand: {of_policy}. A person '
                       f'{"confirms it with Confirm Import" if waits(_policy_of(project, params)) else "signs it"}'
-                      ', or tailors the specification',
+                      ', or tailors the specification. Tell the person: which policy waits, and '
+                      'that they do one of these',
                       'person_only')
     if of_series and _is_change(project, op_id, params):
         raise refused(f'agent "{agent}" does not tailor for an event, or attach a measured model '
                       'to it, while the first signature of a series that tests it does not stand. '
                       f'{"; ".join(of_series)}. A person signs the series before measuring '
                       '(Sign Test Series, project.sign_test_series), or tailors the specification '
-                      'itself',
+                      'itself. Tell the person: which series waits, and that they do one of these',
                       'person_only')
 
     def base_of(name: str) -> str:
@@ -391,11 +392,13 @@ def _agent_stands(project: Any, params: Mapping[str, Any], op_id: str) -> None:
                       + '; '.join(f'{name} was signed with {_policy_called(project, sha256)}'
                                   for name, sha256 in signed)
                       + f', and this names {params["policy"]}. A person signs the '
-                      'series with another policy, or tailors the specification', 'person_only')
+                      'series with another policy, or tailors the specification. Tell the person: which '
+                      'policy you would tailor under and why, and that they do one of these',
+                      'person_only')
     if why and change:
         raise refused(f'agent "{agent}" does not tailor this: {why}. A person signs a series that '
                       'tests it before measuring (Sign Test Series, project.sign_test_series), or '
-                      'tailors it',
+                      'tailors it. Tell the person: what is not signed, and that they do one of these',
                       'person_only')
 
 
@@ -659,16 +662,21 @@ def _allowed(project: Any, params: Mapping[str, Any], of: str,
     if policy is None:
         if agent is not None and asked:
             raise refused(f'agent "{agent}" tailors only inside a tailoring policy a person '
-                          'signed; name one', 'person_only', of_param('policy'))
+                          'signed; name one. Tell the person: the bounds you propose where there '
+                          'is none, and that they sign them with Sign Tailoring Policy',
+                          'person_only', of_param('policy'))
         return []
     if policy.state(of) == 'not_allowed' and asked:
         raise refused(f'{params["policy"]}, which {policy.by} signed, does not allow '
-                      f'{title.lower()}', 'person_only')
+                      f'{title.lower()}. Tell the person: what you would do and why, and that '
+                      'another policy they sign with Sign Tailoring Policy may allow it', 'person_only')
     said = outside(policy)
     if said and agent is not None and asked:
         raise refused(f'outside {params["policy"]}, which a person signed: {"; ".join(said)}. A '
                       f'person may tailor it so; agent "{agent}" may not'
-                      + ''.join(f'. {each[0].upper()}{each[1:]}' for each in why), 'person_only')
+                      + ''.join(f'. {each[0].upper()}{each[1:]}' for each in why)
+                      + '. Tell the person: what you would do outside it and why, and that they '
+                      'tailor it so or sign another policy', 'person_only')
     return said
 
 

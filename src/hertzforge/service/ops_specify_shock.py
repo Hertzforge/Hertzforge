@@ -802,7 +802,8 @@ def propose_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
     if (params['accept'] == 'listed' and acting.agent() is not None
             and being_replayed() is None):
         raise refused('which events are shocks is a person\'s to say; an agent marks them by the '
-                      'rule (accept: clear) or proposes them', 'person_only')
+                      'rule (accept: clear) or proposes them. Tell the person: the events you propose, '
+                      'and that they list them with Propose Shocks', 'person_only')
     params, chosen, kept = _found_before(project, params)
     looked = _look(project, name, params, kept)
     if params['accept'] and not looked.taken:
@@ -953,7 +954,8 @@ def _found_before(project: Any, params: Resolved
             entry['sha256'] for entry in step['reads'] if entry['name'] == params['source']):
         raise refused(f'{params["source"]} has changed since a person listed its events in step '
                       f'{number}, so the numbers may be of other events; a person lists them '
-                      'again', 'person_only')
+                      'again. Tell the person: that the record changed, and that they list its '
+                      'events with Propose Shocks', 'person_only')
     names = [each.name for each in (*FIND[1:], *marks)]
     return (params.with_values({**params, **{each: step['params'][each] for each in names}}),
             {**chosen, **{each: step['chosen'][each] for each in names}}, kept)
@@ -1121,7 +1123,9 @@ def _as_before(project: Any, op_id: str, params: Resolved, stated: Sequence[Para
     if not derivation or params['afresh']:
         if derivation and agent is not None:
             raise refused('running it afresh drops what a person stated and decided, and is a '
-                          'person\'s alone', 'person_only')
+                          'person\'s alone; run it again without afresh, which keeps it. Tell the '
+                          'person: what you would have dropped and why, and that they run it afresh',
+                          'person_only')
         return params, {}, []
     names = [*_sources(project, params), *_tables(project, params)]
     def lasts(op_ids: str | Collection[str]) -> dict[int, tuple[Mapping[str, Any], list[str]]]:

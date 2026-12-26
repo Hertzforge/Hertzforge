@@ -58,7 +58,8 @@ def _governed(project: Any) -> dict[str, str]:
 
 def _a_persons(name: str, of: str, agent: str) -> Exception:
     return refused(f'{of}, rests on {name}, so changing it is a person\'s act; agent "{agent}" may '
-                   'not: work on a copy', 'person_only')
+                   'not: work on a copy. Tell the person: what you would change and why',
+                   'person_only')
 
 
 def _refusal(project: Any, name: str, owners: Mapping[str, str], agent: str) -> Exception:
@@ -67,7 +68,8 @@ def _refusal(project: Any, name: str, owners: Mapping[str, str], agent: str) -> 
         first = next(iter(owners))
         return refused(f'{name} was made in {first}, which was issued as revision '
                        f'{project[first].revision} and takes no more steps: agent "{agent}" may '
-                       'not change it; start the next revision, or work on a copy', 'person_only')
+                       'not change it; start the next revision, or work on a copy. Tell the '
+                       'person: what you would change and why', 'person_only')
     return refused(f'{name} was made in {" and ".join(open_ones)}, so agent "{agent}" may not '
                    'change it outside that derivation: name the derivation in an operation that '
                    'takes one, or work on a copy', 'needs_derivation')

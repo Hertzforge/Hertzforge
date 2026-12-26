@@ -1828,7 +1828,9 @@ def _order_asked(params: Resolved, margins: Sequence[tuple[str, float]], floors:
         return _Order((stated or done) if nonzero and floors else '', params, [], [], nonzero,
                       floors)
     if stated and acting.agent() is not None:
-        raise refused('the order of a margin and a floor is a person\'s to state', 'person_only')
+        raise refused('the order of a margin and a floor is a person\'s to state. '
+                      'Leave the order out. Tell the person: the order you recommend '
+                      'and why, and that they state it here', 'person_only')
     if not nonzero or not floors:
         if stated:
             raise refused('an order of margin and floor is stated, and the steps behind do not '

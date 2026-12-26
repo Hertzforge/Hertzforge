@@ -137,7 +137,8 @@ def policies_kept(before: Mapping[str, str], project: Any) -> None:
 
 def _a_persons(what: str) -> Exception:
     return refused(f'this {what} before a person has signed it, which is a person\'s act; agent '
-                   f'"{acting.agent()}" may not', 'person_only')
+                   f'"{acting.agent()}" may not. Tell the person: what you would change and why, and '
+                   'that they do it, or sign the series with Sign Test Series', 'person_only')
 
 
 def person_takes_out(project: Mapping[str, Any], name: str, test: str) -> None:
