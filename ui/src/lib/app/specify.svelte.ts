@@ -190,6 +190,11 @@ export class SpecifyState {
 	private readOf = $state.raw<unknown>(null);
 	/** The environment and event the form was opened at. */
 	private at = '';
+	/** The event the form on show was opened at. */
+	private formAt = '';
+	private get here(): string {
+		return JSON.stringify([this.environment?.name, this.event?.name]);
+	}
 	/** Which of the projects opened that was in (`project.replaced`). */
 	private inProject = 0;
 
@@ -489,7 +494,7 @@ export class SpecifyState {
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
 		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
@@ -1354,7 +1359,7 @@ export class SpecifyState {
 		// the names picked in the project before are not this one's, though it has some that are the same
 		if (another && this.at) [this.environmentName, this.eventName, this.recordName] = [null, null, null];
 		const [life, event, record] = [this.environment, this.event, this.record];
-		const at = JSON.stringify([life?.name, event?.name]);
+		const at = this.here;
 		if (another) {
 			this.inProject = this.app.project.replaced;
 			if (this.at) {
@@ -1374,7 +1379,8 @@ export class SpecifyState {
 		}
 		// a form opened at another event, or in a project since closed, is not this one's
 		if (at !== this.at) {
-			this.opId = null;
+			// one opened here before the stages were read is
+			if (this.formAt !== at) this.opId = null;
 			if (this.at) [this.read, this.superseded] = [NOTHING, []];
 		}
 		this.at = at;
@@ -1465,6 +1471,7 @@ export class SpecifyState {
 	openOp(id: string, given: ParamValues = {}): void {
 		this.stash();
 		this.opId = id;
+		this.formAt = this.here;
 		this.byStage = false;
 		this.tried = false;
 		this.runError = null;
@@ -2231,7 +2238,7 @@ export class SpecifyState {
 				!asksWhere(p) &&
 				p.name !== this.op?.commits &&
 				!(this.readsSeveral && ['source', 'more'].includes(p.name)) &&
-				belongs(p, this.values) &&
+				belongs(p, this.values, this.params) &&
 				(was[p.name] !== p.default || this.again?.chosen.find((c) => c.key === p.name)?.by === 'PERSON')
 		);
 		return Object.fromEntries(kept.map((p) => [p.name, was[p.name]]));

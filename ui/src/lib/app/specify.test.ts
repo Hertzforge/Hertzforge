@@ -2709,6 +2709,15 @@ describe('the origin of a source', () => {
 		expect([s.opId, s.values.name, s.values.origin]).toEqual([ORIGIN.id, 'Model', 'simulated']);
 		expect(s.formParams.find((p) => p.name === 'name')).toMatchObject({ type: 'enum', options: [{ value: 'Flight 1' }, { value: 'Model' }] });
 	});
+	it('opens by one press at an event that is not on show', async () => {
+		const events = life.events.map((each) => (each.name === 'Landing' ? { ...each, sources: [{ object: 'Other', class: 'field', label: '' }] } : each));
+		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'In work', '', `project.add_environment_source, ${ORIGIN.id}`, '']), ...STAGES.slice(1)];
+		const { app, s } = await make(project({ ...life, events }, psd('Flight 1'), psd('Other')), undefined, stages);
+		app.catalog = { operations: [...app.catalog!.operations, ORIGIN] } as never;
+		s.setOrigin('Landing', 'Other');
+		await s.refresh();
+		expect([s.event?.name, s.opId, s.values.name]).toEqual(['Landing', ORIGIN.id, 'Other']);
+	});
 });
 
 describe('a finding that names the field to put right', () => {
