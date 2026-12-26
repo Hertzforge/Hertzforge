@@ -982,13 +982,13 @@ fn how_the_closing_check_of_a_stored_model_read_is_said_and_stops_nothing() {
     let mut raw = series(&["A"]);
     raw["model"] = json!({"stored": {"content_hash": MODEL}});
     let told = |closing| {
-        let m = ModelReport {
-            closing,
-            ..model()
-        };
+        let m = ModelReport { closing, ..model() };
         let (r, _, next) = run(&raw, Script::default().with("take", Outcome::Model(m)));
         assert_eq!(next, Next::Completed, "{:?}", rules(&r));
-        let d = r.decisions().iter().find(|d| d.rule == Rule::ModelCurrent.name());
+        let d = r
+            .decisions()
+            .iter()
+            .find(|d| d.rule == Rule::ModelCurrent.name());
         d.unwrap().did.clone()
     };
     assert_eq!(
