@@ -400,11 +400,14 @@ def test_what_is_typed_on_a_flash_report_says_who_typed_it(identified, tmp_path)
     flash_report(HELPER, opinions='EF: sound; GH: loose', next_steps='Review')
     said = page(identified)
     assert 'Opinion of EF entered ' + STATION in said
-    assert 'Opinion of GH entered ' + BY_HELPER in said
+    # an agent speaks for itself, whatever name it types
+    mine = BY_HELPER.removeprefix('by ').rstrip(', ')
+    assert f'Opinion, by {mine}:' in said and 'Opinion, by GH:' not in said
+    assert 'Opinion, by EF:' in said and f'Opinion of {mine} entered {BY_HELPER}' in said
     assert 'Condition on release entered ' + STATION in said
     assert "'name': 'helper'" in identified.journal[-1]
     assert said == page(saved(identified, tmp_path))
-    assert any('Opinion of GH entered ' + BY_HELPER in value
+    assert any(f'Opinion of {mine} entered {BY_HELPER}' in value
                for _label, value in status_of(identified))
 
 

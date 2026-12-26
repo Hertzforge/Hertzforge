@@ -141,3 +141,57 @@ def test_in_another_report_an_agent_writes_them_and_is_named():
             **{part: WRITTEN[part]})
     run(p, 'project.report_identity', 'helper', source='Report', authorized='B. Person')
     assert 'helper' in str(run(p, 'project.report_check', report='Report'))
+
+
+@pytest.mark.parametrize('given', [{'op': 'remove'}, {'op': 'field', 'field': 'source',
+                                                      'value': 'Bench'}])
+def test_an_agent_does_not_take_a_report_off_its_derivation(derived, given):
+    derived.add('Bench', copy.deepcopy(derived['Drop A']))
+    entered(derived, draws('Release shock specification'))
+    at = next(k for k, block in enumerate(derived['Report'].blocks) if block.get('source'))
+    held = register(derived)
+    answer = Client(derived, 'helper').ask('report.operate', name='Report', at=at, **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(derived) == held
+    assert Client(derived).ask('report.operate', name='Report', at=at, **given).ok
+
+
+def test_an_agent_may_rearrange_a_derivations_report(derived):
+    entered(derived, draws('Drop A'), draws('Release shock specification'))
+    at = max(k for k, block in enumerate(derived['Report'].blocks) if block.get('source'))
+    assert Client(derived, 'helper').ask('report.operate', name='Report', op='remove', at=at).ok
+
+
+def test_what_an_agent_settled_before_is_no_persons_once_a_derivation_is_drawn_on(derived):
+    from hertzforge.report import render_html
+    from hertzforge.report.identity import issue_ready
+
+    from .test_report_who import IDENTITY  # which reads this module
+
+    p = derived
+    p.add('Bench', copy.deepcopy(p['Drop A']))
+    entered(p, draws('Bench'))
+    for part in ('approval', 'status'):
+        run(p, 'project.report_finding', 'helper', report='Report', number='D-1',
+            **{part: WRITTEN[part]})
+    run(p, 'project.report_identity', 'helper', source='Report', **IDENTITY, location='Building 1',
+        authorized='B. Person')
+
+    def said():
+        return [each for each in p.report_check('Report') if 'no person has' in each]
+
+    assert not said()
+    p.report_features('Report', enable=('test_requirement', 'report_identity'))
+    p['Report'].blocks.append(draws('Drop A'))
+    held = register(p)
+    lines = said()
+    assert len(lines) == 3 and all('helper' in each for each in lines), lines
+    page = render_html(p['Report'], p)
+    assert not [each for each in lines if each not in page]
+    with pytest.raises(ValueError, match='no person has'):
+        issue_ready(p['Report'], p)
+    assert register(p) == held                          # marked, and nothing taken away
+    # a person settles each by clearing it and entering it
+    run(p, 'project.report_identity', source='Report', authorized='')
+    run(p, 'project.report_identity', source='Report', authorized='B. Person')
+    assert len(said()) == 2

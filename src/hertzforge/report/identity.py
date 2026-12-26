@@ -243,6 +243,12 @@ def _by_whom(held: Mapping[str, Any]) -> list[dict[str, Any] | None]:
     return [done.get(what) for what, _person in _named(held)]
 
 
+def named_by(report: Any) -> list[tuple[str, dict[str, Any] | None]]:
+    """(each person named to authorize `report`, who named them; None where not recorded)."""
+    held = _identity(report)
+    return list(zip(held.get('authorized', []), _by_whom(held), strict=True))
+
+
 def named(report: Any) -> list[str]:
     """Who named each person authorizing `report`, a line each."""
     held = _identity(report)
@@ -695,6 +701,11 @@ def issue_ready(report: Any, objects: Mapping[str, Any] | None = None,
         raise ValueError(f'{_name(held)} cannot be issued: '
                          f'{", ".join(gaps)} {"is" if len(gaps) == 1 else "are"}'
                          f' {NOT_ENTERED}')
+    if objects is not None:
+        from .persons import unsettled
+
+        if waiting := unsettled(report, objects):
+            raise ValueError(f'{_name(held)} cannot be issued: {"; ".join(waiting)}')
     from .flash import FEATURE as FLASH
     from .skeleton import FEATURE as SKELETON
 

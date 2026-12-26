@@ -94,7 +94,8 @@ At every level these are a person's alone:
 
 - accept a finding, and approve what an agent chose;
 - in a report that draws on a derivation: accept or discard a drafted finding or a chronology, write a
-  finding's fact, approval or status, take a finding out, and name who authorizes the report;
+  finding's fact, approval or status, take a finding out, name who authorizes the report, and take out
+  the last of what the report draws on of the derivation;
 - say what is done about a finding that only a person can settle, such as a spike;
 - issue a specification;
 - sign a tailoring policy or a test series, and bring in a series that is signed;
@@ -143,12 +144,19 @@ name and what is new in it.
   revision while that content is the same.
 - An object changed outside its step is found by its content hash, whoever changed it. Once a
   later step has read it so, the finding stays until a person accepts it.
+- Levels a person lowered by a step of their own, with no notch or limit, an agent may raise. The step
+  leaves a finding that says where, by how much at most and over which step of the person's. Only a
+  person accepts it, and nothing is ready to issue while it is open.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
   accept the chronology, write a finding's fact, approval or status, and name who authorizes the
   report. In a report that draws on a derivation each of these is a person's. The report and the
   journal record who did each: the agent by its client's name and level, or someone at the station, and when. The
   page and `project.report_check` say it in words, and say so when the words were changed later.
-  In a report from before this was kept it reads "Not recorded", never as a person's.
+  In a report from before this was kept it reads "Not recorded", never as a person's. When the report
+  comes to draw on a derivation, an approval, a closing or an authorized name an agent wrote stays as
+  written, is said to be no person's, and keeps the report from being issued until a person clears it
+  and enters it.
+- An opinion an agent enters on a flash report is printed as the agent's, whatever name it types.
 - On an issued report such an act is recorded in the project and the issued report stands as it was. The
   answer says so at once: the page changes, and is exported again, only through an amendment.
 - Taking an event or a source out of a service life is a line in the project's journal, with the

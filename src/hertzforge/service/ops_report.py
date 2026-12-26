@@ -17,7 +17,7 @@ afterwards; the report itself is drawn again by the Report workspace.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from hertzforge.core import acts
@@ -25,6 +25,8 @@ from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.ranges import low_to_high
 from hertzforge.core.test_series import TestSeries
+from hertzforge.report.persons import behind as drawn_of
+from hertzforge.report.persons import drawn, unsettled
 
 from . import acting
 from . import views as v
@@ -382,28 +384,9 @@ def draft_findings_from_run_log(project: Any, params: dict[str, Any]) -> list[di
             *_register(project, name)]
 
 
-def _names_in(held: Any) -> Iterator[str]:
-    """Every text anywhere in a report's blocks, and what an open slot stands for."""
-    if isinstance(held, str):
-        yield held
-    elif isinstance(held, Mapping):
-        for each in held.values():
-            yield from _names_in(each)
-    elif isinstance(held, (list, tuple)):
-        for each in held:
-            yield from _names_in(each)
-
-
-def _drawn(project: Any, name: str, runs: Sequence[str] = ()) -> set[str]:
-    """The objects a report draws on, and `runs`, by name."""
-    texts = {*_names_in(vars(project[name])), *runs}
-    return {each for each, obj in project.items()
-            if each in texts or f'@any:{type(obj).__name__}' in texts}
-
-
 def _policies_apart(project: Any, name: str) -> list[dict]:
     """The signed series behind a report whose policy in the project is not the one signed."""
-    drawn, rows = _drawn(project, name), []
+    on, rows = drawn(project[name], project), []
     for called, series in project.items():
         if not isinstance(series, TestSeries) or not (apart := series.policy_apart(project)):
             continue
@@ -412,7 +395,7 @@ def _policies_apart(project: Any, name: str) -> list[dict]:
             record = project.get(test['derivation']['name'])
             behind |= {test['specification']['object'], test['derivation']['name'],
                        *(record.rests_on() if isinstance(record, DerivationRecord) else ())}
-        if behind & drawn:
+        if behind & on:
             rows.append(v.row(called, apart, None, 'warn'))
     return [v.reading('Policies That Are Not the Ones Signed', rows)] if rows else []
 
@@ -424,15 +407,10 @@ def _a_persons_in(project: Any, name: str, what: str, tell: str, runs: Sequence[
     agent = acting.agent()
     if agent is None:
         return
-    drawn = _drawn(project, name, runs)
-    for held, record in project.items():
-        if not isinstance(record, DerivationRecord):
-            continue
-        shared = drawn & {held, *record.rests_on()}
-        if shared:
-            raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
-                          f'so {what} is a person\'s act; agent "{agent}" may not, and may say what '
-                          f'it recommends. Tell the person: {tell}', 'person_only')
+    for held, shared in drawn_of(project[name], project, runs):
+        raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
+                      f'so {what} is a person\'s act; agent "{agent}" may not, and may say what '
+                      f'it recommends. Tell the person: {tell}', 'person_only')
 
 
 def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -718,6 +696,21 @@ def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
 OPINIONS_NONE = {'unchanged': None, 'none': True, 'take_back': False}
 
 
+def _whose(report: Any, opinions: list[tuple[str, str]]
+           ) -> tuple[list[tuple[str, str]], list[str]]:
+    """The opinions an agent sent as the page keeps them, and the names it typed: one already on
+    the page keeps whose it is, and any other is the agent's own. A person's are as they say."""
+    from hertzforge.core import acts
+    from hertzforge.report.flash import held
+
+    if acting.agent() is None:
+        return opinions, []
+    there = {(each['by'], each['text']) for each in held(report).get('opinions', ())}
+    mine = acts.said(acting.who()).removeprefix('by ')
+    return ([(by if (by, text) in there else mine, text) for by, text in opinions],
+            list(dict.fromkeys(by for by, text in opinions if (by, text) not in there)))
+
+
 def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.report_flash`: type the parts of a flash report only the
     author can write (`Project.report_flash`): the condition on release,
@@ -727,7 +720,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.report.flash import LABELS, entered_by, held
 
     name = params['report']
-    opinions = None
+    opinions, typed = None, []
     if _words(params['opinions']):
         opinions = []
         for item in _list(params['opinions']):
@@ -735,6 +728,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
             if not said:
                 raise refused(f'{item!r}: write an opinion as who: what was said')
             opinions.append((by.strip(), text.strip()))
+        opinions, typed = _whose(project[name], opinions)
     refusing(project.report_flash, name,
           **{key: _words(params[key]) for key in LABELS if _words(params[key])},
           opinions=opinions, opinions_none=OPINIONS_NONE[params['opinions_none']],
@@ -746,6 +740,9 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     if page.get('opinions_none'):
         rows.append(v.row('Opinions', 'none given', None, 'info'))
     rows += [v.row('Who entered it', line, None, 'info') for line in entered_by(project[name])]
+    if typed:
+        rows.append(v.row('Names not kept', f'{", ".join(typed)}: what an agent enters is recorded as '
+                          'the agent\'s. A person enters the opinion of a person', None, 'warn'))
     rows += [v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in refusing(project.report_check, name)]
     return [v.reading(f'Flash report {name}', rows)]
@@ -1017,6 +1014,7 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
     rows.append(v.row('Before issue', 'every required field entered' if not owed
                       else 'still to enter: ' + ', '.join(owed), None,
                       'pass' if not owed else 'warn'))
+    rows += [v.row('Not a person\'s', line, None, 'warn') for line in unsettled(report, project)]
     return [v.reading(f'Identity of {name}', rows)]
 
 
