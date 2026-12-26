@@ -24,7 +24,7 @@ the level asked for and predicted from the model in hand: a gauge can still read
 Experiment.
 
 In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
-must all be true before that changes, and not all of them are yet:
+must all be true before that changes, and the third is not yet:
 
 1. This guide states two limits as limits: a jump between two states at one drive level can not be foreseen
    by any protection, and a moderate excess of 5 to 8 dB with several drives can last about 10 seconds
@@ -32,7 +32,9 @@ must all be true before that changes, and not all of them are yet:
    the typed ceiling is built. An earlier form of this condition asked for an over-test experiment that kept to every line. It
    was scored and did not: one burst stayed 6 dB or more over for 10 s against a line of 8. No further
    experiment is planned. See The Over-Test Experiment.)
-2. The climb itself has passed on a bench, in an electrical loopback.
+2. The climb itself has passed on a bench, in an electrical loopback. (Done on 2026-12-25, on a data acquisition
+   chassis with its outputs wired to its inputs, no shaker and no article. What it showed, and what a wire can not
+   show, is under What Is Not Proven.)
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
    choosing, at a ceiling the owner sets.
 4. On hardware the climb never plays above a ceiling that a person typed for that article, and this guide
@@ -235,7 +237,9 @@ around it, so an anti-resonance in the model cannot call for a spike.
 
 The response comes some samples after its drive: what the station holds in its buffers, and the article's own answer. The
 drives are moved by that delay before they are paired with the responses. It is found in the first survey, on the last 8192
-samples however short the frame, and can be up to 4096 samples. Until the record is that long the survey does not start to
+samples however short the frame, and can be up to 4096 samples more than the drive the station holds itself. A station that holds drive
+itself starts its outputs a few milliseconds apart from its inputs, by another amount at each start; there the delay is found again at the start of every
+survey and burst. Until the record is that long the survey does not start to
 average, which takes 8 seconds at 1024 Hz. After every change of level the engine waits one frame length, or twice the delay
 when that is longer.
 
@@ -358,7 +362,7 @@ of its level or survey.
 
 ## What Is Not Proven
 
-Every figure here is from simulation. Where a figure is from structures used for development it says so; the
+Every figure here is from simulation, but for those of the electrical loopback under What Is Not Proven. Where a figure is from structures used for development it says so; the
 others were scored on seeds chosen, and against lines fixed, before the run.
 
 - **The worst single line of a burst is not bounded in general, and cannot be.** An independent review found this, and it
@@ -396,8 +400,19 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   resonances are steep and lightly damped: on 9 of 12 of those a change in the last bit of one sample grew to 8 to 61 percent of the response. A real station will not repeat like that.
   Read the levels and the verdicts of a run, not the end of a single burst, and expect a second run to take other steps to the same model.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
-  their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
-  been made.
+  their gauges are clean. Nothing has been run on a real article or a shaker.
+- **The climb has run on hardware only into a wire.** On 2026-12-25 it was run twice on a data acquisition chassis in electrical
+  loopback, outputs wired to inputs, with no shaker and no article, by a build made for the bench only that is in no release. Both
+  climbs completed, with six levels, each as predicted. The level played was within 0.134 dB of the level asked for, and the stored
+  response within 0.035 dB of the stored model. A stop was quiet 1.16 s after it was asked for, an abort in 0.29 s, and
+  an overload cut the drives and named its channel. A wire shows nothing about an article that changes with level: none of the
+  figures above for such structures is any better known for it.
+- **The range in the channel table is not a limit on the drive.** It chooses the range the output is opened with. On a data
+  acquisition chassis that is the narrowest range of the output that covers the row, and a row the output can not play is refused
+  by name. An output with one range plays all of it whatever its row says, and nothing cuts the drive at the row. What limits the
+  drive is each drive's own ceiling in the configuration, the ceiling a person types for the article, and the protections above.
+- **The time a run says it drove for is exact only for a part that ended by itself or by a stop.** After an abort, a trip or a fault
+  it is the most the station can have played: what it had accepted, of which it then dropped the rest.
 - **A closing survey that sets a gauge aside says nothing of the article at that gauge.** A resonance that only that gauge sees and that moved out of the band reads the same as a gauge that came off.
 - **The closing survey reports a difference and its size. It can not tell an article that comes back slowly from one that was changed for good.** It waits 300 seconds of
   drive at most. An article that has not begun to come nearer by then reads as different at the end of the run, whatever it does later; a survey taken again later shows it. One that was changed for

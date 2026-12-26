@@ -148,6 +148,12 @@ them, in control or not.
 - **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
   How finely it is read is not worked out, so a difference is not stated as a change.
 
+- **Protections** has the three protections and the ceiling. When a person typed the ceiling for the
+  article, **Lower the Ceiling** is there while the run is live, also at a hold. It asks for the new
+  ceiling, your name and a reason, and it only goes down: a higher one needs a new run. A burst over the
+  new ceiling comes down at the next frame, and no later one passes it. A ceiling under the level of the
+  surveys stops the run. The last one is shown with who lowered it and why.
+
 ## A Hold
 
 After an abrupt step, or anything else the run may not decide alone, the drives go to zero and the
