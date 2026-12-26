@@ -580,7 +580,8 @@ const ITEM_WORDS: Record<string, string> = {
 	'sensor.serial': 'sensor serial number',
 	calibration_record_sha256: 'calibration record',
 	part_number: 'part number',
-	amplifier_gains: 'amplifier settings'
+	amplifier_gains: 'amplifier settings',
+	sample_rate: 'sample rate'
 };
 
 /** A phrase of the service's with its item names as the form writes them. */
@@ -597,6 +598,12 @@ export function differenceWords(i: MimoModelIdentityItem): { where: string; mode
 	const name = ITEM_WORDS[i.name] ?? i.name.replace(/[._]/g, ' ');
 	const part = `${ITEM_PARTS[i.part] ?? i.part}${i.channel !== undefined ? ` ${i.channel}` : ''}`;
 	return { where: i.part === 'design' || i.part === 'unit' || i.part === 'declared' ? sentence(`${i.part === 'design' && i.name === 'name' ? 'design' : name}`).slice(0, -1) : `${part}: ${name}`, model: i.model ?? 'Not stated', test: i.test ?? 'Not stated' };
+}
+
+/** A test at another sample rate than the model's can read as a change with nothing touched. */
+export function rateWords(differences: MimoModelIdentityItem[] | undefined): string | null {
+	const d = differences?.find((x) => x.part === 'station' && x.name === 'sample_rate');
+	return d ? `The model was measured at ${d.model} and this test samples at ${d.test}. The response can read differently for that alone, with nothing touched. Sample at the model's rate to compare like with like.` : null;
 }
 
 /** The level read, of those stored. */

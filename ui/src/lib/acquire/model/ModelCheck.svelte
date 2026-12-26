@@ -17,6 +17,7 @@
 		oneGaugeWords,
 		onlyInRegister,
 		plainWords,
+		rateWords,
 		MODE_WORDS,
 		VERDICT_WORDS,
 		answerOf,
@@ -223,6 +224,7 @@
 						{#each c.sorting.filter((x) => !(moved && (x.pattern === 'resonance_appeared' || x.pattern === 'resonance_gone'))) as x, i (i)}<li>{sentence(sortingWords(x, c))}</li>{/each}
 						{#if r.resonances_appeared.length && !moved}<li data-testid="model-unmatched">It matches no resonance the model lists: a stored one may have moved there. A model stored from a test lists none.</li>{/if}
 						{#if extent}<li>{extent}</li>{/if}
+						{#if rateWords(m.identity.differences)}<li data-testid="model-rate">{rateWords(m.identity.differences)}</li>{/if}
 					</ul>
 				{/if}
 				<table class="aq-table reading" data-testid="model-reading">

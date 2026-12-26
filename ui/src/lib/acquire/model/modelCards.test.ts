@@ -312,6 +312,22 @@ describe('choosing the model', () => {
 		expect(refusedWords(c, table, true)).toMatch(/^The model's Base is at another node or direction/);
 	});
 
+	it('says that the model was measured at another sample rate, before the run and beside a change it can explain', () => {
+		const rate = { part: 'station', name: 'sample_rate', outcome: 'differs' as const, model: '4096 Hz', test: '8192 Hz' };
+		const c = structuredClone(PREVIEW.comparison!);
+		const said = /measured at 4096 Hz and this test samples at 8192 Hz/;
+		const before = () => text(render(ModelSource, { props: { model: choosing({ comparison: c }).model } }).body);
+		expect(before()).not.toMatch(said);
+		c.identity.differences = [rate];
+		expect(before()).toMatch(said);
+		expect(before()).toMatch(/Station: sample rate/);
+		const m = copy();
+		const last = m.checks.at(-1)!;
+		last.verdict = 'changed';
+		m.identity.differences = [rate];
+		expect(text(render(ModelCheck, { props: { model: screen({ state: 'running', phase: 'model_check', model: m }).model } }).body)).toMatch(said);
+	});
+
 	it('says before the run that a model with under half of the lines gives no verdict', () => {
 		const shown = (known: number) => {
 			const c = structuredClone(PREVIEW.comparison!);

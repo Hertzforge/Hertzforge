@@ -13,7 +13,7 @@
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -195,6 +195,7 @@
 						{/if}
 						{#if cannot}<p class="aq-notice warn aq-small" data-testid="model-would-refuse"><span><strong>{cannot}</strong> Compare can still be tried: it uses nothing of the model.</span></p>{/if}
 						<p class="aq-small">{setup.text}</p>
+						{#if rateWords(compared.identity.differences)}<p class="aq-notice warn aq-small" data-testid="model-rate">{rateWords(compared.identity.differences)}</p>{/if}
 						{@render differences(compared.identity)}
 						{#if compared.lines && compared.lines.known < compared.lines.band}{@const half = compared.lines.known * 2 < compared.lines.band}<p class={half ? 'aq-notice warn aq-small' : 'aq-small'} data-testid="model-lines">The model has {compared.lines.known} of the test's {compared.lines.band} lines.{half ? ' A check needs half of them for a verdict, so it would read Not Judged. Use a test in the band the model was measured in, or measure the model over this band.' : ''}</p>{/if}
 					{:else}

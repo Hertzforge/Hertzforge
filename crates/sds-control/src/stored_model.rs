@@ -335,6 +335,23 @@ pub fn with_places(said: String, c: &IdentityComparison) -> String {
     }
 }
 
+/// `standing`'s comparison as data. A model measured at another sample rate than the test's is
+/// among the differences: its response may read otherwise with nothing touched. It is not of the
+/// setup, so it neither refuses the model nor makes the setup another.
+fn compared_json(standing: &Standing, model_hz: f64, test: &Test) -> Value {
+    let mut v = comparison_json(standing);
+    let test_hz = 2.0 * (test.lines as f64 - 1.0) * test.grid.df_hz;
+    if (model_hz / test_hz - 1.0).abs() > 1e-6 {
+        if let Some(d) = v["differences"].as_array_mut() {
+            d.push(
+                json!({"part": "station", "name": "sample_rate", "outcome": "differs",
+                          "model": format!("{model_hz} Hz"), "test": format!("{test_hz} Hz")}),
+            );
+        }
+    }
+    v
+}
+
 /// 10 log10 of the mean of each rms over its reference, squared.
 pub fn overall_db(rms: &[f64], reference: &[f64]) -> f64 {
     let ratios = rms.iter().zip(reference).map(|(a, r)| (a / r).powi(2));
@@ -351,6 +368,8 @@ pub struct Loaded {
     pub test: Arc<Test>,
     pub standing: Standing,
     own: IdentityRecord,
+    /// The sample rate the model was measured at.
+    model_hz: f64,
     gates: Gates,
     level: usize,
     levels: usize,
@@ -785,6 +804,7 @@ impl Loaded {
             refreshes: Refreshes::default(),
             burst: std::sync::OnceLock::new(),
             own,
+            model_hz: h.grid.sample_rate_hz,
             standing: st,
             test,
             request,
@@ -1251,7 +1271,7 @@ impl Loaded {
             "burst": self.burst_json(),
             "declared_by": self.request.untouched.as_ref().map(|why| json!({
                 "by": self.request.by, "reason": why})),
-            "identity": comparison_json(&self.standing),
+            "identity": compared_json(&self.standing, self.model_hz, &self.test),
         })
     }
 }
@@ -2034,7 +2054,7 @@ impl Previewed {
                     .map_err(unreadable)?;
                 json!({
                     "run_id": f.run_id,
-                    "identity": comparison_json(&st),
+                    "identity": compared_json(&st, h.grid.sample_rate_hz, f),
                     "cannot_stand_in_because": st.unusable,
                     "lines": taken.map(|l| json!({"known": l.covered.len(),
                                                   "band": l.band_lines()})),
@@ -2124,6 +2144,31 @@ mod tests {
         assert!((hann - 0.947).abs() < 0.002, "{hann}");
         assert_eq!(frame_worth(Window::Boxcar, 0.0), 1.0);
         assert!(frame_worth(Window::Hann, 0.75) < 0.6);
+    }
+
+    #[test]
+    fn a_model_of_another_sample_rate_is_said_and_neither_refused_nor_another_setup() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let own = m.identity_record().unwrap();
+        let rate = m.header().grid.sample_rate_hz;
+        let mut test = own_test(&m, "sim");
+        let shown = |test: &Test| {
+            let st = test.standing(&own, true).unwrap();
+            assert_eq!((st.state, st.unusable.len()), (SetupState::Same, 0));
+            let v = compared_json(&st, rate, test);
+            let all = v["differences"].as_array().unwrap().clone();
+            let of_rate = all.into_iter().filter(|d| d["name"] == "sample_rate");
+            of_rate.collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&test), Vec::<Value>::new());
+        test.lines = 129;
+        let said = shown(&test);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(
+            (&said[0]["model"], &said[0]["test"]),
+            (&json!("1024 Hz"), &json!("2048 Hz"))
+        );
     }
 
     /// The stored example's own setup as a test, on a station of `kind`, that may play what is
