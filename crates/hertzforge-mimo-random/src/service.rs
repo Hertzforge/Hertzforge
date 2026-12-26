@@ -1226,6 +1226,7 @@ impl MimoRandomService {
         if let Some(on) = self.gap_feed {
             plant.set_gap_feed(on);
         }
+        plant.set_peak_limits(self.cfg.drives.iter().map(|d| d.peak_v).collect());
         self.plant_loop = Some(plant);
         let mut lc = self.loop_cfg.clone();
         lc.cola_seed = self.cfg.seed;
@@ -1291,6 +1292,13 @@ impl MimoRandomService {
         Ok(f)
     }
 
+    /// The most output the feed after the next segment plays, seconds: the level
+    /// ramp goes on through it.
+    fn fed_seconds(&self) -> f64 {
+        let fill = |p: &PlantLoop| p.gap_fill_frames(self.synth.as_ref().map_or(1, |s| s.hop()));
+        self.plant_loop.as_ref().map_or(0, fill) as f64 / self.loop_cfg.fs_hz.max(1.0)
+    }
+
     /// Synthesize, clip, play one segment. Returns the segment and each output's
     /// drive record aligned to the response.
     fn play(
@@ -1341,6 +1349,7 @@ impl MimoRandomService {
         // fades into this record's head.
         let gap = plant.take_fed();
         let mut played_gap: Vec<f64> = Vec::new();
+        let mut peak_held = gap.as_ref().map_or(0, |g| g.peak_held);
         if let Some(g) = gap {
             let gain = match (g.ramp_base_db, ramp_base_db) {
                 (Some(from), Some(to)) => 10f64.powf((to - from) / 20.0),
@@ -1383,6 +1392,15 @@ impl MimoRandomService {
         let seg = plant.run_segment(leadin, record);
         // At once: the output's queue covers only a few tens of milliseconds.
         plant.keep_fed(filler);
+        peak_held += seg.peak_held;
+        if peak_held > 0 {
+            self.log.push(MimoEventKind::Note {
+                text: format!(
+                    "The level ramp took {peak_held} drive sample(s) over a peak level; \
+                     they were held at it."
+                ),
+            });
+        }
         self.timing.plant_ms = t1.elapsed().as_secs_f64() * 1e3;
         let played = seg.faulted.is_none() && seg.watchdog_trip.is_none();
         if self.need_lag && played {
@@ -3361,7 +3379,7 @@ impl MimoRandomService {
         let factor = self.factor_of(&self.ls.drive_full.clone(), base_db)?;
         let peak_db = self
             .ramp
-            .projected(self.loop_cfg.segment_seconds())
+            .projected(self.loop_cfg.segment_seconds() + self.fed_seconds())
             .max(base_db);
         let lift = 10f64.powf((peak_db - base_db) / 20.0);
         let (seg, drives) = self.play(&factor, Some(base_db))?;

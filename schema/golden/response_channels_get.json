@@ -77,7 +77,7 @@
     {
      "reason": "drive_channel_present",
      "channel": 3,
-     "message": "channel 3 is a drive output (sensitivity/range are advisory)"
+     "message": "channel 3 is a drive output; a hardware station checks Range x Sensitivity at arming"
     }
    ]
   }

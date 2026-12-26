@@ -4804,6 +4804,12 @@ mod tests {
         fn reserve_frames(&self) -> usize {
             410
         }
+        fn output_step_v(&self) -> Option<f64> {
+            Some(0.25)
+        }
+        fn take_stop_drive(&mut self) -> Vec<f32> {
+            vec![0.5]
+        }
         fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
             Ok(InputRead::NoDataYet)
         }
@@ -4821,9 +4827,11 @@ mod tests {
 
     /// What a run puts around its station says what the station does. One that forgets
     /// `pause` stops the output between two plays, and the next is heard at another delay;
-    /// one that forgets `reserve_frames` has the drive held twice.
+    /// one that forgets `reserve_frames` has the drive held twice. One that forgets
+    /// `take_stop_drive` or `output_step_v` leaves the station's own stop ramp, or how
+    /// finely its output is set, out of what the run knows.
     ///
-    /// RED-MUTATION: take either from any of them, and this reds with its name.
+    /// RED-MUTATION: take one of them from any of them, and this reds with its name.
     #[test]
     fn every_wrapper_passes_on_a_pause_and_the_reserve() {
         use crate::pulse::observe::{Observed, Watch};
@@ -4876,6 +4884,10 @@ mod tests {
         for (name, mut b) in all {
             assert_eq!(b.reserve_frames(), 410, "{name}");
             assert_eq!(b.held_ahead(512), 16_384 + 512 + 410, "{name}");
+            assert_eq!(b.output_step_v(), Some(0.25), "{name}");
+            // The recording has it in its own record, and hands on nothing to record twice.
+            let ramp: &[f32] = if name == "Recording" { &[] } else { &[0.5] };
+            assert_eq!(b.take_stop_drive(), ramp, "{name}");
             assert!(b.pause().unwrap(), "{name}");
             assert_eq!(stops.load(Ordering::Relaxed), 0, "{name}");
             // The end of a run may well stop its station, and that is not the pause's.

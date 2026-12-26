@@ -437,29 +437,23 @@ impl NiConfig {
         Ok(())
     }
 
-    /// Give every output row the narrowest range of its device that covers the row, and
-    /// refuse a row that none covers.
+    /// Give every output the widest range its device has, and refuse a row that asks for more.
     ///
-    /// The device's range is the most the output can play, and it may be wider than the
-    /// row: a device with one range has only that one. A device missing from `ranges` is
-    /// not chosen for (no knowledge, no refusal): its rows are opened at the default, or at
-    /// their own range when that is wider, and the driver has the last word.
+    /// Not the narrowest that holds the row: most test modules do not hold their drive to
+    /// the row, so a range chosen by it could be less than what a run commands. A device
+    /// missing from `ranges` is not chosen for (no knowledge, no refusal): its rows are
+    /// opened at the default, or at their own range when that is wider, and the driver has
+    /// the last word.
     pub fn choose_ao_ranges(&mut self, ranges: &[AoDeviceRanges]) -> Result<(), NiError> {
         for a in &mut self.ao_assignments {
-            let asked = a.row_v.unwrap_or(DEFAULT_AO_RANGE_V);
+            let asked = a.row_v.unwrap_or(0.0);
             let dev = crate::ffi::device_of(&a.physical);
             let Some(has) = ranges.iter().find(|r| r.device == dev) else {
                 a.range_v = asked.max(DEFAULT_AO_RANGE_V);
                 continue;
             };
-            let covers = |v: &f64| asked <= v * (1.0 + 1e-9);
             let widest = has.volts.iter().copied().fold(0.0, f64::max);
-            if let Some(v) = has.volts.iter().copied().filter(covers).reduce(f64::min) {
-                a.range_v = v;
-                continue;
-            }
-            // One no row speaks for has nothing to refuse: the most the device has.
-            if a.row_v.is_none() && widest > 0.0 {
+            if widest > 0.0 && asked <= widest * (1.0 + 1e-9) {
                 a.range_v = widest;
                 continue;
             }
@@ -1154,21 +1148,29 @@ mod tests {
     }
 
     #[test]
-    fn an_output_is_opened_at_the_narrowest_range_that_covers_its_row() {
-        let two = device(&[(-10.0, 10.0), (-5.0, 5.0), (0.0, 1.0)]);
-        for (row, opened) in [(0.5, 5.0), (5.0, 5.0), (5.1, 10.0), (10.0, 10.0)] {
+    fn an_output_is_opened_at_the_widest_range_its_device_has() {
+        let several = device(&[(-5.0, 5.0), (-10.0, 10.0), (-0.3, 0.3), (0.0, 20.0)]);
+        // A row that says nothing (0 V, or less) picks no narrow range either.
+        for row in [0.1, 0.5, 5.0, 5.1, 10.0, 0.0, -5.0] {
             let mut c = drive_of(row);
-            c.choose_ao_ranges(&two).unwrap();
-            assert_eq!(c.ao_assignments[0].range_v, opened, "a row of {row} V");
+            c.choose_ao_ranges(&several).unwrap();
+            assert_eq!(c.ao_assignments[0].range_v, 10.0, "a row of {row} V");
         }
-        // Each row on its own, though they share a device.
-        let mut c = drive_of(2.0);
-        let mut other = drive_of(8.0).ao_assignments.remove(0);
-        other.physical = "Mod2/ao1".into();
-        c.ao_assignments.push(other);
-        c.choose_ao_ranges(&two).unwrap();
-        let opened: Vec<f64> = c.ao_assignments.iter().map(|a| a.range_v).collect();
-        assert_eq!(opened, [5.0, 10.0]);
+    }
+
+    #[test]
+    fn a_drive_row_without_a_sensitivity_or_a_range_opens_no_narrow_output() {
+        for (range, sensitivity) in [(10.0, 0.0), (0.0, 1000.0), (-5.0, 1000.0)] {
+            let mut drive = row(2, ChannelRole::Drive);
+            (drive.range_max, drive.sensitivity_mv_per_eu) = (range, sensitivity);
+            let t = table(vec![row(1, ChannelRole::Control), drive]);
+            let mut c = plan_from_table(&t, &ins(1), &["Mod2/ao0".into()]).unwrap();
+            c.choose_ao_ranges(&device(&[(-10.0, 10.0), (-1.0, 1.0)]))
+                .unwrap();
+            assert_eq!(c.ao_assignments[0].range_v, 10.0, "{range} x {sensitivity}");
+            c.choose_ao_ranges(&[]).unwrap();
+            assert_eq!(c.ao_assignments[0].range_v, DEFAULT_AO_RANGE_V);
+        }
     }
 
     #[test]

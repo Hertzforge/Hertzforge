@@ -39,6 +39,11 @@ hertzforge-random       tests/sysid_protection.rs              a_level_the_ceili
 hertzforge-mimo-random  src/guards.rs                          caps_hold_each_drive_and_keep_coherence                   drive-ceiling  each multiple-output drive is capped without breaking coherence
 hertzforge-mimo-random  src/guards.rs                          a_ceiling_scales_only_its_drive                           drive-ceiling  a drive ceiling scales only its own drive
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_runaway_law_is_held_by_the_caps_and_the_ceilings        drive-ceiling  a runaway multiple-output law is held at its caps and ceilings
+hertzforge-random       tests/gap_feed.rs                      a_climbing_level_takes_no_sample_over_the_peak_limit      drive-ceiling  a level that climbs through a segment and the feed after it sends no sample over the output's peak
+hertzforge-random       tests/gap_feed.rs                      an_instant_level_step_during_the_feed_takes_no_sample_over_the_peak_limit  drive-ceiling  a level step with no ramp, taken while the output is fed, sends no sample over its peak
+hertzforge-random       tests/gap_feed.rs                      a_cold_starts_lead_in_takes_no_sample_over_the_peak_limit  drive-ceiling  the drive ahead of a cold start is held at the output's peak
+hertzforge-mimo-random  tests/peak_limits.rs                   a_climb_to_level_sends_no_sample_over_a_drives_peak_level  drive-ceiling  a multiple-output climb to level sends no sample over a drive's peak level
+hertzforge-mimo-random  tests/peak_limits.rs                   the_drive_rms_judged_in_a_climb_counts_the_feed_after_the_segment  drive-ceiling  the rms held against a drive abort counts the climb through the feed
 hertzforge-sine         tests/law_guards.rs                    a_law_raising_the_drive_while_the_notch_holds_it_stays_under_the_ceiling  drive-ceiling  a Sine law cannot push the drive past the ceiling
 hertzforge-sine         tests/law_guards.rs                    a_first_drive_at_the_ceiling_is_bounded_by_the_prediction  drive-ceiling  the first Sine drive is bounded by its prediction
 hertzforge-sine         tests/control.rs                       drive_guard_verdicts                                      drive-ceiling  the Sine drive guard's verdicts
@@ -772,8 +777,12 @@ sds-control  src/model_finder/hardware_tests.rs  no_station_is_opened_without_a_
 sds-control  src/model_finder/hardware_tests.rs  a_ceiling_lowered_in_the_climb_holds_on_the_station  drive-ceiling  a ceiling lowered in a climb on a station holds for all that is played after it, and is not raised
 sds-control  src/model_finder/hardware_tests.rs  a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator  drive-ceiling  a climb on a station plays that station, and nothing over the ceiling a person typed
 sds-control  src/model_finder/run_tests.rs  a_requested_abort_is_not_called_the_stations_fault  drive-abort  the log names an abort a person asked for as that and a fault as the station's
-hertzforge-hal-ni  src/config.rs  an_output_is_opened_at_the_narrowest_range_that_covers_its_row  drive-ceiling  an analog output is opened at the narrowest range that covers its channel table row
+hertzforge-hal-ni  src/config.rs  an_output_is_opened_at_the_widest_range_its_device_has  drive-ceiling  an analog output is opened at the widest range its device has, never one narrower than a run may command
 hertzforge-hal-ni  src/config.rs  an_output_row_its_device_can_not_play_is_refused_by_name  drive-ceiling  a drive row over what its output can play is refused by name
+hertzforge-hal-ni  src/config.rs  a_drive_row_without_a_sensitivity_or_a_range_opens_no_narrow_output  drive-ceiling  a drive row that gives no range in volts picks no narrow output range
+hertzforge-hal-ni  src/backend.rs  a_drive_row_over_its_output_is_refused_before_an_output_task_is_made  arm-gate  a drive row over its output's range is refused before an output task exists
+hertzforge-hal-ni  src/backend.rs  a_sample_past_the_opened_range_is_held_at_it_and_counted  drive-ceiling  a sample past the opened range is held at it after the calibration's correction, and counted
+hertzforge-hal-ni  src/backend.rs  the_taper_starts_from_the_last_frame_accepted_never_a_refused_one  stop-ramp  the shutdown taper starts from the last frame the device accepted
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
@@ -1093,7 +1102,7 @@ hertzforge-hal-lanxi    tests/outputs.rs                      a_paused_output_is
 hertzforge-sine         tests/tracking_delay_comp.rs           a_correction_not_heard_yet_is_not_made_again              divergence     the Sine level does not swing on a station that holds a second of drive
 hertzforge-sine         tests/tracking_delay_comp.rs           the_drive_holds_until_the_first_of_it_is_heard_in_full    divergence     Sine does not raise its drive on a response half heard
 hertzforge-sine         tests/notch_lookahead.rs               a_cut_not_heard_yet_is_not_made_again                     divergence     Sine's notch does not swing the drive on a station that holds a second of it
-sds-control             src/mimo/adapter.rs                    every_wrapper_passes_on_a_pause_and_the_reserve           abort-to-zero  an abort that comes while a run pauses its station is an abort, in every wrapper
+sds-control             src/mimo/adapter.rs                    every_wrapper_passes_on_a_pause_and_the_reserve           abort-to-zero  an abort that comes while a run pauses its station is an abort, in every wrapper; each passes on the station's own stop ramp
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
@@ -1267,6 +1276,7 @@ sds-control             tests/stored_model_edges.rs           a_hold_raised_afte
 sds-control             tests/stored_model_edges.rs           a_folder_given_another_model_keeps_that_models_ledger  authority  a run never writes in, or sets aside, the ledger of a model that took its own model's place in the folder
 sds-control             src/mimo/model.rs                      no_ledger_is_begun_for_a_model_that_is_not_in_the_folder  authority  no check is counted beside a model it was not a check of
 sds-control             src/mimo/model.rs                      no_ledger_is_begun_beside_a_model_that_cannot_be_read  authority  no check is counted beside a model that cannot be read, which may be another
+sds-control             src/mimo/model.rs                      a_ledger_put_aside_is_missed_until_the_new_one_has_its_entry  authority  a service that goes down while an unusable ledger is put aside leaves the next run waiting for a person
 sds-control             src/mimo/model.rs                      a_model_is_read_while_its_ledger_is_written  authority  which model a folder holds can be read while its ledger is written, on Windows too, and two services write it one after the other
 hertzforge-twr          tests/held_model.rs                    a_burst_after_a_run_starts_from_zero_drive  abort-to-zero  a check after a TWR run starts from zero drive, with nothing left of the run's
 hertzforge-twr          tests/held_model.rs                   a_burst_is_never_louder_than_the_model_the_identification_or_the_test  arm-gate  a TWR check burst is never louder than the model was measured at or the identification
@@ -1339,3 +1349,4 @@ hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_type
 hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises
 sds-control  src/model_finder/run_tests.rs  a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state  arm-gate  a second release of a Model Finder hold is refused and never answers the next hold
 sds-control             src/mimo/holds.rs                     a_register_that_is_put_aside_is_never_missed_by_a_reader  arm-gate  a start meets the damaged register of holds or the one that replaces it, never none
+sds-control  src/model_finder/run_tests.rs  a_release_left_from_an_earlier_hold_does_not_answer_the_next  arm-gate  a release whose caller gave up waiting never answers a later hold, which nobody has looked at

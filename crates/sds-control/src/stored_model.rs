@@ -1367,6 +1367,8 @@ pub struct ModelRun<B> {
     compared: bool,
     /// The burst that is playing: its part, the time left and the last readings.
     playing: Value,
+    /// The ledger was set aside, and the next entry begins a new one.
+    anew: bool,
     /// What else is shown of the check being written.
     beside: Map<String, Value>,
     /// The comparisons of a start at level.
@@ -1422,6 +1424,7 @@ impl<B> ModelRun<B> {
             before: None,
             compared: false,
             playing: Value::Null,
+            anew: false,
             answer: None,
             recorded: true,
             unrecorded: String::new(),
@@ -1681,6 +1684,7 @@ impl<B> ModelRun<B> {
                 match set_aside(&l.request.path, &l.content_hash) {
                     Ok(None) => {}
                     Ok(Some((why, kept))) => {
+                        self.anew = true;
                         let kept = kept.map_or_else(String::new, |p| {
                             format!(" It is kept as {}.", p.display())
                         });
@@ -1804,8 +1808,15 @@ impl<B> ModelRun<B> {
         for (k, v) in std::mem::take(&mut self.beside) {
             shown[k] = v;
         }
+        let anew = std::mem::take(&mut self.anew);
         let l = &self.loaded;
-        let kept = record(&l.request.path, &l.content_hash, &l.holds, &result.entry);
+        let kept = record(
+            &l.request.path,
+            &l.content_hash,
+            &l.holds,
+            &result.entry,
+            anew,
+        );
         let (seq, fault) = match &kept.ledger {
             Ok((seq, None)) => (Some(*seq), None),
             Ok((seq, Some(e))) => (

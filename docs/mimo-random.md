@@ -587,9 +587,17 @@ The controller also ends a run on its own:
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
 | Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
-| Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
+| Drive voltage | A drive's rms beyond its abort level |
 | Kinematic and input overload | As in single-output Random |
 | Law fault | Too many unusable law calls in a row: the run ends in a controlled stop |
+
+No sample is sent to an output over its drive's peak level. Each loop's drive is clipped there when
+it is synthesized, and again on its way out, after the level ramp has scaled it, because a level that
+climbs during a loop raises a drive that was synthesized at the lower one. The second clip acts on the
+loop's own drive, on the drive that keeps the output fed between two loops, and on the drive ahead of
+a start from rest. The run's log says how many samples it held. The clip is not a trip: the run goes
+on. While the level climbs, the rms that is held against the abort level is the one the climb reaches
+by the end of the loop and of the drive fed after it.
 
 The error the divergence judgement reads depends on the law. For a law that controls every line it
 is each control's error line by line. The built-in band-average law sets one level per band and

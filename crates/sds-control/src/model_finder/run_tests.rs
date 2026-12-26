@@ -514,6 +514,47 @@ fn a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state
     b.until("finished");
 }
 
+/// A release whose caller gave up waiting stays in the queue. It answers the hold it was given
+/// for, and never the next one, which nobody has looked at.
+/// Mutation: take the guard on the hold's number out of `wait_at`.
+#[test]
+fn a_release_left_from_an_earlier_hold_does_not_answer_the_next() {
+    let mut noise = noise();
+    let scatter = move |_: &Seen, x: &mut [f32]| {
+        let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        x.iter_mut().for_each(|v| *v += 3.0 * rms * noise());
+    };
+    let mut few = configuration();
+    few["levels"]["burst_frames"] = json!(8);
+    let b = Bench::started("late-release", few, move |_| Box::new(scatter));
+    b.until("held");
+    let first = b.run.hold_number();
+    let go_on = |why: &str| b.run.release(Release::Continue, why.into(), person("A"));
+    go_on("It was looked at").unwrap();
+    (b.run).left_in_the_queue(first, "The one that came late", person("B"));
+    let end = Instant::now() + Duration::from_secs(120);
+    let ignored = || {
+        b.log()
+            .contains("by B at Bench was given for an earlier hold")
+    };
+    while !ignored() {
+        let v = b.run.view();
+        assert!(v.state != "finished", "{:#}", v.json["released"]);
+        assert!(Instant::now() < end, "{:#}", v.json);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(b.run.hold_number() > first);
+    let v = b.until("held");
+    let released = v["released"].as_array().unwrap();
+    assert_eq!(released.len(), 1, "{released:?}");
+    // One that is given for this hold is taken.
+    let done = b
+        .run
+        .release(Release::EndClimb, "Enough".into(), person("A"));
+    done.unwrap();
+    assert_eq!(b.until("finished")["end"]["reason"], "ended_at_hold");
+}
+
 /// It stood still through a survey while the time driven went up beside it.
 #[test]
 fn the_drive_still_to_come_counts_down_through_a_survey() {

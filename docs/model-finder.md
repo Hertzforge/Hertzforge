@@ -433,10 +433,12 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   response within 0.035 dB of the stored model. A stop was quiet 1.16 s after it was asked for, an abort in 0.29 s, and
   an overload cut the drives and named its channel. A wire shows nothing about an article that changes with level: none of the
   figures above for such structures is any better known for it.
-- **The range in the channel table is not a limit on the drive.** It chooses the range the output is opened with. On a data
-  acquisition chassis that is the narrowest range of the output that covers the row, and a row the output can not play is refused
-  by name. An output with one range plays all of it whatever its row says, and nothing cuts the drive at the row. What limits the
-  drive is each drive's own ceiling in the configuration, the ceiling a person types for the article, and the protections above.
+- **The range in the channel table is not a limit on the drive.** A data acquisition chassis opens each output at the
+  widest range the output has, whatever the row says, and refuses by name, when the station arms, a row whose range in volts (Range x
+  Sensitivity) is more than that. A sample past the output's own range is held at it, and the count is in the service log. Nothing
+  cuts the drive at the row. Of the test modules that drive, only Explorer, Playback and
+  Modal Test refuse a drive ceiling over the number in the row's Range; Model Finder and every other one do not. What limits the drive here is each drive's own ceiling in the
+  configuration, the ceiling a person types for the article, and the protections above.
 - **The time a run says it drove for is exact only for a part that ended by itself or by a stop.** After an abort, a trip or a fault
   it is the most the station can have played: what it had accepted, of which it then dropped the rest.
 - **A closing survey that sets a gauge aside says nothing of the article at that gauge.** A resonance that only that gauge sees and that moved out of the band reads the same as a gauge that came off.

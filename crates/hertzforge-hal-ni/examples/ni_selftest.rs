@@ -554,7 +554,7 @@ fn stream(args: &Args, devices: &[DiscoveredDevice], c: &mut Checks) {
         );
         return;
     }
-    c.pass("open(): both tasks built");
+    c.pass("open(): the input task built");
 
     // --- what open() actually decided ---
     let caps = b.caps();
@@ -656,17 +656,7 @@ fn stream(args: &Args, devices: &[DiscoveredDevice], c: &mut Checks) {
         }
     }
 
-    // The regeneration assertion. A regenerating AO looping a stale buffer while
-    // the plots stay alive is the sim-leak shape in hardware clothes.
     if n_out > 0 {
-        match b.regen_mode_readback() {
-            Some(v) => c.check(
-                v == val::DO_NOT_ALLOW_REGEN,
-                "AO regeneration mode reads back as DoNotAllowRegen",
-                format!("read {v}, expected {}", val::DO_NOT_ALLOW_REGEN),
-            ),
-            None => c.fail("AO regeneration readback", "no value was recorded"),
-        }
         match caps.output_buffer {
             Some(ob) => c.check(
                 ob.min_lookahead_frames as usize == lookahead,
@@ -680,6 +670,20 @@ fn stream(args: &Args, devices: &[DiscoveredDevice], c: &mut Checks) {
     if let Err(e) = b.arm() {
         c.fail("arm()", e);
         return;
+    }
+
+    // The regeneration assertion. A regenerating AO looping a stale buffer while
+    // the plots stay alive is the sim-leak shape in hardware clothes. After the arm:
+    // with no channel table given, that is where the output task is built.
+    if n_out > 0 {
+        match b.regen_mode_readback() {
+            Some(v) => c.check(
+                v == val::DO_NOT_ALLOW_REGEN,
+                "AO regeneration mode reads back as DoNotAllowRegen",
+                format!("read {v}, expected {}", val::DO_NOT_ALLOW_REGEN),
+            ),
+            None => c.fail("AO regeneration readback", "no value was recorded"),
+        }
     }
 
     // --- prefill: whatever is written before start() IS the prefill ---

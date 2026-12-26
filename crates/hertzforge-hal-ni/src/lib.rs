@@ -70,6 +70,8 @@ mod timer_resolution;
 // every host): the MMCSS "Pro Audio" registration of the thread that reads a run.
 #[cfg(any(windows, test))]
 mod control_thread;
+#[cfg(test)]
+mod fake_daqmx;
 
 pub use backend::{DeviceIdentity, NiBackend};
 pub use clock::{
