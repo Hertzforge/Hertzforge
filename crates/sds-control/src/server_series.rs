@@ -1165,7 +1165,19 @@ impl Service {
             };
             tests.push(sheet::of_test(given, i, kept, &shown));
         }
-        Ok(sheet::whole(runner.given(), runner.table(), tests))
+        let prepared = (self.series_slot().loaded.as_ref()).map(|l| l.prepared.clone());
+        let closing = match (&runner.given().model, prepared) {
+            (ModelFrom::Stored { content_hash }, Some(at)) => {
+                let (parts, hash) = (self.series_parts(), content_hash.clone());
+                let folder = move || parts.model(&at, &hash).ok();
+                read(move || folder().and_then(|f| crate::series_parts::closing_words(&f)))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
+        Ok(sheet::whole(runner.given(), runner.table(), closing, tests))
     }
 
     /// A series is carried out on the simulator, and never beside a sequence.

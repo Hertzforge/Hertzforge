@@ -2384,7 +2384,7 @@ fn not_offered(choice: Choice, stop: &Stop) -> Refused {
     )
 }
 
-fn words(v: Verdict) -> &'static str {
+pub fn words(v: Verdict) -> &'static str {
     match v {
         Verdict::Current => "Current",
         Verdict::Drifted => "Drifted",

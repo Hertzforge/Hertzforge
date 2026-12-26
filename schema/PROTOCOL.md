@@ -184,10 +184,11 @@ smallest change that can be told, to each of the state's `resonances`, and `samp
 `differences` a stored model's `identity` lists. Since `2.3` a check's `sorting` gives
 `delay_changed` only for a delay over one sample of the slower of the two measurements
 (`docs/article-model.md`); one made before may have it for less, which says nothing of the station.
-The verdict and the rest of the reading are as they were. The analysis service's `1.5` adds
+The verdict and the rest of the reading are as they were. `model` of a series' `to_sign.sheet` says
+when the closing check of the climb that measured the model was not Current, or was not made. The analysis service's `1.5` adds
 `told_percent` and `changed` to each change `article_model.resonances` gives, worked out from the
 `f_error_hz` a model's file now has for a resonance, and `typed_words` and `means` to the `climb` of
-`article_model.read`.
+`article_model.read`, and `copies` to `article_model.timeline`.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1038,7 +1039,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `article_model.resonances` | `{"path"}` or `{"object"}` | `{"content_hash","source","made","levels","tracks"}` |
 | `article_model.exposure` | `{"path"}` or `{"object"}` | `{"content_hash","source","rows","total_s","lower_bound","level_reference"}` |
 | `article_model.directions` | `{"path"}` or `{"object"}` | `{"content_hash","source","levels"}` |
-| `article_model.timeline` | `{"path","ledger"?}` or `{"object"}` | `{"content_hash","source","newer","verdict","verdict_words","own","checks","used"}` |
+| `article_model.timeline` | `{"path","ledger"?}` or `{"object"}` | `{"content_hash","source","newer","verdict","verdict_words","own","checks","used","copies"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
@@ -2086,7 +2087,9 @@ the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
 - `article_model.timeline` is the ledger as a timeline, in words: `checks`, oldest first, each with
   `when`, `kind_words`, `setup_words`, `verdict_words`, `action_words` and `found`, a sentence for
   each thing the check found; `verdict` and `own` as `article_model.ledger` has them; and `used`,
-  the tests that took the model up. `ledger` is the ledger's file for a model in a folder, the one
+  the tests that took the model up; and `copies`, the other copies of the model in the data folder
+  with checks this one's ledger has not: `folder`, how many `checks`, and of the last of them `when`,
+  `verdict_words`, `setup` and `setup_words`. `ledger` is the ledger's file for a model in a folder, the one
   beside the folder (`<folder>.ledger.json`) when left out; with none there the model has not been
   checked.
 

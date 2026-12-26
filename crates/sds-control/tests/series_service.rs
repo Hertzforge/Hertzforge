@@ -3051,3 +3051,33 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
     assert_eq!(s["state"], "completed", "{s}");
     assert_eq!(s["runs"], json!({"done": 3, "of": 3}));
 }
+
+/// The report said it after the series had run; the person decides at the signature.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_signature_says_when_the_models_own_closing_check_was_not_current() {
+    let b = Bench::new("closing", &["step"]).await;
+    let (mut c, _) = b.service(0).await;
+    let model = |s: &Value| s["to_sign"]["sheet"]["model"].as_array().unwrap().clone();
+    assert_eq!(model(&b.load(&mut c).await).len(), 1);
+    let leave = json!({"operator": PERSON, "reason": "Another model"});
+    c.ok("series.unload", leave).await;
+    // The same measurement, with a closing check in which the article had changed.
+    let at = b.prepared().join("model").join("model.json");
+    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+    h["surveys"]["closing"] = json!({"started": {"unix": 1.8e9}, "time_at_level_s": 2.0});
+    h["surveys"]["closing_reading"] = json!({
+        "method": "example/1", "whole_band_median": 0.4,
+        "worst_third_octave": {"center_hz": 500, "value": 0.6}, "resonance_shifts": [],
+        "resonances_appeared": [], "resonances_gone": [], "significant_line_fraction": 0.9});
+    let hash = hertzforge_article_model::content_hash(&h.to_string()).unwrap();
+    h["content_hash"] = json!(hash);
+    std::fs::write(&at, h.to_string()).unwrap();
+    b.prepare(&["step"], &hash);
+    let s = b.load(&mut c).await;
+    let said = model(&s);
+    let words = said[1].as_str().unwrap();
+    assert!(
+        words.contains("read Changed") && words.contains("decide here"),
+        "{words}"
+    );
+}

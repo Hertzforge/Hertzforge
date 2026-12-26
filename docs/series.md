@@ -338,7 +338,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 
 | Rule | Step | When | What the runner does | A person may |
 |---|---|---|---|---|
-| `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model. How the closing check of a stored model read is recorded, and said when it was not Current; it stops nothing, since each test has its own check before it | |
+| `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model. How the closing check of a stored model read is recorded, and said when it was not Current, here and on the sheet a person reads before they sign; it stops nothing, since each test has its own check before it | |
 | `model_other_unit` | model | The same, but the model is of another unit of the design, or a unit is not stated | Uses the model. No test starts at level | |
 | `model_closing` | model | Model Finder finished and its closing check is not Current, or there is none | Stops | `end`, `again`, `go_on` |
 | `model_abrupt` | model | A step of the climb was abrupt | Stops | `end`, `again` |
