@@ -9,6 +9,9 @@
 	 */
 	import type { HeatmapView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import CopyImage from './CopyImage.svelte';
+	import { copyCanvas, plotBackground } from './copyImage';
+	import LinLog from './LinLog.svelte';
 	import { niceTicks } from './axes';
 	import { drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
 	import { formatFixed, formatTick, titled } from './format';
@@ -187,6 +190,13 @@
 		const at = lineAt(frequencyAt(x, lo, hi, logX, plotW), edges);
 		cursor = at === null ? null : { row: Math.min(rows - 1, Math.floor(y / rowPx)), line: Math.max(drawn.first, at) };
 	}
+
+	/** The map with its title and color scale, as an image on the clipboard. */
+	async function copyImage() {
+		const pane = canvas?.closest('[data-testid="coherence-map"]');
+		if (!canvas || !pane) return null;
+		return copyCanvas(canvas, plotBackground(canvas), undefined, view.title, { roots: [...pane.querySelectorAll('.title, .legend')], within: pane });
+	}
 </script>
 
 <div class="map" data-testid="coherence-map" data-rows={rows} data-lines={lines} style:min-height="{minHeight}px">
@@ -206,11 +216,8 @@
 			<span class="bar" style:background={sequentialGradient(tk)}></span>
 			<span class="lab">1</span>
 		</div>
-		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">
-			<span class="lbl">{view.x.label}</span>
-			<button role="radio" aria-checked={!logX} class:on={!logX} data-testid="coherence-map-x-linear" title="Linear {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', false)}>Lin</button>
-			<button role="radio" aria-checked={logX} class:on={logX} data-testid="coherence-map-x-log" title="Log {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', true)}>Log</button>
-		</div>
+		<LinLog label={view.x.label} log={logX} testid="coherence-map-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
+		{#if drawn}<CopyImage copy={copyImage} testid="coherence-map-copy-image" what="map" />{/if}
 	</div>
 	<div class="body" bind:clientWidth={width} bind:clientHeight={height}>
 		{#if drawn}
@@ -250,7 +257,8 @@
 
 	.readout {
 		display: flex;
-		flex: 1;
+		/* its line, before it wraps under the title: squeezed, it stood one word to a line */
+		flex: 1 1 24ch;
 		flex-wrap: wrap;
 		gap: 4px 14px;
 		min-width: 0;
@@ -285,38 +293,6 @@
 
 	.legend .lab {
 		font-family: var(--font-mono);
-	}
-
-	.seg {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg .lbl {
-		padding: 0 var(--sp-2) 0 var(--sp-1);
-		font-size: var(--text-xs);
-		color: var(--text-3);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
 	}
 
 	.body {

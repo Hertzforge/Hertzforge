@@ -15,7 +15,7 @@ const rule = (css: string, selector: string) => new RegExp(`(?:^|\\n)\\s*${selec
 
 describe('what is hidden stays with what holds it', () => {
 	it('the shared switch holds its checkbox', () => {
-		const css = at('./acquire.css');
+		const css = at('../theme/base.css');
 		expect(rule(css, '.aq-switch input')).toContain('position: absolute');
 		expect(rule(css, '.aq-switch')).toContain('position: relative');
 	});

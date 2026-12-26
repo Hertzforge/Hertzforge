@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The run of a test type on the pulse page layer, on the test screen's frame: the page's plots
-	 * on their grid with the page tabs under them, and the control dock with the run's cards. The
+	 * The run of a test type, on the test screen's frame: the page's plots on their grid (or the page
+	 * itself, on a screen whose pages are whole views) with the page tabs under them, and the control dock with the run's cards. The
 	 * Run card holds the verbs that apply now, the shared ones and the test type's own, then a review
 	 * hold or the run's end as one line with its button, then any line of the type's own (a hold, the
 	 * last verb's answer). The other cards are the type's: its level, its own panels, the station.
@@ -16,6 +16,7 @@
 	import PreRunChecks from '../PreRunChecks.svelte';
 	import RunVerbs from '../RunVerbs.svelte';
 	import type { PlotBodies } from '../screen/bodies';
+	import type { DockHost, ViewPagesHost } from '../screen/dock';
 	import Dock from '../screen/Dock.svelte';
 	import PageGrid from '../screen/PageGrid.svelte';
 	import PageTabs from '../screen/PageTabs.svelte';
@@ -26,7 +27,9 @@
 
 	interface Props {
 		host: RunBarHost;
-		screen: ScreenState;
+		/** Its pages of plots, or its whole views, which `view` draws. */
+		screen: ScreenState | (DockHost & ViewPagesHost);
+		view?: Snippet;
 		/** The test ids' prefix: `<prefix>-run-view`, `<prefix>-page-view`, `<prefix>-review`. */
 		prefix: string;
 		/** The run view's data attributes. */
@@ -48,11 +51,11 @@
 		/** The type's own bodies for some of its plot types. */
 		bodies?: PlotBodies;
 		/** The run's inputs, for a plot's channel choice. */
-		channels: { index: number; name: string }[];
+		channels?: { index: number; name: string }[];
 		/** What an empty plot says. */
-		empty: (p: PlotPanel) => string;
+		empty?: (p: PlotPanel) => string;
 		/** The run has streamed: ranges held steady across frames. */
-		live: boolean;
+		live?: boolean;
 		/** Open a page in a window of its own; false when the browser refused. */
 		onpopout?: (pageId: string) => boolean;
 		/** Open the acknowledgement dialog for arming past a feasibility exceedance. */
@@ -65,7 +68,7 @@
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { host, screen, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, banner, over = null, cards, bodies, channels, empty, live, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
+	let { host, screen, view, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, banner, over = null, cards, bodies, channels = [], empty = () => '', live = false, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
 
 	const run = $derived(host.run);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
@@ -101,6 +104,7 @@
 					<div class="what">
 						<p class="head"><strong>Holding for Review</strong></p>
 						<p class="msg">{review}</p>
+						{#if !compact && !proceed.enabled && proceed.reason && proceed.reason !== review}<p class="msg" data-testid="proceed-why">{proceed.reason}</p>{/if}
 						<PreRunChecks {feasibility} />
 					</div>
 					{#if !compact}
@@ -124,6 +128,7 @@
 							<strong>{endWords}</strong>
 							{#if endWhen}<span class="when num">{endWhen}</span>{/if}
 						</p>
+						{#if !compact && !reset.enabled && reset.reason}<p class="msg" data-testid="reset-why">{reset.reason}</p>{/if}
 					</div>
 					{#if reset.visible && !compact}
 						<button class="btn" class:primary={reset.enabled} data-testid="act-reset" aria-disabled={!reset.enabled} class:off={!reset.enabled} title={reset.reason ?? 'A new run from the same setup.'} onclick={() => reset.enabled && host.reset()}>New Run</button>
@@ -142,7 +147,7 @@
 	<div class="area">
 		{#if banner}{@render banner()}{/if}
 		<div class="pageview" data-testid="{prefix}-page-view" data-page={page.id}>
-			{#if over}{@render over()}{:else}<PageGrid {screen} {card} {channels} {empty} {live} {bodies} />{/if}
+			{#if over}{@render over()}{:else if view}{@render view()}{:else if 'hooks' in screen}<PageGrid {screen} {card} {channels} {empty} {live} {bodies} />{/if}
 		</div>
 		<PageTabs {screen} {onpopout} />
 	</div>

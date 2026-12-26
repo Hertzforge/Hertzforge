@@ -7,6 +7,7 @@
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import MtwrChannels from './MtwrChannels.svelte';
@@ -48,7 +49,7 @@
 
 {#snippet nums()}
 	<div>
-		<dt>Rung</dt>
+		<dt>Step</dt>
 		<dd class="num" data-testid="run-rung">{rungWords(now)}</dd>
 	</div>
 	<div>
@@ -70,8 +71,10 @@
 		<MtwrTolerances {mt} />
 	{:else if section === 'ladder'}
 		<MtwrLadder {mt} />
-	{:else}
+	{:else if section === 'law'}
 		<MtwrLaw {mt} />
+	{:else}
+		<RunRecord host={mt} kept="The setup, the channel table, the log, the reference set's digest, the identification, the prediction, every play's results and the law's calls are still kept." />
 	{/if}
 {/snippet}
 

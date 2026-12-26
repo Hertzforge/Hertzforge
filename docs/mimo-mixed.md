@@ -119,7 +119,7 @@ drive, how near the level it must come and in how many steps, its frames and its
 gate takes the coherence gate and the condition limit. The run always holds for review after
 identification.
 
-### Laws
+### Control
 
 Five choices, each with what it means beside it.
 
@@ -136,7 +136,7 @@ Five choices, each with what it means beside it.
 - **The fill rule,** for the lines a part occupies (see "What the Floor's Law Sees Under a Part"):
   **No Error** or **Fill From the Model**.
 
-### Limits and Protections
+### Limits
 
 Limit channels with their ceilings and abort margins, the floor's envelope and divergence aborts
 (the loops and the dB a divergence is counted from), the loops to settle before the checks, the

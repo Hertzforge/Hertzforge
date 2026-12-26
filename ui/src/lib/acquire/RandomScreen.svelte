@@ -21,7 +21,7 @@
 	import ModelCard from '$lib/acquire/model/ModelCard.svelte';
 	import ModelSourceLine from '$lib/acquire/model/ModelSourceLine.svelte';
 	import ReferencePreview from '$lib/acquire/ReferencePreview.svelte';
-	import RunRecordEditor from '$lib/acquire/RunRecordEditor.svelte';
+	import RunRecord from '$lib/acquire/record/RunRecord.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
 	import SetupSummary from '$lib/acquire/SetupSummary.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
@@ -45,8 +45,9 @@
 		if (app.tests.takeFocus()) heading?.focus();
 	});
 
-	const TEST_KEYS = ['title', 'profile', 'acquisition', 'schedule', 'specification'];
+	const TEST_KEYS = ['profile', 'acquisition', 'schedule'];
 	const CONTROL_KEYS = ['control', 'limits', 'feasibility'];
+	const RECORD_KEYS = ['title', 'operator', 'article', 'notes', 'specification', 'record'];
 
 	function countUnder(prefixes: string[], map: Record<string, string[]>): number {
 		return Object.entries(map)
@@ -62,7 +63,8 @@
 		return [
 			{ id: 'station' as const, label: 'Channels', errors: rows.filter((f) => f.level === 'error').length, warnings: rows.filter((f) => f.level === 'warning').length },
 			{ id: 'test' as const, label: 'Profile & Schedule', errors: countUnder(TEST_KEYS, E), warnings: countUnder(TEST_KEYS, W) },
-			{ id: 'control' as const, label: 'Control & Limits', errors: countUnder(CONTROL_KEYS, E), warnings: countUnder(CONTROL_KEYS, W) }
+			{ id: 'control' as const, label: 'Control & Limits', errors: countUnder(CONTROL_KEYS, E), warnings: countUnder(CONTROL_KEYS, W) },
+			{ id: 'record' as const, label: 'Run Record', errors: countUnder(RECORD_KEYS, E), warnings: countUnder(RECORD_KEYS, W) }
 		];
 	});
 
@@ -224,9 +226,10 @@
 				<div class="stack">
 					<SetupSummary {acq} />
 					<ScheduleEditor {acq} />
-					<RunRecordEditor {acq} />
 				</div>
 			</div>
+		{:else if acq.tab === 'record'}
+			<div class="stack"><RunRecord host={acq} /></div>
 		{:else}
 			<div class="narrow">
 				<ModelSourceLine model={acq.model} />
@@ -387,6 +390,11 @@
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
+	}
+
+	/* the section stands clear of the setup file bar over it */
+	.body > :not(:first-child) {
+		margin-top: var(--sp-3);
 	}
 
 	.body:focus {

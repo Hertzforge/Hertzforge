@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ParamDescriptor, ProjectObject } from '$lib/protocol/types';
-import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, parseNumber, rangeHint, reconcile, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withFieldWords, withDisplayQuantities, withObjects } from './params';
+import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, parseNumber, rangeHint, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withFieldWords, withDisplayQuantities, withObjects } from './params';
 
 const tol: ParamDescriptor = { name: 'tolerance_db', label: 'Tolerance', type: 'number', unit: 'dB', default: 3, min: 0.5, max: 6, step: 0.5 };
 const avg: ParamDescriptor = { name: 'averages', label: 'Averages', type: 'integer', default: 64, min: 8, max: 512 };
@@ -264,5 +264,21 @@ describe("a row's names for its fields", () => {
 	it('make an angle no length, so a change of units keeps its number', () => {
 		const held = { x: 2, y: 45, z: 1, placement_cs: 2 };
 		expect(rescaled(withFieldWords(params, fields, held), held, 25.4)).toEqual({ x: 50.8, y: 45, z: 25.4, placement_cs: 2 });
+	});
+});
+
+describe('a field a choice governs', () => {
+	const kind: ParamDescriptor = { name: 'kind', label: 'Filter', type: 'enum', default: 'low', options: [{ value: 'low', label: 'Low-pass' }, { value: 'high', label: 'High-pass' }, { value: 'band', label: 'Band-pass' }] };
+	const edge: ParamDescriptor = { name: 'edge', label: 'Low edge', type: 'number', default: 10, min: 0, shown_with: ['kind', 'high', 'band'] };
+	it('is in the form for each choice it is listed with, and no other', () => {
+		expect(['low', 'high', 'band'].map((k) => shownNow(edge, { kind: k }))).toEqual([false, true, true]);
+		expect(shownNow(kind, {})).toBe(true);
+	});
+	it('stops the form only while it can be seen, and goes as its default when it cannot be mended', () => {
+		expect(validateAll([kind, edge], { kind: 'band', edge: NaN })).toHaveProperty('edge');
+		expect(validateAll([kind, edge], { kind: 'low', edge: NaN })).toEqual({});
+		expect(sendable([kind, edge], { kind: 'low', edge: NaN })).toEqual({ kind: 'low', edge: 10 });
+		// a usable value is kept, so a change of kind and back loses nothing
+		expect(sendable([kind, edge], { kind: 'low', edge: 25 })).toEqual({ kind: 'low', edge: 25 });
 	});
 });

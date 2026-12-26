@@ -16,7 +16,7 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import MixedRecord from './MixedRecord.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import { runChannels } from '../sine/sineSetup';
 	import { clock } from '../words';
 	import MixedControl from './MixedControl.svelte';
@@ -99,7 +99,7 @@
 		</div>
 	{:else if section === 'floor'}
 		<div class="stack">
-			<ProfileEditor acq={mixed.floorHost} heading="Floor" sub="The broadband random every other part plays over, at full level. Its band is the test's band." fileName="Floor Profile" titleHint={mixedTitle(mixed.setup)} />
+			<ProfileEditor acq={mixed.floorHost} heading="Floor" sub="The broadband random every other part plays over, at full level. Its band is the test's band." fileName="Floor Profile" />
 			<section class="aq-panel" aria-labelledby="mx-ref" data-testid="mixed-reference-preview">
 				<div class="aq-head"><h2 id="mx-ref">Reference</h2><span class="aq-sub">The floor and each narrowband where it starts, at full level, as the service computed it.</span></div>
 				{#if reference}<ViewRenderer view={reference} showTitle={false} minHeight={220} />{:else}<p class="aq-small aq-muted">{mixed.checking ? 'Checking the setup.' : 'Drawn once the setup checks clean.'}</p>{/if}
@@ -123,7 +123,7 @@
 	{:else if section === 'limits'}
 		<MixedLimits {mixed} />
 	{:else}
-		<MixedRecord {mixed} />
+		<RunRecord host={mixed} titleHint={mixedTitle(mixed.setup)} kept="The setup, the channel table, the log, the parts' levels, the identification, the spectra and the laws' calls are still kept." />
 	{/if}
 {/snippet}
 

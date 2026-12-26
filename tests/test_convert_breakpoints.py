@@ -1,4 +1,4 @@
-"""Convert to PSD/CPSD on a specification written at breakpoints: the
+"""Make PSD on a specification written at breakpoints: the
 frequency spacing is chosen there, and the result is on lines.
 
 Brandon, 2026-10-30: a specification at breakpoints converted to a CPSD

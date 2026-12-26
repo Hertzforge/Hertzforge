@@ -3,25 +3,32 @@
 	 * The page tabs under the plots, as a spreadsheet's sheets: one tab a page (double-click to
 	 * rename), `+` for a new page, and at the right `+ Plot`, Arrange Evenly and the page's menu
 	 * (rename, remove, grid, update rate, linked time axes, a window of its own for another monitor).
+	 * On a screen whose pages are whole views, `+` offers their kinds, and what arranges plots is absent.
 	 */
 	import AddPlotMenu from '../plots/AddPlotMenu.svelte';
 	import { GRID_SIZES, RATES } from './layout';
 	import MenuItem from './MenuItem.svelte';
 	import Popover from './Popover.svelte';
+	import type { ViewPagesHost } from './dock';
 	import type { ScreenState } from './screen.svelte';
 
 	interface Props {
-		screen: ScreenState;
+		screen: ScreenState | ViewPagesHost;
 		/** Open a page in a window of its own; false when the browser refused to open it. */
 		onpopout?: (pageId: string) => boolean;
 	}
 	let { screen, onpopout }: Props = $props();
 
 	const page = $derived(screen.page);
-	const hasTime = $derived(screen.hooks.types.some((t) => t.time));
+	/** The screen whose pages hold plots, or null. */
+	const plots = $derived('hooks' in screen ? screen : null);
+	const kinds = $derived('pageKinds' in screen ? screen.pageKinds : null);
+	const hasTime = $derived(!!plots?.hooks.types.some((t) => t.time));
 	let nameText = $state('');
 	let nameInput = $state<HTMLInputElement | null>(null);
 	let addBtn = $state<HTMLElement | null>(null);
+	let newBtn = $state<HTMLElement | null>(null);
+	let choosing = $state(false);
 	let menuBtn = $state<HTMLElement | null>(null);
 	let adding = $state(false);
 	let menuOpen = $state(false);
@@ -60,7 +67,11 @@
 	}
 
 	function addPage() {
-		const id = screen.addPage();
+		if (kinds) {
+			choosing = !choosing;
+			return;
+		}
+		const id = plots?.addPage();
 		if (id) startRename(id);
 	}
 
@@ -113,7 +124,7 @@
 				>
 			{/if}
 		{/each}
-		<button class="btn ghost icon sm" data-testid="page-add" aria-label="Add a page" title={screen.canAddPage ? 'Add a page' : 'At most 12 pages.'} disabled={!screen.canAddPage} onclick={addPage}>
+		<button class="btn ghost icon sm" bind:this={newBtn} data-testid="page-add" aria-haspopup={kinds ? 'menu' : undefined} aria-expanded={kinds ? choosing : undefined} aria-label="Add a page" title={screen.canAddPage ? 'Add a page' : 'At most 12 pages.'} disabled={!screen.canAddPage} onclick={addPage}>
 			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
 		</button>
 	</div>
@@ -125,27 +136,37 @@
 	{/if}
 
 	<div class="tools">
-		<button class="btn ghost sm" bind:this={addBtn} data-testid="plot-add" aria-haspopup="menu" aria-expanded={adding} disabled={!screen.canAddPlot} title={screen.canAddPlot ? 'Add a plot to this page' : 'This page is full.'} onclick={() => (adding = !adding)}>
-			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-			Plot
-		</button>
-		<button class="btn ghost sm" data-testid="page-arrange" disabled={page.panels.length === 0} title="Tile this page's panels in equal rows and columns" onclick={() => screen.arrangeEvenly()}>
-			<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="1.5" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
-			Arrange Evenly
-		</button>
+		{#if plots}
+			<button class="btn ghost sm" bind:this={addBtn} data-testid="plot-add" aria-haspopup="menu" aria-expanded={adding} disabled={!plots.canAddPlot} title={plots.canAddPlot ? 'Add a plot to this page' : 'This page is full.'} onclick={() => (adding = !adding)}>
+				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+				Plot
+			</button>
+			<button class="btn ghost sm" data-testid="page-arrange" disabled={plots.page.panels.length === 0} title="Tile this page's panels in equal rows and columns" onclick={() => plots.arrangeEvenly()}>
+				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="1.5" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
+				Arrange Evenly
+			</button>
+		{/if}
 		<button class="btn ghost icon sm" bind:this={menuBtn} data-testid="page-menu" aria-haspopup="menu" aria-expanded={menuOpen} aria-label="Page menu" title="Page menu" onclick={() => (menuOpen ? closeMenu() : (menuOpen = true))}>
 			<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
 		</button>
 	</div>
 </div>
 
-{#if adding}
+{#if choosing && kinds}
+	<Popover anchor={newBtn} label="Add a page" menu up testid="page-add-pop" onclose={() => (choosing = false)}>
+		{#each kinds as k (k.id)}
+			<MenuItem label={k.words} testid="page-add-{k.id}" onclick={() => ((choosing = false), screen.addPage(k.id))} />
+		{/each}
+	</Popover>
+{/if}
+
+{#if adding && plots}
 	<Popover anchor={addBtn} label="Add a plot" align="end" up testid="plot-add-pop" onclose={() => (adding = false)}>
 		<AddPlotMenu
-			types={screen.hooks.types}
+			types={plots.hooks.types}
 			onpick={(t) => {
 				adding = false;
-				screen.addPlot(t);
+				plots.addPlot(t);
 			}}
 			onclose={() => (adding = false)}
 		/>
@@ -158,24 +179,26 @@
 			<MenuItem label="Move Left" disabled={screen.pages[0]?.id === page.id} onclick={() => screen.movePage(page.id, -1)} />
 			<MenuItem label="Move Right" disabled={screen.pages[screen.pages.length - 1]?.id === page.id} onclick={() => screen.movePage(page.id, 1)} />
 			<MenuItem label="Remove Page" danger testid="page-remove" disabled={!screen.canRemovePage} reason="The last page stays." onclick={() => (closeMenu(), screen.removePage(page.id))} />
-			<hr class="ws-sep" />
-			<div class="ws-mh">Grid</div>
-			{#each GRID_SIZES as n (n)}
-				<MenuItem kind="radio" label="{n} x {n}" checked={page.cols === n && page.rows === n} testid="page-grid-{n}" onclick={() => screen.setGrid(n)} />
-			{/each}
+			{#if plots}
+				<hr class="ws-sep" />
+				<div class="ws-mh">Grid</div>
+				{#each GRID_SIZES as n (n)}
+					<MenuItem kind="radio" label="{n} x {n}" checked={plots.page.cols === n && plots.page.rows === n} testid="page-grid-{n}" onclick={() => plots.setGrid(n)} />
+				{/each}
+			{/if}
 			<hr class="ws-sep" />
 			<div class="ws-mh">Updates</div>
 			{#each RATES as r (r)}
 				<MenuItem kind="radio" label="{r} per s" checked={screen.layout.rate === r} testid="page-rate-{r}" onclick={() => screen.setRate(r)} />
 			{/each}
-			{#if hasTime}
+			{#if plots && hasTime}
 				<hr class="ws-sep" />
-				<MenuItem kind="check" label="Link Time Axes" checked={page.linkTime} testid="page-link-time" onclick={() => screen.setLinkTime(!page.linkTime)} />
-				{#if onpopout}
+				<MenuItem kind="check" label="Link Time Axes" checked={plots.page.linkTime} testid="page-link-time" onclick={() => plots.setLinkTime(!plots.page.linkTime)} />
+			{/if}
+			{#if onpopout}
 				<hr class="ws-sep" />
 				<MenuItem label="Open in a New Window" testid="page-popout" onclick={popout} />
 			{/if}
-		{/if}
 	</Popover>
 {/if}
 

@@ -715,12 +715,12 @@ export function mixedByKey(d: Pick<MixedDraft, 'tones' | 'bands'>, items: { fiel
 /** The section a key belongs to. */
 export function mixedSectionOf(key: string): MixedSection {
 	if (/^(station|table|channel)/.test(key)) return 'station';
-	if (/^(title|profile)(\.|$)/.test(key)) return 'floor';
+	if (/^profile(\.|$)/.test(key)) return 'floor';
 	if (/^(tones|bands|parts|exclusion_hz)(\.|$)/.test(key)) return 'parts';
 	if (/^(schedule|control\.(pretest|coherence_floor|review_after_sysid))(\.|$)/.test(key)) return 'schedule';
 	if (/^(lawFloor|lawTones|guards|control|acquisition)(\.|$)/.test(key)) return 'control';
 	if (/^(limits|feasibility)(\.|$)/.test(key)) return 'limits';
-	if (/^(operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	return 'floor';
 }
 

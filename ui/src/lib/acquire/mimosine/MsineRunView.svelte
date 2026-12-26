@@ -14,7 +14,7 @@
 	import type { CardKind } from '../screen/types';
 	import MsineLawCard from './MsineLawCard.svelte';
 	import MsineLevelCard from './MsineLevelCard.svelte';
-	import MsineRunVerbs from './MsineRunVerbs.svelte';
+	import SineVerbs from '../verbs/SineVerbs.svelte';
 	import type { MimoSineStore } from './msineStore.svelte';
 	import type { MsineViewsState } from './msineViews.svelte';
 	import { identificationWords, resonanceWords } from './msineWords';
@@ -58,7 +58,7 @@
 	}
 </script>
 
-{#snippet verbs()}<MsineRunVerbs {ms} />{/snippet}
+{#snippet verbs()}<SineVerbs host={ms} />{/snippet}
 
 {#snippet notes()}
 	{#if status?.state === 'review' && !compact}

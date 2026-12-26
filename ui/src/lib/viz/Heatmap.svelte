@@ -11,6 +11,8 @@
 	 */
 	import type { HeatmapView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import CopyImage from './CopyImage.svelte';
+	import { copyCanvas, plotBackground, stacked } from './copyImage';
 	import { formatDb, formatFixed, formatTick } from './format';
 	import { abortRuns, cellAt, labelStride, rasterize, rowOrder, summaries, type HeatMode } from './heatmap';
 	import { logTicks } from './logTicks';
@@ -356,6 +358,9 @@
 		const top = next.row * rowPx;
 		if (scroller && (top < scroller.scrollTop || top + rowPx > scroller.scrollTop + scroller.clientHeight)) scroller.scrollTop = top - scroller.clientHeight / 2;
 	}
+
+	/** The whole map, rows out of view included, over its frequency axis, as an image on the clipboard. */
+	const copyImage = async () => (canvas && axis ? copyCanvas(stacked([canvas, axis]), plotBackground(canvas), undefined, view?.title) : null);
 </script>
 
 <div class="heatmap" bind:this={host} data-testid="heatmap" data-rows={rows} data-cols={cols} data-draw-ms={drawMs.toFixed(2)}>
@@ -382,6 +387,7 @@
 				<span class="lab">1</span>
 			{/if}
 		</div>
+		{#if view && rows}<CopyImage copy={copyImage} testid="heatmap-copy-image" what="map" />{/if}
 	</div>
 	<div class="colhead" style:padding-left="{LEFT}px">
 		<span class="grow">{view ? `${rows} ${mode === 'error' ? 'controls' : 'pairs'}, ${cols} columns` : ''}</span>

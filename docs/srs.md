@@ -125,20 +125,6 @@ band** gives every band of the grid its own alarm and abort, starting from the p
 offered once the control service has given the grid. If the grid changes, **Fit to the Grid** keeps
 the bands the table has and fills the rest.
 
-## The Schedule
-
-- **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
-  operator steps the level 1 dB at a time or goes to a level of the table. The mode is fixed for the
-  run. There are no trains or bursts in SRS shock.
-- **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
-- **When a level is done:** on passing pulses (the usual choice: a pulse passes when every band is
-  inside the alarm band, but for a band a limit channel holds down reading low; the law keeps
-  correcting until a level's pulses pass, and too many tries at one level end the run as not
-  converged), or after its pulses, passed or not.
-- **Time between pulses:** at least the largest of the cooling, settling and computing times,
-  from the moment the station starts one pulse to the moment it starts the next. It also sets the
-  control law's time budget, a share of it.
-
 ## Identification
 
 - **Burst:** the synthesized pulse (its energy goes where the test drives) or a short broadband
@@ -156,6 +142,20 @@ the bands the table has and fills the rest.
 **Not from a stored model.** An SRS test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
 here.
+
+## The Schedule
+
+- **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
+  operator steps the level 1 dB at a time or goes to a level of the table. The mode is fixed for the
+  run. There are no trains or bursts in SRS shock.
+- **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
+- **When a level is done:** on passing pulses (the usual choice: a pulse passes when every band is
+  inside the alarm band, but for a band a limit channel holds down reading low; the law keeps
+  correcting until a level's pulses pass, and too many tries at one level end the run as not
+  converged), or after its pulses, passed or not.
+- **Time between pulses:** at least the largest of the cooling, settling and computing times,
+  from the moment the station starts one pulse to the moment it starts the next. It also sets the
+  control law's time budget, a share of it.
 
 ## Control
 

@@ -10,7 +10,7 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import SineRecord from './SineRecord.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import SineControl from './SineControl.svelte';
 	import SineLimits from './SineLimits.svelte';
 	import SineModeEditor from './SineModeEditor.svelte';
@@ -18,7 +18,7 @@
 	import SineRunView from './SineRunView.svelte';
 	import SineScheduleEditor from './SineScheduleEditor.svelte';
 	import SineSummary from './SineSummary.svelte';
-	import { runChannels, SINE_SECTIONS, type SineSection } from './sineSetup';
+	import { runChannels, SINE_SECTIONS, sineTitle, type SineSection } from './sineSetup';
 	import { hz, sweepWords } from './sineWords';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 
@@ -106,7 +106,7 @@
 	{:else if section === 'limits'}
 		<SineLimits {sine} />
 	{:else}
-		<SineRecord {sine} />
+		<RunRecord host={sine} titleHint={sineTitle(sine.setup)} kept="The setup, the channel table, the log, the levels, the identification and the control trace are still kept." />
 	{/if}
 {/snippet}
 

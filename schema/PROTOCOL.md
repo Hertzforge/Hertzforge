@@ -937,9 +937,10 @@ beside the field is pressed; the `value` it answers with fills the field (Mesh's
 parts and hexes otherwise, and with the size they are likely to hold at; its row's `omit` leaves
 out the ids, a size per piece and detecting each piece's size.
 
-A param with `"shown_with":[name, value]` is shown only while the param `name` holds `value`: of two
-ways to say a thing, the panel shows the field of the one chosen (Solve Modes: `by` is `count`, with
-`num_modes`, or `frequency`, with `maximum_frequency`).
+A param with `"shown_with":[name, value, ...]` is shown only while the param `name` holds `value`, or
+another of the values listed: of two ways to say a thing, the panel shows the field of the one chosen
+(Solve Modes: `by` is `count`, with `num_modes`, or `frequency`, with `maximum_frequency`), and a
+setting some choices do not read is left out for them (Filter: a low-pass has no low edge).
 
 A param with `"in_view":true` is not shown in the panel: the result's view sets it. The shell runs
 the operation again with the panel's values and the view's choice, and shows the new result in
@@ -1285,8 +1286,8 @@ coherence alone on the flat plot drawn as a `heatmap`, a row per record, as a re
 figure is), and `element_color`, what an element shape set's elements are colored by (a value of
 `element_values.choices`; `stress:von_mises` when absent), and `element_max`, the top of their scale
 as `{"value","unit"}`, the unit the one the scale was drawn in and `''` for a strain (null for the
-largest value shown); `offers` says which of them the selection can take (`flat` for a
-data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
+largest value shown); `offers` says which of them the selection can take (`flat` and
+`limits` where the choice changes what is drawn, so not for a comparison's one plot, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
 frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
 so the plot's cursor moves the line. Such a shape is a picture, scaled on the view, unless the
@@ -1837,7 +1838,7 @@ whether it computes something as it is typed (`live`). It is opened at `taken`, 
 as HH:MM:SS. Each box's text goes back as typed in `values`, by field, and the service reads it by
 its box kind; `preview` is what a `live` form computes from it (the projection to full level, a
 sweep's current against its rating, a shot's checks and pulses, a notch's place in the plan, the
-hold a deviation answers), with the predictions drawn for the connection's project beside what is read: the notch Notch Prediction cut beside a notch, and the drives Drive Prediction asked for beside the level row. `runlog.write` writes it as its entries, the event time read from
+hold a deviation answers), with the predictions drawn for the connection's project beside what is read: the notch Predict Notch cut beside a notch, and the drives Predict Drive asked for beside the level row. `runlog.write` writes it as its entries, the event time read from
 `time` against `taken`, every entry checked before any is written; a refusal says why. `said` is
 what the window says after (an abort's owed first minute, an unplanned notch's hold), or ''.
 

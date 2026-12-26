@@ -148,7 +148,7 @@ def _added(project: Any, added: list[str], notes: list[str]) -> list[dict]:
     return rows
 
 
-# ---- Save As -------------------------------------------------------------------
+# ---- Export --------------------------------------------------------------------
 
 def _exodus_geometry(obj: Any, name: str, geometry: Any) -> None:
     """Refuse shapes or data written to Exodus on a `geometry` that has none of their DOFs."""
@@ -203,7 +203,7 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
         picked = parse_optional_picks(params['object_records'], count, 'record')
         obj = obj.kept(picked)
     if not params['path'].strip():
-        raise refused('Save As needs a path to write to, on the analysis service\'s machine')
+        raise refused('Export needs a path to write to, on the analysis service\'s machine')
     path = os.path.abspath(os.path.expanduser(params['path'].strip()))
     available = exporters(obj)
     labels = {option.value: option.label for option in FORMAT.options}
@@ -617,7 +617,7 @@ def import_text(project: Any, params: dict[str, Any]) -> list[dict]:
 
 OPERATIONS = (
     Operation(
-        id='project.save_as', title='Save As', workspace='signals', everywhere=True,
+        id='project.save_as', title='Export', workspace='signals', everywhere=True,
         summary='Write one object to a file on the service\'s machine, as a Hertzforge object '
                 'or in a format another tool reads; a format that cannot hold the object is '
                 'refused, naming those that can.',
@@ -639,7 +639,7 @@ OPERATIONS = (
         params=(RUN, START, STOP, LAST, CHANNELS), outputs=('reading',),
         run=import_rattlesnake_part),
     Operation(
-        id='project.truncate_rattlesnake_file', title='Truncate Rattlesnake File',
+        id='project.truncate_rattlesnake_file', title='Trim Rattlesnake Run',
         workspace='signals', everywhere=True,
         summary='Write a run cut to a window as a .nc4 of its own, with every channel and '
                 'setting as the file has them and its clock starting at zero.',

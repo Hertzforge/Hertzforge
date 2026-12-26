@@ -165,10 +165,10 @@ fix is kept in the new folder's sidecar.
 
 **Response Aborts** lists each enabled input row's abort limits as the channel table holds them.
 
-## Run Records
+## Run Record
 
-**Records** holds the Run Record panel (who runs the test, on what article, to which document and
-clause, notes, and whether the time histories are kept), the run's title, the run folder's name
+**Run Record** holds the run's title, who runs the test, on what article, to which document and
+clause, notes, and whether the time histories are kept, the run folder's name
 (`playback` unless named) and the fields kept with the run.
 
 ## Running the Test

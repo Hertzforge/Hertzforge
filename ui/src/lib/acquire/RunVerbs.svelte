@@ -54,7 +54,9 @@
 	};
 	const hint = $derived.by(() => {
 		for (const id of [pressedId, focusId]) if (id && a[id].visible && !a[id].enabled) return a[id].reason;
-		if (primary && a[primary].visible && !a[primary].enabled) return a[primary].reason;
+		// The hold and end boxes draw their own verb and write its reason beside it.
+		const boxed = (primary === 'proceed' || primary === 'reset') && omit.includes(primary);
+		if (primary && !boxed && a[primary].visible && !a[primary].enabled) return a[primary].reason;
 		if (focusId && a[focusId].visible && a[focusId].enabled) return DOES[focusId] ?? null;
 		return null;
 	});
