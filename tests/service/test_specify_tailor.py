@@ -1107,6 +1107,39 @@ def test_the_pretest_is_counted_by_the_exponent_and_shortens_nothing(project, va
     assert held['share'] == pytest.approx(want)
 
 
+def test_the_pretest_of_a_test_with_no_level_is_against_the_time_its_specification_states():
+    # the event is 10 times 60 s and the specification was derived for a test of 60 s. The article
+    # had s seconds at the density A, the test has 0 dB of its own density T, so with an
+    # exponent b on the rms the share is (A/T)^(b/2) s/60, ten times that of the 600 s
+    p = derived()
+    run(p, 'project.set_test_duration', specification='Spec', test_duration=60.0,
+        reason='By hand', derivation='Record')
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person')
+    p.add('Bracket', article())
+    run(p, 'project.new_test_series', environment='Life', name='Series')
+    made = p['Series'].tests[0]['name']
+    given = {'series': 'Series', 'test': made, 'article_model': 'Bracket', 'b': 8.0, 'q': 10.0}
+    assert p['Series'].tests[0]['levels'] == [] and p['Series'].tests[0]['required_s'] == 600.0
+
+    def share():
+        view, said = run(p, 'project.pretest_exposure', **given)
+        return (float(view['rows'][-1][3].split(' at ')[0].removeprefix('at least ')),
+                ' '.join(each['value'] for each in said['rows']))
+    got, said = share()
+    assert 'at 0 dB for 60 s, the time on test its specification was derived for' in said
+    run(p, 'project.edit_series_test', series='Series', test=made, levels='0: 60')
+    assert got == share()[0]
+    run(p, 'project.edit_series_test', series='Series', test=made, levels='0: 600')
+    assert got == pytest.approx(10.0 * share()[0], rel=1e-3)
+    model, spec = p['Bracket'], p[made]
+    f = model.frequency[model.valid]
+    test = np.interp(f, spec.abscissa, np.real(spec.ordinate[0]))
+    level = model.random_levels[-1]             # 10 dB over the one below, which adds 1e-4
+    ran = {n: s for n, s, _db in model.exposure()}[level]
+    want = np.max((model.autospectra(level)[model.valid, 0] * G2 / test) ** 4.0) * ran / 60.0
+    assert got == pytest.approx(want, rel=0.02)
+
+
 def rows_of(views, title):
     held = next(each for each in views if each.get('title') == title)
     return {row['label']: row for row in held['rows']} if held['view'] == 'reading' \

@@ -41,6 +41,7 @@ from hertzforge.core.derivation import (
     open_findings,
     run_through,
     since_said,
+    time_on_test,
 )
 from hertzforge.core.drive_prediction import DURATION
 from hertzforge.core.environment import PREDICTED, content_hash, nothing_changes
@@ -1575,7 +1576,9 @@ def _series_views(project: Any, name: str) -> list[dict]:
                      at_revision(spec['object'], spec['revision']), test['axis'],
                      ', '.join(f'{each["db"]:g} dB {lasting(each["duration_s"])}'
                                for each in test['levels']),
-                     digits(test['required_s']), ', '.join(test['controls']), test['control_law'],
+                     digits(test['required_s']),
+                     '' if (stated := _stated_s(project, test)) is None else digits(stated),
+                     ', '.join(test['controls']), test['control_law'],
                      '' if model is None else f'{model["name"]}, level {model["level"]}',
                      '; '.join(test['pass_conditions']), label_words(test['source']),
                      '; '.join(series.missing(test['name'])),
@@ -1593,7 +1596,7 @@ def _series_views(project: Any, name: str) -> list[dict]:
     return [*_tailored_tests(project, series), *_models_rest_on(project, series),
             v.table(f'{name}, for {series.environment}', (
         'Order', 'Test', 'Event', 'Specification', 'Axis or configuration', 'Levels, in order',
-        'Event lasts [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
+        'Event lasts [s]', 'Specification\'s time on test [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
         'Not said yet', 'Since added', 'Tailored setup', 'Note'), rows),
         v.table('How Each Test Is Run', ('Test', 'Module', 'Setup before tailoring', 'Start', 'Recipes',
                                          'Recipes not as named'), run),
@@ -1611,7 +1614,7 @@ def _series_views(project: Any, name: str) -> list[dict]:
             *_signers_rows(policy, series),
             v.row('Envelope', 'Built' if series.envelope else 'None', None, 'info'), *signed,
             *_brought_rows(series)]),
-        *_times_apart(series),
+        *_times_apart(project, series),
         *([] if not series.chosen else [v.table('Who Chose', ('When', 'Change', 'Test', 'Chosen'), [
             [when_said(each['at']), _op_title(each['operation']), each['test'],
              ', '.join(f'{param_label(each["operation"], key)} ({_who(by)})'
@@ -1661,13 +1664,22 @@ def _models_rest_on(project: Any, series: TestSeries) -> list[dict]:
     return [v.reading('Before Relying on the Article Models', rows)] if rows else []
 
 
-def _times_apart(series: TestSeries) -> list[dict]:
-    """A remark for each test much shorter at its full level than the event it stands for."""
+def _stated_s(project: Any, test: Mapping[str, Any]) -> float | None:
+    """The seconds on test a test's specification was derived for; None where nothing states it."""
+    record = project.get(test['derivation']['name'])
+    return time_on_test(record, test['specification']['object']) \
+        if isinstance(record, DerivationRecord) else None
+
+
+def _times_apart(project: Any, series: TestSeries) -> list[dict]:
+    """A remark for each test much shorter at its full level than the event it stands for, unless
+    that is the time its specification was derived for."""
     out = []
     for test in series.tests:
         full = max((each['db'] for each in test['levels']), default=None)
         ran = sum(each['duration_s'] for each in test['levels'] if each['db'] == full)
-        if ran and test['required_s'] > FAR_LONGER * ran:
+        if ran and test['required_s'] > FAR_LONGER * ran \
+                and ran < 0.999 * (_stated_s(project, test) or np.inf):
             out.append(f'{test["name"]}: {test["event"]} lasts {lasting(test["required_s"])}, and '
                        f'the '
                        f'test runs {lasting(ran)} at its highest level, '
@@ -2063,11 +2075,14 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                         'b' if params['b'] is None else 'q')
         else:
             b, q, whose = params['b'], params['q'], 'as given'
-        levels = test['levels'] or [{'db': 0.0, 'duration_s': test['required_s']}]
+        stated = _stated_s(project, test)
+        levels = test['levels'] or [{'db': 0.0, 'duration_s': stated or test['required_s']}]
         rows, notes = se.pretest_share(project[model_name], spec, levels, b, q)
     if not test['levels']:
-        notes.append('the test names no level yet, so it is taken at 0 dB for as long as the '
-                     'event lasts')
+        notes.append('the test names no level yet, so it is taken at 0 dB for '
+                     + (f'{lasting(stated)}, the time on test its specification was derived for'
+                        if stated else f'{lasting(test["required_s"])}, as long as the event lasts '
+                        'in all: its specification states no time on test'))
     return [v.table('Pretest Exposure', ('Control', 'Level', 'Time [s]', 'Share of the test\'s damage'),
                     [row for each in rows for row in (
                         *([each['dof'], str(level['level']) if level['what'] == 'level' else
