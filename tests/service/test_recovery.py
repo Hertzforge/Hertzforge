@@ -457,3 +457,77 @@ def test_an_offered_copy_says_what_it_holds(places):
     assert copy['last_step'] == 'Combine Sources, in Record'
     assert copy['title'] in copy['said'] and copy['at'] in copy['said']
     assert 'The last step done in it is Combine Sources, in Record.' in copy['said']
+
+
+@pytest.mark.parametrize('closed', ['tab', 'broken'])
+@pytest.mark.parametrize('action', ['restore', 'discard'])
+def test_a_page_opened_again_is_offered_the_work_at_once(places, closed, action):
+    """A tab closed with unsaved work and a new one opened a moment later: the project is still held
+    for a reload, and the new page is offered it then, not after the time a reload may take."""
+    data, _home = places
+
+    async def run():
+        service = Service()
+        async with await start(service, port=0) as server:
+            url = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+            async with connect(url, max_size=None) as open_still:
+                await open_still.recv()
+                other = Client(open_still)
+                await other.call('project.claim', {'session': 'other'})
+                socket = await connect(url, max_size=None)
+                await socket.recv()
+                client = Client(socket)
+                await client.call('project.claim', {'session': 'closed'})
+                await an_environment(client)
+                assert (await other.call('project.recovery'))['copies'] == [], 'it is open there'
+                # no wait for the copy: a tab is closed as soon as the last step is answered
+                if closed == 'tab':
+                    await socket.close(1001)
+                else:
+                    socket.transport.abort()
+                while 'closed' not in service.kept:
+                    await asyncio.sleep(0.01)
+            async with connect(url, max_size=None) as new:
+                await new.recv()
+                page = Client(new)
+                assert await page.call('project.claim', {'session': 'new'}) == {'project': None}
+                (copy,) = (await page.call('project.recovery'))['copies']
+                summary = (await page.call('project.recover', {'id': copy['id'], 'action': action})
+                           )['project']
+                assert [each['name'] for each in summary['objects']] == (
+                    ['Life'] if action == 'restore' else [])
+                assert (await page.call('project.recovery'))['copies'] == []
+                assert 'closed' not in service.kept, 'one page has it, and no other takes it back'
+        service.close()
+
+    asyncio.run(asyncio.wait_for(run(), 60))
+    assert len([each for each in files(data) if each.endswith('.recovery.hforge')]) == (
+        1 if action == 'restore' else 0)
+
+
+def test_a_page_that_reloads_still_takes_its_own_project_back_beside_an_offer(places):
+    """What is offered to another page is still the reloaded page's, until someone takes it."""
+    async def run():
+        service = Service()
+        async with await start(service, port=0) as server:
+            url = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+            socket = await connect(url, max_size=None)
+            await socket.recv()
+            client = Client(socket)
+            await client.call('project.claim', {'session': 'page'})
+            await an_environment(client)
+            await socket.close(1001)
+            while 'page' not in service.kept:
+                await asyncio.sleep(0.01)
+            async with connect(url, max_size=None) as other, connect(url, max_size=None) as again:
+                await other.recv()
+                await again.recv()
+                (copy,) = (await Client(other).call('project.recovery'))['copies']
+                back = (await Client(again).call('project.claim', {'session': 'page'}))['project']
+                assert [each['name'] for each in back['objects']] == ['Life'] and back['modified']
+                gone = await Wire.call(Client(other), 'project.recover',
+                                       {'id': copy['id'], 'action': 'discard'})
+                assert gone['error']['code'] == 'not_found', 'it is open in its own page again'
+        service.close()
+
+    asyncio.run(asyncio.wait_for(run(), 60))
