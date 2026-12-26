@@ -12,6 +12,22 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// What `openssl req -new` and `openssl x509 -req` make on a Mac.
+const VERSION_1: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIB/TCCAaUCCQD3R7rBsG8OlTAJBgcqhkjOPQQBMA0xCzAJBgNVBAMMAnYxMCAX
+DTI2MTIyNjIzMDEwMVoYDzIxMjYxMjAyMjMwMTAxWjANMQswCQYDVQQDDAJ2MTCC
+AUswggEDBgcqhkjOPQIBMIH3AgEBMCwGByqGSM49AQECIQD/////AAAAAQAAAAAA
+AAAAAAAAAP///////////////zBbBCD/////AAAAAQAAAAAAAAAAAAAAAP//////
+/////////AQgWsY12Ko6k+ez671VdpiGvGUdBrDMU7D2O848PifSYEsDFQDEnTYI
+hucEk2pmeOETnSa3gZ9+kARBBGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXY
+mMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfUCIQD/////AAAAAP//
+////////vOb6racXnoTzucrC/GMlUQIBAQNCAAQ4j1VSjpM6OPWGPgeVOd++QpvZ
+z/FCuLWR8YfFO0ztyt8o+0rdjXDDENoyXWhrS5pTu3a3e5SaopM9jvSUhtKSMAkG
+ByqGSM49BAEDRwAwRAIgfUka4uVmrY5IuxXoJr6qRnZEqsIzIOLJVs+RgxDs1GkC
+IGyzntZmYwBZjZQZcZs94H3zzD6qJeAhfnZYfi36ifw6
+-----END CERTIFICATE-----
+";
 const PASSWORD: &str = "a long admin password";
 
 struct Out {
@@ -171,6 +187,21 @@ fn the_admin_command_changes_the_setting_only_with_the_password() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     let o = seat_cmd(&dir, &["set-ceiling", "4"], &[PASSWORD]);
     assert_eq!(o.code, 1, "level 4 is refused before the password is asked");
+
+    // A version 1 certificate, which the listener cannot read, is refused with what to run.
+    let old = dir.join("old.pem");
+    std::fs::write(&old, VERSION_1).unwrap();
+    let o = seat_cmd(
+        &dir,
+        &["add-client", "old box", old.to_str().unwrap()],
+        &[PASSWORD],
+    );
+    assert_eq!(o.code, 1);
+    assert!(
+        o.stderr.contains("version 3") && o.stderr.contains("openssl req -x509"),
+        "{}",
+        o.stderr
+    );
 
     // A client from its certificate file.
     let made = rcgen::generate_simple_self_signed(vec!["bench box".into()]).unwrap();

@@ -23,10 +23,15 @@ python -m hertzforge.mcp --service analysis --url wss://<station>:8795/ \
    The analysis service listens for agents at the port after the control service's (`8795` beside
    `8794`). `hertzforge client --service analysis --url ... mcp` does the same. The address and
    certificates may come from the environment instead (`docs/client.md`, "The MCP Adapter").
-4. Hand the agent the seat from the station's screen. The analysis service asks the control service
+4. Have the host start a second adapter, for the control service: the same command with
+   `--service control` and the control service's port (`8794`). Every agent needs it, not only one that
+   runs tests: the seat is handed to an agent connected to the control service, and without that
+   connection the hand-off is refused `agent_not_connected`.
+5. Hand the agent the seat from the station's screen. The analysis service asks the control service
    who holds it. An agent that needs only analysis still needs the seat for more than reading.
 
-An agent that also runs tests needs a second adapter, for the control service.
+To raise an agent's level later, take the seat back first, then hand it off again at the new level. The
+project the agent has open is kept.
 
 For a local model, use any host that runs the model and speaks MCP over standard input and output.
 The model has to call tools and follow a page of instructions. `--only` lists fewer tools for a
@@ -49,6 +54,10 @@ rules, how to read findings, how to present a derivation, and worked calls for r
 several shakers. Its list of operations is written from the service's own catalog. A host that
 does not read skills over MCP can have the folder copied into its skills folder, or its `SKILL.md`
 given to the model as instructions.
+
+An answer over MCP gives an array as its type and shape. To read the values of a spectrum, run
+`project.table` through `op.run` with its name as `object`: a row for each frequency, a column for each
+channel, with units. One of more than 200 lines lists the highest line of each of 200 groups.
 
 `project.derivation_status` gives the agent, as data, what the workspace shows: the state of each
 stage, the open findings with what clears each, the values the Suggest buttons offer with their
@@ -84,7 +93,8 @@ reasons, and what waits for a person.
 At every level these are a person's alone:
 
 - accept a finding, and approve what an agent chose;
-- accept or discard a drafted finding or a chronology in a report that draws on a derivation;
+- in a report that draws on a derivation: accept or discard a drafted finding or a chronology, write a
+  finding's fact, approval or status, take a finding out, and name who authorizes the report;
 - say what is done about a finding that only a person can settle, such as a spike;
 - issue a specification;
 - sign a tailoring policy or a test series, and bring in a series that is signed;
@@ -98,7 +108,8 @@ At every level these are a person's alone:
 - while a project holds such a series: take a test out of it, remove it, write what it holds to a file without it, or
   tailor for an event that has no specification a person issued outside it;
 - change an event an issued specification rests on, or its sources;
-- remove or replace a derivation record, or anything an issued specification rests on.
+- remove or replace a derivation record, or anything an issued specification rests on;
+- remove, replace or rename a tailoring policy a signature rests on.
 
 An agent may prepare a revision whose levels were taken again (Match Field Response), inside a policy.
 It always takes a person's approval. What was issued cannot be removed piece by piece by anyone.
