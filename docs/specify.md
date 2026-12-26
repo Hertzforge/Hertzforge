@@ -1557,7 +1557,8 @@ Flight Limit Profile, Revision B".
 A figure is found by the name and the content the record holds, so an object that has changed since is
 refused and none is drawn in its place.
 
-The sheet is one printed page, of the revision asked for: how the specification was made, its plot and its
+The sheet is one printed page, of the revision asked for, and more only where several controls have plots the first
+page has no room for: how the specification was made, its plot and its
 table, with the unit on every number or column. Where a wide plot and the table do not both fit, the plot is a small
 one with the table in columns under it. Limits that are the same number of decibels off the level at every point are
 then left to the Tolerance entry. A table still too long is begun on the sheet, which says how many of its
@@ -1565,11 +1566,11 @@ points it has and that the table continues in the derivation report, or is in th
 are dashed and the abort limits dotted. These are the lines the test is held between while it runs. The *normal tolerance
 limit* in the text of the same sheet is another thing: the statistical limit over the records, which the
 level was made from. With several control channels each has a small plot, under one legend. Where the
-page has no room for all of it, the sheet has the plots and tables that fit, the first channels first, and
-says what it left out and where that is. The sheet ends with lines to sign: who prepared it, who approved it
+first page has no room for every plot, the first channels are on it and the others on a second page, or as many more
+as they take, so every control is on the sheet. The first page says so, and says where a table it has no room for is. The sheet ends with lines to sign: who prepared it, who approved it
 and the date of each. Levels there have four significant figures, zeros at the end included, and times are in the zone
 of the computer that wrote it, which is named. A matrix's cross terms are one line on the sheet: how many pairs
-have one, how coherent they are and what filled them. The derivation report has every channel. It has every
+have one that is not zero at every line, how coherent they are and what filled them. The derivation report has every channel. It has every
 pair for up to 12 pairs, and beyond that it draws the six most coherent and maps the coherence of them all.
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.

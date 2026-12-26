@@ -450,8 +450,9 @@ def pages(pdf):
     *((kind, '') for kind in SHEETS),
     # a marking takes room at head and foot, which the fullest sheets have the least of
     ('1 controls of 90 points', 'MARKED'), ('12 controls', 'MARKED')])
-def test_the_specification_sheet_is_one_printed_page(kind, marking, tmp_path):
-    """Printed between a page before and a page after, it makes the report three pages long."""
+def test_the_specification_sheet_is_the_printed_pages_it_says(kind, marking, tmp_path):
+    """One, or as many as its first page declares where several controls have more plots than it
+    holds: printed between a page before and a page after, it makes the report two pages longer."""
     try:
         chrome = find_chrome()
     except RecordError as error:
@@ -460,12 +461,15 @@ def test_the_specification_sheet_is_one_printed_page(kind, marking, tmp_path):
     blocks = told.derivation_blocks(project)
     after = next(k for k, block in enumerate(blocks)
                  if block.get('text', '').startswith('## Derivation of'))
+    more = sum(bool(block.get('new_page')) for block in blocks[1:after])
+    assert more == {'24 controls': 2, 'random of 12 controls, chosen by a person not named': 1
+                    }.get(kind, 0)
     project.add('Printed', Report('Before', [
         {'kind': 'text', 'text': 'Before.'}, *blocks[:after],
         {'kind': 'text', 'text': 'After.', 'new_page': True}], marking=marking))
     exported = project.export_report_pdf('Printed', str(tmp_path / 'sheet.pdf'))
     with open(exported, 'rb') as file:
-        assert pages(file.read()) == 3, 'as it is exported'
+        assert pages(file.read()) == 3 + more, 'as it is exported'
     # and the page the report is drawn on by itself, which has taller rows and figures
     (tmp_path / 'page.html').write_text(render_html(project['Printed'], project),
                                         encoding='utf-8')
@@ -481,7 +485,7 @@ def test_the_specification_sheet_is_one_printed_page(kind, marking, tmp_path):
         printed = browser.call('Page.printToPDF', {'preferCSSPageSize': True})
     finally:
         browser.close()
-    assert pages(base64.b64decode(printed['data'])) == 3, 'as the page itself prints'
+    assert pages(base64.b64decode(printed['data'])) == 3 + more, 'as the page itself prints'
 
 
 #: where the blocks of a page are and how high, once each of its plots is drawn
@@ -559,6 +563,8 @@ def test_what_fits_on_the_sheet_is_what_a_browser_lays_out(kind, tmp_path):
     (_name, record), = told._issued_in(project)
     (held, page, _of, _record), = told._read([('Record', record)], project)
     laid, blocks = told._laid_out(page), told.sheet_blocks(page)
+    # the first page: the plots it has no room for are on pages of their own
+    blocks = blocks[:next((k for k, each in enumerate(blocks) if k and each.get('new_page')), None)]
     project.add('Printed', Report('Before', blocks))
     drawn = project._viewer_export('Printed'), render_html(project['Printed'], project)
     script = LAID.replace('PLOTS', str(len(laid['plots']))).replace('BLOCKS', str(len(blocks)))
@@ -728,7 +734,10 @@ def test_the_sheet_prints_no_steps_parameters_and_points_to_the_report(kind):
     assert 'See the derivation report' in sheet
     assert f'Its record begins `{project["Record"].seal[:12]}`' in sheet
     assert '`Life`, event `Event`' in sheet and 'Revision A' in sheet
-    assert blocks[0]['new_page'] and not any(b.get('new_page') for b in blocks[1:after])
+    more = [b['text'] for b in blocks[1:after] if b.get('new_page')]
+    assert blocks[0]['new_page'] and all(
+        each.endswith(f', Page {k} of {len(more) + 1}') for k, each in enumerate(more, 2))
+    assert bool(more) == ('of this sheet: the plot' in sheet)
     # the table or the plot, whatever its size
     assert any(b['kind'] == 'plot' for b in blocks[:after]) \
         or '| Channel |' in sheet or '| Frequency (Hz) |' in sheet
@@ -914,7 +923,14 @@ def test_a_sheet_with_no_room_for_every_plot_says_which_are_elsewhere(channels, 
     shown = [each['label'] for each in sheet[1]['panels']]
     assert shown == [f'{k}Z+' for k in range(1, len(shown) + 1)] and 3 <= len(shown) < channels
     assert f'the first {len(shown)} of {channels} channels' in sheet[1]['caption']
-    assert 'In the derivation report: the plots of ' in sheet[0]['text']
+    more = [block for block in sheet if block['kind'] == 'plot'][1:]
+    assert more and [each['label'] for block in more for each in block['panels']] == [
+        f'{k}Z+' for k in range(len(shown) + 1, channels + 1)]
+    where = 'On page 2 of this sheet: ' if len(more) == 1 else (
+        f'On pages 2 to {len(more) + 1} of this sheet: ')
+    assert f'{where}the plots of ' in sheet[0]['text']
+    assert [block['text'].rpartition(', ')[2] for block in sheet if block.get('new_page')][-len(
+        more):] == [f'Page {k} of {len(more) + 1}' for k in range(2, len(more) + 2)]
     # and there they are: each channel once in the sheet and the report together, then every pair
     figures = [block for block in told.derivation_blocks(project) if block['kind'] == 'plot']
     assert [each['label'] for block in figures if block['mode'] == 'derived'
@@ -931,6 +947,26 @@ def test_a_sheet_with_no_room_for_every_plot_says_which_are_elsewhere(channels, 
                   if block.get('text', '').startswith('### Between Channels')]
     assert f'{channels * (channels - 1) // 2} pairs of channels have a cross term' in between
     assert all(f'| `{k}Z+` | ' in between for k in range(1, channels + 1))
+
+
+def test_pairs_written_as_zero_at_every_line_are_not_counted_as_cross_terms():
+    """Four of 12 controls held to nothing, so with no cross term to any other: of 12 x 11 / 2 = 66
+    pairs, those between the other eight, 8 x 7 / 2 = 28, have one."""
+    spec = matrix(12, 3)
+    held = np.array(spec.ordinate)
+    for row in range(spec.num_records):
+        pair = (str(spec.response_dof[row]), str(spec.reference_dof[row]))
+        if pair[0] != pair[1] and {'9Z+', '10Z+', '11Z+', '12Z+'} & set(pair):
+            held[row] = 0.0
+    spec.ordinate = held
+    project = issued('random', spec, MANY)
+    sheet = sheet_of(project)
+    assert ('28 of the 66 pairs of 12 channels have a cross term, the rest zero at every line'
+            in sheet[0]['text'])
+    (between,) = [block['text'] for block in told.derivation_blocks(project)
+                  if block.get('text', '').startswith('### Between Channels')]
+    assert '28 of the 66 pairs of channels have a cross term' in between
+    assert 'The other 38 are zero at every line' in between
 
 
 @pytest.mark.parametrize('channels', [1, 2, 4])
