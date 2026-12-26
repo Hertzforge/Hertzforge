@@ -89,7 +89,20 @@ def _open_there(objects: Mapping[str, Any], held: DerivationRecord, made: str
                 ) -> list[OpenFinding]:
     life = objects.get(held.aliases.get(held.environment, held.environment))
     event = next((each for each in getattr(life, 'events', ()) if each['name'] == held.event), None)
-    return dv.open_findings(objects, held, life, event, made)
+    found = dv.open_findings(objects, held, life, event, made)
+    if not held.frozen:
+        return found
+    # an issued one keeps all it was issued with open: only what `made` rests on is about it
+    was = {now: then for then, now in held.aliases.items()}.get(made, made)
+    steps = held._steps
+    rests = dv._rests_on(steps, was)
+    if not rests:
+        return found
+    read = {was, *(each['name'] for k in rests for each in steps[k]['reads'])}
+    rests |= {k for k, step in enumerate(steps) if not step['produced']
+              and any(each['name'] in read for each in step['reads'])}
+    return [each for each in found
+            if not (own := {*each.steps, each.step} - {None}) or own & rests]
 
 
 def _from(called: str, finding: str) -> FindingName:

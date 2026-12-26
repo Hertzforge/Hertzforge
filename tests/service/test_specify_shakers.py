@@ -713,6 +713,22 @@ def test_what_needs_a_look_there_is_listed_with_where_it_is_from():
     assert 'input_blocked' not in {each.kind for each in open_in(p, 'Of Descent')}
 
 
+def test_what_an_issued_one_found_of_a_product_not_read_is_not_listed():
+    p, made, _reference = descent_on_cruise()
+    # Cruise derives its own matrix 10 dB up, which the cap holds, and is issued; Descent reads
+    # only the spectra reduced before that
+    run(p, ANNEX, combine_by='annex', derivation='Record', source=made['Flight'],
+        **{**SAME, 'margin_db': 10.0})
+    accept_all(p, 'Record')
+    run(p, 'project.issue_derivation', derivation='Record', by='A. Person', name='Cruise',
+        with_open=True)
+    kept = {each['kind'] for each in p['Record'].issued['findings']}
+    assert 'cap_held' in kept
+    listed = {each.kind for each in open_in(p, 'Of Descent')
+              if each.finding.startswith('Record: ')}
+    assert 'cap_held' not in listed
+
+
 def test_a_finding_of_a_derivation_read_keeps_the_weight_it_was_given_there():
     """A replication's own high kurtosis is a note; one that was found where a Gaussian spectrum
     was made of its record is not made one by the replication that reads the spectrum."""
