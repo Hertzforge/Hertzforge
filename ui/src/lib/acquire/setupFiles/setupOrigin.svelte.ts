@@ -9,7 +9,7 @@
  */
 
 import { sameKey } from '../setup';
-import { carried, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
+import { carried, filledIn, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
 
 function readStore(storage: Storage | null, key: string): string | null {
 	try {
@@ -75,9 +75,9 @@ export class SetupOriginState {
 		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.origin, openedKey: this.openedKey }));
 	}
 
-	/** The operator changed the draft since it was opened. */
+	/** The operator changed the draft since it was opened. Who runs it is not a change to the setup. */
 	get edited(): boolean {
-		return this.origin.kind !== 'typed' && this.openedKey !== null && !sameKey(this.currentKey(), this.openedKey);
+		return this.origin.kind !== 'typed' && this.openedKey !== null && !sameKey(unnamed(this.currentKey()), unnamed(this.openedKey));
 	}
 
 	/** The origin as a saved setup records it: an edited draft is the operator's own, still marked by the specification it was seeded from and the controls the seed made. */
@@ -86,11 +86,22 @@ export class SetupOriginState {
 	}
 
 	get words(): string {
-		return originWords(this.origin, this.edited);
+		return originWords(this.origin, this.edited, this.edited && this.openedKey !== null ? filledIn(this.openedKey, this.currentKey()) : null);
 	}
 }
 
 const origins = new WeakMap<object, SetupOriginState>();
+
+/** A draft's key without who runs the test. */
+function unnamed(key: string): string {
+	try {
+		const { operator: _, ...rest } = JSON.parse(key);
+		if (rest.config && typeof rest.config === 'object') delete rest.config.operator;
+		return JSON.stringify(rest);
+	} catch {
+		return key;
+	}
+}
 
 /** The origin of the draft of the test whose store is `store`, made the first time it is asked. */
 export function originFor(store: object, make: () => SetupOriginState): SetupOriginState {

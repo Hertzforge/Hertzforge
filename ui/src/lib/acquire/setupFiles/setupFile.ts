@@ -278,12 +278,30 @@ export function savedWords(entry: SavedSetupEntry, module: SetupModule): string 
 	return [holds, standingWords(entry.origin)].filter(Boolean).join('. ');
 }
 
-/** Where the draft's setup came from, in words, and whether it was edited since. */
-export function originWords(origin: SetupOrigin, edited: boolean): string {
+const RECORD_PART = /^(title|operator|article|notes|specification|metadata|record)(\.|$)/;
+const LIMITS_PART = /^(limits|limit_channels)(\.|$)|(^|\.)(drive_ceiling|drive_abort|max_drive|ceiling_v)/;
+
+/** What was typed after a setup was opened, when it is only what a specification does not give: the run record, the limits. Null when a value of the test itself was changed. */
+export function filledIn(opened: string, now: string): string | null {
+	let parts: string[];
+	try {
+		parts = configDifferences(JSON.parse(opened), JSON.parse(now)).map((d) => d.split(':')[0].replace(/^config\./, ''));
+	} catch {
+		return null;
+	}
+	if (!parts.length || !parts.every((p) => RECORD_PART.test(p) || LIMITS_PART.test(p))) return null;
+	const limits = parts.some((p) => LIMITS_PART.test(p));
+	const record = parts.some((p) => RECORD_PART.test(p));
+	return limits && record ? 'The limits and the run record were filled in here.' : limits ? 'The limits were filled in here.' : 'The run record was filled in here.';
+}
+
+/** Where the draft's setup came from, in words, and whether it was edited since; `filled` says what was typed when no value of the test was changed. */
+export function originWords(origin: SetupOrigin, edited: boolean, filled: string | null = null): string {
 	const stood = origin.kind === 'seed' ? seededWords(origin) : null;
 	// a seed's own sentence already names the specification and its revision
-	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} Edited here since.` : stood;
+	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} ${filled ?? 'Edited here since.'}` : stood;
 	const mark = standingWords(origin);
+	if (edited && filled && origin.kind !== 'typed') return [`${whenceWords(origin, false)}.`, mark, filled].filter(Boolean).join(' ');
 	return mark ? `${whenceWords(origin, edited)}. ${mark}` : whenceWords(origin, edited);
 }
 

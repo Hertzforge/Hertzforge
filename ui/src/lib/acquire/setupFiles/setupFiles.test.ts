@@ -179,10 +179,10 @@ describe('the shared setup bar on every test', () => {
 			expect(saved.table.rows).toEqual(acq.server!.channels);
 			expect(files.originWords).toBe(`Setup from the saved setup "${module} saved"`);
 
-			// the operator changes the draft; the origin then reads as edited
+			// the operator changes the draft; the origin says what, a title being of the run record
 			host.fill({ ...typed!, title: 'Changed here' });
 			expect(files.origin.edited, module).toBe(true);
-			expect(files.originWords).toBe(`Setup edited here, after opening the saved setup "${module} saved"`);
+			expect(files.originWords).toBe(`Setup from the saved setup "${module} saved". The run record was filled in here.`);
 			expect(files.origin.recorded).toEqual({ kind: 'typed' });
 
 			expect(await files.openSaved(`${module} saved`), module).toBe(true);
@@ -387,6 +387,23 @@ describe('the origin the Arm verb shows', () => {
 		const standing = { state: 'superseded', words: 'Setup seeded from "Spec 1", revision A, which is superseded by revision B.' } as const;
 		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile', standing }, false)).toBe(standing.words);
 		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile', standing }, true)).toBe(`${standing.words} Edited here since.`);
+	});
+
+	it('does not call a setup edited when only its run record or its limits were typed', () => {
+		const opened = { profile: [1], operator: '', control: { max_sigma: 3, drive_ceiling_vrms: null } };
+		let now: object = { ...opened, operator: 'A. Person', article: 'Bracket' };
+		const o = new SetupOriginState(() => JSON.stringify(now));
+		o.set({ kind: 'setup', name: 'Qualification' }, JSON.stringify(opened));
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The run record was filled in here.');
+		now = { ...opened, control: { max_sigma: 3, drive_ceiling_vrms: 2 } };
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The limits were filled in here.');
+		now = { ...opened, article: 'Bracket', control: { max_sigma: 3, drive_ceiling_vrms: 2 } };
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The limits and the run record were filled in here.');
+		now = { ...opened, operator: 'A. Person' };
+		expect(o.edited).toBe(false);
+		expect(o.words).toBe('Setup from the saved setup "Qualification"');
+		now = { ...opened, operator: 'A. Person', profile: [2] };
+		expect(o.words).toBe('Setup edited here, after opening the saved setup "Qualification"');
 	});
 
 	it('says in the one sentence what a reference that was not measured is from', () => {

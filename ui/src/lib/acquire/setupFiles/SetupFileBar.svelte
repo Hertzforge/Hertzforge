@@ -17,6 +17,8 @@
 	import { hostFor } from './setupHosts';
 	import { originFor, originKey, SetupOriginState } from './setupOrigin.svelte';
 	import SeedPanel from './SeedPanel.svelte';
+	import type { RecordHost } from '../setup';
+	import { offerOperator } from '../record/operator';
 	import WaitLine from './WaitLine.svelte';
 	import { offerLine, readBy, typedForm, type SeedOffer } from './seed';
 	import type { SeedOptions } from './setupFiles.svelte';
@@ -46,6 +48,8 @@
 	// a seed not taken leaves nothing behind it, whatever screen comes next
 	onDestroy(() => void files.leave());
 	const origin = files.origin;
+	// every test's setup has this bar, so the run record names who is at the station whether or not its tab is opened
+	$effect(() => offerOperator(host.store as RecordHost, app.person.name));
 
 	let open = $state<'save' | 'setup' | 'run' | 'seed' | null>(null);
 	/** The channel (or record) each offered object is read at, by its name. */
