@@ -553,7 +553,9 @@ export class SpecifyState {
 		const already = new Set(this.event!.sources.map((each) => each.object));
 		const of = (name: string) => this.objects.find((each) => each.name === name) as (ProjectObject & { made_in?: string[] }) | undefined;
 		const made = (name: string) => Number(!!of(name)?.made_in?.length || !!of(name)?.issued?.length);
-		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
+		// what this derivation made is no source of it
+		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
+		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
 		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
 	}
 

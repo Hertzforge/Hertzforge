@@ -2619,9 +2619,9 @@ describe('what a form of Specify opens with, and who signs', () => {
 		expect(s.values.density).toBe('S2');
 	});
 	it('offers as a source only what the event can be derived from and does not hold yet', async () => {
-		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history' };
-		const { app, s } = await make(project(...FULL, ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Record'] } : {}) })) as never[])));
-		const source = { ...enumOf('source', 'objects:psd|time_history|specification'), options: ['Made', ...Object.keys(kinds).slice(0, 4)].map((value) => ({ value, label: value })) };
+		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history', Mine: 'time_history' };
+		const { app, s } = await make(project(...FULL, record('Record'), ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Other'] } : name === 'Mine' ? { made_in: ['Record'] } : {}) })) as never[])));
+		const source = { ...enumOf('source', 'objects:psd|time_history|specification'), options: ['Made', 'Mine', ...Object.keys(kinds).slice(0, 4)].map((value) => ({ value, label: value })) };
 		app.catalog = { operations: [...app.catalog!.operations.filter((o) => o.id !== 'project.add_environment_source'), { id: 'project.add_environment_source', title: 'Add Source', params: [source] }] } as never;
 		s.openOp('project.add_environment_source');
 		const offered = (kind: string) => {
