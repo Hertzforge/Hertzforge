@@ -483,7 +483,7 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
                         raise
                     raise ValueError(f'{name}: {error}. No matrix was mapped') from None
         shared = band_ends.shared(project, names)[1]
-        findings = [mimo._finding('derived_before_mapping', name, effect=_MAP_FIRST)
+        findings = [mimo._before_mapping(project, name, _MAP_FIRST)
                     for name in names if mimo._is_reference(project[name])]
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since = _changed(project, held, map_name)

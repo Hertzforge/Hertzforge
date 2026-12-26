@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -26,6 +27,7 @@ from hertzforge.core import fingerprint
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.compliance import rms
+from hertzforge.core.component_map import REACHED_WORDS, ComponentMap
 from hertzforge.core.data import parse_dof
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import (
@@ -983,6 +985,15 @@ def _not_said(notes: Sequence[str], findings: Sequence[SpecifyFinding]) -> list[
     by_channel = (f'was held to {rm.CAP_DB:g} dB above its highest measured level',
                   f'stands more than {rm.CAP_DB:g} dB above its highest measured level')
     return [note for note in notes if not any(words in note for words in by_channel)]
+
+
+def _before_mapping(project: Any, name: str, effect: str) -> SpecifyFinding:
+    """That a reference was derived before its mapping, with Map to Component on offer where the
+    project has a map to use it with."""
+    has = any(isinstance(each, ComponentMap) for each in project.values())
+    actions = tuple(each for each in KINDS['derived_before_mapping'][2]
+                    if has or each != 'map_to_component_first')
+    return _finding('derived_before_mapping', name, actions=actions, effect=effect)
 
 
 def _quality(step: Any, findings: Sequence[SpecifyFinding], notes: Sequence[str], first: str,
@@ -2330,6 +2341,28 @@ def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
     return out
 
 
+#: a misfit under this many times its limit is the rounding of a rigid-body map's own arithmetic
+_BY_CONSTRUCTION = 1e-4
+
+
+def _no_check_of_a_rigid_map(project: Any, names: Sequence[str], rigid: Mapping[str, Any]
+                             ) -> dict[str, Any]:
+    """`rigid_said`, for sources a rigid-body map reached: such a map gives the motion of a rigid
+    body, so no misfit there says anything of the structure. Where nothing else was fitted it is no
+    check, and where something was, the words say which band they are silent on."""
+    said = [each.partition(f'{REACHED}{REACHED_WORDS["rigid"]} ')[2] for name in names
+            for each in re.split(f', (?={REACHED})', how_mapped(project[name]))
+            if each.startswith(f'{REACHED}{REACHED_WORDS["rigid"]}')]
+    if not said or rigid['times_limit'] is None:
+        return dict(rigid)
+    where = f'a rigid-body map made the motion of {" and ".join(dict.fromkeys(said))}'
+    if rigid['times_limit'] >= _BY_CONSTRUCTION:
+        return {**rigid, 'words': f'{rigid["words"]}. It says nothing of the lines where {where}'}
+    return {**rigid, 'rigid': None, 'words':
+            f'Not a check here: {where}, so the points fit a rigid body whatever the structure '
+            'does. ' + NOT_WHERE_NO_GAUGE.removesuffix('.')}
+
+
 def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.derive_table_reference`: the motions of a reference point of a rigid part, from
     the sensors on it, as a reference (`core.table_coordinates.derive_table_reference`)."""
@@ -2369,7 +2402,8 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                      'written with the reference folder')
         events = _events_counted(project, params, records, method, ref.frequencies)
         excess = _sum_excess(ref, events)
-        playable, rigid = realizable_said(ref), rigid_said(table)
+        playable = realizable_said(ref)
+        rigid = _no_check_of_a_rigid_map(project, names, rigid_said(table))
         margin = margin_delivered(ref, params['margin_db'] if annex else None)
         entered = ref.settings.get('levels_entered', [])
         _quality(step, findings, notes, names[0], records, _adders(params, len(names)),
@@ -2732,16 +2766,16 @@ class _Mapped(NamedTuple):
     notes: list[str]
 
 
-def _rigid_missing(shapes: Any, name: str) -> str:
+def _rigid_missing(shapes: Any, name: str, then: str = 'map again') -> str:
     """How to add the rigid-body modes to a shape set that has none, as one fitted to a test has
-    none; '' for a set that has them."""
+    none, and what to do `then`; '' for a set that has them."""
     if (np.asarray(shapes.frequency, dtype=float) < RIGID_BELOW).any():
         return ''
     scaled = f', mass-normalized because {name} has units' if shapes.units_defined else ''
     return (f'. {name} has no rigid-body modes (none under {RIGID_BELOW:g} Hz), and a structure '
             'that was free or softly held in the field moves as a rigid body as well. To add '
             f'them: Generate Rigid Body Modes from its geometry{scaled}, Project onto Basis DOFs '
-            f'to put them at the DOFs of {name}, Merge into One with {name}, and map again')
+            f'to put them at the DOFs of {name}, Merge into One with {name}, and {then}')
 
 
 def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequence[str]
@@ -2816,8 +2850,8 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
                      + (', nor for the zone\'s level' if zone else ''))
     findings = _of_check(out, name)
     if _is_reference(project[name]):
-        findings.insert(0, _finding(
-            'derived_before_mapping', name,
+        findings.insert(0, _before_mapping(
+            project, name,
             effect=f'{WHY_FIRST}. The order that works: {MAP_FIRST}.'))
     shown = rm.ReferenceMatrix(f[keep], spliced.density[keep], tuple(targets),
                                tuple('g/m' if _is_rotation(dof) else UNITS['acceleration']

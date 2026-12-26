@@ -13,10 +13,24 @@ from hertzforge.core import table_coordinates as tc
 from hertzforge.core.brought_in import confirm, mark
 from hertzforge.core.canonical import choice
 from hertzforge.core.environment import PREDICTED, how_mapped, marks_of
+from hertzforge.core.wording import NOT_WHERE_NO_GAUGE, RIGID_MISFIT
 from hertzforge.service.protocol import ProtocolError
 
 from .specify_states import RECORD, ask, done, state
-from .test_specify_mimo import CORNERS, FIT, TWELVE, F, G, last, run
+from .test_specify_mimo import (
+    CORNERS,
+    FIT,
+    GAUGES,
+    MAPPED,
+    SAME,
+    TWELVE,
+    F,
+    G,
+    found,
+    last,
+    rigid,
+    run,
+)
 
 MADE = {'component': 'Box', 'region': 'Face', 'geometry': 'Fixture'}
 KEPT = {**MADE, 'keep': True}
@@ -145,6 +159,59 @@ def test_a_mapped_matrix_goes_into_table_coordinates_and_the_reference_keeps_the
     (plain,) = done(p, 'derive_table_reference', states='6dof', **FIT, **RECORD)
     np.testing.assert_allclose(p[made].ordinate, p[plain].ordinate, rtol=1e-6,
                                atol=1e-7 * np.abs(p[plain].ordinate).max())
+
+
+def test_the_misfit_of_what_a_rigid_map_made_is_not_shown_as_a_check():
+    """Such a map gives a rigid body's motion however far the structure bends."""
+    p, _names = state('map')
+    row = {}
+    for source in (mapped(p), 'Table'):
+        answer = ask(p, 'derive_table_reference', states='6dof', **{**FIT, 'source': source},
+                     **RECORD)
+        (row[source],) = [each for view in answer.views if view['view'] == 'reading'
+                          for each in view['rows'] if each['label'] == RIGID_MISFIT]
+        assert last(p)['quality'][0]['rigid']['words'] == row[source]['value']
+    ours, plain = row.values()
+    assert ours['value'].startswith('Not a check here: a rigid-body map made the motion of 20 to')
+    assert ours['status'] == 'warn' and NOT_WHERE_NO_GAUGE.removesuffix('.') in ours['value']
+    assert plain['value'].startswith('Within the limit') and plain['status'] == 'pass'
+
+
+def test_a_misfit_beside_a_rigid_band_is_kept_and_says_where_it_is_silent():
+    p, _names = state('map')
+    p.add('Bent', rigid(bent='3Z+')[0])
+    done(p, 'declare_region', name='All', channels='\n'.join(TWELVE))
+    done(p, 'make_component_map', target='interface_points', name='Part',
+         bands='20-60: rigid\n60-200: direct', **{**KEPT, 'region': 'All'})
+    (name,) = done(p, 'map_to_component', source='Bent', map='Part', **RECORD)
+    answer = ask(p, 'derive_table_reference', states='6dof', **{**FIT, 'source': name}, **RECORD)
+    (row,) = [each for view in answer.views if view['view'] == 'reading'
+              for each in view['rows'] if each['label'] == RIGID_MISFIT]
+    assert row['value'].startswith('Over the limit') and row['status'] == 'fail'
+    assert 'says nothing of the lines where a rigid-body map made the motion of 20 to 60 Hz' \
+        in row['value']
+
+
+def test_a_reference_mapped_after_it_is_offered_the_map_the_project_has():
+    """Map Field to Control Points finds it too, and offers this map only where there is one."""
+    p, _names = state('field')
+    (kept,) = done(p, 'derive_reference_matrix', source='Field', coherence_confidence=0.0, **SAME,
+                   **RECORD)
+
+    def offered(op, **given):
+        done(p, op, source=kept, **given, **RECORD)
+        (one,) = [each for each in found(last(p)) if each.kind == 'derived_before_mapping']
+        return one.default_action, one.actions
+
+    through = {key: value for key, value in MAPPED.items() if key != 'source'}
+    assert offered('expand_field', **through) == ('map_first', ('accept_by_name',))
+    done(p, 'declare_component', name='Box', geometry='Bar', interface_points='1\n4')
+    done(p, 'declare_region', name='Face', channels='\n'.join(GAUGES))
+    done(p, 'make_component_map', component='Box', region='Face', target='interface_points',
+         bands='direct', name='Map', keep=True)
+    both = ('map_first', ('map_to_component_first', 'accept_by_name'))
+    assert offered('expand_field', **through) == both
+    assert offered('map_to_component', map='Map') == both
 
 
 def test_the_step_names_the_map_and_says_when_what_it_was_made_from_changed():

@@ -138,6 +138,8 @@ ACTIONS: dict[str, str] = {
     'stop_model': 'Stop using the model there.',
     'map_first': 'Map each measured matrix to the control points, then derive the '
                  'reference there.',
+    'map_to_component_first': 'Map each measured matrix with Map to Component, then derive the '
+                              'reference from the mapped ones.',
 }
 
 #: the parameter of the step to do again that an action is about, where it is one alone
@@ -447,7 +449,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'gain_not_judged': ('Gauge errors not judged at a target', 'keep', ('add_gauges',), False),
     # recorded by an earlier version beside the finding of the band the model stops at
     'derived_before_mapping': ('Reference derived before its mapping', 'map_first',
-                               ('accept_by_name',), False),
+                               ('map_to_component_first', 'accept_by_name'), False),
     'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
     'averages_inherited': ('Averages inherited through a mapping', 'keep', (), False),
     # a spectrum in octave bands, and a level carried past the data
