@@ -4,12 +4,14 @@ is simulated."""
 
 from __future__ import annotations
 
+import copy
 import itertools
 
 import numpy as np
 import pytest
 
 from hertzforge.core.component_map import ComponentMap
+from hertzforge.core.data import HARDWARE
 from hertzforge.core.environment import how_mapped, marks_of
 
 from .specify_clients import Client
@@ -177,3 +179,38 @@ def test_the_state_the_requests_are_tried_on_takes_the_suggestion():
                 give='interface_points', first_mode=200.0)
     # three of the feet are gauges and the fourth is not
     assert whole(held) and routes(held) == ['rigid', 'nearest']
+
+
+def test_the_first_mode_of_a_tests_shapes_holds_the_rigid_body_to_half_of_it(bar):  # noqa: F811
+    """And that of a model nobody has checked to 0.31, by what the set says of itself. An agent's
+    word that a silent set is a test's does not raise it."""
+    p = bar
+    p.add('Hardware', copy.deepcopy(p['Bar Modes']))
+    p['Hardware'].comment, p['Hardware'].source = [''] * p['Hardware'].num_shapes, HARDWARE
+    p.add('Silent', copy.deepcopy(p['Hardware']))
+    p['Silent'].source = 'SIM'
+    p.add('Expanded', copy.deepcopy(p['Silent']))
+    p['Expanded'].comment = ['expanded to model DOFs'] * p['Expanded'].num_shapes
+    first = p['Bar Modes'].frequency[p['Bar Modes'].frequency > 1.0].min()
+
+    def elastic(client, name, **given):
+        made = client.op('make_component_map', component='Box', region='Face', geometry='Bar',
+                         give='interface_points', bands='300-3000: rigid', keep=True,
+                         name=f'By {name}', shapes=name, **given)
+        assert made.ok, made.said
+        held = p[made.added[0]].elastic
+        assert held.hz == pytest.approx(first)
+        return held
+
+    person, agent = Client(p), Client(p, 'Helper', 1)
+    for client, name, given, share, words in (
+            (person, 'Hardware', {}, 0.50, "from a test's shapes"),
+            (person, 'Expanded', {}, 0.50, "from a test's shapes"),
+            (agent, 'Hardware', {}, 0.50, "from a test's shapes"),
+            (person, 'Bar Modes', {}, 0.31, 'from a model nobody has checked'),
+            (person, 'Silent', {}, 0.31, 'from a model nobody has checked'),
+            (person, 'Silent', {'shapes_of': 'test'}, 0.50, "from a test's shapes"),
+            (agent, 'Silent', {'shapes_of': 'test'}, 0.31, 'from a model nobody has checked')):
+        held = elastic(client, name, **given)
+        assert (held.share, held.said) == (share, words), (name, given)
+        assert held.holds_to == pytest.approx(share * first)

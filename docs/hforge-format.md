@@ -950,8 +950,8 @@ the order of a matrix's columns, and `targets` what is given, in the order of
 its rows: where `kind` is `interface`, motions of
 `X`, `Y`, `Z`, `RX`, `RY` and `RZ` about `reference_point` (meters), and where
 it is `points`, channels. `left_out` says why each other target is not given.
-`elastic` is the first elastic mode, `hz` and `source` (`measured`, `estimate`
-or `model`), or null where it is not known.
+`elastic` is the first elastic mode, `hz` and `source` (`measured`,
+`test` for a test's shapes, `estimate` or `model`), or null where it is not known.
 
 A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
 (`direct`, `rigid`, `modal`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with

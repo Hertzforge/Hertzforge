@@ -107,7 +107,8 @@ _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'state
 
 class Elastic(NamedTuple):
     """The first elastic mode of the structure between the gauges and the interface, in Hz, and
-    where it is from: `measured`, a person's `estimate`, or a `model` nobody has checked."""
+    where it is from: `measured`, a `test`'s shapes, a person's `estimate`, or a `model` nobody has
+    checked."""
 
     hz: float
     source: str
@@ -125,7 +126,7 @@ class Elastic(NamedTuple):
     @property
     def said(self) -> str:
         """Where it is from, in words."""
-        return {'measured': 'measured', 'estimate': 'an estimate',
+        return {'measured': 'measured', 'test': 'from a test\'s shapes', 'estimate': 'an estimate',
                 'model': 'from a model nobody has checked'}[self.source]
 
     def describe(self) -> str:
@@ -1001,7 +1002,7 @@ class ComponentMap:
                            'chosen': {'by': TEXT}}]},
                 _MEMBERS, 'the map')
             elastic = held['elastic']
-            if elastic is not None and elastic['source'] not in ('measured', 'estimate', 'model'):
+            if elastic is not None and elastic['source'] not in ('measured', 'test', 'estimate', 'model'):
                 raise ValueError(f'a first elastic mode is measured, an estimate or a model\'s, '
                                  f'not {elastic["source"]!r}')
             bands = []

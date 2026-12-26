@@ -24,7 +24,6 @@ from hertzforge.core import table_coordinates as tc
 from hertzforge.core.brought_in import refuse_waiting
 from hertzforge.core.canonical import text
 from hertzforge.core.component import Component, place_of
-from hertzforge.core.data import HARDWARE
 from hertzforge.core.environment import content_hash, marks_of
 from hertzforge.core.specify_findings import first_few
 from hertzforge.core.wording import Needs, count_of
@@ -169,8 +168,10 @@ def elastic_of(project: Any, params: Mapping[str, Any]) -> tuple[cm.Elastic | No
     modes = mimo._modes(project[name])
     if not (modes > 0.0).any():
         return None, [f'{name} has no elastic mode, none at {mimo.RIGID_BELOW:g} Hz or over']
-    measured = getattr(project[name], 'source', None) == HARDWARE
-    return cm.Elastic(float(modes[modes > 0.0].min()), 'measured' if measured else 'model'), []
+    # as the modal route reads whose the shapes are; an agent's word does not make them a test's
+    own = cm.shapes_from(project[name], modes) or (
+        params['shapes_of'] if acting.agent() is None else '')
+    return cm.Elastic(float(modes[modes > 0.0].min()), 'test' if own == 'test' else 'model'), []
 
 
 # ---- the gauges and the targets -----------------------------------------------------------------

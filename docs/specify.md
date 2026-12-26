@@ -1401,8 +1401,8 @@ to the component, so their error is not known. The mark says *reached by the nea
 zone's level*, and Map to Component adds a note. Neither needs a basis, and an agent may use them.
 
 **How far up the rigid body holds** follows the first elastic mode of the structure. It is suggested up to
-0.50 of that mode where it was measured or typed by a person, and 0.31 where it comes from a model nobody has
-checked. Both are from studies in simulation of two families of structures, and are this project's own. There, four spread
+0.50 of that mode where it is from a test's shapes or typed by a person, and 0.31 where it comes from a model
+nobody has checked, or from shapes that do not say whose they are. Both are from studies in simulation of two families of structures, and are this project's own. There, four spread
 triaxial gauges gave the interface within 3 dB on average up to 0.50. Nothing is refused past the band suggested: the
 map and the answer say how far past it is. Where the mode is not known, the map says the band is not judged.
 
