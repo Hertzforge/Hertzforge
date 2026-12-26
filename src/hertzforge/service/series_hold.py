@@ -8,6 +8,8 @@ that an agent could take a test out of, remove, or go round with a copy would ho
   derivations of its events (`kept`, asked of every request that changes a project);
 - an agent tailors a specification only where a series a person signed holds it (`not_held`), by
   its content: so a copy, a new life or another project gives an agent nothing to tailor;
+- a tailoring policy a signature rests on stays in the project, under its name and as it was
+  signed, whatever an agent asks (`policies`, `policies_kept`);
 - an agent writes none of a life, a derivation, a specification under test or a tailoring policy
   to a file of its own (`written`), where the series would not go with it.
 
@@ -23,7 +25,7 @@ from hertzforge.core.brought_in import WAITS, waits
 from hertzforge.core.derivation import DerivationRecord, being_replayed
 from hertzforge.core.environment import Environment
 from hertzforge.core.tailoring_policy import SIGN_AGAIN, TailoringPolicy
-from hertzforge.core.test_series import TestSeries
+from hertzforge.core.test_series import PHASES, TestSeries
 
 from . import acting
 from .protocol import refused
@@ -108,6 +110,29 @@ def kept(held: Held | None, project: Any) -> None:
     lost = '' if held is None else held.lost(project)
     if lost:
         raise _a_persons(lost)
+
+
+def policies(project: Any) -> dict[str, str]:
+    """The tailoring policies a signature rests on, by name, each with its hash: those a person
+    signed, and those a signed series names. None for a person, who may change them."""
+    if project is None or acting.agent() is None or being_replayed() is not None:
+        return {}
+    named = {each.policy['name'] for each in project.values()
+             if isinstance(each, TestSeries) and each.policy
+             and any(each.signed(phase) for phase in PHASES)}
+    return {name: each.sha256 for name, each in project.items()
+            if isinstance(each, TailoringPolicy) and (name in named or not each.not_standing)}
+
+
+def policies_kept(before: Mapping[str, str], project: Any) -> None:
+    """Refuse an agent a request after which one of `policies` is gone, or is another."""
+    for name, sha256 in before.items():
+        policy = project.get(name)
+        if not isinstance(policy, TailoringPolicy) or policy.sha256 != sha256:
+            raise refused(f'a signature rests on the tailoring policy {name}, so to remove, replace '
+                          f'or rename it is a person\'s act; agent "{acting.agent()}" may not. Tell '
+                          'the person: what you would do with it and why, and that they do it in the '
+                          'project', 'person_only')
 
 
 def _a_persons(what: str) -> Exception:

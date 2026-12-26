@@ -169,7 +169,13 @@ def operate(project: Any, name: str, params: Mapping[str, Any]) -> int | None:
             raise bad_request('report.operate "at" is a block index')
         return insert(report, kind, at, objects)
     if op == 'remove':
-        report.remove([_index(report, params)])
+        at = _index(report, params)
+        if report.blocks[at].get('findings'):
+            from .ops_report import _a_persons_in
+
+            _a_persons_in(project, name, f'removing block {at + 1}, which holds its findings',
+                          'why the findings are to go, and that they remove them with Finding')
+        report.remove([at])
         return None
     if op == 'move':
         source = _index(report, params, 'from')

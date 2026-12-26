@@ -2204,7 +2204,10 @@ true, which says what nobody is on record for, is left out as well.
 
 Accepting or discarding a drafted finding (`project.accept_finding`), accepting the chronology
 (`project.accept_chronology`) and writing a finding's fact, approval, disposition or status
-(`project.report_finding`) are open to an agent at Plan, and the service records who did each: the
+(`project.report_finding`) are open to an agent at Plan in a report that draws on no derivation. In a
+report that draws on a derivation, its record or anything it rests on, these are a person's alone, and
+so are removing a finding and changing the names authorized (`project.report_identity`): the refusal's
+reason is `person_only`. The service records who did each: the
 agent by its installed client's name and the level it worked at, or a person, and the time. No
 param says it. A request on the loopback listener is kept as a person's, and since any program on this
 computer may connect there, the words say only "at the station, not named". It is kept in the report, saved with the project, and written in the journal's line.

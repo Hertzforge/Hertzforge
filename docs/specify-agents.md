@@ -133,7 +133,8 @@ name and what is new in it.
 - An object changed outside its step is found by its content hash, whoever changed it. Once a
   later step has read it so, the finding stays until a person accepts it.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
-  accept the chronology, and write a finding's fact, approval or status. The report and the
+  accept the chronology, write a finding's fact, approval or status, and name who authorizes the
+  report. In a report that draws on a derivation each of these is a person's. The report and the
   journal record who did each: the agent by its client's name and level, or someone at the station, and when. The
   page and `project.report_check` say it in words, and say so when the words were changed later.
   In a report from before this was kept it reads "Not recorded", never as a person's.

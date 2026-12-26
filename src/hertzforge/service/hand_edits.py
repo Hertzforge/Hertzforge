@@ -132,6 +132,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
             put_back.keep(name)
         was = {name: content_hash(project[name]) for name in governed}
     held, signed = series_hold.before(project), signatures.standing(project)
+    policies = series_hold.policies(project)
     try:
         with edits_watched(watch):
             out = call(project, *args)
@@ -142,6 +143,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
         if moved is not None:
             raise _a_persons(moved, governed[moved], agent)
         series_hold.kept(held, project)
+        series_hold.policies_kept(policies, project)
         gone = signatures.ask(signed, project)
         _record_by_hand(project, title, params, before, stood)
         if agent is None:

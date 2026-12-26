@@ -689,9 +689,9 @@ def _outside(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch
                        _limits_not_used(project, params)) \
         if notches or acting.agent() is not None else []
     agent = acting.agent()
-    if agent is not None and being_replayed() is None:
-        if undone := _undone(project, params, notches):
-            raise _a_persons_to_loosen(undone, agent)
+    if agent is not None and being_replayed() is None \
+            and (undone := _undone(project, params, notches)):
+        raise _a_persons_to_loosen(undone, agent)
     return outside
 
 
@@ -812,9 +812,9 @@ def keeps_notches(project: Any, op_id: str, names: Sequence[str]
     def made(products: Sequence[str]) -> None:
         for record, step, before in held:
             for name in products:
-                if isinstance(out := project.get(name), Psd):
-                    if undone := _raised(project, record, step, before, out):
-                        raise _a_persons_to_loosen(undone, agent)
+                if isinstance(out := project.get(name), Psd) \
+                        and (undone := _raised(project, record, step, before, out)):
+                    raise _a_persons_to_loosen(undone, agent)
     return made
 
 
@@ -1716,7 +1716,9 @@ def _series_views(project: Any, name: str) -> list[dict]:
             or 'None', '; '.join(unresolved(test['recipes']))] for test in series.tests]
     signed = [_signature_row(project, series, phase, what) for phase, what in PHASES.items()]
     policy = project.get(series.policy['name']) if series.policy else None
-    apart = policy.not_standing if isinstance(policy, TailoringPolicy) else ''
+    apart = '; '.join(each for each in (
+        policy.not_standing if isinstance(policy, TailoringPolicy) else '',
+        series.policy_apart(project)) if each)
     return [*_tailored_tests(project, series), *_models_rest_on(project, series),
             v.table(f'{name}, for {series.environment}', (
         'Order', 'Test', 'Event', 'Specification', 'Axis or configuration', 'Levels, in order',

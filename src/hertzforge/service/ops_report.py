@@ -24,6 +24,7 @@ from hertzforge.core import acts
 from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.ranges import low_to_high
+from hertzforge.core.test_series import TestSeries
 
 from . import acting
 from . import views as v
@@ -307,6 +308,14 @@ def report_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['status'] != 'unchanged':
         fields['status'] = '' if params['status'] == 'not stated' else params['status']
     number = _words(params['number']) or None
+    # what a finding comes to is a person's where a specification is issued from it, by whichever
+    # of these it would be written
+    if theirs := [part for part in ('fact', 'approval', 'status') if part in fields] \
+            or (['removal'] if params['remove'] else []):
+        _a_persons_in(project, name, f'the {" and ".join(theirs)} of {number or "a finding"}',
+                      f'the {" and ".join(theirs)} you propose and why, and that they enter it with '
+                      'Finding' + ('; a fact you may draft for them to accept (Draft Fact from a '
+                                   'Measurement)' if 'fact' in theirs else ''))
     if params['remove']:
         if number is None:
             raise refused('name the finding to remove, such as D-1')
@@ -385,23 +394,45 @@ def _names_in(held: Any) -> Iterator[str]:
             yield from _names_in(each)
 
 
-def _a_persons_to_accept(project: Any, name: str, what: str, runs: Sequence[str] = ()) -> None:
-    """Refuse an agent that accepts or discards `what` in a report that draws on a derivation: on
-    its record or on anything it rests on. `runs` are what is accepted besides rests on."""
+def _drawn(project: Any, name: str, runs: Sequence[str] = ()) -> set[str]:
+    """The objects a report draws on, and `runs`, by name."""
+    texts = {*_names_in(vars(project[name])), *runs}
+    return {each for each, obj in project.items()
+            if each in texts or f'@any:{type(obj).__name__}' in texts}
+
+
+def _policies_apart(project: Any, name: str) -> list[dict]:
+    """The signed series behind a report whose policy in the project is not the one signed."""
+    drawn, rows = _drawn(project, name), []
+    for called, series in project.items():
+        if not isinstance(series, TestSeries) or not (apart := series.policy_apart(project)):
+            continue
+        behind = {called}
+        for test in series.tests:
+            record = project.get(test['derivation']['name'])
+            behind |= {test['specification']['object'], test['derivation']['name'],
+                       *(record.rests_on() if isinstance(record, DerivationRecord) else ())}
+        if behind & drawn:
+            rows.append(v.row(called, apart, None, 'warn'))
+    return [v.reading('Policies That Are Not the Ones Signed', rows)] if rows else []
+
+
+def _a_persons_in(project: Any, name: str, what: str, tell: str, runs: Sequence[str] = ()) -> None:
+    """Refuse an agent that does `what` in a report that draws on a derivation: on its record or on
+    anything it rests on. `tell` is what it is to tell the person instead, and `runs` are what is
+    accepted besides rests on."""
     agent = acting.agent()
     if agent is None:
         return
-    texts = {*_names_in(vars(project[name])), *runs}
-    drawn = {each for each, obj in project.items()
-             if each in texts or f'@any:{type(obj).__name__}' in texts}
+    drawn = _drawn(project, name, runs)
     for held, record in project.items():
         if not isinstance(record, DerivationRecord):
             continue
         shared = drawn & {held, *record.rests_on()}
         if shared:
             raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
-                          f'so accepting or discarding {what} is a person\'s act; agent '
-                          f'"{agent}" may not, and may say what it recommends', 'person_only')
+                          f'so {what} is a person\'s act; agent "{agent}" may not, and may say what '
+                          f'it recommends. Tell the person: {tell}', 'person_only')
 
 
 def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -416,7 +447,9 @@ def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     number = _words(params['number'])
     if not number:
         raise refused('name the finding whose draft to accept or discard, such as D-1')
-    _a_persons_to_accept(project, name, f'the draft of {number}')
+    _a_persons_in(project, name, f'accepting or discarding the draft of {number}',
+                  f'what you recommend of {number}, and that they do it with Accept or Discard a '
+                  'Draft')
     fact = _words(params['fact']) or None
     discard = params['decision'] == 'discard'
     if discard and fact is not None:
@@ -499,8 +532,8 @@ def report_check(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = ([v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in lines]
             or [v.row('Owed', 'nothing: every section says something', None, 'pass')])
-    return [v.reading(f'What {name} still owes', rows), *_since_issue(project, name),
-            *_on_record(project, name)]
+    return [v.reading(f'What {name} still owes', rows), *_policies_apart(project, name),
+            *_since_issue(project, name), *_on_record(project, name)]
 
 
 # ---- test dates and calibration ----------------------------------------------------
@@ -669,7 +702,9 @@ def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['report']
     # every record of the project is a run of it
-    _a_persons_to_accept(project, name, 'its chronology', histories(project))
+    _a_persons_in(project, name, 'accepting or discarding its chronology',
+                  'what the chronology says, and that they accept it with Accept Chronology',
+                  histories(project))
     refusing(project.accept_chronology, name, _words(params['text']) or None,
              by=acting.who())
     return [*_markdown(f'Chronology of {name}', words(project[name], 'chronology')),
@@ -967,6 +1002,9 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
             fields[field.key] = [person.strip() for person in given.split(',') if person.strip()]
         else:
             fields[field.key] = given
+    if fields['authorized'] != value(report, 'authorized'):
+        _a_persons_in(project, name, 'naming who authorizes it',
+                      'who you think authorizes it, and that they enter the name in Report Identity')
     with core_refusals():
         project.report_identity(name, by=acting.who(), **fields)
     rows = [v.row(field.label, ', '.join(value(report, field.key))

@@ -11,6 +11,7 @@ from hertzforge.core.report import Report
 from hertzforge.service import agent_levels
 from hertzforge.service.protocol import ProtocolError
 
+from .specify_clients import Client
 from .test_hand_edits import run
 from .test_specify_shock import service, shaped
 
@@ -76,3 +77,67 @@ def test_a_report_of_something_else_is_no_derivations(derived):
     report(p, draws('Bench'))
     with pytest.raises(ProtocolError, match='no fact draft waiting'):
         run(p, FINDING, 'helper', report='Report', number='D-1')
+
+
+WRITTEN = {'approval': 'A. Person, material review board', 'status': 'closed', 'fact': 'It rang',
+           'remove': True}
+
+
+def entered(p, *blocks):
+    """A report with the deviation D-1, entered by a person, who names who authorizes it."""
+    report(p, *blocks)
+    run(p, 'project.report_finding', report='Report', kind='deviation', fact='It moved')
+    run(p, 'project.report_identity', source='Report', authorized='A. Person')
+
+
+def register(p):
+    return copy.deepcopy(vars(p['Report']))
+
+
+@pytest.mark.parametrize('part', WRITTEN)
+def test_what_a_finding_comes_to_is_a_persons_to_write(derived, part):
+    entered(derived, draws('Drop A'))
+    given = {'report': 'Report', 'number': 'D-1', part: WRITTEN[part]}
+    held = register(derived)
+    with pytest.raises(ProtocolError, match='Tell the person: ') as refusal:
+        run(derived, 'project.report_finding', 'helper', **given)
+    assert refusal.value.reason == 'person_only' and register(derived) == held
+    # what it may have seen, it may still say
+    run(derived, 'project.report_finding', 'helper', report='Report', number='D-1', cause='Loose')
+    run(derived, 'project.report_finding', **given)
+    assert register(derived) != held
+
+
+def test_the_findings_do_not_go_with_their_section(derived):
+    entered(derived, draws('Drop A'))
+    blocks = derived['Report'].blocks
+    at = next(k for k, block in enumerate(blocks) if block.get('findings'))
+    given = {'name': 'Report', 'op': 'remove', 'at': at}
+    answer = Client(derived, 'helper').ask('report.operate', **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert derived['Report'].blocks[at].get('findings')
+    assert Client(derived).ask('report.operate', **given).ok
+
+
+def test_who_authorizes_a_derivations_report_is_a_persons_to_say(derived):
+    entered(derived, draws('Drop A'))
+    held = register(derived)
+    for authorized in ('B. Person', ''):
+        with pytest.raises(ProtocolError, match="a person's act") as refusal:
+            run(derived, 'project.report_identity', 'helper', source='Report',
+                authorized=authorized)
+        assert refusal.value.reason == 'person_only' and register(derived) == held
+    run(derived, 'project.report_identity', 'helper', source='Report', authorized='A. Person',
+        number='R-1')
+    run(derived, 'project.report_identity', source='Report', authorized='B. Person')
+    assert derived['Report'].identity['authorized'] == ['B. Person']
+
+
+def test_in_another_report_an_agent_writes_them_and_is_named():
+    p = service()
+    entered(p, draws('Drop A'))
+    for part in ('approval', 'status'):
+        run(p, 'project.report_finding', 'helper', report='Report', number='D-1',
+            **{part: WRITTEN[part]})
+    run(p, 'project.report_identity', 'helper', source='Report', authorized='B. Person')
+    assert 'helper' in str(run(p, 'project.report_check', report='Report'))
