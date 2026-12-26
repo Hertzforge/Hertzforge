@@ -24,7 +24,7 @@ from ..core.data import (
     Specification,
     TransientSpecification,
 )
-from ..core.derivation import CHECKS, DerivationRecord
+from ..core.derivation import CHECKS, DerivationRecord, _replicated
 from ..core.environment import content_hash
 from ..core.field_limit import AREA_READ
 from ..core.ranges import hertz, lasting_whole
@@ -632,6 +632,63 @@ def _of_unit(value: float, row: Mapping[str, Any]) -> str:
 
 
 # ---- a tailored revision, and what a derivation rests on ------------------------------------------
+
+
+def _model_differences(record: DerivationRecord, objects: Mapping[str, Any] | None) -> list[str]:
+    """What the stored article model a specification is tailored to leaves in doubt, as the step
+    that attached it recorded it. How far the specification is over what was measured is worked out
+    for the one that was issued, where the model is at hand: the one attached may be higher."""
+    from ..core import tailoring as tl
+    from ..core.article_model import ArticleModel
+    from ..core.data import Psd
+    from ..core.tailored import ATTACH
+
+    step = next((each for each in reversed(record.steps) if each['operation'] == ATTACH), None)
+    held = next(iter((step or {}).get('quality') or ()), None)
+    if held is None:
+        return []
+    of_level = ('The specification is over the highest response', 'No response spectrum was kept')
+    notes = list(map(str, held.get('notes') or ()))
+    out = [each for each in notes if not each.startswith(of_level)]
+    model = next((each for each in (objects or {}).values() if isinstance(each, ArticleModel)
+                  and each.model_hash == held.get('model_hash')), None)
+    name = record.specification['name']
+    spec = (objects or {}).get(record.aliases.get(name, name))
+    if model is not None and isinstance(spec, Psd):
+        return out + [each for each in [tl.above_said(model, spec, held.get('level'))] if each]
+    return out + [f'When the model was attached: {each[0].lower()}{each[1:]}'
+                  for each in notes if each.startswith(of_level)]
+
+
+def _one_point(record: DerivationRecord, inputs: Sequence[Mapping[str, Any]], kind: str | None,
+               spec: Any) -> list[str]:
+    """That a replication of one point of a structure measured at several leaves out the rotations
+    and the non-rigid motion there, and what a simulated study read that to cost."""
+    if kind != 'replication' and not _replicated(record.steps, record.specification['name']):
+        return []
+    controls = set(map(str, getattr(spec, 'response_dof', None) or ()))
+    most = max((each.get('locations', 0) for each in inputs if not each['role']), default=0)
+    if len(controls) != 1 or most < 2:
+        return []
+    return ['A simulated study found that replicating one reference point, one axis at a time, gives '
+            "a component's peak stress low, by about 7 dB on a box and about 6 dB on frames. Most of "
+            'that is from the rotations and the non-rigid motion that one point leaves out. The '
+            f'source here was measured at {most} locations, and the specification has one control.']
+
+
+def known_differences(record: DerivationRecord, objects: Mapping[str, Any] | None,
+                      inputs: Sequence[Mapping[str, Any]], kind: str | None) -> list[str]:
+    """What is known to differ between the test specified and what it stands for, a sentence or more
+    each, the first of which can be read alone. Nothing waits for these."""
+    name = record.specification['name']
+    return [*_model_differences(record, objects), *_one_point(
+        record, inputs, kind, (objects or {}).get(record.aliases.get(name, name)))]
+
+
+def differences_said(held: Mapping[str, Any]) -> str:
+    """The known differences as the one page has them: the first sentence of each."""
+    return ' '.join(re.split(r'(?<=\.) (?=[A-Z])', each)[0].rstrip('.') + '.'
+                    for each in held['known_differences'])
 
 
 def tailoring_said(record: DerivationRecord, objects: Mapping[str, Any] | None

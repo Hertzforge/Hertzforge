@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
 from hertzforge.core.derivation import open_findings
 from hertzforge.core.screening import check_gaps, check_missing
@@ -162,3 +163,24 @@ def test_a_replicated_shock_without_a_taper_says_its_ends_are_not_at_rest():
     made = p[p['Record'].steps[-1]['produced'][0]['name']]
     assert ('ends_not_at_rest' in [each['kind'] for each in entry['findings']]) \
         == bool(ends(made).max() > 1e-3)
+
+
+@pytest.mark.parametrize('dofs, said', [(['1Z+', '7Z+'], True), (['1Z+', '1X+'], False)])
+def test_one_point_of_a_structure_measured_at_several_is_said_to_leave_motion_out(dofs, said):
+    from hertzforge.core.data import TimeHistory
+    from hertzforge.report import derivation as told
+
+    one = peaky()
+    flight = TimeHistory(one.abscissa, np.random.default_rng(4).normal(0.0, 1.0, (2, 40 * RATE)), dofs,
+                         ordinate_dim='acceleration')
+    flight.source = 'hardware'
+    p = life({'Flight': flight}, kind='replication')
+    run(p, 'project.screen_data', source='Flight', derivation='Record')
+    run(p, 'project.replication_reference', source='Flight Screened', records='1', derivation='Record')
+    accept_no_check(p)
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person')
+    held = told.content(p['Record'], environment=p['Life'], objects=p)
+    row = dict(told.sheet_facts(held)).get('Known differences', '')
+    limits = ' '.join(held['limits'])
+    assert ('simulated study' in row and 'about 7 dB on a box' in row) is said
+    assert ('measured at 2 locations' in limits and 'rotations' in limits) is said

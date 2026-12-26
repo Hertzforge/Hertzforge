@@ -44,6 +44,7 @@ from ..core.data import (
     TimeHistory,
     TransientSpecification,
     autospectrum,
+    parse_dof,
 )
 from ..core.data_index import CHANGED, NOT_FOUND
 from ..core.derivation import (
@@ -165,6 +166,9 @@ def _measure(obj: Any) -> dict[str, Any]:
         if across and rows != across:
             # a matrix has a record for each pair of its channels
             out['records'] = len(set(rows))
+        places = {parse_dof(dof)[0] for k, dof in enumerate(rows)
+                  if str(obj.known_dim(k) or '').startswith('acceleration')} - {None}
+        out['locations'] = len(places)
     if type(obj).__name__ == 'TimeHistory' and len(obj.abscissa) > 1:
         out['length_s'] = float(obj.abscissa[-1] - obj.abscissa[0])
         try:
@@ -246,10 +250,12 @@ def _in_its_life(record: DerivationRecord, environment: Environment | None
 
 
 def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
-            life: Mapping[tuple[str, str], Mapping[str, Any]] = {}
-            ) -> dict[str, dict[str, list[str]]]:
+            life: Mapping[tuple[str, str], Mapping[str, Any]] = {},
+            chain: Sequence[Mapping[str, Any]] = ()) -> dict[str, dict[str, list[str]]]:
     """{mark: `in`, the names of what carries it, `unknown`, why it cannot be said that
-    nothing else does, and `silent`, the names of what does not say}, from what every step says it
+    nothing else does, `silent`, the names of what does not say, and `unread`, the sources of the
+    event that carry it and that no step read, of this derivation or of the `chain` it rests on,
+    where every step says what it read}, from what every step says it
     read and made and the sources of the event as it was issued, and for simulated data from the
     project (`_simulated`), and from the `life` for a source of another of its events
     (`_in_its_life`). Nothing carries a mark only where every one of them says so."""
@@ -261,11 +267,16 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
     made = next(entry for step in reversed(steps) for entry in step['produced']
                 if entry['name'] == record.specification['name'])
     simulated = _simulated(record, objects)
+    # by the name it has now as well, which is what a derivation of the chain read it under
+    read |= {record.aliases.get(name, name) for name in read}
+    elsewhere = {name for link in chain for step in link['steps'] for name in step['read']}
+    all_say = all(step['reads'] for step in steps)
     out: dict[str, dict[str, list[str]]] = {}
     for mark in MARKS:
         found = simulated if mark == 'simulated' else ()
         held: list[str] = []
         silent: list[str] = []
+        unread: list[str] = []
         unknown = [f'step {k + 1} does not say what it read' for k, step in enumerate(steps)
                    if not step['reads']]
         if not listed:
@@ -285,6 +296,8 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
             said = source['object'] in found or _is(mark, source)
             if said and source['object'] in read:
                 held.append(source['object'])
+            elif said and all_say and source['object'] not in elsewhere:
+                unread.append(source['object'])
             elif said:
                 unknown.append(f'{_said(source["object"])} is a source of the event, and no step says it '
                                'read it')
@@ -299,7 +312,7 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
             if made.get('label') not in (SIM, HARDWARE) and not stated:
                 unknown.append('the specification does not say')
         out[mark] = {'in': list(dict.fromkeys(held)), 'unknown': list(dict.fromkeys(unknown)),
-                     'silent': list(dict.fromkeys(silent))}
+                     'silent': list(dict.fromkeys(silent)), 'unread': list(dict.fromkeys(unread))}
     return out
 
 
@@ -309,6 +322,7 @@ def _data(title: Mapping[str, Any]) -> list[str]:
     lines, absent = [], []
     for mark, words in MARKS.items():
         held, unknown = title['marks'][mark]['in'], title['marks'][mark]['unknown']
+        unread = title['marks'][mark]['unread']
         why = '; '.join(unknown)
         if held:
             lines.append(f'{words} {"is" if mark == "simulated" else "are"} in it: '
@@ -316,6 +330,10 @@ def _data(title: Mapping[str, Any]) -> list[str]:
                          + (f'. Whether more is, is not recorded: {why}' if unknown else ''))
         elif unknown:
             lines.append(f'{words}: not recorded whether any is in it: {why}')
+        elif unread:
+            lines.append(f'{words}: none in it. {", ".join(map(_said, unread))} '
+                         f'{"is a source" if len(unread) == 1 else "are sources"} of the event, '
+                         'and no step read ' + ('it' if len(unread) == 1 else 'them'))
         else:
             absent.append(words[0].lower() + words[1:])
     if absent:
@@ -378,7 +396,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
              for entry in step['reads']}
     life = _in_its_life(record, environment)
-    marks = _marked(record, objects, life)
+    chain = kinds.chain_of(record, objects)
+    marks = _marked(record, objects, life, chain)
     on_event = [{'of': of, 'param': 'origin' if name == 'label' else name,
                  'value': LABEL_WORDS.get(each.get(name), each.get(name)) if name == 'label'
                  else each.get(name), **who}
@@ -418,7 +437,6 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                for k, step in enumerate(steps) for entry in step.get('presets', ())]
     inputs = []
     roles = roles_of(record, record.specification['name']) | _no_data(record)
-    chain = kinds.chain_of(record, objects)
     for name, sha256 in record.inputs().items():
         source, read = life.get((name, sha256), {}), reads[name, sha256]
         said = {**source, **read}
@@ -540,6 +558,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     tailoring = tailoring_of(objects, record) or kinds.tailoring_said(record, objects)
     if tailoring is not None and tailoring['inside'] is not True:
         limits.insert(0, f'{body.prose(tailoring["says"])}.')
+    differences = kinds.known_differences(record, objects, inputs, held.get('kind'))
+    limits[:0] = map(body.prose, differences)
     before = record.supersedes or {}
     if before.get('intact') is False:
         limits.insert(0, f'Started from revision {before["revision"]} when that record was not as '
@@ -567,7 +587,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 for revision in entry['revisions']
                 if revision['record_sha256'] == record.sha256), ''),
             'change': None if objects is None else change_since(objects, record)},
-        'chain': chain, 'tailoring': tailoring,
+        'chain': chain, 'tailoring': tailoring, 'known_differences': differences,
         'inputs': inputs, 'quality': quality, 'findings': found, 'stages': stages,
         'orders': [{'step': k + 1, 'order': order} for k, order in orders_of(steps)],
         **{key: [{'step': each['step'], 'operation': each['operation'],
@@ -2346,7 +2366,9 @@ def _marks_said(held: Mapping[str, Any], most: int = SHEET_TEXTS[0]) -> str:
     out = []
     for mark, words in MARKS.items():
         said = ('**in it**' if marks[mark]['in'] else
-                'not recorded' if marks[mark]['unknown'] else 'none')
+                'not recorded' if marks[mark]['unknown'] else
+                f'none read, {len(unread)} listed and not read'
+                if (unread := marks[mark]['unread']) else 'none')
         if mark == 'simulated' and (silent := marks[mark]['silent']):
             named = ', '.join(_name_of(each, SHEET_TEXTS[-1]) for each in silent)
             origin = ('origin not stated for ' + (named if len(named) <= most else
@@ -2458,6 +2480,8 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
             each for each in held['quality']
             if each['step'] in {step['step'] for step in _led_to(held)}])) else []),
         ('Data in it', _marks_said(held, most)),
+        *([('Known differences', body.prose(kinds.differences_said(held)))]
+          if held['known_differences'] else []),
         ('Findings', _findings_said(held)),
         ('The rest', ('See the derivation report: Derivation of '
                       f'{_name_of(_family(title), most)}, Revision {title["revision"]}. '

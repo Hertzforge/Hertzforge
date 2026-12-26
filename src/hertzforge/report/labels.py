@@ -89,9 +89,23 @@ def option(operation: str | None, value: Any, name: str | None = None) -> str | 
     """The label of the option of an operation that has this value: of the setting `name`, or of
     any of its settings."""
     op = _operations().get(operation or '')
-    return None if op is None or not isinstance(value, str) or not value else next(
+    known = isinstance(value, str) and value or \
+        name is not None and isinstance(value, int) and not isinstance(value, bool)
+    return None if op is None or not known else next(
         (each.label for param in op.params if name in (None, param.name)
          for each in param.options if each.value == value), None)
+
+
+#: what a number that states nothing means, where the setting's label does not say it
+_STATES_NOTHING = {('project.screen_data', 'full_scale'): 'not stated',
+                   ('project.screen_data', 'interval_s'): 'not stated',
+                   ('project.screen_data', 'quiet_to_s'): 'no quiet stretch named'}
+
+
+def nothing_stated(operation: str | None, name: str, value: Any) -> str | None:
+    """What 0 says of such a setting, None for any other value or setting."""
+    return _STATES_NOTHING.get((operation or '', name)) \
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0 else None
 
 
 def option_anywhere(value: Any) -> str | None:

@@ -73,11 +73,17 @@ def _levels(obj: DataArray, record: int, us: Any) -> tuple[np.ndarray, np.ndarra
     return np.asarray(x, dtype=float), np.asarray(y, dtype=float)
 
 
-def _over(band: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _over(band: np.ndarray, x: np.ndarray, y: np.ndarray, table: bool = False
+          ) -> tuple[np.ndarray, np.ndarray]:
     """A record over the band that was issued: under and over it a record has the skirts of its own
-    filters, which take the axis down decades below the line. A table of a few points is read at
-    the ends of the band, between its own. All of a record with no line there."""
+    filters, which take the axis down decades below the line. A `table` of a few points is read at
+    the ends of the band, between its own; what was measured ends at its last line in the band,
+    since the next can be one the filter emptied. All of a record with no line there."""
     low, high = band.min(), band.max()
+    if not table:
+        inside = (x >= low * (1.0 - 1e-9)) & (x <= high * (1.0 + 1e-9))
+        if np.count_nonzero(inside) > 1:
+            return x[inside], y[inside]
     there = (x > low * (1.0 + 1e-9)) & (x < high * (1.0 - 1e-9))
     held = (x > 0.0) & (y > 0.0)
     if np.count_nonzero(held) < 2 or low <= 0.0:
@@ -157,7 +163,7 @@ def lines_block(block: Mapping[str, Any], source: Any, objects: Mapping[str, Any
                   for name, record in panel.get('tables') or () if same(name)),
                 *map(kept, panel.get('own_tables') or ())]):
             curves.append(_line(f'{LINES["table"][0]} {k + 1}', 'table',
-                                *_over(issued[0], *curve), 3))
+                                *_over(issued[0], *curve, table=True), 3))
             used.add('table')
         if own_limit := panel.get('own_limit'):
             curves.append(_line(LINES['limit'][0], 'limit', *_over(issued[0], *kept(own_limit)), 2))
@@ -239,7 +245,10 @@ def tones_block(block: Mapping[str, Any], source: Any, us: Any) -> dict[str, Any
                 y = np.array([foot, *y, foot])
             curves.append({'label': f'{panel["label"]} {n + 1}', 'x': _finite(_decades(x, True)),
                            'y': _finite(np.log10(np.maximum(y, foot))), 'color': 0, 'dash': dash,
-                           'role': role})
+                           'role': role,
+                           # a line style of its own keeps the plot from marking each after the
+                           # first at a point along it, which on a tone is its foot and no level
+                           **({} if dash else {'pattern': [], 'style': 'solid'})})
         ends = _decades(np.array([left, right]), True)
         cells.append({'kind': 'plot', 'caption': panel['label'], 'logx': True, 'logy': True,
                       'x': _finite(ends), 'xrange': _finite(ends),

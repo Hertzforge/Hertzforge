@@ -1550,7 +1550,15 @@ A figure is found by the name and the content the record holds, so an object tha
 refused and none is drawn in its place.
 
 The sheet is one printed page, of the revision asked for: how the specification was made, its plot and its
-table, with the unit on every number or column. Where a wide plot and the table do not both fit, the plot is a small
+table, with the unit on every number or column.
+Where something is known to differ between the test and what it stands for, the sheet has a Known differences
+entry with one sentence of each, and *What This Does Not Cover* in the derivation report has the whole of it. Nothing
+waits for these. They are: what Attach Article Model said of the model the specification was tailored to (its closing check, an
+abrupt step of its climb, and by how much the specification as issued is over the highest response measured), and,
+for a replication with one control whose source was measured at more than one location, that one reference point
+leaves out rotations and non-rigid motion. A simulated study of that read the component's peak stress low by about
+7 dB on a box and about 6 dB on frames. The exposure of the pretest is counted against a test series and is in no
+derivation, so it is not on the sheet. Where a wide plot and the table do not both fit, the plot is a small
 one with the table in columns under it. Limits that are the same number of decibels off the level at every point are
 then left to the Tolerance entry. A table still too long is begun on the sheet, which says how many of its
 points it has and that the table continues in the derivation report, or is in the file beside it. On the plot the level is solid, the alarm limits

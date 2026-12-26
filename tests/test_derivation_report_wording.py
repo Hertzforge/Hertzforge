@@ -42,7 +42,7 @@ from hertzforge.report import derivation as told
 from hertzforge.report import derivation_body as body
 from hertzforge.report import derivation_figures as figures
 from hertzforge.report import derivation_kinds as kinds
-from hertzforge.report import standing
+from hertzforge.report import labels, standing
 from hertzforge.report.views import page_blocks
 
 MARK = '406f96a4'
@@ -341,7 +341,7 @@ def test_a_label_that_says_what_zero_is_gives_the_value_its_words(label, words, 
 
 def test_a_table_of_a_few_points_is_drawn_to_the_ends_of_the_band():
     x, y = figures._over(np.array([25.0, 2016.0]), np.array([20.0, 200.0, 2500.0]),
-                         np.array([10.0, 100.0, 100.0]))
+                         np.array([10.0, 100.0, 100.0]), table=True)
     np.testing.assert_allclose(x, [25.0, 200.0, 2016.0])
     np.testing.assert_allclose(y, [12.5, 100.0, 100.0])
 
@@ -425,3 +425,31 @@ def test_a_name_in_a_narrow_column_is_not_broken_inside_a_word(tmp_path):
     finally:
         browser.close()
     assert lines == 1
+
+
+def test_a_measured_curve_ends_at_its_last_line_in_the_band_and_not_at_an_emptied_one():
+    x, y = figures._over(np.array([20.0, 2000.0]), np.array([10.0, 100.0, 1884.0, 2114.0]),
+                         np.array([1.0, 1.0, 1.0, 1e-13]))
+    np.testing.assert_allclose(x, [100.0, 1884.0])
+    np.testing.assert_allclose(y, [1.0, 1.0])
+
+
+def test_a_choice_kept_as_a_number_is_given_in_its_words():
+    assert labels.option('project.octave_bands', 6, 'per_octave') == '1/6 octave'
+
+
+@pytest.mark.parametrize('name, words', [('full_scale', 'not stated'), ('interval_s', 'not stated'),
+                                         ('quiet_to_s', 'no quiet stretch named')])
+def test_a_zero_that_states_nothing_is_said_to(name, words):
+    assert body.setting_said('project.screen_data', name, 0.0)[1] == words
+    assert body.setting_said('project.screen_data', name, 2.0)[1] != words
+
+
+def test_a_finding_named_by_its_number_is_named():
+    held = {'quality': [{'step': 2, 'findings': [SpecifyFinding.of('missing', record_name='A').as_dict()]}]}
+    assert body._numbered(held, 2, '1') == '1: missing values' and body._numbered(held, 2, '4') == '4'
+
+
+def test_a_taper_is_told_in_words():
+    said = body.repair_said({'kind': 'taper', 'channel': '1Z+', 'seconds': 0.004063, 'samples': 208})
+    assert said.endswith(' tapered over 4.063 ms at each end, 208 samples in all')

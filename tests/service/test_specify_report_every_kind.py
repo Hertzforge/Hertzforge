@@ -106,7 +106,7 @@ def lines_of(project, template, units):
     """Every line of words a page of a report has."""
     out = []
     for block in page_blocks(project[project.generate_report(template)], project, units):
-        said = [re.sub(r'<code>.*?</code>', '`', block.get('html', ''), flags=re.DOTALL),
+        said = [re.sub(r'<code[^>]*>.*?</code>', '`', block.get('html', ''), flags=re.DOTALL),
                 block.get('caption') or '']
         out += [html.unescape(line).strip() for each in said
                 for line in re.sub(r'<[^>]+>', '\n', each).split('\n') if line.strip()]

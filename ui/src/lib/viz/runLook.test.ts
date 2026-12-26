@@ -3,7 +3,7 @@ import type { Series, SpectrumView } from '$lib/protocol/types';
 import type { SeriesOverride } from './paneOptions';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { growsWithRun, limitKey, limitLook, limitZones, LIMIT_LOOKS, marksApart, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
+import { growsWithRun, limitKey, limitLook, limitZones, levelLook, SPEC_LEVEL, LIMIT_LOOKS, marksApart, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
 
 const lines = Float64Array.from([10, 12, 14]);
 const edges = Float64Array.from([9, 11, 13, 15]);
@@ -273,4 +273,11 @@ describe('the key of the limits on a run plot', () => {
 		expect(pane).toMatch(/legend === 'off' && keyLimits/);
 		expect(readFileSync(resolve('src/lib/acquire/plots/PlotBody.svelte'), 'utf8')).toMatch(/<SpectrumPane[\s\S]*?\bkeyLimits\b/);
 	});
+});
+
+it('draws the level of a specification alone as the dark line of its plot, and under a measurement as the reference it is', () => {
+	const line = (role: string) => ({ role, name: role, x: [1, 2], y: [1, 1] }) as never;
+	const of = (...roles: string[]) => ({ view: { series: roles.map(line) } as never, styles: roles.map((r) => (r === 'reference' ? RUN_REFERENCE : undefined)) });
+	expect(levelLook(of('reference', 'tolerance', 'abort')).styles[0]).toBe(SPEC_LEVEL);
+	expect(levelLook(of('reference', 'measured')).styles[0]).toBe(RUN_REFERENCE);
 });

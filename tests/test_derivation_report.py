@@ -1728,8 +1728,8 @@ def test_controls_in_several_units_each_say_their_own():
 def the_file(html):
     """The name and the SHA-256 the report's page gives for the file of its points."""
     text = page_text(html)
-    name, = set(re.findall(r'the table file (?:<code>|`)([^<`]+)', text))
-    sha256, = set(re.findall(r'SHA-256 of the file: (?:<code>|`)([0-9a-f]{64})', text))
+    name, = set(re.findall(r'the table file (?:<code[^>]*>|`)([^<`]+)', text))
+    sha256, = set(re.findall(r'SHA-256 of the file: (?:<code[^>]*>|`)([0-9a-f]{64})', text))
     return name, sha256
 
 
