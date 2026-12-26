@@ -7,10 +7,12 @@ mod support;
 use serde_json::{json, Value};
 use support::stored_kinds::{mixed::MIXED, random::RANDOM, twr::TWR};
 use support::stored_model::{
-    identity, set_rows, start_and_check, wait, Bench, Kind, Seated, BAND, FS, LONG, NPTS, PERSON,
+    identity, set_rows, softening, start_and_check, structure_file, wait, Bench, Kind, Seated,
+    BAND, FS, LONG, NPTS, PERSON,
 };
 use support::{finder, options, serve, Client};
 
+use hertzforge_hal_sim::plants::StandardPlant;
 use hertzforge_station::StationBuildError;
 use sds_control::server::Service;
 use sds_control::station::FixedScanner;
@@ -18,12 +20,18 @@ use std::time::Duration;
 
 /// A service as it ships, on the simulator with no structure of its own, and the table `rows`.
 async fn plain(b: &Bench, rows: Value) -> Client {
+    serving(b, rows, false).await
+}
+
+/// The same, with a structure's file played in Mixed Mode and TWR too where `files_everywhere`.
+async fn serving(b: &Bench, rows: Value, files_everywhere: bool) -> Client {
     let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
         "not installed on this test host".into(),
     )));
     let mut o = options(scanner, b.speed, LONG, Duration::from_secs(5));
     // The engines a shipped service has.
     (o.mimo_driver, o.twr_engine) = (None, None);
+    o.plant_file_in_mixed_and_twr = files_everywhere;
     o.data_root = b.dir.clone();
     o.capture_root = Some(b.dir.join("runs"));
     let mut c = Client::connect(serve(Service::with_options(o)).await).await;
@@ -58,7 +66,11 @@ async fn found(c: &mut Client, mut config: Value) -> (String, String) {
     let read = end["resonances"].as_array().expect("the resonances");
     let of = |r: &Value, k: &str| r[k].as_f64().expect("a number");
     let still = |r: &Value| of(r, "change_percent").abs() < of(r, "told_percent");
-    assert!(!read.is_empty() && read.iter().all(still), "{read:?}");
+    assert!(
+        !read.is_empty() && read.iter().all(still),
+        "{read:?} {}",
+        end["end"]
+    );
     let of = |k: &str| end["model"][k].as_str().map(str::to_owned);
     let model = of("folder").zip(of("content_hash"));
     model.unwrap_or_else(|| panic!("no model was stored: {} {}", end["end"], end["model"]))
@@ -194,41 +206,105 @@ async fn built(c: &mut Client, mut params: Value, n: usize) -> Value {
         .clone()
 }
 
+/// Model Finder's setup for one drive as the shell fills it in, at a frame of `n_pts` samples.
+async fn filled_in(c: &mut Client, n_pts: u32) -> Value {
+    let own = &shell_defaults()["model_finder"]["one_drive"];
+    let mut config = one_drive();
+    config["levels"] = own["levels"].clone();
+    let mut reference = own["reference"].clone();
+    for grid in [&mut config["estimation"], &mut reference["grid"]] {
+        *grid = own["estimation"].clone();
+        grid["n_pts"] = json!(n_pts);
+    }
+    config["series"][0]["reference"] = built(c, reference, 1).await;
+    config
+}
+
+/// The test's own band and lines as the shell fills them in.
+fn test_filled_in(kind: &Kind) -> Value {
+    let mut config = (kind.config)();
+    let own = &shell_defaults()[kind.module];
+    match kind.module {
+        "random" => config["profile"]["breakpoints"] = own["profile"]["breakpoints"].clone(),
+        "mixed" => config["parts"][0]["breakpoints"] = own["floor"].clone(),
+        _ => {
+            for k in ["nfft", "band_hz"] {
+                config["identification"][k] = own["identification"][k].clone();
+            }
+        }
+    }
+    if kind.module != "twr" {
+        config["acquisition"] = own["acquisition"].clone();
+    }
+    config
+}
+
 /// A person who takes every value the shell fills in goes from Model Finder to Step and, where a
 /// module has it, Start at Level: the model holds every line of each module's own band.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_shells_defaults_lead_from_model_finder_into_every_single_drive_test() {
-    let d = shell_defaults();
     let b = Bench::new(&TWR, "defaults-one");
     let mut c = plain(&b, (TWR.rows)()).await;
-    let mut config = one_drive();
-    let own = &d["model_finder"]["one_drive"];
-    config["estimation"] = own["estimation"].clone();
-    config["levels"] = own["levels"].clone();
-    config["series"][0]["reference"] = built(&mut c, own["reference"].clone(), 1).await;
+    let config = filled_in(&mut c, 8192).await;
     let model = found(&mut c, config).await;
     drop(c);
     for kind in [&RANDOM, &MIXED, &TWR] {
         let client = plain(&b, (TWR.rows)()).await;
         let mut c = Seated { kind, client };
-        let mut config = (kind.config)();
-        let own = &d[kind.module];
-        match kind.module {
-            "random" => config["profile"]["breakpoints"] = own["profile"]["breakpoints"].clone(),
-            "mixed" => config["parts"][0]["breakpoints"] = own["floor"].clone(),
-            _ => {
-                for k in ["nfft", "band_hz"] {
-                    config["identification"][k] = own["identification"][k].clone();
-                }
-            }
-        }
-        if kind.module != "twr" {
-            config["acquisition"] = own["acquisition"].clone();
-        }
-        c.configure(config).await;
+        c.configure(test_filled_in(kind)).await;
         c.done("model.load", load(&model, "step")).await;
         if kind.starts_at_level {
             c.done("model.load", load(&model, "start_at_level")).await;
+        }
+    }
+}
+
+/// What docs/model-finder-screens.md says of a resonance narrower than 3 Hz: Mixed Mode refuses the
+/// model of the filled-in frame, unless it is given the model's own lines, and takes the one of
+/// 16,384 samples. The plan has the times the guide gives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_narrow_resonance_needs_the_longer_frame_for_mixed_mode() {
+    let b = Bench::new(&TWR, "narrow");
+    // Its resonances under 110 Hz are 0.6 to 2.7 Hz wide at half power. None changes with level.
+    let mut m = softening(StandardPlant::Modal4x4.build(), 1.0);
+    m.softening.as_mut().unwrap().fraction = 0.0;
+    let file = structure_file(&b.dir, "narrow", &m);
+    // The frame, an opening survey, a burst, the whole plan and its longest, seconds.
+    let guide = [
+        (8192, [1.0, 22.0, 43.0, 336.0, 600.0]),
+        (16384, [2.0, 44.0, 86.0, 672.0, 892.0]),
+    ];
+    for (n_pts, times) in guide {
+        let mut c = serving(&b, (TWR.rows)(), true).await;
+        select(&mut c, Some(&file)).await;
+        let config = filled_in(&mut c, n_pts).await;
+        let r = c
+            .ok("model_finder.configure", json!({ "config": config }))
+            .await;
+        let plan = &r["check"]["plan"];
+        let (rows, of) = (&plan["rows"], |v: &Value| v.as_f64().unwrap());
+        let said = [
+            of(&plan["grid"]["frame_s"]),
+            of(&rows[0]["time_s"]),
+            of(&rows[2]["time_s"]),
+            of(&plan["time_s"]),
+            of(&plan["longest_s"]),
+        ];
+        assert_eq!(said, times, "{plan}");
+        let model = found(&mut c, config).await;
+        for kind in [&RANDOM, &MIXED, &TWR] {
+            let client = serving(&b, (TWR.rows)(), true).await;
+            let mut c = Seated { kind, client };
+            select(&mut c, Some(&file)).await;
+            let mut config = test_filled_in(kind);
+            c.configure(config.clone()).await;
+            if kind.module == "mixed" && n_pts == 8192 {
+                let e = c.not_done("model.load", load(&model, "step")).await;
+                assert_eq!(e["reason"], "model_resolution", "{e}");
+                config["acquisition"]["n_pts"] = json!(n_pts);
+                c.configure(config).await;
+            }
+            c.done("model.load", load(&model, "step")).await;
         }
     }
 }

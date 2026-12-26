@@ -64,11 +64,31 @@ are independent of each other. A sample rate measures up to its 1/2.56. When a t
 screen says what is left out and the rate that keeps it. The band and the lines the first setup has
 are chosen for the tests that start from the model, each with the values its own screen fills in: 10 to
 2050 Hz, with lines 1 Hz apart on a station of one drive, for Random, Mixed Mode and TWR, and
-0.78 Hz apart on one of several, for MIMO Random. Mixed Mode's own lines are half a hertz apart, so
-it refuses the model where a resonance is narrower than 3 Hz and says which; give Model Finder a
-frame of 16,384 samples for such an article. The protections look once a frame, so a longer frame
-is also slower to cut. The service shapes the bursts to the test with the highest response
-and the list says which that is.
+0.78 Hz apart on one of several, for MIMO Random. The service shapes the bursts to the test with the
+highest response and the list says which that is.
+
+**A limit for Mixed Mode: a resonance narrower than 3 Hz.** Mixed Mode's own lines are half a hertz apart,
+between those of the filled-in frame. It refuses the model (`model_resolution`) where a resonance
+is narrower than 3 Hz at half power, and says which. That is not rare: the width is twice the damping times the
+frequency, so at 2 percent damping every resonance under 75 Hz is narrower, and at 1 percent every one under
+150 Hz. When you expect one in the test's band, and the model is for Mixed Mode, set the lines by hand before the run: leave the sample rate at 8192 Hz and the test at 10 to 2050 Hz, and give
+**Frame** 16,384 samples. The lines are then 0.5 Hz apart and Mixed Mode reads them as they are. Random and TWR
+take that model too. What it costs, with the levels as they are filled in:
+
+| | 8192 samples | 16,384 samples |
+|---|---|---|
+| Lines | 1 Hz apart | 0.5 Hz apart |
+| Frame | 1 s | 2 s |
+| Each opening survey | 22 s | 44 s |
+| Each burst | 43 s | 86 s |
+| The whole plan, driven | 5 min 36 s | 11 min 12 s |
+| The same if the article is slow to come back | 10 min | 14 min 52 s |
+| The protections look at the limits | Every 1 s | Every 2 s |
+| Between those, they look for a large excess | Every 0.125 s | Every 0.25 s |
+
+So an excess can last about twice as long before the drives come down, and the article is shaken for twice as
+long at each level. If the model is already measured, give Mixed Mode a frame of 8192 samples instead: its lines
+are then the model's own, 1 Hz apart, and its control is that much coarser.
 
 ### The Levels Tab
 
