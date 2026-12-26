@@ -140,6 +140,9 @@ ACTIONS: dict[str, str] = {
                  'reference there.',
     'map_to_component_first': 'Map each measured matrix with Map to Component, then derive the '
                               'reference from the mapped ones.',
+    # a map to a component (`core.component_map`)
+    'map_by_another_route': 'Make the map again with another route in that band.',
+    'check_with_another_run': 'Check the map with a run it was neither made from nor chosen by.',
 }
 
 #: the parameter of the step to do again that an action is about, where it is one alone
@@ -199,6 +202,9 @@ SEVERITY_OF: dict[str, str] = {
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
+    # a map to a component: what its use rests on, which stops nothing
+    'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
+    'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -452,6 +458,19 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                                ('map_to_component_first', 'accept_by_name'), False),
     'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
     'averages_inherited': ('Averages inherited through a mapping', 'keep', (), False),
+    # a map to a component; `details['sheet']` of each is its sentence for a specification's
+    # assumptions and known differences
+    'map_check_failed': ('Map misses the lab test', 'keep',
+                         ('map_by_another_route', 'add_gauges'), False),
+    'map_checked_on_own_data': ('Map checked on its own data', 'keep',
+                                ('check_with_another_run',), False),
+    'map_chosen_on_check': ('Map chosen on its check', 'keep', ('check_with_another_run',), False),
+    'rigid_band_past': ('Rigid body used past the band suggested', 'keep',
+                        ('map_by_another_route',), False),
+    'rigid_reach_past_studied': ('Rigid body reaches past what was studied', 'keep',
+                                 ('add_gauges',), False),
+    'modal_band_not_checked': ('Modal band did not pass a check', 'keep',
+                               ('add_gauges', 'map_by_another_route'), False),
     # a spectrum in octave bands, and a level carried past the data
     'end_bands_left_out': ('End bands left out', 'keep', (), False),
     'end_bands_not_known': ('End bands not checked', 'keep', (), False),

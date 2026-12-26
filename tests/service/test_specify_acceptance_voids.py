@@ -57,6 +57,12 @@ RATE = screens.RATE
 #: it. `read` is the content of every record the step read. A kind with no list fails.
 VOIDS = {
     'gap': 'record measured times',
+    'map_check_failed': 'record channel measured limit bands checked_with',
+    'map_checked_on_own_data': 'record checked_with',
+    'map_chosen_on_check': 'record checked_with',
+    'rigid_band_past': 'record measured limit bands',
+    'rigid_reach_past_studied': 'record measured limit bands',
+    'modal_band_not_checked': 'record bands status',
     'time_order': 'record error',
     'missing': 'record channel measured times',
     'flat': 'record channel measured limit times',
@@ -238,6 +244,10 @@ STEPS = {
         'test_a_screen_finds_it[trend--]',
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
+    ),
+    'test_specify_map_check': (
+        'test_what_a_check_found_goes_with_the_map_and_stops_nothing',
+        'test_what_the_use_of_a_map_rests_on_is_in_the_step',
     ),
     'test_specify_what_the_records_are': (
         'test_levels_written_at_a_dof_the_records_are_not_of_are_a_finding[1X+-True]',

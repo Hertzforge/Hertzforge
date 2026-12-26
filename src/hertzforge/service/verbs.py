@@ -150,6 +150,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'declare_region': 'Declare Region',
     # how the component is reached from the gauges (`ops_specify_map`)
     'make_component_map': 'Make Map', 'map_to_component': 'To Component',
+    'check_component_map': 'Check Map',
     'compare_revisions': 'Compare Revisions',
     'plan_specifications': 'Issues',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',

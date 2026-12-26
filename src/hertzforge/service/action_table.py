@@ -248,7 +248,8 @@ WHOLE = {
     **dict.fromkeys((
         'project.derive_reference_matrix', 'project.derive_limit_rebuild',
         'project.reference_from_levels', 'project.derive_table_reference',
-        'project.expand_field', 'project.map_to_component', 'project.preview_lab_test'),
+        'project.expand_field', 'project.map_to_component', 'project.preview_lab_test',
+        'project.check_component_map'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((

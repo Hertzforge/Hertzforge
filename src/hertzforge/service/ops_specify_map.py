@@ -612,7 +612,8 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
                     f'are {", ".join(cm.span_said(x["low"], x["high"]) for x in held.bands)}', 'map')
     first, top = float(out.frequency[0]), float(out.frequency[-1])
     here = [each for k, each in enumerate(held.bands) if (out.band == k).any()]
-    reached, checked = held.reached(top, first), held.checked(top, first)
+    reached, checked = held.reached(top, first), '; '.join(filter(None, (
+        held.checked(top, first), held.lab_said(top, first))))
     notes += out.notes + [f'{cm.span_said(each["low"], each["high"])}: {held.past(each, top)}'
                           for each in here if held.past(each, top)]
     made = mimo._marked(project, mimo._object_like(
@@ -678,6 +679,9 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
         shared = band_ends.shared(project, names)[1]
         findings = [mimo._before_mapping(project, name, _MAP_FIRST)
                     for name in names if mimo._is_reference(project[name])]
+        # what the use of the map rests on, over the lines of every matrix together
+        rests = held.findings(map_name, min(each.shown.frequencies[0] for each in mapped),
+                              max(each.shown.frequencies[-1] for each in mapped))
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since = _changed(project, held, map_name)
         added = []
@@ -685,7 +689,7 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
             added.append(mimo._added(project, after(each.name, place), each.made, each.name))
             step.produced.append(added[-1])
             step.of[added[-1]] = [each.name, map_name]
-            mimo._quality(step, [*(shared if not k else []),
+            mimo._quality(step, [*([*shared, *rests] if not k else []),
                                  *(x for x in findings if x.record_name == each.name)],
                           list(dict.fromkeys([*since, *each.notes])), each.name,
                           route_of_each_band=each.routes,
@@ -712,7 +716,7 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
     notes = [*since, *(note if len(mapped) == 1 or each.name in note else f'{each.name}: {note}'
                        for each in mapped for note in each.notes)]
     return [v.reading(title, rows), _band_table(held),
-            *mimo._said([*shared, *findings], notes), *plots]
+            *mimo._said([*shared, *findings, *rests], notes), *plots]
 
 
 OPERATIONS = all_whole((

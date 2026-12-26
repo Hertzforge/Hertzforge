@@ -147,6 +147,7 @@ Set up what is known: the service life, its events and the objects each event re
 | Say What Stood in the Component's Place | For one source of an event: the component itself, another unit of the same design, a mass simulator, or nothing, with who stated it. A source nobody stated it of is shown as not stated, and nothing is filled in. Said again of the same source, it takes the place of what was said |
 | Declare Region | Names a set of channels, such as the gauges on the mounting face. Reference in Table Coordinates and Map Field to Control Points take a region, read its channels alone, and name the ones the source does not have |
 | Make Map to Component | Says how a component's motions are reached from the gauges of a region, a route for each band. It shows first what each route can do for these gauges. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Check Map Against the Lab Test | Applies a map to a lab test's own matrix and compares what it gives with what the lab measured at the component. The map holds the check, and a map that misses can still be used. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
 | Import Files | Several files at once, or a folder of them, each object named for its file. The project keeps its own name. A file brought in before is said, by its checksum, and so is one that holds the same samples as an object of the project |
@@ -1411,6 +1412,40 @@ were used, by what the set says of itself; where it does not say, choose it on t
 Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes or a stated level
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
+
+**Checking a map against a lab test.** Where a lab test gauged both the reference points and the component, Check
+Map Against the Lab Test applies the map to that test's own matrix and compares. It opens with a verdict in
+words, and gives the error in level, coherence and phase for each band, an octave at a time, and for each
+check point, with the worst named. Check points are channels of the lab's matrix that are targets of the map
+and are not read by it. For a map of the interface's motions they are the motions of the rigid body fitted to
+the interface points measured. The error allowed is 3 dB by default, this project's own.
+
+What the check rests on is said beside it:
+
+| The Map | What a Good Check Shows |
+|---|---|
+| Rigid, or a model's shapes | The check points are points the map never saw |
+| A test's shapes, fitted to one run and checked on another | Evidence. Name the first under **Run the map's test shapes were fitted to** |
+| A test's shapes, or a leave-one-out check, from the run it is checked with | Little: it is a check on the map's own data. Fitting on part of a run and checking on the rest needs its time history, and is not built |
+| A matrix that was used to choose the map's routes | Not independent: it is marked *chosen on this check* |
+
+Name the field records of the event to see the lab test's level against each at the reference gauges. A lab
+test more than 6 dB from the field (this project's own number) is said to be another condition.
+
+For a rigid band the check gives how well the gauges fit a rigid body, and that says nothing of the interface.
+Where the map or the form names mode shapes, it also gives how far the interface leaves the gauges' rigid
+motion by those shapes. Check Rigid Motion reads a time history, so it is run on the record itself.
+
+The map holds each check, so its hash changes, and a step done with it before says so. What a map rests on goes into the
+step of Map to Component, and nothing in this table blocks:
+
+| Finding | What It Says | What Clears It |
+|---|---|---|
+| Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
+| Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
+| Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
+| Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
+| Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 
 ## Data Quality and Gaps
 

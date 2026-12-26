@@ -345,6 +345,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.declare_component': 'add',
 	'project.declare_region': 'add',
 	'project.make_component_map': 'add',
+	'project.check_component_map': 'rms_check',
 	'project.state_stood': 'edit',
 	'project.add_environment_event': 'add',
 	'project.edit_environment_event': 'edit',

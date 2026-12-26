@@ -960,10 +960,16 @@ chose the route. A matrix is targets by inputs, or lines by targets by inputs,
 in SI: accelerations in, m/s^2 or rad/s^2 out. Its hash is of the text of its
 shape followed by its values, little-endian in row order. A stated band has no
 matrix: `stated` holds each `level` with its `unit`, or `factor` on the density
-of an input `channel`, and `basis` is why, in the person's words. `checks` is
-empty. The `conditions` of a modal band say whose shapes it was made with in
+of an input `channel`, and `basis` is why, in the person's words. The `conditions` of a modal band say whose shapes it was made with in
 `shapes_from` (`model`, `test`, or empty where nothing says), and how it was
-checked in `left_out_check`. A member this version does not know is refused by
+checked in `left_out_check`. Each of `checks` holds the map against a lab test:
+`{"with", "fitted_on", "allowed_db", "status", "verdict", "rests_on",
+"own_data", "chosen_on_it", "points", "bands", "levels", "rigid", "chosen"}`.
+`with` and `fitted_on` (null where it was not said) are a `name` and `sha256`,
+`status` is `passed`, `failed`, `in part` or `not judged`, `points` are the
+targets compared, and a band has its `low`, `high` and `route`, whether it
+`holds`, its `worst_db` at `worst_point`, and the errors of each point.
+A member this version does not know is refused by
 its name. `brought` is as in `test_series/`.
 
 ## Run Folders and Their Conversion

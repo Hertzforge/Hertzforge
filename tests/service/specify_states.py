@@ -414,6 +414,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                    'target': 'interface', 'keep': True, 'first_mode': 200.0,
                                    'basis': 'As the last test', 'bands':
                                    '20-60: rigid\n60-100: stated 0.01 g^2/Hz and 2 (rad/s^2)^2/Hz'}),
+    'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
     'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),

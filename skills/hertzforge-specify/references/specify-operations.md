@@ -38,6 +38,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.state_stood` (a person's alone)
 - `project.declare_region` (level 1)
 - `project.make_component_map` (level 1)
+- `project.check_component_map` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
 ## Stage 2, Screen (`screen`)
@@ -310,6 +311,17 @@ Build Series Envelope. The highest reference any revision of a series may have a
 
 - `series` (the name of an object: `test_series`; required): Test series.
 - `policy` (the name of an object: `tailoring_policy`; default `""`): Tailoring policy.
+
+### `project.check_component_map`
+
+Check Map Against the Lab Test. Apply a map to a lab test's own matrix and compare what it gives with what the lab measured at the component, by band and by check point: the error in level, in coherence and in phase, with the worst point named. It says what the check rests on, how the lab's level compares with the field's, and for a rigid band how well the gauges fit a rigid body and, by mode shapes, how far the interface leaves it. The map holds the check. A map that misses is still usable, and says so wherever it is used.
+
+- `map` (the name of an object: `component_map`; required): Map to the component.
+- `against` (the name of an object: `psd` or `specification`; required): Lab test's matrix, at the gauges and at the component.
+- `fitted_on` (the name of an object: `psd` or `specification`; default `""`): Run the map's test shapes were fitted to (blank: not recorded).
+- `records` (string; default `""`): Field records of the event, to compare its level with (one to a line).
+- `shapes` (the name of an object: `shape_set`; default `""`): Mode shapes for the rigid body's reach (blank: the map's own).
+- `allowed_db` (number; default `3.0`): Error a check point may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
 
 ### `project.check_feasibility`
 

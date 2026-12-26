@@ -10946,6 +10946,19 @@
         "min_level": 1
       },
       {
+        "id": "project.check_component_map",
+        "workspace": "specify",
+        "params": [
+          "map",
+          "against",
+          "fitted_on",
+          "records",
+          "shapes",
+          "allowed_db"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.derive_reference_matrix",
         "workspace": "specify",
         "params": [
@@ -13108,6 +13121,9 @@
             },
             {
               "id": "project.make_component_map"
+            },
+            {
+              "id": "project.check_component_map"
             },
             {
               "id": "project.create_specification",
@@ -16972,6 +16988,57 @@
             }
           ],
           "previews": true
+        },
+        {
+          "id": "project.check_component_map",
+          "title": "Check Map Against the Lab Test",
+          "summary": "Apply a map to a lab test's own matrix and compare what it gives with what the lab measured at the component, by band and by check point: the error in level, in coherence and in phase, with the worst point named. It says what the check rests on, how the lab's level compares with the field's, and for a rigid band how well the gauges fit a rigid body and, by mode shapes, how far the interface leaves it. The map holds the check. A map that misses is still usable, and says so wherever it is used.",
+          "params": [
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "against",
+              "label": "Lab test's matrix, at the gauges and at the component",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "fitted_on",
+              "label": "Run the map's test shapes were fitted to (blank: not recorded)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "records",
+              "label": "Field records of the event, to compare its level with (one to a line)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "shapes",
+              "label": "Mode shapes for the rigid body's reach (blank: the map's own)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:shape_set"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Error a check point may have (this project's own default)",
+              "type": "number",
+              "unit": "dB",
+              "default": 3.0,
+              "min": 0.1,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\""
+            }
+          ]
         },
         {
           "id": "project.derive_reference_matrix",

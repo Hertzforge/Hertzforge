@@ -51,7 +51,7 @@ from .drive_prediction import through
 from .environment import PREDICTED
 from .ranges import hertz
 from .shapes import mac_matrix
-from .specify_findings import first_few
+from .specify_findings import SpecifyFinding, first_few
 from .wording import Needs, count_of
 
 MAP_FORMAT = 'hertzforge-component-map/1'
@@ -553,7 +553,7 @@ class ComponentMap:
         _apart(self.bands)
         self.chosen: dict[str, Any] = plain(chosen or {})
         self.notes: str = text(notes or '')
-        #: what was compared with a measurement, one for each check; nothing makes one yet
+        #: each check of it against a measurement (`core.map_check`), in the order they were made
         self.checks: list[dict[str, Any]] = []
         #: how it came by import (`core.brought_in`), not part of what it says
         self.brought: dict[str, Any] | None = None
@@ -718,6 +718,113 @@ class ComponentMap:
                 said.append(f'{span_said(start, end)} {check_said(each["conditions"])}')
         return '; '.join(said)
 
+    def add_check(self, check: Mapping[str, Any]) -> None:
+        """Hold a check of the map against a measurement (`project.check_component_map`). It is part
+        of what the map says, so its hash changes."""
+        self.checks.append(_checked(check))
+
+    def _checks_here(self, low: float | None, top: float | None
+                     ) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+        """The last check with each matrix, with its bands from `low` to `top` Hz."""
+        last = {each['with']['name']: each for each in self.checks}
+        out = [(each, [band for band in each['bands'] if (top is None or band['low'] < top)
+                       and (low is None or band['high'] > low)]) for each in last.values()]
+        return [(each, here) for each, here in out if here]
+
+    def lab_said(self, top: float | None = None, low: float | None = None) -> str:
+        """How the map came out against the lab tests it was checked with, for a source from `low` to
+        `top` Hz; '' where it was not."""
+        from .map_check import verdict
+
+        said = []
+        for each, here in self._checks_here(low, top):
+            status, words = verdict(here, each['allowed_db'])
+            if status != 'not judged':
+                said.append(f'against {each["with"]["name"]}: {words[0].lower()}{words[1:]}' + (
+                    ', on the data the map was fitted to' if each['own_data'] else
+                    ', which the map was chosen by' if each['chosen_on_it'] else ''))
+        return '; '.join(said)
+
+    def findings(self, name: str, low: float | None = None, top: float | None = None
+                 ) -> list[SpecifyFinding]:
+        """What the use of the map from `low` to `top` Hz rests on, each a look or a note and none
+        of them a stop; `name` is the map's in the project. `details['sheet']` of each is the
+        sentence for a specification's assumptions and known differences."""
+        return [*self._of_checks(name, low, top), *self._of_bands(name, low, top)]
+
+    def _of_checks(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
+        from .map_check import runs, spans_said, worst_of
+
+        out = []
+        for check, here in self._checks_here(low, top):
+            lab, bad = check['with']['name'], [each for each in here if each['holds'] is False]
+            worst = worst_of(bad)
+            if worst is not None:
+                out.append(SpecifyFinding.of(
+                    'map_check_failed', record_name=name, channel_name=worst['worst_point'],
+                    bands=tuple(runs(bad)), measured=worst['worst_db'], unit='dB',
+                    measure='at worst', limit=check['allowed_db'],
+                    effect=f'Held against {lab}, the map is this far from what was measured there.',
+                    facts={'checked_with': lab},
+                    details={'sheet': (
+                        f'In {spans_said(bad)} the map to the component differed from a lab test by '
+                        f'up to {worst["worst_db"]:.3g} dB, at {worst["worst_point"]}.')}))
+            for kind, on, effect, sheet in (
+                    ('map_checked_on_own_data', check['own_data'],
+                     (f'The map was fitted to {lab} and then checked with it, so the check says little '
+                     'of any other run.'),
+                     ('The map to the component was checked on the data it was made from, and with no '
+                     'other run.')),
+                    ('map_chosen_on_check', check['chosen_on_it'],
+                     (f'{lab} was used to choose the routes of the map, so its check with it is not '
+                     'independent.'),
+                     ('The lab test that checks the map to the component was also used to choose its '
+                     'routes.'))):
+                if on:
+                    out.append(SpecifyFinding.of(kind, record_name=name, effect=effect,
+                                                 facts={'checked_with': lab},
+                                                 details={'sheet': sheet}))
+        return out
+
+    def _of_bands(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
+        out = []
+        for each in self.bands:
+            start = max(each['low'], low or 0.0)
+            end = min((x for x in (each['high'], top) if x is not None), default=None)
+            if end is not None and end < start:
+                continue
+            said, held = span_said(start, end), each['conditions']
+            place = {'record_name': name, 'bands': () if end is None else ((start, end),)}
+            if each['route'] == 'rigid' and self.elastic is not None and self.past(each, top):
+                limit = self.elastic.holds_to
+                out.append(SpecifyFinding.of(
+                    'rigid_band_past', **place, measured=end, unit='Hz', measure='at its end',
+                    limit=limit, effect='Past the band suggested, the structure between the gauges '
+                    'and the interface may bend, and a rigid body does not.',
+                    details={'sheet': (
+                        f'The interface is taken to move as one rigid body with the gauges, {said}, '
+                        f'past the {hertz(limit)} suggested by the first elastic mode.')}))
+            reach = held.get('reach') if each['route'] == 'rigid' else None
+            if reach is not None and reach > REACH_STUDIED:
+                out.append(SpecifyFinding.of(
+                    'rigid_reach_past_studied', **place, measured=reach,
+                    measure='times the gauges\' spread from their center to the interface\'s',
+                    limit=REACH_STUDIED, effect='What is known of the error past this reach is from '
+                    'one family of structures, in simulation.',
+                    details={'sheet': (
+                        f'The interface is {reach:.2g} times the gauges\' spread from them, farther '
+                        'than both families of structures studied in simulation.')}))
+            if each['route'] == 'modal':
+                status = (held.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
+                if status != ftl.PASS:
+                    out.append(SpecifyFinding.of(
+                        'modal_band_not_checked', **place, facts={'status': str(status)},
+                        effect=f'{check_said(held)[0].upper()}{check_said(held)[1:]}.',
+                        details={'sheet': (
+                            f'The component\'s motion, {said}, is from mode shapes: '
+                            f'{check_said(held)}.')}))
+        return out
+
     # ---- the project's side -------------------------------------------------
 
     def read(self, role: str) -> dict[str, str] | None:
@@ -730,6 +837,10 @@ class ComponentMap:
         for each in self.made_from:
             if each['name'] == old:
                 each['name'] = new
+        for check in self.checks:
+            for each in (check['with'], check['fitted_on'] or {}):
+                if each.get('name') == old:
+                    each['name'] = new
 
     def arrays(self) -> dict[str, np.ndarray]:
         """The matrices, each under the name its band gives it in `as_dict`."""
@@ -755,7 +866,6 @@ class ComponentMap:
         cannot hold, and for a matrix that is not the one it says it holds."""
         from ..io.refusals import form_words
         from ..io.strict_json import ABOVE_ZERO, NUMBER, TEXT, Maybe
-
         try:
             _read(held, MAP_FORMAT, {
                 'notes': TEXT, 'made_from': [{'as': TEXT, 'name': TEXT, 'sha256': TEXT}],
@@ -784,7 +894,7 @@ class ComponentMap:
                       elastic=None if elastic is None else Elastic(float(elastic['hz']),
                                                                    elastic['source']),
                       chosen=held['chosen'], notes=held['notes'])
-            out.checks = plain(list(held['checks']))
+            out.checks = [_checked(each) for each in held['checks']]
         except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as error:
             raise ValueError(form_words(error, 'the map')) from None
         return out
@@ -808,6 +918,22 @@ class ComponentMap:
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, ComponentMap) and self.as_dict() == other.as_dict()
+
+
+def _checked(check: Mapping[str, Any]) -> dict[str, Any]:
+    """A check of a map as it is held, or refused in words."""
+    from ..io.strict_json import ANY, FLAG, NUMBER, TEXT, Maybe, of_form
+
+    of = {'name': TEXT, 'sha256': TEXT}
+    form = {'with': of, 'fitted_on': Maybe(of), 'allowed_db': NUMBER, 'status': TEXT,
+            'verdict': TEXT, 'rests_on': TEXT, 'own_data': FLAG, 'chosen_on_it': FLAG,
+            'points': [TEXT], 'levels': [ANY], 'rigid': [ANY], 'chosen': {'by': TEXT},
+            'bands': [{'low': NUMBER, 'high': NUMBER, 'route': TEXT, 'holds': Maybe(FLAG),
+                       'worst_db': Maybe(NUMBER), 'worst_point': Maybe(TEXT)}]}
+    held = plain(dict(check))
+    _known(held, form, 'a check of the map')
+    of_form(held, form)
+    return held
 
 
 def _apart(bands: list[dict[str, Any]]) -> None:

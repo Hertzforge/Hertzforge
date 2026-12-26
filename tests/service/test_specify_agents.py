@@ -115,7 +115,8 @@ def test_every_operation_that_changes_a_project_records_who_chose():
     each value; or it keeps who chose in the service life; or it changes nothing kept."""
     keeps_it_itself = {'project.add_environment_event', 'project.edit_environment_event',
                        'project.add_environment_source', 'project.set_source_origin',
-                       'project.start_derivation'}
+                       'project.start_derivation',
+                       'project.check_component_map'}      # in the check the map holds
     named_in_the_journal = {'project.remove_environment_event',
                             'project.remove_environment_source',
                             'project.import_files',   # brings in files, and chooses nothing

@@ -1,0 +1,371 @@
+"""A map to a component held against a measurement (`core.map_check`).
+
+Check Map Against the Lab Test applies a map to a lab test's own matrix and compares what it gives
+with what the lab measured at the component. The answer opens with a verdict in words, says what the
+check rests on, and is held by the map. No outcome stops the map from being used: a miss is a look,
+which goes with the map to every step that reads what it makes."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Any, NamedTuple
+
+import numpy as np
+
+from hertzforge.core import component_map as cm
+from hertzforge.core import field_to_lab as ftl
+from hertzforge.core import map_check as mc
+from hertzforge.core import table_coordinates as tc
+from hertzforge.core.component import Component
+from hertzforge.core.data import Psd, Specification
+from hertzforge.core.drive_prediction import through
+from hertzforge.core.environment import content_hash, marks_of
+from hertzforge.core.specify_findings import first_few
+from hertzforge.core.wording import NOT_WHERE_NO_GAUGE, Needs, count_of
+from hertzforge.units import si_factor
+
+from . import band_ends
+from . import ops_specify_mimo as mimo
+from . import views as v
+from .descriptors import Operation, Param
+from .ops_environment import _edited, _who_chose
+from .ops_specify_map import MAP, _in_set, _points_of, _rigid_points
+from .protocol import core_refusals
+from .whole_steps import all_whole
+
+CHECK_MAP = 'project.check_component_map'
+
+LAB = Param('against', 'Lab test\'s matrix, at the gauges and at the component', 'enum',
+            options_from='objects:psd|specification')
+FITTED_ON = Param('fitted_on', 'Run the map\'s test shapes were fitted to (blank: not recorded)',
+                  'enum', default='', options_from='objects:psd|specification')
+FIELD_RECORDS = Param('records', 'Field records of the event, to compare its level with (one to a '
+                      'line)', 'string', default='', multiline=True)
+SHAPES = Param('shapes', 'Mode shapes for the rigid body\'s reach (blank: the map\'s own)', 'enum',
+               default='', options_from='objects:shape_set')
+ALLOWED = replace(mimo.ALLOWED, label='Error a check point may have (this project\'s own default)',
+                  default=ftl.TOLERANCE_DB, min=0.1)
+
+#: what one run can and cannot do for a map made from it
+_ONE_RUN = ('Fitting on one part of a run and checking on the rest needs its time history, and is '
+            'not built: name a second run')
+
+
+class _Matrix(NamedTuple):
+    """A matrix as it is read here: its lines, its channels, and its density in SI."""
+
+    f: np.ndarray
+    dofs: list[str]
+    s: np.ndarray
+    notes: list[str]
+
+    def at(self, names: Sequence[str]) -> np.ndarray:
+        pick = [self.dofs.index(each) for each in names]
+        return self.s[:, pick][:, :, pick]
+
+
+def _read(project: Any, name: str, param: str) -> _Matrix:
+    if name not in project:
+        raise Needs(f'the project has no object {name!r}', param)
+    if not isinstance(project[name], (Psd, Specification)):
+        raise Needs(f'{name} is not a spectral density matrix: compute its cross-spectral matrix '
+                    'first', param)
+    f, dofs, matrix, notes = mimo._field(project, name)
+    f, matrix = mimo._filled(f, matrix, band_ends.ends_of(project, name).band)
+    if marks_of(project[name])['predicted'] or mimo._is_reference(project[name]):
+        notes = [*notes, f'{name} is not a measurement, so what is held against it is not either']
+    return _Matrix(f, dofs, matrix * si_factor(mimo.UNITS['acceleration']) ** 2, notes)
+
+
+# ---- what the lab measured at the component -----------------------------------------------------
+
+
+def _measured(project: Any, held: cm.ComponentMap, lab: _Matrix
+              ) -> tuple[list[int], np.ndarray | None, list[str]]:
+    """(which targets of the map the lab measured, its matrix at them, what is said of it). A
+    target the map reads as a gauge is no check of it."""
+    if held.kind == 'points':
+        there = cm.direct(lab.dofs, held.targets)
+        read = cm.direct(held.inputs, held.targets).missed
+        points = [k for k, each in enumerate(held.targets)
+                  if each not in there.missed and each in read]
+        own = [each for each in held.targets if each not in there.missed and each not in read]
+        said = [f'{first_few(own)} left out of the check: the map reads the gauge there'] if own \
+            else []
+        return points, through(there.matrix[points][None], lab.s) if points else None, said
+    role = held.read('component')
+    component = project.get(role['name']) if role else None
+    if not isinstance(component, Component) or not any('node' in x for x in component.interface):
+        return [], None, [('the interface has no point at a node of the component in the project, so '
+                          'nothing measured there can be read')]
+    nodes, said = _points_of(component, 'interface_points')
+    dofs = [each for each in lab.dofs if each not in held.inputs]
+    names = {str(each['node']) for each in nodes}
+    if not any(each[:-2] in names for each in dofs):
+        return [], None, said
+    body = _rigid_points(project, nodes, held.reference_point or (0.0, 0.0, 0.0), dofs)
+    fitted = cm.rigid(body, held.targets)
+    points = [k for k, each in enumerate(held.targets) if each not in fitted.missed]
+    labels = [each.label for each in body.sensors]
+    said.append(f'the interface\'s motions measured are the rigid body fitted to {first_few(labels)}')
+    if fitted.missed:
+        said.append(f'{first_few(fitted.missed)} not checked: the points measured do not give it')
+    return points, through(fitted.matrix[points][None], lab.at(labels)) if points else None, said
+
+
+# ---- what the check rests on --------------------------------------------------------------------
+
+
+def _object(project: Any, name: str) -> dict[str, str] | None:
+    return {'name': name, 'sha256': content_hash(project[name])} if name else None
+
+
+def _same(one: Mapping[str, str] | None, two: Mapping[str, str] | None) -> bool:
+    """Whether two objects a map or a check names are one, by name or by content."""
+    return bool(one and two and (one['name'] == two['name'] or one['sha256'] == two['sha256']))
+
+
+def _rests_on(held: cm.ComponentMap, lab: Mapping[str, str], fitted: Mapping[str, str] | None
+              ) -> tuple[bool, bool, str]:
+    """(checked on its own data, chosen on this check, what the check rests on in words)."""
+    modal = [each['conditions'] for each in held.bands if each['route'] == 'modal']
+    test = [each for each in modal if each.get('shapes_from') != 'model']
+    chosen = _same(held.read('check'), lab)
+    left_out = chosen and any((each.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
+                              != ftl.UNCHECKED for each in modal)
+    own = left_out or bool(modal) and _same(fitted, lab)
+    said = []
+    if modal and _same(fitted, lab):
+        said.append(f'The map was fitted on {lab["name"]} and checked on it too, so it was checked '
+                    f'on its own data and that says little. {_ONE_RUN}')
+    elif left_out:
+        said.append(f'The map was checked on its own data: {lab["name"]} is also the matrix its '
+                    f'modal bands were checked with by leaving gauges out. {_ONE_RUN}')
+    elif modal and fitted:
+        said.append(f'The map\'s shapes were fitted on {fitted["name"]}, and the map was checked on '
+                    f'{lab["name"]}')
+    elif test:
+        said.append(f'Which run the map\'s shapes were fitted to is not recorded. If it was '
+                    f'{lab["name"]}, this check says little: name the run it was. {_ONE_RUN}')
+    else:
+        said.append('The check points are points the map never saw')
+    if chosen:
+        said.append('Chosen on this check: the same matrix was used to choose the map\'s routes, so '
+                    'the check is not independent')
+    return own, chosen, '. '.join(said)
+
+
+# ---- the rigid body's reach ---------------------------------------------------------------------
+
+
+def _rigid_reach(project: Any, held: cm.ComponentMap, lab: _Matrix, shapes_name: str
+                 ) -> tuple[list[dict[str, Any]], list[str]]:
+    """For each rigid band, how well the gauges fit a rigid body in the lab test and, by the shapes,
+    how far the interface leaves the motion of that body; and what is said."""
+    bands = [each for each in held.bands if each['route'] == 'rigid']
+    if not bands:
+        return [], []
+    role, names = held.read('geometry'), bands[0]['conditions']['gauges']
+    if role is None or role['name'] not in project:
+        return [], [('the geometry the map was made with is not in the project, so the fit of the '
+                    'gauges to a rigid body was not looked at')]
+    typed = ', '.join(repr(each) for each in held.reference_point or (0.0, 0.0, 0.0))
+    gauges = mimo._geometry(project, role['name'], names, typed)
+    s = lab.at(names)
+    by_shapes = _by_shapes(project, held, shapes_name, gauges)
+    out = []
+    for each in bands:
+        low, high = each['low'], min(each['high'] or np.inf, float(lab.f[-1]))
+        if low >= high:
+            continue
+        fit = mc.gauge_fit(lab.f, s, gauges, low, high)
+        parts = [{'low': a, 'high': b, **(
+            {'words': by_shapes} if isinstance(by_shapes, str) else mc.departure(
+                gauges, by_shapes[0], *by_shapes[1:], lab.f, s, a, b))}
+            for a, b in ([(low, high)] if isinstance(by_shapes, str) else
+                         mc.octaves(max(low, float(lab.f[0])), high))]
+        out.append({'low': low, 'high': high, 'gauges': fit, 'by_shapes': parts})
+    return out, []
+
+
+def _by_shapes(project: Any, held: cm.ComponentMap, name: str, gauges: tc.RigidGeometry) -> Any:
+    """What `map_check.departure` reads of a shape set, or in words why nothing says how far the
+    interface leaves the rigid motion of the gauges."""
+    own = held.read('shapes')
+    name = name or (own['name'] if own and own['name'] in project else '')
+    alone = f'Only the fit at the gauges is known. {NOT_WHERE_NO_GAUGE}'
+    if not name:
+        return f'{alone} Name mode shapes of the structure to see how far the interface leaves it'
+    role = held.read('component')
+    component = project.get(role['name']) if role else None
+    if not isinstance(component, Component) or not any('node' in x for x in component.interface):
+        return f'{alone} The component has no interface point at a node for the shapes to be read at'
+    nodes, _said = _points_of(component, 'interface_points')
+    shapes, labels = project[name], [each.label for each in gauges.sensors]
+    there = _in_set(shapes, [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ'])
+    if not there or len(_in_set(shapes, labels)) < len(labels):
+        return f'{alone} {name} does not have ' + ('the interface points' if not there else
+                                                   'every gauge the rigid body is fitted to')
+    points = _rigid_points(project, nodes, gauges.reference_point, there)
+    try:
+        return (points, mimo._phi(shapes, name, labels),
+                mimo._phi(shapes, name, [each.label for each in points.sensors]),
+                mimo._modes(shapes))
+    except ValueError as error:
+        return f'{alone} {error}'
+
+
+# ---- how it is shown ----------------------------------------------------------------------------
+
+
+def _shown(value: float | None, form: str = '.2f') -> str:
+    return '' if value is None else format(value, form)
+
+
+def _tables(check: Mapping[str, Any]) -> list[dict]:
+    """The check by band, by check point, by field record and by rigid band."""
+    out = []
+    if check['points']:
+        out.append(v.table('By Band', (
+            'Band', 'Route', 'Median Level Error [dB]', 'Worst [dB]', 'Worst Point',
+            'Coherence Error', 'Phase Error [°]', 'Within What Is Allowed'), [
+            [cm.span_said(each['low'], each['high']), cm.ROUTES[each['route']],
+             _shown(each['median_db']), _shown(each['worst_db']), each['worst_point'] or '',
+             _shown(each['coherence_error'], '.3f'), _shown(each['phase_error_deg'], '.1f'),
+             {True: 'Yes', False: 'No', None: 'Not judged'}[each['holds']]]
+            for each in check['bands']]))
+        out.append(v.table('By Check Point', (
+            'Check Point', 'Band', 'Level Error [dB rms]', 'Mean, With Its Sign [dB]',
+            'Coherence Error', 'Phase Error [°]'), [
+            [name, cm.span_said(band['low'], band['high']), _shown(one['rms_db']),
+             _shown(one['mean_db'], '+.2f'), _shown(one['coherence_error'], '.3f'),
+             _shown(one['phase_error_deg'], '.1f')]
+            for k, name in enumerate(check['points']) for band in check['bands']
+            for one in (band['points'][k],)]))
+    if check['levels']:
+        out.append(v.table('Lab Level Over Each Field Record at the Reference Gauges', (
+            'Field Record', 'Band', 'Median [dB]', 'Lowest [dB]', 'Highest [dB]'), [
+            [each['record'], cm.span_said(each['low'], each['high']),
+             f'{each["median_db"]:+.2f}', f'{each["lowest_db"]:+.2f} at {each["lowest_at"]}',
+             f'{each["highest_db"]:+.2f} at {each["highest_at"]}'] for each in check['levels']]))
+    if check['rigid']:
+        out.append(v.table('Whether the Gauges and the Interface Move as One Rigid Body', (
+            'Band', 'At the Gauges', 'At the Interface'), [
+            [cm.span_said(part['low'], part['high']), each['gauges']['words'] if not k else '',
+             part['words']]
+            for each in check['rigid'] for k, part in enumerate(each['by_shapes'])]))
+    return out
+
+
+def _levels(project: Any, params: Mapping[str, Any], held: cm.ComponentMap, lab: _Matrix
+            ) -> tuple[list[dict[str, Any]], list[str]]:
+    """The lab's level against each field record's at the gauges the map reads, and what is said."""
+    names = mimo._named_once(mimo._lines(params['records']))
+    if not names:
+        return [], [('no field record was named, so the lab test\'s level was not compared with the '
+                    'field\'s')]
+    out, said = [], []
+    for name in names:
+        field = _read(project, name, 'records')
+        both = [each for each in held.inputs if each in field.dofs]
+        found = both and mc.level_against(*(
+            (one.f, np.real(np.einsum('kii->ki', one.at(both)))) for one in (lab, field)), both)
+        if not found:
+            said.append(f'{name} shares no gauge and band with the lab test')
+            continue
+        out.append({'record': name, **found})
+        if abs(found['median_db']) > mc.FAR_LEVEL_DB:
+            said.append(f'the lab test is {found["median_db"]:+.1f} dB from {name} at the reference '
+                        'gauges, so it is another condition: what holds at its level may not at the '
+                        'field\'s')
+    return out, said
+
+
+def _plot(lab_name: str, map_name: str, f: np.ndarray, got: np.ndarray, want: np.ndarray,
+          check: Mapping[str, Any]) -> list[dict]:
+    """The level given and the one measured, at the worst check point."""
+    worst = mc.worst_of(check['bands'])
+    if worst is None:
+        return []
+    k = check['points'].index(worst['worst_point'])
+    turned = cm.quantity_of(worst['worst_point']) != 'acceleration'
+    scale = 1.0 if turned else si_factor('g') ** 2
+    unit = '(rad/s²)²/Hz' if turned else 'g²/Hz'
+    return [v.spectrum(
+        f'{worst["worst_point"]}, the worst check point', mimo.FREQUENCY, v.axis('Level', unit, 'log'),
+        [v.drawable(f'Measured, {lab_name}', 'reference', f, np.real(want[:, k, k]) / scale,
+                    positive=True, x_above_zero=True),
+         v.drawable(f'Given by {map_name}', 'measured', f, np.real(got[:, k, k]) / scale,
+                    positive=True, x_above_zero=True)], link='frequency')]
+
+
+def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.check_component_map`: a map held against what a lab test measured at the component,
+    and the check kept with the map."""
+    map_name, lab_name = params['map'], params['against']
+    held: cm.ComponentMap = project[map_name]
+    with core_refusals():
+        lab = _read(project, lab_name, 'against')
+        missing = [each for each in held.inputs if each not in lab.dofs]
+        if missing:
+            raise Needs(f'{lab_name} does not have {first_few(missing)}, which {map_name} reads',
+                        'against')
+        given = held.apply(lab.f, lab.at(held.inputs))
+        if given.frequency.size < 2:
+            raise Needs(f'{map_name} holds {count_of(given.frequency.size, "line")} of {lab_name}',
+                        'against')
+        at, want, notes = _measured(project, held, lab)
+        over = mc.spans(given.frequency, held.bands, given.band)
+        got = given.density[:, at][:, :, at]
+        want = np.zeros_like(got) if want is None else want[given.kept]
+        points = [held.targets[k] for k in at]
+        bands = mc.compare(given.frequency, got, want, points, over, params['allowed_db']) \
+            if points else []
+        status, words = mc.verdict(bands, params['allowed_db'])
+        lab_of, fitted = _object(project, lab_name), _object(project, params['fitted_on'])
+        own, chosen, rests = _rests_on(held, lab_of, fitted)
+        levels, said = _levels(project, params, held, lab)
+        rigid, more = _rigid_reach(project, held, lab, params['shapes'])
+    notes = [*lab.notes, *given.notes, *notes, *said, *more]
+    who = _who_chose(params, ('against',))['against']
+    check = {'with': lab_of, 'fitted_on': fitted, 'allowed_db': params['allowed_db'],
+             'status': status, 'verdict': words, 'rests_on': rests, 'own_data': own,
+             'chosen_on_it': chosen, 'points': points, 'bands': bands, 'levels': levels,
+             'rigid': rigid, 'chosen': who}
+    _edited(project, map_name, 'add_check', check)
+    worst = mc.worst_of(bands)
+    rows = [v.row('Verdict', words, None, 'pass' if status == 'passed' else 'warn'),
+            v.row('What the check rests on', rests, None, 'warn' if own or chosen else 'info')]
+    if worst is not None:
+        every = [one['rms_db'] for band in bands for one in band['points']
+                 if one['rms_db'] is not None]
+        rows += [v.row('Median over the check points and bands', float(np.median(every)), 'dB',
+                       'info'),
+                 v.row('Worst check point', f'{worst["worst_point"]}: {worst["worst_db"]:.2f} dB, '
+                       f'{cm.span_said(worst["low"], worst["high"])}', None, 'info')]
+    rows += [v.row('Checked with', lab_name, None, 'info'),
+             *([v.row('Fitted on', params['fitted_on'], None, 'info')] if fitted else ()),
+             v.row('Held by', f'{map_name}, as check {len(project[map_name].checks)} of it', None,
+                   'info')]
+    findings = [each for each in project[map_name].findings(
+        map_name, float(given.frequency[0]), float(given.frequency[-1]))
+        if (each.details.get('facts') or {}).get('checked_with') == lab_name]
+    return [v.reading(f'{map_name} against {lab_name}', rows), *_tables(check),
+            *mimo._said(findings, notes),
+            *(_plot(lab_name, map_name, given.frequency, got, want, check) if points else ())]
+
+
+OPERATIONS = all_whole((
+    Operation(
+        id=CHECK_MAP, title='Check Map Against the Lab Test', workspace='specify',
+        summary='Apply a map to a lab test\'s own matrix and compare what it gives with what the lab '
+                'measured at the component, by band and by check point: the error in level, in '
+                'coherence and in phase, with the worst point named. It says what the check rests '
+                'on, how the lab\'s level compares with the field\'s, and for a rigid band how well '
+                'the gauges fit a rigid body and, by mode shapes, how far the interface leaves it. '
+                'The map holds the check. A map that misses is still usable, and says so wherever '
+                'it is used.',
+        params=(MAP, LAB, FITTED_ON, FIELD_RECORDS, SHAPES, ALLOWED),
+        outputs=('reading', 'table', 'spectrum'), run=check_component_map, edits=True),
+))

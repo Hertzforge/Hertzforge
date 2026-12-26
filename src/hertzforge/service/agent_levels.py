@@ -429,6 +429,8 @@ OPERATIONS: dict[str, int | None] = {
     # an agent may not state a level in it, and is refused in words (`ops_specify_map`)
     'project.make_component_map': PLAN,
     'project.map_to_component': PLAN,
+    # the check is held by the map, and stops nothing
+    'project.check_component_map': PLAN,
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
     'project.derivation_stages': PLAN,
