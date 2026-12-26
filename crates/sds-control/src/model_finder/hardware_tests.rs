@@ -18,6 +18,7 @@ use hertzforge_module_abi::StationClass;
 use hertzforge_station::lanxi_emulator::{Emulator, EmulatorParams, Fault, GeneratorParams};
 use hertzforge_station::{lock, LanxiAnswer, StationBuildError};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -51,6 +52,8 @@ struct Seen {
     panic: bool,
     /// Input frames read.
     read: u64,
+    /// Frames by which every other start reads its inputs later than the ones between.
+    later: usize,
 }
 
 #[derive(Default)]
@@ -75,6 +78,8 @@ struct Watched {
     on: bool,
     /// Drive frames written since it was last on.
     ahead: u64,
+    /// Input samples kept back, see [`Seen::later`].
+    kept: VecDeque<f32>,
 }
 
 impl Watched {
@@ -122,6 +127,8 @@ impl Backend for Watched {
                 ..Play::default()
             };
             seen.plays.push(play);
+            let back = 2 * seen.later * (seen.plays.len() % 2);
+            self.kept = std::iter::repeat_n(0.0, back).collect();
         }
         Ok(())
     }
@@ -136,6 +143,10 @@ impl Backend for Watched {
         let read = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = read {
             self.seen.lock().unwrap().read += n as u64;
+            self.kept.extend(&out[..2 * n]);
+            for (to, from) in out[..2 * n].iter_mut().zip(self.kept.drain(..2 * n)) {
+                *to = from;
+            }
         }
         Ok(read)
     }
@@ -318,6 +329,7 @@ impl Desk {
                 module,
                 on: false,
                 ahead: 0,
+                kept: VecDeque::new(),
             })
         });
         *self.svc.finder_run().await.around.lock().unwrap() = Some(around);
@@ -736,4 +748,24 @@ async fn a_ceiling_lowered_in_the_climb_holds_on_the_station() {
     assert_eq!(end["end"]["reason"], "ceiling_lowered", "{:#}", end["end"]);
     let most = loudest(&stream(&folder(&end), "inputs")) / REFERENCE_G;
     assert!(most < 0.26, "{most} of the reference");
+}
+
+/// A module starts its output another few milliseconds from its inputs each time. The survey
+/// repeated reads as the first one did, and the climb begins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_delay_of_a_station_is_found_again_at_each_start() {
+    let _one = ONE.lock().await;
+    let (_d, end) = until_on_time("delay", |d| async {
+        d.seen.lock().unwrap().later = 400;
+        d.go().await;
+        d.until(|v| v["state"] == "held" || !v["bursts"][0].is_null())
+            .await;
+        d.call("model_finder.stop", json!({})).await.ok();
+        let end = d.finished().await;
+        (d, end)
+    })
+    .await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{:#}", end["end"]);
+    assert_eq!(end["surveys"].as_array().unwrap().len(), 2);
+    assert!(!end["bursts"][0].is_null(), "{:#}", end["end"]);
 }
