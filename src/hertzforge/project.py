@@ -1360,7 +1360,7 @@ class Project(dict):
         ValueError
             For part of an issue. Nothing is removed.
         """
-        self._check_no_issue_parted(names)
+        self.check_no_issue_parted(names)
         origins_of.about_to_lose(self, names)
         # a file's entry goes with the last object read from it, unless
         # an object still here was derived from one of them: a PSD
@@ -1386,7 +1386,7 @@ class Project(dict):
         for pair in [pair for pair in self.projections if set(pair) & set(names)]:
             del self.projections[pair]
 
-    def _check_no_issue_parted(self, names: Collection[str]) -> None:
+    def check_no_issue_parted(self, names: Collection[str]) -> None:
         """Refuse to remove part of an issue and leave the rest."""
         for life, held in self.items():
             if not isinstance(held, Environment):

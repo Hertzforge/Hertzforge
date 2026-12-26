@@ -92,6 +92,7 @@ import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/p
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
+import { tell } from '$lib/shell/ask.svelte';
 import { addressOf, isMove, placeAt, type Place } from './places';
 import { readConfig, type ShellConfig } from './config';
 import { askMatrix } from '$lib/viz/askMatrix';
@@ -2599,6 +2600,8 @@ export class ProjectState {
 
 	/** Let a copy go for good. */
 	async discardRecovery(id: string): Promise<void> {
+		const copy = this.recovery.find((each) => each.id === id);
+		if (copy && !(await askFirst(`The copy of ${copy.title} holds work that was not saved. Discarding it cannot be undone.`, 'Discard', 'Discard the Copy?'))) return;
 		try {
 			await this.app.analysis.request('project.recover', { id, action: 'discard' });
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
@@ -3037,16 +3040,29 @@ export class ProjectState {
 		}
 		if (Object.keys(parts).length) return this.deleteParts(parts);
 		if (!names.length || !(await this.mayDelete(names))) return false;
-		return this.remove(names);
+		return this.said('Not Deleted', await this.remove(names));
 	}
 
-	/** Whether to delete `names`: asked, with what rests on them, when anything does. */
+	/** Whether an act was done; one that was refused says why in the app's box, for the tree's own line may be scrolled away. */
+	private said(title: string, done: boolean): boolean {
+		if (!done && this.error && tell(title, this.error)) this.error = null;
+		return done;
+	}
+
+	/**
+	 * Whether to delete `names`: asked, with what rests on them, when anything does. What the service
+	 * would refuse is said in place of the question, before anyone has said yes to it.
+	 */
 	private async mayDelete(names: string[], what?: string): Promise<boolean> {
 		let rests = restsInSummary(this.summary, names);
 		let unsure = false;
 		try {
 			rests = saidToRest(await this.app.analysis.request<RestsOn>('project.rests_on', { names }));
-		} catch {
+		} catch (err) {
+			if (what === undefined && err instanceof RequestError && err.code === 'refused') {
+				this.error = message(err);
+				return this.said('Cannot Be Deleted', false);
+			}
 			// a service that cannot say: what the summary holds, and a question where there is a derivation
 			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
 		}
@@ -3058,7 +3074,7 @@ export class ProjectState {
 	async deleteParts(parts: Record<string, number[]>): Promise<boolean> {
 		const what = Object.entries(parts).map(([name, picks]) => `${picks.length} of ${name}`).join(', ');
 		if (!(await this.mayDelete(Object.keys(parts), what))) return false;
-		const ok = await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false);
+		const ok = this.said('Not Deleted', await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false));
 		if (ok) {
 			const records = { ...this.selection.records };
 			for (const name of Object.keys(parts)) {
@@ -3710,6 +3726,7 @@ export class AppState {
 			this.address(false);
 		});
 
+		let addressed = false;
 		$effect.root(() => {
 			// Fetch the catalog whenever the analysis service (re)connects.
 			$effect(() => {
@@ -3726,7 +3743,6 @@ export class AppState {
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.shock, () => this.control.status === 'open'));
-		let addressed = false;
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.srs, () => this.control.status === 'open'));
@@ -3841,22 +3857,6 @@ export class AppState {
 		if (entering) this.tests.open();
 	}
 
-	/** Go to the setup step of a test whose screen may stand on its last run. */
-	toSetup(module: SetupModule): void {
-		if (module === 'random') {
-			this.acquire.tab = 'test';
-			return;
-		}
-		const store = { classical_shock: this.shock, mimo_random: this.mimo, sine: this.sine, mixed: this.mixed, srs: this.srs, twr: this.twr, mimo_sine: this.mimoSine, mimo_shock: this.mimoShock, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr, playback: this.playback, explorer: this.explorer, recorder: this.recorder, modal_test: this.modalTest, model_finder: this.modelFinder }[module];
-		store.step = 'setup';
-	}
-
-	/** A test type's screen in Acquire & Control, if it can be chosen now. */
-	openTest(id: TestTypeId): boolean {
-		this.go('acquire');
-		return this.tests.choose(id);
-	}
-
 	/** The address of the screen on show, put in the browser's: as a new step of its history where the person moved (`moved`). */
 	private address(moved: boolean): void {
 		const to = addressOf({ workspace: this.workspace, screen: this.tests.screen, stage: this.specify.stage });
@@ -3871,6 +3871,22 @@ export class AppState {
 		this.go(place.workspace);
 		if (place.workspace === 'acquire' && place.screen && place.screen !== this.tests.screen) this.tests.go(place.screen);
 		if (this.workspace === 'specify' && place.stage !== undefined && place.stage !== this.specify.stage && place.stage < this.specify.stages.length) this.specify.pickStage(place.stage);
+	}
+
+	/** Go to the setup step of a test whose screen may stand on its last run. */
+	toSetup(module: SetupModule): void {
+		if (module === 'random') {
+			this.acquire.tab = 'test';
+			return;
+		}
+		const store = { classical_shock: this.shock, mimo_random: this.mimo, sine: this.sine, mixed: this.mixed, srs: this.srs, twr: this.twr, mimo_sine: this.mimoSine, mimo_shock: this.mimoShock, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr, playback: this.playback, explorer: this.explorer, recorder: this.recorder, modal_test: this.modalTest, model_finder: this.modelFinder }[module];
+		store.step = 'setup';
+	}
+
+	/** A test type's screen in Acquire & Control, if it can be chosen now. */
+	openTest(id: TestTypeId): boolean {
+		this.go('acquire');
+		return this.tests.choose(id);
 	}
 
 	/** The live run's screen, from anywhere in the shell (the top bar's run pill). */

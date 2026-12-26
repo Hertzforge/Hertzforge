@@ -12,6 +12,7 @@
 	import PaneGuard from './PaneGuard.svelte';
 	import Specify from '$lib/workspaces/Specify.svelte';
 	import Simulate from '$lib/workspaces/Simulate.svelte';
+	import AskBox from './AskBox.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import { listenForUpdateMenu } from './updates';
 	import UpdateProgress from './UpdateProgress.svelte';
@@ -211,6 +212,7 @@
 	</div>
 	<CommandPalette {app} />
 	<UpdateProgress />
+	<AskBox />
 </div>
 {/if}
 

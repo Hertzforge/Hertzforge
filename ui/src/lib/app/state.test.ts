@@ -2377,7 +2377,13 @@ describe('the analysis service connecting again', () => {
 		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : method === 'project.recovery' ? { copies: [copy('a'), copy('b'), copy('c')] } : { project: empty }));
 		await app.project.connected();
 		await vi.waitFor(() => expect(app.project.recovery).toHaveLength(3));
+		// it cannot be undone, so it is asked first
+		vi.stubGlobal('confirm', () => false);
 		await app.project.discardRecovery('b');
+		expect(sent.some(([method]) => method === 'project.recover')).toBe(false);
+		vi.stubGlobal('confirm', () => true);
+		await app.project.discardRecovery('b');
+		vi.unstubAllGlobals();
 		expect(sent.at(-1)).toEqual(['project.recover', { id: 'b', action: 'discard' }]);
 		expect(await app.project.restore('a')).toBe(true);
 		expect(sent.filter(([method]) => method === 'project.recover').at(-1)).toEqual(['project.recover', { id: 'a', action: 'restore' }]);
