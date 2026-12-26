@@ -90,6 +90,13 @@ The drives still fall in 0.4 s after a cut. So an excess can last about twice as
 long at each level. If the model is already measured, give Mixed Mode a frame of 8192 samples instead: its lines
 are then the model's own, 1 Hz apart, and its control is that much coarser.
 
+A very sharp structure can stop the opening survey, with either frame: at the drive the survey starts with,
+10 mV rms, a line of a control already reads far over its full-level limit. The card then says **Failed: A
+Control Gauge Does Not Answer**, and that the gauge "is near its limit" at a frequency. When a sharp resonance
+stands there and the gauge is sound, lower the amplifier's gain and start again. Where there is no gain to
+lower, as on the simulator, go back to 8192 samples and give Mixed Mode 8192 samples too. That plays another
+random signal, which may pass; it does not lower the response.
+
 ### The Levels Tab
 
 ![The Levels tab: the ceiling and the ladder, the plan against time, and what the article sees](screenshots/model-finder-levels-light.png)
