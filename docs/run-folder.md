@@ -1360,7 +1360,10 @@ frames of the part in `streams/drives`: the drive the station still held at the
 stop, and the ramp, came out after the last frame that was read. An abort, a
 trip or a fault makes a station drop what it holds and has not played. How much
 is not known, so there the time is what the station had accepted, which is the
-most it can have played.
+most it can have played. A fault inside the service itself (a panic) is the
+exception: both numbers then stop at the last whole step the run took, and what
+the station accepted after it is not in them, so they can read low. In one such
+case 52,970 frames were told and 56,912 had been given.
 
 A burst's record is written when the burst ends, off the run's thread, so a run
 cut off part way keeps every burst before that.

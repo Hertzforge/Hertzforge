@@ -88,7 +88,8 @@ is in every state, so it is there at the end when no model was stored.
 
 **The clock.** `clock.elapsed_s` is the time since the start, holds included. The state goes out a few
 times a second at most and not at all during a hold, so count on from `clock.started_unix` between
-states. `clock.driven_s` is the time the drives were on and `clock.left_s` the drive still to come,
+states. `clock.driven_s` is the time the drives were on (after a fault inside the service it can read
+low, as `docs/run-folder.md` says) and `clock.left_s` the drive still to come,
 with the half steps the run has added. Once a closing survey has not matched, `left_s` is the most its
 repeats may still take.
 
@@ -137,7 +138,7 @@ in the time and the exposure and nothing is measured on it: it would read the ar
 planned end is never a level's or a survey's finished reading. It is left out of the model, and the record says so:
 
 - **A burst** is in `bursts` with `outcome.what` `stopped`. Its `outcome.message` says who stopped or aborted it, or that a protection or a fault
-  did, and after how many seconds. `time_s` is its true length and `highest` the reading nearest to its limit, up to the last block of samples the run was given.
+  did, and after how many seconds. `time_s` is its true length, except after a fault inside the service, when it stops at the last whole step and can read low, and `highest` the reading nearest to its limit, up to the last block of samples the run was given.
   `reached_db` is the entry level it was at, and `verdict` is null.
 - **A burst that had passed its limit** by then is `cut` instead and leaves its hold, whoever ended the run. A reading is past its limit when it is over by more
   than its scatter: about 10 dB for one frame length alone, less for more of them, and less when the drive shows that the article changed.

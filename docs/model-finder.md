@@ -317,6 +317,10 @@ the cut bursts included. When a budget is set, no burst starts that would take t
 closing survey still to come. A half step counts like any other burst. Without a budget of its own the run may
 come to three times its plan. The count of bursts is limited too.
 
+**The time driven** (`time_s` of a survey or a burst, and `clock.driven_s`) is what the station was given to play and its
+ramp to zero. After a fault inside the service itself (a panic) both stop at the last whole step and can read low
+(`docs/run-folder.md`).
+
 **The dose over the limit** is told for every burst that was ever over: how long the worst line was over its
 full-level limit, and that time as seconds at the limit, each second weighted by the amplitude to the power 4 and to the
 power 8. Two exponents are given because the right one depends on the material and the joint, and the higher one counts a short
