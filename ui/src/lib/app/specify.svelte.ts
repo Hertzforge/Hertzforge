@@ -20,6 +20,14 @@ import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, produ
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
 const ADD_SOURCE = 'project.add_environment_source';
+/** The kinds of object each kind of event can be derived from. */
+const SERVES: Record<string, string[]> = {
+	random: ['time_history', 'psd', 'specification'],
+	random_and_tones: ['time_history', 'psd', 'specification', 'sine_level', 'sine_level_set'],
+	sine: ['time_history', 'sine_level', 'sine_level_set', 'sine_sweep_specification'],
+	shock: ['time_history', 'srs', 'shock_specification', 'transient_specification'],
+	replication: ['time_history', 'transient_specification']
+};
 const START = 'project.start_derivation';
 /** Writes a tone at each of the channels it is given. */
 const LIFT_TONES = 'project.lift_tones';
@@ -492,7 +500,7 @@ export class SpecifyState {
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
 		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects))))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
@@ -536,6 +544,17 @@ export class SpecifyState {
 		if (p.name !== 'limit' || p.type !== 'enum' || !p.options_from) return p;
 		const bare = new Set([...this.read.became, ...(this.event?.sources ?? []).map(({ object, class: of }) => ({ object, class: of }))].filter((each) => each.class !== 'table').map((each) => each.object));
 		return { ...p, options: p.options?.map((o) => (bare.has(String(o.value)) ? { ...o, label: `${o.label}, one source, no statistic in it` } : o)) };
+	}
+
+	/** What can be a source of this kind of event and is none yet, with what a derivation made after what came in. */
+	private canServe(p: ParamDescriptor): ParamDescriptor {
+		const kinds = this.opId === ADD_SOURCE && p.name === 'source' && SERVES[this.event?.kind ?? ''];
+		if (!kinds || !p.options) return p;
+		const already = new Set(this.event!.sources.map((each) => each.object));
+		const of = (name: string) => this.objects.find((each) => each.name === name) as (ProjectObject & { made_in?: string[] }) | undefined;
+		const made = (name: string) => Number(!!of(name)?.made_in?.length || !!of(name)?.issued?.length);
+		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
+		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */

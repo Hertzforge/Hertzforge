@@ -2612,6 +2612,20 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openOp('project.band');
 		expect(s.values.density).toBe('S2');
 	});
+	it('offers as a source only what the event can be derived from and does not hold yet', async () => {
+		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history' };
+		const { app, s } = await make(project(...FULL, ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Record'] } : {}) })) as never[])));
+		const source = { ...enumOf('source', 'objects:psd|time_history|specification'), options: ['Made', ...Object.keys(kinds).slice(0, 4)].map((value) => ({ value, label: value })) };
+		app.catalog = { operations: [...app.catalog!.operations.filter((o) => o.id !== 'project.add_environment_source'), { id: 'project.add_environment_source', title: 'Add Source', params: [source] }] } as never;
+		s.openOp('project.add_environment_source');
+		const offered = (kind: string) => {
+			vi.spyOn(s, 'event', 'get').mockReturnValue({ ...s.event!, kind, sources: [{ object: 'Held' }] } as never);
+			return s['canServe'](source as never).options!.map((o) => o.value);
+		};
+		expect(offered('replication')).toEqual(['Run', 'Made']);
+		expect(offered('random')).toEqual(['Run', 'Issued', 'Density', 'Made']);
+		vi.restoreAllMocks();
+	});
 	it('starts on what the open revision made and not on the revision issued before', async () => {
 		const { app, s } = await make(project(...FULL, specOf('Old'), specOf('New'), record('Spec')));
 		Object.assign(s, { read: { ...s['read'], steps: [{ ...s.steps[0], makes: ['New'] }, { ...s.steps[0], makes: ['Old'] }], toIssue: [{ specification: 'New', name: 'Spec', revision: 'B', level: '', duration: '', against: '' }] } });

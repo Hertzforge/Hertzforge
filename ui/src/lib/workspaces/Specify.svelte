@@ -550,7 +550,7 @@
 		<header><h3>{issuedHere.length === 1 ? 'The specification sheet' : 'Specification sheets'}</h3></header>
 		{#each s.named(s.event?.name ?? '', issuedHere) as each, i (i)}
 			<p class="sheetrow"><span>{each.label}</span><button class="btn sm" data-testid="make-sheet-here" aria-label="Make the sheet of {each.specification}, revision {each.revision}" disabled={!!s.sheetBusy || !app.analysis.isOpen} onclick={() => void s.makeSheet(each.object)}>{s.sheetBusy === each.object ? 'Making the sheet' : 'Make specification sheet'}</button> <button class="btn sm" aria-expanded={testsOf === each.object} data-testid="tests-of" aria-label="Tests for {each.specification}, revision {each.revision}" onclick={() => (testsOf = testsOf === each.object ? null : each.object)}>Tests for it</button>{#if s.canCompare} <button class="btn sm" data-testid="compare-revision" aria-label="Compare {each.specification}, revision {each.revision}, with another revision" onclick={() => (s.compare(each.object), void toForm())}>Compare</button>{/if}</p>
-			{#if testsOf === each.object}<div class="testlinks"><TestLinks {app} name={each.object} /></div>{/if}
+			{#if testsOf === each.object}<div class="testlinks" {@attach (node) => node.scrollIntoView?.({ block: 'nearest' })}><TestLinks {app} name={each.object} /></div>{/if}
 		{/each}
 		<p class="muted">One page of the specification alone. It opens in Report, to save as a web page or print.</p>
 		{#if s.sheetError}<p class="error" role="alert" data-testid="sheet-error">{sentence(s.sheetError)}</p>{/if}
