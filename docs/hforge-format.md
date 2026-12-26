@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an

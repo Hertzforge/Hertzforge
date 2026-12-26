@@ -417,6 +417,14 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
                                rtol=1e-9)
 
 
+def test_the_format_document_lists_every_version_written():
+    with open(os.path.join(os.path.dirname(__file__), '..', 'docs', 'hforge-format.md'),
+              encoding='utf-8') as f:
+        (line,) = [each for each in f if each.startswith('    hertzforge_schema = ')]
+    listed = [int(word) for word in line.replace(',', ' ').split() if word.isdigit()]
+    assert listed == list(range(1, native.SCHEMA_VERSION + 1))
+
+
 def test_schema11_holds_an_element_stress_and_a_comparison_of_two():
     """The schema 11 file is the schema 8 project plus a service life, the rms stress of its
     brick, the same at half the level from a simulated run on a model numbered otherwise, and
