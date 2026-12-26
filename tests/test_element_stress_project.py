@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import re
+import shlex
 from pathlib import Path
 
 import h5py
@@ -265,12 +266,12 @@ def test_the_verbs_are_offered_where_they_apply(project):
     assert 'compare_element_stresses' not in verbs(stress, SET)
 
 
-def _guide_code():
-    """The Python of the guide's two random stress sections, one block after another."""
+def _guide_code(language='python'):
+    """The code of the guide's two random stress sections, one block after another."""
     text = (Path(__file__).resolve().parent.parent / 'docs'
             / 'strain-and-stress.md').read_text(encoding='utf-8')
     part = text.split('## RMS stress under a random response')[1]
-    return re.findall(r'```python\n(.*?)```', part, re.DOTALL)
+    return re.findall(rf'```{language}\n(.*?)```', part, re.DOTALL)
 
 
 def _guide_project(model, forces, scale):
@@ -300,8 +301,7 @@ def test_the_guides_code_runs_and_draws_what_it_says(monkeypatch, tmp_path, caps
     drawn = {}
 
     def still(project, asked, output):
-        view = hertzforge.still.still_view(project, asked)
-        drawn[output] = view['element_map']
+        drawn[output] = hertzforge.still.still_view(project, asked)['element_map']
 
     monkeypatch.setattr(hertzforge.still, 'write_still', still)
     monkeypatch.setattr(hertzforge.figure, 'draw',
@@ -316,9 +316,17 @@ def test_the_guides_code_runs_and_draws_what_it_says(monkeypatch, tmp_path, caps
     assert held['project'][held['test']].band == (79.0, 151.0)
     assert drawn['stress.png']['unit'] == 'psi' and drawn['ratio.png']['unit'] == 'dB'
     assert drawn['ratio.png']['elements'] == 14 and 'scatter.png' in drawn
-    # and the scatter from the command line
-    assert main(['figure', 'plate test.hforge', '--data', held['name'], '-o', 'line.png']) == 0
-    assert 'line.png' in drawn
+    # the same three from the command line, on the objects the code added
+    opened['tests.hforge'] = held['project']
+    from_python, commands = dict(drawn), _guide_code('bash')[0].splitlines()
+    drawn.clear()
+    for command in commands:
+        assert main(shlex.split(command)[1:]) == 0, capsys.readouterr().out
+    assert list(drawn) == ['stress.png', 'ratio.png', 'scatter.png']
+    stress, ratio = drawn['stress.png'], drawn['ratio.png']
+    assert (stress['unit'], stress['max'], stress['stated']) == ('psi', pytest.approx(500.0), True)
+    np.testing.assert_allclose(stress['values'], from_python['stress.png']['values'])
+    np.testing.assert_array_equal(ratio['values'], from_python['ratio.png']['values'])
 
 
 def test_half_the_damping_is_1_4_times_the_stress(project):

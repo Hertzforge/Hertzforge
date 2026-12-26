@@ -6,7 +6,8 @@ convert-run FOLDER [-o OUTPUT]`` converts a run folder into a project file,
 animation as one page that plays offline (`hertzforge.animation`), and ``hertzforge record
 PROJECT -o VIDEO --geometry NAME ...`` records it to an MP4 with no window open
 (`hertzforge.record`), and ``hertzforge still PROJECT -o PICTURE --geometry NAME --dofs ...``
-draws it with DOFs as arrows to a PNG (`hertzforge.still`), or with ``--data``, ``--shapes`` or
+draws it with DOFs as arrows to a PNG (`hertzforge.still`), with ``--stress`` its elements in the
+colors of an RMS stress or of two compared, or with ``--data``, ``--shapes`` or
 ``--strain-stress`` one frame of its animation (`hertzforge.record.picture`), and ``hertzforge
 figure PROJECT -o PICTURE --data NAME ...`` draws a plot of data to a PNG, as the app draws it
 (`hertzforge.figure`)."""
@@ -128,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     still = commands.add_parser(
         "still",
         help="draw a geometry with the DOFs of data or channel tables as arrows, as the app's "
-             "3-D view draws them, to a PNG with no window open (needs Chrome)")
+             "3-D view draws them, or with its elements colored by a stress, to a PNG with no "
+             "window open (needs Chrome)")
     still.add_argument("project", help="the project file (.hforge)")
     still.add_argument("-o", "--output", required=True, help="the picture to write (.png)")
     still.add_argument("--geometry", required=True, help="the geometry drawn")
@@ -163,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
                              "fewer)")
     labels.add_argument("--no-labels", dest="labels", action="store_false",
                         help="write no DOF labels")
+    still.add_argument("--stress", metavar="NAME",
+                       help="an RMS stress of the project, or a comparison of two, whose elements "
+                            "are colored with its legend, the rest gray; --color-max and --units "
+                            "set its scale")
+    still.add_argument("--alone", action="store_true",
+                       help="with --stress, draw its elements without the rest of the model")
     still.add_argument("--data", help="in place of --dofs, one frame of data played on the "
                                       "geometry: measured motion, or modal coordinates")
     still.add_argument("--shapes", help="in place of --dofs, one frame of a shape set's mode, or "
@@ -584,8 +592,9 @@ def _still(args: argparse.Namespace) -> int:
         return 1
     if args.data or args.shapes or args.strain_stress:
         return _frame_still(args, width, height, eye, up)
-    # these set up a frame of an animation; with arrows alone they would do nothing. Their
-    # defaults are Recording's, so a value other than it was typed
+    # these set up a frame of an animation; with arrows or a stress they would do nothing. Their
+    # defaults are Recording's, so a value other than it was typed. A stress takes a scale's top
+    # and units
     from dataclasses import fields
 
     from hertzforge.record import Recording
@@ -594,15 +603,20 @@ def _still(args: argparse.Namespace) -> int:
     ignored = [flag for flag, given in (
         ("--at", args.at is not None),
         *((f"--{name.replace('_', '-')}", getattr(args, name) != default[name])
-          for name in ("mode", "scale", "quantity", "color", "color_max", "color_groups",
-                       "units"))) if given]
+          for name in ("mode", "scale", "quantity", "color", "color_groups",
+                       *(() if args.stress else ("color_max", "units"))))) if given]
     if ignored:
         print(f"hertzforge still: {', '.join(ignored)} set up a frame of --data, --shapes or "
-              "--strain-stress; leave them out to draw DOF arrows")
+              f"--strain-stress; leave them out to draw {'--stress' if args.stress else 'DOF arrows'}")
+        return 1
+    if args.alone and not args.stress:
+        print("hertzforge still: --alone draws the elements of --stress; name a stress with it")
         return 1
     still = Still(geometry=args.geometry, dofs=args.dofs, on=args.on, distance=args.distance,
                   width=width, height=height, opacity=args.opacity, view=args.view, eye=eye,
-                  up=up, frame=args.frame, theme=args.theme, labels=args.labels)
+                  up=up, frame=args.frame, theme=args.theme, labels=args.labels,
+                  stress=args.stress, color_max=args.color_max, units=args.units,
+                  alone=args.alone)
     try:
         out = write_still(Project.open(args.project), still, args.output)
     except (RecordError, OSError, ValueError) as error:
@@ -622,6 +636,10 @@ def _frame_still(args: argparse.Namespace, width: int, height: int, eye: tuple |
     if args.dofs or args.on or args.labels is not None or args.distance is not None:
         print("hertzforge still: a frame of an animation draws no DOF arrows; leave out --dofs, "
               "--on, --distance and --labels")
+        return 1
+    if args.stress or args.alone:
+        print("hertzforge still: --stress is a picture of its own; leave out --data, --shapes and "
+              "--strain-stress, or --stress and --alone")
         return 1
     recording = Recording(
         geometry=args.geometry, data=args.data, shapes=args.shapes, mode=args.mode,

@@ -240,8 +240,18 @@ write_still(project, Still('RC Plate', stress=name, alone=True, theme='light'), 
 hertzforge.save_figure('scatter.png', project[name], width=620, height=640)
 ```
 
-`hertzforge figure` draws the scatter plot from the command line, with the comparison's name as its
-`--data`.
+The command line draws the same pictures from a saved project. `hertzforge still` takes `--stress`
+with the name of a stress or a comparison, and `hertzforge figure` draws a comparison's scatter plot:
+
+```bash
+hertzforge still tests.hforge -o stress.png --geometry 'RC Plate' --stress 'Drive Forces RMS Stress' --units in-slinch-lbf-s --color-max 500
+hertzforge still tests.hforge -o ratio.png --geometry 'RC Plate' --stress 'Drive Forces RMS Stress over Field RMS Stress' --alone
+hertzforge figure tests.hforge -o scatter.png --data 'Drive Forces RMS Stress over Field RMS Stress'
+```
+
+`--color-max` is the top of a stress's color scale, in the pressure of `--units`, so that pictures of
+several tests can have one scale. A comparison's scale is set by its tolerance and takes no maximum.
+`--alone` draws the elements that have a value and leaves out the rest of the model.
 
 What "Reading it with care" says applies here as well. The RMS stress also depends on the damping of
 the modes. Where the force CPSD is about flat across a lightly damped resonance, the mean square

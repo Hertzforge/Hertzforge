@@ -206,6 +206,44 @@ def test_the_scatter_is_one_the_protocol_allows(model):
         check.validate(wire['views'])
 
 
+def test_the_still_command_takes_a_stress(model, tmp_path, capsys, monkeypatch):
+    """Every option of the command reaches the still, and one that would do nothing beside
+    `--stress`, or `--stress` beside a frame of an animation, is refused by its name."""
+    import hertzforge.still
+    from hertzforge.__main__ import main
+
+    _project, geometry, stress = model
+    project = hz.Project('cells')
+    project.add('Bar', geometry)
+    project.add('Drawn', stress)
+    path, out = tmp_path / 'cells.hforge', tmp_path / 'a.png'
+    project.save(path)
+    asked = []
+    monkeypatch.setattr(hertzforge.still, 'write_still',
+                        lambda opened, still, _output: asked.append((opened, still)))
+    base = ['still', str(path), '-o', str(out), '--geometry', 'Bar']
+    assert main([*base, '--stress', 'Drawn', '--alone', '--color-max', '3', '--units',
+                 'mm-kg-N-s', '--theme', 'light']) == 0
+    [(opened, still)] = asked
+    assert (still.stress, still.alone, still.color_max, still.units, still.theme) == (
+        'Drawn', True, 3.0, 'mm-kg-N-s', 'light')
+    assert still_view(opened, still)['element_map']['max'] == pytest.approx(3.0)
+    assert main([*base, '--stress', 'Drawn']) == 0
+    assert (asked[1][1].alone, asked[1][1].color_max) == (False, None)
+    capsys.readouterr()
+    for extra, said in ((['--stress', 'Drawn', '--at', '0.1'], '--at set up a frame'),
+                        (['--stress', 'Drawn', '--color', 'tresca'], '--color set up a frame'),
+                        (['--stress', 'Drawn', '--mode', '2'], 'leave them out to draw --stress'),
+                        (['--color-max', '3'], '--color-max set up a frame'),
+                        (['--units', 'mm-kg-N-s'], 'leave them out to draw DOF arrows'),
+                        (['--alone'], '--alone draws the elements of --stress'),
+                        (['--stress', 'Drawn', '--data', 'x'], '--stress is a picture of its own'),
+                        (['--alone', '--shapes', 'x'], '--stress is a picture of its own')):
+        assert main([*base, *extra]) == 1
+        assert said in capsys.readouterr().out, extra
+    assert len(asked) == 2
+
+
 def test_the_view_is_one_the_protocol_allows(model):
     project, _geometry, stress = model
     check = _allowed()
