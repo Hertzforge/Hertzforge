@@ -234,6 +234,9 @@ def test_a_source_and_a_margin_take_dB_as_they_are_typed(walk):
         walk.look('add_environment_source', environment='Life', event='Cruise', source='Model',
                   uncertainty_db='1 Hz')
     views = walk.look('combine_sources', source='Model', sigma_db='3 dB', derivation='Record')
+    # "Keep" is the button that applies the form, and no field of it
+    assert 'Keep' not in understood(walk.look('combine_sources', source='Model', sigma_db='3 dB',
+                                              keep=False, derivation='Record'))
     assert '1 dB of uncertainty added to Model' in str(views)
 
 

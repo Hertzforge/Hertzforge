@@ -736,6 +736,8 @@ class Typed:
         own = geometry is not None and not geometry.units_defined
         for param in self.op.params:
             value = out.get(param.name)
+            if param.name == self.op.commits:
+                continue                        # the button that applies the form, and no field of it
             if param.name == 'reference_point' and isinstance(value, str) and value.strip():
                 try:
                     point = [float(each) for each in value.replace(',', ' ').split()]

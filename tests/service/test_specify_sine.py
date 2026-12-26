@@ -420,6 +420,31 @@ def test_several_controls_are_refused_with_what_to_do():
 # ---- answers carried from an earlier step ------------------------------------------------------
 
 
+def test_a_profile_with_no_control_named_is_written_at_the_location_of_the_event():
+    def swept_at(location):
+        p = Project('Sine')
+        p.add('Report', document())
+        p['Report'].response_dof = ['']
+        run(p, 'new_environment', name='Life')
+        run(p, 'add_environment_event', event='Rotor', kind='sine', duration_s=60.0,
+            location=location)
+        run(p, 'add_environment_source', event='Rotor', source='Report', source_class='table')
+        run(p, 'start_derivation', event='Rotor', name='Record')
+        limit, _ = made_by(p, 'limit_sines', source='Report', statistic='envelope',
+                           derivation='Record')
+        profile, _ = made_by(p, 'shape_sine', limit=limit, derivation='Record')
+        made, _ = made_by(p, 'sweep_sine', source=profile, rate='2 oct/min', derivation='Record')
+        return p, made
+
+    p, made = swept_at('12z+')
+    assert list(p[made].response_dof) == ['12Z+']
+    assert last(p)['params']['dof'] == '12Z+' and last(p)['chosen']['dof'] == {'by': 'default'}
+    # a location in words is no DOF, and the field is needed
+    with pytest.raises(ProtocolError, match='names no control point') as error:
+        swept_at('Forward deck')
+    assert error.value.detail['param'] == 'dof'
+
+
 def test_a_sweep_done_again_keeps_what_the_step_before_was_told():
     p = service()
     swept(p, direction='both', sweeps=4, alarm_db=1.5, abort_db=3.0, frequency_percent=2.0)
