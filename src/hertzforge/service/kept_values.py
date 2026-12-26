@@ -116,10 +116,13 @@ def _marked(project: Any, derivation: str) -> Iterator[list[str]]:
                         _op_title(steps[number - 1]['operation']) if number else 'the record', name)
 
 
-def rows(project: Any, derivation: str) -> list[list[str]]:
-    """A row for each value a form of this open derivation keeps, by the object it was stated of."""
+def rows(project: Any, derivation: str, issued: bool = False) -> list[list[str]]:
+    """A row for each value a form of this derivation keeps, by the object it was stated of. One that
+    is issued takes no step, and keeps only the shocks marked on its records, which can still move."""
     from .ops_environment import _op_title
 
+    if issued:
+        return list(_marked(project, derivation))
     steps = project[derivation].steps
     return [_rows(op_id, param, value, number, _op_title(steps[number - 1]['operation']), of)
             for found in (_of_screen, _of_shocks, _of_tones, _of_shape)

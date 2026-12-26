@@ -297,9 +297,12 @@ def stage_rows(p, title):
     return [dict(zip(table['columns'], row, strict=False)) for row in table['rows']]
 
 
-def test_mark_shock_opens_on_the_first_shock_and_applied_untouched_moves_nothing(listed):
+@pytest.mark.parametrize('revision', ['', 'A'])
+def test_mark_shock_opens_on_the_first_shock_and_applied_untouched_moves_nothing(listed, revision):
+    """Also at an issued revision, whose records can still be marked."""
     p = listed
     mark(p, 0.012, start=0.002)
+    p['Record'].revision = revision
     was = p['Short'].shocks
     opens = {row['Param']: float(row['Value'])
              for row in stage_rows(p, 'Values kept from earlier steps')

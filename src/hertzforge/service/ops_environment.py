@@ -1649,7 +1649,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                              [[each] for each in project if no_unit(project[each])]))
         if life is not None and event is not None:
             views += same_table(of_event(project, of, event['name']))
-    if record is not None and not issued and (kept := kept_values.rows(project, name)):
+    if record is not None and (kept := kept_values.rows(project, name, issued=bool(issued))):
         views.append(v.table(kept_values.TITLE, kept_values.COLUMNS, kept))
     if record is not None and not issued and (bands := tolerance_rows(project, record)):
         views.append(v.table('Tolerance of what would be issued', (

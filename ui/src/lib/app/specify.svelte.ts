@@ -920,7 +920,8 @@ export class SpecifyState {
 	readKept(): void {
 		const op = this.op;
 		const reads = this.readsNow;
-		const rows = !op || !this.openRecord || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
+		// what a record keeps after its issue, the service says
+		const rows = !op || !this.record || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
 		const kept: Record<string, Kept> = {};
 		for (const [name, all] of Map.groupBy(rows, (each) => each.param)) {
 			const lines = BY_LINE.has(name) ? [...new Set(all.flatMap((each) => each.value.split('\n')).filter((line) => line.trim()))].join('\n') : null;

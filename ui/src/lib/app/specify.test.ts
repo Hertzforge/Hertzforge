@@ -2237,9 +2237,9 @@ describe('a value kept from an earlier step', () => {
 	const HEAD = ['Operation', 'Param', 'Value', 'Step', 'From', 'Object', 'Label', 'Shown'];
 	const row = (param: string, value: string, object = 'Flight 1', step = '1') => [LIMIT, param, value, step, 'Screen Shocks', object, param, value];
 	const both = (param: string, value: string) => [row(param, value), row(param, value, 'Flight 2')];
-	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')]) {
+	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')], revision: string | null = null) {
 		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Combine', 'In work', '', LIMIT, '']), ...STAGES.slice(1), table(HEAD, ...rows)];
-		const made = await make(project(...FULL, record('Record')), undefined, stages);
+		const made = await make(project(...FULL, record('Record', revision)), undefined, stages);
 		made.app.catalog = { operations: OPS } as never;
 		made.s.openOp(LIMIT);
 		made.s.readKept();
@@ -2251,6 +2251,12 @@ describe('a value kept from an earlier step', () => {
 		const { s } = await kept();
 		expect(s.values).toMatchObject({ q: 25, pyroshock: true, per_octave: 12 });
 		expect(s.notes.q).toEqual({ lead: 'Kept from step 1, Screen Shocks.', text: 'It is run again unless you change it here.' });
+	});
+
+	it('is in its field at an issued revision too, where the service still says one', async () => {
+		const { s } = await kept([row('q', '25')], 'A');
+		expect(s.openRecord).toBeNull();
+		expect(s.values.q).toBe(25);
 	});
 
 	it('is not sent as a person\'s while nobody changes it: left out, or named as untouched where it has no default', async () => {
