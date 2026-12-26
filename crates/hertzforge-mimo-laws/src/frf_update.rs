@@ -97,9 +97,9 @@ impl FrfUpdateSettings {
             },
             ParamDecl {
                 key: min_drive,
-                label: "Minimum drive",
+                label: "Minimum drive (0: off)",
                 help: "Every shaker keeps at least this much of the mean drive power on each \
-                       frequency line, so its FRF can be measured. 0 turns it off.",
+                       frequency line, so its FRF can be measured.",
                 kind: ParamKindDecl::Number {
                     unit: "%",
                     min: 0.0,
@@ -110,10 +110,9 @@ impl FrfUpdateSettings {
             },
             ParamDecl {
                 key: max_correlation,
-                label: "Maximum shaker correlation",
+                label: "Maximum shaker correlation (1: off)",
                 help: "At most this much of any shaker's power may be predictable from the other \
-                       shakers, as a multiple coherence, so the shakers can be told apart. 1 turns \
-                       it off.",
+                       shakers, as a multiple coherence, so the shakers can be told apart.",
                 kind: ParamKindDecl::Number {
                     unit: "",
                     min: 0.0,

@@ -7,6 +7,7 @@
 	 * values. The model of the structure is held from identification: an updated model is not built.
 	 */
 	import Findings from '../Findings.svelte';
+	import GivenAs from '../GivenAs.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { MIMO_MIXED_MAX_LIMITS } from '$lib/protocol/mimoMixed';
 	import { limitRows } from './mmixSetup';
@@ -70,12 +71,9 @@
 	<section class="aq-panel" aria-labelledby="mmix-prot" data-testid="mmix-protections">
 		<div class="aq-head"><h2 id="mmix-prot">Protections</h2><span class="aq-sub">Each ends the run with a ramp down, named in the log.</span></div>
 		<div class="aq-fields">
-			<div class="aq-seg" role="radiogroup" aria-label="The floor's lines out are given as">
-				<button type="button" role="radio" aria-checked={d.protections.lines_out_as === 'percent'} disabled={locked} onclick={() => (d.protections.lines_out_as = 'percent')} data-testid="mmix-lines-out-percent">%</button>
-				<button type="button" role="radio" aria-checked={d.protections.lines_out_as === 'count'} disabled={locked} onclick={() => (d.protections.lines_out_as = 'count')} data-testid="mmix-lines-out-count">Count</button>
-			</div>
+			<GivenAs id="mmix-as" label="Lines out given as" bind:value={d.protections.lines_out_as} disabled={locked} testid="mmix-lines-out" />
 			{#if d.protections.lines_out_as === 'percent'}
-				<NumberField id="mmix-p-env-pct" label="Lines out to abort, %" step={1} min={0} max={100} bind:value={d.protections.envelope_abort_percent} errors={E['protections.envelope_abort_percent']} disabled={locked} testid="mmix-p-env-pct" help="Percent of the floor's lines judged on one control that, outside its abort lines in one loop, abort the run; rounded up, at least 1. Lines a tone or band occupies are not judged. Usual: 10." />
+				<NumberField id="mmix-p-env-pct" label="Lines out to abort" unit="%" step={1} min={0} max={100} bind:value={d.protections.envelope_abort_percent} errors={E['protections.envelope_abort_percent']} disabled={locked} testid="mmix-p-env-pct" help="Percent of the floor's lines judged on one control that, outside its abort lines in one loop, abort the run; rounded up, at least 1. Lines a tone or band occupies are not judged. Usual: 10." />
 			{:else}
 				<NumberField id="mmix-p-env" label="Lines out to abort" integer min={1} bind:value={d.protections.envelope_abort_lines} errors={E['protections.envelope_abort_lines']} disabled={locked} testid="mmix-p-env" help="Lines of the floor outside one control's abort lines in one loop that abort the run." />
 			{/if}

@@ -318,11 +318,11 @@ MIMO laws are listed apart, and a single-output law is refused here.
     identification's to the measured one in equal steps, and after this many loops the measured one
     has replaced it. From then on it is a running average over about this many loops. Fewer loops
     follow the structure sooner; more average out more noise.
-  - **Minimum drive** (1 % by default). Every shaker keeps at least this much of the mean drive
+  - **Minimum drive (0: off)** (1 % by default). Every shaker keeps at least this much of the mean drive
     power on each line. A shaker whose drive falls to nothing on a line cannot have its FRF measured
-    there. 0 turns it off.
-  - **Maximum shaker correlation** (0.99 by default). At most this much of a shaker's power may be
-    predictable from the other shakers, so that their responses can be told apart. 1 turns it off.
+    there.
+  - **Maximum shaker correlation (1: off)** (0.99 by default). At most this much of a shaker's power may be
+    predictable from the other shakers, so that their responses can be told apart.
 
   The two limits change the drive a little, and the line's drive is then scaled down if the change
   would raise a predicted response. A drive direction the drive does not excite on a line keeps the
