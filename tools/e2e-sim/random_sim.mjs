@@ -578,7 +578,6 @@ try {
 	check('pages: renamed, and a new one with a plot of its own, in the page tabs', pagesNow.join('|') === 'Control|Limits|All Inputs|Drive Detail', pagesNow.join(', '));
 	await shot(a, '05d-new-page-with-a-plot');
 	await pageMenu(a, 'page-remove');
-	await tid(a, 'page-remove-yes').click();
 	await until(a, 'the page removed', async (p) => (await pageNames(p)).length === 3);
 	await choosePage(a, 'Control');
 	check('the page removed; the run carries on', (await stateOf(a)) === 'running' && (await serviceCall(servicePort, 'random.state')).run_id === runId);
