@@ -143,16 +143,40 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// `v` as a file gives it back. A number read from text may differ in its last place from
-/// the one written, and a digest would then not be the same after a restart, so it is
-/// written and read until it no longer changes.
-pub fn settled(v: Value) -> Result<Value, String> {
-    let mut v = v;
-    for _ in 0..16 {
-        let back: Value = serde_json::from_str(&v.to_string()).map_err(|e| e.to_string())?;
-        if back == v {
-            return Ok(v);
+/// the one written, and a digest would then not be the same after a restart, so each is
+/// written and read until it no longer changes. Some go back and forth between two, and
+/// of those the lower is taken: whichever of them a file holds, the same one is read.
+pub fn settled(mut v: Value) -> Result<Value, String> {
+    match &mut v {
+        Value::Array(a) => {
+            for e in a {
+                *e = settled(e.take())?;
+            }
         }
-        v = back;
+        Value::Object(o) => {
+            for (_, e) in o.iter_mut() {
+                *e = settled(e.take())?;
+            }
+        }
+        Value::Number(n) if n.is_f64() => return settled_number(n),
+        _ => {}
+    }
+    Ok(v)
+}
+
+fn settled_number(n: &serde_json::Number) -> Result<Value, String> {
+    let mut seen = vec![Value::Number(n.clone())];
+    for _ in 0..16 {
+        let last = &seen[seen.len() - 1];
+        let back: Value = serde_json::from_str(&last.to_string()).map_err(|e| e.to_string())?;
+        if let Some(from) = seen.iter().position(|s| *s == back) {
+            let low = |a: &Value, b: &Value| {
+                let f = |v: &Value| v.as_f64().unwrap_or(0.0);
+                f(a).total_cmp(&f(b))
+            };
+            return Ok(seen.drain(from..).min_by(low).unwrap_or(back));
+        }
+        seen.push(back);
     }
     Err("it has a number that does not read back as it is written".to_owned())
 }
@@ -569,6 +593,19 @@ mod tests {
     fn lines(r: &SeriesRecord) -> usize {
         let text = std::fs::read_to_string(r.folder.join(RECORD)).unwrap();
         text.lines().count()
+    }
+
+    /// Read as text, this number and its neighbor turn into each other for ever. It is one a stored
+    /// model held: the model was then on no list of the series board.
+    #[test]
+    fn a_number_that_never_settles_reads_the_same_whichever_way_a_file_holds_it() {
+        let (a, b) = ("-2.391738419532595e-9", "-2.3917384195325952e-9");
+        let read = |t: &str| settled(serde_json::from_str(&format!("{{\"s\":[{t}, 1]}}")).unwrap());
+        let one = read(a).unwrap();
+        assert_eq!(one, read(b).unwrap());
+        let again = serde_json::from_str(&one.to_string()).unwrap();
+        assert_eq!(settled(again).unwrap(), one, "written and read again");
+        assert_eq!(one["s"][1], json!(1));
     }
 
     /// A program that would hold the record from being opened again stops no series that is loaded:
