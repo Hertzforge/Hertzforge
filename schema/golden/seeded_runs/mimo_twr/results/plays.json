@@ -1,0 +1,61 @@
+{
+  "name": "plays",
+  "kind": "mimo_twr_plays",
+  "abscissa": {
+    "kind": "index",
+    "unit": "",
+    "array": null
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  "description": "every judged play: its rung, each control's rms, peak and spectral error with its verdict, the global error, the drives' readings, any trip or alarm",
+  "records": {
+    "index": "record",
+    "play": "the play, from 1",
+    "row": "the play's row"
+  },
+  "arrays": [
+    {
+      "name": "rms_error_pct",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "%",
+      "offset": 0
+    },
+    {
+      "name": "peak_error_pct",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "%",
+      "offset": 32
+    },
+    {
+      "name": "spectral_error_db",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "dB",
+      "offset": 64
+    },
+    {
+      "name": "passed",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "",
+      "offset": 96
+    }
+  ]
+}

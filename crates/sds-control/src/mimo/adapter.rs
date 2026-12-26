@@ -3184,13 +3184,13 @@ impl Actor {
         let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_mut()) else {
             return;
         };
+        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         let events = svc.log().events();
         for e in events.iter().skip(k.events_sent) {
-            let (kind, text, data) = mrec::event_entry(e);
+            let (kind, text, data) = mrec::event_entry(e, &names.labels);
             self.shared.record_entry(kind, text, Some(data));
         }
         k.events_sent = events.len();
-        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         if !k.ident_sent {
             if let Some(set) = svc.identification() {
                 k.ident_sent = true;
@@ -4285,6 +4285,14 @@ impl Actor {
         let trip = svc.trip().cloned();
         let request = lock(&self.shared.end_request).clone();
         let level = svc.level_db();
+        // The controls still held, as the setup's channels are called.
+        let labels: Vec<String> = {
+            let all = self.setup.controlled_labels();
+            match self.kept.as_deref() {
+                Some(kept) => kept.iter().filter_map(|&i| all.get(i).cloned()).collect(),
+                None => all,
+            }
+        };
         let (outcome, message, trip_json, level_db) = match (&trip, &request) {
             (Some(t), _) if matches!(t.kind, MimoTripKind::LawFault { .. }) => (
                 "law_fault",
@@ -4315,7 +4323,7 @@ impl Actor {
                 ),
                 k => (
                     "aborted",
-                    k.words(),
+                    k.words_with(&labels),
                     Some(trip_json(t, &self.setup)),
                     Some(t.at_level_db).filter(|x| x.is_finite()),
                 ),

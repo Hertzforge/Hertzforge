@@ -565,6 +565,26 @@ fn views_of(
     views
 }
 
+/// The views of a reference a setup holds as its matrices, on the run's lines: those an import
+/// draws. None where it cannot be put on them, which the setup's own report says.
+pub fn views_of_setup(setup: &super::setup::MimoSetup, arrays: &mut Arrays) -> Vec<Value> {
+    if !matches!(setup.reference, super::setup::Reference::Inline { .. }) {
+        return Vec::new();
+    }
+    let Ok(grid) = super::adapter::reference_on_grid(setup) else {
+        return Vec::new();
+    };
+    let labels = setup.controlled_labels();
+    if labels.len() != grid.spec.sdm.n() {
+        return Vec::new();
+    }
+    let unit = setup.controls.first().map_or("g", |c| c.unit.as_str());
+    let mut out = Outcome::empty(labels, unit.to_owned(), grid.spec.df_hz);
+    let ratios = min_eigen_ratios(&grid.spec.sdm);
+    out.entered = Some(grid.spec.sdm);
+    views_of(&out, ratios.as_ref(), (0, 1), arrays)
+}
+
 fn repair_json(rep: &PsdRepairReport, labels: &[String]) -> Value {
     // The largest change per pair over the repaired lines.
     let mut worst: Vec<(usize, usize, f64, f64, f64)> = Vec::new();

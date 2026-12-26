@@ -148,7 +148,7 @@ impl Service {
         &self,
         conn: &Conn,
         params: &Map<String, Value>,
-    ) -> Result<Value, MethodError> {
+    ) -> Result<(Value, Arrays), MethodError> {
         let setup = params
             .get("setup")
             .filter(|s| s.is_object())
@@ -159,7 +159,17 @@ impl Service {
         let (parsed, driver, v, _) = self.mimo_check(setup).await?;
         let validation = v.to_json();
         if dry_run {
-            return Ok(json!({ "validation": validation }));
+            let (views, arrays) = tokio::task::spawn_blocking(move || {
+                let mut arrays = Arrays::new();
+                let views = crate::mimo::reference::views_of_setup(&parsed, &mut arrays);
+                (views, arrays)
+            })
+            .await
+            .map_err(|e| MethodError::internal(format!("the reference was not drawn: {e}")))?;
+            return Ok((
+                json!({"validation": validation, "reference": {"views": views}}),
+                arrays,
+            ));
         }
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
@@ -205,7 +215,10 @@ impl Service {
             "mimo_random.validate",
             json!({"run_id": id, "validation": validation}),
         );
-        Ok(json!({"state": state, "validation": validation}))
+        Ok((
+            json!({"state": state, "validation": validation}),
+            Arrays::new(),
+        ))
     }
 
     pub(super) async fn mimo_validate(

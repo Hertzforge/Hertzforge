@@ -1,0 +1,146 @@
+{
+  "name": "prediction",
+  "kind": "mimo_twr_prediction",
+  "abscissa": {
+    "kind": "frequency",
+    "unit": "Hz",
+    "start": 0.0,
+    "step": 64.0
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ],
+    "references": [
+      "5",
+      "6",
+      "7",
+      "8"
+    ]
+  },
+  "description": "the prediction before any play at test level: per control the part of its reference the drives cannot reach, percent of its rms, against its gate; per drive the full-level peak and rms voltage against its ceiling; the condition number by line",
+  "prediction": {
+    "held": false,
+    "grid_df_hz": 64,
+    "trusted_pct": 96.7741935483871,
+    "condition_max": 6.61770301322973,
+    "controls": [
+      {
+        "channel": "1",
+        "unreachable_pct": 0.054056614446338774,
+        "untrusted_pct": 0.036535157414285487,
+        "unreachable_total_pct": 0.0652451936366677,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.008978166518806686,
+        "displacement_pkpk": 9.679327031136162e-6,
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
+      },
+      {
+        "channel": "2",
+        "unreachable_pct": 0.014376757208945845,
+        "untrusted_pct": 0.029495314758844423,
+        "unreachable_total_pct": 0.032812569856193394,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.00898595012224558,
+        "displacement_pkpk": 9.148559301786428e-6,
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
+      },
+      {
+        "channel": "3",
+        "unreachable_pct": 0.03457465566700437,
+        "untrusted_pct": 0.03250579789656727,
+        "unreachable_total_pct": 0.047455597260846964,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.00899440179120912,
+        "displacement_pkpk": 9.327815844896381e-6,
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
+      },
+      {
+        "channel": "4",
+        "unreachable_pct": 0.06516832581506475,
+        "untrusted_pct": 0.03981122634892842,
+        "unreachable_total_pct": 0.07636651381949841,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.00898397171003157,
+        "displacement_pkpk": 9.847078544716427e-6,
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
+      }
+    ],
+    "drives": [
+      {
+        "channel": "5",
+        "peak_v": 0.20179748265036865,
+        "rms_v": 0.0626859534044768,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "6",
+        "peak_v": 0.34507494451197357,
+        "rms_v": 0.07316763016866207,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "7",
+        "peak_v": 0.3285166198967375,
+        "rms_v": 0.09354357699066058,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "8",
+        "peak_v": 0.45706430669085973,
+        "rms_v": 0.09840841701517987,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      }
+    ]
+  },
+  "hold_answers": [],
+  "arrays": [
+    {
+      "name": "unreachable_pct",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "%",
+      "offset": 0
+    },
+    {
+      "name": "drive_peak_v",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "V",
+      "offset": 32
+    },
+    {
+      "name": "drive_rms_v",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "V",
+      "offset": 64
+    },
+    {
+      "name": "condition",
+      "dtype": "f8",
+      "shape": [
+        65
+      ],
+      "unit": "",
+      "offset": 96
+    }
+  ]
+}

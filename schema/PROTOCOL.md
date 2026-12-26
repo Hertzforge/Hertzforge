@@ -98,12 +98,25 @@ project (most operations, `recipe.run`), Prepare writes a file (`project.save`, 
 `drive.convert`, `recipe.save`, operations that export). `project.claim`, `report.print`,
 `report.issue`, `files.choose` and `runs.delete` are a person's alone (`min_level` null).
 
+Any `op.run`, `project.*` or `fit.*` request takes `"void_signatures":true` beside its own members. Without it,
+one that would leave a signature on a test series not standing is refused with the reason `voids_signature`,
+changes nothing, and its message names each signature and why; a person who goes on sends the request again
+with it. The result then begins with a reading titled "Signatures That No Longer Stand". An agent's is refused
+`person_only` with it or without.
+
 Refusals are `refused` with the control service's reason names: `unclassified` (a method or
-operation with no level), `person_only`, `not_controller` (above Observe without the seat; and,
+operation with no level), `person_only`, `needs_derivation` (a Specify operation that records a step of a
+derivation, asked for with no `derivation`: an agent's choices are recorded as its own there;
+Create Specification, Field Limit and the others that are analysis operations as well run alone),
+`not_controller` (above Observe without the seat; and,
 while the control service cannot be reached, any request that writes, Prepare and above, while
 Plan goes on), `level_too_low` (`detail.needs` and `detail.level`), `seat_folder` (a text that
 reaches the seat folder: by its name, the same file by another path, or a descriptor or process
-path), and `path_outside_data_root`. That last is as on the control service: every file or
+path), `station_folder` (a request that names what a person did or set at the station: in the data folder,
+`station`, `recovery`, `recipes`, `report_templates`, `calibration`, `calibration_policy.json`,
+`sensors`, `channel_table.json`, `laws` and `model_holds`, there or in `simulate`, and any recovery copy), `persons_file` (saving over a project file that a person
+has open or saved last at the station; the refusal names another name to save under), `path_not_valid` (a path with a NUL character or a lone surrogate, which no
+file can have; `detail.path` gives it escaped), and `path_outside_data_root`. That last is as on the control service: every file or
 folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
 the data folder once every link along it is followed, a dangling one included. The analysis
 service's requests name their paths in many members, so it looks at every text at any depth:
@@ -154,6 +167,10 @@ names the cause in words a user can act on; an error never comes back as an empt
 `reason` (optional) names the cause for a program: a stable snake_case name a client branches
 on, so no client ever parses `message`. `detail` (optional) carries the facts behind it. Every
 error from the hardware and Random methods carries a `reason` (see "Refusals" below).
+A refused param of an operation (`op.run`) is named in `detail`: `param`, its name, with `params`,
+the names of all of them, where changing any one is a way on, and `takes`, the names the operation
+has, where it was sent one it does not. The message of a Specify operation calls a param by its
+label only.
 
 ### Interface Version
 
@@ -161,7 +178,7 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.0` and the analysis service `1.4`. `1.1` added sequences,
+The control service sends `2.1` and the analysis service `1.5`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -171,6 +188,14 @@ service's `1.2` added the `mimo_random.model.*` methods and event. Its `2.0` cha
 the name the person typed, where it was the seat's, which `acknowledged.seat` now has; and a `path`
 that is not a full path is refused. Beside that it added the `random.model.*`, `mixed.model.*` and
 `twr.model.*` methods and events. No release had `1.2`: after `v0.1.54`, which had `1.1`, comes `2.0`.
+The analysis service's `1.5` added the Specify operations (`project.compare_revisions` and
+`project.set_source_origin` among them), the
+`project.*` requests that serve them and the optional members of `op.run`, `project.save` and
+`project.seed` beside them; in a project's summary, `saved_by`, an environment's `events[].change`,
+an article model's `refresh_of`, and of a derivation `accepted[].void` and `accepted[].shown` (the finding as it is read, where the name
+it is accepted by leaves out a unit); `report.editor`'s `no_issue`; the param `history` of
+`project.rms_check`; and the refusal `persons_file`. To both services (the control service's `2.1`) it
+added the refusal `station_folder`, with `agent_kept`, the names it refuses.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -201,7 +226,7 @@ part), and for the control service every method it serves, each with:
   service can give an agent's call of the method: `person_only` on a person's method or a
   person's form of it (`laws.check` with a `path`), `approval_void` on the drive verbs that
   start a run, `start_pending` on every call taken one at a time, `protected_setting` on a
-  prepare call that can change a protected setting, `seat_folder` and
+  prepare call that can change a protected setting, `seat_folder`, `station_folder` and
   `path_outside_data_root` on a call that names a file or folder, `seat.request`'s and
   `seat.answer`'s own reasons (`not_configured`, `no_sequence`, `sequence_invalid`,
   `no_such_request`, `not_your_request`), `session.claim`'s `agent_cannot_claim`, and on the
@@ -235,7 +260,8 @@ replayed on the simulator.
 
 For the analysis service it lists the
 operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
-full. The file is generated from the services' code and never edited by hand:
+full. Its `agent_kept` lists the names in the data folder no agent client may name
+(`station_folder`), the one list both services are held to. The file is generated from the services' code and never edited by hand:
 `cargo run -p sds-control --example interface` writes the control part and
 `python schema/make_interface.py` the analysis part. Tests fail when the committed file differs
 from the generated one, and when a method it describes is not served.
@@ -281,7 +307,7 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false}],
+            "dash":"dashed"|"dotted"|"dash-dot", "autoscale":false, "unit":"g²/Hz"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -352,12 +378,16 @@ specification's band edges are dragged (`project.set_band_edge`).
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
 
+`unit` (optional) is the curve's own, on a view whose curves share no unit and whose `y.unit` is null.
 `autoscale` (optional, only ever `false`) leaves a curve out of the y range the plot sets itself,
 on a linear axis and a log one alike: the range comes from the other curves, and this one is drawn
 on it and clipped where it leaves it. A model's prediction is sent this way, so an FRF or a mode
 indicator synthesized from modes with no rigid-body modes or residuals, which falls toward zero at
 low frequency, does not pull the range down by decades below what was measured. A range zoomed or
 held by hand is not affected.
+
+`dash` (optional) draws a curve in that pattern instead of its role's: a page read on paper tells a
+tolerance (`dashed`) from an abort limit (`dotted`) by it, where a color would be lost.
 
 `color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
 line style; a color the user gives the line in the legend still wins. A time comparison sends the
@@ -916,9 +946,20 @@ changed.
 
 A param with `"length":true` is a length, or a text of lengths (`0, 0, 0.1`, `3: 0.01`), typed in the
 connection's display system: the service takes it to meters before the operation runs, and passes it
-as it is on a geometry whose units are not defined. The descriptor says `m`; the shell shows the
-system's length unit for its `unit` and for `[m]` in its label, none on an undefined geometry, and
-when the system changes it converts what the form holds, which changes nothing in the model.
+as it is on a geometry whose units are not defined. The descriptor names the system's length unit, in
+`unit` or in brackets in the label; the shell shows none on an undefined geometry, and
+when the system changes it names the new one and converts what the form holds, which changes nothing in the model.
+
+A param that is a physical quantity has `"reads"`: the unit a bare number is in, in words, and how to
+write another. A number may come as text with its unit (`"100 m/s^2"`, `"0.25 in"`), which is then its
+unit whatever the display system; a unit of another kind is refused, and so is a length with a unit on
+a geometry whose units are not defined. A `length` or a `quantity` typed bare is in the connection's
+display unit (`units.system`), and that is the descriptor's `unit` as `catalog.list` sends it: ask for the
+catalog again after changing the system. A geometry whose units are not defined
+changes how a `length` is read and nothing else. The `default` of a `quantity` is in `default_unit` whatever
+the connection displays: a request that leaves the param out gets that default, and the shell shows it in
+the display unit and sends what it shows with that unit. The answer of a Specify operation, and of its preview, ends with a reading *Values as understood*
+that says each value with its unit, and in SI beside it where the display unit is another.
 
 A param with `"suggest"` names a request the panel asks, with the form's values, when the button
 beside the field is pressed; the `value` it answers with fills the field (Mesh's element size,
@@ -929,6 +970,41 @@ out the ids, a size per piece and detecting each piece's size.
 A param with `"shown_with":[name, value]` is shown only while the param `name` holds `value`: of two
 ways to say a thing, the panel shows the field of the one chosen (Solve Modes: `by` is `count`, with
 `num_modes`, or `frequency`, with `maximum_frequency`).
+
+A param with `"issued":true` takes only an object that an environment's `issued` lists; offer no other.
+Its `issued_elsewhere`, `[{"options_from","says"}]`, says where what is issued of another kind goes: with
+nothing to offer, show the `says` of the first whose `options_from` some object of the project lists.
+
+A param with `"event_kinds":[kind...]` is asked for only of those kinds of event: a random event's
+form has no question about a shock.
+
+A param with `"shown_when_given":name` is shown only while the param `name` holds something: Start
+Derivation asks for the steps kept only of the next revision of an issued one.
+
+A param with `"required_when"` may be left blank except in the case it says in words, which can hang on
+what earlier steps recorded: the panel says "Needed when" and the words beside the field before a run is
+refused for it.
+
+A number param with `"blank_ok":true` may be left blank: the client sends no value for it. One without it
+is needed, or has a default.
+
+A text param with `"multiline":true` takes one thing a line, and the panel gives it a field of several
+lines. `"structured"` says what a line holds, so the panel can ask for it in columns: `name_value` is
+`Name: value` to a line, sent as those lines (a weight or an uncertainty per source); `json_object` is
+names and values sent as one JSON object (Add Step's parameters, and who chose each).
+
+`"columns"` on a `multiline` text says what a line holds where it is several values apart by semicolons:
+`[{"label","unit"?,"optional"?}]`, in the order typed. A panel can ask for a line as a row of fields; what
+it sends is the same text, one line a row, the values joined by `"; "`. A value left blank at the end of a
+line is left out, and one left blank in the middle is sent empty.
+
+A param with `"picks":"<param>.<key>"` has a list to pick from: `key` in the summary's entry of the object
+that `param` names (`series.tests`, the names of the tests of the series picked). What is typed is still taken.
+One with `"offers":"<param>.<key>"` holds several values of such a list: a value picked is added to the
+text, on a line of its own where the param is `multiline` and after a comma where it is not. The lists of a
+data object are `dofs`, each DOF it has once, and `shock_records`, `"<name> event <k>, <DOF>"` of each shock
+marked on a time history. An object a step of a derivation made has `made_in`, the names of those derivations,
+so that a list can show what one derivation made and keep it apart from what was brought in.
 
 A param with `"in_view":true` is not shown in the panel: the result's view sets it. The shell runs
 the operation again with the panel's values and the view's choice, and shows the new result in
@@ -960,20 +1036,24 @@ projects downloaded from hertzforge.com and opened like any other file.
 | Method | Params | Result |
 |---|---|---|
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
-| `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
+| `op.run` | `{"op","params":{...},"preview"?,"span"?,"derivation"?,"preselected"?,"ask_replace"?}` | `{"views":[view...],"project"}`; `preselected` lists the params sent whose values the form filled in and nobody touched, which a derivation records as the program's choice and not the person's (an agent's request is its own choice whatever it lists); `derivation` is `{"built_for","open"}`, the derivation a form was filled in for and the one on screen, and an operation whose form is of another one is refused; with `ask_replace` true, an operation that would do a step of the derivation again and take its place changes nothing and is refused with the reason `replaces_step` and the question as its message (`detail` is `{"step","operation","title","reads"}`): ask it, and send the request again without `ask_replace` for yes |
 | `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
 | `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
 | `project.new` | `{"title"?}` | `{"project"}` |
-| `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
-| `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?` | `{"added":[name...],"project","ask"?}` |
+| `project.open` | `{"path"}` or `{"upload"}` | `{"project","notes"?,"recovery"?}`, `recovery` the copies of work on that file not saved, as `project.recovery` gives them |
+| `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
+| `project.recover` | `{"id","action"}` | `{"project"}`: `restore` opens the copy, modified and bound to the file it is of, and what a person did in an agent's copy waits to be confirmed; `discard` removes it |
+| `project.station` | `{"name"}` | `{"name"}`: who is at the station, recorded with every choice and act until it is said again; '' for not named. A person's connection only |
+| `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?`, `"full_scale"?`, `"replaces"?` | `{"added":[name...],"project","ask"?,"notes"?}` |
 | `project.upload` | `{"name","size","offset","data","upload"?}`, `data` a u8 array | `{"upload","received"}` |
-| `project.save` | `{"path"?,"compress"?}` | `{"path","project"}` |
+| `project.save` | `{"path"?,"compress"?,"overwrite"?,"leave_out"?}` | `{"path","project","notes"?}` |
 | `project.drag_out` | `{"project":true}` or `{"names"}` | `{"paths"}` |
 | `op.cancel` | `{}` | `{"op"}` |
 | `report.*` | see Reports below | |
 | `project.rename` | `{"name","to","index"?,"group"?,"solid"?,"mate"?,"mode"?}` | `{"project"}` |
 | `project.retitle` | `{"title"}` | `{"project"}`: the project's own name; its file keeps its name until saved elsewhere |
 | `project.remove` | `{"names"}` | `{"project"}` |
+| `project.rests_on` | `{"names"}` | `{"rests":[{"name","on":[words...]}],"said"}`: what in the project rests on objects about to be deleted (an environment's events, derivation steps, issued specifications, objects made from them), to ask before `project.remove`; empty when nothing does. It changes nothing |
 | `project.delete_parts` | `{"parts":{name:[index,...]}}` | `{"project"}` |
 | `project.activate` | `{"geometry"}` | `{"project"}` |
 | `project.duplicate` | `{"names"}` | `{"project"}` |
@@ -985,6 +1065,17 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.element_values` | `{"objects","records"?,"part"?,"prefs"?}` | `{"element_values"}`: the colors alone of the element shape set the selection draws (see `choices`), without `triangles` and `owner`, which do not change with them |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
+| `project.frame_length` | `{"source"?,"more"?,"derivation"?}` (a Reduce Data form's values) | `{"value","reason"}`: the frame length suggested for those records, in seconds, and why |
+| `project.time_column` | `{"path","delimiter"?,"decimal"?}` (an Import Delimited Text form's values) | `{"value","reason"}`: the name of the file's column that reads as time, and why it is wanted; `suggested` is null where no column does |
+| `project.high_pass_corner` | `{"data"}` (an Apply Action form's values) | `{"value","reason"}`: the corner suggested for a screened record, in hertz, and why |
+| `project.suggest_breakpoints` | `{"limit","shape"?,"max_overshoot_db"?,"slopes"?,"band_rule"?}` (a Shape Profile form's values) | `{"value","reason"}`: the fewest breakpoints that hold the overshoot wanted, and why in words; where the slopes or the ends of the limit's band are what is in the way, the reason says so and the value is not lowered. Nothing is applied |
+| `project.suggest_tone_band`, `project.suggest_tone_classes`, `project.suggest_tone_follow`, `project.suggest_taper` | a Find Tones, Lift Tones or Replication Reference form's values | `{"value","reason"}`: the value suggested for the field and why; with no `source`, the records of the event the form's `derivation` is of are read |
+| `project.suggest_shock_events` | a Propose Shocks form's values | `{"value","reason"}`: the numbers of the events proposed that nothing is said against, "1, 3", and why the others are left; nothing is marked |
+| `project.suggest_controls` | a Map Field to Control Points form's values, `candidates` among them, the nodes it may choose from | `{"value","reason","places","see"}`: the nodes suggested as control points, "12, 45", and why; `places` holds `{"node","xyz","on","named","distance"}` for each, where it is in meters, the element group it is on and the nearest named coordinate system, empty where no one geometry places them; `see` is the operation that chooses gauges and controls both; nothing is applied |
+| `project.suggest_cross_terms` | a Reference from Levels form's values | `{"value","suggested","reason"}`: how to fill the cross terms, in `suggested`, and why: `buzz_test` where a low-level run is named, else `minimum_drive` through the FRFs, this project's reading of simulated results and not a tested procedure; null, with what to give as the reason, where neither is named or no drives give the levels, since a matrix is never completed with zero by default; `value` is the same, or the `cross` the form states, which a suggestion never changes; the reason names the fills in the same order every time, which is no ranking: which does best depends on the case; nothing is applied |
+| `project.suggest_combination` | a Derive Reference Matrix or Reference in Table Coordinates form's values | `{"value","suggested","reason"}`: how to combine the records, `annex` or `damage_weighted`, in `suggested`, and why; `value` is the same, or the choice the form states, which stands; where neither the form nor the derivation says enough, `suggested` is null and the reason says what to give; with no exponent in the form, from what the derivation's last reference found; nothing is applied |
+| `project.suggest_events` | a Derive Reference Matrix, Rebuild Matrix at a Limit or Reference in Table Coordinates form's values, `derivation` among them | `{"value","reason","events"}`: the events of the derivation's environment that have a current matrix, one to a line, as the form's `combine_events` takes them; `events` holds for every event `{"event","seconds","matrices","derivations"}`, its time in service, its own current matrices by what they were made from, and the derivations that made them; nothing is applied |
+| `project.derivation_status` | `{"derivation","suggestions"?}`; `suggestions` false leaves out the values the forms would suggest, which can take a while | `{"units","derivation","environment","event","issued","can_be_issued","stages","findings","superseded","facts","undo","to_approve","for_a_person","suggestions"}`: what `project.derivation_stages` and `project.open_findings` show, as data, for a client that reads. `issued` is null while it is open and holds `{"revision","by","inputs_changed"}` after, the last what the service life it rests on says otherwise since, in words. `units` holds `system`, the display system, and `bare_numbers_in`, the unit a bare number of each quantity is read in. `stages` holds `{"stage","state","summary","operations","waiting","opens_on"}`, `findings` `{"id","stage","severity","finding","said","of_this_kind","effect","clears","can_be_accepted","why_not_accepted","steps","offers","opens","field"}`, `of_this_kind`, on the first of several of a kind, how many there are and at which channels of which records, `offers` what answers it in one press, each `{"label","operation","params"}`, to which the client adds `by`, the person who presses, `opens` the forms of other stages its advice names, each `{"label","operation","stage","params"}`, which are opened and not run, `field` the one field of its step that clears it when the step is done again, `{"step","operation","param"}`, the step counted from 1 and `param` the key of the parameter, null where no one field does, `why_not_accepted` in words where nobody can accept it and '' elsewhere, no two of the same words, `id` one finding's alone in the derivation and `steps` every step it is about, counted from 1, `superseded` `{"id","stage","finding","steps","by_step"}`, what a step found that the step `by_step` has since replaced, which is history and holds nothing, `facts` `{"step","record","fact","value","said"}`, what a person has to know of a step: `ends_held` where a level was held past the data, `channels_pooled` how many records of each channel one limit pools, and `order` of a margin and a floor, `margin_first` or `floor_first`, `undo` `{"label","steps"}`, what Undo Last Step takes back in words ("Bring Up to Date (5 steps)", else a step's number and name) and how many steps that is, null where there is nothing it can, which `project.derivation_stages` says in its table Undo, `to_approve` the values an agent chose that nobody has approved, of a step by its number, or with a null `step` of the event or the source `of` names, `for_a_person` what a person does next, by operation, and `suggestions` what each Suggest button of the stages in work would fill in and why. Nothing is changed |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |
@@ -995,7 +1086,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
 | `project.seeds` | `{"module"}` | `{"seeds":[...]}`: the objects that could fill part of that module's setup (Seeds below) |
-| `project.seed` | `{"name","module","channel"?,"record"?,"units"?,"tones"?}` | `{"module","sets","protective","imports","notes","origin"}` |
+| `project.seed` | `{"name","module","channel"?,"record"?,"units"?,"tones"?,"lines"?,"table"?}` | `{"module","sets","protective","imports","notes","controls"?,"findings"?,"channel_table"?,"lines"?,"entry_units"?,"prepared"?,"needs"?,"single_band"?,"not_filled","origin","shown"}` |
 | `project.checksums` | `{"names"}` | `{"checksums":{name: sha256}}`: the SHA-256 of each named object the project holds, the one a seed's `origin` carries; a name it does not hold is left out |
 | `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary","channels"?}`: a plant for the simulator, written as a plant file; a plant from modes adds `channels`, the table's rows as the control service is to take them for it (a drive made for each force reference of a table with no Drive row) |
 | `tables.save` | `{"kind","table_kind"?,"columns","rows","path","x_unit"?,"y_unit"?}` | `{"path"}` |
@@ -1036,11 +1127,18 @@ one.
 |---|---|---|
 | `recipe.list` | `{}` | `{"recipes":[{"id","version","title","status","digest","builtin","inputs","waits_on"?}...],"problems"}` |
 | `recipe.get` | `{"id","version"?}` | `{"recipe"}`, the highest version when none is named |
-| `recipe.run` | `{"id","version","run","inputs"?,"parameters"?,"digest"?,"max_checks"?}` | the verdict |
+| `recipe.run` | `{"id","version","run"?,"inputs"?,"parameters"?,"digest"?,"max_checks"?}` | the verdict |
 | `recipe.save` | `{"recipe"}` | `{"id","version","digest"}` |
 | `recipe.templates` | `{}` | `{"templates":[{"id","version","title","institution"}...]}` |
 | `recipe.report` | `{"verdict","template"?,"narrative"?}` | `{"template","format":"markdown","text"}` |
 | `recipe.verify` | `{"verdict"}` | `{"genuine"}`: whether this service judged the verdict, unchanged (its `seal`) |
+
+An input's `kind` is `run_folder`, or `project_file` for a recipe that judges a derivation
+(`specify.ready_to_issue`, `specify.issued_replays`, `specify.tailored_in_policy`,
+`specify.seed_as_issued`): its `run` is then the path of a saved project (`.hforge`), or is left
+out to judge the connection's open project. `data` is then `{"project_file","project_sha256",
+"objects"}`, the hash the file's, or for the open project (`project_file` null) of its objects'
+names and contents. The project is not changed.
 
 `recipe.run` opens the run folders read-only. The verdict is judged by the service's code, never
 by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reasons`, the
@@ -1095,6 +1193,11 @@ it. The shell's form does not ask that param: its Preview button sends it false 
 true. One that is also `opens_previewed` is run with it false as soon as its form opens, and its
 form has no Preview button, only Apply.
 
+**What costs less.** An operation that can take minutes on a long record or a large matrix has
+`cheaper`: `{"said", "params"}`, a sentence that says what takes less time and the params, with
+their values, that ask for it (empty where the choice is another operation). The operation reports
+`op.progress` as it runs and stops at `op.cancel`, with the project as it was.
+
 **Test Setups.** A test's setup is an object in the project, of kind `test_setup`
 (`docs/hforge-format.md`): `{"module","protocol","config","table","title","notes","origin"}`.
 `module` is the test it is for, by the name a run's manifest gives its test (`random`, `sine`,
@@ -1105,7 +1208,9 @@ form has no Preview button, only Apply.
 (`rows`, `revision`, `sha256`, each when known); `origin` is where it came from, by `kind`:
 `typed`, `setup` (with the saved setup's `name`), `run` (with `run_uid`, `run_id` and the
 record's `name`) or `seed` (with the analysis object's name as `object`, its SHA-256 as
-`checksum`, and what it filled as `fills`). `project.setups` lists the saved setups (`name`,
+`checksum`, and what it filled as `fills`). An `origin` of any kind may carry `standing`
+(`{"state","words"}`, what the specification it was seeded from is) and `made_controls` (the
+channels a seed's channel table made controls). `project.setups` lists the saved setups (`name`,
 `module`, `title`, `protocol`, `origin`, `holds`) and the project's run records (`name`,
 `module`, `title`, `run_uid`, `run_id`, `outcome`, `source`, `has_config`, `holds`), and answers
 empty lists while no project is open. `project.save_setup` adds one under `name`; a name the
@@ -1140,18 +1245,80 @@ that is a classical pulse fills Classical Shock's `pulse`; a `TimeHistory` recor
 `reference`; a floor `Specification` with its narrowbands, and the `SineSweepSpecification` of
 tones beside it in an object group, fill Mixed Mode's `parts`; a `Specification` with cross terms
 fills MIMO Random's `reference` (inline, in g²/Hz, in the controller's convention, at least 8 lines)
-and each control's `alarm_db` and `abort_db`, in the specification's channel order. `project.seeds` lists the objects
-of the kinds a module takes (`name`, `kind`, `fills`, `holds`, `channels`, and `tones` for Mixed
-Mode). `project.seed` answers what one fills: `sets`, each `{"path","value"}`, a dotted member of
+and each control's `alarm_db` and `abort_db`, in the specification's channel order; a
+`SineSweepSpecification` of one tone at several channels fills MIMO Sine's `channels.controls` and
+`test`; a `ShockSpecification` at several channels fills MIMO Shock's `target`; a floor
+`Specification` with cross terms, its narrowbands and the tones beside it fill MIMO Mixed Mode's
+reference and parts; a `TransientSpecification` or `TimeHistory` at several channels fills MIMO
+TWR's `reference`; one in volts fills Playback's `drive`. `project.seeds` lists the objects
+of the kinds a module takes (`name`, `kind`, `fills`, `holds`, `channels`, each named once, `tones` for Mixed
+Mode, and `issued` for an issued one, its `specification`, `revision`, `at`, `superseded_by` and `label`
+as in the project's summary); a `Specification` with cross terms is listed for MIMO Random alone, and one that would be refused
+however it is read has `refused`, the reason. `project.seed` answers what one fills: `sets`, each `{"path","value"}`, a dotted member of
 the configure request (a list member by its index) and the value put there whole, in order;
+`shown`, the same for a person to read, each `{"path","label","lines"}` with a list's items a line each, and an entry
+of the same `path` for each thing a setting holds (a Mixed Mode test's floor, tones and narrowbands,
+a target for each control);
 `protective`, each `{"path","value","words"}`, an abort band or a ceiling the object gave, which
 the shell fills only once the operator has typed it; `imports`, each `{"method","params","set"}`,
-a request the shell sends the control service (`twr.reference.import`) whose stored reference's
-`sha256` is then put at `set`; `notes`; and `origin`, `{"kind":"seed","object","checksum","fills"}`
-(`checksum` the object's SHA-256; `also` names a second object read, each with its own).
+a request the shell sends the control service (`twr.reference.import`,
+`mimo_twr.reference.import`) whose stored reference's `sha256` is then put at `set` (the hash
+alone where `set` ends in `sha256`), or, with `"service":"analysis"`, one it sends the analysis
+service (`drive.convert`) whose `{"folder","sha256"}` is put there; `notes`; for several controls,
+`controls`, the channels in the order the draft's controls are filled; `findings`, what the
+specification leaves open and the seed wrote in its place, each also among the notes;
+`fields`, every member of the module's setup as a dotted path (`*` for a list's item) under
+`filled` (a seed may set it), `left` (none does, and the draft keeps its own) and `never` (none may:
+a ceiling, an abort, the pretest's voltage, a limit, a gate), from which the shell lists what this
+seed leaves and what no seed sets, with the draft's values;
+`prepared` (Time Waveform Replication and MIMO TWR), what the specification already did to the
+waveform, a past participle each, and `sets` then turns off what the module would do again; `needs`,
+a sentence for each thing to type before the module takes the setup; `single_band`, true where the
+abort band is the alarm band, since the specification states one (each of the three only where it
+holds);
+`not_filled`, each `{"label","lines","why"}`, what the specification does not state and the draft keeps
+as it is, empty for none; and
+`origin`, `{"kind":"seed","object","checksum","fills"}` (`checksum` the object's SHA-256; `also`
+names a second object read, each with its own; `issued` the revision an issued specification is
+of, its `environment`, `specification` (the name given at issue), `revision`, `record` and
+`record_sha256`; `marks` what it carries: simulated data, a model's prediction, an inherited table;
+`on_lines` what putting a matrix on the module's lines changed; `reference_from` a sentence, only for
+a reference of several channels that was not measured; `standing`, `{"state","words"}`,
+whether the object is `issued`, `not_issued`, `superseded` or `changed` since its issue, with a
+sentence naming it and its revision). An object in any of these may seed a test. Where it is not
+`issued`, the sentence is the first line of what the shell lists, and it is written on the setup, in
+its file and at the head of the `notes` of every configuration sent, which the run's record keeps.
 `channel` reads a specification at one channel where its channels differ, `record` picks a time
-history's record (default 0), `units` is the TWR control channel's unit (default `g`), and
-`tones` names a Mixed Mode floor's tones. An object of another kind, in another quantity, or of a
+history's record (default 0), `units` is the TWR or MIMO TWR controls' unit (default `g`), and
+`tones` names a Mixed Mode or MIMO Mixed Mode floor's tones.
+
+A seed for several controls also answers the channel table it needs. `table` is the control
+service's rows now (`channels.get`), and `channel_table` is that table with a control row for each
+control the specification names: `rows`, the whole table to send to `channels.set`; `controls`, each
+`{"control","channel","matched"}` in the table's order, which is the draft's (`matched` is `dof` for the input at that node
+and direction, `name` for the one input described as the DOF, or as a channel table of the project
+describes it, and null for a new row; an input described as one DOF whose `node` and `direction` are
+another's is matched to neither, and stops the seed with the rows named); `unmatched`, each new row's `{"control","channel","why","how"}`;
+`turned_monitor`, the inputs that were controls and the specification does not name; `compared`,
+whether `table` was given; and `summary`, a sentence. A new row holds a new row's values, no
+input and no abort limits. Every value is placed by this match and none by its position. A MIMO TWR
+seed sets `reference.columns` whole, each column with the channel it feeds. `mapping` lists it in the
+specification's order, each `{"number","control","channel","matched","name","puts"}` (`name` the
+row's description, `puts` what the seed puts there, in words). `stopped` lists each control that no
+one row could be matched to, `{"control","why","how"}`; while there is one, `sets`, `protective` and
+`imports` are empty and `channel` is null for it. `entry_units` gives, for each quantity a setup of several shakers holds in one unit
+(`mass`, `force`, `length`, `velocity`), the display system's `unit`, the setup's `wire_unit`, and
+`to_wire`, what a number typed in the first is multiplied by.
+
+A seed whose reference is a matrix (MIMO Random, MIMO Mixed Mode) answers `lines`: `as_specified`,
+whether the frame it sets puts the module's lines on the specification's, and `offer`, the lines a
+person may choose instead (null, with `why`, when none can hold it): `fs_hz`, `n_pts`, `df_hz`,
+`band_hz`, `band_before_hz`, `largest_change_db` with its `at_hz` and `channel`,
+`largest_coherence_change`, and the same in `words`. `lines`, `{"fs_hz","n_pts"}`, takes them, or any
+others the module runs: the reference is put on those lines by interpolation, the seed sets that
+rate and frame, and `origin.on_lines` records what it changed. Without it nothing is interpolated.
+
+An object of another kind, in another quantity, or of a
 shape the module cannot control to (cross terms on Random, several tones on Sine, a band that
 varies on an SRS target, a waveform that is no classical pulse) is refused (`refused`) with the
 reason; nothing is adapted. Nothing here reaches the control service: the shell lists every
@@ -1237,6 +1404,45 @@ and keeps no list of kinds of its own. The rows of a list are picked alone or to
 Ctrl, Shift), and the picks go to `project.show` as the object's `records`. The answer describes the object as it stands and is asked again when the project
 changes.
 
+**Environments and derivations.** An environment's summary entry carries its `title` and `events`: each event's
+kind, duration, occurrences and location, what it is specified as (`form`), what it still needs
+before one can be derived, what has been `issued` from it, and its `sources`, each with its class
+(field, lab, model or table), its label, simulated or measured, and, where it is stated, the `unit`
+it was measured on, an article or a vehicle. An event whose revision in force took the place of
+another carries `change`, `{"before","words"}`: that other revision's letter, and what changed since
+it in a line. A derivation record's carries
+`derives`: its environment and event, and the revision it was issued as, null while it is open;
+once issued, the `specification` it is listed by and `superseded_by`, the latest revision where that
+is another, else null; and
+`accepted`, when a person accepted a finding in it: each `finding`, `by` whom, their `text` and `at`
+what time, and `void`, why in words, on one that no longer holds. The entry of an object that was issued carries `issued`, one for each revision it is
+of: `environment`, `event`, `specification` (the name its revisions are listed by), `revision`,
+`derivation`, `superseded_by`, `at`, when it was issued, and `label`, all of it as a list to choose
+from says it ("Ascent, revision B, 2026-12-25, in force"). Each issued revision has an object of its
+own, one issued unchanged too. An object's name need not say its revision, since a person may rename
+it; what a screen says of a revision is read here. The offers of `project.seeds` and the `origin` of
+`project.seed` name a revision by the same members. The project's own summary carries `saved_by`,
+`{"agent","at","steps"}`, where an agent was the last to save its file at this station: the agent,
+when, and which steps are its own, in words.
+An article model's entry carries `refresh_of`, the hash of the model that was measured, when it is a
+refresh, made by a check after a test: nothing is tailored to a refresh (`model_is_refresh`).
+An entry carries `brought_in`, in words, while what an agent's import says a person did in
+the object waits for a person (`project.confirm_brought_in`).
+`brought_from` beside it has the `file` and the `agent` it came by: with `whole_file` one
+confirmation settles every object that waits of the same two.
+with what is done about it unless a person says otherwise and whether accepting it settles it. Of a derivation there are two more: a
+row per step, and a row per value with who chose it, `PERSON`, `DEFAULT`, `AGENT` or `APPROVED`
+(an agent's choice a person approved), with the param's own name last, so a form can be opened on
+what a step was run with. The shell finds the cells by their column headings. What
+is offered at each stage is one table, `STAGE_OPERATIONS` in `service/ops_environment.py`, whose
+comment says how to add an operation to it.
+
+A screened record is a time history whose first channel's comment holds its mask, its findings
+and the action chosen for each (`core.screen_record`). `project.screen_data` makes it beside the
+record, `project.apply_finding_action` changes it, and `project.reduce_data` averages over what the
+mask leaves. What is not settled in one, or was found while reducing, is recorded in the `findings` of
+the reduce step's quality and listed among those of `project.derivation_stages`.
+
 **Links and what fits.** The summary's `links` are the project's object groups,
 bracketed down the tree: each group's `members`, its `role` (`Basis`, the group comparisons are
 made against, or null) and its `name` (blank when it has none). An object that does not fit the
@@ -1266,11 +1472,16 @@ read at (null for the loudest line), and `quantity`, the quantity a data object'
 records hold more than one (a `waterfall`'s `quantities` value; null, or one the object does not hold,
 draws the largest), and `coherence_reading` (`curves`, or `map`: a coherence or multiple
 coherence alone on the flat plot drawn as a `heatmap`, a row per record, as a report's coherence
-figure is), and `element_color`, what an element shape set's elements are colored by (a value of
+figure is), and `every_pair` (false when absent: with `flat`, a matrix whose pairs are of several
+quantities is one view of every pair, each curve with its `unit`, for a grid that draws each in a
+cell of its own), and `element_color`, what an element shape set's elements are colored by (a value of
 `element_values.choices`; `stress:von_mises` when absent), and `element_max`, the top of their scale
 as `{"value","unit"}`, the unit the one the scale was drawn in and `''` for a strain (null for the
 largest value shown); `offers` says which of them the selection can take (`flat` for a
-data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
+data object, `complex` for complex frequency data, `coherence_map` for a coherence alone), and `opens_as`, where it is sent, what the
+selection opens as before the person chooses: `matrix_grid` for a reference matrix (a specification
+of every pair of its controls), levels on the diagonal, coherence above it and phase below, read from
+the flat plot's `magnitude` and `phase`. A
 frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
 so the plot's cursor moves the line. Such a shape is a picture, scaled on the view, unless the
@@ -1374,6 +1585,10 @@ edge is taken to the sample nearest it, and the span is stored. It carries `with
 ends, so the shell keeps it on the record and moves the cut ends with it while it is dragged.
 `project.truncation` answers the same `regions` and `note` without the plot, as
 `project.averaging` does. The note says how much of the record is kept, in seconds and in samples.
+With neither form open, a screened record's own view carries what its screening found as `segment`
+regions: `x0` and `x1` in seconds, `label` the finding and its channels, `status` `warn` where it
+waits for an answer and `info` otherwise, and `level` a caption row for each kind of finding. Those
+of the channels picked are drawn, with what is of every channel, up to 200; past that the note says so.
 A lone channel table shows typed into, its cells
 edited with the widgets `edit.kinds` names (a flag by a check box, a choice from its list, a date in a
 date field, a unit from a shortlist); `prefs.environment` picks the loop whose control channels the
@@ -1506,7 +1721,7 @@ not a path) and its `size` in bytes, and each later piece names the `upload` the
 comes at the offset `received` so far. Once every byte has come, `project.open` or `project.import`
 takes `{"upload"}` in place of `"path"`, and reads the service's copy. The copy is a file of this
 connection's own, under the file's own name, and goes when the connection closes (a project opened
-from one maps its large arrays from it); one a service left when it stopped first goes when a service
+from one maps its large arrays from it), and a refusal names the file and not the copy's folder; one a service left when it stopped first goes when a service
 next receives a file. The project indexes a received file by its name, size and
 SHA-256 with no location, holds nothing by reference to the copy, and journals the import by the
 file's name; a project opened from one has no file of its own (`file` is null) until it is saved. A
@@ -1521,12 +1736,45 @@ it reads the file: the answer then adds nothing (`added` empty) and carries `ask
 `question` to show under its `title`, the `label` of the one whole number it asks for, the `value`
 that leaves the file as it is, and the word (`answer`) for the button that imports. The client
 shows it and sends the import again with the number typed as the param `param` names; cancelled,
-the file is not imported. A UNV file whose labeled time-trace pairs name their reference at one
+the file is not imported. Where `kind` is `text` it asks for words instead, `example` is some, and
+a blank `value` sent back leaves the file as it is. The answer carries `notes`, in words: what the
+file's reader has to say of it (samples missing and where, a channel that never varies, a unit that
+could not be read), a unit it does not state, when the file, or its data, was brought in before, and
+when it states no origin, measured or simulated, for data it added. Rows missing from a delimited
+text file are kept as missing samples, so the record keeps its true length. What a
+data file holds is named for the file: one object by the file's name without its suffix, and so the
+one time history of a recording that holds its channel table beside it; one of
+several by what it is, with the file's name before it where the project has that name already, or
+where the file is a recording. A WAV holds shares of full scale and no unit, so it asks what full
+scale reads (`full_scale`): "50 g" for every channel, or one for each, "50 g, 50 g, 10 V". A UNV file whose labeled time-trace pairs name their reference at one
 node asks for that node (`reference_node`), since some exporters write a channel number there;
 each trace keeps its direction. A file with no such pairs, or with pairs at several reference
-nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused.
+nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused, as
+`full_scale` is on one that is not a WAV.
+A file at a path the project has objects from, that holds something else now, asks a person whether
+it takes their place (`replaces`): 1 puts each object it gives in place of the one of its kind that
+came from it before, under that name, and what was made from it is out of date (a WAV then asks its
+full scale with the one it was read at before as the `value`, and a blank keeps that one, which
+`notes` says; a unit is never put on shares of full scale); 2 brings it in
+beside. That question has `choices`, each a `value` to send and the `label` of its button, for a
+client that shows buttons and no number. An agent is asked nothing and told in `notes`.
 `project.save` writes to `path`, or to the file the
-project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
+project came from; a `.vdyn` is opened but never written. The new file takes the place of the old
+one whole, so a save stopped at any point leaves the old file. When the file is no longer the one
+this project opened or last saved, the save is `refused` with `reason` `file_changed` and nothing
+is written; `detail` holds `path`, `saved_at`, `saved_by` (null when not known) and `choices`:
+`save_as` (save with another `path`), `open_again` (`project.open`, which leaves what was not saved
+here) and `overwrite` (send the save again with `"overwrite": true`). The project's journal says
+which was done. A `.mat` or ESCDF file has no place for the data index, the DOF mappings between
+shape sets, or an object held in another file that is not at hand. A save to one of a project that holds any
+of these is `refused` with `reason` `format_leaves_out` and nothing is written; `detail` holds `path`,
+`left_out`, each of them in words, and `choices`: `save_as` (another `path`, as `.hforge`, which holds all of it) and
+`leave_out` (send the save again with `"leave_out": true`). It is not asked again for that path while the same
+is left out, and the answer's `notes` say it each time. The project keeps the unit system of the
+connection that saves it, and its summary says it as `units`, null when no save has: a shell that opens the
+project asks for that system (`units.system`), so it comes back as it was shown. An agent's save changes it
+only where there is none. `project.open` and `project.save` answer `notes`, in words, when they found and
+removed what an earlier save, stopped before the end, had left beside the file. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
 empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that
@@ -1590,7 +1838,9 @@ field as text, people authorized comma-separated). `modified` is true after an i
 removed or changed an object, and false after an open or a save.
 
 An operation reports its progress while it runs, as event topic `op.progress`,
-`{"op","done","total"}`: a solve, a mesh, a signal generated, a sine extracted. `total` is -1 for a
+`{"op","done","total","step"?}`: a solve, a mesh, a signal generated, a sine extracted. `step` says in
+words which of several pieces of work is running, where an operation runs others one after another
+("Step 3, Reduce Data" while a derivation is brought up to date), over one bar that fills once. `total` is -1 for a
 stage that cannot count itself, such as one long call into a library, which the shell shows as a
 moving bar. They come at most ten a second, always when the stage or its total changes, and always
 the last one. While an operation runs, its last one is sent again whenever 10 s pass without one
@@ -1599,6 +1849,8 @@ that cannot count itself. How long a client waits on `op.run` is the `request.wo
 to say ("Requests Still Working"). `op.cancel` (`{}`, answering `{"op"}`, the operation running or null) stops the
 operation at its next report: it is refused, saying it was cancelled, and the project is as it was.
 A stage that cannot count itself is not interrupted; the cancel takes effect when it returns.
+`project.suggest_breakpoints` and `project.derivation_status`, which are no operations and can take as long as
+one, report and are cancelled the same way, with the method for `op`.
 
 A reader that can count reports its progress while an import runs, as event topic
 `project.progress`, `{"done","total","path"}`, at most ten a second and always the last one. A
@@ -1804,6 +2056,12 @@ the `corrections` that changed it, and when it was entered if `late`), the `test
 states, the `holds` and `owed` lists, the current test's `header`, the `run` a level row goes into,
 the `level` it offers, and the `readings` forms the test's runs take.
 
+`author` is the initials typed, which nothing checks. Every entry `runlog.write` and
+`runlog.accept_event` make also records who made it, as a report's acts do (below): the agent by its
+installed client's name and level, or someone at the station. No param says it. A row's `line` and its
+`corrections`, and every export, show both: "entered by an agent, helper, at Prepare level, as author
+'KC'". An entry from before this was kept, or one a script wrote, reads "who entered it not recorded".
+
 A `form` is one of: `level row`, `abort`, `note`, `clock check`, `person in`, `person out`, `run
 start`, `run stop`, `cause found`, `correct` (with the entry's id as `target`), `open test`,
 `roll`, `close test`, `release`, `header`, `sweep`, `shot`, `result`, `notch`, `deviation`,
@@ -1827,15 +2085,15 @@ what the window says after (an abort's owed first minute, an unplanned notch's h
 
 | Method | Params | Result |
 |---|---|---|
-| `report.templates` | `{"module"?,"test"?}` | `{"templates","default"}` |
-| `report.generate` | `{"template"?,"name"?}` | `{"name","project"}` |
+| `report.templates` | `{"module"?,"test"?}` | `{"templates","default","runs"}` |
+| `report.generate` | `{"template"?,"name"?,"specification"?,"revision"?,"run"?}` | `{"name","project"}` |
 | `report.render` | `{"name","theme"?}` | `{"name","html"}` |
 | `report.views` | `{"name"}` | `{"name","title","marking","css","blocks","references"}` |
-| `report.export` | `{"name","path","anyway"?}` | `{"path","owed","index","note"?}` |
+| `report.export` | `{"name","path","anyway"?}` | `{"path","owed","index","note"?,"files"?}` |
 | `report.editor` | `{"name","selected"?}` | the editor (below) |
 | `report.operate` | `{"name","op",...,"selected"?}` | the editor, and `"project"` |
 | `report.print` | `{"name","anyway"?,"browser"?}` | `{"html","opened"?,"owed","index"}` |
-| `report.issue` | `{"name","step","path"?,"anyway"?,"browser"?}` | `{"html","opened"?,"status"}`, `{"index"}`, `{"entry"}` or `{}`, and `"project"` |
+| `report.issue` | `{"name","step","path"?,"anyway"?,"browser"?}` | `{"html","opened"?,"status"}`, `{"index"}`, `{"entry","files"?}` or `{}`, and `"project"` |
 
 `report.templates` gives the starter templates the Report module lists, `templates`, each a
 `[template, label]` pair in the order listed, and `default`, the one it starts from after
@@ -1846,14 +2104,21 @@ starts from its own: Geometry's is `model`, Specify's `specify`, Signals' `signa
 MIMO Sine from `sine`, MIMO TWR from `transient`, MIMO Mixed from `mixed_mode`, SRS from `shock`,
 Playback from `signals`, Modal Test from `modal`. A project holding a run record starts from `run`,
 except from Geometry, Specify and Signals; anything else starts from `modal`. A `module` that is
-not a workspace, or a `test` that is not a test, is refused.
+not a workspace, or a `test` that is not a test, is refused. `runs` is the project's runs, each
+`{"name","label"}`: its run record, and its test, title and folder in words.
 
 `report.generate` builds a report from a starter template bound by type to the project's objects
 (`Project.generate_report`): `template` is `modal` (the default), `random`, `shock`,
-`transient`, `sine`, `sysid`, `mimo`, `model`, `specify`, `signals`, `mixed_mode`, `explorer`,
+`transient`, `sine`, `sysid`, `mimo`, `model`, `specify`, `specify_sheet` (the one page of one
+issued specification), `signals`, `mixed_mode`, `explorer`,
 `recorder`, `mimo_shock`, `run` (the template of the test the project's run record is a
-run of; refused when the project holds none, or runs of different tests) or `empty`, and `name`
-defaults to "Report". `report.render`
+run of; refused when the project holds none, or runs of different tests and no `run` says which,
+the name of one's run record: the report is then bound by name to what that run recorded) or `empty`, and `name`
+defaults to "Report", or for `specify` and `specify_sheet` to what the report is of, as in
+"Derivation of Flight Limit Profile, Revision B". `specification` narrows those two to one issued
+specification, and `revision` to the letter of one of its revisions; without it a specification of
+several revisions is reported with the one in force first. A `revision` without a `specification`
+is refused. `report.render`
 gives the report `name` as one HTML document, with its stylesheet, data and viewers inline and
 nothing loaded from a network, in the `light` or `dark` theme (the reader's own when left out); the
 shell shows it in a sandboxed frame. `report.views` gives the same report for the shell's own
@@ -1882,13 +2147,39 @@ or whose files have `CHANGED` or are `NOT FOUND` is not written unless `anyway` 
 answer then carries `owed` (the sections' lines) and `index` (`{name, status}` a file) with
 `path` null, and the shell asks "Export anyway?". Written, the answer is the `path` with both
 lists empty and a `note` saying how many unbound blocks the page left out and what the index check
-found ('' when neither applies). An issued report that has changed since is refused: a change after issue is an
+found ('' when neither applies). A derivation report of a specification of more than 20,000 points
+does not list them: they are written to a CSV file beside the page, under its base name, the page
+names that file and gives its SHA-256, and `files` has its path (absent where there is none).
+`report.issue`'s `record` writes the same file beside the PDF. An issued report that has changed since is refused: a change after issue is an
 amendment. What is compared leaves out the page's line on the last check of the files and its line
-on the program and the project file, so checking again or saving the project is not a change.
+on the program and the project file, so checking again or saving the project is not a change. It
+leaves out as well a text block with `unrecorded` true, which says what nobody is on record for.
+
+Accepting or discarding a drafted finding (`project.accept_finding`), accepting the chronology
+(`project.accept_chronology`) and writing a finding's fact, approval, disposition or status
+(`project.report_finding`) are open to an agent at Plan, and the service records who did each: the
+agent by its installed client's name and the level it worked at, or a person, and the time. No
+param says it. A request on the loopback listener is kept as a person's, and since any program on this
+computer may connect there, the words say only "at the station, not named". It is kept in the report, saved with the project, and written in the journal's line.
+The page says it in words ("Drafted fact accepted by an agent, helper, at Plan level, ..."), as do the
+register's `Who Did It` column, the chronology's answer and `project.report_check`. When the words were
+changed later, it says so. What a file from before does not hold reads "Not recorded", never as a
+person's. The same is kept, and said on the page, for a finding removed, each person named to authorize
+the report (`project.report_identity`), an amendment (`project.amend_report`) and each part typed on a
+flash report (`project.report_flash`). An edit by `report.operate` is kept with the report and written
+in the journal as a comment, since no verb replays it; `project.report_check` says who last made each,
+a block by its number at the time, and the page does not.
+
+A finding or the chronology of an issued report may still be accepted, discarded, changed or removed.
+The act is recorded in the project, and its answer has a reading "Issued report" that says so: the report
+stands as issued, what was recorded since, and that the page changes only through an amendment.
+`project.report_check` says the same until the report is amended, and so does the refusal of
+`report.export`.
 
 `report.editor` gives the report editor's pane for the block at `selected`; the shell draws the
 page itself from `report.views`, and a click on a block there asks `report.editor` at that block.
-`title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `blocks` how many it has;
+`title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `no_issue` why it cannot be
+issued yet and where that is put right, null when it can be asked for; `blocks` how many it has;
 `insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
 `block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
 either its `text` (a text block; `special` names a skeleton section, check or requirement block,
@@ -2155,7 +2446,7 @@ plain words: it never names a protocol method.
 | `model_hold_not_recorded` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, while the service's register of holds cannot be written or another service is using it; and the arm or start of any test, of any module, that drives a channel of a hold that could be written nowhere | |
 | `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
 | `no_recent_check` | `refused` | `random.model.check`, `mixed.model.check`, `twr.model.check` with `recent`: no earlier check stands in for this run's. The message says why | |
-| `model_is_refresh` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load`: the folder holds a refresh, made by a check after a test. The message names the model it was made of, which is the one to load | |
+| `model_is_refresh` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load`: the folder holds a refresh, made by a check after a test. The message names the model it was made of, which is the one to load. The analysis service gives it for a tailoring step, and for a test added to a series, whose `article_model` is a refresh, and names the model to choose | |
 | `start_at_level_not_offered` | `refused` | `twr.model.load` in `start_at_level`: the module offers no start at level | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
@@ -2195,7 +2486,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | MIMO virtual limits | `virtual_limit_shape` (not one weight per control), `virtual_limit_refused` (a clash of names, a ceiling that does not cover the band, or a `table_coordinates.json` that is not this setup's, or weights too large or too small to work a level out from), `out_of_range` | `virtual_limit_under_reference` (on some line of the band the reference itself gives the combination more than the ceiling at full level, so the limit will hold the whole drive down there from the start; the message says by how much and on how many lines), `virtual_limit_out_of_reach` (the ceiling is more than 30 dB over that level on every line, so the limit cannot act unless the response rises that much; 30 dB is this project's own number: room left on purpose is some 10 or 20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band, and degrees taken for radians are 35 dB), `limit_trips_by_scatter` (a limit channel or a virtual limit held exactly at its ceiling would read past its `abort_margin_db` by the scatter of one loop's estimate in more than 1 % of runs of 100 loops with 20 lines at the ceiling, defaults of this project's own; the message states the chances and the frames or margin that would lower them, and nothing is changed), `reference_motions_not_held` (the reference's folder carries limited motions and the setup does not ask to hold them; the message names them), `reference_motions_unread` (the file beside the reference could not be read, or is another reference's, and is not used) |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
-| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
+| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded`, `record_too_long` |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
 | Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `under_identification`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end) |
@@ -2289,6 +2580,7 @@ the station's administrator, and the client's own.
 | `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. While the MIMO Random setup has a virtual limit (`channels.virtual_limits` or `channels.reference_limits`), whose weights go to the controls by position, so are the setup's list of control channels (`channels.controls[0].channel`) and, in the table, those channels' `description`, `node` and `direction`. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
 | `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
 | `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once every symlink along it is followed, a dangling one included (a link to a file not yet written outside the folder is outside). A person's calls are not checked. `detail.param` names the member. |
+| `station_folder` | Naming, to read or to write, what a person did or set at the station, by the same members and resolved the same way: in the data folder, `station`, `recovery`, `recipes`, `report_templates`, `calibration`, `calibration_policy.json`, `sensors`, `channel_table.json`, `laws` and `model_holds`, there or in `simulate`, in any case of letters and with any dots or spaces after the name, or anything inside one; and any file whose name ends `.recovery.hforge`. The analysis service refuses the same names, of the path a request names and again of the file it writes, with the ending it gives one that has none. `detail.param` names the member. |
 | `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
 | `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate (Gate 2, `seat.setup_ready`). After it, amplifier power needs level 3 and an approval in force (`not_approved` without one). No method switches amplifier power yet; the class is kept for one. |
 | `agent_cannot_claim` | `session.claim` by an agent client, other than resuming its own seat with its lease. |
@@ -2532,7 +2824,8 @@ the steps of a series on one setup, the unit a series approval covers:
 - `person`: the series clears Gate 2 (`seat.setup_ready` false, its reason the step's `say`) and
   waits for a person's `seat.setup_ready`. Nothing else ends the wait.
 - `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
-  service's data folder; an agent's must be inside the data or records folder). The series
+  service's data folder; an agent's must be inside the data or records folder, and not in what a
+  person keeps there, `station_folder` in "Agent Seat"). The series
   configures it, starts it, proceeds from its review hold, and waits for its end.
 - `confirm`: a confirmation run by `name` at a pinned `version` (and, if given, `digest`), judged
   by the station's confirmation provider. With the control service's own provider it is an
@@ -2575,7 +2868,8 @@ its own), `confirm_provider_unreachable`, `unknown_confirmation`, `confirmation_
 recipe that waits, such as `setup.mimo_geometry`, with what it waits on),
 `confirm_digest_mismatch` and `confirm_parameter_unknown`. The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
-`setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
+`setup_file_unreadable`, `bad_hook`, `after_end_of_setup`, `no_run_step` and, for an agent whose
+confirm step names a folder in what a person keeps, `station_folder`; each problem is
 `{"step","reason","message"}`, `step` null for the file as a whole.
 
 **Methods.**
@@ -2880,7 +3174,7 @@ Sine and MIMO Mixed, `twr_structure` the structure of MIMO TWR (its own key: MIM
 structures is not MIMO Shock's). `models` in the simulator's entry lists every name with the table size it
 plays (`inputs`: for `shock_plant` the enabled control and monitor rows, for `sine_structure`
 every enabled row that is not a drive, for `twr_structure` every response the structure gives,
-its controls then its limit channels; `drives`: the enabled drive rows). `twr_structure` takes one of `twr-linear-4x4`, `twr-softening-4x4-mild`,
+its controls then its limit channels; `drives`: the enabled drive rows; a `twr_structure` entry also has `rate_hz`, the one sample rate it plays at). `twr_structure` takes one of `twr-linear-4x4`, `twr-softening-4x4-mild`,
 `twr-softening-4x4-moderate`, `twr-tall-6x3`, `twr-wide-3x6`, `twr-base-article-5x4`,
 `twr-near-singular-4x4` and `twr-linear-24x12`, each of which sizes the simulator to its own
 responses and drives at 8192 Hz. A null model, or one left
@@ -3143,8 +3437,8 @@ sends `channels.changed` without `restored`. The result's `applied` is the `rest
 the last table the service held applied. When the service holds a restored table whose rows are those
 same rows, every value equal, and the window holds control with no run live, the app sends
 `channels.apply` for it by itself, once per revision, and says so (Kevin, 2026-12-13: applying it
-again after every restart was "another annoyance"). A restored table that differs in any value still
-waits for the operator's review. The service's rule is unchanged: the apply is still a client's
+again after every restart was "another annoyance"). A restored table that differs in any value, and
+one a seed asked for whatever it equals, still waits for the operator's review. The service's rule is unchanged: the apply is still a client's
 `channels.apply`, logged the same way.
 
 ### Random Test Configuration
@@ -3865,7 +4159,7 @@ what every index on the wire counts.
 
 | Method | Params | From | Result |
 |---|---|---|---|
-| `mimo_random.setup` | `{"setup","dry_run"}` (`dry_run` optional) | any but live | `{"state","validation"}` |
+| `mimo_random.setup` | `{"setup","dry_run"}` (`dry_run` optional) | any but live | `{"state","validation"}`; a dry run `{"validation","reference"}`: `reference.views` draws a reference sent as its matrices, as an import's are drawn (a binary frame), and is empty for a reference file |
 | `mimo_random.validate` | `{"setup"}` (optional) | any | `{"validation"}` |
 | `mimo_random.start` | `{}` | `configured` | status |
 | `mimo_random.proceed` | `{}` | `review`, `awaiting_review` | status |
@@ -4481,7 +4775,7 @@ running, holding for review or stopping. `shock.configure` replaces a run that i
  "schedule":{"mode":"auto","levels_db":[-12,-9,-6,-3,0],"pulses":[1,1,1,1,3],"start_db":-12,
              "advance":"on_pass","max_pulses_per_level":5},
  "spacing":{"cooling_s":1,"settling_s":0.5,"compute_s":0.25},
- "identification":{"drive_vrms":0.05,"duration_s":4,"nfft":2048,"band_hz":[5,5000],
+ "identification":{"drive_vrms":0.05,"duration_s":4,"nfft":8192,"band_hz":[5,5000],
                    "min_mean_coherence":0.8,"review":true},
  "control":{"law":{"id":"fd_correct","params":{"beta":0.5}},
             "band_hz":[5,5000],"coherence_floor":0.9,"tikhonov_floor":0.01,"ref_floor_db":50,
@@ -4522,7 +4816,7 @@ running, holding for review or stopping. `shock.configure` replaces a run that i
 | `schedule.max_pulses_per_level` | 5 | With `on_pass`, pulses at one level without a pass (in `manual`, failing pulses in a row at one level) before the run ends `not_converged`; 1 to 100 |
 | `spacing` | 1, 0.5, 0.25 | The floors between pulse starts, seconds: `cooling_s`, `settling_s` and `compute_s`, each 0 to 3600. The time between pulses (`derived.spacing_s`) is the largest of them, above 0. A pulse starts when the station's clock starts its record, and the time between pulses holds between two such starts, from the pulse before a train to the train's first pulse too |
 | `identification.drive_vrms` | 0.05 | Band-limited random at this many volts rms, below the drive ceiling; its peak is held under the drive ceiling |
-| `identification.duration_s`, `nfft` | 4, 2048 | Its length, 0.5 to 120 s, and the block it is estimated in (a power of two, 256 to 65536, at most half the samples) |
+| `identification.duration_s`, `nfft` | 4, 8192 | Its length, 0.5 to 120 s, and the block it is estimated in (a power of two, 256 to 65536, at most half the samples) |
 | `identification.band_hz` | 5 to the lesser of 5000 Hz and 0.4 times the rate | The band it excites, below half the rate |
 | `identification.min_mean_coherence` | 0.8 | A mean in-band coherence under it holds the run (`held`) |
 | `identification.review` | true | Hold for the operator after identification (`review`) |
@@ -4595,7 +4889,10 @@ that is not an enabled input), `monitor_not_measured` (at `limits.monitors[i].ch
 on a row other than the control row, which the run neither predicts nor measures),
 `no_control_channel`, `no_drive_channel`, `extra_drive_channels` (more than one enabled drive row:
 the station would open every one as an output and split the one pulse across them), `law_unknown`,
-`law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `quiet_window_exceeded`.
+`law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `quiet_window_exceeded`,
+`record_too_long` (at `train.spacing_s`, `gunfire.rounds_per_min`, or the largest of the `spacing`
+floors: the pulses are set closer together than one record takes to play, so they will start later
+than set; the message gives the record, the spacing set and the least spacing played).
 
 ### Running a Classical Shock Test
 
@@ -5058,7 +5355,8 @@ alarm and abort bands), **Pulse** (the measured pulse), **Drive** (the drive as 
   `at_s` as classical shock's.
 - `peak_g`, `velocity_pk_ips` and `displacement_pk_pk_in` are the measured pulse's kinematics.
   `worst_err_db` is the band furthest from the target at the level fired and `worst_band_hz` its
-  centre; `alarm_bands` and `abort_bands` count the bands outside each band of the envelope;
+  centre; `alarm_bands` counts the bands outside the alarm band and inside the abort band, and
+  `abort_bands` those outside the abort band;
   `passed` is true when no band is outside the alarm band. A band a limit channel holds down (a band
   the notch cut, or one within half an octave of it, where the cap holds the components that reach
   it) that reads low does not fail the pulse; it still alarms. A band outside the abort band, or
@@ -5375,12 +5673,11 @@ would hold the run `unreachable_target`; the message says why and what to change
 ### MIMO Shock Pulses
 
 Every pulse fired has a row; `mimo_shock.pulses` and `mimo_shock.pulse` are `shock.pulses` and
-`shock.pulse` for MIMO Shock. `mimo_shock.pulse`'s views are, per control, **Pulse** *n* (the
-target at the level fired, moved by the control's delay, its tolerance band for a `waveform`
+`shock.pulse` for MIMO Shock. `mimo_shock.pulse`'s views are, per control, **Control, channel** *n*
+(the target at the level fired, moved by the control's delay, its tolerance band for a `waveform`
 target, and the measured response, EU, against time) and for an `srs` target **SRS** *n* (the
-measured SRS, the target at the level fired and its tolerance band), then **Drives** (every
-drive as played, one trace each, `Drive` *n*). Every per-channel view carries `channel`, its
-table index.
+measured SRS, the target at the level fired and its tolerance band), then **Drives** (every drive as
+played, one trace each, `Drive` *n*). Every per-channel view carries `channel`, its table index.
 
 ```
 {"index":4,"scheduled_db":-6,"level_db":-6,"passed":false,"at_s":11.2,
@@ -5454,7 +5751,7 @@ filled in. In `mimo_shock.data` each plot comes back as `{"id","quantity","views
 
 | `quantity` | Views | What they show |
 |---|---|---|
-| `pulse` | **Pulse** *n*, one per control or the plot's `channel` | As `mimo_shock.pulse`'s |
+| `pulse` | **Control, channel** *n*, one per control or the plot's `channel` | As `mimo_shock.pulse`'s |
 | `srs` | **SRS** *n*, one per control or the plot's `channel` (an `srs` target) | As `mimo_shock.pulse`'s |
 | `drives` | **Drives** | Every drive as played, V |
 | `verdicts` | one `table` | Each control's judgement of the latest pulse |
@@ -6771,7 +7068,11 @@ down; one still live twice its stop ramp later (at least ten seconds) is aborted
   schedule, `{"step_s","worst","cannot_fit","refused"}`: `worst` the moment nearest a ceiling
   (`{"drive","time_s","need_v","ceiling_v"}`), `cannot_fit` the first moment that does not fit
   (null when every moment fits), `refused` the forecast's refusal by name (null when none).
-  `within` is true when every drive is within its ceilings.
+  `within` is true when every drive is within its ceilings. `start_outside`, where it is there,
+  says that the floor is likely to start outside its abort lines, on which controls and why: the
+  first drive is the model's, held within the setup's change caps of the identification's drive, so
+  a control much quieter than the rest can start too high. It holds nothing: the operator goes on
+  or stops, and the floor's envelope aborts the run at its first loop if it is so.
 - `override` is the last override (null before one); `overrides` every override of the run in
   order, each `{"by","text","reason"}`: the client, the operator's words, and the hold it released.
 - `law` holds the two roles' laws as `derived.law` states them.
@@ -8206,7 +8507,7 @@ Replication" and "MIMO Shock" unless this section says otherwise.
 | Method | Params | From | Result |
 |---|---|---|---|
 | `mimo_twr.reference.import` | `{"path"}` | any | `{"reference"}` |
-| `mimo_twr.configure` | `{"config","dry_run"}` (`dry_run` optional) | any but live | `{"state","derived","warnings"}`; a dry run `{"errors","warnings","derived","views"}` |
+| `mimo_twr.configure` | `{"config","dry_run"}` (`dry_run` optional) | any but live | `{"state","derived","warnings","start_waits"}`; a dry run `{"errors","warnings","derived","start_waits","views"}` |
 | `mimo_twr.config` | `{}` | any | `{"run_id","config","derived","views"}` |
 | `mimo_twr.arm` | `{"override_ack"}` (optional) | `configured`, `blocked` | state |
 | `mimo_twr.start` | `{}` | `configured`, `armed` | state |
@@ -8247,7 +8548,9 @@ the refusal's message says so. The simulator takes any law. The simulator's stru
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
 `station.list` names the structures under `models.twr_structure`. A run on the simulator with no
 structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start`), naming the
-structures.
+structures and which of them this setup fits. `start_waits` of a configure answer lists every such
+refusal known then, `[{"reason","message"}]`, empty when none is; each is also a warning whose
+field is `station.simulator`.
 
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
 configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator

@@ -181,9 +181,24 @@ pub fn counted(n: usize, bands: Option<usize>) -> String {
     }
 }
 
+/// A controlled quantity by its label, or by its position where it has none.
+pub fn control_named(labels: &[String], i: usize) -> String {
+    match labels.get(i).filter(|l| !l.trim().is_empty()) {
+        Some(label) => label.clone(),
+        None => format!("Control {i}"),
+    }
+}
+
 impl MimoTripKind {
-    /// The trip in a sentence for the operator.
+    /// The trip in a sentence for the operator, its control by position.
     pub fn words(&self) -> String {
+        self.words_with(&[])
+    }
+
+    /// The trip in a sentence for the operator, its control called by its label in
+    /// `labels`, the controlled quantities in order.
+    pub fn words_with(&self, labels: &[String]) -> String {
+        let named = |i: usize| control_named(labels, i);
         match self {
             MimoTripKind::Envelope {
                 control,
@@ -192,8 +207,9 @@ impl MimoTripKind {
                 worst_db,
                 bands,
             } => format!(
-                "Control {control} was outside its abort lines on {abort_lines} of {} \
+                "{} was outside its abort lines on {abort_lines} of {} \
                  (worst {worst_db:+.1} dB).",
+                named(*control),
                 counted(*judged, *bands)
             ),
             MimoTripKind::Divergence {
@@ -207,8 +223,10 @@ impl MimoTripKind {
                     DivergenceMeasure::Bands => "error in the control law's bands",
                 };
                 format!(
-                    "Control {control}'s {error} grew for {consecutive_loops} loops in a row, \
-                     to {error_db:.1} dB."
+                    "{}'s {error} did not come down for {consecutive_loops} loops in a row: \
+                     {error_db:.1} dB rms over the band in the last loop alone, not averaged \
+                     with those before it.",
+                    named(*control)
                 )
             }
             MimoTripKind::CapDivergence {
@@ -555,4 +573,30 @@ pub struct MimoReport {
     pub final_state: MimoState,
     pub seed: u64,
     pub events: Vec<MimoEvent>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trip_calls_its_control_by_its_label_and_says_which_error_it_read() {
+        let trip = MimoTripKind::Divergence {
+            control: 1,
+            consecutive_loops: 5,
+            error_db: 3.41,
+            measure: DivergenceMeasure::Lines,
+        };
+        let labels = ["104Z+".to_owned(), "103Z+".to_owned()];
+        let said = trip.words_with(&labels);
+        assert!(
+            said.starts_with("103Z+'s error did not come down for 5 loops"),
+            "{said}"
+        );
+        assert!(
+            said.contains("3.4 dB rms") && said.contains("last loop alone"),
+            "{said}"
+        );
+        assert!(trip.words().starts_with("Control 1's error"));
+    }
 }

@@ -650,6 +650,12 @@ fn stream_err(e: StreamError) -> ServiceError {
 // Path B: the host firer over any hertzforge-hal Backend
 // ---------------------------------------------------------------------------
 
+/// The zeros behind a classical record for a station streaming in `block_frames`
+/// (why four blocks: [`BackendPulseFirer::restart_tail_frames`]).
+pub fn restart_tail_frames(block_frames: usize) -> usize {
+    4 * block_frames.max(1)
+}
+
 /// The Path-B (HostDac) firer: plays the commanded waveform BLOCK-WISE into any
 /// [`Backend`] and reads back the control channel. In tests the backend is the
 /// hertzforge-hal-sim plant; on the bench it is the NI chassis.
@@ -838,7 +844,7 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// nothing downstream sees it. The cost is a few tens of milliseconds of
     /// silence per shot at 51.2 kHz.
     pub fn restart_tail_frames(&self) -> usize {
-        4 * self.block_frames.max(1)
+        restart_tail_frames(self.block_frames)
     }
 
     /// Override the quiet lead-in/lead-out length, in frames. The service

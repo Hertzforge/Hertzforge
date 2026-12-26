@@ -1,5 +1,5 @@
 {
-  "run_uid": "20261114-213512-975c10c1",
+  "run_uid": "20261225-233957-769c3dee",
   "end": {
     "outcome": "completed",
     "message": "Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.",
@@ -9,13 +9,41 @@
     "ramp_s": 1.201,
     "trip": null
   },
-  "at_unix": 1794692112.641126,
+  "at_unix": 1798241997.380315,
   "station_frames": 151196,
   "summary": {
     "elapsed_s": 3.7243761756592417,
     "t_s": 4.90478515625,
     "level_records": 1,
     "trace_records": 1
+  },
+  "outcome": {
+    "module": "sine",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.",
+    "duration_s": 4.905,
+    "full_level_s": 1.802,
+    "all_within": null,
+    "judged_on": "nothing: every level point at full level before the controlled stop or a protection's trip was in the controller's settle window (results channel_levels)",
+    "judged": [
+      {
+        "index": null,
+        "label": "control composite",
+        "role": "control",
+        "basis": "points",
+        "judged": 0,
+        "within": 0,
+        "fraction": null,
+        "worst": []
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "settling_points": 19
+    }
   },
   "streams": {}
 }

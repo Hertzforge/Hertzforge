@@ -1,11 +1,11 @@
 {
   "config": {
-    "title": "Seeded Mixed Mode",
+    "title": "Floor, not issued",
     "operator": "Operator",
     "article": "Bracket",
     "notes": "a seeded setup",
     "specification": {
-      "document": "Example procedure",
+      "document": "Floor, not issued",
       "clause": "3.1"
     },
     "record": {
@@ -273,6 +273,8 @@
       "drive_ceiling_vrms": 10,
       "drive_abort_vrms": null,
       "coherence_floor": 0.5,
+      "trust_coherence": 0.5,
+      "trust_h_floor_frac": 0.05,
       "review_after_sysid": false,
       "pretest": {
         "averages": 2,
@@ -288,8 +290,6 @@
       "part_ramp_s": 0.5,
       "floor_settle_s": 1,
       "exclusion_hz": 32,
-      "trust_coherence": 0.5,
-      "trust_h_floor_frac": 0.05,
       "tracking": {
         "kind": "fixed",
         "hz": 0.5
@@ -323,7 +323,7 @@
     },
     "controller": {
       "df_hz": 16.0,
-      "lines": 26,
+      "lines": 25,
       "nfft": 256,
       "blocks_per_window": 8,
       "control_dof": 120.0,
@@ -347,7 +347,7 @@
           "body": {
             "kind": "floor",
             "breakpoints": {
-              "label": "Seeded Mixed Mode",
+              "label": "Floor, not issued",
               "rows": [
                 {
                   "freq_hz": 100.0,
@@ -671,7 +671,7 @@
       "floor": {
         "id": "hinv",
         "name": "H-inverse",
-        "version": "0.1.9",
+        "version": "0.1.54",
         "sha256": null,
         "live": [],
         "hardware": true

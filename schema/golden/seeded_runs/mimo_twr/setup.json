@@ -1,0 +1,196 @@
+{
+  "test": "mimo_twr",
+  "config": {
+    "title": "Shaker Waveforms, not issued",
+    "operator": "Operator",
+    "article": "Bracket",
+    "notes": "the golden run folder",
+    "specification": {
+      "document": "Shaker Waveforms, not issued",
+      "clause": "4.2"
+    },
+    "fs_hz": 8192.0,
+    "channels": [
+      {
+        "channel": "1",
+        "role": "control"
+      },
+      {
+        "channel": "2",
+        "role": "control"
+      },
+      {
+        "channel": "3",
+        "role": "control"
+      },
+      {
+        "channel": "4",
+        "role": "control"
+      },
+      {
+        "channel": "5",
+        "role": "drive",
+        "ceiling_vpk": 10
+      },
+      {
+        "channel": "6",
+        "role": "drive",
+        "ceiling_vpk": 10
+      },
+      {
+        "channel": "7",
+        "role": "drive",
+        "ceiling_vpk": 10
+      },
+      {
+        "channel": "8",
+        "role": "drive",
+        "ceiling_vpk": 10
+      }
+    ],
+    "reference": {
+      "sha256": "d2259c7e9d56d92a7df74933b14e7ff8cf299bf8029912922429d1064dd9804c",
+      "columns": [
+        {
+          "column": "1Z+",
+          "channel": "1"
+        },
+        {
+          "column": "2Z+",
+          "channel": "2"
+        },
+        {
+          "column": "3Z+",
+          "channel": "3"
+        },
+        {
+          "column": "4Z+",
+          "channel": "4"
+        }
+      ]
+    },
+    "conditioning": {
+      "highpass_hz": 5.0,
+      "lead_in_s": 0.05,
+      "lead_out_s": 0.05
+    },
+    "identification": {
+      "grid_points": 128,
+      "coherence_floor": 0.1,
+      "max_drive_vrms": 2.0
+    },
+    "ladder": {
+      "rungs_db": [
+        0
+      ],
+      "max_plays_per_rung": 3
+    },
+    "limits": {
+      "first_drive_ratio": 2.0
+    },
+    "tolerances": {
+      "gate_pct": 25.0
+    },
+    "band_hz": [
+      10.0,
+      2000.0
+    ],
+    "record": {
+      "streams": false
+    }
+  },
+  "derived": {
+    "grid": {
+      "fs_hz": 8192,
+      "record_len": 4096,
+      "df_hz": 2,
+      "record_s": 0.5,
+      "section_start": 410,
+      "section_len": 2048
+    },
+    "grid_points": 128,
+    "grid_df_hz": 64,
+    "segmenting": null,
+    "identification_s": 10,
+    "band_hz": [
+      10,
+      2000
+    ],
+    "shape": "square"
+  },
+  "reference": {
+    "sha256": "d2259c7e9d56d92a7df74933b14e7ff8cf299bf8029912922429d1064dd9804c",
+    "rate_hz": 8192,
+    "frames": 2048,
+    "columns": [
+      {
+        "name": "1Z+",
+        "unit": "g",
+        "peak": 3.442330888312889,
+        "rms": 0.9999999858550803
+      },
+      {
+        "name": "2Z+",
+        "unit": "g",
+        "peak": 3.44281527280826,
+        "rms": 0.9999999817233342
+      },
+      {
+        "name": "3Z+",
+        "unit": "g",
+        "peak": 3.432680924193594,
+        "rms": 0.9999999955775153
+      },
+      {
+        "name": "4Z+",
+        "unit": "g",
+        "peak": 3.439438461669036,
+        "rms": 0.9999999989430777
+      }
+    ],
+    "path": "data/mimo_twr/references/d2259c7e9d56d92a7df74933b14e7ff8cf299bf8029912922429d1064dd9804c",
+    "segment": null,
+    "conditioning": {
+      "remove_mean": false,
+      "highpass_hz": null,
+      "highpass": null,
+      "fix_ends": false,
+      "taper_s": null,
+      "channels": [
+        {
+          "name": "1Z+",
+          "mean": -1.4485959623049272e-6,
+          "a": 0.0,
+          "b": 0.0,
+          "rms_before": 0.9999999858561291,
+          "rms_after": 0.9999999858561291
+        },
+        {
+          "name": "2Z+",
+          "mean": -1.591258470805311e-6,
+          "a": 0.0,
+          "b": 0.0,
+          "rms_before": 0.9999999817245996,
+          "rms_after": 0.9999999817245996
+        },
+        {
+          "name": "3Z+",
+          "mean": -9.8043234893696e-7,
+          "a": 0.0,
+          "b": 0.0,
+          "rms_before": 0.9999999955779956,
+          "rms_after": 0.9999999955779956
+        },
+        {
+          "name": "4Z+",
+          "mean": 8.258409900591472e-8,
+          "a": 0.0,
+          "b": 0.0,
+          "rms_before": 0.9999999989430806,
+          "rms_after": 0.9999999989430806
+        }
+      ]
+    }
+  },
+  "structure": "twr-linear-4x4"
+}

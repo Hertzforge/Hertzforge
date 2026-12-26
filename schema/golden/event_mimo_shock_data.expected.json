@@ -24,7 +24,7 @@
     "views": [
      {
       "view": "spectrum",
-      "title": "Pulse 1",
+      "title": "Control, channel 1",
       "x": {
        "label": "Time",
        "unit": "s",
@@ -364,7 +364,7 @@
        "Control",
        "Passed",
        "Failed on",
-       "Error (dB)",
+       "Error against the target, rms (dB)",
        "Over-test (dB)",
        "Delay (ms)",
        "Peak ratio"

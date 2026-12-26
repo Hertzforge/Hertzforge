@@ -1462,6 +1462,18 @@ impl MimoMixedService {
         Ok(crate::predict::predict(&self.cfg, &model)?)
     }
 
+    /// The controls the floor would start outside its abort lines on, from the
+    /// identification ([`crate::predict::start_outside`]); none before there is one.
+    pub fn start_outside(&self) -> Vec<crate::predict::StartOutside> {
+        let Some(id) = self.ident.as_ref() else {
+            return Vec::new();
+        };
+        let model = rows(&id.h, 0..self.cfg.n());
+        let mut drive = id.g_dd.clone();
+        let _ = drive.scale_lines(&vec![10f64.powf(-id.level_db / 10.0); self.lines]);
+        crate::predict::start_outside(&self.cfg, &model, &drive)
+    }
+
     /// The setup prediction and the budget forecast from the
     /// identification's model, as the engage computes them. Refused
     /// `budget_cannot_fit` or `tone_model_not_finite` as the engage would be.

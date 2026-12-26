@@ -517,6 +517,15 @@ async fn every_path_form(form: &str) {
             link
         }
         #[cfg(unix)]
+        "spaced" => {
+            // A link out of the root, named with a space after it, which some requests
+            // leave off before they read the file.
+            let link = root.join("x.txt");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(outside.join("key.txt"), &link).unwrap();
+            root.join("x.txt ")
+        }
+        #[cfg(unix)]
         _ => {
             let link = root.join("out");
             let _ = std::fs::remove_file(&link);
@@ -585,6 +594,168 @@ async fn a_symlink_out_of_the_data_root_is_refused_in_every_form() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dangling_symlink_out_of_the_data_root_is_refused_in_every_form() {
     every_path_form("dangling").await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_symlink_out_of_the_data_root_with_a_space_after_it_is_refused_in_every_form() {
+    every_path_form("spaced").await;
+}
+
+/// What a person did or set at this station lies in the data root too, and none of it is
+/// an agent's to name, to write (`mimo_random.identification.save`, which makes the
+/// folders it is given) or to read. The rest of the root is, and a person is not checked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_names_nothing_a_person_keeps_at_the_station() {
+    let (_svc, people, agents, root) = service_in().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual(600.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 2, "until_taken_back", json!([])).await;
+    #[allow(unused_mut)]
+    let mut kept = vec![
+        "station/saves/x",
+        "STATION/Saves/x",
+        "simulate/station/saves/x",
+        "laws",
+        "channel_table.json",
+        // The register of a stored model's holds, which a model is not stored over either.
+        "model_holds/x",
+        // A request may leave the space off, and some disks do the dot.
+        "channel_table.json ",
+        "calibration_policy.json.",
+        "Laws ./x",
+        "work/Bracket.0a1b2c3d.recovery.hforge ",
+        "work/Bracket.0a1b2c3d.recovery.hforge",
+    ];
+    #[cfg(unix)]
+    {
+        // Links inside the root that lead there, one by a `..` in its target.
+        std::fs::create_dir_all(root.join("sets")).unwrap();
+        std::os::unix::fs::symlink(root.join("station"), root.join("link")).unwrap();
+        std::os::unix::fs::symlink("../station", root.join("sets/up")).unwrap();
+        kept.extend(["link/saves/x", "sets/up/saves/x"]);
+    }
+    let mut missed = Vec::new();
+    for (method, member) in sds_control::seat_protected::PATH_FORMS {
+        if method.starts_with("laws.") {
+            continue; // a person's alone, whatever the path
+        }
+        for name in &kept {
+            let path = root.join(name).to_str().unwrap().to_owned();
+            let r = a.call(method, params_at(member, &path)).await;
+            let e = &r["error"];
+            if e["reason"] != "station_folder"
+                || e["detail"] != json!({"method": method, "param": member, "path": path})
+            {
+                missed.push(format!("{method} {name}: {r}"));
+            }
+        }
+        let open = root.join("sets").join("station");
+        let r = a
+            .call(method, params_at(member, open.to_str().unwrap()))
+            .await;
+        if ["station_folder", "path_outside_data_root"]
+            .iter()
+            .any(|reason| r["error"]["reason"] == *reason)
+        {
+            missed.push(format!("{method} elsewhere in the root: {r}"));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+    let saved = root.join("station").join("saves").join("x");
+    let e = a
+        .refused("mimo_random.identification.save", json!({"path": saved}))
+        .await;
+    let said = e["message"].as_str().unwrap();
+    assert!(
+        said.contains("is in the folder where this station records what a person saved"),
+        "{said}"
+    );
+    // A `..` in the path itself is refused before it is followed.
+    let climbing = root.join("sets").join("..").join("station");
+    for method in [
+        "mimo_random.identification.save",
+        "mimo_random.identification.load",
+    ] {
+        let e = a.refused(method, json!({"path": climbing})).await;
+        assert_eq!(e["reason"], "path_outside_data_root", "{method}: {e}");
+    }
+    assert!(!root.join("station").exists(), "a refused save made it");
+    p.ok("seat.take_back", json!({})).await;
+    for method in [
+        "mimo_random.identification.save",
+        "mimo_random.identification.load",
+    ] {
+        let r = p.call_raw(method, json!({"path": saved})).await;
+        assert_ne!(r["error"]["reason"], "station_folder", "{method}: {r}");
+    }
+}
+
+/// Nor through a sequence: a run step's `setup_file`, read when the sequence is, and a
+/// confirm step's folders, which its recipe reads. The rest of the root
+/// is open, and a person's own sequence may name either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_sequence_names_nothing_a_person_keeps_at_the_station() {
+    let (_svc, people, agents, root) = service_in().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual(600.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 2, "until_taken_back", json!([])).await;
+    let mut setup = manual(600.0);
+    setup["title"] = json!("a person's words");
+    let kept = [
+        "station/x.json",
+        "simulate/station/x.json",
+        "work/x.recovery.hforge",
+    ];
+    for name in kept.iter().chain(&["sets/x.json"]) {
+        let file = root.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, setup.to_string()).unwrap();
+    }
+    let sequence = |steps: Value| json!({"sequence": {"format": "hertzforge-sequence/1", "name": "Two", "steps": steps}});
+    let run =
+        |file: &str| sequence(json!([{"step": "run", "module": "random", "setup_file": file}]));
+    let judged = |folder: &str| {
+        sequence(json!([
+            {"step": "run", "module": "random", "setup": setup},
+            {"step": "confirm", "name": "check", "inputs": {"before": folder}}
+        ]))
+    };
+    let whole = root.join("station/x.json").to_str().unwrap().to_owned();
+    let mut missed = Vec::new();
+    for name in kept.iter().copied().chain([whole.as_str()]) {
+        for (form, params) in [("setup_file", run(name)), ("inputs", judged(name))] {
+            let r = a.call("sequence.load", params.clone()).await;
+            let said = r["error"]["message"].as_str().unwrap_or("");
+            if r["error"]["reason"] != "bad_sequence" || !said.contains("a person keeps") {
+                missed.push(format!("load {form} {name}: {r}"));
+            }
+            let r = a.call("sequence.validate", params).await;
+            if !r["result"]["problems"]
+                .to_string()
+                .contains("a person keeps")
+            {
+                missed.push(format!("validate {form} {name}: {r}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+    let loaded = a.ok("sequence.load", run("sets/x.json")).await;
+    assert_eq!(loaded["valid"], true, "{loaded}");
+    p.ok("seat.take_back", json!({})).await;
+    for name in kept {
+        let loaded = p.ok("sequence.load", run(name)).await;
+        assert_eq!(loaded["valid"], true, "{name}: {loaded}");
+        let loaded = p.ok("sequence.load", judged(name)).await;
+        assert!(
+            !loaded["problems"].to_string().contains("a person keeps"),
+            "{name}: {loaded}"
+        );
+    }
 }
 
 /// While a virtual limit is in force, the controls it reads are a person's: an agent may

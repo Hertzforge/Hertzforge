@@ -280,7 +280,9 @@ impl Service {
     /// Read the sequence `params` names: inline (`sequence`) or from a file
     /// (`path`, a `*.hfseq.json`). A run step's `setup_file` is read relative to
     /// the sequence file's folder (the data folder for an inline sequence); an
-    /// agent client's must lie inside the service's data or records folder.
+    /// agent client's must lie inside the service's data or records folder, and
+    /// neither it nor a confirm step's folder in what a person keeps there
+    /// ([`seat_protected::KEPT`]).
     fn read_sequence(
         &self,
         conn: &Conn,
@@ -324,6 +326,11 @@ impl Service {
         };
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
         let agent = conn.agent.is_some();
+        let kept = |p: &std::path::Path| {
+            agent
+                .then(|| seat_protected::kept(p, &self.opts.data_root))
+                .flatten()
+        };
         let read = |f: &str| -> Result<Value, String> {
             let path = base.join(f);
             if agent && !seat_protected::inside_roots(&path, &roots) {
@@ -333,10 +340,29 @@ impl Service {
                         .into(),
                 );
             }
+            if let Some(what) = kept(&path) {
+                return Err(format!("{}; it is {what}", seat_protected::KEPT_REFUSED));
+            }
             let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
             serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}"))
         };
-        Ok(sequence::parse(&file, &read))
+        let parsed = sequence::parse(&file, &read);
+        // A confirm step's folders are checked here, where who names them is known.
+        let mut named = Vec::new();
+        for (i, s) in parsed.iter().flat_map(|s| s.steps.iter().enumerate()) {
+            let Step::Confirm(c) = s else { continue };
+            for r in c.run.iter().chain(c.inputs.iter().map(|(_, r)| r)) {
+                let RunRef::Path(p) = r else { continue };
+                if let Some(what) = kept(&self.opts.data_root.join(p)) {
+                    named.push(Problem {
+                        step: Some(i),
+                        reason: "station_folder",
+                        message: format!("{}; {p} is {what}.", seat_protected::KEPT_REFUSED),
+                    });
+                }
+            }
+        }
+        Ok(if named.is_empty() { parsed } else { Err(named) })
     }
 
     /// `sequence.load`: read a sequence and hold it; any other sequence's series

@@ -19,6 +19,7 @@ use hertzforge_shock_common::{
     pulse_feasibility, DriveLimit, DriveMonitor, DriveMonitorKind, DrivePath,
     FeasibilityTolerances, LadderAdvance, RateModel, ShockLevelSchedule, ShockRunMode, TrainSpec,
 };
+use hertzforge_shock_host::service::firer::restart_tail_frames;
 use hertzforge_shock_host::{
     CaptureRules, ClassicalControl, ClassicalPulseSpec, ClassicalShape, ClassicalTestConfig,
     GunfireSpec, MetaField, Polarity, ToleranceAbort, ToleranceStandard,
@@ -1862,6 +1863,56 @@ impl WireShock {
         (r, Some(derived))
     }
 
+    /// Advice, never a refusal: each spacing set (the time between pulses, the
+    /// train's, the burst's) that is shorter than one shot ([`shot_s`]), with the
+    /// spacing the pulses will be played at.
+    pub fn spacing_warnings(&self, record_len: usize, hardware: bool, sim_speed: f64) -> Vec<Item> {
+        let shot_s = shot_s(record_len, self.fs_hz, self.fs_hz, hardware, sim_speed);
+        let floor_s = self.spacing_s();
+        let floor_field = if self.cooling_s >= floor_s {
+            "spacing.cooling_s"
+        } else if self.settling_s >= floor_s {
+            "spacing.settling_s"
+        } else {
+            "spacing.compute_s"
+        };
+        let burst = self.gunfire.filter(|g| g.rounds > 1);
+        [
+            (floor_field, Some(floor_s)),
+            (
+                "train.spacing_s",
+                (self.train_count > 1).then_some(self.train_spacing_s),
+            ),
+            (
+                "gunfire.rounds_per_min",
+                burst.map(|g| 60.0 / g.rounds_per_min),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, set)| Some((field, set.filter(|s| stretched(*s, shot_s))?)))
+        .map(|(field, set_s)| {
+            Item::field(
+                "record_too_long",
+                field,
+                format!(
+                    "Pulses set {} s apart will be played at least {} s apart: the record \
+                     around a pulse is {} s{}, and the next pulse cannot start until it has \
+                     played. A smaller identification block shortens the record, down to what \
+                     the pulse needs.",
+                    num(round(set_s, 4)),
+                    num(round(shot_s, 3)),
+                    num(round(record_len as f64 / self.fs_hz, 3)),
+                    if hardware {
+                        " with a short silence behind it"
+                    } else {
+                        ""
+                    }
+                ),
+            )
+        })
+        .collect()
+    }
+
     fn check_band(&self, r: &mut Report, field: &str, (lo, hi): (f64, f64), nyquist: f64) {
         if !(lo.is_finite() && lo > 0.0 && hi.is_finite() && hi > lo) {
             r.errors.push(Item::field(
@@ -1951,6 +2002,41 @@ impl WireShock {
                 ));
             }
         }
+    }
+}
+
+/// How long one shot holds the station, s: no pulse starts sooner than this after
+/// the one before. Hardware plays the record and the firer's zeros behind it, in the
+/// block the firer asks for at `asked_hz`; the simulator plays the record at
+/// `sim_speed` times real time (0 is unpaced).
+pub fn shot_s(record_len: usize, asked_hz: f64, fs_hz: f64, hardware: bool, sim_speed: f64) -> f64 {
+    if hardware {
+        let tail = restart_tail_frames(hertzforge_hal::default_block_frames(asked_hz));
+        (record_len + tail) as f64 / fs_hz
+    } else if sim_speed > 0.0 {
+        record_len as f64 / fs_hz / sim_speed
+    } else {
+        0.0
+    }
+}
+
+/// Whether pulses `spacing_s` apart are held up by shots `shot_s` long.
+fn stretched(spacing_s: f64, shot_s: f64) -> bool {
+    spacing_s + 1e-9 < shot_s
+}
+
+/// The run log's words for a train: the spacing set, and the spacing played where
+/// one shot ([`shot_s`]) is longer.
+pub fn train_words(count: u32, spacing_s: f64, shot_s: f64) -> String {
+    if count > 1 && stretched(spacing_s, shot_s) {
+        format!(
+            "train of {count} pulses set {} s apart, played at least {} s apart (as fast as \
+             the record allows)",
+            num(spacing_s),
+            num(round(shot_s, 3))
+        )
+    } else {
+        format!("train of {count} pulses {} s apart", num(spacing_s))
     }
 }
 

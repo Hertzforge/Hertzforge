@@ -174,6 +174,8 @@ struct Actor {
     engine: Box<dyn ShockEngine>,
     view: ShockView,
     lock: Option<hertzforge_station::lock::LockGuard>,
+    /// How long one shot holds the station armed, s, for the log's words.
+    shot_s: f64,
     started: Option<Instant>,
     ended_at: Option<f64>,
     /// When the last pulse started, as the engine stamped it once the device's
@@ -225,6 +227,7 @@ pub fn spawn(
             engine,
             view: initial,
             lock: None,
+            shot_s: 0.0,
             started: None,
             ended_at: None,
             last_start: None,
@@ -407,7 +410,7 @@ impl Actor {
                     let _ = reply.send(Ok(()));
                     self.shared.add_log_data(
                         "note",
-                        format!("train of {count} pulses {} s apart", num(spacing_s)),
+                        super::config::train_words(count, spacing_s, self.shot_s),
                         Some(
                             json!({"action": "train", "count": count, "spacing_s": spacing_s,
                                     "by": by}),
@@ -544,6 +547,7 @@ impl Actor {
             }
         };
         let table = ctx.table.clone();
+        let hardware = ctx.station.is_hardware();
         let plan = ArmPlan {
             cfg: cfg.clone(),
             table: ctx.table,
@@ -596,6 +600,13 @@ impl Actor {
                     record_len: a.record_len,
                     actual: true,
                 };
+                self.shot_s = super::config::shot_s(
+                    a.record_len,
+                    self.plan.cfg.fs_hz,
+                    a.fs_hz,
+                    hardware,
+                    self.plan.sim_speed,
+                );
                 self.view.clock = Some("shared");
                 self.view.station = a.station;
                 self.view.streaming = true;

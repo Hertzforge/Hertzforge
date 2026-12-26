@@ -313,19 +313,19 @@ fn plant_from_params(v: &Value) -> Result<PlantFile, MethodError> {
     };
     let (Some(path), Some(sha256)) = (text("path"), text("sha256")) else {
         return Err(bad(
-            "A plant is {\"path\", \"sha256\"}: its file and the SHA-256 of the file's bytes."
+            "A test article is {\"path\", \"sha256\"}: its file and the SHA-256 of the file's bytes."
                 .to_owned(),
         ));
     };
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err(bad(format!(
-            "The plant file is named by its full path on the computer that runs the test, \
+            "The test article's file is named by its full path on the computer that runs the test, \
              not \"{}\".",
             path.display()
         )));
     }
-    PlantFile::load(path, sha256).map_err(|e| bad(format!("The plant was not read: {e}.")))
+    PlantFile::load(path, sha256).map_err(|e| bad(format!("The test article was not read: {e}.")))
 }
 
 /// Refuse an arm whose run was configured on other simulator models than the
@@ -337,7 +337,7 @@ pub fn models_unchanged(configured: Option<&str>, now: Option<&str>) -> Result<(
     Err(MethodError::named(
         ErrorCode::Refused,
         "arm_refused",
-        "The station's simulator models changed after this test was configured; apply the          setup again.",
+        "The station's simulator models changed after this test was configured; apply the setup again.",
     )
     .with_detail(json!({"configured": configured, "station": now})))
 }
@@ -1032,7 +1032,8 @@ pub fn sim_model_list() -> Value {
         .iter()
         .map(|s| {
             let (i, d) = s.dims();
-            json!({"name": s.name(), "inputs": i, "drives": d})
+            // it plays at its own rate alone, which a setup is checked against before Start
+            json!({"name": s.name(), "inputs": i, "drives": d, "rate_hz": s.rate_hz()})
         })
         .collect();
     json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})

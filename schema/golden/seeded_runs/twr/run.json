@@ -1,13 +1,13 @@
 {
   "test": "twr",
-  "run_uid": "20261114-213512-eb039b76",
+  "run_uid": "20261225-233957-fd71a289",
   "run_id": "twr-0001",
-  "title": "Seeded TWR",
+  "title": "Field Record, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-    "document": "Example procedure",
+    "document": "Field Record, not issued",
     "clause": "3.1"
   },
   "source": "SIM",
@@ -32,16 +32,16 @@
     "section_len": 160
   },
   "build": {
-    "version": "0.1.9",
+    "version": "0.1.54",
     "commit": null,
     "dirty": null
   },
   "armed": {
-    "unix": 1794692112.416751,
+    "unix": 1798241997.144396,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1794692112.487984,
+    "unix": 1798241997.279495,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -50,6 +50,10 @@
     "why": "switched off in the setup"
   },
   "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "eb681e4a2fac9675fd440b6bf21761a1ff9cc8ac82cc1bb5b3a391846c015453"
+  },
   "streams": [],
   "results": [
     {

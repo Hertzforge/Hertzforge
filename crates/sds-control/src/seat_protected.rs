@@ -498,6 +498,44 @@ pub fn renamed(method: &str, setup: &Value, before: &[Value], after: &[Value]) -
 /// An import's errors echo what it read, so reading counts as much as writing.
 pub const PATH_KEYS: &[&str] = &["path", "folder", "pair_path"];
 
+/// The folders and files directly under the data root that hold what a person did or
+/// set at this station, and what each is: none is an agent's to name, to read or to
+/// write (`station_folder`). The analysis service's list (`KEPT` in
+/// `src/hertzforge/service/agent_paths.py`), held to it by `tests/interface.rs`.
+pub const KEPT: &[(&str, &str)] = &[
+    ("station", "where this station records what a person saved"),
+    ("recovery", "where work not saved yet is kept"),
+    ("recipes", "where this station keeps its own recipes"),
+    (
+        "report_templates",
+        "where this station keeps its own report templates",
+    ),
+    (
+        "calibration",
+        "where this station's calibration records are kept",
+    ),
+    (
+        "calibration_policy.json",
+        "the calibration policy of this station",
+    ),
+    ("sensors", "where this station's sensor library is kept"),
+    ("channel_table.json", "the channel table of this station"),
+    (
+        "laws",
+        "where the control laws installed at this station are kept",
+    ),
+    (
+        "model_holds",
+        "where this station's register of holds on stored models is kept",
+    ),
+];
+
+/// The words an agent's call that names one of [`KEPT`] is refused with.
+pub const KEPT_REFUSED: &str = "An agent client may not name what a person keeps at this station";
+
+/// How the name of a recovery copy ends; one may lie beside the file it is a copy of.
+pub const RECOVERY_SUFFIX: &str = ".recovery.hforge";
+
 /// Methods that change what a run starts from without a configure, so they void
 /// every approval (schema/PROTOCOL.md, "Approvals"): the method, and the parameter
 /// it must carry (not null) to do so, if any. One line per method on why.
@@ -628,8 +666,8 @@ pub fn path_values(params: &Value) -> Vec<(String, String)> {
     out
 }
 
-/// `path` resolves inside one of `roots`: absolute, no `..` part, and where it
-/// lands once every symlink along it is followed (each part looked at with
+/// `path` resolves inside one of `roots`, as it is given and as a request that drops
+/// the spaces after it reads it: absolute, no `..` part, and where it lands once every symlink along it is followed (each part looked at with
 /// `symlink_metadata`, a link's target read with `read_link`, a dangling link
 /// followed to where it points, so a save cannot create a file outside) lies under a
 /// canonicalized root.
@@ -638,6 +676,11 @@ pub fn inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> boo
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
+    if let Some(given) = path.to_str().filter(|p| p.trim_end() != *p) {
+        if !inside_roots(std::path::Path::new(given.trim_end()), roots) {
+            return false;
+        }
+    }
     let Some(real) = resolved(path).map(|p| canonical(&p)) else {
         return false;
     };
@@ -645,6 +688,41 @@ pub fn inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> boo
         .iter()
         .filter_map(|r| r.canonicalize().ok())
         .any(|r| real.starts_with(r))
+}
+
+/// What of a person's at this station `path` lands in, once resolved as
+/// [`inside_roots`] resolves it: one of [`KEPT`] under `data_root`, or under the
+/// folder a simulating service keeps the same names in there, or anything inside
+/// one; or a recovery copy, wherever it lies. Names compare in any case of letters,
+/// since a disk may take them alike, and so with dots or spaces after a name: some disks
+/// drop them, and a request may drop them from the path it is given. In words that
+/// follow "is".
+pub fn kept(path: &std::path::Path, data_root: &std::path::Path) -> Option<String> {
+    // Upper case first: a letter with no lower case of its own (a long s, a ligature)
+    // becomes the plain letters a disk that ignores case takes it for.
+    let folded = |name: &std::ffi::OsStr| {
+        let name = name.to_string_lossy().to_uppercase().to_lowercase();
+        let bare = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        bare.to_owned()
+    };
+    let real = canonical(&resolved(path)?);
+    let root = data_root.canonicalize().ok();
+    if let Some(inside) = root.and_then(|r| real.strip_prefix(r).ok()) {
+        let mut parts = inside.iter().map(folded).peekable();
+        parts.next_if(|p| p == crate::SIMULATE_DATA_DIR);
+        if let Some((_, what)) = parts
+            .next()
+            .and_then(|p| KEPT.iter().find(|(name, _)| *name == p))
+        {
+            return Some(match what.starts_with("where") {
+                true => format!("in the folder {what}"),
+                false => (*what).to_owned(),
+            });
+        }
+    }
+    real.file_name()
+        .is_some_and(|n| folded(n).ends_with(RECOVERY_SUFFIX))
+        .then(|| "a copy of work not saved yet".to_owned())
 }
 
 /// `path` (its symlinks already followed) in the form the roots are compared in:
@@ -1042,6 +1120,48 @@ mod tests {
             !inside_roots(std::path::Path::new("sets/x"), &[std::env::temp_dir()]),
             "relative"
         );
+    }
+
+    #[test]
+    fn what_a_person_keeps_is_found_in_any_case_and_under_simulate() {
+        let base = std::env::temp_dir().join(format!("sds-seat-kept-{}", std::process::id()));
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join("sets")).unwrap();
+        let what = |p: &str| kept(&root.join(p), &root);
+        for (name, words) in KEPT {
+            for p in [
+                name.to_string(),
+                format!("{name}/deeper/x"),
+                name.to_uppercase(),
+                format!("simulate/{name}"),
+                format!("Simulate/{}/x", name.to_uppercase()),
+            ] {
+                assert!(what(&p).is_some_and(|w| w.ends_with(words)), "{p}");
+            }
+        }
+        // The register of holds, by the name the module that writes it has for it.
+        let held = crate::mimo::holds::FOLDER;
+        for p in [format!("{held}/x.json"), format!("simulate/{held}")] {
+            assert!(what(&p).is_some(), "{p}");
+        }
+        // A long s is an s to a disk that ignores case.
+        assert!(what("\u{17f}tation/saves/x").is_some());
+        for p in ["work/a.0a1b.recovery.hforge", "a.RECOVERY.HFORGE"] {
+            assert_eq!(what(p).unwrap(), "a copy of work not saved yet", "{p}");
+        }
+        for p in [
+            "",
+            "simulate",
+            "sets/x",
+            "stations/x",
+            "station.csv",
+            "random/station/x",
+            "sets/laws",
+            "a.hforge",
+        ] {
+            assert_eq!(what(p), None, "{p}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// A root and a path that name the same folder in different spellings (on

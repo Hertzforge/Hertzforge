@@ -1,0 +1,442 @@
+{
+  "config": {
+    "title": "Shaker SRS, not issued",
+    "operator": "Operator",
+    "article": "Bracket",
+    "notes": "the golden run folder",
+    "specification": {
+      "document": "Shaker SRS, not issued",
+      "clause": "4.2"
+    },
+    "channels": {
+      "controls": [
+        {
+          "channel": 1
+        },
+        {
+          "channel": 2
+        },
+        {
+          "channel": 3
+        },
+        {
+          "channel": 4
+        }
+      ],
+      "drives": [
+        {
+          "channel": 5,
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 6,
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 7,
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 8,
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        }
+      ],
+      "limits": []
+    },
+    "target": {
+      "kind": "srs",
+      "bands": {
+        "f_lo_hz": 1250.0,
+        "f_hi_hz": 1574.9013123685922,
+        "q": 10.0,
+        "bands_per_octave": 3
+      },
+      "controls": [
+        {
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.0
+              ],
+              [
+                1574.9013123685922,
+                2.0
+              ]
+            ]
+          },
+          "polarity": "positive"
+        },
+        {
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.2
+              ],
+              [
+                1574.9013123685922,
+                2.2
+              ]
+            ]
+          },
+          "polarity": "positive"
+        },
+        {
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                1.8
+              ],
+              [
+                1574.9013123685922,
+                1.8
+              ]
+            ]
+          },
+          "polarity": "positive"
+        },
+        {
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.0
+              ],
+              [
+                1574.9013123685922,
+                2.0
+              ]
+            ]
+          },
+          "polarity": "positive"
+        }
+      ],
+      "tolerance_db": [
+        -9.0,
+        9.0
+      ]
+    },
+    "verdict": "global",
+    "acquisition": {
+      "fs_hz": 4096,
+      "record_len": 64,
+      "band_hz": [
+        700,
+        2000
+      ],
+      "lead_s": 0.002
+    },
+    "schedule": {
+      "mode": "auto",
+      "levels_db": [
+        -6,
+        0
+      ],
+      "max_pulses_per_level": 3,
+      "full_level_pulses": 1
+    },
+    "spacing": {
+      "cooling_s": 0.05,
+      "settling_s": 0,
+      "compute_s": 0
+    },
+    "identification": {
+      "drive_vrms": 1,
+      "frames": 40,
+      "review": false
+    },
+    "control": {
+      "law_budget": 1,
+      "law": {
+        "id": "shape"
+      }
+    },
+    "record": {
+      "streams": false
+    },
+    "timing": {
+      "mode": "free"
+    }
+  },
+  "resolved": {
+    "channels": {
+      "controls": [
+        {
+          "channel": 1,
+          "unit": "g",
+          "description": "Control 1",
+          "reference_peak": 0.8332756402812296,
+          "reference_rms": 0.18815611222050735
+        },
+        {
+          "channel": 2,
+          "unit": "g",
+          "description": "Control 2",
+          "reference_peak": 0.9166032043093526,
+          "reference_rms": 0.2031563683183994
+        },
+        {
+          "channel": 3,
+          "unit": "g",
+          "description": "Control 3",
+          "reference_peak": 0.7596165923273192,
+          "reference_rms": 0.16520475539957447
+        },
+        {
+          "channel": 4,
+          "unit": "g",
+          "description": "Control 4",
+          "reference_peak": 0.8332756402812296,
+          "reference_rms": 0.18815611222050735
+        }
+      ],
+      "drives": [
+        {
+          "channel": 5,
+          "unit": "V",
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 6,
+          "unit": "V",
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 7,
+          "unit": "V",
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        },
+        {
+          "channel": 8,
+          "unit": "V",
+          "ceiling_vpk": 6,
+          "abort_vpk": 9
+        }
+      ],
+      "limits": []
+    },
+    "target": {
+      "kind": "srs",
+      "bands": {
+        "f_lo_hz": 1250,
+        "f_hi_hz": 1574.9013123685922,
+        "bands_per_octave": 3,
+        "q": 10
+      },
+      "natural_hz": [
+        1250,
+        1574.9013123685916
+      ],
+      "tolerance_db": [
+        -9,
+        9
+      ],
+      "controls": [
+        {
+          "channel": 1,
+          "points": [
+            2,
+            2
+          ],
+          "polarity": "positive",
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.0
+              ],
+              [
+                1574.9013123685922,
+                2.0
+              ]
+            ]
+          }
+        },
+        {
+          "channel": 2,
+          "points": [
+            2.2,
+            2.2
+          ],
+          "polarity": "positive",
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.2
+              ],
+              [
+                1574.9013123685922,
+                2.2
+              ]
+            ]
+          }
+        },
+        {
+          "channel": 3,
+          "points": [
+            1.8,
+            1.8
+          ],
+          "polarity": "positive",
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                1.8
+              ],
+              [
+                1574.9013123685922,
+                1.8
+              ]
+            ]
+          }
+        },
+        {
+          "channel": 4,
+          "points": [
+            2,
+            2
+          ],
+          "polarity": "positive",
+          "target": {
+            "kind": "breakpoints",
+            "points": [
+              [
+                1250.0,
+                2.0
+              ],
+              [
+                1574.9013123685922,
+                2.0
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    "timing": {
+      "mode": "free",
+      "window_s": 0.002
+    },
+    "verdict": "global",
+    "schedule": {
+      "mode": "auto",
+      "levels_db": [
+        -6,
+        0
+      ],
+      "max_pulses_per_level": 3,
+      "full_level_pulses": 1,
+      "max_pulses": 100
+    },
+    "spacing": {
+      "cooling_s": 0.05,
+      "settling_s": 0,
+      "compute_s": 0,
+      "spacing_s": 0.05
+    },
+    "identification": {
+      "drive_vrms": 1,
+      "probe_vrms": 0.1,
+      "frames": 40,
+      "coherence_floor": 0.5,
+      "min_mean_coherence": 0.8,
+      "min_band_energy": 0.9,
+      "review": false
+    },
+    "control": {
+      "law": {
+        "id": "shape",
+        "params": {
+          "lambda_rel": 0.001,
+          "max_step_db": 6,
+          "delay_relax": 0.5,
+          "delay_bound_ms": 2,
+          "anchor": "target",
+          "refresh": false,
+          "refresh_mu": 1,
+          "seed_timing": "zero",
+          "model": "frozen",
+          "modes": 0,
+          "track_from_identification": false,
+          "gain_clamp_db": 0,
+          "stall_tol_db": 1.5
+        }
+      },
+      "law_budget": 1,
+      "seed_budget_s": 60,
+      "law_misses": 3,
+      "rehearse_law": true
+    },
+    "limits": {
+      "abort_db": null,
+      "scaled_aborts": true,
+      "max_velocity_ips": null,
+      "max_displacement_in": null,
+      "max_growth_db": 6,
+      "max_band_growth_db": 10,
+      "divergence_pulses": 3,
+      "divergence_drive_ratio": 1.3,
+      "first_drive_ratio": 2,
+      "max_pulses": 100
+    },
+    "acquisition": {
+      "requested_fs_hz": 4096,
+      "fs_hz": 4096,
+      "record_len": 64,
+      "lines": 33,
+      "band_hz": [
+        700,
+        2000
+      ],
+      "lead_s": 0.002,
+      "quiet_frames": 64
+    },
+    "plant": "shock-linear-4x4"
+  },
+  "derived": {
+    "grid": {
+      "fs_hz": 4096,
+      "record_len": 64,
+      "lines": 33,
+      "actual": false
+    },
+    "controls": [
+      {
+        "channel": 1,
+        "peak": 0.8333
+      },
+      {
+        "channel": 2,
+        "peak": 0.9166
+      },
+      {
+        "channel": 3,
+        "peak": 0.7596
+      },
+      {
+        "channel": 4,
+        "peak": 0.8333
+      }
+    ],
+    "spacing_s": 0.05,
+    "call_budget_s": 0.05
+  }
+}

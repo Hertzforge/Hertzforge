@@ -1,13 +1,13 @@
 {
   "test": "mixed",
-  "run_uid": "20261114-213512-d572fd8c",
+  "run_uid": "20261225-233957-4c456ae1",
   "run_id": "mixed-0001",
-  "title": "Seeded Mixed Mode",
+  "title": "Floor, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-    "document": "Example procedure",
+    "document": "Floor, not issued",
     "clause": "3.1"
   },
   "source": "SIM",
@@ -51,16 +51,16 @@
     "tick_s": 0.10009765625
   },
   "build": {
-    "version": "0.1.9",
-    "commit": "10150d1f",
+    "version": "0.1.54",
+    "commit": "d37cfe397",
     "dirty": true
   },
   "armed": {
-    "unix": 1794692112.41114,
+    "unix": 1798241997.147964,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1794692112.520972,
+    "unix": 1798241997.280491,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -69,6 +69,10 @@
     "why": "switched off in the setup"
   },
   "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "eb681e4a2fac9675fd440b6bf21761a1ff9cc8ac82cc1bb5b3a391846c015453"
+  },
   "streams": [],
   "results": [
     {
