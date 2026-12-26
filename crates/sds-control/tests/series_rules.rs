@@ -2806,6 +2806,8 @@ fn the_golden_frames_are_what_the_runner_says() {
     go(&mut r, &mut s);
     file.save(&r, 1_798_030_800.0).unwrap();
     golden_folder("series_folder", file.folder());
+    // Put down first: on Windows a loaded series' record cannot be removed.
+    drop(file);
     std::fs::remove_dir_all(&kept).unwrap();
     let record = request("series.record", json!({"after": 6}));
     let last = r.decisions().len();
@@ -3479,6 +3481,7 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
 
     std::fs::write(&path, "").unwrap();
     assert_eq!(reason(), "record_unreadable");
+    drop(other);
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -3497,6 +3500,7 @@ fn a_series_file_that_is_not_the_records_is_found_when_it_is_taken_up() {
     assert_eq!(e.reason, "record_altered", "{}", e.message);
     std::fs::remove_file(folder.join("series.json")).unwrap();
     assert!(SeriesRecord::look(&folder).is_err());
+    drop(record);
     std::fs::remove_dir_all(&dir).ok();
 }
 

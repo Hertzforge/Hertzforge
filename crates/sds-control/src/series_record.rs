@@ -581,7 +581,9 @@ mod tests {
         line(&mut r).unwrap();
         assert_eq!(left(&path), u32::MAX, "it was opened again");
         assert_eq!(lines(&r), 2);
-        std::fs::remove_dir_all(&r.folder).ok();
+        let folder = r.folder.clone();
+        drop(r);
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     /// One held as the series is taken up is refused at once, in the system's own words and not as
@@ -666,7 +668,9 @@ mod tests {
         }
         line(&mut r).unwrap();
         assert_eq!(lines(&r), 2);
-        std::fs::remove_dir_all(&r.folder).ok();
+        let folder = r.folder.clone();
+        drop((r, file));
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]
