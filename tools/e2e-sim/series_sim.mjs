@@ -719,8 +719,10 @@ try {
 	await fill(tid(a, 'setup-save-name'), 'Bracket Life A');
 	await tid(a, 'setup-save-go').click();
 	await until(a, 'the setup saved', async (p) => (await text(p, 'setup-origin')).includes('Bracket Life A'), 30_000);
-	await tid(a, 'proceed-to-run').click();
+	// The service still holds the series' setup, and Proceed to Run does not replace another's.
+	await tid(a, 'act-apply').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await tid(a, 'proceed-to-run').click();
 	await tid(a, 'act-start').click();
 	await until(a, 'the prediction', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'mimo-predict', 'data-phase')) === 'awaiting_review', 120_000);
 	await tid(a, 'predict-engage-go').click();

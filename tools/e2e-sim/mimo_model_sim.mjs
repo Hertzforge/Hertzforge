@@ -243,9 +243,24 @@ async function load(p, mode) {
 	await until(p, 'the model loaded', async () => (await tid(p, 'model-report').isVisible()) && (await attr(p, 'model-report', 'data-stale')) === 'false' && (await text(p, 'model-report')).includes(`Mode${mode}`), 30_000);
 }
 
+/** Start, which is on the Run card of the Run step. */
+async function begin(p) {
+	if (!(await tid(p, 'act-start').isVisible())) await tid(p, 'flow-run').click();
+	await tid(p, 'act-start').click();
+}
+
+/** While the run holds: whether the Run card's Proceed is off. It leaves the prediction on screen. */
+async function proceedWaits(p) {
+	await tid(p, 'flow-run').click();
+	// In the hold's own box, or among the verbs while the stored model's card says what is waited for.
+	const waits = await p.locator('[data-testid="review-proceed"], [data-testid="act-proceed"]').first().isDisabled();
+	await tid(p, 'flow-predict').click();
+	return waits;
+}
+
 /** Start, and wait for the hold the check is asked for at. */
 async function startToCheck(p) {
-	await tid(p, 'act-start').click();
+	await begin(p);
 	await until(p, 'the hold for the check', async () => (await tid(p, 'mimo-predict').isVisible()) && (await phase(p)) === 'model_check', 90_000);
 }
 
@@ -398,7 +413,7 @@ try {
 	await tid(a, 'model-source').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_same');
 	await startToCheck(a);
-	check('Proceed waits for the check, and says so', !(await tid(a, 'act-proceed').isEnabled()));
+	check('Proceed waits for the check, and says so', await proceedWaits(a));
 	await shot(a, 'check_hold');
 	await runCheck(a);
 	check('the same structure reads Current', (await attr(a, 'model-check', 'data-verdict')) === 'current', `${await text(a, 'model-worst')}; ${await text(a, 'model-message')}`);
@@ -504,13 +519,14 @@ try {
 	// that with a saved identification set waits for a person.
 	const SET = path.join(DATA_ROOT, 'saved-set');
 	const configured = async () => {
-		await tid(a, 'act-apply').click();
+		// Apply Setup beside a setup, New Run on the Run card of a run that ended.
+		await tid(a, (await tid(a, 'act-apply').isVisible()) ? 'act-apply' : 'act-reset').click();
 		await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	};
 	await identification(a);
 	await tid(a, 'source-identify').click();
 	await configured();
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the notice of the hold', (p) => tid(p, 'setup-hold').isVisible(), 60_000);
 	check('a run that identifies says that a hold is open on the setup, by word and shape, and is not held', (await attr(a, 'setup-hold', 'data-waiting')) === 'false' && /Open Hold.*so it is not held.*: read .*Model in /.test(await text(a, 'setup-hold')) && (await tid(a, 'setup-hold').locator('[data-mark="fail"]').isVisible()) && !(await tid(a, 'setup-hold-acknowledge').isVisible()), await text(a, 'setup-hold'));
 	await shot(a, 'setup_hold_notice');
@@ -519,9 +535,9 @@ try {
 	await stop(a);
 	await configured();
 	check('the saved set is loaded', (await ask(a, 'mimo_random.identification.load', { path: SET })) === 'taken');
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the hold on the setup', async (p) => (await phase(p)) === 'earlier_hold', 60_000);
-	check('a run with a loaded set waits for a person, and says why', (await attr(a, 'setup-hold', 'data-waiting')) === 'true' && /does not measure the article as it is now/.test(await text(a, 'setup-hold-message')) && (await tid(a, 'act-proceed').isDisabled()), await text(a, 'setup-hold-message'));
+	check('a run with a loaded set waits for a person, and says why', (await attr(a, 'setup-hold', 'data-waiting')) === 'true' && /does not measure the article as it is now/.test(await text(a, 'setup-hold-message')) && (await proceedWaits(a)), await text(a, 'setup-hold-message'));
 	const past = await ask(a, 'mimo_random.proceed');
 	check('the service lets nothing else past it', past === 'acknowledgment_awaited', past);
 	await shot(a, 'setup_hold_waiting');
@@ -660,7 +676,7 @@ try {
 	// Compare identifies through the same gauge, so it holds for that one finding too.
 	await identification(a);
 	await load(a, 'Compare');
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the comparison', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'model-check', 'data-waiting')) === 'acknowledge', 120_000);
 	check('in Compare one gauge that disagrees holds the run, and no check is offered', /one gauge reads apart from the rest/.test(await text(a, 'model-hold')) && !(await tid(a, 'model-check-go').isVisible()) && (await ask(a, 'mimo_random.proceed')) === 'acknowledgment_awaited', await text(a, 'model-hold'));
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
