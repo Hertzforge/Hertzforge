@@ -74,8 +74,8 @@
 		if (mimo.isLive) return { tone: 'info', text: 'The run is live; the setup is locked until it ends.' };
 		if (!mimo.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (mimo.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: readyNote(tabs) };
+		if (mimo.setupStatus === 'applied' && !mimo.model.missing) return { tone: 'pass', text: 'The service holds this setup.' };
+		return { tone: mimo.model.missing ? 'warn' : 'info', text: readyNote(tabs, mimo.model.missing) };
 	});
 	let proceeding = $state(false);
 

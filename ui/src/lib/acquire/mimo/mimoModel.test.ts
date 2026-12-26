@@ -317,6 +317,19 @@ describe('the store with a stored model', () => {
 		expect(mimo.model.loadWhy).toBeNull();
 	});
 
+	it('says before the load what the preview says a load in Compare is refused with', async () => {
+		const no = { allowed: false, refusal: { reason: 'model_resolution', message: 'The lines are too far apart.' } };
+		const { mimo, sent } = await screen({ 'mimo_random.model.preview': () => ({ preview: { ...vouched(), modes: { ...PREVIEW.modes, compare: no } } }) });
+		fill(mimo);
+		await mimo.model.preview();
+		mimo.model.draft.mode = 'compare';
+		expect(mimo.model.loadWhy).toBe('The lines are too far apart.');
+		expect(await mimo.model.load()).toBe(false);
+		expect(sent.filter((x) => x.method.endsWith('model.load'))).toEqual([]);
+		mimo.model.draft.mode = 'step';
+		expect(mimo.model.loadWhy).toBeNull();
+	});
+
 	it("shows the service's refusal of Start at Level as the reason it is unavailable", async () => {
 		let refuse = false;
 		const { mimo } = await screen({

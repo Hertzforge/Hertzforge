@@ -425,10 +425,11 @@ export class StoredModel {
 	 */
 	get refusedWhy(): string | null {
 		const p = this.previewed?.preview;
-		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
+		if (!p?.comparison || this.previewStale || this.setupDiffers) return null;
 		const r = p.modes[this.draft.mode].refusal;
 		const own = r && r.reason !== 'wrong_state' ? [r.message, ...refusalFacts(r.reason, undefined)].join(' ') : null;
-		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
+		// Compare uses nothing of the model, so a model that cannot stand in is no reason there.
+		return (this.draft.mode === 'compare' ? null : refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl)) ?? own;
 	}
 
 	/** Load the model entered, after the setup and the table when the service does not hold them. */

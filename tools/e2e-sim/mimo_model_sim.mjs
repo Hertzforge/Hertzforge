@@ -364,6 +364,7 @@ try {
 	// ---- 2: start from it on the same structure ---------------------------------------------------
 	await control(a);
 	await tid(a, 'source-model').click();
+	check('beside Proceed to Run it says that the model is not loaded, and not that nothing is missing', /load the stored model/.test(await text(a, 'flow-check')), await text(a, 'flow-check'));
 	await tid(a, 'model-recent').selectOption(MODEL);
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
 	check('a stored model is picked from the recent ones and previewed: its hash, how it was made, no check yet', (await text(a, 'model-hash')) === hash && /Stored from a test, on the simulator/.test(await text(a, 'model-made')) && (await attr(a, 'model-last-verdict', 'data-verdict')) === '', `${await text(a, 'model-made')}; ${await text(a, 'model-last-verdict')}`);
