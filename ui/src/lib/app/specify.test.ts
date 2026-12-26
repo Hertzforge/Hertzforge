@@ -783,7 +783,12 @@ describe('the Specify workspace', () => {
 
 		it('is another form once another operation is picked', async () => {
 			const { s } = await opened();
+			s.openOp(DERIVE);
+			expect([s.again, s.values.low]).toEqual([null, undefined]);
+			// and picked again it shows what is in use, as a form nobody asked to do the step again with
 			s.openOp(LIMIT);
+			expect([s.values.low, s.again?.number, s.inUse]).toEqual([20, '1', true]);
+			s.reset();
 			expect(s.values.low).toBe(0);
 			expect(s.notes).toEqual({});
 		});
@@ -2023,6 +2028,59 @@ describe('the form after an undo', () => {
 		await s.undoLast();
 		await s.refresh();
 		expect([s.values.margin_db, s.again?.number]).toEqual([6, '1']);
+	});
+
+	it('opens on the values in use, and asks before it takes the place of their step', async () => {
+		const { app, s } = await make(project(...FULL, record('Record')), undefined, margin('6'));
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		expect([s.values.margin_db, s.picked, s.again?.number, s.inUse]).toEqual([6, ['Flight 1'], '1', true]);
+		await s.run();
+		const calls = vi.mocked(app.analysis.request).mock.calls as unknown as [string, { op: string; ask_replace?: boolean }][];
+		expect(calls.map(([, sent]) => sent).findLast((sent) => sent?.op === DERIVE)?.ask_replace).toBe(true);
+		// Start Over gives the defaults, and a form a person opened to do the step again asks nothing
+		s.reset();
+		expect([s.again, s.inUse]).toEqual([null, false]);
+		s.doStepAgain('1');
+		expect([s.again?.number, s.inUse]).toEqual(['1', false]);
+	});
+
+	it('shows the values in use, and not the defaults, after everything is brought up to date', async () => {
+		const stages = margin('6');
+		const { app, s } = await make(project(...FULL, record('Record')), () => ({ views: [], project: project(...FULL, record('Record')) }), stages);
+		app.catalog = { operations: [...ops, { id: 'project.bring_up_to_date', title: 'Bring Up to Date', params: [INSIDE] }] } as never;
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		await s.run();
+		// the step that was run again is told by what it made, which is new
+		stages.splice(3, 1, table(['Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'], ['1', 'Combine', 'Derive', DERIVE, 'Flight 1', 'Spec (2)', '']));
+		await s.bringUpToDate();
+		await s.refresh();
+		expect(s.values.margin_db).toBe(6);
+	});
+
+	it('follows the values in use while nothing was typed, and keeps what was', async () => {
+		const stages = margin('6');
+		const { s } = await make(project(...FULL, record('Record')), undefined, stages);
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		stages.splice(0, stages.length, ...margin('9'));
+		await s.refresh();
+		expect(s.values.margin_db).toBe(9);
+		s.values.margin_db = 4;
+		stages.splice(0, stages.length, ...margin('7'));
+		await s.refresh();
+		expect(s.values.margin_db).toBe(4);
+	});
+
+	it('takes the list of what would run away once the project is another', async () => {
+		const { app, s } = await make(project(...FULL, record('Record')), undefined, margin('6'));
+		Object.assign(s, { flow: { preview: true, sentence: '', ran: [], stopped: '', why: '', supplies: '', finding: '', found: [], unread: '' }, flowOf: app.project.summary });
+		await s.refresh();
+		expect(s.flow).not.toBeNull();
+		app.project.apply(project(...FULL, record('Record')));
+		await s.refresh();
+		expect(s.flow).toBeNull();
 	});
 
 	it('keeps what was typed after the run that was undone', async () => {

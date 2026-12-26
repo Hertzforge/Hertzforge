@@ -43,8 +43,8 @@ worked in. They are not enforced: a stage can be left out or gone back to.
 **A step done again** takes the place of the step it does again: the same operation at the same stage on
 the same input. Its product keeps the name the first had, and what was made from the old product is stale
 until it is done again too, unless the new one holds the same. A form never opens on what it made itself: Add
-Margin opens on the profile without the margin and Shape Profile on the limit, and run on that again they ask to
-replace their step. It can be done again from other sources, such as
+Margin opens on the profile without the margin and Shape Profile on the limit, with the values the step in the
+derivation was run with, and run on that again they ask to replace their step. **Start over** gives the defaults. It can be done again from other sources, such as
 the screened copies of the records it read. What follows it then rests on what took the old one's place. The record keeps the step that was replaced, under *What is no longer in it*. An
 agent does its own steps again and leaves a person's standing. What an issued revision or another derivation
 rests on is never written over: the new product is then an object of its own. Screen Data always reads the
@@ -52,7 +52,10 @@ event's sources, a screened copy named to it standing for its source, and keeps 
 decided about the data.
 
 **Several stale steps** are one finding with one action, **Bring Up to Date**, which runs each of them again in
-order, once, with its own recorded values, and takes a changed source as it is now. Its preview says
+order, once, with its own recorded values, and takes a changed source as it is now. A source taken out of the
+event is left out of every step that read it, with what was stated for it, and the answer names it and the steps.
+Where that cannot be done by a rule, nothing is run and the finding says what to do: remove a step that read only
+that source, or was recorded by hand on it; where the event has no source left, add one. Its preview says
 how many steps that is, and which. If one step cannot be run, nothing is
 changed. Where a product they read was deleted, the finding says which steps to do again first. A step that is
 still stale after it is named, with why. **Remove Step** takes a step and what it made out of the derivation. A step that used what it made is
@@ -193,7 +196,8 @@ and tolerances are this project's own.
 Sources come from the project, so import them first (`docs/importing-data.md`). An import asks nothing about
 origin: where the file does not state it, the answer says so, and Add Source is where you state it. It asks one
 thing: where the file has changed since what the project holds came from it, whether what it holds now takes that
-place, or comes in beside. The stages say when the file of a source has changed on the disk.
+place, or comes in beside. The list of stages says at Sources when the file of a source has changed on the disk,
+and a source whose object was removed is marked *Not in the project*.
 
 ### Screen
 
@@ -514,6 +518,8 @@ resonators under the profile and under the limit, by the narrow-band method. It 
 would do the same damage, averaged over natural frequency. It is read for an acceleration density only.
 The list is of the shape the form has chosen, so what a count costs there is what the profile kept will cost. It ends
 at the count that keeps the overshoot you asked for, since more are not used.
+With a count chosen, Shape Profile shows the profile's breakpoints and its overall rms, and lists each different
+profile once.
 Derive Specification, Field Limit and the straight lines of Shape Shock open with no count either. A preview of Derive
 Specification or Field Limit without one gives the same list, and neither is applied from its form without one. A script
 that gives none runs on 12, and what it makes says that this was the program's default and no judgment. With flat segments and ramps, a second table sets the slopes you gave beside straight

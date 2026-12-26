@@ -14,7 +14,7 @@
 	import { HAND_CHOOSERS } from '$lib/app/stepByHand';
 	import ImportNotes from '$lib/project/ImportNotes.svelte';
 	import ImportQuestion from '$lib/project/ImportQuestion.svelte';
-	import { bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer } from '$lib/app/specifyStages';
+	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer } from '$lib/app/specifyStages';
 	import { clockSaid, emptySaid, momentSaid, plainly, newestFirst, timeSaid, timesSaid } from '$lib/app/specifyForm';
 	import { MODULE_TITLES } from '$lib/acquire/setupFiles/setupFile';
 	import TestLinks from '$lib/project/TestLinks.svelte';
@@ -160,6 +160,8 @@
 	const against = (change: { before: string; words: string }) => `Against revision ${change.before}: ${sentence(change.words)}`;
 	/** A finding's words without the digest that ends its name, which tells two alike apart and is no reading. */
 	const words = (name: string) => sentence(name.replace(/ (\([0-9a-f]{8}\)|\[[0-9a-f]{8}\])$/, ''));
+	/** The findings accepted: those whose acceptance stands, and those nobody's does. */
+	const accepted = $derived({ stand: s.accepted.filter((each) => each.people.some((one) => !one.void)), void: s.accepted.filter((each) => each.people.every((one) => one.void)) });
 	const ACCEPTS = 'Accept changes no data: the finding is recorded as known, with your name and reason, and stops nothing more.';
 	const LEAVES = 'Leave changes no data: the record is used as it was measured, and the finding is settled as looked at.';
 	/** Why Accept is not on a finding: nobody can, or it is not offered because another press settles it. */
@@ -514,7 +516,7 @@
 				{#each each.offers as answer, i (i)}<button class="btn sm" data-testid="finding-answer" disabled={s.settling} onclick={() => void openAccept(each, '', answer)}>{answer.label}</button>{/each}
 				{#each each.opens as named, i (i)}<button class="btn sm" data-testid="finding-opens" onclick={() => (s.openNamed(named), void toForm())}>Open {named.label}</button>{/each}
 				{#each s.actionsFor(each) as act (act.value)}<button class="btn sm" disabled={s.settling} title={act.value === 'keep' ? LEAVES : undefined} onclick={() => void openAccept(each, act.value)}>{act.label}</button>{/each}
-				{#if step && !s.derivationOf(each) && !each.actions.length && (stale || each.steps.length < 2)}<button class="btn sm" onclick={() => (s.doAgain(each), void toForm(field?.name))}>Do step {step.number} again{field ? `, at "${field.label}"` : ''}</button>{/if}
+				{#if step && !asksNothing(each) && !s.derivationOf(each) && !each.actions.length && (stale || each.steps.length < 2)}<button class="btn sm" onclick={() => (s.doAgain(each), void toForm(field?.name))}>Do step {step.number} again{field ? `, at "${field.label}"` : ''}</button>{/if}
 				{#if bringsUp(each) && s.toRun.length}<button class="btn sm" data-testid="finding-bring-up" disabled={s.settling || !!s.byHandFirst.length} onclick={() => void press(s.bringUpToDate())}>Bring everything up to date: runs {s.runsAgain} again</button>{/if}
 				{#if s.approves(each)}<button class="btn sm" data-testid="finding-approve" onclick={() => s.openIssue()}>Open Issue Revision to approve</button>{/if}
 				{#if s.takesAccept(each) && s.accepting !== each.id}<button class="btn sm" data-testid="finding-accept" title={ACCEPTS} onclick={() => void openAccept(each)}>Accept</button>{/if}
@@ -529,7 +531,7 @@
 				<form class="accept" data-testid="accept-form" aria-label="{word} this finding" onsubmit={(e) => (e.preventDefault(), void acceptNow(each))} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), void closeAccept(each))}>
 					{#if !answer}<p>{s.acting ? LEAVES : ACCEPTS}</p>{/if}
 					<label>{answer ? 'Chosen by' : s.acting ? 'Left by' : 'Accepted by'}<input class="field" autocomplete="off" aria-label={answer ? 'Chosen by' : s.acting ? 'Left by' : 'Accepted by'} data-testid="accept-by" bind:value={s.by} /></label>
-					<label>{answer ? 'Why (may be blank)' : 'Why'}<input class="field" autocomplete="off" aria-label="Why" data-testid="accept-why" bind:value={s.why} /></label>
+					{#if s.answerSaysWhy}<label>{answer ? 'Why (may be blank)' : 'Why'}<input class="field" autocomplete="off" aria-label="Why" data-testid="accept-why" bind:value={s.why} /></label>{/if}
 					{#if alike > 1 && !answer}<label class="tickrow"><input type="checkbox" data-testid="accept-every" bind:checked={s.every} /> <span>All {alike} findings of this kind, each recorded with this name and reason</span></label>{/if}
 					{#if s.by.trim() && s.why.trim() && !answer}<p data-testid="accept-shown">The record will say: {s.acting ? 'left' : 'accepted'} by <strong>{s.by.trim()}</strong>: {s.why.trim()}</p>{/if}
 					{#if s.findingError}<p class="error" role="alert">{sentence(s.findingError)}</p>{/if}
@@ -663,6 +665,7 @@
 						<button class="source" class:picked={app.project.selection.objects.includes(source.object)} data-testid="source-{source.object}" title="Show {source.object}" onclick={() => { if (!on) s.pickEvent(event.name); s.showObject(source.object); }}>
 							{@render tag(source)}
 							<span class="name">{source.object}</span>
+							{#if s.missing(source.object)}<span class="unstated" data-testid="source-missing" title="The event lists it, and no object of the project has this name">Not in the project</span>{/if}
 							{#if source.unit}<span class="meta" data-testid="source-unit" title="The article or vehicle it was measured on">Unit {source.unit}</span>{/if}
 						</button>
 						{#if s.canSetOrigin(source.object)}<button class="link setorigin" data-testid="set-origin" aria-label="{source.label ? 'Edit' : 'State'} the origin of {source.object}" title="It does not say itself whether it was measured or simulated" onclick={() => (s.setOrigin(event.name, source.object), void toForm())}>{source.label ? 'Edit Origin' : 'State Origin'}</button>{/if}
@@ -698,11 +701,12 @@
 				{#each s.stages as each, i (i)}
 					{@const blocks = blocking(each.name)}
 					{@const stale = staleAt(each.name)}
+					{@const changed = i === 0 ? s.changedFiles.length : 0}
 					<li>
-						<button class="stage" class:on={i === s.stage} class:done={each.state === 'Done'} class:attention={blocks > 0} aria-current={i === s.stage ? 'step' : undefined} data-testid="stage-{i + 1}" title={each.summary || undefined} tabindex={i === (stageAt ?? s.stage) ? 0 : -1} onfocus={() => (stageAt = i)} onblur={() => (stageAt = null)} onkeydown={(e) => onStageKey(e, i)} onclick={() => s.pickStage(i)}>
-							<span class="number" aria-hidden="true">{each.state === 'Done' ? '✓' : blocks ? '!' : i + 1}</span>
+						<button class="stage" class:on={i === s.stage} class:done={each.state === 'Done'} class:attention={blocks > 0 || changed > 0} aria-current={i === s.stage ? 'step' : undefined} data-testid="stage-{i + 1}" title={each.summary || undefined} tabindex={i === (stageAt ?? s.stage) ? 0 : -1} onfocus={() => (stageAt = i)} onblur={() => (stageAt = null)} onkeydown={(e) => onStageKey(e, i)} onclick={() => s.pickStage(i)}>
+							<span class="number" aria-hidden="true">{changed ? '!' : each.state === 'Done' ? '✓' : blocks ? '!' : i + 1}</span>
 							<span class="name">{each.name}</span>
-							<span class="state">{rereading ? 'Reading' : stands(stale, blocks, each.state)}</span>
+							<span class="state">{rereading ? 'Reading' : [changed ? `${count(changed, 'file')} changed on disk` : '', changed && !stale.length && !blocks ? '' : stands(stale, blocks, each.state)].filter(Boolean).join('. ')}</span>
 						</button>
 					</li>
 				{/each}
@@ -799,7 +803,7 @@
 							</p>
 						{/if}
 						{#if s.again}
-							<p class="note" data-testid="again">These are the values step {s.again.number} was run with. A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
+							<p class="note" data-testid="again">These are the values step {s.again.number} was run with{s.inUse ? ', and is in use with' : ''}. A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
 						{/if}
 						{#if s.byHand}<p class="note" data-testid="by-hand">{s.byHand}</p>{/if}
 						{#if s.unrecorded}<p class="note" data-testid="unrecorded">{s.unrecorded} <button class="btn sm" onclick={() => (s.startNext(), void toForm())}>{s.record ? 'Start next revision' : 'Start a derivation'}</button></p>{/if}
@@ -995,8 +999,7 @@
 					<h3>Accepted findings</h3>
 					<span class="meta">who accepted each, and why</span>
 				</header>
-				<ul class="findings">
-					{#each s.accepted as each, i (i)}
+				{#snippet entry(each: Accepted, i: number)}
 						{@const stands = each.people.filter((one) => !one.void)}
 						<li class="finding"><span class="chip">{stands.length ? 'ACCEPTED' : 'VOID'}</span> {words(each.shown)}
 							{#if each.people.length > 1}<ul class="openlist" data-testid="accepted-by">{#each each.people as one, k (k)}<li>{@render acceptance(one)}</li>{/each}</ul>{:else}<p>{@render acceptance(each.people[0])}</p>{/if}
@@ -1018,8 +1021,9 @@
 								</form>
 							{/if}
 						</li>
-					{/each}
-				</ul>
+				{/snippet}
+				{#if accepted.stand.length}<ul class="findings">{#each accepted.stand as each, i (i)}{@render entry(each, i)}{/each}</ul>{:else}<p class="muted">None counts now.</p>{/if}
+				{#if accepted.void.length}<details data-testid="accepted-void"><summary>{count(accepted.void.length, 'acceptance')} no longer counted, from earlier revisions or of what has changed since</summary><ul class="findings">{#each accepted.void as each, i (i)}{@render entry(each, i)}{/each}</ul></details>{/if}
 			</section></PaneGuard>
 		{/if}
 
