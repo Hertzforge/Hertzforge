@@ -21,7 +21,12 @@ import numpy as np
 from hertzforge.core import screen_record as kept
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import TimeHistory
-from hertzforge.core.derivation import DerivationRecord, being_replayed
+from hertzforge.core.derivation import (
+    DerivationRecord,
+    being_replayed,
+    made_from,
+    sources_left,
+)
 from hertzforge.core.environment import KINDS, Environment, content_hash
 from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.kurtosis import frame_kurtosis
@@ -774,12 +779,15 @@ def _label_of(project: Any, derivation: str, name: str) -> str | None:
 def _screened_with(project: Any, derivation: str, names: list[str]) -> tuple[list[str], list[str]]:
     """The records to screen, with those an earlier step screened together with one of them: that
     step is done again whole, for two that stand would each say something of one record. And a note
-    of any it adds. A record that is gone leaves its step as it is."""
+    of any it adds. A record that is gone leaves its step as it is, and one that was taken out of
+    the event since is not screened again."""
     record, out = project[derivation], list(names)
     for step in record.steps:
         if step['operation'] != SCREEN or step.get('by_hand'):
             continue
-        read = [record.aliases.get(each['name'], each['name']) for each in step['reads']]
+        left = sources_left(project, record, step)
+        read = [record.aliases.get(each['name'], each['name']) for each in step['reads']
+                if each['name'] not in left]
         if set(read) & set(out) and all(each in project for each in read):
             out += [each for each in dict.fromkeys(read) if each not in out]
     more = out[len(names):]
@@ -791,16 +799,31 @@ def _screened_with(project: Any, derivation: str, names: list[str]) -> tuple[lis
 
 def _screens_before(project: Any, derivation: str, names: Sequence[str]
                     ) -> tuple[list[int], list[int]]:
-    """The steps, from 0, that screened these records and no other, and those that acted on a
-    finding of the copies they made."""
+    """The steps, from 0, that screened these records and no other the event still has, and those
+    that acted on a finding of the copies they made."""
     record = project[derivation]
     steps, called = record.steps, record.aliases
     live = [k for k, step in enumerate(steps) if step['operation'] == SCREEN
             and not step.get('by_hand')
-            and {called.get(each['name'], each['name']) for each in step['reads']} <= set(names)]
+            and {called.get(each['name'], each['name']) for each in step['reads']}
+            - {called.get(each, each) for each in sources_left(project, record, step)}
+            <= set(names)]
     copies = {entry['name'] for k in live for entry in steps[k]['produced']}
     return live, [k for k, step in enumerate(steps) if step['operation'] == APPLY
                   and not step.get('by_hand') and step['reads'][0]['name'] in copies]
+
+
+def _acts_on_others(record: DerivationRecord, k: int | None, names: Sequence[str]) -> list[int]:
+    """The steps, from 0, that acted on a finding of a copy step `k` made of a record that is none
+    of these: done again on these alone, it makes no such copy."""
+    steps = record.steps
+    if k is None or k >= len(steps):
+        return []
+    copies = {entry['name'] for at, entry in enumerate(steps[k]['produced'])
+              if not {record.aliases.get(each, each) for each in made_from(steps[k], at)}
+              & set(names)}
+    return [j for j, step in enumerate(steps) if step['operation'] == APPLY
+            and not step.get('by_hand') and step['reads'][0]['name'] in copies]
 
 
 def screen_data(project: Any, params: Resolved) -> list[dict]:
@@ -826,6 +849,8 @@ def _screen_data(project: Any, params: Resolved) -> list[dict]:
             params = params.with_values({**params, 'source': names[0],
                                          'more': '\n'.join(names[1:])})
         earlier = _screens_before(project, derivation, names)
+    elif derivation and being_replayed() is None:
+        earlier = [], _acts_on_others(project[derivation], asked_again(), names)
     if params['afresh'] and derivation and acting.agent() is not None:
         raise refused('screening afresh drops what a person stated and decided, and is a '
                       'person\'s alone', 'person_only')

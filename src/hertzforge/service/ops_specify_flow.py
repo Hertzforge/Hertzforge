@@ -38,6 +38,7 @@ from .protocol import ProtocolError, refused
 from .redo import _current
 from .sine_answers import LIMIT_OP, MARGIN_OP, NOTCH_OP, SHAPE_OP, SWEEP_OP, TRACK_OP, told
 from .specify_status import _suggest
+from .stale_together import KIND
 from .whole_steps import all_whole
 
 RUN_ALL = 'project.run_all_stages'
@@ -88,13 +89,14 @@ MEASURED = ('field', 'lab')
 @dataclass(frozen=True)
 class Halt:
     """Where it stops: the stage, why, what a person supplies, and the findings in the way when
-    some are, the first by name."""
+    some are, the first by name, with whether a screen offers to accept each and why not."""
 
     stage: str
     why: str
     supply: str
     finding: str = ''
     found: tuple[OpenFinding, ...] = ()
+    accepts: Sequence[tuple[bool, str]] = ()
 
 
 @dataclass
@@ -245,14 +247,22 @@ def _blocked(project: Any, name: str, left: Sequence[tuple[str, str]]) -> Halt |
     one of a step that is about to be done again, nor one that a stage still to run clears, nor
     the approval of what an agent chose, which is given on issuing, nor that no check was made,
     which is of what is issued (`_end` says it)."""
+    from .ops_specify_redo import accepting, listed_findings  # it reads this module
+
     record, again = project[name], {op for _stage, op in left}
     to_come = {stage for stage, _op in left}
-    found = tuple(
-        each for each in open_findings(project, record, *_event(project, name))
-        if each.severity == 'blocks' and not each.finding.startswith(APPROVAL)
-        and each.kind not in ('no_check', 'check_time')
-        and each.cleared_at not in to_come
-        and not any(record.steps[k]['operation'] in again for k in each.steps))
+
+    def stops(each: OpenFinding) -> bool:
+        return (each.severity == 'blocks' and not each.finding.startswith(APPROVAL)
+                and each.kind not in ('no_check', 'check_time')
+                and each.cleared_at not in to_come
+                and not any(record.steps[k]['operation'] in again for k in each.steps))
+
+    # told as Open Findings tells them: the stale steps as one, and what settles that
+    every = open_findings(project, record, *_event(project, name))
+    shown, held = listed_findings(project, record, every)
+    found = tuple(each for each in shown if (any(map(stops, held)) if each.kind == KIND
+                                             else stops(each)))
     if not found:
         return None
     first, more = found[0], len(found) - 1
@@ -262,7 +272,8 @@ def _blocked(project: Any, name: str, left: Sequence[tuple[str, str]]) -> Halt |
                               f'more') + f'. {first.effect}'.rstrip(),
                 f'{first.clearing.rstrip(".")}.'
                 + (f' Then the {more} more, each in Open Findings; run it again when none is left.'
-                   if more else ' Then run it again.'), first.finding, found)
+                   if more else ' Then run it again.'), first.finding, found,
+                [accepting(project, record, every, each) for each in found])
 
 
 def _end(project: Any, name: str, kind: str) -> Halt:
@@ -603,8 +614,8 @@ def _answer(name: str, run: bool, rows: list[list[str]], halt: Halt, unread: Seq
                           'added by a person, in the form of the stage that combines them.', None,
                           'warn'))
     found = [[env.STAGE_LABELS[each.stage], each.finding, each.clearing,
-              'Yes' if each.accepts else 'No', each.id,
-              each.words, each.why_not] for each in halt.found]
+              'Yes' if accepts else 'No', each.id, each.words, why_not]
+             for each, (accepts, why_not) in zip(halt.found, halt.accepts, strict=True)]
     return [v.reading(name, said),
             *([v.table('Findings that stop it', (
                 'Stage', 'Finding', 'What clears it', 'Can be accepted', 'Id', 'Shown',

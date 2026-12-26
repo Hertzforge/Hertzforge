@@ -1528,7 +1528,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     from .ops_specify_check import asks, to_issue, tolerance_rows, unchecked  # and so do these
     from .ops_specify_flow import opens_on  # it reads this module
     from .ops_specify_names import no_unit, of_event, same_table
-    from .ops_specify_redo import accepting, to_run, undoes
+    from .ops_specify_redo import accepting, listed_findings, to_run, undoes
 
     name = params['derivation']
     record: DerivationRecord | None = None
@@ -1557,7 +1557,8 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     kind = 'random' if event is None else event['kind']
 
     found = open_findings(project, record, life, event)
-    shown, held_as_one = together(found)
+    shown, held_as_one = together(found) if record is None else listed_findings(
+        project, record, found)
     findings = [each for each in shown if each.severity == 'blocks']
     waiting = {stage: sum(1 for each in findings if each[0] == stage) for stage in STAGES}
     # a finding of several stages is listed once, and each of its stages waits

@@ -12,6 +12,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, Psd
+from hertzforge.core.derivation import open_findings
 from hertzforge.service import band_ends
 from hertzforge.service.protocol import ProtocolError
 
@@ -309,3 +310,16 @@ def test_the_ends_of_a_limit_typed_back_as_they_are_shown_are_taken():
     assert _band_lines(np.asarray(data.abscissa), (30.0, 1700.0)) == (0, data.abscissa.size)
     curve = SimpleNamespace(label='A', frequency=np.asarray(data.abscissa))
     assert not short_of([curve], (30.0, 1700.0)) and short_of([curve], (29.0, 1700.0))
+
+
+def test_what_the_data_do_not_fill_is_not_sent_back_to_its_step():
+    """Octave Bands done again leaves the same bands out, so it is not said to clear that; and a
+    level held past the data is cleared by a band inside them."""
+    p, name = banded(6)
+    limit, _views = mimo.made_by(p, COMBINE, source=name, keep=True, **ONE)
+    mimo.made_by(p, SHAPE, limit=limit, low=15.0, high=2000.0, hold_ends=True, keep=True,
+                 max_breakpoints=12)
+    ways = {each.kind: each.clearing for each in open_findings(p, p['Record'])}
+    assert ways[LEFT_OUT] == ('Nothing to do: the data do not fill those bands, or accept it as '
+                              'it is')
+    assert ways['ends_held'].startswith('Do step') and 'a band the data cover' in ways['ends_held']
