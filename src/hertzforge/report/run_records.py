@@ -266,6 +266,18 @@ def source_words(source: str | None) -> str:
     return 'source not stated in the run record'
 
 
+def newest_first(records: Mapping[str, Any]) -> list[str]:
+    """The names of run `records`, the one that started last first. Of two that started together, or
+    that do not say when, the one later in the project comes first; one that does not say comes
+    after every one that does."""
+    def when(item: tuple[int, str]) -> tuple[bool, float, int]:
+        start = records[item[1]].manifest.get('start')
+        unix = _number(start.get('unix')) if isinstance(start, Mapping) else None
+        return unix is not None, unix or 0.0, item[0]
+
+    return [name for _k, name in sorted(enumerate(records), key=when, reverse=True)]
+
+
 def start_text(manifest: Mapping[str, Any]) -> str:
     """The run's start with its UTC offset, ISO 8601, or ''."""
     start = manifest.get('start') or {}

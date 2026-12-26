@@ -125,17 +125,18 @@ def templates(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
 
 def runs(project: Any) -> list[dict[str, str]]:
     """The runs the project holds, by run record, each with its test, its title and the name of
-    its group (the run's folder)."""
+    its group (the run's folder): the most recent last, which is the one offered until another
+    is chosen."""
     from hertzforge.core.run_record import RunRecord
-    from hertzforge.report.run_records import field_value
+    from hertzforge.report.run_records import field_value, newest_first
 
+    held = {name: obj for name, obj in project.items() if isinstance(obj, RunRecord)}
     out = []
-    for name, obj in project.items():
-        if isinstance(obj, RunRecord):
-            group = next((each['name'] for each in project.object_groups if name in each['members']), name)
-            title = str(obj.manifest.get('title') or '').strip()
-            out.append({'name': name, 'label': ', '.join(dict.fromkeys(
-                filter(None, (field_value(obj, 'test_type'), title, group))))})
+    for name in reversed(newest_first(held)):
+        group = next((each['name'] for each in project.object_groups if name in each['members']), name)
+        title = str(held[name].manifest.get('title') or '').strip()
+        out.append({'name': name, 'label': ', '.join(dict.fromkeys(
+            filter(None, (field_value(held[name], 'test_type'), title, group))))})
     return out
 
 

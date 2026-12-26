@@ -527,29 +527,62 @@ def run_with_no_template(objects: Mapping[str, Any], template: str, run: str | N
                          object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
     """The run record a report from `template` would be of, where its test only borrows that
     template (`BORROWED`) and it is to be reported from its own record; else None. `run` is the
-    one chosen; without it, the first run in the Basis group, or in the project where no group is
-    the Basis, that `template` reports."""
+    one chosen; without it, the most recent run in the Basis group, or in the project where no
+    group is the Basis, that `template` reports."""
     from .run_record import RunRecord
 
     basis = next((group['members'] for group in object_groups or ()
                   if group.get('role') == 'Basis'), None)
-    found = run or next((name for name, obj in objects.items() if isinstance(obj, RunRecord)
-                         and TEST_TEMPLATES.get(obj.test) == template
-                         and (basis is None or name in basis)), None)
+    found = run or next((name for name in runs_reported_in(objects, template)
+                         if basis is None or name in basis), None)
     held = objects.get(found or '')
     return found if isinstance(held, RunRecord) and held.test in BORROWED else None
 
 
-def the_run(objects: Mapping[str, Any], template: str,
-            object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
-    """The run record a report from `template` is of with none chosen: the project's first run of
-    the test `template` reports, where no group is the Basis. None otherwise."""
+def runs_reported_in(objects: Mapping[str, Any], template: str) -> list[str]:
+    """The run records of the tests that `template` reports, the most recent run first."""
+    from ..report.run_records import newest_first
     from .run_record import RunRecord
 
+    return newest_first({name: obj for name, obj in objects.items() if isinstance(obj, RunRecord)
+                         and TEST_TEMPLATES.get(obj.test) == template})
+
+
+def the_run(objects: Mapping[str, Any], template: str,
+            object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The run record a report from `template` is of with none chosen: the project's most recent
+    run of a test `template` reports, where no group is the Basis. None otherwise."""
     if any(group.get('role') == 'Basis' for group in object_groups or ()):
         return None
-    return next((name for name, obj in objects.items() if isinstance(obj, RunRecord)
-                 and TEST_TEMPLATES.get(obj.test) == template), None)
+    return next(iter(runs_reported_in(objects, template)), None)
+
+
+def names_the_other_runs(report: Report, objects: Mapping[str, Any], template: str, run: str,
+                         label: str, called: Mapping[str, str]) -> None:
+    """Say in the first block of `report`, made of the run `run` since none was chosen, that it is
+    the most recent of several, which the others are and how one of them is reported: with the
+    template called `label`, which lists each run as `called` has it. Written out, not as live
+    references: the others are no part of the report, and may leave the project."""
+    from ..report.run_records import NOT_RECORDED, field_value
+
+    others = [name for name in runs_reported_in(objects, template) if name != run]
+    if not others:
+        return
+
+    def said(name: str) -> str:
+        number, start = (field_value(objects[name], field) for field in ('run_id', 'run_start'))
+        return ' '.join(f'- {called[name]}: {number}, started {start}'.split())
+
+    start = field_value(objects[run], 'run_start')
+    which = (f'the last opened into the project of {len(others) + 1} runs, none of which says when '
+             'it started' if start == NOT_RECORDED else
+             f'the most recent of {len(others) + 1} runs, started {start}')
+    first = next(block for block in report.blocks if block['kind'] == 'text')
+    first['text'] += (
+        f'\n\n**Other runs:** no run was chosen for this report, so it is of {which}. The project '
+        'also held:\n\n' + '\n'.join(map(said, others))
+        + f'\n\nTo report another, choose {label} under Template and that run under Run, then '
+        'Generate Report.')
 
 
 #: the templates that are made of a run record and say nothing without one

@@ -9824,7 +9824,9 @@ class Project(dict):
         run : str, optional
             The run record of the run the report is of, in a project that
             holds several: it is bound by name to what that run recorded
-            and to nothing another run did. A run of MIMO Sine, MIMO TWR
+            and to nothing another run did. Without it, and with no
+            group the Basis, the report is of the most recent run of a
+            test the template reports, and lists the others. A run of MIMO Sine, MIMO TWR
             or MIMO Mixed, which have no template of their own yet, is
             reported from its own record, with or without `run`.
 
@@ -9840,6 +9842,7 @@ class Project(dict):
             Report,
             bound_to,
             names_its_run,
+            names_the_other_runs,
             only_the_run,
             own_record_template,
             run_with_no_template,
@@ -9854,6 +9857,7 @@ class Project(dict):
             raise ValueError('a revision is of one specification: name it')
         if template in builders:
             own = run_with_no_template(self, template, run, self.object_groups)
+            chosen = run is not None
             run = own or run or the_run(self, template, self.object_groups)
             objects, groups = (only_the_run(self, run, self.object_groups) if run else
                                without_other_tests(self, template, self.object_groups))
@@ -9861,10 +9865,14 @@ class Project(dict):
             report = build(objects, object_groups=groups, **(
                 {} if specification is None else {'specification': specification}),
                 **({'revision': revision} if revision else {}))
-            if not own:
-                from .service.reports import TEMPLATE_LABELS
+            from .service.reports import TEMPLATE_LABELS, runs
 
+            if not own:
                 names_its_run(report, template, dict(TEMPLATE_LABELS)[template], objects, groups)
+            if run and not chosen and not any(
+                    group['role'] == 'Basis' for group in self.object_groups):
+                names_the_other_runs(report, self, template, run, dict(TEMPLATE_LABELS)['run'],
+                                     {each['name']: each['label'] for each in runs(self)})
             if run:
                 bound_to(report, objects, groups or ())
             if template in ('specify', 'specify_sheet') and name == 'Report':
