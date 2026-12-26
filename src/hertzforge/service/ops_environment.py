@@ -1718,7 +1718,7 @@ OPERATIONS = all_whole((
                 'does not say it itself. The event keeps who stated it, and no step is to be done '
                 'again for it.',
         params=(ENVIRONMENT, EVENT, Param('name', 'Source', 'string'),
-                replace(ORIGIN, required_when='it is stated')),
+                replace(ORIGIN, required_when='the source does not say it itself')),
         outputs=('table',), run=set_origin, edits=True),
     Operation(
         id='project.remove_environment_source', title='Remove Source', workspace='specify',

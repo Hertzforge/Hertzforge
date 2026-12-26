@@ -66,8 +66,9 @@ export function numeric(cell: string): boolean {
 	return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?([+-](\d+\.?\d*|\.\d+)([eE][+-]?\d+)?j)?( ?%)?$/.test(cell.trim());
 }
 
-/** Whether a cell is one number with its unit, which is not broken across lines. */
+/** Whether a cell is one number with its unit, or a date with its time, which is not broken across lines. */
 export function amount(cell: string): boolean {
+	if (/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?( \S+)?( \(UTC[^)]*\))?$/.test(cell.trim())) return true;
 	const [number, unit, ...rest] = cell.trim().split(' ');
 	return !!unit && !rest.length && numeric(number);
 }

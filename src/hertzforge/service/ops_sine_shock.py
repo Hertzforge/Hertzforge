@@ -700,7 +700,7 @@ def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
                  quantity=quantity)
 
 
-STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm', 'length'),
+STROKE_RATINGS = (_rating('stroke', 'Stroke, peak to peak', 'm', 'length'),
                   _rating('velocity', 'Velocity', 'm/s', 'velocity'),
                   _rating('force', 'Force', 'N', 'force'),
                   _rating('moving_mass', 'Moving mass', 'kg', 'mass'),

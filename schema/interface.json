@@ -14307,7 +14307,7 @@
                   "label": "Simulated"
                 }
               ],
-              "required_when": "it is stated"
+              "required_when": "the source does not say it itself"
             }
           ]
         },
@@ -14859,7 +14859,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -15916,7 +15916,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -21426,7 +21426,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,

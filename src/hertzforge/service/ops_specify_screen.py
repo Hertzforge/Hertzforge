@@ -513,7 +513,7 @@ def _found_rows(held: Mapping[str, Any]) -> list[list[str]]:
 
 
 _FOUND = ('Finding', 'What', 'Channel', 'Measured', 'Where', 'Default action', 'Also allowed',
-          'State', 'Effect', 'Count')
+          'State', 'Effect', 'Times found')
 
 
 def _found(name: str, held: Mapping[str, Any]) -> dict[str, Any]:
@@ -538,7 +538,7 @@ def _said_of_several(screened: Sequence[tuple[str, Mapping[str, Any], str | None
         for each in held['skipped']:
             unread.setdefault(each, []).append(name)
     views = [v.table('Screened', ('Record', 'Read as', 'Data', 'Valid in every channel [%]',
-                                  'Findings', 'Waiting for an answer', 'Left out', 'Count'),
+                                  'Findings', 'Waiting for an answer', 'Left out', 'Records'),
                      [[first_few(names, 'records'), *facts, str(len(names))]
                       for facts, names in alike.items()])]
     if found:

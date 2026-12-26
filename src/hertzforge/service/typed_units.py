@@ -748,6 +748,8 @@ class Typed:
                     'units are not defined') if own else ', '.join(
                         f'{axis} {in_words(each, "length", self.system)}'
                         for axis, each in zip('XYZ', point, strict=False)))
+            if param.name == 'keep' and param.type == 'boolean':
+                continue                         # Preview and Apply, and no field of the form
             if param.type == 'boolean' and param.name in out.given and value is not None:
                 self.read[param.name] = (value, 'Yes' if value else 'No')
                 continue

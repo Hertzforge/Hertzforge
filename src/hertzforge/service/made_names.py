@@ -10,8 +10,12 @@ from typing import Any
 def after(source: str, what: str) -> str:
     """`source` followed by `what` was made of it, said once: 'Flight 1 Screened' screened by
     somebody's choice is a second 'Flight 1 Screened', which the project numbers, and never
-    'Flight 1 Screened Screened'. What is in brackets after `what` is said once too."""
+    'Flight 1 Screened Screened'. What is in brackets after `what` is said once too, and
+    so is a word one ends in and the other begins with: the 'Sine Limit' of 'Sine'."""
     plain = re.sub(r'(?: \([^()]*\))+$', '', what)
+    first, _, rest = what.partition(' ')
+    if rest and (source == first or source.endswith(f' {first}')):
+        return f'{source} {rest}'
     return re.sub(rf' {re.escape(plain)}(?: \([^()]*\))*$', '', source) + f' {what}'
 
 

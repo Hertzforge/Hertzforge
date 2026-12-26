@@ -501,7 +501,7 @@ def shape_sine(project: Any, params: Resolved) -> list[dict]:
         mean = float(np.trapezoid(over, np.log(f)) / np.log(f[-1] / f[0]))
         short = made.band[0] > under.band[0] * (1 + 1e-6) or \
             made.band[1] < under.band[1] * (1 - 1e-6)
-        base = re.sub(r' Sine Limit(?= \(\d+\)$|$)', '', name)
+        base = re.sub(r'(?<=\bSine) Limit(?= \(\d+\)$|$)', '', name)
         added = _kept(project, step, name, after(base, 'Sine Profile'), made,
                       dofs, 'shape_sine', f'shaped over {name}')
         step.quality = [{'record': name, **_keys(made),
