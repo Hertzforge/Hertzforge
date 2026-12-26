@@ -595,11 +595,15 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
  * warning was.
  */
 export function readyNote(tabs: { label: string; warnings: number }[], first: string | null = null): string {
-	if (first) return `1 thing before a run: ${first}`;
+	return first ? `1 thing before a run: ${first}` : `${nothingMissing(tabs)} Proceed to Run applies the setup.`;
+}
+
+/** That nothing is missing, with the warnings left to read and the tabs they are on: what a setup's summary and its footer both say. */
+export function nothingMissing(tabs: { label: string; warnings: number }[]): string {
 	const warned = tabs.filter((t) => t.warnings > 0);
 	const n = warned.reduce((s, t) => s + t.warnings, 0);
-	if (n === 0) return 'Nothing is missing. Proceed to Run applies the setup.';
+	if (n === 0) return 'Nothing is missing.';
 	const where = warned.map((t) => t.label);
 	const on = where.length === 1 ? where[0] : `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}`;
-	return `Nothing is missing; ${n === 1 ? '1 warning' : `${n} warnings`} to read on ${on}. Proceed to Run applies the setup.`;
+	return `Nothing is missing; ${n === 1 ? '1 warning' : `${n} warnings`} to read on ${on}.`;
 }

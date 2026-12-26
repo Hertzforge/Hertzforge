@@ -7,7 +7,7 @@
 	 */
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { runChannels, SINE_SECTIONS, type SineSection } from './sineSetup';
 	import type { SineStore } from './sineStore.svelte';
 	import { SINE_TEST_WORDS } from './sineWords';
@@ -20,6 +20,7 @@
 
 	const d = $derived(sine.setup);
 	const dry = $derived(sine.check && sine.checkedKey === sine.key ? sine.check.derived : null);
+	const warned = $derived(SINE_SECTIONS.some((s) => sine.counts[s.id].warnings > 0));
 	const todo = $derived(SINE_SECTIONS.filter((s) => sine.counts[s.id].errors > 0));
 	const ch = $derived(runChannels(sine.rows));
 	const num = (v: number, unit: string, sig = 4) => (Number.isFinite(v) ? `${formatNumber(v, sig)} ${unit}` : '-');
@@ -74,7 +75,7 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(SINE_SECTIONS.map((s) => ({ label: s.label, warnings: sine.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>

@@ -22,6 +22,11 @@
 	const sweep = $derived(sine.setup.test.kind === 'sweep');
 	const locked = $derived(sine.locked);
 	const E = $derived(sine.fieldErrors);
+	/** The identification burst's peak, volts: `level_db` under the drive ceiling, as the control service plays it. */
+	const burstVpk = $derived.by(() => {
+		const v = 10 ** (sine.setup.identification.level_db / 20) * sine.setup.limits.drive_vpk_ceiling;
+		return Number.isFinite(v) && v > 0 ? v : null;
+	});
 	const errs = (k: string) => E[k] ?? [];
 	const dry = $derived(sine.check && sine.checkedKey === sine.key ? sine.check.derived : null);
 
@@ -104,7 +109,7 @@
 	</section>
 
 	<section class="aq-panel" aria-labelledby="ns-id" data-testid="sine-identification">
-		<div class="aq-head"><h2 id="ns-id">Identification</h2><span class="aq-sub">Before any level, at a low drive.</span></div>
+		<div class="aq-head"><h2 id="ns-id">Identification</h2><span class="aq-sub">Before any level, at a drive of its own.</span></div>
 		<p class="aq-lead aq-small lead">The control service plays a noise burst on the test band, under the drive ceiling, and measures how each control channel answers, and the delay between the drive and the response. The control law's first drive comes from that gain at the start frequency. Nothing is driven at test level until identification is done.</p>
 		<div class="aq-fields">
 			<NumberField id="ns-lv" label="Burst peak under the ceiling" unit="dB" step={1} max={0} min={-60} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="sine-id-level" help="From -60 to 0 dB. Usual: -20 dB." />
@@ -118,7 +123,7 @@
 		</label>
 		<p class="help">On: the run holds with the identified gain and its coherence on screen, and nothing drives until you proceed. Off: the tone engages as soon as the coherence check passes.</p>
 		{#if dry}
-			<p class="aq-small derived" data-testid="sine-id-length">The burst lasts about {formatNumber(dry.identification_s, 3)} s at this band's low edge.</p>
+			<p class="aq-small derived" data-testid="sine-id-length">The burst lasts about {formatNumber(dry.identification_s, 3)} s at this band's low edge{dry.test_s !== null && dry.identification_s > dry.test_s ? `, longer than the test itself (${formatNumber(dry.test_s, 3)} s)` : ''}{burstVpk === null ? '' : `, and its peaks reach ${formatNumber(burstVpk, 3)} V`}. That drive is set from the drive ceiling, not from the profile: the response to it can be over the profile. Lower the burst peak above if the test article must not see that.</p>
 		{/if}
 	</section>
 </div>

@@ -8,7 +8,7 @@
 	 * section. Every derived number is the service's, from its dry run of the draft as it stands.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { runChannels } from '../sine/sineSetup';
 	import { MIXED_SECTIONS, type MixedSection } from './mixedSetup';
 	import type { MixedStore } from './mixedStore.svelte';
@@ -22,6 +22,7 @@
 
 	const d = $derived(mixed.setup);
 	const dry = $derived(mixed.derived);
+	const warned = $derived(MIXED_SECTIONS.some((s) => mixed.counts[s.id].warnings > 0));
 	const todo = $derived(MIXED_SECTIONS.filter((s) => mixed.counts[s.id].errors > 0));
 	const ch = $derived(runChannels(mixed.rows));
 	const num = (v: number | null | undefined, unit: string, sig = 4) => (v !== null && v !== undefined && Number.isFinite(v) ? `${formatNumber(v, sig)} ${unit}` : '-');
@@ -85,7 +86,7 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(MIXED_SECTIONS.map((s) => ({ label: s.label, warnings: mixed.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>
