@@ -1311,3 +1311,4 @@ sds-control             tests/series_rules.rs                a_run_its_protectio
 sds-control             tests/series_rules.rs                a_channel_table_that_is_not_the_signed_one_voids_every_signature  arm-gate  no signature of a series stands on another channel table than was signed
 sds-control             tests/model_finder_safety.rs           a_sequence_with_a_model_finder_step_is_refused_before_anything_is_driven  arm-gate  a sequence that names Model Finder is refused as it is loaded and starts nothing
 sds-control             tests/series_service.rs              a_check_ended_in_its_burst_is_not_a_check_that_read_nothing  authority  a check whose burst was ended, by a person or by its time, stops the series and is not played again
+sds-control             src/mimo/holds.rs                     a_register_that_is_put_aside_is_never_missed_by_a_reader  arm-gate  a start meets the damaged register of holds or the one that replaces it, never none

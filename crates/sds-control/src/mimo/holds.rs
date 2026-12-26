@@ -456,8 +456,10 @@ impl Holds {
         Ok(missed)
     }
 
-    /// The register to be added to. One that cannot be read is put aside under a name of its
-    /// own, and the new one says so.
+    /// The register to be added to. One that cannot be read is kept under a name of its own,
+    /// and the new one says so. It stays in its place until the new one takes that in one step:
+    /// a reader that met none, or a service that ended between, would take it that nothing was
+    /// held.
     fn usable(&self) -> Result<Register, String> {
         let why = match self.read() {
             Ok(r) => return Ok(r),
@@ -465,12 +467,23 @@ impl Holds {
         };
         let path = self.path();
         let to = free_name(&path);
-        std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        // A second name takes no reading of the file. Not every disk gives one.
+        let named = std::fs::hard_link(&path, &to);
+        let kept = named.or_else(|_| std::fs::copy(&path, &to).map(drop));
+        let moved = kept.is_err();
+        if moved {
+            // What is no file, or cannot be read at all, can only be moved.
+            std::fs::remove_file(&to).ok();
+            std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        }
         let mut new = Register::new(&self.key);
         new.lost = Some(format!("{why} It is kept as {}.", to.display()));
         if let Err(e) = self.write(&new) {
             // The next try has to find it.
-            std::fs::rename(&to, &path).ok();
+            match moved {
+                true => std::fs::rename(&to, &path).ok(),
+                false => std::fs::remove_file(&to).ok(),
+            };
             return Err(e);
         }
         Ok(new)
@@ -972,6 +985,39 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
         std::fs::remove_dir(&in_the_way).unwrap();
         assert!(of.usable().unwrap().lost.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A start asks for the holds while another run's register is put aside: it meets the one
+    /// that cannot be read or the new one that says so, and never none.
+    #[test]
+    fn a_register_that_is_put_aside_is_never_missed_by_a_reader() {
+        let dir = root("replaced");
+        let of = Holds::of_finder(&dir, "a run", Vec::new());
+        let path = of.path();
+        std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        let done = AtomicBool::new(false);
+        let missed = std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let mut missed = 0;
+                while !done.load(Ordering::SeqCst) {
+                    let read = std::fs::read(&path);
+                    missed +=
+                        u32::from(read.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+                }
+                missed
+            });
+            for n in 1..=50 {
+                let made = of.usable().map(|r| r.lost.is_some());
+                // On Windows a file that is being read may not be replaced; the next try is.
+                assert!(made == Ok(true) || cfg!(windows), "{n}: {made:?}");
+                std::fs::write(&path, "{").ok();
+            }
+            done.store(true, Ordering::SeqCst);
+            reader.join().unwrap()
+        });
+        assert_eq!(missed, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
