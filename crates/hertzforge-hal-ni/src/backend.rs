@@ -2231,7 +2231,11 @@ impl Backend for NiBackend {
                 .map_err(HalError::from)?
         };
         self.absorb_driver_warnings();
-        self.note_drive_accepted(drive, written.max(0) as usize, n_ch);
+        // Counted whatever the status says: a write that timed out part way has put these
+        // frames in the device all the same, and a taper waits until all of them are played.
+        let accepted = written.max(0) as usize;
+        self.note_drive_accepted(drive, accepted, n_ch);
+        self.note_frames_accepted(accepted);
 
         if written == 0 && n > 0 && !self.refuse_reported {
             self.refuse_reported = true;
@@ -2250,7 +2254,7 @@ impl Backend for NiBackend {
         if status < 0 {
             if ffi::is_timeout(status) {
                 // Buffer full: honest backpressure, not a fault.
-                return Ok(written.max(0) as usize);
+                return Ok(accepted);
             }
             let d = self.drv().map_err(HalError::from)?;
             let err = d
@@ -2264,9 +2268,7 @@ impl Backend for NiBackend {
             let _ = d.check_raw(status, "DAQmxWriteAnalogF64");
             self.absorb_driver_warnings();
         }
-        let written = written.max(0) as usize;
-        self.note_frames_accepted(written);
-        Ok(written)
+        Ok(accepted)
     }
 
     /// Free space in the device's output buffer, in FRAMES.
@@ -3064,6 +3066,24 @@ mod tests {
         b.emergency_stop().unwrap();
         let taper = fake_daqmx::with(|f| f.wrote.clone());
         assert_eq!((taper[0], *taper.last().unwrap()), (0.25, 0.0));
+    }
+
+    /// The device took two of three frames before the write timed out. All it took is
+    /// counted: the taper starts from the last of them, and waits until they are played.
+    #[test]
+    fn a_write_that_times_out_part_way_counts_the_frames_the_device_took() {
+        let mut b = running_on(&[-10.0, 10.0], 10.0);
+        let (before, generated) = (b.frames_written, b.taper_generation_target());
+        fake_daqmx::with(|f| f.takes = Some(2));
+        assert_eq!(b.write_drive(&[0.25, 0.5, 0.75]).unwrap(), 2);
+        assert!(!b.poll_status().faulted, "a full buffer is no fault");
+        assert_eq!(b.last_drive_frame, [0.5]);
+        assert_eq!(b.frames_written - before, 2);
+        assert_eq!(b.taper_generation_target() - generated, 2);
+        fake_daqmx::with(|f| f.wrote.clear());
+        b.emergency_stop().unwrap();
+        let taper = fake_daqmx::with(|f| f.wrote.clone());
+        assert_eq!((taper[0], *taper.last().unwrap()), (0.5, 0.0));
     }
 
     #[test]
