@@ -29,6 +29,7 @@ from hertzforge.core.data import direction_code, dof_string, parse_dof
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.ranges import low_to_high
 from hertzforge.core.sensor_catalog import CATALOG
+from hertzforge.core.wording import count_of
 
 from . import typed_units
 from . import views as v
@@ -338,9 +339,9 @@ PAIRS = Param('pairs', 'Cross terms: "channel, channel, coherence, phase" per li
               default='', multiline=True)
 ALL_PAIRS = Param('all_pairs', 'Every pair: "coherence, phase" (blank: keep)', 'string',
                   default='')
-WARNING = Param('warning', 'Alarm band: "below, above" (blank: keep)', 'string',
+WARNING = Param('warning', 'Alarm band, dB below and above, as "3, 3" (blank: keep)', 'string',
                 default='', unit='dB')
-ABORT = Param('abort', 'Abort band: "below, above" (blank: keep)', 'string', default='',
+ABORT = Param('abort', 'Abort band, dB below and above, as "6, 6" (blank: keep)', 'string', default='',
               unit='dB')
 _SWITCH = (Option('keep', 'Keep'), Option('on', 'On'), Option('off', 'Off'))
 SYMMETRIC = Param('symmetric', 'Bands symmetric', 'enum', default='keep', options=_SWITCH)
@@ -377,6 +378,23 @@ def _two(text: str, what: str, second: float | None = None) -> tuple[float, floa
     if len(values) != 2:
         raise refused(f'{what} is two numbers, such as -3, 3; not {text.strip()!r}')
     return values[0], values[1]
+
+
+def _about_level(text: str, kind: str) -> tuple[float, float]:
+    """A band as it is typed, two sizes about the level: "6, 6" is from 6 dB below it to 6 dB
+    above, as a test's own setup has it, and so is "-6, 6"."""
+    from hertzforge.core.derivation import being_replayed
+
+    what = f'the {"alarm" if kind == "warning" else kind} band'
+    values = _numbers(text, what)
+    if len(values) != 2:
+        raise refused(f'{what} is two numbers, dB below the level and dB above it, such as 6, 6; '
+                      f'not {text.strip()!r}', detail=of_param(kind))
+    below, above = values
+    if above < 0.0 and being_replayed() is None:
+        raise refused(f'{what} ends {-above:g} dB under the level; its second number is how far '
+                      'above the level it goes', detail=of_param(kind))
+    return -abs(below), above
 
 
 def _typed_breakpoints(draft: Any, text: str, entry: str) -> Any:
@@ -473,7 +491,7 @@ def _sheet(project: Any, name: str, draft: Any, params: dict[str, Any]) -> Any:
             draft = _typed_breakpoints(draft, params['breakpoints'], params['entry'])
         for kind in ('warning', 'abort'):
             if params[kind].strip():
-                draft = draft.with_band(kind, *_two(params[kind], f'the {kind} band'))
+                draft = draft.with_band(kind, *_about_level(params[kind], kind))
         if params['all_pairs'].strip():
             draft = draft.with_all_pairs(*_two(params['all_pairs'], 'every pair', 0.0))
         if params['pairs'].strip():
@@ -768,10 +786,12 @@ def _as_looked_at(_project: Any, _copy: Any, params: dict[str, Any]) -> None:
 
 
 def _write(project: Any, name: str, draft: Any, op_id: str, params: dict[str, Any],
-           stage: str = 'shape', decibels: float = 0.0, scaled: bool = False) -> None:
+           stage: str = 'shape', decibels: float = 0.0, scaled: bool = False,
+           sines: tuple[str, Any] | None = None) -> None:
     """Write the sheet back into the specification, as a step of the derivation the params name
     when they name one (`ops_specify_random.edit_step`); or, where it was only `scaled`, the
-    decibels alone (`Project.scale_levels`)."""
+    decibels alone (`Project.scale_levels`). `sines` names a sine specification written with it,
+    and what it becomes."""
     from hertzforge.project import loses_cross_terms
 
     from .ops_specify_random import edit_step
@@ -781,12 +801,15 @@ def _write(project: Any, name: str, draft: Any, op_id: str, params: dict[str, An
             f'{name} is a matrix whose cross terms change with frequency, and this edit takes it '
             'off the lines they are on, which would leave its autospectra alone. Edit its levels '
             'on the lines it has, or change what it was made from and make the matrix again')
-    with edit_step(project, op_id, params, stage, decibels):
+    with edit_step(project, op_id, params, stage, decibels, sines[0] if sines else ''):
         try:
             if scaled:
                 project.scale_levels(name, decibels, draft.channels)
             else:
                 project.author_specification(name, draft, replace=True)
+            if sines:
+                project.check_not_issued(sines[0])
+                project[sines[0]] = sines[1]
         except ValueError as error:
             raise refused(f'{name}: {error}') from None
 
@@ -899,7 +922,8 @@ def set_band_edge(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def set_tolerance(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.set_tolerance`: the alarm and the abort of a specification, either way about its
-    level, on every channel and at every frequency."""
+    level, on every channel and at every frequency, and on each tone laid on it, about the tone's
+    amplitude."""
     name, alarm, abort = params['specification'], params['alarm_db'], params['abort_db']
     if alarm > abort:
         raise refused(f'the alarm, {alarm:g} dB, is wider than the abort, {abort:g} dB',
@@ -907,13 +931,39 @@ def set_tolerance(project: Any, params: dict[str, Any]) -> list[dict]:
     draft = _opened(project, name, '')
     with core_refusals():
         draft = draft.with_band('warning', -alarm, alarm).with_band('abort', -abort, abort)
-    _write(project, name, draft, 'project.set_tolerance', params, 'check_issue')
     from .ops_specify_random import tolerance_past_data
+    from .ops_specify_tones import with_bands
+
+    beside = _tones_beside(project, name)
+    if beside is not None and params.get('derivation'):
+        beside = project.own_to_edit(params['derivation'], beside)
+    _write(project, name, draft, 'project.set_tolerance', params, 'check_issue',
+           sines=None if beside is None else (beside, with_bands(project[beside], alarm, abort)))
 
     views = _spec_views(project, name, draft, 1,
                         f'{name}, alarm ±{alarm:g} dB and abort ±{abort:g} dB', '')
     past = tolerance_past_data(project, params.get('derivation') or '', name)
+    if beside is not None:
+        views.append(v.reading('What it covers', [
+            v.row('Floor', name, None, 'info'),
+            v.row(count_of(len(project[beside].tones), 'tone'),
+                  f'{beside}, the same bands about each amplitude', None, 'info')]))
     return views + ([v.reading('What the tolerance assumes', v.notes(past))] if past else [])
+
+
+def _tones_beside(project: Any, name: str) -> str | None:
+    """The sines of a floor, which its tolerance is stated on with it; None for one with none, and
+    in the replay of a step recorded when a tolerance was the floor's alone."""
+    from hertzforge.core.derivation import being_replayed
+    from hertzforge.io.seeds import SeedRefused, sines_of
+
+    replayed = being_replayed()
+    if replayed is not None and len(replayed.record.steps[replayed.step]['produced']) < 2:
+        return None
+    try:
+        return sines_of(project, name)
+    except SeedRefused as error:
+        raise refused(str(error)) from None
 
 
 def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:

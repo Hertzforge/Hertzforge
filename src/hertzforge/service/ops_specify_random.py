@@ -807,19 +807,28 @@ def steep(name: str, spec: Any, steepest: float, edges: Sequence[tuple[float, fl
 
 @contextmanager
 def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
-              decibels: float = 0.0) -> Iterator[None]:
+              decibels: float = 0.0, sines: str = '') -> Iterator[None]:
     """Run an edit in place of `params['specification']` as a step of the derivation its
     `derivation` param names, saying what it did to the levels; with none named, just run it. A
-    step that lowers by `decibels` as a margin is held to `below_zero`."""
+    step that lowers by `decibels` as a margin is held to `below_zero`. `sines` is a sine
+    specification the edit changes with it."""
     if not params.get('derivation'):
         yield
         return
     name = params['specification']
     before = project[name]
     lowered = below_zero(project, params, [name], decibels)
-    with step_of(project, op_id, params, stage, {'specification': [name]}) as step:
+    with step_of(project, op_id, params, stage,
+                 {'specification': [name], **({'sines': [sines]} if sines else {})}) as step:
         yield
         step.produced.append(name)
+        if sines:
+            from .ops_specify_tones import tones_banded
+
+            step.produced.append(sines)
+            step.of |= {name: [name], sines: [sines]}
+            step.quality.append({'record': name, 'mixed_levels': tones_banded(
+                project, name, {**params, 'sines': sines})})
         step.note = f'{name}: {_change(before, project[name])}.'
         found, stands = against_limit(project, params['derivation'], name)
         if op_id == 'project.set_tolerance':
@@ -1290,7 +1299,8 @@ def _binding(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None
     """What keeps a profile from the overshoot wanted, and what to do about that."""
     return shape_advice.binding(limit, params['shape'], params['max_breakpoints'],
                                 params['max_overshoot_db'], _slopes(params['slopes']),
-                                MOST_BREAKPOINTS, progress, band_rule=params['band_rule'])
+                                MOST_BREAKPOINTS, progress, band_rule=params['band_rule'],
+                                most_overshoot=MOST_OVERSHOOT_DB)
 
 
 def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) -> Any:
@@ -1303,7 +1313,8 @@ def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) 
                 raise refused(f'no profile of {count_of(most, "breakpoint")} with these slopes '
                               f'stays within '
                               f'{MOST_OVERSHOOT_DB:g} dB of the limit. '
-                              + _binding(limit, params, progress).words)
+                              + _binding(limit, {**params, 'max_overshoot_db': MOST_OVERSHOOT_DB},
+                                         progress).words)
             return fit
         trade = breakpoint_trade(limit, wanted, most, progress, band_rule=params['band_rule'])
         return trade.chosen or trade.rows[-1].fit

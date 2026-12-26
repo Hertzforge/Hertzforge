@@ -1250,6 +1250,11 @@ describe('what a seed panel says in words', () => {
 		const heed = (abort: number[], sets = answer.sets) => vetSeed({ ...answer, sets }, { module: 'mixed', protocol: 'sds/1', config: config(abort), roundTrip: (c: Config) => c, canImport: false }).heed;
 		expect(heed([6, 6])).toEqual([]);
 		expect(heed([3, 3])).toEqual(["The alarm band is no narrower than the abort band: Tone 1 (3 dB below, 3 dB above). The run would abort with no alarm before it. One of the two is the draft's own; the specification does not state it. After taking the seed, type a narrower alarm under Tones & Bands."]);
+		// a list of parts that states an alarm and no abort: the abort is the draft's own there too
+		const parts = [{ name: 'Tone 1', body: { alarm_db: [3, 3] } }];
+		const filled = () => ({ parts: parts.map((each) => ({ ...each, body: { ...each.body, abort_db: [3, 3] } })) });
+		const said = vetSeed({ ...answer, sets: [{ path: 'parts', value: parts }] } as never, { module: 'mixed', protocol: 'sds/1', config: config([6, 6]), roundTrip: filled as never, canImport: false }).heed;
+		expect(said[0]).toContain("One of the two is the draft's own");
 		expect(heed([1, 1], [{ path: 'parts.0.body.alarm_db', value: [6, 6] }, { path: 'parts.0.body.abort_db', value: [6, 6] }])[0]).toMatch(/states one band, and the test needs two/);
 	});
 

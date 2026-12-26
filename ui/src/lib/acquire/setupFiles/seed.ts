@@ -362,7 +362,7 @@ export function vetSeed(
 		// what the draft had and the seed's own kind of test has no use for is among the changes, taken out
 		lost: held.filter((d) => d.from !== undefined && put.some((p) => of(p)(d))).map((d) => lostWords(d, merged)),
 		added: held.filter((d) => d.from === undefined).map((d) => `${pathWords(d.path, merged)}: ${valueWords(d.to, lastOf(d.path))}`),
-		heed: [...(ctx.needs?.(ours) ?? []), ...alarmWords(ours, put, ctx.module), ...preparedWords(ours, answer.prepared ?? []), ...notHeld(answer), ...(marks.length ? [`It rests on ${marks.join(' and ')}, not on measurements alone.`] : [])],
+		heed: [...(ctx.needs?.(ours) ?? []), ...alarmWords(ours, [...answer.sets, ...answer.protective].flatMap((s) => stated(s.path, s.value)), ctx.module), ...preparedWords(ours, answer.prepared ?? []), ...notHeld(answer), ...(marks.length ? [`It rests on ${marks.join(' and ')}, not on measurements alone.`] : [])],
 		time: timeOf(answer, ctx.config),
 		...keptOf(answer, ours, markOf(answer, base)),
 		now: Object.fromEntries(answer.protective.map((p) => [p.path, typedForm(at(ctx.config, p.path) ?? null)])),
@@ -530,6 +530,9 @@ export function alarmAtAbort(config: unknown, put: readonly string[], whole: Con
 	const said = pathWords(path, whole).replace(/, body$/, '');
 	return [{ part: said, band, given: from('alarm_db') && from('abort_db') }, ...under];
 }
+
+/** The members a seed gives a value to, those of each part in a list one by one: a list of parts with an alarm states no abort. */
+const stated = (path: string, value: unknown): string[] => (Array.isArray(value) && value.some(isObject) ? value.flatMap((v, i) => stated(`${path}.${i}`, v)) : isObject(value) ? Object.entries(value).flatMap(([k, v]) => stated(`${path}.${k}`, v)) : [path]);
 
 /** Said once for all the parts it is true of. */
 function alarmWords(config: Config, put: readonly string[], module: SetupModule): string[] {

@@ -1277,6 +1277,34 @@ def _toleranced(tones: Any, decibels: float) -> Any:
         tones.response_dof, tones.ordinate_dim, tones.ordinate_unit, tones.comment)
 
 
+def with_bands(tones: Any, alarm: float, abort: float) -> Any:
+    """The sines with an alarm and an abort on each, in decibels either way about its amplitude."""
+    from hertzforge.core.sine import SineSweepSpecification, SineTone
+
+    def limits(tone: Any) -> dict[str, Any]:
+        out = dict(tone.limits)
+        for band, decibels in (('warning', alarm), ('abort', abort)):
+            up = db_ratio(decibels, 20.0, 'a tolerance')
+            out |= {f'{band}_lower': tone.amplitude / up, f'{band}_upper': tone.amplitude * up}
+        return out
+
+    return SineSweepSpecification(
+        [SineTone(tone.name, tone.start_time, tone.frequency, tone.amplitude, tone.segment_type,
+                  tone.segment_rate, tone.phase, **limits(tone)) for tone in tones.tones],
+        tones.response_dof, tones.ordinate_dim, tones.ordinate_unit, tones.comment)
+
+
+def tones_banded(project: Any, floor: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """What a step that states the bands of a floor with its tones says of its levels, for its
+    sheet (`_levels`), with the bands its tones have now."""
+    from hertzforge.core.mixed_mode import MixedSpecification
+    from hertzforge.io.seeds import sines_of
+
+    sines = params['sines'] if 'sines' in params else sines_of(project, floor)
+    held = _levels(project, params, MixedSpecification(project[floor], project[sines]))
+    return {**held, 'sine_tolerance_db': {'alarm': params['alarm_db'], 'abort': params['abort_db']}}
+
+
 def _tolerance_of(tones: Any) -> list[float] | None:
     """The one tolerance on every sine, dB below and above; None where they state none or
     several."""

@@ -52,3 +52,31 @@ def test_what_is_issued_says_the_floor_and_the_floor_with_its_tones(checked):
     assert floor == pytest.approx(rms['floor'], rel=2e-3)
     assert whole == pytest.approx(rms['total'], rel=2e-3)
     assert 'floor' in level and 'with its tones' in level
+
+
+def test_a_tolerance_set_on_a_floor_with_its_tones_is_on_the_tones_too(checked):
+    """By hand: a tone's amplitude runs from 10^(-6/20) = 0.5012 to 10^(6/20) = 1.9953 of itself
+    at an abort of 6 dB, and from 0.7079 to 1.4125 at an alarm of 3 dB."""
+    from hertzforge.core.derivation import replay
+    from hertzforge.io import seeds
+
+    p, name = checked
+    sines = p['Record'].sines_with(name)[0]['name']
+    levels = [tone.amplitude.copy() for tone in p[sines].tones]
+    run(p, 'project.set_tolerance', specification=name, alarm_db=3.0, abort_db=6.0,
+        derivation='Record')
+    for tone, level in zip(p[sines].tones, levels, strict=True):
+        np.testing.assert_allclose(tone.amplitude, level)
+        for band, share in {'abort_lower': 0.5012, 'abort_upper': 1.9953,
+                            'warning_lower': 0.7079, 'warning_upper': 1.4125}.items():
+            np.testing.assert_allclose(tone.limits[band] / level, share, rtol=1e-4)
+    # the floor's own are of a density, 10^0.6 and 10^0.3 over the level
+    floor = p[name]
+    np.testing.assert_allclose(floor.limits['abort_upper'] / floor.ordinate, 3.9811, rtol=1e-4)
+    # the sines go with the floor still, and a test seeded from them has both bands of each
+    assert [each['name'] for each in p['Record'].sines_with(name)] == [sines]
+    seed = seeds.seed(p, name, 'mixed', tones=sines)
+    stated = str(seed if isinstance(seed, dict) else vars(seed))
+    assert stated.count("'alarm_db': [3.0, 3.0]") >= 2 and '[6.0, 6.0]' in stated
+    replayed = replay(p, p['Record'])['steps']
+    assert replayed[-1]['status'] == 'identical', replayed[-1]['why']
