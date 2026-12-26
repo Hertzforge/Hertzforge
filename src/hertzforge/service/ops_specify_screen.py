@@ -2109,7 +2109,9 @@ def _becomes(read: _Read) -> list[str]:
     if read.screen is None:
         return ['Not screened, so nothing is known of its level or its peaks.']
     kinds = {each['kind'] for _number, each in kept.in_force(read.screen)
-             if each['channel'] is None or each['channel'] in read.channels}
+             if (each['channel'] is None or each['channel'] in read.channels)
+             # peaks that were masked are in no average
+             and (each['kind'], each['action']) != ('kurtosis', 'mask')}
     said = []
     if 'unsteady' in kinds:
         said.append('Its level is not steady: split it into events, or take the maximax.')
