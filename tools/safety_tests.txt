@@ -39,6 +39,11 @@ hertzforge-random       tests/sysid_protection.rs              a_level_the_ceili
 hertzforge-mimo-random  src/guards.rs                          caps_hold_each_drive_and_keep_coherence                   drive-ceiling  each multiple-output drive is capped without breaking coherence
 hertzforge-mimo-random  src/guards.rs                          a_ceiling_scales_only_its_drive                           drive-ceiling  a drive ceiling scales only its own drive
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_runaway_law_is_held_by_the_caps_and_the_ceilings        drive-ceiling  a runaway multiple-output law is held at its caps and ceilings
+hertzforge-random       tests/gap_feed.rs                      a_climbing_level_takes_no_sample_over_the_peak_limit      drive-ceiling  a level that climbs through a segment and the feed after it sends no sample over the output's peak
+hertzforge-random       tests/gap_feed.rs                      an_instant_level_step_during_the_feed_takes_no_sample_over_the_peak_limit  drive-ceiling  a level step with no ramp, taken while the output is fed, sends no sample over its peak
+hertzforge-random       tests/gap_feed.rs                      a_cold_starts_lead_in_takes_no_sample_over_the_peak_limit  drive-ceiling  the drive ahead of a cold start is held at the output's peak
+hertzforge-mimo-random  tests/peak_limits.rs                   a_climb_to_level_sends_no_sample_over_a_drives_peak_level  drive-ceiling  a multiple-output climb to level sends no sample over a drive's peak level
+hertzforge-mimo-random  tests/peak_limits.rs                   the_drive_rms_judged_in_a_climb_counts_the_feed_after_the_segment  drive-ceiling  the rms held against a drive abort counts the climb through the feed
 hertzforge-sine         tests/law_guards.rs                    a_law_raising_the_drive_while_the_notch_holds_it_stays_under_the_ceiling  drive-ceiling  a Sine law cannot push the drive past the ceiling
 hertzforge-sine         tests/law_guards.rs                    a_first_drive_at_the_ceiling_is_bounded_by_the_prediction  drive-ceiling  the first Sine drive is bounded by its prediction
 hertzforge-sine         tests/control.rs                       drive_guard_verdicts                                      drive-ceiling  the Sine drive guard's verdicts

@@ -33,6 +33,7 @@ use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::engine::{
     crossfade_head, PlantLoop, GAP_FILL_MAX_S, GAP_FILL_MIN_S,
 };
+use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::LoopConfig;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -361,4 +362,100 @@ fn crossfade_is_continuous_and_held_to_the_peak() {
     let mut rec2 = vec![0.0; 20];
     let m = crossfade_head(&mut rec2, &[1.0, 2.0, 1.0, 2.0], 2, 1.0, 8, &[]);
     assert_eq!(m, 2);
+}
+
+/// The peak limit the three tests below hold the output at, volts.
+const PEAK_V: f64 = 1.0;
+
+/// `len` samples at 0.9 of the peak limit, alternating in sign: under the limit as
+/// synthesized, as a caller's own clip leaves them.
+fn near_peak(len: usize) -> Vec<f64> {
+    (0..len)
+        .map(|i| 0.9 * PEAK_V * if i % 2 == 0 { 1.0 } else { -1.0 })
+        .collect()
+}
+
+/// Wait until the station has taken `more` samples than it has now.
+fn wait_for_wire(log: &Arc<Mutex<WriteLog>>, more: usize) {
+    let len = || log.lock().unwrap().wire.len();
+    let want = len() + more;
+    let t0 = Instant::now();
+    while len() < want {
+        assert!(t0.elapsed() < Duration::from_secs(60), "the feed stopped");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn wire_peak(log: &Arc<Mutex<WriteLog>>) -> f64 {
+    let log = log.lock().unwrap();
+    log.wire.iter().fold(0.0, |m, v| f64::from(v.abs()).max(m))
+}
+
+/// The level climbs over a segment and on through the feed after it; the drive was
+/// synthesized at the level the climb started from.
+/// Mutation: drop the `hold_at_peaks` call in `PlaybackStep::process`.
+#[test]
+fn a_climbing_level_takes_no_sample_over_the_peak_limit() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+    plant.set_peak_limits(vec![PEAK_V]);
+    let ramp = Arc::new(DriveRamp::new(40.0, 1.0));
+    ramp.set(-12.0);
+    ramp.ramp_to(0.0, 12.0 / (2.0 * cfg.segment_seconds()));
+    plant.set_drive_ramp(Some((Arc::clone(&ramp), -12.0)));
+    let lead = near_peak(plant.cold_leadin_frames());
+    let seg = plant.run_segment(lead, near_peak(cfg.window_len()));
+    plant.keep_fed(near_peak((4.0 * FS) as usize));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    assert!(ramp.level_db() > -7.0, "the level climbed in the segment");
+    wait_for_wire(&log, 1024);
+    let g = plant.take_fed().expect("a feed was playing");
+    assert_eq!(wire_peak(&log), PEAK_V, "held at the limit, never over it");
+    assert_eq!(seg.drive_peak, PEAK_V, "the peak said is the peak sent");
+    assert!(seg.peak_held > 0, "the segment's held samples are counted");
+    assert!(g.peak_held > 0, "and the feed's");
+}
+
+/// A level step with no ramp, taken while the feed still plays drive synthesized at
+/// the old level: the feed gets the whole step at once.
+/// Mutation: drop the `hold_at_peaks` call in `PlaybackStep::process`.
+#[test]
+fn an_instant_level_step_during_the_feed_takes_no_sample_over_the_peak_limit() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+    plant.set_peak_limits(vec![PEAK_V]);
+    let ramp = Arc::new(DriveRamp::new(40.0, 1.0));
+    ramp.set(-12.0);
+    plant.set_drive_ramp(Some((Arc::clone(&ramp), -12.0)));
+    let lead = near_peak(plant.cold_leadin_frames());
+    let seg = plant.run_segment(lead, near_peak(cfg.window_len()));
+    plant.keep_fed(near_peak((4.0 * FS) as usize));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    assert_eq!(seg.peak_held, 0, "nothing to hold before the step");
+    ramp.set(0.0);
+    wait_for_wire(&log, 1024);
+    let g = plant.take_fed().expect("a feed was playing");
+    assert_eq!(wire_peak(&log), PEAK_V, "held at the limit, never over it");
+    assert!(g.peak_held > 0, "and counted");
+}
+
+/// A cold start's lead-in goes to the device and the engine's queue, past the
+/// playback step: it is held at the same limit, whatever it was synthesized at.
+/// Mutation: drop the `hold_at_peaks` call on the lead-in in `run_segment_inner`.
+#[test]
+fn a_cold_starts_lead_in_takes_no_sample_over_the_peak_limit() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_peak_limits(vec![PEAK_V]);
+    let lead: Vec<f64> = near_peak(plant.cold_leadin_frames())
+        .iter()
+        .map(|v| 2.0 * v)
+        .collect();
+    assert!(!lead.is_empty(), "the start is cold");
+    let seg = plant.run_segment(lead.clone(), near_peak(cfg.window_len()));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    assert_eq!(wire_peak(&log), PEAK_V, "held at the limit, never over it");
+    assert_eq!(seg.peak_held, lead.len(), "each of them counted");
 }
