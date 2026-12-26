@@ -607,8 +607,11 @@ try {
 	await station(servicePort, structure('Bracket', 0.02, 8e-6), 4);
 	light = await openScreen(contexts.light, url('light'), true);
 	await ready(light);
-	await tid(light, 'act-apply').click();
-	await until(light, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await tid(light, 'proceed-to-run').click();
+	// the same setup as the last run's, so the service still holds it: a new run from it
+	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
+	await tid(light, 'act-reset').click();
+	await until(light, 'a new run', async (p) => (await state(p)) === 'configured', 30_000);
 	await light.close();
 	// The simulator needs none typed, so the screen asks for none before the climb.
 	const typing = await seat(servicePort);
