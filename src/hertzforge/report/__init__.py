@@ -166,8 +166,10 @@ def render_html(report: Report, objects: Mapping[str, Any],
             # the run log's part of the flash page, set tight; a page
             # without a run log keeps its stylesheet as it was
             css += LOG_CSS
-    from .standing import margin_css, standing_words
+    from .standing import margin_css, number_css, standing_words
 
+    if 'report_identity' not in active:
+        css += number_css(report)
     if standing_words(report):
         css += margin_css(report)
     return _page_html(payload, active, css)
@@ -988,6 +990,12 @@ def _build_block(block, objects, us, object_groups=None):
             return None
         if block.get('usual_limits'):
             source = _in_usual_limits(source)
+        if block.get('judged'):
+            from .run_judged import judged_plot
+
+            built = judged_plot(block, objects, us, object_groups)
+            if built is not None:
+                return _without_records(built)
         against = objects.get(block.get('specification') or '')
         drawn, records = _full_level(source, block.get('source'), against,
                                      objects, object_groups, bool(block.get('as_run')))
@@ -1004,6 +1012,10 @@ def _build_block(block, objects, us, object_groups=None):
                      if block['mode'] == 'mixed'
                      else figures.tones_block(block, drawn, us) if block['mode'] == 'tones'
                      else figures.coherence_block(block, drawn))
+        elif block.get('mode') == 'run_pulses':
+            from .run_shock import pulses_figure
+
+            return pulses_figure(block, drawn, objects, us, object_groups)
         elif block.get('mode') == 'run_drives':
             from .run_figures import drives_block
 
@@ -1018,6 +1030,13 @@ def _build_block(block, objects, us, object_groups=None):
             for each in built if isinstance(built, list) else [built]:
                 if each is not None:
                     each['short'] = True
+        if built and block.get('names_curves') and len(built.get('channels') or ()) == 1:
+            # one channel: its number on both curves told the requirement from nothing
+            only = built['channels'][0]
+            only['label'] = built['curves'][0]['label'] = 'Requirement'
+            for response in only.get('responses') or ():
+                if len(only['responses']) == 1:
+                    response['label'] = str(block['names_curves'])
         if built is not None and block.get('record_caption'):
             _records_onto(built, records)
             _caption_figures(built, block, source, objects, us)
@@ -1041,10 +1060,11 @@ def _build_block(block, objects, us, object_groups=None):
             from .own_record import own_table
 
             return own_table(block, source)
-        if block.get('form') == 'pulses':
+        if block.get('form') in ('pulses', 'judged_pulses'):
             from .run_figures import pulses_table
+            from .run_shock import judged_table
 
-            built = pulses_table(source)
+            built = (pulses_table if block['form'] == 'pulses' else judged_table)(source)
             return None if built is None else {
                 'kind': 'table', 'caption': block.get('caption', ''),
                 'headers': built[0], 'rows': built[1]}
@@ -1265,9 +1285,16 @@ def _caption_figures(built, block, source, objects, us):
     # lines under a plot against a requirement
     quiet = () if against is None else ('Channel', 'Location and axis', 'Requirement')
 
+    # a recorded run was judged by its controller: a second count by another rule would stand
+    # beside that verdict and say other than it, and what the run did not record is no fact
+    judged = bool(block.get('judged_by_run'))
+    if judged:
+        quiet = (*quiet, 'Points rule', 'Run')
+
     def rows(caption, only=None):
         return [list(row) for row in caption.rows()
-                if (only is None or row[0] in only) and row[0] not in quiet]
+                if (only is None or row[0] in only) and row[0] not in quiet
+                and not (judged and row[1] == 'not recorded')]
 
     def channels_of(figure):
         return [channel for channel in figure.get('channels') or []
@@ -3402,6 +3429,12 @@ def _srs_comparison_block(block, measured, specification, us, caption):
                 {'lower': None if pair[0] is None else mapped(pair[0]),
                  'upper': None if pair[1] is None else mapped(pair[1]),
                  'severity': severity})
+        if block.get('lone_band') and not zones:
+            # a band with no abort limits beyond it bounded no zone, and the figure showed none
+            zones = [{'lower': mapped(edges[name]) if above else None,
+                      'upper': None if above else mapped(edges[name]), 'severity': 'warning'}
+                     for name, above in (('warning_upper', True), ('warning_lower', False))
+                     if edges.get(name) is not None]
         rows = events[_pair_key(specification, record)]
         responses = []
         for i in rows:
@@ -3758,6 +3791,8 @@ def _kurtosis_bars(block, source):
     # cannot reconcile the number with the spectra beside it unless
     # the figure says which one it is
     _spans, phrase = analyzed_span(source)
+    if block.get('at_full_level'):
+        phrase = 'over the time at full level'
     caption = f"{block.get('caption', '')}, {phrase}".strip(', ')
     if silent:
         caption += (f' — {silent} channel{"s" * (silent != 1)} recorded '
@@ -4163,6 +4198,9 @@ def _table_block(block, source, geometry=None, us=None):
     if block.get('project_units') and isinstance(source, ChannelTable):
         # a table made before is headed as it was: an issued report says what it said
         headers, rows = _in_project_units(source, headers, rows, us)
+    if block.get('yes_no'):
+        rows = [[{'True': 'Yes', 'False': 'No'}.get(str(cell), cell) for cell in row]
+                for row in rows]
     caption = block.get('caption', '')
     if isinstance(source, ShapeSet) and getattr(source, 'unscaled', False):
         # the reader must know: without a drive point the shapes carry

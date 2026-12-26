@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
@@ -17,15 +18,19 @@ from typing import Any
 import numpy as np
 
 from .run_records import (
+    NOT_RECORDED,
     Event,
     RunFacts,
     _array,
+    _db,
     _number,
     _plural,
     events_text,
     facts,
     log_events,
+    mixed_parts_text,
     outcome_summary_text,
+    start_text,
 )
 
 #: what a play of a MIMO TWR run is watched for, as its log names it; another kind reads as written
@@ -225,6 +230,182 @@ def met_text(record: Any) -> str:
     return said
 
 
+# ---- the verdict, once ---------------------------------------------------------------
+
+#: the tests that are judged against a tolerance: a run of another has no verdict to give
+JUDGED = frozenset({'random', 'mimo_random', 'sine', 'mimo_sine', 'mixed', 'mimo_mixed',
+                    'classical_shock', 'srs', 'mimo_shock', 'twr', 'mimo_twr'})
+
+#: the tests whose files count their pulses from 0, where their screens and figures count from 1
+_PULSED = frozenset({'classical_shock', 'srs', 'mimo_shock'})
+
+
+def _counted_from_one(record: Any, summary: Mapping[str, Any]) -> dict[str, Any]:
+    """An outcome summary with its pulses numbered as the figures and the screen number them."""
+    if record.test not in _PULSED:
+        return dict(summary)
+    judged = [{**each, 'worst': [
+        {**one, 'pulse': one['pulse'] + 1}
+        if isinstance(one, Mapping) and isinstance(one.get('pulse'), int) else one
+        for one in each.get('worst') or ()]} if isinstance(each, Mapping) else each
+        for each in summary.get('judged') or ()]
+    on = re.sub(r'\bpulse (\d+)', lambda n: f'pulse {int(n[1]) + 1}',
+                str(summary.get('judged_on') or ''))
+    return {**summary, 'judged': judged, 'judged_on': on or None}
+
+
+def _parts_named(record: Any, summary: Mapping[str, Any]) -> dict[str, Any]:
+    """An outcome summary with its tones and narrowbands called as the report's levels call them,
+    where the run's files give them the setup's own short names."""
+    names = {str(short): f'{what} {k + 1}'
+             for result, held, what in (('tone_levels', 'tones', 'tone'),
+                                        ('band_levels', 'bands', 'narrowband'))
+             for k, short in enumerate((record.results.get(result) or {}).get(held)
+                                       or (record.results.get(result) or {}).get('parts') or ())}
+    return {**summary, 'judged': [
+        {**each, 'label': names.get(str(each.get('label')), each.get('label'))}
+        if isinstance(each, Mapping) else each for each in summary.get('judged') or ()]}
+
+
+def alarms_text(record: Any) -> str:
+    """Every alarm. A Mixed Mode floor's is of its lines, and the error kept beside it is of its rms
+    level: said to be the worst of the alarm, a hundredth of a decibel read as the reason for it."""
+    return '; '.join(re.sub(r'(outside its alarm band in .*?), worst (\S+ dB)$',
+                            r'\1; its rms level was then \2 from its reference at most', said)
+                     if ': floor outside' in said else said
+                     for said in events_text(read(record).alarms).split('; '))
+
+
+def parts_text(record: Any) -> str:
+    """Each part of a Mixed Mode run at its last point (`run_records.mixed_parts_text`). The floor's
+    level is read over the lines no tone or narrowband has and its reference over all of them, so
+    the two are not set beside each other: its error, over the same lines of both, is given."""
+    return re.sub(r'the floor: \S+ .*? measured, .*? its reference, error (\S+ dB)',
+                  r'the floor: \1 from its reference, over the lines no tone or narrowband has',
+                  mixed_parts_text(record))
+
+
+def judged_something(record: Any) -> bool:
+    """Whether the run judged anything against a tolerance."""
+    summary = getattr(record, 'outcome_summary', None)
+    return isinstance(summary, Mapping) and any(
+        judged_any(each) for each in summary.get('judged') or () if isinstance(each, Mapping))
+
+
+def judgment_text(record: Any) -> str:
+    """What was judged and how it came out, without the time at full level, which has its own line
+    (`full_level_text`): the summary counts that from the change of level, the log from the level
+    being reached."""
+    summary = getattr(record, 'outcome_summary', None)
+    if not isinstance(summary, Mapping):
+        return met_text(record)
+    if not judged_something(record):
+        on = service_words(summary.get('judged_on'))
+        return (on or 'nothing was judged against a tolerance'
+                if not on or on.startswith('nothing') else f'nothing was judged. The test judges {on}')
+    said = met_text(SimpleNamespace(test=record.test, outcome_summary={
+        **_counted_from_one(record, _parts_named(record, summary)), 'full_level_s': None}))
+    said = said.replace('at every chunk at full level', 'all the time at full level')
+    if record.test in ('random', 'mixed'):
+        # the band these are counted in is the alarm's; a figure's lines out are the abort's
+        said = re.sub(r' within ([+-][\d.]+/[+-][\d.]+ dB)', r' within the alarm limits \1', said)
+    said = re.sub(r'\bof 1 (line|point|pulse|play|band)s\b', r'of 1 \1', said)
+    return said.replace('(judged on the floor on the spectra', '(the floor judged on the spectra')
+
+
+def verdict_text(record: Any) -> str:
+    """The controller's verdict on the run, in a few words, or that there is none and why."""
+    summary = getattr(record, 'outcome_summary', None)
+    within = summary.get('all_within') if isinstance(summary, Mapping) else None
+    if within is None or not judged_something(record):
+        return 'none: nothing was judged at full level'
+    ended = '' if record.outcome == 'completed' else ', but the test did not run to its end'
+    return ('within its tolerances' if within else 'outside its tolerances') + ended
+
+
+# ---- who, when and at what level ---------------------------------------------------
+
+def operator_text(record: Any) -> str:
+    """The operator the setup names. A program that had control of the station is no operator."""
+    found = facts(record)
+    if found.operator != NOT_RECORDED:
+        return found.operator
+    who = ', '.join(found.had_control)
+    return 'not given when the run was set up' + (f' ({who} had control of the station)'
+                                                  if who else '')
+
+
+def started_text(record: Any) -> str:
+    """When the run started, to the second, with the station's offset from UTC."""
+    text = start_text(record.manifest)
+    if not text:
+        return NOT_RECORDED
+    at = datetime.fromisoformat(text)
+    offset = at.strftime('%z')
+    return f'{at:%Y-%m-%d %H:%M:%S} (UTC{offset[:3]}:{offset[3:5]})'
+
+
+def level_times(record: Any) -> tuple[tuple[float | None, float], ...]:
+    """Each level the run played at and when it was asked for, the first with them: some modules log
+    that one only as what the setup's schedule says it is."""
+    found = read(record)
+    levels = found.levels or found.fired
+    planned = (record.resolved.get('schedule') or {}).get('levels')
+    first = (_number(planned[0].get('db')) if isinstance(planned, list) and planned
+             and isinstance(planned[0], Mapping) else None)
+    starts = [at for state in ('engaged', 'floor_only')
+              if (at := _reached(found.events, state)) is not None]
+    if first is None or not starts or found.fired or (levels and levels[0][1] == first):
+        return tuple(levels)
+    return ((min(starts), first), *levels)
+
+
+def level_times_text(record: Any) -> str:
+    """The levels in order on one clock, the recorded time, which the figures' time axis is."""
+    levels = level_times(record)
+    if not levels:
+        return 'no level in the run record'
+    # a pulse or a play is logged when it has been made, a continuous level when it is asked for
+    word = 'at' if read(record).fired else 'from'
+    return ', '.join(f'{_db(round(level, 3))} ' + ('at a time not recorded' if at is None
+                                                   else f'{word} {at:.1f} s')
+                     for at, level in levels) + ', in recorded time from the start of the run'
+
+
+def full_level_span(record: Any) -> tuple[float, float] | None:
+    """From when to when (seconds of recorded time) the run was at full level, by its log; None
+    where it did not come to it or its log does not say."""
+    events = read(record).events
+    start = _reached(events, 'full_level')
+    end = next((e.at_s for e in events if e.kind == 'state'
+                and e.data.get('from') == 'full_level' and e.at_s is not None), None)
+    return None if start is None or end is None or end <= start else (start, end)
+
+
+def full_level_text(record: Any) -> str:
+    """How long the run was at full level and between which times."""
+    span = full_level_span(record)
+    if span is not None:
+        return f'{span[1] - span[0]:.4g} s, from {span[0]:.1f} s to {span[1]:.1f} s'
+    held = _number((getattr(record, 'outcome_summary', None) or {}).get('full_level_s'))
+    return 'not reached' if held is None else f'{held:g} s'
+
+
+def required_pulse_text(record: Any) -> str:
+    """The pulse a classical shock required and its tolerances."""
+    from .run_shock import required_text
+
+    return required_text(record)
+
+
+def standing_text(record: Any) -> str:
+    """How the specification the setup was seeded from stood then, where the setup's notes say."""
+    from ..io.seeds import SEEDED_FROM, standing_in
+
+    said = standing_in(record.manifest.get('notes'))
+    return '' if said is None else said.removeprefix(SEEDED_FROM).rstrip('.')
+
+
 #: the fields of these readings, each beside the one of `run_records.FIELDS` it reads better
 FIELDS = {
     'run_levels': lambda r: read(r).level_changes_text(),
@@ -235,4 +416,14 @@ FIELDS = {
     'run_met': met_text,
     'run_pulses': lambda r: events_text([e for e in read(r).events if e.kind == 'pulse']),
     'run_steering': lambda r: events_text([e for e in read(r).events if e.kind == 'intent']),
+    'run_operator': operator_text,
+    'run_start': started_text,
+    'run_level_times': level_times_text,
+    'run_full_level': full_level_text,
+    'run_judgment': judgment_text,
+    'run_verdict': verdict_text,
+    'run_standing': standing_text,
+    'run_alarm_list': alarms_text,
+    'run_parts': parts_text,
+    'run_pulse_required': required_pulse_text,
 }
