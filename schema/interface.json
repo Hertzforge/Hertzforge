@@ -16726,7 +16726,7 @@
         {
           "id": "project.derive_limit_rebuild",
           "title": "Rebuild Matrix at a Limit (This Project's Own Proposal)",
-          "summary": "This project's own proposal, not standard practice: a statistical limit of the measured levels, with the averaged coherence and phase put back. It claims nothing of how coherence and phase spread between records, and the coverage stated holds at each control and each linear combination of them, one at a time, and is not a statement about whole flights. The published method is Derive Reference Matrix. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.",
+          "summary": "This project's own proposal, not standard practice: a statistical limit of the measured levels, with the averaged coherence and phase put back. It claims nothing of how coherence and phase spread between records. Where the limit states a coverage, the coverage stated holds at each control and each linear combination of them, one at a time, and is not a statement about whole flights. The published method is Derive Reference Matrix. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.",
           "params": [
             {
               "name": "source",
@@ -20411,7 +20411,7 @@
             },
             {
               "name": "high",
-              "label": "To (0: a tenth of the sample rate)",
+              "label": "To (0: a tenth of the sample rate; a fifth of it at most)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20516,7 +20516,7 @@
             },
             {
               "name": "high",
-              "label": "To (0: a tenth of the sample rate)",
+              "label": "To (0: a tenth of the sample rate; a fifth of it at most)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20700,7 +20700,7 @@
             },
             {
               "name": "high",
-              "label": "To (0: a tenth of the sample rate)",
+              "label": "To (0: a tenth of the sample rate; a fifth of it at most)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20825,7 +20825,7 @@
             },
             {
               "name": "high",
-              "label": "To (0: a tenth of the sample rate)",
+              "label": "To (0: a tenth of the sample rate; a fifth of it at most)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -23024,7 +23024,7 @@
               "name": "on_drifted",
               "label": "After a check that reads Drifted",
               "type": "enum",
-              "default": "step",
+              "default": "person",
               "options": [
                 {
                   "value": "step",
@@ -23040,7 +23040,7 @@
               "name": "on_compared",
               "label": "After a check that reads Compared Only",
               "type": "enum",
-              "default": "step",
+              "default": "person",
               "options": [
                 {
                   "value": "step",
@@ -23589,7 +23589,7 @@
         {
           "id": "project.write_test_series",
           "title": "Write Test Series",
-          "summary": "Write a series, with its policy's name, envelope and signatures and each test's setup whole, as a JSON file.",
+          "summary": "Write a series, with its policy's name, envelope and signatures and each test's setup whole, as a JSON file. The Test Series board does not load this file yet: build the series there from the saved setups of its tests.",
           "params": [
             {
               "name": "series",

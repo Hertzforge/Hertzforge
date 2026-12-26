@@ -1017,3 +1017,73 @@ def test_the_level_of_every_control_is_named_and_a_zero_is_said():
     first, *_others = level.split('; ')
     assert first.startswith('X+, Y+: '), 'two of one level, together'
     assert 'RY+: zero, so not controlled' in level
+
+
+# ---- what a refusal and a finding name --------------------------------------------------------
+
+
+def test_the_overall_level_of_a_rotation_is_given_in_both_of_its_units():
+    p = table_of(on_a_rigid_part(CORNER.mean(axis=0))[0])
+    _made, views = table_reference(p, level_ry='0.01')
+    held = next(each for each in views if each.get('title') == 'Motions')
+    overall = {line[0]: line[held['columns'].index('Overall')] for line in held['rows']}
+    # 37 lines 5 Hz wide make 185 Hz: sqrt(0.01 x 185) = 1.360 g/m, and x 9.80665 = 13.34 rad/s²
+    assert overall['RY'] == '1.36 g/m rms, which is 13.34 rad/s² rms'
+    # sqrt(1 g²/Hz x 185 Hz) = 13.6 g, which is a level along a line and has the one unit
+    assert overall['X'] == '13.6 g rms'
+
+
+def test_a_folder_of_anothers_reference_says_which_derivation_to_open(tmp_path):
+    p = two_events()
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    ((made),) = p['Of Cruise'].steps[-1]['produced']
+    with pytest.raises(ProtocolError, match='Of Cruise made it: open that derivation'):
+        run(p, 'project.write_reference_folder', derivation='Of Descent',
+            specification=made['name'], folder=str(tmp_path / 'reference'))
+
+
+def test_a_finding_of_a_matrix_made_of_several_names_them_all():
+    # an average of 1 and 100 is 50.5; 10 dB over it is 505, and the cap is 3 dB over 100: held
+    p = two_events()
+    p.add('Loud', flat([100.0, 100.0]))
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Loud',
+        events='Cruise; Cruise', **{**SAME, 'margin_db': 10.0})
+    found = [each for entry in p['Of Cruise'].steps[-1]['quality']
+             for each in entry.get('findings', ()) if each['kind'] == 'cap_held']
+    assert [each['record_name'] for each in found] == ['Cruise 1, Loud']
+
+
+def test_reference_from_levels_opens_on_what_the_derivation_made():
+    p = two_events()
+
+    def opens_on():
+        views = run(p, 'project.derivation_stages', derivation='Of Cruise')
+        (held,) = [each for each in views
+                   if each.get('title') == 'Sources each operation opens with']
+        return dict(held['rows']).get('project.reference_from_levels')
+
+    assert opens_on() is None
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    assert opens_on() == p['Of Cruise'].steps[-1]['produced'][0]['name']
+
+
+def test_a_replication_event_says_what_makes_its_reference():
+    p = life({'Flight': history(noise(seconds=4))}, kind='replication')
+    ((*_event, needs),) = rows_of(run(p, 'project.plan_specifications', environment='Life'),
+                                  'Life will issue')
+    assert 'Replication Reference, at Check and issue, makes it' in needs
+
+
+def test_a_check_not_made_opens_its_form_on_the_specification():
+    from hertzforge.service.ops_specify_issue import list_findings
+
+    p = two_events()
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    (made,) = p['Of Cruise'].steps[-1]['produced']
+    table = list_findings(p, {'derivation': 'Of Cruise'})[1]
+    (opens,) = [dict(zip(table['columns'], each, strict=True))['Opens'] for each in table['rows']
+                if 'No check was made of' in str(each)]
+    assert json.loads(opens) == [{
+        'label': 'Check Feasibility', 'operation': 'project.check_feasibility',
+        'stage': 'check_issue',
+        'params': {'derivation': 'Of Cruise', 'specification': made['name']}}]

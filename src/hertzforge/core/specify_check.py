@@ -45,7 +45,7 @@ from .drive_prediction import DURATION
 from .ranges import lasting
 from .shaker import ShakerRating
 from .specify_findings import SpecifyFinding
-from .wording import count_of, kind_said
+from .wording import kind_said
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .drive_prediction import DrivePrediction
@@ -311,7 +311,7 @@ def _why_not(title: str, limited_by: str, value: float | None, limit: float | No
              channels: int) -> str:
     """Why one quantity was not judged."""
     if value is None and channels > 1:
-        return (f'{title}: with {count_of(channels, "control")} the force on each shaker depends '
+        return (f'{title}: with more than one motion controlled the force on each shaker depends '
                 f'on how they move together, {FORCE_OF_SEVERAL}')
     if value is None:
         return f'{title}: no moving mass was given'
@@ -329,9 +329,12 @@ def _declared(obj: Any, out: StationCheck, index: int, name: str) -> bool:
     dimension = str(obj.ordinate_dim[index])
     if dimension in ('acceleration', 'acceleration**2/frequency'):
         return True
+    of = dimension.removesuffix('**2/frequency').replace('_', ' ')
+    said = ('its units are not declared' if dimension == 'unknown' else
+            f'it is a rotation, an {of}' if of.startswith('angular') else
+            f'it is a density of {of}' if dimension.endswith('**2/frequency') else f'it is of {of}')
     out.findings.append(cannot(
-        'units', f'its units are {"not declared" if dimension == "unknown" else dimension}, and the '
-        'peaks are read from an acceleration', index, name, dimension=dimension))
+        'units', f'{said}, and the peaks are read from an acceleration along a line', index, name, dimension=dimension))
     return False
 
 

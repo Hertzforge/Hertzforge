@@ -109,8 +109,8 @@ GRID = Param('per_octave', 'Frequency grid', 'enum', options=(
 Q = Param('q', 'Q', 'number', default=10.0, min=Q_RANGE[0], max=Q_RANGE[1], step=1.0)
 LOW = Param('low', 'From (0: the lowest the events hold)', 'number', default=0.0, unit='Hz',
             min=0.0, step=5.0)
-HIGH = Param('high', 'To (0: a tenth of the sample rate)', 'number', default=0.0, unit='Hz',
-             min=0.0, step=100.0)
+HIGH = Param('high', 'To (0: a tenth of the sample rate; a fifth of it at most)', 'number',
+             default=0.0, unit='Hz', min=0.0, step=100.0)
 PYROSHOCK = Param('pyroshock', 'Pyroshock', 'boolean', default=False)
 FULL_SCALE = Param('full_scale', 'Range where the channel table states none (0: not known)',
                    'number', default=0.0, min=0.0, unit='m/s²', quantity='acceleration')
