@@ -90,7 +90,7 @@ def build(block: Mapping[str, Any], objects: Mapping[str, Any],
                          f'{_sentence(str(refusal))}'))
     else:
         out += (_checks(said) if said['checks'] else
-                [_text('**Checks:** this model has not been checked.')])
+                [_text('**Checks:** this copy of the model has not been checked.')])
     return out
 
 

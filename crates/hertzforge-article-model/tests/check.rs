@@ -357,7 +357,10 @@ fn a_delay_of_one_sample_is_not_told_as_a_change_and_one_past_it_is() {
         let c = case.check("delay in samples");
         assert_eq!(c.verdict, Verdict::Current);
         let fitted = c.delay.unwrap().fitted_s;
-        assert!((fitted - delay).abs() < 0.01 * SAMPLE_S, "taken out all the same");
+        assert!(
+            (fitted - delay).abs() < 0.01 * SAMPLE_S,
+            "taken out all the same"
+        );
         c.sorting.len()
     };
     for samples in [-1.0, 0.5, 1.0] {

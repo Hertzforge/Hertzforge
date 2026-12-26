@@ -140,7 +140,7 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-last-verdict" data-verdict={own?.verdict ?? ''}>
-								{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
+								{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ? 'Not known' : 'This copy is not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						{#if last && last.seq !== own?.seq}
@@ -290,7 +290,7 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-loaded-verdict" data-verdict={before?.verdict ?? ''}>
-								{#if before}<ModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
+								{#if before}<ModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ? 'Not known' : 'This copy is not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						<div><dt>Content hash</dt><dd class="mono">{loaded.content_hash}</dd></div>

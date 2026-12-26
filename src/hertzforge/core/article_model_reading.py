@@ -493,6 +493,37 @@ def timeline(ledger: Mapping[str, Any]) -> dict[str, Any]:
             'own': None if last is None else last['seq'], 'checks': checks, 'used': used}
 
 
+def copies(ledger: Mapping[str, Any],
+           others: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The checks other copies of a model have and this one has not.
+
+    Each copy of a model has a ledger of its own, and a series checks its own
+    copy, so this one's ledger says nothing of those checks.
+
+    Parameters
+    ----------
+    ledger : mapping
+        The ledger of the copy that is read.
+    others : mapping
+        The ledger of each other copy, by the copy's folder.
+
+    Returns
+    -------
+    list of dict
+        For each copy with a check this one has not, the latest checked first:
+        `folder`, `checks`, how many those are, and the last one's `when`,
+        `verdict_words`, `setup` and `setup_words`.
+    """
+    here = ledger['entries']
+    found = [(folder, [entry for entry in other['entries'] if entry not in here])
+             for folder, other in others.items()]
+    found = sorted((f for f in found if f[1]), key=lambda f: (-f[1][-1]['time']['unix'], f[0]))
+    return [{'folder': folder, 'checks': len(entries), 'when': moment(entries[-1]['time']),
+             'verdict_words': _words(VERDICTS, entries[-1]['verdict']),
+             'setup': entries[-1]['setup'], 'setup_words': _words(SETUPS, entries[-1]['setup'])}
+            for folder, entries in found]
+
+
 def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
     action = entry['action']
     out = {'seq': entry['seq'], 'time': entry['time'], 'when': moment(entry['time']),

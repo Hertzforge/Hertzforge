@@ -7179,7 +7179,7 @@ def _article_model_timeline() -> dict:
                         'whole_band_median': reading['whole_band_median'],
                         'current_below': 0.063, 'changed_above': 0.147}})
     return {**_MODEL_HEAD, 'newer': False, 'verdict': 'drifted', 'verdict_words': 'Drifted',
-            'own': 3, 'checks': checks, 'used': []}
+            'own': 3, 'checks': checks, 'used': [], 'copies': []}
 
 
 ARTICLE_MODEL_TEXT_GOLDENS = {

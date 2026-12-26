@@ -189,4 +189,6 @@ export interface ArticleModelTimeline {
 	own: number | null;
 	checks: ArticleModelCheck[];
 	used: { seq: number; when: string; run: { run_uid: string; test: string }; source: 'SIM' | 'HARDWARE'; person: string | null }[];
+	/** The other copies of the model in the data folder with checks this one's ledger has not: a series checks its own copy. */
+	copies: { folder: string; checks: number; when: string; verdict_words: string; setup: string; setup_words: string }[];
 }

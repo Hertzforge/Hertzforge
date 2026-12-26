@@ -342,7 +342,7 @@
 			{#if m.mode !== 'compare'}<div><dt>Check bursts</dt><dd class="num" data-testid="model-bursts" data-left={m.bursts.left}>{burstsWords(m.bursts)}</dd></div>{/if}
 			<div>
 				<dt>Last verdict before this run</dt>
-				<dd data-testid="model-history" data-verdict={own?.verdict ?? ''}>{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} />{:else}{problem ? 'Not known' : 'Not checked before on its own unit and setup'}{/if}</dd>
+				<dd data-testid="model-history" data-verdict={own?.verdict ?? ''}>{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} />{:else}{problem ? 'Not known' : 'This copy was not checked before on its own unit and setup'}{/if}</dd>
 			</div>
 		</dl>
 

@@ -125,7 +125,14 @@ describe('the article model page', () => {
 		expect(golden.text).toContain('No test has run from this model.');
 		const used = [{ seq: 3, when: '2026-12-24 04:26 UTC', run: { run_uid: 'later', test: 'mimo_random' }, source: 'SIM', person: 'A. Operator' }];
 		expect((await page({ timeline: { ...timeline, used } })).text).toMatch(/MIMO Random, later\s*, let go on by A\. Operator/);
-		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This model has not been checked since it was made.');
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This copy of the model has not been checked since it was made.');
+	});
+
+	// A series checks its own copy of the model, and this page said only that the model had not been checked.
+	it('says where another copy of the model was checked', async () => {
+		const copies = [{ folder: '/data/prepared/model', checks: 6, when: '2026-12-25 04:26 UTC', verdict_words: 'Drifted', setup: 'same', setup_words: 'Same unit and setup' }];
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [], copies } })).text).toMatch(/Another copy of this model was checked, and its checks are kept with it: 6 checks, the last 2026-12-25 04:26 UTC, Same unit and setup, Drifted\. It is in \/data\/prepared\/model/);
+		expect((await page()).text).not.toContain('Another copy');
 	});
 
 	it('shows a refused model as refused, with the reason and nothing else', async () => {

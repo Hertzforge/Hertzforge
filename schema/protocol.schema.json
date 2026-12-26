@@ -1825,7 +1825,7 @@
     },
     "articleModelTimeline": {
       "description": "A model's checks, oldest first, each in words. own is the seq of the last one made on the model's own unit and setup, and verdict is its verdict; both are null when the model has not been checked.",
-      "type": "object", "required": ["content_hash", "source", "newer", "verdict", "verdict_words", "own", "checks", "used"], "additionalProperties": false,
+      "type": "object", "required": ["content_hash", "source", "newer", "verdict", "verdict_words", "own", "checks", "used", "copies"], "additionalProperties": false,
       "properties": {
         "content_hash": {"type": "string"},
         "source": {"enum": ["SIM", "HARDWARE"]},
@@ -1841,7 +1841,11 @@
           "type": "object", "required": ["seq", "time", "when", "run", "source", "person"], "additionalProperties": false,
           "properties": {"seq": {"type": "integer", "minimum": 1}, "time": {"type": "object"}, "when": {"type": "string"},
                          "run": {"type": "object", "required": ["run_uid", "test"]}, "source": {"enum": ["SIM", "HARDWARE"]},
-                         "person": {"type": ["string", "null"]}}}}
+                         "person": {"type": ["string", "null"]}}}},
+        "copies": {"description": "The other copies of the model in the data folder that have checks this one's ledger has not, the latest checked first. Each copy has a ledger of its own, and a series checks its own copy. checks counts those checks; the rest is of the last of them.", "type": "array", "items": {
+          "type": "object", "required": ["folder", "checks", "when", "verdict_words", "setup", "setup_words"], "additionalProperties": false,
+          "properties": {"folder": {"type": "string"}, "checks": {"type": "integer", "minimum": 1}, "when": {"type": "string"},
+                         "verdict_words": {"type": "string"}, "setup": {"type": "string"}, "setup_words": {"type": "string"}}}}
       }
     },
     "articleModelLedgerParams": {

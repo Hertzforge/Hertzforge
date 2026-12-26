@@ -874,7 +874,9 @@ checked. The ledger cannot be used when it cannot be read, when it is of another
 folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
 one of the two that say the history is not known. A copy of the folder takes the mark along, so the
 ledger is copied with it, under the copy's name. From then on each has a ledger of its own, and they
-still have their open holds in common, by the register below.
+still have their open holds in common, by the register below. A series checks its own copy, so the
+model it was prepared from is not entered. That model's page says that another copy was checked, how
+often, how the last check read and in which folder, for each copy in the data folder.
 
 A run that would use a model whose ledger cannot be used holds for a person. The person's
 acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
