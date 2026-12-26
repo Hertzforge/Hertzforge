@@ -133,7 +133,7 @@
 			{#if tests.canLeave && mimo.status?.state !== 'review'}
 				<button class="btn ghost sm back" data-testid="test-type-back" onclick={() => tests.toChooser()}>
 					<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-					Test type
+					Test Type
 				</button>
 				<span class="sep" aria-hidden="true">/</span>
 			{/if}
