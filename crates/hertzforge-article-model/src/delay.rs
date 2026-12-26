@@ -205,3 +205,24 @@ pub(crate) fn search(lines: &[(f64, C64)], limit_s: f64) -> Option<DelayFit> {
         strength: strength.min(1.0),
     })
 }
+
+/// One standard error of a delay fitted to `lines`, seconds: that of a line through their phases,
+/// each weighed as the fit weighs it, from what the fit leaves of each.
+pub(crate) fn error_s(lines: &[(f64, C64)], fitted_s: f64) -> f64 {
+    let turned = |(f, c): &(f64, C64)| c * C64::from_polar(1.0, 2.0 * PI * f * fitted_s);
+    let common = lines.iter().map(turned).sum::<C64>().conj();
+    let total: f64 = lines.iter().map(|(_, c)| c.norm()).sum();
+    let mean = lines.iter().map(|(f, c)| f * c.norm()).sum::<f64>() / total;
+    let (mut spread, mut left) = (0.0, 0.0);
+    for line in lines {
+        let (w, x) = (line.1.norm(), 2.0 * PI * (line.0 - mean));
+        spread += w * x * x;
+        left += (w * x * (turned(line) * common).arg()).powi(2);
+    }
+    // One line alone has no slope, and tells no delay.
+    if spread > 0.0 {
+        left.sqrt() / spread
+    } else {
+        f64::INFINITY
+    }
+}

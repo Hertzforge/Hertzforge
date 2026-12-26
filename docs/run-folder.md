@@ -1346,12 +1346,24 @@ folder (`schema/golden/runs/model_finder/smooth/`) by
 | File | What |
 |---|---|
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame: the noise floor, the surveys, the bursts and the pauses between them |
-| `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. The station stops between the parts of a run and lets go of the drive it still holds. That drive, and a ramp the station makes on its own at a stop, have no input frame and are not in the file, so what follows a stop is still at its own frame of the inputs. This is tested on the simulator; Model Finder is not offered on a hardware station yet |
+| `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. The station stops between the parts of a run. The drive it still holds then, which a real station plays out and the simulator lets go of, and a ramp the station makes on its own at a stop, have no input frame and are not in the file, so what follows a stop is still at its own frame of the inputs. This is tested on the simulator and on an emulated station, which holds more than a second of drive; Model Finder is not offered on a hardware station yet |
 | `results/finder_limit` | The full-level limit every burst was held under (`kind` `limit`, `layout` `["watched gauge","line"]`, the abscissa in Hz from the band's first line; the watched gauges are the controls and then the limit gauges): array `limit`, `f8` `[watched gauges, lines]`, unit squared per Hz |
 | `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
 | `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `released`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
 | `model` | The article model the run stored (`docs/article-model.md`), a folder: the response, coherence and noise at every level reached, the resonances and the limits. Its `made_by` is `model_finder` and it names this run. Absent when the run ended before both opening surveys were measured, or was aborted |
 | `end.json` | The end, as the run's state reports it, the `model`, each stream's frames, drops, gaps and fault, and the state itself |
+
+`time_s` of a survey or a burst, and `clock.driven_s`, say how long the output
+played. On a station with an output buffer that is, to the frame, the drive the
+station accepted and its own ramp to zero after it, so it is more than the
+frames of the part in `streams/drives`: the drive the station still held at the
+stop, and the ramp, came out after the last frame that was read. An abort, a
+trip or a fault makes a station drop what it holds and has not played. How much
+is not known, so there the time is what the station had accepted, which is the
+most it can have played. A fault inside the service itself (a panic) is the
+exception: both numbers then stop at the last whole step the run took, and what
+the station accepted after it is not in them, so they can read low. In one such
+case 52,970 frames were told and 56,912 had been given.
 
 A burst's record is written when the burst ends, off the run's thread, so a run
 cut off part way keeps every burst before that.

@@ -598,6 +598,13 @@ describe('how a step is going', () => {
 		expect(words(part(html, 'series-now')).trim()).toBe('At -3 dB, full level in 4 s, then 60 s to run; about 2 min left in the series.');
 		expect(nowWords(going(4), { ...RUN, level_db: 0, remaining_at_level_s: 20 } as MimoStatus)!.text).toBe('At full level, 20 s to run; about 60 s left in the series');
 		expect(left(going(3), null)).toBe(150);
+		// It counts down through a lower level, whose rest the service does not say, and through a check.
+		const low = (at_level_s: number) => ({ ...RUN, remaining_at_level_s: null, at_level_s }) as MimoStatus;
+		expect([left(going(4), low(2)), left(going(4), low(9))]).toEqual([108, 101]);
+		expect(nowWords(going(4), low(6))!.text).toContain('At -3 dB, full level in 4 s, then 60 s to run');
+		const checking = { ...RUN, phase: 'model_check', level_db: null, model: { playing: { seconds_left: 12 } } } as unknown as MimoStatus;
+		expect(left(going(3), checking)).toBe(122);
+		expect(nowWords(going(3), checking)!.text).toBe('Low-level check, about 12 s left; about 2 min left in the series');
 		// A test left out takes none of it, whatever is still ahead of the others.
 		const out = going(3);
 		const rest = { ...out, steps: out.steps.map((s) => (s.index >= 3 ? { ...s, state: 'left_out' as const } : s)) };
@@ -722,10 +729,10 @@ describe('what a step found', () => {
 		const saw = record().find((e) => e.rule === 'before_changed')!.saw!;
 		const gauge = (channel: number, label: string, value: number) => ({ channel, label, judged: 1, changed: value > 0.1, worst: { center_hz: 400, value } });
 		const html = found({ ...saw, shown: { gauges: [gauge(1, '1X+', 0.04), gauge(2, '2X+', 0.163)], exposure: { seconds: 47.3, response_rms: [{ channel: 1, label: '1X+', unit: 'g', rms: 0.12 }] } } });
-		expect(words(part(html, 'found-decided'))).toContain('30%, all gauges together, in the band at 400 Hz');
-		expect(words(part(html, 'found-check'))).toContain('Under 5% it is Current, over 10% Changed');
+		expect(words(part(html, 'found-decided'))).toContain('30.0%, all gauges together, in the band at 400 Hz');
+		expect(words(part(html, 'found-check'))).toContain('Under 5.0% it is Current, over 10.0% Changed');
 		expect(words(part(html, 'found-exposure'))).toContain('47.3 s: 1X+ 0.12 g rms');
-		expect(words(part(html, 'found-gauges'))).toMatch(/1X\+ 4% .* 2X\+ 16\.3%/);
+		expect(words(part(html, 'found-gauges'))).toMatch(/1X\+ 4\.0% .* 2X\+ 16\.3%/);
 	});
 
 	it('shows the number the verdict was made on, whose it is, and the other reading as the other', () => {
@@ -734,12 +741,12 @@ describe('what a step found', () => {
 		const reading = { ...obj(entry.reading), worst_third_octave: { center_hz: 500, value: 0.0201 }, worst_gauge: { channel: 2, center_hz: 400, value: 0.12 } };
 		const gauges = [{ channel: 1, label: '1X+', judged: 1, changed: false, worst: { center_hz: 500, value: 0.02 } }, { channel: 2, label: '2X+', judged: 1, changed: true, worst: { center_hz: 400, value: 0.12 } }];
 		const one = found({ ...saw, entry: { ...entry, reading }, shown: { gauges }, decided: { by: 'value', value: 0.12, center_hz: 400, channel: 2, gauge: '2X+' } });
-		expect(words(part(one, 'found-decided'))).toContain('The verdict was made on 12%, 2X+ by itself, in the band at 400 Hz');
-		expect(words(part(one, 'found-other'))).toContain('The other reading 2.01%, all gauges together, in the band at 500 Hz');
+		expect(words(part(one, 'found-decided'))).toContain('The verdict was made on 12.0%, 2X+ by itself, in the band at 400 Hz');
+		expect(words(part(one, 'found-other'))).toContain('The other reading 2.0%, all gauges together, in the band at 500 Hz');
 		const less = { ...reading, worst_gauge: { channel: 2, center_hz: 400, value: 0.01 } };
 		const all = found({ ...saw, entry: { ...entry, reading: less }, shown: { gauges }, decided: { by: 'resonance', value: 0.0201, center_hz: 500, channel: null, gauge: null } });
-		expect(words(part(all, 'found-decided'))).toContain('2.01%, all gauges together, in the band at 500 Hz. A resonance came or went');
-		expect(words(part(all, 'found-other'))).toContain('1%, 2X+ by itself, the most of any one gauge, in the band at 400 Hz');
+		expect(words(part(all, 'found-decided'))).toContain('2.0%, all gauges together, in the band at 500 Hz. A resonance came or went');
+		expect(words(part(all, 'found-other'))).toContain('1.0%, 2X+ by itself, the most of any one gauge, in the band at 400 Hz');
 	});
 
 	it('gives an early end its level, its seconds at full level, its folder, and what doing it again adds', () => {

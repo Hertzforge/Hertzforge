@@ -1390,7 +1390,7 @@ async fn a_new_resonance_under_the_gate_holds_the_run_on_any_setup() {
         let last = b.ledger().pop().unwrap();
         assert_eq!(last["action"]["kind"], "stopped_for_person", "{last}");
         let note = last["action"]["note"].as_str().unwrap();
-        assert!(note.contains("would have read changed"), "{note}");
+        assert!(note.contains("would have read Changed"), "{note}");
     }
 }
 

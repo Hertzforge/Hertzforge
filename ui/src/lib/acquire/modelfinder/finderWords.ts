@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderCeiling, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../model/model';
 import type { RunHead } from '../actions';
@@ -104,6 +104,7 @@ export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: st
 	poor_coherence: { title: 'Failed: The Gauges Did Not Follow the Drives', next: "Check that every drive reaches its shaker and every gauge its channel, and each channel's sensitivity. If they are right, the survey is too near the noise: lower the noise, or shape to a higher test." },
 	limit_in_noise: { title: 'Failed: A Limit Is Too Near the Noise', next: "Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it. Then apply the setup and start again." },
 	control_gauge: { title: 'Failed: A Control Gauge Does Not Answer', next: "Check that gauge, its cable and its channel's sensitivity. Then start again." },
+	survey_line_over: { title: 'Failed: One Line Read Over Its Limit in the Opening Survey', next: 'The message names the line, how far over it read and the level the survey stood at. If that gauge is sound, a sharp resonance there is the likely cause. Starting again unchanged plays the same signal and is likely to stop again. Set Frame to 8192 samples, or to another length if it is that already, and start again. If the survey stood far over the level it looks for, lower the amplifier gain first.' },
 	survey_too_low: { title: 'Failed: The Survey Did Not Reach Its Level', next: 'Check the amplifier gains, the wiring and the sensitivities. If a gauge was near its limit, check that limit.' },
 	not_reached: { title: 'Completed: One Level Was Not Reached', next: 'The model holds the levels that were reached. Read on that burst what kept it down: a limit, a drive ceiling or an overload. Climb again only if you need the level.' },
 	exposure_budget: { title: 'Ended: Exposure Budget Spent', next: 'The model holds the levels measured before the budget ran out. To climb further, raise the budget or shorten the bursts, and start a new run.' },
@@ -112,6 +113,7 @@ export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: st
 	response_limit: { title: 'Ended: The Next Level Would Pass a Response Limit', next: 'The model holds the levels below it. Check that the limit is the one the article needs. If it is, this is as high as the climb may go.' },
 	shaker_rating: { title: "Ended: The Next Level Is Over the Shaker's Rating", next: 'The model holds the levels below it. Check the shaker record. If it is right, lower the climb or use a larger shaker.' },
 	ended_at_hold: { title: 'Climb Ended by a Person at a Hold', next: 'The model holds the levels measured so far. Look at the step the run held at before you climb again.' },
+	ceiling_lowered: { title: 'Climb Ended: The Ceiling Was Lowered', next: 'The model holds the levels measured. Every level left was over the lower ceiling. To climb higher, start a new run and type its ceiling again.' },
 	far_over: { title: 'Climb Ended: A Burst Read Far Over a Limit', next: 'Look at the article and at that gauge before anything else is played. The model holds the levels measured. Find out why the response was so far from its prediction before you climb again.' },
 	law_failed: { title: 'Failed: A Drive Could Not Be Worked Out', next: 'Check that every drive moves the control gauges. If two drives do the same, take one out. Then start again.' },
 	not_worked_out: { title: 'Failed: A Result Could Not Be Worked Out', next: 'Read the message above. Check that no gauge is dead or overloaded and start again. If it happens again, keep the run folder and report it.' },
@@ -227,7 +229,7 @@ export function leftOutFacts(o: FinderLeftOut, name: (channel: number) => string
 	const out: [string, string][] = [
 		['What', o.burst === null ? FINDER_PART_WORDS[o.part] : `Burst ${o.burst}, ${shortLevel(o.asked_db ?? 0)}`],
 		['Ended', `${ENDED_BY[o.ended_by]}${o.by ? ` by ${o.by}` : ''}`],
-		['Driven For', `${o.time_s.toFixed(1)} s`]
+		['Driven For', timeWords(o.time_s)]
 	];
 	if (o.highest) out.push(['Nearest to a Cut', `${name(o.highest.channel)}, ${overWords(o.highest.over_db)} its limit at ${o.highest.hz.toFixed(0)} Hz`]);
 	return out;
@@ -259,15 +261,22 @@ export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>
 	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' || reason === 'control_gauge' ? `. A ${reason === 'limit_gauge' ? 'limit' : 'control'} gauge read far too low there, which can hide them` : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
 }
 
-/** How far the article's resonances depend on level, in a sentence; null when none was followed. */
+/** Whether a resonance's change is one this measurement can tell. */
+export const isTold = (r: Pick<FinderResonance, 'change_percent' | 'told_percent'>): boolean => r.told_percent !== null && Math.abs(r.change_percent) >= r.told_percent;
+
+/** How far the article's resonances depend on level, in a sentence that says how small a change could be told; null when none was followed. */
 export function dependsWords(resonances: FinderResonance[], closing: Pick<FinderClosing, 'verdict'> | null): string | null {
 	const moved = resonances.filter((r) => r.by_level.length > 1).sort((a, b) => Math.abs(b.change_percent) - Math.abs(a.change_percent));
 	if (!moved.length) return null;
 	const back = closing?.verdict === 'current' ? ' The closing survey found it back where it was.' : closing?.verdict === 'came_back' ? ' A survey taken again after the run found it back where it was.' : '';
-	const top = moved[0];
-	if (Math.abs(top.change_percent) < 1) return 'No resonance moved by as much as 1% from the survey to the highest level it was found at.';
-	const more = moved.filter((r) => Math.abs(r.change_percent) >= 1).length - 1;
-	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(1)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${more ? `, the most of ${more + 1} that moved` : ''}.${back}`;
+	const percent = (v: number | null) => `${Number((v ?? 0).toPrecision(2))}%`;
+	const changed = moved.filter(isTold);
+	if (!changed.length) {
+		const least = percent(Math.max(...moved.map((r) => r.told_percent ?? 0)));
+		return `No change with level that this measurement can tell. It can tell one of ${least} or more${moved.length > 1 ? ' in every resonance' : ''}.`;
+	}
+	const top = changed[0];
+	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(2)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${changed.length > 1 ? `, the most of ${changed.length} that changed` : ''}. The smallest change this measurement can tell there is ${percent(top.told_percent)}.${back}`;
 }
 
 /** Where in its frame the drives stopped, or null when the run does not say. */
@@ -303,8 +312,24 @@ export const BURST_OUTCOME_WORDS: Record<FinderBurst['outcome']['what'], string>
 	cut: 'Cut',
 	refused: 'Not Played',
 	overloaded: 'Input Overloaded',
-	stopped: 'Stopped'
+	stopped: 'Stopped',
+	lowered: 'Ceiling Lowered'
 };
+
+/** What a run's levels do not say. */
+export const NOT_CERTIFIED = 'Model Finder reports what it played; it does not certify any level as safe for another signal. On an article with two states at one drive level no protection can bound how far or how long a response goes over its limit: the ceiling a person types bounds only what the climb itself plays.';
+
+/** The ceiling a person typed and the highest level played, in one line; null when nobody typed one. */
+export function typedCeilingWords(c: FinderCeiling): string | null {
+	const [first, ...lowered] = c.typed?.given ?? [];
+	if (!first) return null;
+	const n = (v: number, d: number) => Number(v.toPrecision(d));
+	const top = c.typed!.highest_percent;
+	return `Ceiling typed by ${first.by}: ${n(first.percent, 4)}% of the highest test${lowered.map((g) => `, lowered to ${n(g.percent, 4)}% by ${g.by}`).join('')}. ${top === null ? 'No level was played.' : `Highest level played: ${n(top, 3)}%.`}`;
+}
+
+/** The ceiling in force, percent of the highest test: the last a person typed, else the plan's. */
+export const ceilingInForce = (c: FinderCeiling): number => c.typed?.given.at(-1)?.percent ?? c.percent;
 
 export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again' };
 
@@ -405,9 +430,9 @@ export const overLimitWords = (o: NonNullable<FinderBurst['over_limit']>): strin
 	`Over a limit for ${timeWords(o.time_s)}. By a fatigue curve that is as much as ${o.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}. Neither figure is a life estimate.`;
 
 /** The reading of a burst that came nearest to a cut. Fewer frames scatter more, which the service
- * allows for, so it need not be the highest reading. */
-export const nearestCut = (w: FinderWorst, name: (channel: number) => string): string =>
-	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'} so far` : ''}.`;
+ * allows for, so it need not be the highest reading. `playing` while the burst still is. */
+export const nearestCut = (w: FinderWorst, name: (channel: number) => string, playing = false): string =>
+	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'}${playing ? ' so far' : ''}` : ''}.`;
 
 /** What the exposure stands at against its budget. */
 export const budgetWords = (e: { ceiling_s: number; budget_s: number | null }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;

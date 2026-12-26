@@ -26,6 +26,9 @@
 	/** A series under way stays in reach too, from its run's own screen as well. */
 	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
 
+	/** Another test's run holds the screen, so the board cannot be opened: the pill then says it. */
+	const seriesWhyNot = $derived(app.tests.whyNot('series'));
+
 	function toSeries() {
 		app.tests.choose('series');
 		app.go('acquire');
@@ -85,7 +88,7 @@
 		{/if}
 		{#if seriesAway}
 			<span class="runpill series" data-testid="series-pill">
-				<button class="go" data-testid="series-pill-go" onclick={toSeries} title="Return to the Series board">
+				<button class="go" data-testid="series-pill-go" disabled={seriesWhyNot !== null} onclick={toSeries} title={seriesWhyNot ?? 'Return to the Series board'}>
 					<SeriesMark mark={SERIES_STATE_WORDS[seriesAway.state].mark} size={13} />
 					<span class="which">{seriesAway.status?.name ?? 'Series'}{seriesAway.step?.test ? `, ${seriesAway.step.test}` : ''}</span>: {SERIES_STATE_WORDS[seriesAway.state].word}
 				</button>
@@ -255,6 +258,11 @@
 		background: var(--blue-weak);
 		border: 0;
 		white-space: nowrap;
+	}
+
+	.runpill .go:disabled {
+		cursor: default;
+		color: var(--text-2);
 	}
 
 	.runpill .lv {

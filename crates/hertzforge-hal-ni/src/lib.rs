@@ -70,13 +70,16 @@ mod timer_resolution;
 // every host): the MMCSS "Pro Audio" registration of the thread that reads a run.
 #[cfg(any(windows, test))]
 mod control_thread;
+#[cfg(test)]
+mod fake_daqmx;
 
 pub use backend::{DeviceIdentity, NiBackend};
 pub use clock::{
     resolve_clock, selftest_clock_row, ClockKey, ClockRow, ProvenClockConfig, PROVEN_SHARED_CLOCK,
 };
 pub use config::{
-    plan_from_table, plan_from_table_on, AiAssign, AiDeviceLimit, AiInterface, AoAssign, NiConfig,
+    plan_from_table, plan_from_table_on, AiAssign, AiDeviceLimit, AiInterface, AoAssign,
+    AoDeviceRanges, NiConfig,
 };
 pub use enumerate::{enumerate, enumerate_with, SysQuery};
 pub use error::NiError;

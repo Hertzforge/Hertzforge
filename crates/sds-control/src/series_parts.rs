@@ -3,9 +3,10 @@
 //! simulator and reads what they would give from a folder. docs/series.md ("What Is
 //! Prepared") says what the real ones must provide.
 
-use crate::series::runner::ModelReport;
+use crate::series::runner::{words, ModelReport};
 use crate::series::{Outcome, Tailored};
 use crate::series_record::read_json;
+use hertzforge_article_model::header::MadeBy;
 use hertzforge_article_model::ledger::Verdict;
 use hertzforge_article_model::ArticleModel;
 use serde_json::Value;
@@ -30,8 +31,8 @@ pub trait SeriesParts: Send + Sync {
     fn revision(&self, at: &Path, test: usize) -> Result<Tailored, String>;
 }
 
-/// What the series is told of the model in `folder`.
-pub fn report(folder: &Path, closing: Option<Verdict>) -> Result<ModelReport, String> {
+/// What the series is told of the model in `folder`, with how its own closing survey read.
+pub fn report(folder: &Path) -> Result<ModelReport, String> {
     let model = ArticleModel::read(folder).map_err(|e| e.to_string())?;
     let h = model.header();
     Ok(ModelReport {
@@ -39,9 +40,32 @@ pub fn report(folder: &Path, closing: Option<Verdict>) -> Result<ModelReport, St
         source: h.provenance.source,
         design: h.identity.design.name.clone(),
         unit: h.identity.unit.as_ref().map(|u| u.serial.clone()),
-        closing,
+        closing: (h.surveys.closing_reading.as_ref()).map(|r| h.surveys.gates.judge(r)),
         highest_db: Some(h.validity.highest.overall_db),
     })
+}
+
+/// What a person is told before they sign for the model in `folder`, when Model Finder did not
+/// find the article after its climb as it was before.
+pub fn closing_words(folder: &Path) -> Option<String> {
+    let model = match ArticleModel::read(folder) {
+        Ok(m) => m,
+        Err(e) => return Some(format!("The model cannot be read: {e}")),
+    };
+    let h = model.header();
+    let read = match &h.surveys.closing_reading {
+        Some(r) => match h.surveys.gates.judge(r) {
+            Verdict::Current => return None,
+            v => format!("read {}", words(v)),
+        },
+        None if h.provenance.made_by == MadeBy::ModelFinder => "was not made".into(),
+        None => return None,
+    };
+    Some(format!(
+        "The closing check of the climb that measured this model {read}: the article was not shown \
+         to be after the climb what it was before it. The series does not stop for that, so decide \
+         here whether to use this model or to measure the article again."
+    ))
 }
 
 /// The stand-in: `series.json`, the model in `model/`, the revision of test `n` (from 1) in
@@ -66,7 +90,8 @@ impl SeriesParts for Prepared {
             }
             let closing = serde_json::from_value(said["closing"].clone())
                 .map_err(|e| format!("model_finder.json: {e}"))?;
-            Ok(Outcome::Model(report(&at.join("model"), closing)?))
+            let model = report(&at.join("model"))?;
+            Ok(Outcome::Model(ModelReport { closing, ..model }))
         };
         found().unwrap_or_else(|why| Outcome::Failed { why })
     }
@@ -92,5 +117,22 @@ impl SeriesParts for Prepared {
     fn revision(&self, at: &Path, test: usize) -> Result<Tailored, String> {
         let path = at.join("revisions").join(format!("{}.json", test + 1));
         serde_json::from_value(read_json(&path)?).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Told nothing of it, the report of a series said that the model had no closing check.
+    #[test]
+    fn a_stored_model_says_how_its_own_closing_survey_read() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let of = |name: &str| report(&golden.join(name)).unwrap().closing;
+        assert_eq!(of("article_model"), Some(Verdict::Current));
+        assert_eq!(of("article_model_partial"), None);
+        // Said before the signature only where it was not Current, and only of a climb.
+        assert_eq!(closing_words(&golden.join("article_model_climb")), None);
+        assert_eq!(closing_words(&golden.join("article_model_partial")), None);
     }
 }

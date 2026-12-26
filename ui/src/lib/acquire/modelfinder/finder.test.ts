@@ -7,7 +7,7 @@ import { FINDER_END_REASONS, type FinderPlan, type FinderBurstSpectra, type Find
 import type { ChannelRow } from '$lib/protocol/types';
 import { refusalFacts, refusalTitle } from '../words';
 import { newBreakpoint } from '../setup';
-import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, fromFinderConfig, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
+import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, fitLines, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, fromFinderConfig, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
 import { timeWords } from '$lib/model/modelWords';
@@ -39,6 +39,22 @@ describe('the Model Finder setup', () => {
 		expect(c.channels.limits).toEqual([{ channel: 4, ceiling: 0.02 }]);
 		expect(c.levels?.ceiling_percent).toBe(75);
 		expect('law' in c).toBe(false);
+	});
+
+	it('takes the lines of the tests its station runs, until a person or a setup says others', () => {
+		const lines = (d: ReturnType<typeof defaultFinderSetup>, drives: number) => {
+			fitLines(d, drives);
+			return [d.estimation.fs_hz, d.estimation.n_pts];
+		};
+		const d = defaultFinderSetup();
+		expect([lines(d, 1), lines(d, 4), lines(d, 0), lines(d, 1)]).toEqual([[8192, 8192], [12800, 16384], [12800, 16384], [8192, 8192]]);
+		// typed, and they stay, even as the other station's
+		d.estimation = { fs_hz: 12800, n_pts: 16384 };
+		expect([lines(d, 1), lines(d, 4), lines(d, 1)]).toEqual(Array(3).fill([12800, 16384]));
+		// one that came with a setup, or from an older shell, is nobody's default
+		const c = toFinderConfig(defaultFinderSetup(), ROWS, [{} as never]);
+		expect(lines(fromFinderConfig(c), 4)).toEqual([8192, 8192]);
+		expect(lines(mergeFinderSetup({ estimation: { fs_hz: 8192, n_pts: 8192 } }), 4)).toEqual([8192, 8192]);
 	});
 
 	it('asks for a reference from one table for every control or one each, independent of each other', () => {
@@ -94,6 +110,7 @@ describe('the Model Finder setup', () => {
 	it('warns of a band cut by the sample rate, a climb under the survey and a limit under the noise', () => {
 		const d = defaultFinderSetup();
 		expect(localWarnings(d, ROWS, null)['estimation.fs_hz']).toBeUndefined();
+		d.estimation.fs_hz = 4096;
 		d.tests[0].tables = { all: [newBreakpoint(20, 'psd', 0.001), newBreakpoint(2000, 'psd', 0.001)] };
 		expect(localWarnings(d, ROWS, null)['estimation.fs_hz'][0]).toBe('A test goes to 2000 Hz and this sample rate measures only to 1600 Hz, so the part above it is left out. Use 5120 Hz or more to keep it.');
 		const line = (part: string, response_percent: number) => ({ part, response_percent }) as FinderPlan['rows'][number];
@@ -118,6 +135,18 @@ describe('the Model Finder setup', () => {
 		expect(said()).toEqual([]);
 		const mine = defaultFinderSetup();
 		mine.tests[0].example = false;
+		expect(isExample(mine.tests[0])).toBe(false);
+	});
+
+	it('still marks as examples the values an earlier version filled in', () => {
+		const earlier = () => [newBreakpoint(20, 'psd', 0.001), newBreakpoint(80, 'slope', 3), newBreakpoint(500, 'psd', 0.004), newBreakpoint(1000, 'slope', -3)];
+		const kept = { ...newTest('Qualification'), tables: { all: earlier() } };
+		const d = mergeFinderSetup(JSON.parse(JSON.stringify({ estimation: { fs_hz: 4096, n_pts: 4096 }, tests: [kept] })));
+		expect(isExample(d.tests[0])).toBe(true);
+		expect(localWarnings(d, ROWS, null)['series.0.example'][0]).toContain('still has example values');
+		d.tests[0].tables.all[3].freq_hz = 900;
+		expect(isExample(d.tests[0])).toBe(false);
+		const mine = mergeFinderSetup({ tests: [{ ...kept, example: false }] });
 		expect(isExample(mine.tests[0])).toBe(false);
 	});
 
@@ -215,6 +244,15 @@ describe('a gauge that fell, and a hold left open', () => {
 		expect(CONTINUE_WORDS.control_gauge).toContain('No higher level');
 	});
 
+	it('suspects a sharp resonance and no gauge when one line read over its limit in the opening survey', () => {
+		const said = endWords({ outcome: 'failed', reason: 'survey_line_over', part: 'opening_survey_1' }, [], undefined, null);
+		expect(said.title).toBe('Failed: One Line Read Over Its Limit in the Opening Survey');
+		expect(said.next).toContain('a sharp resonance there is the likely cause');
+		expect(said.next).toContain('Set Frame to 8192 samples');
+		expect(said.next).not.toMatch(/cable|sensitivity/);
+		expect(endWords({ outcome: 'failed', reason: 'control_gauge' }, [], undefined, null).next).toBe("Check that gauge, its cable and its channel's sensitivity. Then start again.");
+	});
+
 	it('says of every hold an end can leave open why, and what a person does', () => {
 		const schema = JSON.parse(readFileSync(`${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/protocol.schema.json`, 'utf-8'));
 		const names = schema.$defs.modelFinderEnd.properties.hold.oneOf[0].properties.what.enum as never[];
@@ -274,7 +312,9 @@ describe('words, shapes and lines', () => {
 		expect(playingNow({ ...PLAYING, part: 'noise', playing: null })?.line).toContain('drives at zero');
 		expect([overWords(-7.5), overWords(1.25)]).toEqual(['7.5 dB under', '1.3 dB over']);
 		// not called the highest: a reading over fewer frames may be higher and further from a cut
-		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`)).toBe('Nearest to a cut while it played: 1, Base, 8.0 dB under its limit at 92 Hz, averaged over 5 frames so far.');
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`, true)).toBe('Nearest to a cut while it played: 1, Base, 8.0 dB under its limit at 92 Hz, averaged over 5 frames so far.');
+		// A burst that is over is not "so far".
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 32 }, () => 'Base')).toMatch(/averaged over 32 frames\.$/);
 		expect(nearestCut({ over_db: 2, channel: 1, hz: 92 }, () => 'Base')).toBe('Nearest to a cut while it played: Base, 2.0 dB over its limit at 92 Hz.');
 	});
 
@@ -286,7 +326,7 @@ describe('words, shapes and lines', () => {
 		expect(JSON.parse(listed)).toEqual([...FINDER_END_REASONS, null]);
 		expect(Object.keys(END_REASON_WORDS).sort()).toEqual([...FINDER_END_REASONS].sort());
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
-		expect(new Set(titles).size).toBe(17);
+		expect(new Set(titles).size).toBe(19);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
 		expect(endWords({ outcome: 'aborted', reason: null }, [], undefined, null).title).toBe('Aborted on Command');
 		// a limit gauge dead at a survey is not one that fell in the climb: the first left no model

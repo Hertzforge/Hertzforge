@@ -46,6 +46,12 @@ LEDGER = str(GOLDEN / 'model_ledger.json')
 MODEL = str(GOLDEN / 'article_model')
 
 
+@pytest.fixture(autouse=True)
+def _data_root(tmp_path, monkeypatch):
+    """A model's page looks for its copies in the data folder: never the real one here."""
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(tmp_path / 'data_root'))
+
+
 def _ask(*requests):
     return asyncio.run(_exchange(list(requests)))
 
@@ -288,6 +294,28 @@ def test_a_model_in_a_folder_with_no_ledger_has_not_been_checked(tmp_path):
     assert request('article_model.timeline', {'path': str(folder)})['checks'] == []
     shutil.copy(LEDGER, article_model.ledger_path(folder))
     assert request('article_model.timeline', {'path': str(folder)})['own'] == 3
+
+
+def test_a_model_says_which_of_its_copies_were_checked(tmp_path, monkeypatch, validate):
+    root = tmp_path / 'data'
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(root))
+    made = shutil.copytree(MODEL, root / 'climb' / 'model')
+    prepared = shutil.copytree(MODEL, root / 'prepared' / 'bracket' / 'model')
+    asked = {'path': str(made)}
+    assert request('article_model.timeline', asked)['copies'] == []
+    # The checks of the series' copy are not this one's, and this one tells of them.
+    shutil.copy(LEDGER, article_model.ledger_path(prepared))
+    said = request('article_model.timeline', asked)
+    validate(said, 'articleModelTimeline')
+    assert said['checks'] == []
+    assert said['copies'] == [{
+        'folder': str(prepared), 'checks': 4, 'when': '2026-12-25 04:26 UTC',
+        'verdict_words': 'Compared Only', 'setup': 'other_unit', 'setup_words': 'Another unit'}]
+    # What a copy brought along is no check of its own, and it does not tell of itself.
+    shutil.copy(LEDGER, article_model.ledger_path(made))
+    assert request('article_model.timeline', asked)['copies'] == []
+    pathlib.Path(article_model.ledger_path(made)).write_text('no ledger', encoding='utf-8')
+    assert request('article_model.timeline', {'path': str(prepared)})['copies'] == []
 
 
 @pytest.mark.parametrize('params, project, code, message', [

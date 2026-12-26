@@ -11,16 +11,43 @@ exposed to.
 any other station (`docs/model-finder-service.md`). Its screens are described in
 `docs/model-finder-screens.md`. See What Is Not Proven.
 
-In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
-must all be true before that changes, and none of them is yet:
+**Model Finder reports what it played; it does not certify any level as safe for another signal.** Two
+things are not bounded by any protection, in size or in time:
 
-1. This guide states the limits on articles with two states as limits, and a ceiling that a person typed
-   bounds what the climb plays. (**Not met yet.** The typed ceiling is not built.)
-2. The climb itself has passed on a bench, in an electrical loopback.
+- **A jump between two states at one drive level can not be foreseen.** It is cut when it is seen. The largest
+  jumps scored, of 20 and 28 dB, were ended with 6 s at 10 dB or more over.
+- **A moderate excess, 5 to 8 dB on one lightly damped line with several drives, is not cut at once.** In the
+  scored experiment one burst stayed 6 dB or more over for about 10 s before the running spectrum cut it.
+
+The ceiling a person types for the article bounds what the climb plays, and bounds neither of these. It holds
+the level asked for and predicted from the model in hand: a gauge can still read over it. See The Over-Test
+Experiment. Two limits of the typed ceiling itself:
+
+- **It bounds the predicted response, not volts.** The drive that gives that response comes from the model, so
+  a model that reads the article too low asks for more voltage under the same ceiling. What bounds the voltage is each
+  drive's own ceiling, in the channel setup.
+- **Lowering it during a burst is not at once.** The engine reads the ceiling once a step, and a step plays one
+  frame length. Up to one frame length can still play at the old level, and then the drives take 0.4 seconds to
+  fall: with the filled-in setup up to 1.4 s in all on one drive and 1.7 s on several. **Abort** stops the
+  drives at once.
+
+In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
+must all be true before that changes, and the third is not yet:
+
+1. This guide states two limits as limits: a jump between two states at one drive level can not be foreseen
+   by any protection, and a moderate excess of 5 to 8 dB with several drives can last about 10 seconds
+   before it is cut. A typed ceiling bounds what the climb itself plays. (The limits are stated above, and
+   the typed ceiling is built. An earlier form of this condition asked for an over-test experiment that kept to every line. It
+   was scored and did not: one burst stayed 6 dB or more over for 10 s against a line of 8. No further
+   experiment is planned. See The Over-Test Experiment.)
+2. The climb itself has passed on a bench, in an electrical loopback. (Done on 2026-12-25, on a data acquisition
+   chassis with its outputs wired to its inputs, no shaker and no article. What it showed, and what a wire can not
+   show, is under What Is Not Proven.)
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
    choosing, at a ceiling the owner sets.
 4. On hardware the climb never plays above a ceiling that a person typed for that article, and this guide
-   says that Model Finder reports what it played and does not certify a level for another signal.
+   says that Model Finder reports what it played and does not certify a level for another signal. (Built and
+   tested behind the refusal: `docs/model-finder-service.md`, The Ceiling for the Article.)
 
 Meeting them is not itself leave to open the gate.
 
@@ -161,6 +188,20 @@ gone in 0.4 seconds. They do not stop in one step. A step leaves all that a ligh
 resonance ringing at the resonance: on one simulated structure whose burst stood 1 dB under its limits, the
 stop alone brought a line to 9 dB over. A trip, an overload and an abort still stop the drives at once.
 
+**The same in seconds.** The looks are tied to the frame, so closer lines make every one of them later:
+
+| | One drive, as filled in | Several drives, as filled in | One drive, 0.5 Hz lines set by hand |
+|---|---|---|---|
+| Lines | 1 Hz apart | 0.78 Hz apart | 0.5 Hz apart |
+| The look at the end of each frame length | Every 1.0 s | Every 1.28 s | Every 2.0 s |
+| The looks inside a frame length | Every 0.125 s | Every 0.16 s | Every 0.25 s |
+| The fall of the drives after a cut | 0.4 s | 0.4 s | 0.4 s |
+
+These are the times between looks. An excess that needs several frames to tell from scatter is cut only after
+those frames, so its time grows with the frame too. The frame in seconds is one over the line spacing in Hz: half the
+spacing doubles the first two rows, and the time of every survey and burst. A Mixed Mode test of an article with a
+resonance narrower than 3 Hz needs the last column: `docs/model-finder-screens.md`, Setup.
+
 **The first frames.** A spectrum averaged over few frames scatters: one frame of a random signal
 that sits exactly at its limit reads more than 10 dB over it on some of its lines. So there are two
 readings.
@@ -218,7 +259,9 @@ around it, so an anti-resonance in the model cannot call for a spike.
 
 The response comes some samples after its drive: what the station holds in its buffers, and the article's own answer. The
 drives are moved by that delay before they are paired with the responses. It is found in the first survey, on the last 8192
-samples however short the frame, and can be up to 4096 samples. Until the record is that long the survey does not start to
+samples however short the frame, and can be up to 4096 samples more than the drive the station holds itself. A station that holds drive
+itself starts its outputs a few milliseconds apart from its inputs, by another amount at each start; there the delay is found again at the start of every
+survey and burst. Until the record is that long the survey does not start to
 average, which takes 8 seconds at 1024 Hz. After every change of level the engine waits one frame length, or twice the delay
 when that is longer.
 
@@ -296,6 +339,10 @@ the cut bursts included. When a budget is set, no burst starts that would take t
 closing survey still to come. A half step counts like any other burst. Without a budget of its own the run may
 come to three times its plan. The count of bursts is limited too.
 
+**The time driven** (`time_s` of a survey or a burst, and `clock.driven_s`) is what the station was given to play and its
+ramp to zero. After a fault inside the service itself (a panic) both stop at the last whole step and can read low
+(`docs/run-folder.md`).
+
 **The dose over the limit** is told for every burst that was ever over: how long the worst line was over its
 full-level limit, and that time as seconds at the limit, each second weighted by the amplitude to the power 4 and to the
 power 8. Two exponents are given because the right one depends on the material and the joint, and the higher one counts a short
@@ -341,7 +388,7 @@ of its level or survey.
 
 ## What Is Not Proven
 
-Every figure here is from simulation. Where a figure is from structures used for development it says so; the
+Every figure here is from simulation, but for those of the electrical loopback under What Is Not Proven. Where a figure is from structures used for development it says so; the
 others were scored on seeds chosen, and against lines fixed, before the run.
 
 - **The worst single line of a burst is not bounded in general, and cannot be.** An independent review found this, and it
@@ -379,8 +426,21 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   resonances are steep and lightly damped: on 9 of 12 of those a change in the last bit of one sample grew to 8 to 61 percent of the response. A real station will not repeat like that.
   Read the levels and the verdicts of a run, not the end of a single burst, and expect a second run to take other steps to the same model.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
-  their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
-  been made.
+  their gauges are clean. Nothing has been run on a real article or a shaker.
+- **The climb has run on hardware only into a wire.** On 2026-12-25 it was run twice on a data acquisition chassis in electrical
+  loopback, outputs wired to inputs, with no shaker and no article, by a build made for the bench only that is in no release. Both
+  climbs completed, with six levels, each as predicted. The level played was within 0.134 dB of the level asked for, and the stored
+  response within 0.035 dB of the stored model. A stop was quiet 1.16 s after it was asked for, an abort in 0.29 s, and
+  an overload cut the drives and named its channel. A wire shows nothing about an article that changes with level: none of the
+  figures above for such structures is any better known for it.
+- **The range in the channel table is not a limit on the drive.** A data acquisition chassis opens each output at the
+  widest range the output has, whatever the row says, and refuses by name, when the station arms, a row whose range in volts (Range x
+  Sensitivity) is more than that. A sample past the output's own range is held at it, and the count is in the service log. Nothing
+  cuts the drive at the row. Of the test modules that drive, only Explorer, Playback and
+  Modal Test refuse a drive ceiling over the number in the row's Range; Model Finder and every other one do not. What limits the drive here is each drive's own ceiling in the
+  configuration, the ceiling a person types for the article, and the protections above.
+- **The time a run says it drove for is exact only for a part that ended by itself or by a stop.** After an abort, a trip or a fault
+  it is the most the station can have played: what it had accepted, of which it then dropped the rest.
 - **A closing survey that sets a gauge aside says nothing of the article at that gauge.** A resonance that only that gauge sees and that moved out of the band reads the same as a gauge that came off.
 - **The closing survey reports a difference and its size. It can not tell an article that comes back slowly from one that was changed for good.** It waits 300 seconds of
   drive at most. An article that has not begun to come nearer by then reads as different at the end of the run, whatever it does later; a survey taken again later shows it. One that was changed for
@@ -450,7 +510,8 @@ What it means for a user:
 - **On such an article a level that Model Finder reached is not shown to be safe for another signal.** One level was
   completed at 0.43 dB under its limit and judged as predicted. Played again with another signal it read 15.6 dB over.
 
-Model Finder stays on the simulator.
+No further experiment is planned. What was found is stated as limits at the top of this page, and Model Finder stays
+on the simulator until all four conditions there are met.
 
 The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found, so
 these figures are those of the scored engine only. How many real articles are like the difficult structures is not known.

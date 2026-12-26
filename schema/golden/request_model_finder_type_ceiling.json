@@ -1,0 +1,10 @@
+{
+ "type": "request",
+ "id": 234,
+ "method": "model_finder.set_ceiling",
+ "params": {
+  "ceiling_percent": 50,
+  "reason": "The ceiling for this article.",
+  "operator": "A. Person"
+ }
+}

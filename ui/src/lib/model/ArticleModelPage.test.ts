@@ -9,6 +9,7 @@ import type { ArticleModelCheck, ArticleModelTimeline } from '$lib/protocol/arti
 import ArticleModelPage from './ArticleModelPage.svelte';
 import { goldenAnswer, overlay } from './articleModelFixtures';
 import { ArticleModelStore } from './articleModelStore.svelte';
+import { DAMPING_AS_READ } from './modelWords';
 
 async function page(over: Record<string, unknown> = {}, act: (s: ArticleModelStore) => void = () => {}) {
 	const store = new ArticleModelStore({
@@ -46,7 +47,9 @@ describe('the article model page', () => {
 		const { html, text } = await page();
 		expect(html).toContain('data-testid="model-tracks"');
 		expect(text).toContain('-2.00 Hz (-2.08%)');
-		expect(text).toMatch(/8\.50\s+\+0\.50/);
+		expect(text).toContain('8.50');
+		expect(text).not.toContain('+0.50');
+		expect(text).toContain(DAMPING_AS_READ);
 	});
 
 	it('says so plainly when the model has no resonance table, and draws no empty plot', async () => {
@@ -73,6 +76,14 @@ describe('the article model page', () => {
 		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
 		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, abrupt: [], abrupt_words: null } } })).text).not.toContain('Jumped');
 		expect((await page()).html).not.toContain('model-climb');
+	});
+
+	it('says who typed the ceiling, the highest level played and what the levels do not certify', async () => {
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, left_out: [], notes: [], closing: null, again: [], typed_words: 'Ceiling typed by A. Person: 50% of the highest test. Highest level played: 50%.', means: 'It does not certify any level as safe for another signal.' };
+		const { text } = await page({ read: { ...goldenAnswer('read'), climb } });
+		expect(text).toContain(climb.typed_words);
+		expect(text).toContain(climb.means);
+		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, typed_words: null } } })).html).not.toContain('model-typed-ceiling');
 	});
 
 	it('says what the end of the run broke off is not finished and left out, in words and in the time driven', async () => {
@@ -114,7 +125,14 @@ describe('the article model page', () => {
 		expect(golden.text).toContain('No test has run from this model.');
 		const used = [{ seq: 3, when: '2026-12-24 04:26 UTC', run: { run_uid: 'later', test: 'mimo_random' }, source: 'SIM', person: 'A. Operator' }];
 		expect((await page({ timeline: { ...timeline, used } })).text).toMatch(/MIMO Random, later\s*, let go on by A\. Operator/);
-		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This model has not been checked since it was made.');
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This copy of the model has not been checked since it was made.');
+	});
+
+	// A series checks its own copy of the model, and this page said only that the model had not been checked.
+	it('says where another copy of the model was checked', async () => {
+		const copies = [{ folder: '/data/prepared/model', checks: 6, when: '2026-12-25 04:26 UTC', verdict_words: 'Drifted', setup: 'same', setup_words: 'Same unit and setup' }];
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [], copies } })).text).toMatch(/Another copy of this model was checked, and its checks are kept with it: 6 checks, the last 2026-12-25 04:26 UTC, Same unit and setup, Drifted\. It is in \/data\/prepared\/model/);
+		expect((await page()).text).not.toContain('Another copy');
 	});
 
 	it('shows a refused model as refused, with the reason and nothing else', async () => {

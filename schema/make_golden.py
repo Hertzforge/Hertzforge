@@ -535,7 +535,7 @@ TEXT_GOLDENS = {
             ],
             'report': {'errors': [], 'warnings': [
                 {'reason': 'drive_channel_present', 'channel': 3,
-                 'message': 'channel 3 is a drive output (sensitivity/range are advisory)'},
+                 'message': 'channel 3 is a drive output; a hardware station checks Range x Sensitivity at arming'},
             ]},
         },
     },
@@ -1054,7 +1054,7 @@ MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds unti
 MODEL_TIMES = {
     'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
     'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
-               'step takes about 54 s. What step is for is a verdict on the test article before the '
+               'Step takes about 54 s. What Step is for is a verdict on the test article before the '
                'test: the run also holds for the check, so it may start no sooner.'}
 
 #: How loud that burst is, beside the test.
@@ -7101,7 +7101,7 @@ def _article_model_resonances() -> dict:
         encoding='utf-8'))['levels']
     reached = [level['reached']['overall_db'] for level in levels]
     change = {'f_hz': -2.0, 'f_percent': 100.0 * (94.0 / 96.0 - 1.0),
-              'damping_ratio': 0.085 - 0.08}
+              'told_percent': None, 'changed': None, 'damping_ratio': 0.085 - 0.08}
     return {**_MODEL_HEAD, 'made': True,
             'levels': [{'level': i, 'reached_db': db, 'state': 'found'}
                        for i, db in enumerate(reached)],
@@ -7179,7 +7179,7 @@ def _article_model_timeline() -> dict:
                         'whole_band_median': reading['whole_band_median'],
                         'current_below': 0.063, 'changed_above': 0.147}})
     return {**_MODEL_HEAD, 'newer': False, 'verdict': 'drifted', 'verdict_words': 'Drifted',
-            'own': 3, 'checks': checks, 'used': []}
+            'own': 3, 'checks': checks, 'used': [], 'copies': []}
 
 
 ARTICLE_MODEL_TEXT_GOLDENS = {
@@ -7668,7 +7668,8 @@ MODEL_FINDER_HELD = {
     'repeat': {'reading': 1.5, 'noise': 1.25, 'current_below': 5.0, 'changed_above': 10.0},
     'bursts': [_mf_burst(1, -6.0, 0.375, _MF_SMOOTH, -6.5), _mf_burst(2, -3.0, 0.53125, _MF_ABRUPT, -3.5)],
     'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 134.0, 'level_db': -3.0,
-                    'change_percent': -6.25, 'survey_damping_percent': 1.25, 'damping_percent': 2.0,
+                    'change_percent': -6.25, 'told_percent': 0.5,
+                    'survey_damping_percent': 1.25, 'damping_percent': 2.0,
                     'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
                                  {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5},
                                  {'level_db': -3.0, 'hz': 134.0, 'damping_percent': 2.0}]}],
@@ -7737,12 +7738,32 @@ MODEL_FINDER_FAILED = {
 
 _MF_GAUGE_FELL = 'Control gauge 1 read 20 dB under what the levels before predict.'
 
+#: `model_finder.status` while a run on a station that needs a ceiling a person typed is held,
+#: after the person lowered it once.
+MODEL_FINDER_TYPED_CEILING = {
+    **MODEL_FINDER_HELD,
+    'ceiling': {
+        'percent': 75.0,
+        'changed': {'by': 'A. Person at Control Room (controller)', 'at_unix': _MF_START - 60,
+                    'reason': 'The ceiling for this article.'},
+        'needed': True,
+        'typed': {
+            'for': {'design': 'Bracket', 'part_number': 'B-1', 'unit': '0007',
+                    'setup_sha256': 'sha256:' + '3c' * 32},
+            'given': [{'percent': 75.0, 'by': 'A. Person', 'seat': 'Control Room (controller)',
+                       'reason': 'The ceiling for this article.', 'at_unix': _MF_START - 60},
+                      {'percent': 60.0, 'by': 'A. Person', 'seat': 'Control Room (controller)',
+                       'reason': 'Lowered while it was held.', 'at_unix': _MF_START + 140}],
+            'highest_percent': 53.125}},
+}
+
 #: `model_finder.status` while a control gauge that fell holds the run.
 MODEL_FINDER_GAUGE_HELD = {
     **MODEL_FINDER_HELD,
     'bursts': [MODEL_FINDER_HELD['bursts'][0], {**MODEL_FINDER_HELD['bursts'][1], 'verdict': None}],
     'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 141.0, 'level_db': -6.0,
-                    'change_percent': -1.5, 'survey_damping_percent': 1.25, 'damping_percent': 1.5,
+                    'change_percent': -1.5, 'told_percent': 0.5,
+                    'survey_damping_percent': 1.25, 'damping_percent': 1.5,
                     'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
                                  {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5}]}],
     'hold': {'what': 'control_gauge',
@@ -7916,6 +7937,11 @@ MODEL_FINDER_TEXT_GOLDENS = {
         'type': 'request', 'id': 222, 'method': 'model_finder.set_ceiling',
         'params': {'ceiling_percent': 90, 'reason': 'The qualification level is the one in doubt.'},
     },
+    'request_model_finder_type_ceiling': {
+        'type': 'request', 'id': 234, 'method': 'model_finder.set_ceiling',
+        'params': {'ceiling_percent': 50, 'reason': 'The ceiling for this article.',
+                   'operator': 'A. Person'},
+    },
     'request_model_finder_set_protection': {
         'type': 'request', 'id': 223, 'method': 'model_finder.set_protection',
         'params': {'protection': 'widened_dips', 'on': False,
@@ -7988,6 +8014,10 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_next': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 404, 'data': MODEL_FINDER_NEXT,
+    },
+    'event_model_finder_typed_ceiling': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 421,
+        'data': MODEL_FINDER_TYPED_CEILING,
     },
     'event_model_finder_earlier_hold': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 396,
@@ -8441,7 +8471,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.4', 'working_s': 2.0}) + '\n')
+         'interface': '1.5', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

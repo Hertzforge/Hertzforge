@@ -8,7 +8,7 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
-	import { fuzzyMatch, highlightRuns } from './fuzzy';
+	import { fuzzyMatch, highlightRuns, listRank } from './fuzzy';
 	import Icon, { type IconName } from './Icon.svelte';
 
 	interface Props {
@@ -225,8 +225,8 @@
 			if (t) scored.push({ cmd, titleIdx: t.indices, score: t.score });
 			else if (k) scored.push({ cmd, titleIdx: [], score: k.score * 0.4 - 5 });
 		}
-		// Runnable commands first, then by score; group order breaks ties.
-		const rank = (r: Row) => (r.cmd.disabledReason ? -1000 : 0) + r.score - GROUP_ORDER.indexOf(r.cmd.group) * 0.5;
+		// Group order breaks ties.
+		const rank = (r: Row) => listRank(r.score, !!r.cmd.disabledReason) - GROUP_ORDER.indexOf(r.cmd.group) * 0.5;
 		if (q) scored.sort((a, b) => rank(b) - rank(a));
 		else scored.sort((a, b) => GROUP_ORDER.indexOf(a.cmd.group) - GROUP_ORDER.indexOf(b.cmd.group));
 		return scored.slice(0, 60);

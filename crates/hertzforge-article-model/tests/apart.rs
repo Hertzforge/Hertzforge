@@ -58,6 +58,7 @@ fn read(measured: &[Complex64]) -> [check::Check; 2] {
         resonances: &[],
         gates: Gates::default(),
         setup: SetupState::Same,
+        sample_s: 1.0 / 4096.0,
     };
     [check::check(&input).unwrap(), check(&input).unwrap()]
 }

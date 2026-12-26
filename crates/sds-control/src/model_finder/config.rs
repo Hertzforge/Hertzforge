@@ -6,6 +6,7 @@
 //! one rule holds in both. What a person alone may change, the ceiling over 75 percent
 //! and the protections, is not in the configuration: it comes in as [`Overrides`].
 
+use super::ceiling::Typed;
 use crate::mimo::adapter::{config_of, params_of, reference_on_grid};
 use crate::mimo::model::Stated;
 use crate::mimo::setup::{self, LawInfo, MimoSetup, Reference, SetupContext};
@@ -85,6 +86,8 @@ impl Protection {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Overrides {
     pub ceiling: Option<(f64, Change)>,
+    /// The ceiling as a person typed it for this article, when they gave their name to it.
+    pub typed: Option<Typed>,
     /// In the order of [`Protection::ALL`]: whether it is on, and who said so.
     pub protections: [Option<(bool, Change)>; 3],
 }
@@ -608,6 +611,7 @@ pub fn ready(
         .as_ref()
         .map_or(w.levels.ceiling_percent, |(p, _)| *p)
         / 100.0;
+    cfg.typed_share = o.typed.as_ref().map(|t| t.given.percent / 100.0);
     cfg.ladder_db = w.levels.ladder_db.clone();
     cfg.burst.frames = w.levels.burst_frames;
     // Several drives take more frames to tell apart.

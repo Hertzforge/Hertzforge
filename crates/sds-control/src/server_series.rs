@@ -300,7 +300,8 @@ fn open_hold(why: &str) -> (String, String) {
         "open_hold".to_owned(),
         format!(
             "An earlier hold still waits for a person: {why}. Answer it on the MIMO Random screen: \
-             load the model there, start, and acknowledge the check with your name.",
+             load the model there in the mode Step, start, and acknowledge the check with your \
+             name. A run in Compare plays no check and leaves the hold open.",
         ),
     )
 }
@@ -952,7 +953,7 @@ impl Service {
             let parts = self.series_parts();
             let found = read(move || {
                 let folder = parts.model(&at, &hash)?;
-                Ok::<_, String>((crate::series_parts::report(&folder, None)?, folder))
+                Ok::<_, String>((crate::series_parts::report(&folder)?, folder))
             })
             .await
             .and_then(|r| r);
@@ -1164,7 +1165,19 @@ impl Service {
             };
             tests.push(sheet::of_test(given, i, kept, &shown));
         }
-        Ok(sheet::whole(runner.given(), runner.table(), tests))
+        let prepared = (self.series_slot().loaded.as_ref()).map(|l| l.prepared.clone());
+        let closing = match (&runner.given().model, prepared) {
+            (ModelFrom::Stored { content_hash }, Some(at)) => {
+                let (parts, hash) = (self.series_parts(), content_hash.clone());
+                let folder = move || parts.model(&at, &hash).ok();
+                read(move || folder().and_then(|f| crate::series_parts::closing_words(&f)))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
+        Ok(sheet::whole(runner.given(), runner.table(), closing, tests))
     }
 
     /// A series is carried out on the simulator, and never beside a sequence.
@@ -2447,7 +2460,7 @@ impl Service {
                 read(move || {
                     match parts
                         .model(&at, &hash)
-                        .and_then(|f| crate::series_parts::report(&f, None))
+                        .and_then(|f| crate::series_parts::report(&f))
                     {
                         Ok(m) => Outcome::Model(m),
                         Err(why) => failed(why),

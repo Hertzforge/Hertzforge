@@ -17,6 +17,7 @@ station.
 
 from __future__ import annotations
 
+import glob
 import os
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -25,7 +26,7 @@ import numpy as np
 
 from hertzforge.core import article_model_reading as reading
 from hertzforge.core.article_model import ArticleModel, empty_ledger
-from hertzforge.io import article_model, article_model_convert, article_model_files
+from hertzforge.io import article_model, article_model_convert, article_model_files, data_folder
 
 from . import views as v
 from .descriptors import json_type
@@ -38,6 +39,9 @@ ARTICLE_MODEL_METHODS = ('article_model.read', 'article_model.response',
                          'article_model.levels', 'article_model.resonances',
                          'article_model.exposure', 'article_model.directions',
                          'article_model.timeline')
+
+#: how a ledger's name ends, after the name of its model's folder
+_LEDGER = '.ledger.json'
 
 #: the requests that read a model in a folder (`path`) or in the open project (`object`)
 READS = ('article_model.read', 'article_model.levels', 'article_model.resonances',
@@ -151,7 +155,8 @@ def _read(method: str, given: dict[str, Any], project: Any) -> dict[str, Any]:
     else:
         ledger = _ledger_beside(model, given)
     return {**head, 'newer': article_model.newer_ledger(ledger),
-            **reading.timeline(ledger)}
+            **reading.timeline(ledger),
+            'copies': reading.copies(ledger, _other_copies(model))}
 
 
 def _held(name: str, project: Any) -> ArticleModel:
@@ -173,6 +178,25 @@ def _ledger_beside(model: article_model.ArticleModel,
     if 'ledger' not in given and not os.path.isfile(path):
         return empty_ledger(model.content_hash)
     return article_model.ledger_of(article_model.read_ledger(path), model.content_hash)
+
+
+def _other_copies(model: article_model.ArticleModel) -> dict[str, dict[str, Any]]:
+    """The ledgers of the model's other copies in the data folder, by the copy's
+    folder: beside a run's model, or beside the one a prepared series holds. A
+    ledger that cannot be read is another screen's to tell of."""
+    root = data_folder.data_root()
+    own = None if model.folder is None else os.path.realpath(article_model.ledger_path(model.folder))
+    found = {}
+    for path in sorted({*glob.glob(os.path.join(glob.escape(root), '*', f'*{_LEDGER}')),
+                        *glob.glob(os.path.join(glob.escape(root), '*', '*', f'*{_LEDGER}'))}):
+        if os.path.realpath(path) == own:
+            continue
+        try:
+            found[path.removesuffix(_LEDGER)] = article_model.ledger_of(
+                article_model.read_ledger(path), model.content_hash)
+        except (article_model.ArticleModelError, OSError, ValueError):
+            continue
+    return found
 
 
 def _checked(method: str, params: Any) -> dict[str, Any]:

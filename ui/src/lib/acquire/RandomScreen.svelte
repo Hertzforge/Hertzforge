@@ -172,8 +172,8 @@
 		{abortKeys}
 		bind:heading
 	/>
-	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices"><div class="float"><Notices {acq} /></div></div>
+	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
+	<div class="notices" class:clear={!running}><div class="float"><Notices {acq} /></div></div>
 
 	{#if !running}
 	<div class="tabs" role="tablist" aria-label="Acquire and control sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
@@ -405,6 +405,20 @@
 		position: relative;
 		height: 0;
 		z-index: 40;
+	}
+
+	.notices.clear {
+		height: auto;
+	}
+
+	.notices.clear .float {
+		position: static;
+		margin: 0 auto;
+		transform: none;
+	}
+
+	.notices.clear .float:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
 	}
 
 	.float {
