@@ -75,7 +75,7 @@ window itself.
 
 1. Bendat, J. S., & Piersol, A. G. (2010). *Random Data: Analysis and
    Measurement Procedures*, 4th ed. Wiley. The sampling distribution
-   of an autospectral density estimate and its random error.
+   of a power spectral density estimate and its random error.
 """
 
 from __future__ import annotations

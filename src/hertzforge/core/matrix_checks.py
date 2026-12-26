@@ -121,6 +121,8 @@ import numpy as np
 
 from ..units import UNKNOWN
 from .progress import Ticker
+from .ranges import low_to_high
+from .wording import kind_said
 
 #: the condition number a line is flagged over. An FRF estimate good to
 #: one percent, inverted at a condition number of 100, can give a drive
@@ -435,7 +437,7 @@ def flagged_runs(frequency: np.ndarray, flags: np.ndarray
 def _span_text(runs: list[tuple[float, float]], most: int = 3) -> str:
     """Runs of lines as words: '20 to 85 Hz, 400 Hz and 2 more bands'."""
     parts = [f'{low:.4g} Hz' if low == high else
-             f'{low:.4g} to {high:.4g} Hz' for low, high in runs[:most]]
+             f'{low_to_high(low, high):.4g} Hz' for low, high in runs[:most]]
     if len(runs) > most:
         parts.append(f'{len(runs) - most} more band'
                      f'{"s" * (len(runs) - most != 1)}')
@@ -756,7 +758,7 @@ def read_conditioning(data: Any, records: Any = None, *,
                                 limit=limit, dimension=dimension,
                                 kind='CSD', notes=unit_notes + notes,
                                 progress=progress)
-    raise TypeError(f'a {type(data).__name__} is neither an FRF nor a CSD; '
+    raise TypeError(f'{kind_said(data)} is neither an FRF nor a CSD; '
                     'there is no matrix to condition')
 
 
@@ -1237,7 +1239,7 @@ def read_realizability(psd: Any, records: Any = None, *,
     from .data import Psd
 
     if not isinstance(psd, Psd):
-        raise TypeError(f'a {type(psd).__name__} is not a cross-spectral '
+        raise TypeError(f'{kind_said(psd)} is not a cross-spectral '
                         'density; there is no matrix to judge')
     wanted = (list(range(psd.num_records)) if records is None
               else [int(i) for i in records])
@@ -1414,7 +1416,7 @@ def entries_refusal(channels: Any, pairs: Any, frequencies: Any,
                 'signals has those coherences and phases (the matrix they '
                 f'make has an eigenvalue of {values[0]:.3g} against a '
                 f'largest of {values[-1]:.3g}), at every line from '
-                f'{float(frequencies[0]):g} to {float(frequencies[-1]):g} '
+                f'{low_to_high(float(frequencies[0]), float(frequencies[-1])):g} '
                 'Hz, since the entries do not change with frequency. The '
                 f'nearest entries that hold are {"; ".join(shown)}{more}')
     return None

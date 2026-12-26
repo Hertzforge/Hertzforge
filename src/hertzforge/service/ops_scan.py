@@ -234,7 +234,7 @@ def create_sensors(project: Any, params: dict[str, Any]) -> list[dict]:
         with core_refusals():
             added = project.create_sensors(name)
         readings.append(v.row('Created', f'{added["geometry"]} and {added["channels"]}', None,
-                              'pass'))
+                              'info'))
     else:
         readings.append(v.row('Not created', 'Apply adds the geometry and the channel table',
                               None, 'info'))

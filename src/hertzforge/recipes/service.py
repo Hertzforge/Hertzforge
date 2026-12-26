@@ -4,7 +4,8 @@
 - `recipe.get` `{id, version?}`: one recipe whole (the highest version when none is named);
 - `recipe.run` `{id, version, run, inputs?, parameters?, digest?, max_checks?}`: the recipe run
   on the run folder `run` (and the other run folders `inputs` names), read-only; the verdict
-  with its evidence (`verdict.run_recipe`). The call a sequence's confirm step makes;
+  with its evidence (`verdict.run_recipe`). A recipe that judges a project takes its file as
+  `run`, or no `run` for the project open on the connection. The call a sequence's confirm step makes;
 - `recipe.save` `{recipe}`: a new recipe, or a new version of one, kept in the data folder;
 - `recipe.templates`: the report templates;
 - `recipe.report` `{verdict, template?, narrative?}`: a verdict this service judged, laid out by
@@ -44,8 +45,8 @@ def _only(params: Any, method: str) -> Mapping[str, Any]:
     return params
 
 
-def request(method: str, params: Any) -> dict[str, Any]:
-    """Answer one `recipe.*` request."""
+def request(method: str, params: Any, project: Any = None) -> dict[str, Any]:
+    """Answer one `recipe.*` request; `project` is the one open on the connection."""
     params = _only(params, method)
     try:
         if method == 'recipe.list':
@@ -66,7 +67,8 @@ def request(method: str, params: Any) -> dict[str, Any]:
                 raise bad_request('recipe.run "inputs" maps an input\'s name to a run folder')
             return verdict.run_recipe(params.get('id'), params.get('version'), params.get('run'),
                                       params.get('parameters'), inputs,
-                                      digest=params.get('digest'), max_checks=max_checks)
+                                      digest=params.get('digest'), max_checks=max_checks,
+                                      project=project)
         if method == 'recipe.save':
             kept = recipes.save(params.get('recipe'))
             return {'id': kept.id, 'version': kept.version, 'digest': kept.digest}

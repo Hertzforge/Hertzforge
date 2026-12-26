@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import MORE, derived_set, more_histories
@@ -206,7 +208,7 @@ def frame_regions(averaging: Any, rate: float, origin: float) -> list[dict]:
     bounds = averaging.frame_bounds(rate, origin)
     if len(bounds) > MOST_FRAMES_SHADED:
         return [v.region(bounds[0][0], bounds[-1][1], 'frame',
-                         f'{len(bounds)} frames, {bounds[0][0]:g} to {bounds[-1][1]:g} s')]
+                         f'{len(bounds)} frames, {low_to_high(bounds[0][0], bounds[-1][1]):g} s')]
     levels, rows = averaging.levels(rate)
     n = int(averaging.frame_length)
     shape = np.asarray(window_shape(averaging.window, n, averaging.window_parameter),
@@ -216,7 +218,7 @@ def frame_regions(averaging: Any, rate: float, origin: float) -> list[dict]:
     # as the shading weighs the record: a flat top's small negative lobes draw as none
     weights = [round(float(w), 4)
                for w in np.clip(shape[at] / peak if peak > 0 else shape[at], 0.0, 1.0)]
-    return [v.region(a, b, 'frame', f'Frame {k + 1}, {a:g} to {b:g} s',
+    return [v.region(a, b, 'frame', f'Frame {k + 1}, {low_to_high(a, b):g} s',
                      window=weights, level=levels[k], rows=rows)
             for k, (a, b) in enumerate(bounds)]
 
@@ -272,6 +274,8 @@ def _own_averaging(project: Any, name: str) -> None:
 def _store_averaging(project: Any, name: str, averaging: Any) -> None:
     """An averaging stored on a history and journaled, and given to the
     histories of transformed responses made from it."""
+    with core_refusals():
+        project.check_not_issued(name)
     project[name].averaging = averaging
     project.record_setting(name, 'averaging', averaging)
     # journaled as the call a script makes after assigning one, and only
@@ -564,6 +568,8 @@ def set_filter(project: Any, params: dict[str, Any]) -> list[dict]:
     record = _shown(history, name, params)
     more = more_histories(params)
     if params.get('keep'):
+        with core_refusals():
+            project.check_not_issued(name)
         history.filtering = filtering
         project.record_setting(name, 'filtering', filtering)
         if more:
@@ -618,7 +624,7 @@ def truncation_said(history: Any, truncation: Any) -> str:
     times = np.asarray(history.abscissa, dtype=float)
     kept = int(np.count_nonzero((times >= truncation.start) & (times <= truncation.stop)))
     if truncation.start <= first and truncation.stop >= last:
-        return (f'the whole record, {first:g} to {last:g} s: drag an edge of the span, or '
+        return (f'the whole record, {low_to_high(first, last):g} s: drag an edge of the span, or '
                 'type a start or a stop')
     return (f'{truncation.describe()}: {truncation.stop - truncation.start:g} s of '
             f'{last - first:g} s, {kept:,} of {times.size:,} samples')
@@ -634,8 +640,8 @@ def truncation_regions(name: str, history: Any, truncation: Any, record: int = 1
     first, last = _ends(history)
     start, stop = truncation.start, truncation.stop
     regions = [v.region(a, b, 'cut', label) for a, b, label in (
-        (first, start, f'Cut, {first:g} to {start:g} s'),
-        (stop, last, f'Cut, {stop:g} to {last:g} s')) if b > a]
+        (first, start, f'Cut, {low_to_high(first, start):g} s'),
+        (stop, last, f'Cut, {low_to_high(stop, last):g} s')) if b > a]
     regions.append(v.region(
         start, stop, 'span', 'Kept. Drag an edge, or the middle to slide it',
         v.dragging('project.set_truncation', {'source': name, 'record': record, 'dragged': True},
@@ -670,6 +676,8 @@ def set_truncation(project: Any, params: dict[str, Any]) -> list[dict]:
     if params.get('keep') and start <= first and stop >= last:
         raise refused(f'the span is the whole of {name}, so nothing would be cut: drag an '
                       'edge of the span on the plot, or type a start or a stop')
+    with core_refusals():
+        project.check_not_issued(name)
     history.truncation = truncation
     project.record_setting(name, 'truncation', history.truncation)
     if params.get('keep'):

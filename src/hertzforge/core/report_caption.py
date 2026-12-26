@@ -67,6 +67,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from .limit_words import pair_word
+from .ranges import low_to_high
 
 #: the rows of a caption, in the order they are read: what was
 #: measured and where, what data, how it was analyzed, and against what
@@ -284,7 +285,7 @@ class RecordCaption:
         if self.stretch is None:
             return self.run
         start, stop = self.stretch
-        return f'{self.run}, {start:.4g} s to {stop:.4g} s'
+        return f'{self.run}, {low_to_high(start, stop, ' s'):.4g} s'
 
     def _estimate(self) -> str:
         count = len(self.channels)
@@ -366,8 +367,8 @@ class RecordCaption:
                 said += f', {self.drawn_rms:.3g}{unit} rms as drawn,'
             said += f' against {self.reference_rms:.3g}{unit} rms specified'
             if self.rms_band is not None:
-                said += (f', {self.rms_band[0]:.4g} Hz to '
-                         f'{self.rms_band[1]:.4g} Hz')
+                said += (f', '
+                         f'{low_to_high(self.rms_band[0], self.rms_band[1], ' Hz'):.4g} Hz')
         elif self.not_compared is not None:
             said += f'; not compared: {self.not_compared}'
         return said
@@ -977,7 +978,7 @@ class SrsCaption:
         spacing = ('lines not geometrically spaced' if self.per_octave is None
                    else f'{self.per_octave:.3g} lines per octave')
         if self.band is not None:
-            spacing += f', {self.band[0]:.4g} Hz to {self.band[1]:.4g} Hz'
+            spacing += f', {low_to_high(self.band[0], self.band[1], ' Hz'):.4g} Hz'
         if self.filters is None:
             filtered = NOT_RECORDED
         else:
@@ -1282,7 +1283,7 @@ def sweep_segments(tone: Any) -> tuple[str, ...]:
                      else ('logarithmic', 'oct/min'))
         direction = 'ascending' if f1 > f0 else 'descending'
         out.append(f'{law}, {abs(float(rate)):.4g} {unit}, {direction} '
-                   f'{f0:.4g} Hz to {f1:.4g} Hz')
+                   f'{low_to_high(f0, f1, ' Hz'):.4g} Hz')
     return tuple(out)
 
 
@@ -1415,9 +1416,9 @@ class TimeCaption:
         """
         run = NOT_RECORDED if self.run is None else self.run
         if self.span is not None:
-            run += f', {self.span[0]:.4g} s to {self.span[1]:.4g} s recorded'
+            run += f', {low_to_high(self.span[0], self.span[1], ' s'):.4g} s recorded'
         if self.stretch is not None:
-            run += (f', {self.stretch[0]:.4g} s to {self.stretch[1]:.4g} s '
+            run += (f', {low_to_high(self.stretch[0], self.stretch[1], ' s'):.4g} s '
                     'analyzed')
         rate = (NOT_RECORDED if self.sample_rate is None
                 else f'{self.sample_rate:.6g} Hz')

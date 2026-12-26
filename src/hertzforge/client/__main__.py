@@ -158,7 +158,8 @@ def parser() -> argparse.ArgumentParser:
     _params(op)
     op.add_argument('--preview', action='store_true', help='run it as a preview')
     mcp = commands.add_parser(
-        'mcp', help='serve the control service\'s methods as MCP tools over stdio, one per '
+        'mcp', help='serve the control service\'s methods (with --service analysis, the '
+                    'analysis service\'s) as MCP tools over stdio, one per '
                     'method of the protocol description, on one connection for as long as it '
                     'runs (needs the optional MCP extra: pip install \'hertzforge[mcp]\'). '
                     'It connects only to the agent listener: --url wss://..., --cert and --key '
@@ -264,12 +265,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _mcp(top: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    """The MCP adapter on the control service (`hertzforge.mcp`); its standard output is the
+    """The MCP adapter on the service named, or the control service (`hertzforge.mcp`); its standard output is the
     MCP channel."""
     from hertzforge.mcp.__main__ import connection, run
 
-    if args.service == 'analysis':
-        top.error('the MCP adapter serves the control service')
     return run(args, timeout=args.timeout, **connection(args))
 
 

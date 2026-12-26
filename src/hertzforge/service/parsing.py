@@ -4,34 +4,62 @@ prints it (`1-16 33-48`), so a space never glues two values into one."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
-from .protocol import core_refusals, refused
+from .descriptors import Param
+from .protocol import bad_request, core_refusals, of_param, refused
+
+#: the most ids one typed list names where nothing says how many there are. No model here has a
+#: list this long to pick by hand, and a run of digits typed too many would fill the memory
+MOST_IDS = 2_000_000
 
 
-def parse_id_runs(text: str, what: str = 'an id') -> list[int]:
-    """'1-3, 7 9-10' as [1, 2, 3, 7, 9, 10], in the order named; a run either way round."""
-    found: list[int] = []
+def _runs(text: str, what: str) -> Iterator[tuple[str, int, int]]:
+    """Each part typed, with the first and the last id it names. No run is built here, so that
+    whoever asks can hold it to what there is first."""
     for part in str(text).replace(',', ' ').split():
         try:
             if '-' in part[1:]:
                 head, _, tail = part[1:].partition('-')
                 low, high = sorted((int(part[0] + head), int(tail)))
-                found.extend(range(low, high + 1))
             else:
-                found.append(int(part))
+                low = high = int(part)
         except ValueError:
             raise refused(f'{part!r} is not {what} or a run such as 3-6') from None
+        yield part, low, high
+
+
+def parse_id_runs(text: str, what: str = 'an id', each: Callable[[int], Any] | None = None
+                  ) -> list[int]:
+    """'1-3, 7 9-10' as [1, 2, 3, 7, 9, 10], in the order named; a run either way round.
+
+    `each` refuses an id there is none of, where the caller knows the first and the last there
+    are. It is asked of a run's two ends before the run is built, and so is `MOST_IDS`, which a
+    list is held to whoever asks."""
+    found: list[int] = []
+    for part, low, high in _runs(text, what):
+        if each is not None:
+            each(low)
+            each(high)
+        if len(found) + high - low + 1 > MOST_IDS:
+            raise refused(f'{part!r} makes a list of more than {MOST_IDS} ids; type the run that '
+                          'was meant')
+        found.extend(range(low, high + 1))
     return found
 
 
 def parse_picks(text: str, count: int, what: str) -> list[int]:
     """The 0-based items '1-3, 7' names, numbered from 1 as the shell shows them, each once, in
     the order typed."""
-    picked = list(dict.fromkeys(parse_id_runs(text, f'a {what} number')))
-    for number in picked:
-        if not 1 <= number <= count:
-            raise refused(f'{what}s run from 1 to {count}; {number} is outside them')
+    picked: dict[int, None] = {}
+    for _part, low, high in _runs(text, f'a {what} number'):
+        for number in (low, high):
+            if not 1 <= number <= count:
+                raise refused(f'{what}s run from 1 to {count}; {number} is outside them')
+        picked.update(dict.fromkeys(range(low, high + 1)))
+    if not picked and text.strip():
+        raise bad_request(f'{text.strip()!r} names no {what}: type numbers such as 1-3, 7')
     return [number - 1 for number in picked]
 
 
@@ -108,3 +136,21 @@ def parse_numbers(text: str, what: str = 'a list of numbers') -> list[float]:
 
     with core_refusals():
         return lists.parse_numbers(text, what)
+
+
+def both_ends(params: Mapping[str, Any], low: Param, high: Param) -> None:
+    """Refuse a band with one end typed and the other left at 0, naming the one that is absent."""
+    if (params[low.name] > 0.0) != (params[high.name] > 0.0):
+        given, absent = (low, high) if params[low.name] > 0.0 else (high, low)
+        said, left = (each.label.split(',')[0] for each in (given, absent))
+        raise bad_request(f'"{said}" is {params[given.name]:g} {given.unit} and "{left}" is 0: '
+                          'type both ends of the band, or leave both at 0', of_param(absent.name))
+
+
+def in_order(low: float, high: float, low_called: str, high_called: str, unit: str = 'Hz'
+             ) -> None:
+    """Refuse a band typed with its ends the wrong way round, or with no width. An end of 0 is
+    one left to the data."""
+    if low > 0.0 and high > 0.0 and not low < high:
+        raise bad_request(f'{low_called} is {low:g} {unit} and {high_called} is {high:g} {unit}: '
+                          'the first is typed below the second')

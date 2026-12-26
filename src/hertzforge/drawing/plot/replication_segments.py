@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 #: the table's columns, in order
 COLUMNS = ('Segment', 'Kind', 'Span [s]', 'Share', 'RMS error', 'Check',
            'Reading', 'Tolerance', 'Verdict')
@@ -32,8 +34,8 @@ def _reading(check: Any) -> str:
         return 'nothing to judge'
     if check.judged == 1:
         return signed(check.low, check.unit, places=2)
-    text = (f'{signed(check.low, check.unit, places=2)} to '
-            f'{signed(check.high, check.unit, places=2)}')
+    text = (str(low_to_high(signed(check.low, check.unit, places=2),
+                                     signed(check.high, check.unit, places=2))))
     return text + f'; {check.outside} of {check.judged} outside'
 
 
@@ -52,7 +54,7 @@ def verdict_rows(result: Any) -> list[tuple[str, ...]]:
         seg = segment.segment
         for k, check in enumerate(segment.checks):
             head = ((segment.label, seg.kind,
-                     f'{seg.start:g} to {seg.end:g}',
+                     f'{low_to_high(seg.start, seg.end):g}',
                      f'{_number(segment.share)} %',
                      f'{_number(segment.rms_error)} %') if k == 0
                     else ('', '', '', '', ''))

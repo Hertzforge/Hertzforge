@@ -15,18 +15,28 @@ that report is made from.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
+import functools
+import inspect
 import os
+import re
+import types
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import numpy as np
 
+from .core import made_from as origins_of
+from .core.article_model import ArticleModel
+from .core.band_cover import MEAN_SQUARE as _FIELD_BAND_RULE
 from .core.calibration import CalibrationCheck
+from .core.canonical import text as file_text
 from .core.channel_table import ChannelTable
 from .core.data import (
+    SIM,
     DataArray,
     Frf,
     Psd,
@@ -42,7 +52,16 @@ from .core.data import (
 from .core.data_index import DataIndex, IndexEntry, Reference, file_state
 from .core.data_index import digest as digest_file
 from .core.data_index import now as _index_now
+from .core.derivation import ROLES, DerivationRecord, about_to_edit, carried_sources
 from .core.element_shapes import ElementShapeSet
+from .core.environment import (
+    EXPANDED,
+    PREDICTED,
+    Environment,
+    content_hash,
+    marks_of,
+    rests_on_expansion,
+)
 from .core.field_limit import CONFIDENCE as _FIELD_CONFIDENCE
 from .core.field_limit import COVERAGE as _FIELD_COVERAGE
 from .core.field_limit import MAX_BREAKPOINTS as _FIELD_BREAKPOINTS
@@ -55,7 +74,10 @@ from .core.report import Report
 from .core.run_log_extract import RunLogExtract
 from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
+from .core.shown_name import shown_name
 from .core.sine import SineLevelSet, SineSweepSpecification
+from .core.tailoring import TailoringPolicy
+from .core.test_series import TestSeries
 from .core.test_setup import TestSetup
 from .core.validate import NotFound
 from .names import display_name
@@ -89,7 +111,8 @@ ObjectGroup = dict[str, Any]
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Report)
+              RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
+              ArticleModel, TailoringPolicy, TestSeries, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -145,7 +168,8 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup)):
+    elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord, ArticleModel,
+                          TailoringPolicy, TestSeries)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -190,8 +214,18 @@ def _imported_name(key: str, obj: Any) -> str:
     trace pair, 'time - 730Z- - ref 1013Z+'), that part kept, so a file's
     measurements are told apart by name rather than by a count."""
     kind = display_name(type(obj).__name__)
-    _, dash, which = key.partition(' - ')
+    _, dash, which = shown_name(key).partition(' - ')
     return f'{kind} - {which}' if dash and which else kind
+
+
+def _named_for(path: str | os.PathLike, kind: str, alone: bool, before: bool) -> str:
+    """What an object of the file at `path` is called for the file: its name without the suffix
+    where the file holds nothing else. One of several is called what it is, which its group, named
+    for the file, tells from another file's, with the file's name `before` that where asked."""
+    stem = shown_name(os.path.splitext(os.path.basename(str(path)))[0])
+    if alone:
+        return stem or kind
+    return f'{stem} {kind}'.strip() if before else kind
 
 
 def holds_of_names(project: Mapping[str, Any], names: Sequence[str]) -> str:
@@ -241,30 +275,55 @@ def retarget(obj: Any, mapping: dict[str, str]) -> None:
     Matched modes name their two shape sets, and a report's blocks name
     the objects they draw from. When one of those objects is renamed,
     the reference has to be changed with it, or the report figure has
-    nothing to draw. The object is changed in place.
+    nothing to draw. The object is changed in place. The mapping is applied
+    at once: with `X` renamed `X (2)` and `X (2)` renamed `X (3)`, each
+    reference takes one step.
     """
     follow = getattr(obj, 'rename_source', None)
     if callable(follow):                            # MatchedModes
-        for old, new in mapping.items():
-            follow(old, new)
+        # through names nothing has, so one renamed is not taken for another
+        moved = [(old, f'\0{k}', new) for k, (old, new) in enumerate(mapping.items())
+                 if old != new]
+        for old, between, _new in moved:
+            follow(old, between)
+        for _old, between, new in moved:
+            follow(between, new)
     # the type, not the attribute: a Geometry grew a `blocks` of its own
     # (its element groups, now `groups`), and duck-typing walked those instead — a
     # rename then died inside a Qt signal, where the traceback goes
     # nowhere and the rename simply does not happen
     if isinstance(obj, Report):
         for block in obj.blocks:
-            for key in ('source', 'geometry', 'dofs_source', 'shapes',
+            for key in ('source', 'geometry', 'dofs_source', 'dofs_geometry', 'shapes',
                         'measured', 'floor', 'specification'):
                 if block.get(key) in mapping:
                     block[key] = mapping[block[key]]
+            if block.get('mode') != 'derived':
+                continue
+            # what a limit was taken from, and the content each was read with
+            # (`report.derivation_figures.lines_block`)
+            block['holds'] = {mapping.get(name, name): held
+                              for name, held in (block.get('holds') or {}).items()}
+            for panel in block.get('panels') or ():
+                for pair in (*(panel.get('sources') or ()), panel.get('limit') or ()):
+                    if pair and pair[0] in mapping:
+                        pair[0] = mapping[pair[0]]
 
+
+#: what a derivation issues: a requirement of any kind
+_ISSUED_KINDS = (Specification, ShockSpecification, TransientSpecification,
+                 SineSweepSpecification)
 
 #: the recipe params that name other objects, by verb
 _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'transform': ('shapes',), 'expand': ('shapes',),
     'compute_modal_responses': ('shapes',),
     'extract_sine': ('specification',),
-    'derive_specification': ('sources',),
+    'derive_specification': ('sources', 'weight', 'adder_db'),
+    # shock operations of the Specify workspace (`service.ops_specify_shock`)
+    'limit_shocks': ('sources', 'tables'), 'shape_shock': ('limit',),
+    # swept sine (`service.ops_specify_sine`)
+    'limit_sines': ('sources',), 'notch_sine': ('function',),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
     'element_shapes': ('geometry',)}
@@ -280,6 +339,23 @@ def _renamed(value: Any, mapping: Mapping[str, str]) -> Any:
     return value
 
 
+def _names_read(verb: str, params: Mapping[str, Any]) -> list[str]:
+    """The objects a recipe's params name whose values are in its result."""
+    def names(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, (list, tuple)):
+            return [name for each in value for name in names(each)]
+        return []
+
+    # a sweep specification says where the tones are looked for; the
+    # levels found are the recording's own, so its label is not theirs
+    found = [name for key in _PARAMS_NAMING.get(verb, ()) if key != 'specification'
+             for name in names(params.get(key))]
+    draft = params.get('draft')
+    return found + (names(draft.get('sources')) if isinstance(draft, dict) else [])
+
+
 def _detects_frames(history: Any) -> bool:
     """Whether a history's frames are found by the detector before a spectrum
     is read from it: one capture with no averaging set. Unset, it would be the
@@ -291,7 +367,7 @@ def _detects_frames(history: Any) -> bool:
             and max(history.records_per_channel.values(), default=0) <= 1)
 
 
-def _retarget_record(record: dict[str, Any], mapping: Mapping[str, str]) -> None:
+def retarget_record(record: dict[str, Any], mapping: Mapping[str, str]) -> None:
     """Point a provenance record at renamed objects, in place."""
     if record.get('source') in mapping:
         record['source'] = mapping[record['source']]
@@ -333,6 +409,11 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
     ('run_record', 'run_records', RunRecord),
     ('test_setup', 'test_setups', TestSetup),
+    ('environment', 'environments', Environment),
+    ('derivation', 'derivations', DerivationRecord),
+    ('article_model', 'article_models', ArticleModel),
+    ('tailoring_policy', 'tailoring_policies', TailoringPolicy),
+    ('test_series', 'all_test_series', TestSeries),
     ('report', 'reports', Report),
 )
 
@@ -422,6 +503,16 @@ class Selection:
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        environment: Environment
+        environments: list[Environment]
+        derivation: DerivationRecord
+        derivations: list[DerivationRecord]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
+        tailoring_policy: TailoringPolicy
+        tailoring_policies: list[TailoringPolicy]
+        test_series: TestSeries
+        all_test_series: list[TestSeries]
         report: Report
         reports: list[Report]
 
@@ -605,6 +696,16 @@ class Project(dict):
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        environment: Environment
+        environments: list[Environment]
+        derivation: DerivationRecord
+        derivations: list[DerivationRecord]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
+        tailoring_policy: TailoringPolicy
+        tailoring_policies: list[TailoringPolicy]
+        test_series: TestSeries
+        all_test_series: list[TestSeries]
         report: Report
         reports: list[Report]
 
@@ -616,7 +717,8 @@ class Project(dict):
                  provenance: dict[str, dict[str, Any]] | None = None,
                  data_index: DataIndex | Iterable[Mapping[str, Any]]
                  | None = None,
-                 projections: Iterable[Mapping[str, Any]] | None = None
+                 projections: Iterable[Mapping[str, Any]] | None = None,
+                 made_from: Mapping[str, list[dict[str, Any]]] | None = None
                  ) -> None:
         super().__init__(objects or {})
         self.name: str = str(name)
@@ -650,6 +752,9 @@ class Project(dict):
         #: offers (Brandon, 2026-08-23: explicit, never automatic —
         #: a report must not rewrite itself).
         self.provenance: dict[str, dict[str, Any]] = dict(provenance or {})
+        #: the products of derivations that each object outside them was made from, by which it
+        #: is stale when they are (`core.made_from`)
+        self.made_from: dict[str, list[dict[str, Any]]] = copy.deepcopy(dict(made_from or {}))
         #: each solved set's residual flexibility columns, by force DOF, with the digest of
         #: the set and the geometry they were computed from: {set: (digest, {dof: column})}.
         #: Not saved; a column is computed again in the next session when it is asked for
@@ -691,6 +796,19 @@ class Project(dict):
         #: (`io.native.fingerprint`), which a save compares to tell an
         #: object still the one in its file from one edited since
         self._reference_prints: dict[str, str] = {}
+        #: each file this project was opened from or saved to, as it was
+        #: then (`io.atomic.Held`), by its real path: a save over one that
+        #: is no longer that is refused
+        self._known_files: dict[str, Any] = {}
+        #: the saves refused for that, until one is made
+        self._changed_files: dict[str, Any] = {}
+        #: what the last open or save found beside the file, in words
+        self.file_notes: list[str] = []
+        #: the unit system the project was shown in when it was last saved, by name (`shown_in`);
+        #: None when not known. The values are SI whatever it says
+        self.display_units: str | None = None
+        #: what each file was agreed not to hold (`left_out_of`), by path: not asked twice
+        self.agreed_left_out: dict[str, list[str]] = {}
         #: this sitting's acts, each a runnable line of Python — what
         #: the console shows and `session_script` exports (Brandon,
         #: 2026-08-30). In memory only, and deliberately so: the
@@ -763,6 +881,17 @@ class Project(dict):
 
     # ---- objects -----------------------------------------------------------
 
+    #: names whose objects are being made again: the next object added under one takes its place
+    _remade: frozenset[str] = frozenset()
+    #: whether the first object added takes that name whatever it is called: one that was renamed
+    _remade_alone: bool = False
+    #: by derivation, what the steps that were brought up to date last had made before, which no
+    #: file holds (`service.ops_specify_redo`)
+    _before_brought: Mapping[str, Any] = types.MappingProxyType({})
+    #: what the name the program gives that object would have been with the values it was made
+    #: with before; None where the name it has is kept whatever the program would call it
+    _remade_was: Callable[[str], str] | None = None
+
     def add(self, name: str, obj: Any) -> str:
         """Add an object under a unique name and return the name used.
 
@@ -783,16 +912,122 @@ class Project(dict):
             The name the object was added under, unique within the
             project.
         """
-        unique, n = str(name), 1
-        while unique in self or unique in self.unresolved:
-            n += 1
-            unique = f'{name} ({n})'
+        unique = self._unique(name)
         self[unique] = obj
+        self._remade = self._remade - {unique}          # the next of this name stands beside it
         # a recipe kept under a removed name is not this object's
         self.provenance.pop(unique, None)
+        self.made_from.pop(unique, None)
         if self.active_geometry is None and isinstance(obj, Geometry):
             self.active_geometry = unique
         return unique
+
+    def __setitem__(self, name: str, obj: Any) -> None:
+        if name not in self:
+            file_text(name)         # refused here, where it is given, and not when it is saved
+        if name in self and self[name] is not obj and name not in self._remade:
+            self.check_not_issued(name)
+        super().__setitem__(name, obj)
+
+    def issued_as(self, name: Any) -> tuple[str, str] | None:
+        """The issue that made an object a specification that does not
+        change. The tones a floor was issued with are issued with it.
+
+        Parameters
+        ----------
+        name : str or object
+            The object.
+
+        Returns
+        -------
+        tuple of (str, str), or None
+            The environment and the revision it was issued from; None for
+            an object that no environment of the project lists.
+        """
+        name = self.name_of(name)
+        issues = [(life, revision) for life, obj in self.items() if isinstance(obj, Environment)
+                  for issued in obj.specifications for revision in issued['revisions']]
+        found = next(((life, revision['revision']) for life, revision in issues
+                      if revision['specification'] == name), None)
+        if found is None and isinstance(self.get(name), SineSweepSpecification):
+            found = next(((life, revision['revision']) for life, revision in issues
+                          if (self[life].issued_tones(revision, self) or {}).get('name') == name),
+                         None)
+        return found
+
+    def check_not_issued(self, *names: Any, removed: bool = False) -> None:
+        """Refuse a change to an issued specification. Every verb that
+        writes over an object or changes one in place asks this first; what
+        an issued one needs changed is in the next revision of its
+        derivation. Whoever watches the edits of a session
+        (`core.derivation.edits_watched`) is told of the change here.
+
+        Parameters
+        ----------
+        *names : str or object
+            The objects about to be changed.
+        removed : bool, default False
+            Whether they are to be taken out of the project, which is no
+            edit of them.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            Naming the first of them that is issued.
+        """
+        for name in names:
+            issued = self.issued_as(name)
+            if issued is not None:
+                raise ValueError(f'{self.name_of(name)!r} was issued from {issued[0]!r} as '
+                                 f'revision {issued[1]} and does not change; start the next '
+                                 'revision of its derivation, or work on a copy')
+        if not removed:
+            about_to_edit(self, *(self.name_of(name) for name in names))
+            origins_of.about_to_change(self, [self.name_of(name) for name in names])
+
+    def _working(self, name: str) -> Any:
+        """The object a verb reads and may leave the settings it used on: a
+        stand-in, which shares its values, for an issued specification and
+        for what an issued revision rests on, so that the settings are not
+        left on either."""
+        from .core.derivation import resting
+
+        return (self[name] if self.issued_as(name) is None and name not in resting(self)
+                else copy.copy(self[name]))
+
+    def _unique(self, name: str, taken: Collection[str] = ()) -> str:
+        """`name` as it can be shown (`shown_name`), numbered when an object has it or it is in
+        `taken`."""
+        if self._remade_alone and len(self._remade) == 1:
+            held = next(iter(self._remade))
+            # one the program named after its values is named after the new ones
+            if self._remade_was is None or self._remade_was(str(name)) != re.sub(
+                    r' \(\d+\)$', '', held):
+                return held
+        name = shown_name(file_text(str(name))) or 'Unnamed'
+        unique, n = name, 1
+        while (unique in self and unique not in self._remade) or unique in self.unresolved \
+                or unique in taken:
+            n += 1
+            unique = f'{name} ({n})'
+        return unique
+
+    def _named_missing(self) -> set[str]:
+        """The names the environments and derivations hold for objects not in the project."""
+        return {each for obj in self.values() if isinstance(obj, (Environment, DerivationRecord))
+                for names in obj.names_together() for each in names} - set(self)
+
+    def _both_named(self, old: str, new: str) -> str | None:
+        """The environment or derivation that names both `old` and `new`,
+        one of which is not in the project any more; None when none does.
+        One object would then stand for two."""
+        return next((name for name, obj in self.items()
+                     if isinstance(obj, (Environment, DerivationRecord))
+                     and any({old, new} <= set(names) for names in obj.names_together())), None)
 
     def duplicate(self, *names: Any) -> list[str]:
         """Copy objects and add the copies beside them, as Copy and Paste
@@ -802,7 +1037,8 @@ class Project(dict):
         name is taken. A copy's arrays are its own, so editing one leaves
         the other unchanged. Links and provenance stay with the
         originals: a copy is in no object group and has no record of how
-        it was computed.
+        it was computed. One of what a derivation made is stale when that is. A copied environment lists no specifications, since
+        each belongs to the environment it was issued from.
 
         Parameters
         ----------
@@ -818,11 +1054,16 @@ class Project(dict):
         added = []
         for name in names:
             name = self.name_of(name)
-            added.append(self.add(f'{name} copy', copy.deepcopy(self[name])))
+            copied = copy.deepcopy(self[name])
+            if isinstance(copied, Environment):
+                copied.specifications = []
+            links = origins_of.origins(self, name)
+            added.append(self.add(f'{name} copy', copied))
+            origins_of.keep(self, added[-1], links)
         return added
 
     def import_file(self, path: str | os.PathLike, *, received: bool = False,
-                    **options: Any) -> list[str]:
+                    named_for_file: bool | Literal['each'] = False, **options: Any) -> list[str]:
         """Import a file into this project and return the names added.
 
         The file can be anything hertzforge reads: a geometry, a
@@ -858,6 +1099,15 @@ class Project(dict):
             such as a file a browser sent by its contents: the data
             index records it by its name, size and SHA-256 with no
             location, and no object is held by reference to it.
+        named_for_file : bool or 'each', default False
+            Name what a data file holds for the file, as the app does: one
+            object by the file's name without its suffix ('Run 3'), and one
+            of several by what it is ('FRF'), or by both ('Run 3 FRF') where
+            the project has an object of that name; 'each' names every one
+            of several by both. A recorder's file, which holds time
+            histories and their channel table and nothing else and is no
+            controller's save, has the file's name on each: 'Run 3' for its one history, 'Run 3 Channel
+            Table' for the table. A project's objects keep their names.
         **options
             Passed through to the importer.
 
@@ -867,7 +1117,7 @@ class Project(dict):
             The names of every object added, in the order added.
         """
         from .io import import_file as read
-        from .io import project_type_of, run_convert, run_folder
+        from .io import project_type_of, run_convert, run_folder, wav
         from .io.native import REFERENCE_FROM_BYTES, object_sizes
 
         converted = run_folder.folder_of(path) is not None
@@ -905,8 +1155,12 @@ class Project(dict):
                     local, inside, large[inside], checksum[0], checksum[1],
                     state[1]))
         self.project_type = project_type_of(str(path)) or self.project_type
+        there = frozenset(self)
         if isinstance(result, Project):
-            mapping = {name: self.add(name, obj)
+            # a name the file's environments and derivations hold for an object it does not
+            # is not given to another, which would then stand for both
+            missing = result._named_missing()
+            mapping = {name: self.add(self._unique(name, missing), obj)
                        for name, obj in result.items()}
             self.data_index.adopt(result.data_index, mapping)
             if indexed:
@@ -926,11 +1180,13 @@ class Project(dict):
                 for obj in result.values():
                     retarget(obj, mapping)
             self._adopt_provenance(result.provenance, mapping)
+            origins_of.brought(self, result.made_from, mapping)
             self.object_groups += remap_links(
                 result.object_groups, mapping,
                 {group['role'] for group in self.object_groups if group['role']})
             if was_empty:
                 self.name = result.name or self.name
+                self.display_units = result.display_units
                 self.project_type = result.project_type
                 if result.active_geometry in mapping:
                     self.active_geometry = mapping[result.active_geometry]
@@ -941,7 +1197,17 @@ class Project(dict):
         if isinstance(result, dict):
             # a reader's keys are for code; the name is what the object
             # *is*, and the key stays available on the result
-            added = [self.add(_imported_name(key, obj), obj)
+            taken = [obj for obj in result.values() if isinstance(obj, TimeHistory)]
+            recording = bool(taken) and project_type_of(str(path)) is None and all(
+                isinstance(obj, TimeHistory | ChannelTable) for obj in result.values())
+
+            def named(kind: str, obj: Any) -> str:
+                alone = len(result) == 1 or recording and len(taken) == 1 and obj is taken[0]
+                return _named_for(path, kind, alone,
+                                  named_for_file == 'each' or recording or kind in there)
+
+            added = [self.add(self._unique(named(_imported_name(key, obj), obj)) if named_for_file
+                              else _imported_name(key, obj), obj)
                      for key, obj in result.items()]
             # a controller's run arrives as a channel table beside the
             # data it describes: one file, so one group (Brandon,
@@ -962,15 +1228,19 @@ class Project(dict):
             geometries = sum(isinstance(obj, Geometry) for obj in result.values())
             if len(added) > 1 and (histories > 1 or any(
                     isinstance(obj, ChannelTable) for obj in result.values())):
-                self.link(*added, name=os.path.basename(str(path)))
+                self.link(*added, name=shown_name(os.path.basename(str(path))))
             elif len(added) > 1 and geometries == 1:
                 with contextlib.suppress(ValueError):
-                    self.link(*added, name=os.path.basename(str(path)))
+                    self.link(*added, name=shown_name(os.path.basename(str(path))))
         else:
-            added = [self.add(display_name(type(result).__name__), result)]
+            added = [self.add(self._unique(_named_for(
+                path, display_name(type(result).__name__), True, False)) if named_for_file
+                else display_name(type(result).__name__), result)]
             if large:
                 refer(added[0], '')
-        self._index_import(local, result, added, checksum, received)
+        self._index_import(local, result, added, checksum, received,
+                           wav.full_scale_of(options.get('scale'), options.get('units'))
+                           if wav.sniff(local) else '')
         # computed from the file's objects, not read from it, so the
         # index lists what the file holds and these follow it
         return added + self._transformed_on_import(added)
@@ -1009,16 +1279,18 @@ class Project(dict):
         for name, record in records.items():
             if free(name) and free(record.get('source')):
                 moved = copy.deepcopy(record)
-                _retarget_record(moved, mapping)
+                retarget_record(moved, mapping)
                 self.provenance[mapping.get(name, name)] = moved
 
     def _index_import(self, path: str, result: Any, added: Sequence[str],
-                      checksum: tuple[int, str], received: bool = False) -> IndexEntry:
+                      checksum: tuple[int, str], received: bool = False,
+                      read_as: str = '') -> IndexEntry:
         """Record an imported file in the data index: `result` is what
         the reader returned, `added` the names its objects took, and
         `checksum` the file's (size, SHA-256), taken before the objects
         were added; a `received` copy is recorded by its name, with no
-        location. The import's one implementation of the entry, for
+        location, and `read_as` is the full scale a file of shares of
+        one was read at. The import's one implementation of the entry, for
         `import_file` and for the app's own import alike."""
         from .io import format_of
 
@@ -1030,13 +1302,18 @@ class Project(dict):
         return self.data_index.add(
             path, said or 'nothing Hertzforge reads',
             format=format_of(path), objects=added, checksum=checksum,
-            location='' if received else None)
+            location='' if received else None, read_as=read_as)
 
     def remove(self, *names: str) -> None:
         """Delete objects and take them out of every object group.
 
         A name not in the project is ignored. When the active geometry
         is removed, the first remaining geometry becomes the active one.
+
+        An issued specification, the tones it was issued with and the
+        environment that lists it go together or not at all: left alone it
+        would no longer be known as issued. A derivation or a source that
+        is removed is said to be gone wherever the issue is listed.
 
         Parameters
         ----------
@@ -1046,7 +1323,14 @@ class Project(dict):
         Returns
         -------
         None
+
+        Raises
+        ------
+        ValueError
+            For part of an issue. Nothing is removed.
         """
+        self._check_no_issue_parted(names)
+        origins_of.about_to_lose(self, names)
         # a file's entry goes with the last object read from it, unless
         # an object still here was derived from one of them: a PSD
         # kept after its time history was removed still rests on the
@@ -1058,6 +1342,7 @@ class Project(dict):
             for source in entry.objects))
         for name in names:
             self.pop(name, None)
+            self.made_from.pop(name, None)
             self.references.pop(name, None)
             self.unresolved.pop(name, None)
             self._reference_prints.pop(name, None)
@@ -1069,6 +1354,24 @@ class Project(dict):
         self._prune_provenance()
         for pair in [pair for pair in self.projections if set(pair) & set(names)]:
             del self.projections[pair]
+
+    def _check_no_issue_parted(self, names: Collection[str]) -> None:
+        """Refuse to remove part of an issue and leave the rest."""
+        for life, held in self.items():
+            if not isinstance(held, Environment):
+                continue
+            for issued in held.specifications:
+                for revision in issued['revisions']:
+                    tones = held.issued_tones(revision, self) or {}
+                    parts = [each for each in (revision['specification'], tones.get('name'),
+                                               life) if each in self]
+                    staying = [each for each in parts if each not in names]
+                    going = [each for each in parts if each in names]
+                    if going and staying:
+                        raise ValueError(
+                            f'{going[0]!r} is of revision {revision["revision"]} of '
+                            f'{issued["name"]!r}, issued from {life!r}, and stays with it; '
+                            f'to remove it, remove {", ".join(map(repr, staying))} as well')
 
     def _prune_provenance(self) -> None:
         """Forget the recipe of every removed object that nothing left
@@ -1089,7 +1392,9 @@ class Project(dict):
         records and the active geometry all refer to objects by name,
         and each is updated so that no report figure is left pointing
         at the old name. An unknown `old` raises KeyError; a `new` that
-        is empty or already in use raises ValueError.
+        is empty or already in use raises ValueError, as does one that an
+        environment or a derivation that names `old` has for another
+        object, no longer in the project.
 
         Parameters
         ----------
@@ -1105,10 +1410,15 @@ class Project(dict):
         """
         if old not in self:
             raise NotFound(f'no object named {old!r}')
+        new = shown_name(file_text(new))
         if new in self or new in self.unresolved:
             raise ValueError(f'name {new!r} is already in use')
-        if not str(new).strip():
+        if not new:
             raise ValueError('name cannot be empty')
+        both = self._both_named(old, new)
+        if both is not None:
+            raise ValueError(f'{both!r} names both {old!r} and {new!r}, which is not in the '
+                             'project now, so one object would stand for the two')
         # rebuilt rather than popped, so the order the tree shows holds
         items = [(new if name == old else name, obj)
                  for name, obj in self.items()]
@@ -1125,7 +1435,10 @@ class Project(dict):
         if old in self.provenance:
             self.provenance[new] = self.provenance.pop(old)
         for record in self.provenance.values():
-            _retarget_record(record, {old: new})
+            retarget_record(record, {old: new})
+        origins_of.renamed(self, old, new)
+        self._before_brought = {new if name == old else name: held.renamed(old, new)
+                                for name, held in self._before_brought.items()}
         self.data_index.rename_object(old, new)
         for pair, held in list(self.projections.items()):
             if old in pair:
@@ -1168,7 +1481,7 @@ class Project(dict):
         self._reference_prints[name] = fingerprint(self[name])
 
     def rename_dof(self, source: Any, old: str, new: str,
-                   quantity: str | None = None) -> list[str]:
+                   quantity: str | None = None, record: int | None = None) -> list[str]:
         """Correct a channel's coordinate on an object and on every object
         derived from it. In the app, double-click a row or reference
         column of the grid and type.
@@ -1194,15 +1507,56 @@ class Project(dict):
         quantity : str, optional
             Which channel at `old`, for example 'acceleration' or
             'force'. Every channel at the coordinate when omitted.
+        record : int, optional
+            The one record to change, from 0, where two channels were given
+            one coordinate by mistake. What was derived from the source is
+            then left as it is: nothing there tells the two apart.
 
         Returns
         -------
         list of str
             The names of the objects changed, the source first.
         """
+        if record is not None:
+            return self._rename_one(source, int(record), old, new, quantity)
         # The channel, not the point (Brandon, 2026-09-06): the other
         # channel at that node is changed explicitly if it should be.
         return self.rename_dofs(source, [(old, new, quantity)])
+
+    def _rename_one(self, source: Any, record: int, old: str, new: str,
+                    quantity: str | None) -> list[str]:
+        """Give one record of an object a coordinate, and no other."""
+        from .core.data import channel_quantities
+        from .core.validate import renamed_dof
+
+        name = self.name_of(source)
+        obj, old = self[name], str(old).strip()
+        if not hasattr(obj, 'rename_dofs'):
+            raise TypeError(f'{name} has no coordinates to rename')
+        if obj.reference_dof is not None:
+            raise ValueError('a record between two channels is not one channel; leave the record '
+                             'out, and the channel is renamed wherever it is')
+        if not 0 <= record < obj.num_records:
+            raise ValueError(f'{name} has {obj.num_records} records, and no record {record + 1}')
+        measured = [channel_quantities(obj.known_dim(i))[0] for i in range(obj.num_records)]
+        if str(obj.response_dof[record]) != old or quantity not in (None, measured[record]):
+            raise ValueError(f'record {record + 1} is {measured[record]} at '
+                             f'{obj.response_dof[record]}, not {quantity or "a channel"} at {old}')
+        new = renamed_dof(new)
+        if new == old:
+            return [name]
+        for i, dof in enumerate(obj.response_dof):
+            if i != record and str(dof) == new and measured[i] == measured[record]:
+                raise ValueError(f'{new} already has a {measured[record]} record: two channels '
+                                 'cannot share a coordinate and a quantity')
+        self.check_not_issued(name)
+        about_to_edit(self, name)
+        roles, dim = getattr(obj, 'roles', None), obj.ordinate_dim[record]
+        if roles and (old, dim) in roles:
+            # stated of the coordinate the two had, so of each of them
+            roles[(new, dim)] = roles[(old, dim)]
+        obj.response_dof[record] = new
+        return [name]
 
     def rename_dofs(self, source: Any, changes: Any, *, check: bool = False) -> list[str]:
         """Correct several channels' coordinates at once, on an object and
@@ -1234,7 +1588,7 @@ class Project(dict):
             The names of the objects changed, the source first; with
             `check`, the source alone.
         """
-        from .core.validate import dofs as _dofs
+        from .core.validate import renamed_dof
 
         name = self.name_of(source)
         obj = self[name]
@@ -1247,6 +1601,10 @@ class Project(dict):
         # every object is checked before any is changed, so a refusal leaves the source and
         # what was derived from it agreeing; a derived object takes the changes for the
         # channels it carries, and a modal transformation carries none of the source's
+        self.check_not_issued(name)
+        # one issued keeps the coordinate it was issued with
+        descended = [other for other in descended if self.issued_as(other) is None]
+        about_to_edit(self, *descended)
         obj.rename_dofs(changes, check=True)
         for other in descended:
             try:
@@ -1262,7 +1620,7 @@ class Project(dict):
                 changed.append(other)
         # a stated role in a fingerprint names the channel by its old
         # coordinate, and correcting a coordinate changes no number
-        normal = {(old, quantity): _dofs([new], 'DOF')[0] for old, new, quantity in changes}
+        normal = {(old, quantity): renamed_dof(new) for old, new, quantity in changes}
 
         def renamed(dof: str, kind: str) -> str:
             return normal.get((dof, kind), normal.get((dof, None), dof))
@@ -1371,13 +1729,18 @@ class Project(dict):
             (group.get('name') for group in self.object_groups
              if any(n in group['members'] for n in names) and group.get('name')),
             None)
+        before = [dict(existing) for existing in self.object_groups]
         self.object_groups = kept + [{'members': merged, 'role': role,
                               **({'name': kept_name} if kept_name else {})}]
-        if role is not None:
-            self.set_role(merged[0], role)
         # a channel table joining time data it describes brings its
         # roles; the history is the truth from then on
-        self._sync_linked_roles(merged)
+        try:
+            self._sync_linked_roles(merged, [set(each['members']) for each in before])
+        except Exception:                          # a change refused links nothing
+            self.object_groups = before
+            raise
+        if role is not None:
+            self.set_role(merged[0], role)
         return merged
 
     def unlink(self, *names: str) -> None:
@@ -1587,7 +1950,7 @@ class Project(dict):
                         {'members': [name], 'role': None}]
                     return [name]
                 return self.link(*others[0]['members'], name)
-            except (ValueError, KeyError):
+            except Exception:
                 self.object_groups = before
                 raise
         group = self.object_group_with_role(role)
@@ -1603,7 +1966,7 @@ class Project(dict):
                 self.set_role(name, role)
                 return [name]
             return self.link(*group['members'], name, role=role)
-        except (ValueError, KeyError):
+        except Exception:
             self.object_groups = before
             raise
 
@@ -1672,6 +2035,7 @@ class Project(dict):
             if identity not in self[history_name].channel_identities():
                 raise ValueError(f'{history_name} has no channel {identity[0]} '
                                  f'({identity[1]})')
+        self.check_not_issued(*(history_name for history_name, _identity in targets))
         changed = []
         for history_name, identity in targets:
             history = self[history_name]
@@ -1763,8 +2127,8 @@ class Project(dict):
                         changed.append(table_name)
         return changed
 
-    def _sync_linked_roles(self, members: Sequence[str]
-                           ) -> list[tuple[str, tuple[str, str], str, str]]:
+    def _sync_linked_roles(self, members: Sequence[str],
+                           together: Sequence[set[str]] = ()) -> list[tuple[str, tuple[str, str], str, str]]:
         """Linking is the moment a channel table starts describing time
         data, and it is treated as an import is (Brandon, 2026-09-25):
         every role the table *declares* is given to the history's channel
@@ -1777,25 +2141,45 @@ class Project(dict):
         Returns the roles the link changed, (history, channel, was,
         now), so the front end can say so: a role moving silently would
         move FRFs silently.
+
+        `together` are the groups as they were. A table and a history
+        already in one have settled their roles, so linking a new object
+        to them changes neither. All that will change is worked out, and
+        asked for (`check_not_issued`), before any of it is written.
         """
-        changes = []
+        changes, given, shown = [], {}, {}
         for name in members:
             history = self.get(name)
-            if not isinstance(history, TimeHistory):
+            if not isinstance(history, TimeHistory) or self.issued_as(name) is not None:
                 continue
-            for table_name, rows in self._role_partners(name):
-                stated = self[table_name].roles()
-                current = history.channel_roles()
-                declared = {identity: stated[row]
-                            for row, identity in enumerate(rows)
-                            if identity is not None and stated[row]}
-                moved = {identity: role for identity, role in declared.items()
-                         if current[identity] != role}
-                if declared and (moved or history.roles is None):
-                    history.roles = {**current, **declared}
-                changes += [(name, identity, current[identity], role)
+            partners = self._role_partners(name)
+            joined = [each for each in partners
+                      if not any({name, each[0]} <= group for group in together)]
+            roles = history.channel_roles()
+            for table_name, rows in joined:
+                stated = shown.get(table_name) or self[table_name].roles()
+                moved = {identity: stated[row] for row, identity in enumerate(rows)
+                         if identity is not None and stated[row]
+                         and roles[identity] != stated[row]}
+                changes += [(name, identity, roles[identity], role)
                             for identity, role in moved.items()]
-            self._push_roles(name)
+                if moved:
+                    # what only restates a default is not written
+                    roles = given[name] = {**roles, **moved}
+            for table_name, rows in partners if name in given else joined:
+                current = shown.get(table_name) or self[table_name].roles()
+                now = [old if identity is None else roles[identity]
+                       for old, identity in zip(current, rows, strict=True)]
+                if now != current:
+                    shown[table_name] = now
+        self.check_not_issued(*given, *shown)
+        for name, roles in given.items():
+            self[name].roles = roles
+        for name, now in shown.items():
+            table = self[name]
+            for row, (was, role) in enumerate(zip(table.roles(), now, strict=True)):
+                if was != role:
+                    table.set_cell('role', row, role)
         self.last_role_changes = changes
         return changes
 
@@ -2697,9 +3081,36 @@ class Project(dict):
         if obj is None or isinstance(obj, ChannelTable):
             return None
         for member in self.object_group_of(name) or []:
-            if member != name and isinstance(self[member], ChannelTable):
+            if member != name and isinstance(self.get(member), ChannelTable):
                 return member, self[member]
         return None
+
+    def reached_from(self, name: Any) -> list[str]:
+        """The other objects a verb given an object may look up without
+        being told of them: the geometry, channel tables and shape sets
+        linked to it, the active geometry when none is, the table its
+        responses were transformed by, and the shapes its modal records are
+        coordinates of. What a verb gives can rest on these, so a
+        derivation records them and a replay compares them.
+
+        Parameters
+        ----------
+        name : str or object
+            The object.
+
+        Returns
+        -------
+        list of str
+            Their names, in the order found.
+        """
+        name = self.name_of(name)
+        found = [member for member in self.object_group_of(name) or ()
+                 if isinstance(self.get(member), (Geometry, ChannelTable, ShapeSet))]
+        found += [each[0] for each in (self.geometry_for(name), self.channel_table_for(name))
+                  if each is not None]
+        basis = self.modal_basis(name)
+        return [each for each in dict.fromkeys([*found, *([] if basis is None else [basis])])
+                if each != name]
 
     def _group(self, name: str) -> ObjectGroup | None:
         return next((group for group in self.object_groups
@@ -2768,15 +3179,13 @@ class Project(dict):
         """
         # Brandon, 2026-08-31: a flat method list says nothing about
         # what `integrate` is *for*, so each verb comes with its reading.
-        import inspect
 
         obj = self[source] if isinstance(source, str) else source
         out = []
         for verb, applies in _VERB_APPLIES:
             if obj is not None and not applies(self, obj):
                 continue
-            doc = inspect.cleandoc(getattr(type(self), verb).__doc__)
-            out.append((verb, ' '.join(doc.split('\n\n', 1)[0].split())))
+            out.append((verb, _first_words(getattr(type(self), verb).__doc__)))
         return out
 
     def selection_verbs(self, *names: Any) -> list[tuple[str, str]]:
@@ -2804,7 +3213,6 @@ class Project(dict):
             declared.
         """
         # Brandon, 2026-09-04: every act on the bar, none behind a menu.
-        import inspect
 
         objects = [self[self.name_of(name)] for name in names]
         if not objects:
@@ -2815,8 +3223,7 @@ class Project(dict):
         out = []
         for verb, applies in _SELECTION_APPLIES:
             if applies(self, objects):
-                doc = inspect.cleandoc(getattr(type(self), verb).__doc__)
-                out.append((verb, ' '.join(doc.split('\n\n', 1)[0].split())))
+                out.append((verb, _first_words(getattr(type(self), verb).__doc__)))
         return out
 
     def compute_spectra(self, source: Any, *, records: Sequence[int] | None = None) -> str:
@@ -2865,8 +3272,10 @@ class Project(dict):
         when it is one capture with none, by the detector `compute_frfs`
         and `compute_multiple_coherence` use, so a density does not depend
         on which of them ran first (`_detects_frames`)."""
-        self._borrow_averaging(source)
-        history = self[source]
+        borrowed = self._borrow_averaging(source)
+        history = self._working(source)
+        if borrowed is not None:
+            history.averaging = borrowed
         if _detects_frames(history):
             history.averaging = history.suggest_averaging()
         return history
@@ -2951,18 +3360,22 @@ class Project(dict):
         return self._derive(source, rows, name, recipe=(
             'transform_responses', {'environment': environment, 'table': table}))
 
-    def _borrow_averaging(self, name: str) -> None:
+    def _borrow_averaging(self, name: str) -> Any:
         """Frame a history of transformed responses as its recording is:
         the recording's averaging, detected on the recording first when it
         is one capture with none, so the rows are never framed on their
-        own. Anything else is left as it is."""
+        own. Anything else is left as it is. Returns the averaging, which
+        what an issued revision rests on is not given to keep; None for a
+        history of its own."""
         source = self.transformed_from(name)
         if source is None or source not in self:
-            return
-        recording = self[source]
+            return None
+        recording = self._working(source)
         if _detects_frames(recording):
             recording.averaging = recording.suggest_averaging()
-        self.follow_averaging(source)
+        if recording is self[source] and self._working(name) is self[name]:
+            self.follow_averaging(source)
+        return recording.averaging
 
     def averaging_in_use(self, name: Any) -> Any:
         """The averaging a time history's spectra are computed with as it
@@ -3090,7 +3503,8 @@ class Project(dict):
         source = self.name_of(source)
         out = []
         for name in list(self.provenance):
-            if name in self and self.transformed_from(name) == source:
+            if name in self and self.transformed_from(name) == source \
+                    and self.issued_as(name) is None:
                 self[name].averaging = self[source].averaging
                 self.provenance[name]['state'] = self._analysis_state(
                     source, 'transform_responses')
@@ -3398,7 +3812,9 @@ class Project(dict):
                     max_overshoot_db: float = _FIELD_OVERSHOOT,
                     rms: str = 'exceed',
                     max_breakpoints: int | None = _FIELD_BREAKPOINTS,
-                    progress: Any = None) -> Any:
+                    band_rule: str = _FIELD_BAND_RULE,
+                    progress: Any = None,
+                    weight: Any = None, adder_db: Any = None) -> Any:
         """The statistical limit over a set of measured PSDs or SRSs and
         the straight-line envelope over it (`core.field_limit.derive`),
         without adding anything to the project.
@@ -3413,11 +3829,13 @@ class Project(dict):
             With one source, the records that make the set.
         statistic, coverage, confidence, k, sigma_db, band
             As `core.field_limit.derive` takes them, with its defaults.
-        max_overshoot_db, rms, max_breakpoints
+        max_overshoot_db, rms, max_breakpoints, band_rule
             As `core.field_limit.fit_envelope` takes them, with its
             defaults; `max_breakpoints` None for no limit.
         progress : callable, optional
             Called with ``(done, total)``.
+        weight, adder_db : mapping of str to float, optional
+            By source, as `source_limit` takes them.
 
         Returns
         -------
@@ -3427,13 +3845,69 @@ class Project(dict):
         """
         from .core import field_limit as fl
 
+        if weight or adder_db:
+            limit = self.source_limit(
+                sources, records, statistic=statistic, coverage=coverage,
+                confidence=confidence, k=k, sigma_db=sigma_db, band=band,
+                weight=weight, adder_db=adder_db)
+            return fl.fit_envelope(limit, max_overshoot_db, rms,
+                                   max_breakpoints=max_breakpoints,
+                                   band_rule=band_rule, progress=progress)
         members, _names = self._field_members(sources, records)
         return fl.derive(
             members, records, statistic=statistic, coverage=coverage,
             confidence=confidence, k=k, sigma_db=sigma_db,
             band=None if band is None else tuple(band),
             max_overshoot_db=max_overshoot_db, rms=rms,
-            max_breakpoints=max_breakpoints, progress=progress)
+            max_breakpoints=max_breakpoints, band_rule=band_rule,
+            progress=progress)
+
+    def source_limit(self, sources: Any, records: Sequence[int] | None = None,
+                     *, statistic: str = 'tolerance',
+                     coverage: float = _FIELD_COVERAGE,
+                     confidence: float = _FIELD_CONFIDENCE,
+                     k: float | None = None, sigma_db: float | None = None,
+                     band: tuple[float, float] | None = None,
+                     weight: Any = None, adder_db: Any = None) -> Any:
+        """The statistical limit alone over records of several sources, each
+        with a weight and an uncertainty of its own
+        (`core.profile_shape.sourced_limit`), without adding anything to the
+        project.
+
+        Parameters
+        ----------
+        sources, records, statistic, coverage, confidence, k, sigma_db, band
+            As `field_limit` takes them.
+        weight : mapping of str to float, optional
+            A source's weight, by its name; one for a source not named.
+        adder_db : mapping of str to float, optional
+            Decibels of uncertainty added to a source's records, zero or
+            more; none for a source not named.
+
+        Returns
+        -------
+        FieldLimit
+            `core.field_limit.field_limit` exactly for equal weights and no
+            uncertainty.
+        """
+        from .core import field_limit as fl
+        from .core.profile_shape import sourced_limit
+
+        members, names = self._field_members(sources, records)
+        if not isinstance(members, list):
+            count = members.num_records if records is None else len(records)
+            per_record = names * count
+        else:
+            called = {id(self[name]): name for name in names}
+            per_record = [called[id(each[0] if isinstance(each, tuple) else each)]
+                          for each in members
+                          for _ in range(1 if isinstance(each, tuple)
+                                         else each.num_records)]
+        return sourced_limit(
+            fl.gather(members, records, band=None if band is None else tuple(band)),
+            statistic, sources=per_record, coverage=coverage,
+            confidence=confidence, k=k, sigma_db=sigma_db,
+            weight=dict(weight or {}), adder_db=dict(adder_db or {}))
 
     def derive_specification(self, sources: Any,
                              records: Sequence[int] | None = None, *,
@@ -3446,10 +3920,12 @@ class Project(dict):
                              max_overshoot_db: float = _FIELD_OVERSHOOT,
                              rms: str = 'exceed',
                              max_breakpoints: int | None = _FIELD_BREAKPOINTS,
+                             band_rule: str = _FIELD_BAND_RULE,
                              margin_db: float = 0.0,
                              dof: str | None = None,
                              name: str | None = None,
-                             progress: Any = None) -> str:
+                             progress: Any = None,
+                             weight: Any = None, adder_db: Any = None) -> str:
         """Write the specification a set of measured PSDs or SRSs gives
         (Derive Specification): the limit over the set, the
         straight-line envelope over the limit, and `margin_db` added,
@@ -3459,7 +3935,7 @@ class Project(dict):
         Parameters
         ----------
         sources, records, statistic, coverage, confidence, k, sigma_db,
-        band, max_overshoot_db, rms, max_breakpoints
+        band, max_overshoot_db, rms, max_breakpoints, band_rule
             As `field_limit` takes them.
         margin_db : float, default 0
             Decibels added to every breakpoint, on the set's convention
@@ -3472,6 +3948,8 @@ class Project(dict):
             'Derived Specification' when omitted.
         progress : callable, optional
             Called with ``(done, total)``.
+        weight, adder_db : mapping of str to float, optional
+            By source, as `source_limit` takes them.
 
         Returns
         -------
@@ -3483,7 +3961,13 @@ class Project(dict):
                     'confidence': confidence, 'k': k, 'sigma_db': sigma_db,
                     'band': None if band is None else list(band),
                     'max_overshoot_db': max_overshoot_db, 'rms': rms,
-                    'max_breakpoints': max_breakpoints}
+                    'max_breakpoints': max_breakpoints, 'band_rule': band_rule}
+        # (name, value) pairs, so a renamed source is followed; said only
+        # where there are any, so a recipe without them reads as it did
+        settings.update({key: [[str(each), float(value)] for each, value
+                               in dict(held).items()]
+                         for key, held in (('weight', weight),
+                                           ('adder_db', adder_db)) if held})
         fit = self.field_limit(sources, records, progress=progress,
                                **settings)
         spec = fit.specification(margin_db=margin_db, dof=dof)
@@ -3806,8 +4290,10 @@ class Project(dict):
             project. A name already taken gets a numbered suffix.
         """
         source = self.name_of(source)
-        self._borrow_averaging(source)
-        history = self[source]
+        borrowed = self._borrow_averaging(source)
+        history = self._working(source)
+        if borrowed is not None:
+            history.averaging = borrowed
         if history.averaging is None:
             history.averaging = history.suggest_averaging()
         return self._derive(source, self._picked(history, records).compute_frfs(method=method),
@@ -4025,8 +4511,10 @@ class Project(dict):
             project. A name already taken gets a numbered suffix.
         """
         source = self.name_of(source)
-        self._borrow_averaging(source)
-        history = self[source]
+        borrowed = self._borrow_averaging(source)
+        history = self._working(source)
+        if borrowed is not None:
+            history.averaging = borrowed
         if history.averaging is None:
             history.averaging = history.suggest_averaging()
         return self._derive(source, self._picked(history, records).compute_multiple_coherence(),
@@ -4095,7 +4583,7 @@ class Project(dict):
         from .core.data import TransientSpecification
 
         source = self.name_of(source)
-        history = self[source]
+        history = self._working(source)
         if (not history.shocks and history.averaging is None
                 and not isinstance(history, TransientSpecification)):
             from .core.shocks import suggest
@@ -4152,7 +4640,8 @@ class Project(dict):
 
     def _recording_of(self, name: str) -> Any:
         """The record `name` was filtered from, through any number of
-        filters; `name`'s own object when it was not filtered."""
+        filters; `name`'s own object when it was not filtered. To work with
+        (`_working`)."""
         seen = set()
         while name not in seen:
             seen.add(name)
@@ -4160,7 +4649,7 @@ class Project(dict):
             if made.get('verb') != 'filter_data' or made.get('source') not in self:
                 break
             name = made['source']
-        return self[name]
+        return self._working(name)
 
     def srs_ceiling(self, name: Any) -> float | None:
         """The highest natural frequency a record's SRS can be read to,
@@ -4234,6 +4723,7 @@ class Project(dict):
         source = self.name_of(source)
         from .core.shocks import find
 
+        self.check_not_issued(source)
         history = self[source]
         # the events are the history's, found in the channels picked
         history.shocks = find(self._picked(history, records))
@@ -4267,7 +4757,7 @@ class Project(dict):
             project. A name already taken gets a numbered suffix.
         """
         source = self.name_of(source)
-        history = self[source]
+        history = self._working(source)
         if history.filtering is None:
             history.filtering = history.suggest_filtering()
         return self._derive(source, self._picked(history, records).filter(),
@@ -4431,7 +4921,11 @@ class Project(dict):
                 made.append(self[name].filter(filtering))
             except ValueError as error:
                 raise ValueError(f'{name}: {error}') from None
-        for name in names:
+        kept = [name for name in names if self.issued_as(name) is None
+                and self[name].filtering != filtering]
+        # the filter stated is set on each, which is an edit of it
+        self.check_not_issued(*kept)
+        for name in kept:
             self[name].filtering = filtering
         return self._add_batch(names, made, 'Filtered',
                                [('filter_data', {}) for _ in names])
@@ -4747,6 +5241,7 @@ class Project(dict):
         if not isinstance(data, TimeComparison):
             raise TypeError(f'{name!r} is not a time comparison')
         window(data, start, stop)
+        self.check_not_issued(name)
         data.start, data.stop = float(start), float(stop)
         record = self.provenance.get(name)
         if record is not None:
@@ -5010,7 +5505,9 @@ class Project(dict):
                                          name, distance)
         data, shape_set = self._transform_pair(source, shapes)
         picked = None if records is None else [int(i) for i in records]
+        self._room_to_expand(source, data, shapes, shape_set, picked)
         result, report = to_physical(data, shape_set, picked)
+        self._said_expanded(source, shapes, result)
         result.transform_report = report
         params = {'shapes': shapes}
         if picked is not None:
@@ -5028,6 +5525,57 @@ class Project(dict):
         with contextlib.suppress(ValueError):
             self.link(shapes, added)
         return added
+
+    def _room_to_expand(self, source: str, data: DataArray, name: str, shapes: ShapeSet,
+                        records: Sequence[int] | None) -> None:
+        """Raise ValueError, before anything is allocated, for an expansion
+        that would take more memory than one operation may."""
+        from .core.memory import most_bytes, refuse_over
+        from .core.wording import count_of
+
+        dofs, lines = len(shapes.coordinate), len(data.abscissa)
+        each = 16.0 if np.iscomplexobj(data.stored) else 8.0
+        # held as it is computed and again as the rows of the result
+        if isinstance(data, Psd):
+            needed = 2.0 * 16.0 * lines * dofs ** 2
+            most = (most_bytes() / (32.0 * lines)) ** 0.5
+        else:
+            kinds = len({data.known_dim(i) for i in (range(data.num_records)
+                                                     if records is None else records)})
+            needed = 2.0 * each * kinds * lines * dofs
+            most = most_bytes() / (2.0 * each * kinds * lines)
+        points = len({dof[:-2] for dof in shapes.coordinate})
+        refuse_over(needed, f'Expanding {source} to the {count_of(points, "point")} of {name}, '
+                            f'{count_of(dofs, "degree")} of freedom over '
+                            f'{count_of(lines, "sample")},',
+                    f'About {most:.0f} degrees of freedom fit. Choose fewer points: Project onto '
+                    f'Basis DOFs makes a set of {name} at the points of a channel table or of '
+                    'another set, and the responses expand through that')
+
+    def _said_expanded(self, source: str, shapes: str, result: DataArray) -> None:
+        """Mark what was expanded through a set as the prediction it is, and
+        state its unit where the way there and back settles it."""
+        from .units import UNKNOWN
+
+        result.comment = [f'{PREDICTED}: {EXPANDED}{shapes}: {each}' for each in result.comment]
+        made = self.provenance.get(source) or {}
+        behind = self.get(made.get('source') or '')
+        # an FRF is per a reference, which the way back need not settle
+        if (isinstance(result, Frf) or made.get('verb') != 'transform' or not isinstance(behind, DataArray)
+                or (made.get('params') or {}).get('shapes') != shapes):
+            return
+        for i, hint in enumerate(result.dimension_hint):
+            quantity = result.known_dim(i)
+            if result.ordinate_dim[i] == UNKNOWN:
+                if hint is None or self[shapes].mass_unit is not None:
+                    continue
+                # a set that states no mass unit leaves its modal coordinates
+                # without one, and through the same set back it cancels
+                result.ordinate_dim[i], result.dimension_hint[i] = quantity, None
+            units = {unit for unit, dim in zip(behind.ordinate_unit, behind.ordinate_dim,
+                                               strict=True) if dim == quantity}
+            result.ordinate_unit[i] = (units.pop() if len(units) == 1
+                                       else result.units_for(quantity)[0])
 
     def channel_frfs(self, source: Any, table: Any, *,
                      records: Sequence[int] | None = None,
@@ -5663,14 +6211,17 @@ class Project(dict):
                 if not isinstance(self[each], Specification):
                     raise TypeError(f'{each!r} is not a specification to '
                                     'replace')
+            self.check_not_issued(*names)
             spanning = len(set(draft.sources)) > 1 or (
                 bool(draft.sources) and len(names) > 1)
             for each in names:
                 own = draft.for_source(each) if spanning else draft
                 if own.sources:
                     own = own._copy(sources=[])
-                self[each] = _rewritten(self[each], own,
-                                        f'edited as a sheet on {each}')
+                rewritten = _rewritten(self[each], own,
+                                       f'edited as a sheet on {each}')
+                self._carry_label(rewritten, [each])
+                self[each] = rewritten
                 self.provenance[each] = {
                     'verb': 'author_specification', 'source': each,
                     'params': {'draft': own.as_dict(), 'into': True},
@@ -5682,6 +6233,69 @@ class Project(dict):
                             name or f'{source} Specification',
                             recipe=('author_specification',
                                     {'draft': draft.as_dict()}))
+
+    def scale_levels(self, name: Any, decibels: float,
+                     channels: Sequence[str] | None = None,
+                     into: str | None = None) -> str:
+        """Raise or lower a specification of densities by decibels, in
+        place or as a new one, its limits with it. Each cross term keeps its
+        coherence and phase.
+
+        What it was before the first of several changes is kept with how it
+        was made, and each change is worked from that and from all the
+        decibels since: a level raised 3 dB and lowered 3 dB is the level it
+        was, to the bit. Any other edit in between starts anew.
+
+        Parameters
+        ----------
+        name : str or object
+            The specification.
+        decibels : float
+            The change, positive to raise.
+        channels : sequence of str, optional
+            Which channels; all of them when omitted. One it does not have
+            raises ValueError.
+        into : str, optional
+            What to call a new specification with the levels changed; the one
+            given is changed in place when omitted.
+
+        Returns
+        -------
+        str
+            The name of the one changed or made.
+        """
+        from .core.author import SpecificationDraft
+
+        name = self.name_of(name)
+        spec = self[name]
+        if not isinstance(spec, Specification):
+            raise TypeError(f'{name!r} is not a specification')
+        if into is None:
+            self.check_not_issued(name)
+        autos = SpecificationDraft.from_specification(spec).channels
+        chosen = list(autos if channels is None else channels)
+        if unknown := set(chosen) - set(autos):
+            raise ValueError(f'no channel {min(unknown)!r} in {name!r}')
+        if into is not None:
+            by = {each: float(decibels) for each in chosen}
+            return self._derive(name, _scaled_levels(spec, _kept_levels(spec), by), into,
+                                recipe=('author_specification', {'raised': by}))
+        params = (self.provenance.get(name) or {}).get('params') or {}
+        held = params.get('scaled')
+        if held is None or held['gave'] != content_hash(spec):
+            held = {'by_db': {}, 'from': _kept_levels(spec)}
+        by = {each: held['by_db'].get(each, 0.0) + float(decibels) * (each in chosen)
+              for each in autos}
+        # the sum of 0.1, 0.2 and -0.3 is not quite none
+        by = {each: 0.0 if abs(total) < 1e-9 else total for each, total in by.items()}
+        out = _scaled_levels(spec, held['from'], by)
+        self[name] = out
+        self.provenance[name] = {
+            'verb': 'author_specification', 'source': name, 'state': None,
+            'params': {'draft': SpecificationDraft.from_specification(out).as_dict(),
+                       'into': True, 'scaled': {
+                           'by_db': by, 'from': held['from'], 'gave': content_hash(out)}}}
+        return name
 
     def generate_rigid_body_modes(self, source: Any, *,
                                   point: Sequence[float] | None = None,
@@ -5727,7 +6341,7 @@ class Project(dict):
         from .core.rigid import MassProperties, rigid_body_shapes
 
         source = self.name_of(source)
-        geometry = self[source]
+        geometry = self._working(source)
         if not isinstance(geometry, Geometry):
             raise TypeError(f'{source!r} is not a geometry')
         if point is not None:
@@ -5784,7 +6398,8 @@ class Project(dict):
             `area`, `shape`, `peak`, `pulse_duration`, `edge`, `band`,
             `level`, `tone`, and for an SRS synthesis `half_cycles` and
             the shaker's `stroke`, `velocity`, `force`, `moving_mass` and
-            `body_mass` in SI.
+            `body_mass` in SI, and to hold an effective duration too
+            `held_duration`, `duration_range` and `crest`.
 
         Returns
         -------
@@ -5817,6 +6432,8 @@ class Project(dict):
             chosen = replace(chosen, seed=int(
                 np.random.SeedSequence().generate_state(1)[0]))
         made = generate(self[source], chosen, progress=progress)
+        # drawn, not measured, whatever its spectrum was
+        made.source = SIM
         return self._derive(source, made,
                             name or f'{source} {KINDS.get(kind, kind)}',
                             recipe=('generate_signal', chosen.to_dict()))
@@ -7570,6 +8187,9 @@ class Project(dict):
             # coordinates with no unit: these shapes are per the root of no
             # declared mass, whatever the solve divided by
             shapes.mass_unit = None
+        # a model's result, as the modes and results read from another solver's file are
+        shapes.source = SIM
+        shapes.comment = [f'{PREDICTED}: {each}' for each in shapes.comment]
         params = {'maximum_frequency': maximum_frequency,
                   'num_modes': num_modes, 'damping': damping}
         return self._derive(source, shapes, name or f'{source} Modes',
@@ -7724,6 +8344,7 @@ class Project(dict):
         obj = self[name]
         if not isinstance(obj, Psd) or isinstance(obj, Specification):
             raise TypeError(f'{name} is not a PSD read as data')
+        self.check_not_issued(name)
         self[name] = obj.as_specification()
         return name
 
@@ -8183,7 +8804,8 @@ class Project(dict):
             report = projected.projection_report
             projected = projected.kept(list(modes))
             projected.projection_report = report
-        return self._derive(basis_name, projected, name or named)
+        return self._derive(basis_name, projected, name or named,
+                            others=[self.name_of(source)])
 
     def projected(self, source: str, onto: str, *, tolerance: float = 0.02,
                   distance: float | None = None) -> ShapeSet:
@@ -8582,6 +9204,56 @@ class Project(dict):
             return source, second if source == first else first, held['distance'], why
         return chosen, second if chosen == first else first, None, why
 
+    def shown_in(self, system: Any) -> None:
+        """Keep the unit system the project is shown in, by name, for the
+        next save; a name that is no system's is not kept.
+
+        Parameters
+        ----------
+        system : str or bytes
+            The unit system's name, as `hertzforge.units.SYSTEMS` lists it.
+
+        Returns
+        -------
+        None
+        """
+        from .units import SYSTEMS
+
+        name = system.decode('utf-8', 'replace') if isinstance(system, bytes) else system
+        self.display_units = name if isinstance(name, str) and name in SYSTEMS else None
+
+    def left_out_of(self, path: str | os.PathLike) -> list[str]:
+        """What the project holds that a file at `path` would not, in
+        words: a `.mat` or an ESCDF file has no place for the data index,
+        the DOF mappings between shape sets, or an object held in another
+        file that is not at hand. Nothing for a `.hforge` file.
+
+        Parameters
+        ----------
+        path : str or path-like
+            The file the project would be saved as; its ending is the format.
+
+        Returns
+        -------
+        list of str
+            One phrase a kind of thing left out.
+        """
+        from .core.wording import count_of
+        from .io.escdf_objects import SUFFIXES
+
+        if not str(path).endswith(('.mat', *SUFFIXES)):
+            return []
+        out = []
+        if files := len(self.data_index.records()):
+            out.append(f'the data index, which names the {count_of(files, "file")} it rests on '
+                       'and their checksums')
+        if self.projections:
+            out.append(count_of(len(self.projections), 'DOF mapping') + ' between shape sets')
+        if self.unresolved:
+            out.append(f'{count_of(len(self.unresolved), "object")} held in another file that is '
+                       f'not at hand: {", ".join(self.unresolved)}')
+        return out
+
     def projection_records(self) -> list[dict[str, Any]]:
         """The pairs' DOF mappings as the project file holds them: one
         `{'first', 'second', 'source', 'distance'}` per pair set."""
@@ -8657,7 +9329,7 @@ class Project(dict):
         source, onto = self.name_of(source), self.name_of(onto)
         expanded = self._expanded(source, onto, modes=modes, basis=basis, tolerance=tolerance,
                                   distance=distance)
-        return self._derive(onto, expanded, name or f'{source} @ {onto}')
+        return self._derive(onto, expanded, name or f'{source} @ {onto}', others=[source])
 
     def _expanded(self, source, onto, *, modes=None, basis=None, tolerance=0.02,
                   distance=None):
@@ -8748,6 +9420,7 @@ class Project(dict):
 
         names = tuple(self.name_of(n) for n in names)
         merged = merge_objects([self[n] for n in names])
+        self._carry_label(merged, names)
         group = self.object_group_of(names[0]) or []
         # the merged object rests on every file its parts were read from
         held = DataIndex([entry for entry in self.data_index
@@ -8762,7 +9435,7 @@ class Project(dict):
 
     def export(self, name: str, path: str | os.PathLike,
                unit_system: Any = None, *, records: Sequence[int] | None = None,
-               **kwargs: Any) -> str:
+               allow_stale: bool = False, **kwargs: Any) -> str:
         """Write an object to another file format, chosen by the file's
         suffix (Export).
 
@@ -8783,6 +9456,10 @@ class Project(dict):
             The records of a data object, or the modes of a shape set,
             to write, by index from zero, such as the ones picked in the
             tree. Every one when omitted.
+        allow_stale : bool, default False
+            Write an object that rests on what its derivation has made
+            again since; the comment of each of its records then says that
+            it is not current. A format that keeps no comments is refused.
         **kwargs
             Passed through to the exporter. An Exodus file's `geometry`
             may be the object or its name, as the journal writes it. A
@@ -8795,7 +9472,10 @@ class Project(dict):
         str
             The path written.
         """
+        from .core.derivation import put_right, stale_in
         from .io import export_file
+        from .io.exporters import keeps_comments, kept_in
+        from .report.standing import of_object as standing_of
 
         name = self.name_of(name)
         if isinstance(kwargs.get('geometry'), str):
@@ -8804,8 +9484,19 @@ class Project(dict):
             found = self.geometry_for(name)
             if found is not None:
                 kwargs['geometry'] = found[1]
-        export_file(self[name].kept(records) if records is not None else self[name],
-                    str(path), unit_system=unit_system, **kwargs)
+        stale = origins_of.is_refused(origins_of.refuse_stale_use, self, [name],
+                                      allow_stale=allow_stale)
+        if stale and not keeps_comments(self[name], str(path), kwargs.get('format')):
+            other = kept_in(self[name])
+            raise ValueError(
+                f'{name} is stale, and a file of that kind has no place to say so. '
+                f'{put_right(stale_in(self, name))}, and write it then'
+                + (f'; or write it as it is as {other}, which says that it is not current'
+                   if other else ''))
+        written = self[name].kept(records) if records is not None else self[name]
+        written = origins_of.marked(written, '; '.join(filter(None, (
+            origins_of.NOT_CURRENT if stale else '', standing_of(self, name)))))
+        export_file(written, str(path), unit_system=unit_system, **kwargs)
         return str(path)
 
     def export_state_space(self, shapes: Any, table: Any,
@@ -8879,6 +9570,7 @@ class Project(dict):
             if unit_system not in SYSTEMS:
                 raise ValueError(f'no unit system is named {unit_system!r}')
             unit_system = SYSTEMS[unit_system]
+        origins_of.refuse_stale_use(self, [set_name, table_name])
         model = state_space_model(self[set_name].kept(modes), self[table_name],
                                   maximum_frequency=maximum_frequency,
                                   rigid_frequency=rigid_frequency,
@@ -9054,7 +9746,9 @@ class Project(dict):
 
     def generate_report(self, template: str = 'modal',
                         name: str = 'Report', marking: str | None = None,
-                        marking_color: str | None = None) -> str:
+                        marking_color: str | None = None,
+                        specification: str | None = None,
+                        revision: str | None = None, run: str | None = None) -> str:
         """Build a report from a starter template, bound by type to this
         project's objects (Generate Report).
 
@@ -9067,7 +9761,8 @@ class Project(dict):
             'transient', 'sine', 'sysid', 'mimo' (a multiple-input
             random run, judged on its control matrix), 'model' (a finite
             element model and its modes), 'specify' (the specifications
-            with their limits), 'signals' (the time histories and spectra)
+            with their limits), 'specify_sheet' (one issued specification
+            on one page), 'signals' (the time histories and spectra)
             or 'empty'. (In
             the app, a
             Random and Sine project makes 'random' and 'sine', one
@@ -9076,12 +9771,31 @@ class Project(dict):
             `.hftemplate` file, a report exported on its own
             (`io.report_template`).
         name : str, default 'Report'
-            What to call the report object.
+            What to call the report object. A 'specify' or 'specify_sheet'
+            one left at the default is called what it is: "Derivation of
+            Panel Random, Revision B".
         marking : str, optional
             The banner across the top and bottom of every page.
-            'UNCLASSIFIED' when omitted.
+            No banner when omitted.
         marking_color : str, optional
             'ink' or 'red'.
+        specification : str, optional
+            The specification a 'specify' report is of, every issued one
+            when omitted, or a 'specify_sheet' one, the only one issued
+            when omitted. One not in the project, or not as it was
+            issued, raises ValueError, as does another template.
+        revision : str, optional
+            The letter of the revision of `specification` the report is
+            of, where it was issued more than once. Without it the report
+            is of what the project holds under the name. One that was not
+            issued, or that the project no longer holds, raises
+            ValueError.
+        run : str, optional
+            The run record of the run the report is of, in a project that
+            holds several: it is bound by name to what that run recorded
+            and to nothing another run did. A run of MIMO Sine, MIMO TWR
+            or MIMO Mixed, which have no template of their own yet, is
+            reported from its own record, with or without `run`.
 
         Returns
         -------
@@ -9093,11 +9807,37 @@ class Project(dict):
         from .core.report import (
             TEMPLATE_BUILDERS,
             Report,
+            bound_to,
+            names_its_run,
+            only_the_run,
+            own_record_template,
+            run_with_no_template,
+            the_run,
         )
 
         builders = TEMPLATE_BUILDERS
+        if specification is not None and template not in ('specify', 'specify_sheet'):
+            raise ValueError(f'a {template} report is not of one specification')
+        if revision and specification is None:
+            raise ValueError('a revision is of one specification: name it')
         if template in builders:
-            report = builders[template](self, object_groups=self.object_groups)
+            own = run_with_no_template(self, template, run, self.object_groups)
+            run = own or run or the_run(self, template, self.object_groups)
+            objects, groups = (only_the_run(self, run, self.object_groups) if run else
+                               (self, self.object_groups))
+            build = own_record_template if own else builders[template]
+            report = build(objects, object_groups=groups, **(
+                {} if specification is None else {'specification': specification}),
+                **({'revision': revision} if revision else {}))
+            if not own:
+                from .service.reports import TEMPLATE_LABELS
+
+                names_its_run(report, template, dict(TEMPLATE_LABELS)[template], objects, groups)
+            if run:
+                bound_to(report, objects, groups or ())
+            if template in ('specify', 'specify_sheet') and name == 'Report':
+                # named for what it holds, as the others can be told apart by no more than a number
+                name = report.title.replace(': ', ' of ', 1)
         elif template == 'empty':
             report = Report('Report')
         else:
@@ -9124,7 +9864,9 @@ class Project(dict):
         self.provenance.pop(added, None)
         if template in builders:
             self.provenance[added] = {'verb': 'generate_report', 'source': None,
-                                      'params': {'template': template}}
+                                      'params': {'template': template, **(
+                                          {} if specification is None
+                                          else {'specification': specification})}}
         return added
 
     def report_features(self, name: str, *, enable: Sequence[str] = (),
@@ -9352,7 +10094,8 @@ class Project(dict):
                      next_steps: str | None = None,
                      report_date: str | None = None,
                      opinions: Sequence[Any] | None = None,
-                     opinions_none: bool | None = None) -> None:
+                     opinions_none: bool | None = None,
+                     by: Any = None) -> None:
         """Type the parts of a flash report only the author can write.
 
         With the report feature `flash_report` on, the report is one
@@ -9380,6 +10123,9 @@ class Project(dict):
             drawn marked as an opinion, with who gave it.
         opinions_none : bool, optional
             True to say no opinion was given; False takes it back.
+        by : str or dict, optional
+            Who types them, as `report_finding` takes it; the page says
+            it for each part. Omitted, the page says it is not recorded.
 
         Returns
         -------
@@ -9399,7 +10145,7 @@ class Project(dict):
 
         enter(self._report(name), condition=condition,
               next_steps=next_steps, report_date=report_date,
-              opinions=opinions, opinions_none=opinions_none)
+              opinions=opinions, opinions_none=opinions_none, by=by)
 
     def report_finding(self, name: str, number: str | None = None, *,
                        kind: str | None = None, run: str | None = None,
@@ -9410,7 +10156,7 @@ class Project(dict):
                        approval: str | None = None,
                        status: str | None = None, accept: bool = False,
                        discard: bool = False,
-                       remove: bool = False) -> str:
+                       remove: bool = False, by: Any = None) -> str:
         """Enter, change or remove a finding in a report's findings
         register (report feature `findings`; the report editor's pane
         on section 9).
@@ -9450,6 +10196,13 @@ class Project(dict):
         remove : bool, default False
             Take the finding out of the register. Its number is not
             given again.
+        by : str or dict, optional
+            Who does it: 'person', 'agent', or a dict of `by` with
+            `name`, an agent's `level`, and `at`, an ISO 8601 time (now
+            when omitted). It is kept with the finding, for a draft
+            accepted or discarded and for the fact, approval and status
+            written. Omitted,
+            nobody is recorded, and the report says so.
 
         Returns
         -------
@@ -9471,6 +10224,7 @@ class Project(dict):
             string.
         """
         from .report import findings
+        from .report.identity import act_on_issued
 
         report = self._report(name)
         fields = {'run': run, 'channel': channel, 'band': band,
@@ -9487,22 +10241,28 @@ class Project(dict):
             if kind is None:
                 raise ValueError('a new finding needs its kind: deviation, '
                                  'anomaly or nonconformance')
-            return findings.add(report, kind, **given)
+            number = findings.add(report, kind, by=by, **given)
+            act_on_issued(report, f'Finding {number} entered', by)
+            return number
         if kind is not None:
             raise ValueError(f"{number}: a finding's kind is its number's; "
                              'enter it again under the other kind')
         if remove:
             if given:
                 raise ValueError(f'{number}: remove takes no fields')
-            findings.remove(report, number)
+            findings.remove(report, number, by)
+            act_on_issued(report, f'Finding {number} removed', by)
             return number
         if accept:
             # the accepted fact, as offered or as edited, then the rest
-            findings.accept(report, number, given.pop('fact', None))
+            findings.accept(report, number, given.pop('fact', None), by)
+            act_on_issued(report, f'Drafted fact of {number} accepted', by)
         elif discard:
-            findings.discard(report, number)
+            findings.discard(report, number, by)
+            act_on_issued(report, f'Drafted fact of {number} discarded', by)
         if given:
-            findings.edit(report, number, **given)
+            findings.edit(report, number, by=by, **given)
+            act_on_issued(report, f'Finding {number} changed', by)
         elif not accept and not discard:
             findings.find(report, number)
         return number
@@ -9678,7 +10438,7 @@ class Project(dict):
 
     def accept_logged_finding(self, name: str, number: str, *,
                               fact: str | None = None,
-                              discard: bool = False) -> str | None:
+                              discard: bool = False, by: Any = None) -> str | None:
         """Accept, or discard, a finding a run log offered a report
         (`draft_findings_from_run_log`).
 
@@ -9704,6 +10464,12 @@ class Project(dict):
             omitted.
         discard : bool, default False
             Drop the draft instead.
+        by : str or dict, optional
+            Who does it: 'person', 'agent', or a dict of `by` with
+            `name`, an agent's `level`, and `at`, an ISO 8601 time (now
+            when omitted). It is kept with the finding, or
+            beside the register for one discarded. Omitted,
+            nobody is recorded, and the report says so.
 
         Returns
         -------
@@ -9721,14 +10487,18 @@ class Project(dict):
             When `name` is not a report, or `fact` is not a string.
         """
         from .report import findings
+        from .report.identity import act_on_issued
 
         report = self._report(name)
         if discard:
             if fact is not None:
                 raise ValueError(f'{number}: a discarded draft takes no fact')
-            findings.discard_log(report, number)
+            findings.discard_log(report, number, by)
+            act_on_issued(report, f'Finding {number} offered from the run log discarded', by)
             return None
-        return findings.accept_log(report, number, fact)
+        entered = findings.accept_log(report, number, fact, by)
+        act_on_issued(report, f'Finding {entered} offered from the run log accepted', by)
+        return entered
 
     def report_test_date(self, name: str, start: str | None,
                          end: str | None = None) -> None:
@@ -10521,7 +11291,7 @@ class Project(dict):
                             'log extract')
         return held
 
-    def report_identity(self, name: str, **fields: Any) -> None:
+    def report_identity(self, name: str, *, by: Any = None, **fields: Any) -> None:
         """Enter a report's identification (the report editor's Identity
         and Issue fields).
 
@@ -10536,6 +11306,10 @@ class Project(dict):
         ----------
         name : str
             The report.
+        by : str or dict, optional
+            Who enters them, as `report_finding` takes it; kept for each
+            person named in 'authorized', and printed. Omitted, the page
+            says it is not recorded.
         **fields
             Any of 'number', 'revision', 'laboratory', 'address',
             'location', 'customer', 'contact', 'received', 'tested',
@@ -10563,10 +11337,11 @@ class Project(dict):
         """
         from .report.identity import identify
 
-        identify(self._report(name), **fields)
+        identify(self._report(name), by, **fields)
 
     def amend_report(self, name: str, changes: Sequence[Mapping[str, str]],
-                     *, revision: str, number: str | None = None) -> None:
+                     *, revision: str, number: str | None = None,
+                     by: Any = None) -> None:
         """Make an issued report an amendment, to be issued in its turn
         (`report.issue`).
 
@@ -10588,6 +11363,9 @@ class Project(dict):
         number : str, optional
             The amendment's own report number; the original's when left
             out.
+        by : str or dict, optional
+            Who makes it, as `report_finding` takes it, printed with the
+            amendment. Omitted, the page says it is not recorded.
 
         Returns
         -------
@@ -10605,7 +11383,7 @@ class Project(dict):
         """
         from .report.identity import amend
 
-        amend(self._report(name), changes, revision=revision, number=number)
+        amend(self._report(name), changes, revision=revision, number=number, by=by)
 
     def _verify_index_for(self, name: str) -> None:
         """With the report feature `data_index` on report `name`, hash
@@ -10626,15 +11404,27 @@ class Project(dict):
         return render_html(self._report(name), self, unit_system,
                            object_groups=self.object_groups, theme='light')
 
-    def _viewer_export(self, name: str, unit_system: Any = None) -> str:
+    def _viewer_export(self, name: str, unit_system: Any = None, not_current: bool = False,
+                       path: str = '') -> str:
         """The report as it is exported, printed and issued: the shell's
         own page (`report.viewer.viewer_html`), light as paper is, for the
         reader to switch. Refused when the report was issued and has changed
-        since (`report.identity.guard`)."""
+        since (`report.identity.guard`). With `not_current` its title and the marking on every
+        page say that what it draws was made from steps that have changed. One of a specification
+        that is superseded, or whose inputs changed, says so on every page
+        (`report.standing.marked`). Written to `path`, it
+        names the table files that go beside it (`report.points_file`)."""
+        from .report import points_file
         from .report.identity import guard
+        from .report.standing import marked
         from .report.viewer import viewer_html
 
         report = self._report(name)
+        if not_current:
+            report = copy.copy(report)
+            report.title = f'{report.title} ({origins_of.NOT_CURRENT})'
+            report.marking = '; '.join(filter(None, (origins_of.NOT_CURRENT, report.marking)))
+            report.marking_color = 'red'
         page = viewer_html(report, self, unit_system, object_groups=self.object_groups,
                            theme='light')
         try:
@@ -10643,7 +11433,11 @@ class Project(dict):
             # an issue recorded from the core's own page, before reports were
             # the shell's page, is checked against that page
             guard(report, self._report_page(name, unit_system))
-        return page
+        # that it is superseded, and the names of the files, are of this page and not the report's,
+        # which is checked without them
+        written = marked(points_file.named(report, path) if path else report, self)
+        return page if written is report else viewer_html(
+            written, self, unit_system, object_groups=self.object_groups, theme='light')
 
     def run_identity(self, name: str) -> Any:
         """Which run of the test a time history is, as a report reads it.
@@ -10822,7 +11616,8 @@ class Project(dict):
               DRAFTED_WITH_LOG if found.logs else DRAFTED)
         return text
 
-    def accept_chronology(self, name: str, text: str | None = None) -> None:
+    def accept_chronology(self, name: str, text: str | None = None, *,
+                          by: Any = None) -> None:
         """Accept the drafted chronology as a report's Chronology section,
         as it was drafted or as the author edited it.
 
@@ -10833,6 +11628,11 @@ class Project(dict):
         text : str, optional
             The draft as the author edited it; the draft on offer when
             omitted.
+        by : str or dict, optional
+            Who does it: 'person', 'agent', or a dict of `by` with
+            `name`, an agent's `level`, and `at`, an ISO 8601 time (now
+            when omitted). It is kept with the section. Omitted,
+            nobody is recorded, and the report says so.
 
         Returns
         -------
@@ -10845,9 +11645,12 @@ class Project(dict):
         TypeError
             When `name` is not a report, or `text` is not a string.
         """
+        from .report.identity import act_on_issued
         from .report.runs import accept
 
-        accept(self._report(name), text)
+        report = self._report(name)
+        accept(report, text, by)
+        act_on_issued(report, 'Chronology accepted', by)
 
     def report_runs(self, name: str) -> list[str]:
         """Repeat a report's Results for every run (the editor's Results
@@ -11165,8 +11968,11 @@ class Project(dict):
         return added
 
     def export_report(self, name: str, path: str | os.PathLike,
-                      unit_system: Any = None) -> str:
+                      unit_system: Any = None, *, allow_stale: bool = False) -> str:
         """Write a report as one self-contained HTML file (Export).
+
+        The points of a specification with more than a report prints go to a CSV file beside it,
+        under the same base name, and the page gives that file's name and SHA-256.
 
         Parameters
         ----------
@@ -11177,6 +11983,10 @@ class Project(dict):
         unit_system : UnitSystem, optional
             Units to render in. Defaults to `units.DEFAULT_SYSTEM`,
             'in-slinch-lbf-s (g)'.
+        allow_stale : bool, default False
+            Write it although what the report draws rests on what its derivation has made
+            again since; its title and the marking on
+            every page then say that it is not current.
 
         Returns
         -------
@@ -11186,6 +11996,7 @@ class Project(dict):
         Raises
         ------
         ValueError
+            For a report of a stale specification, without `allow_stale`.
             With the report feature `report_identity` on, when the
             report was issued and has changed since: an issued report
             is not written again under its identity, and a change after
@@ -11193,14 +12004,22 @@ class Project(dict):
         """
         name = self.name_of(name)
         self._verify_index_for(name)
-        html = self._viewer_export(name, unit_system)
+        stale = origins_of.is_refused(origins_of.refuse_stale_report, self, name,
+                                      allow_stale=allow_stale)
         path = os.path.expanduser(str(path))
+        from .io import atomic
+        from .report import points_file
+
+        beside = points_file.files(self[name], self, path)
+        html = self._viewer_export(name, unit_system, stale, path)
+        atomic.asked_first(path)
+        points_file.write(beside)
         with open(path, 'w', encoding='utf-8') as out:
             out.write(html)
         return path
 
     def export_report_pdf(self, name: str, path: str | os.PathLike,
-                          unit_system: Any = None) -> str:
+                          unit_system: Any = None, *, allow_stale: bool = False) -> str:
         """Print a report to a PDF with no window open, as the app prints it.
 
         The page `export_report` writes, drawn in headless Chrome and printed with its own
@@ -11215,6 +12034,8 @@ class Project(dict):
             Where to write the PDF.
         unit_system : UnitSystem, optional
             Units to print in. Defaults to `units.DEFAULT_SYSTEM`.
+        allow_stale : bool, default False
+            As `export_report` takes it.
 
         Returns
         -------
@@ -11224,16 +12045,23 @@ class Project(dict):
         Raises
         ------
         ValueError
-            As `export_report` raises it: an issued report that has changed since.
+            As `export_report` raises it: an issued report that has changed since, or one of a
+            stale specification.
         hertzforge.figure.FigureError
             When Chrome cannot be found, or the page does not draw.
         """
         from .figure import print_pdf
+        from .report import points_file
 
         name = self.name_of(name)
         self._verify_index_for(name)
-        page = self._viewer_export(name, unit_system)
-        return str(print_pdf(page, os.path.expanduser(str(path))))
+        stale = origins_of.is_refused(origins_of.refuse_stale_report, self, name,
+                                      allow_stale=allow_stale)
+        path = os.path.expanduser(str(path))
+        beside = points_file.files(self[name], self, path)
+        page = self._viewer_export(name, unit_system, stale, path)
+        points_file.write(beside)
+        return str(print_pdf(page, path))
 
     def table(self, name: Any, *, values: bool = False, dofs: Any = None,
               form: str = 'shapes', environment: str | None = None
@@ -11551,7 +12379,7 @@ class Project(dict):
                 raise ValueError(f'{spec_name!r} is over the rows of a response '
                                  f'transformation, which are in {rows!r}: '
                                  'extract from that')
-        history = self[source]
+        history = self._working(source)
         # the settings are the history's own; with none set, the
         # suggestion is adopted the way `filter_data` adopts its filter,
         # so the button works before the sine view has been visited
@@ -11569,14 +12397,677 @@ class Project(dict):
                              recipe=('extract_sine', self._with_records(
                                  {'specification': spec_name}, records)))]
 
+    # ---- a service life and what is derived from it ------------------------
+
+    def _of_kind(self, name: Any, cls: type, what: str) -> Any:
+        """(name, object) of an object of one kind, refused by name."""
+        name = self.name_of(name)
+        if not isinstance(self[name], cls):
+            raise ValueError(f'{name!r} is not {what}')  # noqa: TRY004 (refused in words)
+        return name, self[name]
+
+    def new_environment(self, name: str = 'Environment', title: str = '',
+                        notes: str = '') -> str:
+        """Add an empty service life (`core.environment.Environment`). Its
+        events are added with its own `add_event`.
+
+        Parameters
+        ----------
+        name : str, default 'Environment'
+            What to call it in the project.
+        title : str, optional
+            What it is called in words, for a report.
+        notes : str, optional
+            Free text.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Environment(title, notes))
+
+    def edit_event(self, environment: Any, event: str, **change: Any) -> str:
+        """Change an event of an environment (`Environment.edit_event`), with
+        every derivation of that environment following a new name
+        (`DerivationRecord.rename_event`).
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+            The event, by the name it has.
+        **change
+            As `Environment.edit_event` takes them.
+
+        Returns
+        -------
+        str
+            The event's name.
+        """
+        name, held = self._of_kind(environment, Environment, 'an environment')
+        self.check_not_issued(name)
+        called = held.edit_event(event, **change)
+        for record in self.values():
+            if isinstance(record, DerivationRecord) \
+                    and record.aliases.get(record.environment, record.environment) == name:
+                record.rename_event(event, called)
+        return called
+
+    def add_source(self, environment: Any, event: str, source: Any, source_class: str,
+                   weight: float = 1.0, uncertainty_db: float = 0.0,
+                   by: Any = 'person', unit: str = '', origin: str = '') -> str:
+        """Name an object of the project as a source of an environment's
+        event (`Environment.add_source`).
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+            The event it describes.
+        source : str or object
+            The object.
+        source_class : str
+            'field', 'lab', 'model' or 'table'.
+        weight : float, default 1
+            Its weight in a combination that weighs its sources.
+        uncertainty_db : float, default 0
+            Decibels a combination adds to it.
+        by : str or mapping, default 'person'
+            Who chose its class, weight, adder and unit
+            (`Environment.add_event`).
+        unit : str, optional
+            Which unit, an article or a vehicle, it was measured on.
+        origin : str, optional
+            'measured' or 'simulated', stated for an object that does not
+            say.
+
+        Returns
+        -------
+        str
+            The object's name.
+        """
+        _name, held = self._of_kind(environment, Environment, 'an environment')
+        source = self.name_of(source)
+        if isinstance(self[source], (Environment, DerivationRecord, ArticleModel,
+                                     TailoringPolicy, TestSeries)):
+            raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
+        held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
+                        self._all_behind(source), by, unit, origin,
+                        self.rests_on_mapping(source))
+        return source
+
+    def take_changed_source(self, environment: Any, event: str, source: Any,
+                            by: Any = 'person') -> str:
+        """Name a source of an environment's event as its object is now
+        (`Environment.take_changed_source`).
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+        source : str or object
+            The source, whose object changed since it was added.
+        by : str or mapping, default 'person'
+            Who takes the change (`Environment.add_event`).
+
+        Returns
+        -------
+        str
+            The object's name.
+        """
+        _name, held = self._of_kind(environment, Environment, 'an environment')
+        source = self.name_of(source)
+        held.take_changed_source(event, source, self[source], by)
+        return source
+
+    def names_behind(self, name: str) -> list[str]:
+        """The names of every object `name` was computed from that the
+        project still holds, through any number of steps.
+
+        Parameters
+        ----------
+        name : str
+            The object to look behind.
+
+        Returns
+        -------
+        list of str
+            The names, in no order; empty for an object nothing here made.
+        """
+        seen, waiting = {name}, [name]
+        while waiting:
+            made = self.provenance.get(waiting.pop()) or {}
+            for before in (made.get('source'),
+                           *_names_read(made.get('verb') or '', made.get('params') or {})):
+                if isinstance(before, str) and before not in seen:
+                    seen.add(before)
+                    waiting.append(before)
+        return [each for each in seen - {name} if each in self]
+
+    def _all_behind(self, name: str) -> list[Any]:
+        """The objects of `names_behind`."""
+        return [self[each] for each in self.names_behind(name)]
+
+    def rests_on_mapping(self, name: str) -> bool:
+        """Whether an object was expanded or mapped through mode shapes, or
+        made, by any step or analysis, from one that was.
+
+        Parameters
+        ----------
+        name : str
+            The object to look behind.
+
+        Returns
+        -------
+        bool
+            True where its comment says so, or that of anything behind it,
+            or the step of a derivation record that made it as it is.
+        """
+        from .core.derivation import made_from
+
+        behind = [name, *self.names_behind(name)]
+        if any(rests_on_expansion(self[each]) for each in behind):
+            return True
+        for record in self.values():
+            for step in record.steps if isinstance(record, DerivationRecord) else ():
+                told = {found.get('record_name') for entry in step.get('quality', ())
+                        for found in entry.get('findings', ())
+                        if found['kind'] == 'rests_on_mapping'}
+                if told and any(made['name'] in behind and told & set(made_from(step, i))
+                                and made['sha256'] == content_hash(self[made['name']])
+                                for i, made in enumerate(step['produced'])):
+                    return True
+        return False
+
+    def _said_of_source(self, record: DerivationRecord, name: str, sha256: str,
+                        param: str | None = None) -> dict[str, Any]:
+        """What a step says of an object it reads: its label where the
+        object has none, its class and marks as the record's environment has them; for one it
+        does not list, only a mark its comment or that of what it was made
+        from gives, since nothing says that it is not a table or a model's.
+        One read as a run of the laboratory's (`core.derivation.ROLES`) is
+        said by that to be neither, unless a comment says it is."""
+        life = self.get(record.environment)
+        source = (life.source_of(record.event, name, sha256)
+                  if isinstance(life, Environment) else None)
+        if source is not None:
+            return {key: source[key] for key in ('class', 'label', 'inherited', 'predicted')
+                    if key in source}
+        marks = marks_of(self.get(name), *self._all_behind(name))
+        if param in ROLES:
+            return {'class': 'lab', **marks}
+        said = self._said_by_another_event(record, name, sha256)
+        return {**({'class': said} if said else {}),
+                **{key: True for key, held in marks.items() if held}}
+
+    def _said_by_another_event(self, record: DerivationRecord, name: str, sha256: str) -> str:
+        """The class another event of the record's environment gives an object: one it lists, or
+        one a derivation of it made of those. '' where none says, and where the record made it."""
+        life = self.get(record.environment)
+        if not isinstance(life, Environment):
+            return ''
+        here = record.event_now(record.event)
+        said = [source['class'] for each in life.events if each['name'] != here
+                and (source := life.source_of(each['name'], name, sha256)) is not None]
+        for other in self.values() if not said else ():
+            if isinstance(other, DerivationRecord) and other.environment == record.environment \
+                    and other.event_now(other.event) != here \
+                    and any(made['name'] == name and made['sha256'] == sha256
+                            for step in other.steps for made in step['produced']):
+                held = next((each for each in life.events
+                             if each['name'] == other.event_now(other.event)), None)
+                words = {} if held is None else carried_sources(self, other, held)
+                said += [words[name]['class']] if name in words else []
+        return ', '.join(dict.fromkeys(said))
+
+    def start_derivation(self, environment: Any, event: str, name: str | None = None,
+                         revises: Any = None, keep: int | Collection[int] = 0,
+                         by: Any = None) -> str:
+        """Start the record of how a specification is derived for an event
+        (`core.derivation.DerivationRecord`), linked with its environment.
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+            The event derived for.
+        name : str, optional
+            What to call the record; when omitted, '<event> Derivation', or for a
+            next revision '<specification> Revision <letter> Derivation'.
+        revises : str or DerivationRecord, optional
+            The issued record this one is the next revision of.
+        keep : int or collection of int, default 0
+            With `revises`, how many of its steps to start with, or which,
+            from 0.
+        by : str or mapping, optional
+            The person who starts it, by name, or who chose it as
+            `DerivationRecord.append_step` takes it. Needed when the record
+            revised is not as it was issued, and kept in the new one.
+
+        Returns
+        -------
+        str
+            The record's name.
+        """
+
+        environment, held = self._of_kind(environment, Environment, 'an environment')
+        held.event(event)
+        if revises is None:
+            if keep:
+                many = keep if isinstance(keep, int) else len(keep)
+                raise ValueError(f'{many} step{"s" * (many != 1)} {"is" if many == 1 else "are"} to be kept, and no issued derivation is named '
+                                 'to keep them from (`revises`)')
+            record = DerivationRecord(environment, event)
+        else:
+            revises, before = self._of_kind(revises, DerivationRecord, 'a derivation record')
+            listed = held.revision_of(revises)
+            if listed is None or not any(listed in issued['revisions']
+                                         for issued in held.specifications
+                                         if issued['event'] == event):
+                raise ValueError(f'{revises!r} was not issued from {event!r} of {environment!r}')
+            record = before.revise(keep, {'by': 'person', 'name': by} if isinstance(by, str) and by
+                                   else by or None, listed['record_sha256'])
+            # the event may have been renamed since that revision was issued
+            record.event = event
+            entry = held.entry_of(record.supersedes)
+            assert entry is not None
+            from .core.derivation import next_revision
+
+            letter = next_revision(entry['revisions'][-1]['revision'])
+            name = name or f'{entry["name"]} Revision {letter} Derivation'
+        # not the name of a derivation issued and since removed: it would stand in for that one
+        issued = {name for name in held.names_together()[-1] if name not in self}
+        added = self.add(self._unique(name or f'{event} Derivation', issued), record)
+        with contextlib.suppress(ValueError):       # a group that will not take it
+            self.link(environment, added)
+        return added
+
+    def append_step(self, derivation: Any, stage: str, operation: str,
+                    params: Mapping[str, Any], chosen: Mapping[str, Any],
+                    reads: Sequence[Any] = (), produced: Sequence[Any] = (),
+                    note: str = '', references: Sequence[str] = (),
+                    quality: Sequence[Mapping[str, Any]] = (),
+                    presets: Sequence[Mapping[str, Any]] = (), *, by_hand: bool = False,
+                    recorded_by: Any = None) -> int:
+        """Add a step to an open derivation
+        (`DerivationRecord.append_step`), its objects given by name and
+        hashed as they are now, each with the fingerprint a replay compares
+        it by (`core.fingerprint`).
+
+        Parameters
+        ----------
+        derivation : str or DerivationRecord
+        stage, operation, params, chosen, note, references, quality, presets, by_hand, recorded_by
+            As `DerivationRecord.append_step` takes them.
+        reads, produced : sequence
+            The objects read and made, each by its name, or as
+            `DerivationRecord.append_step` takes one, for an object that
+            has changed since it was read. A mapping without a fingerprint
+            is given the object's while the object still has its hash.
+
+        Returns
+        -------
+        int
+            The step's number, from 0.
+        """
+        from .core.fingerprint import take
+
+        _name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
+
+        def entry(each: Any) -> Any:
+            if isinstance(each, Mapping):
+                # read before the step ran: what is there now is it only while the hash is
+                name = each.get('name')
+                if 'fingerprint' in each or name not in self:
+                    return each
+                sha256, fingerprint = take(self[name], name)
+                return {**each, 'fingerprint': fingerprint} if sha256 == each.get('sha256') \
+                    else each
+            if not isinstance(each, str):
+                return each
+            each = self.name_of(each)
+            sha256, fingerprint = take(self[each], each)
+            return {'name': each, 'sha256': sha256, 'fingerprint': fingerprint,
+                    'label': getattr(self[each], 'source', None)}
+
+        read = [entry(each) for each in reads]
+        read = [{**self._said_of_source(record, each['name'], each['sha256'], each.get('param')),
+                 **{key: value for key, value in each.items() if value is not None}}
+                if isinstance(each, Mapping) and each.get('name') and each.get('sha256')
+                else each for each in read]
+        life = self.get(record.environment)
+        used = (life.used(record.event, (each for each in read if isinstance(each, Mapping)
+                                         and each.get('name') and each.get('sha256')))
+                if isinstance(life, Environment) else None)
+        made = [entry(each) for each in produced]
+        named = [{each['name'] if isinstance(each, Mapping) else each[0] for each in each_way
+                  if each} for each_way in (read, made)]
+        linked = dict.fromkeys(each for name in sorted(named[0]) if name in self
+                               for each in self.reached_from(name))
+        number = record.append_step(stage, operation, params, chosen, read, made, note,
+                                    references, quality, presets, used,
+                                    [(each, content_hash(self[each])) for each in linked
+                                     if each not in named[0] | named[1]],
+                                    by_hand, recorded_by)
+        if not by_hand:
+            # the step says from now on what these were made from; what it changed in place, which
+            # it read too, keeps its own
+            for name in named[1] - named[0]:
+                self.made_from.pop(name, None)
+        return number
+
+    def issue_derivation(self, derivation: Any, by: str,
+                         specification: Any = None, *, approve_agent: bool = False,
+                         earlier: bool = False, called: str = '', revises: str = '',
+                         name_with_revision: bool = False, at_station: str = '') -> str:
+        """Issue a derivation: freeze its record as a revision and list the
+        specification it gives under its environment.
+
+        The specification leaves the object group of what it was derived
+        from and joins its environment's, so two environments that share a
+        source stay two groups. One already issued from another
+        environment, or as another specification, is refused. So is an
+        issue while anything that blocks it waits for a person
+        (`core.derivation.open_findings`):
+        a source, an event, an input or an object linked to one changed since
+        a step used it, or a step found something that blocks an issue, until
+        the step is done again or a person accepts the finding by its name.
+
+        Parameters
+        ----------
+        derivation : str or DerivationRecord
+        by : str
+            The person who issues it.
+        specification : str or object, optional
+            The specification issued; when omitted, the end of the chain, the
+            one nothing was made from or in place of
+            (`core.derivation.ends_of_chain`). With several, one is named.
+        approve_agent : bool, default False
+            Whether `by` approves every value an agent chose, in the record
+            and of the event and its sources; without it, an issue that
+            rests on one is refused.
+        earlier : bool, default False
+            Whether a specification that others were made after is issued by
+            choice, which the record then says (`issued['earlier']`);
+            without it, naming one is refused.
+        called : str, optional
+            The name a first revision is listed by, one no other specification
+            of the environment has; the specification's object is then called
+            that too. The object's own name when omitted. A later revision is
+            listed by the name of the first, and its object keeps its own
+            unless `name_with_revision`: the issue says the revision
+            (`Environment.issues`). One that an earlier revision issued is
+            copied first, so each revision has an object of its own.
+        revises : str, optional
+            The specification, by the name it is listed by, that this
+            derivation issues the next revision of though it was started apart
+            from it.
+        name_with_revision : bool, default False
+            Whether the object issued takes the name it is listed by and its
+            revision ("Shelf Life Ascent Revision B"), in place of the name of
+            the steps that made it (`_named_for`). A first revision given no
+            `called` keeps its own.
+        at_station : str, optional
+            The name the person at the station gave there, kept in the record
+            beside `by` where the two differ (`issued['at_station']`).
+
+        Returns
+        -------
+        str
+            The revision issued. The record keeps every finding that was open
+            or accepted (`issued['findings']`, `core.derivation.findings_at_issue`).
+        """
+        from .core.brought_in import refuse_waiting
+        from .core.derivation import findings_at_issue, next_revision, open_findings, products
+        from .core.derivation_inputs import chain_of
+        from .core.tailored import tailoring_of
+
+        name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
+        if record.environment not in self:
+            raise ValueError(f'{name} is of the environment {record.environment!r}, which is not '
+                             'in the project any more, and a revision is listed there: bring it '
+                             'back under that name, or start a derivation in one the project has')
+        environment, held = self._of_kind(record.environment, Environment, 'an environment')
+        refuse_waiting(name, record)
+        refuse_waiting(environment, held)
+        event = held.event(record.event)
+        made = products(self, record, _ISSUED_KINDS)
+        if specification is None:
+            ends = [each for each in made if not each.after]
+            if not ends:
+                raise ValueError('no step has made a specification that is in the project; make '
+                                 'one, then issue it')
+            if len(ends) > 1:
+                raise ValueError(f'{name} ends in {len(ends)} specifications: ' + ', '.join(
+                    f'{each.name} (step {each.step + 1})' for each in ends)
+                    + '; name the one to issue')
+            specification = ends[0].name
+        specification = self.name_of(specification)
+        after = next((each.after for each in made if each.name == specification), ())
+        if after and not earlier:
+            raise ValueError(f'{specification} is not where {name} ends: ' + ' and '.join(
+                f'step {k + 1} made {later}' for later, k in after)
+                + f' after it. Issue {after[-1][0]}, or say that the earlier one is issued by '
+                'choice')
+        if earlier and not after:
+            raise ValueError(f'{specification} is where {name} ends, and no earlier '
+                             'specification; leave out that an earlier one is issued')
+        if not isinstance(self[specification], _ISSUED_KINDS):
+            raise ValueError(f'{specification!r} is not a specification')  # noqa: TRY004
+        held.name_is_free(name)
+        if revises:
+            record.supersedes = self._revised(record, held, revises)
+        entry = held.entry_of(record.supersedes)
+        called = called.strip()
+        if entry is not None and called not in ('', entry['name']):
+            raise ValueError(f'this is the next revision of {entry["name"]!r} and keeps its name; '
+                             f'leave {called!r} out')
+        if entry is None and (called or specification) in {
+                each['name'] for each in held.specifications}:
+            raise ValueError(f'{environment} has issued {called or specification!r} already; give '
+                             'this one a name of its own, or issue it as the next revision')
+        family = called or (specification if entry is None else entry['name'])
+        if called and entry is None and specification != called and not name_with_revision:
+            own = self._unique(called)
+            self.rename(specification, own)
+            specification = own
+        for other, obj in self.items():
+            if isinstance(obj, Environment) and any(
+                    revision['specification'] == specification
+                    for each in obj.specifications if each is not entry
+                    for revision in each['revisions']):
+                raise ValueError(f'{specification!r} was already issued from {other!r}, and a '
+                                 'specification belongs to one environment')
+        if not record.frozen and not any(made['name'] == specification for step in record.steps
+                                         for made in step['produced']):
+            raise ValueError(f'no step of the derivation produced {specification!r}')
+        now = content_hash(self[specification])
+        if entry is not None and any(revision['specification'] == specification
+                                     and revision['sha256'] != now
+                                     for revision in entry['revisions']):
+            raise ValueError(f'{specification!r} is what an earlier revision issued and has '
+                             'changed since; give this revision\'s a name of its own')
+        for each in open_findings(self, record, held, event, specification):
+            if each.severity == 'blocks' and each.accepts:
+                raise ValueError(f'{each.words}. {each.action}, or a person accepts the '
+                                 'finding, as Open Findings names it')
+            if each.severity == 'blocks' and each.kind != 'agent_chose':
+                raise ValueError(f'{each.words}. {each.action}. Nobody can accept it: '
+                                 f'{each.why_not}')
+        tones = self._tones_issued(record, specification)
+        waiting = held.unapproved(record.event)
+        if waiting and not approve_agent:
+            raise ValueError('an agent chose ' + ', '.join(
+                f'{value} of {of}' for of, value in waiting) + ', and no person has approved it')
+        revision = next_revision(None if entry is None else entry['revisions'][-1]['revision'])
+        if not record.frozen:
+            # `record.issue` may still refuse; the service then puts the project back as it was
+            if self.issued_as(specification) is not None:
+                specification = self._own_copy(record, specification, f'{family} Revision {revision}')
+            if tones is not None and self.issued_as(tones['name']) is not None:
+                self._own_copy(record, tones['name'], f'{family} Tones Revision {revision}')
+                tones = self._tones_issued(record, specification)
+            if name_with_revision and (called or entry is not None):
+                specification = self._named_for(specification, f'{family} Revision {revision}')
+        kept = {'findings': findings_at_issue(self, record, held, event, specification,
+                                              by if approve_agent else ''),
+                'earlier': {'made_after': [
+                    {'name': later, 'step': k, 'sha256': content_hash(self[later])}
+                    for later, k in after]} if after else None,
+                'tailoring': tailoring_of(self, record),
+                'chain': chain_of(self, record, specification), 'at_station': at_station}
+        if approve_agent:
+            # tried on a copy, so a refused issue leaves no approval behind
+            trial = copy.deepcopy(record)
+            trial.approve(by)
+            trial.issue(by, specification, now, **kept)
+            record.approve(by)
+            held.approve(record.event, by)
+        revision = record.issue(by, specification, now, revision, held.event(record.event), **kept)
+        held.list_issued(record, name, entry, tones, family)
+        self.unlink(specification)
+        with contextlib.suppress(ValueError):       # a group that will not take it
+            self.link(environment, name, specification)
+        return revision
+
+    def _named_for(self, specification: str, wanted: str) -> str:
+        """Name a specification for what it is issued as, and return its name."""
+        if specification == wanted:
+            return wanted
+        new = self._unique(wanted)
+        self.rename(specification, new)
+        return new
+
+    def _own_copy(self, record: DerivationRecord, name: str, called: str) -> str:
+        """Give a derivation an object of its own in place of one an issued revision keeps, and
+        return its name. An open record names it wherever it named the other, and an issued one
+        remembers what it is called now."""
+        links = origins_of.origins(self, name)
+        own = self.add(called, copy.deepcopy(self[name]))
+        if name in self.provenance:
+            self.provenance[own] = copy.deepcopy(self.provenance[name])
+        record.rename_source(name, own)
+        origins_of.keep(self, own, links)
+        return own
+
+    def own_to_edit(self, derivation: str, name: str) -> str:
+        """The object to change in place for a derivation in work, by name: one it kept from the
+        issued revision before is copied, and the copy is the next revision's. Any other is
+        itself, and `check_not_issued` answers for it.
+
+        Parameters
+        ----------
+        derivation : str
+            The derivation record in work, by name.
+        name : str
+            The object to be changed.
+
+        Returns
+        -------
+        str
+            The name of the object to change: the copy's, or `name`.
+        """
+        record = self[derivation]
+        if record.frozen or self.issued_as(name) is None or not any(
+                entry['name'] == name for step in record.steps for entry in step['produced']):
+            return name
+        from .core.derivation import next_revision
+
+        life = self.get(record.environment)
+        entry = life.entry_of(record.supersedes) if isinstance(life, Environment) else None
+        if entry is None:
+            return name
+        return self._own_copy(record, name, f'{entry["name"]}, revision '
+                              f'{next_revision(entry["revisions"][-1]["revision"])} in work')
+
+    def _split_revisions(self) -> None:
+        """Give each issued revision an object of its own where an older file has one object for
+        several that were issued unchanged."""
+        for life in [each for each in self.values() if isinstance(each, Environment)]:
+            for entry in life.specifications:
+                seen: dict[str, str] = {}
+                for revision in entry['revisions']:
+                    name, record = revision['specification'], self.get(revision['record'])
+                    if seen.setdefault(name, revision['revision']) == revision['revision'] \
+                            or name not in self or not isinstance(record, DerivationRecord):
+                        continue
+                    revision['specification'] = self._own_copy(
+                        record, name, f'{entry["name"]} Revision {revision["revision"]}')
+                for name, letter in seen.items():
+                    if name in self and name.startswith(f'{entry["name"]} Revisions '):
+                        self.rename(name, self._unique(f'{entry["name"]} Revision {letter}'))
+
+    def _revised(self, record: DerivationRecord, held: Environment, name: str
+                 ) -> dict[str, Any]:
+        """What a derivation started apart supersedes when it is issued as the next revision of
+        the specification listed as `name`."""
+        entry = next((each for each in held.specifications if each['name'] == name), None)
+        if entry is None or entry['event'] != record.event:
+            raise ValueError(f'{record.event!r} has no specification issued as {name!r}; it has '
+                             + (', '.join(repr(each['name']) for each in held.specifications
+                                          if each['event'] == record.event) or 'none'))
+        if record.supersedes is not None and held.entry_of(record.supersedes) is not entry:
+            raise ValueError(f'this derivation was started as the next revision of '
+                             f'{record.supersedes["specification"]!r}, not of {name!r}')
+        last = entry['revisions'][-1]
+        return {'specification': last['specification'], 'revision': last['revision'],
+                'sha256': last['record_sha256']}
+
+    def _tones_issued(self, record: DerivationRecord, specification: str
+                      ) -> dict[str, str] | None:
+        """The sines a floor is issued with, by name and hash: its own, still
+        as its derivation holds them. None for a specification of another
+        kind, or a floor with none."""
+
+        found = record.sines_with(specification)
+        if len(found) > 1:
+            raise ValueError(f'{specification!r} was made from what has different sines ('
+                             + ', '.join(each['name'] for each in found) + '), and is issued '
+                             'with one: make it again with its tones named')
+        for each in found:
+            if each['name'] not in self or content_hash(self[each['name']]) != each['sha256']:
+                raise ValueError(f'the sines of {specification!r}, {each["name"]!r}, are not in '
+                                 'the project as its derivation left them; make it again')
+            return each
+        return None
+
+    def _carry_label(self, obj: Any, sources: Sequence[str],
+                     recipe: tuple[str, Mapping[str, Any]] | None = None) -> None:
+        """Label a made object with where its sources' values came from:
+        `SIM` when any of `sources`, or of the objects `recipe` names, is
+        simulated; otherwise their label when every one has the same, and
+        none when they differ or one of them says nothing. A geometry or a
+        channel table holds no measured values, so it has no say."""
+        # what a simulated run gives is simulated, however far it is
+        # carried: simulated data stays labeled. Anything short of agreement
+        # is no label: a result is not called measured on the word of one
+        # of its sources
+        read = [*sources, *(() if recipe is None else _names_read(*recipe))]
+        labels = {getattr(self.get(each), 'source', None) for each in read
+                  if not isinstance(self.get(each), (Geometry, ChannelTable))}
+        if SIM in labels or getattr(obj, 'source', None) == SIM:
+            obj.source = SIM
+            return
+        label = labels.pop() if len(labels) == 1 else None
+        # an object that carries no label at all is not given an empty one
+        if label is not None or getattr(obj, 'source', None) is not None:
+            obj.source = label
+
+    def _keep_origins(self, name: str, sources: Sequence[str],
+                      recipe: tuple[str, Mapping[str, Any]] | None = None) -> None:
+        """Keep what a made object was made from (`core.made_from`) while its sources are here as
+        they were read: one may be removed, or something else be put under its name."""
+        read = [*sources, *(() if recipe is None else _names_read(*recipe))]
+        origins_of.keep(self, name, [each for source in dict.fromkeys(read)
+                                     for each in origins_of.origins(self, source)])
+
     def _derive(self, source: str, obj: Any, name: str,
                 recipe: tuple[str, dict[str, Any]] | None = None,
-                link: bool = True) -> str:
-        # what a simulated run gives is simulated, however far it is
-        # carried: simulated data stays labeled
-        if getattr(obj, 'source', None) is None and getattr(
-                self[source], 'source', None) is not None:
-            obj.source = self[source].source
+                link: bool = True, others: Sequence[str] = ()) -> str:
+        """Add what a verb made from `source`. `others` names what else
+        it was made from, where no recipe names it."""
+        self._carry_label(obj, [source, *others], recipe)
         added = self.add(name, obj)
         if link:
             try:
@@ -11594,6 +13085,10 @@ class Project(dict):
             values = self._source_values(source, verb)
             if values is not None:
                 self.provenance[added]['source_print'] = values
+            values = self._others_values(source, verb, params)
+            if values is not None:
+                self.provenance[added]['others_print'] = values
+        self._keep_origins(added, [source, *others], recipe)
         return added
 
     # ---- staleness: what a change to the analysis settings owes ---------
@@ -11658,10 +13153,26 @@ class Project(dict):
         """The digest of the source's values when `verb` reads them and
         its fingerprint does not, otherwise None."""
         obj = self.get(source)
-        if (obj is None or not hasattr(obj, 'ordinate')
+        if (obj is None or not hasattr(obj, 'abscissa')
                 or self._VERB_READS.get(verb) not in self._READS_VALUES_TOO):
             return None
         return _values_digest(obj)
+
+    def _others_values(self, source: str, verb: str,
+                       params: Mapping[str, Any]) -> str | None:
+        """The digest of the values of every source a specification was
+        derived from but the first, whose own fingerprint follows it; None
+        for one source, for another verb, or when one is gone."""
+        import hashlib
+
+        others = [name for name in dict.fromkeys(_names_read(verb, params)) if name != source]
+        if verb != 'derive_specification' or not others or any(
+                name not in self for name in others):
+            return None
+        digest = hashlib.blake2b(digest_size=16)
+        for name in others:
+            digest.update(_values_digest(self[name]).encode())
+        return digest.hexdigest()
 
     def _analysis_state(self, source: str, verb: str,
                         params: Mapping[str, Any] | None = None) -> Any:
@@ -11812,7 +13323,49 @@ class Project(dict):
                     values[key] = self._source_values(*key)
                 if values[key] not in (None, record['source_print']):
                     out[name] = "its source's values have changed"
+            elif record.get('others_print') is not None:
+                others = self._others_values(record['source'], record['verb'],
+                                             record.get('params') or {})
+                if others not in (None, record['others_print']):
+                    out[name] = "the values of one of its sources have changed"
         return out
+
+    def refresh_refusal(self, name: Any) -> str:
+        """Why `refresh` would not recompute an object, '' when it would.
+        A menu asks this before it offers the refresh.
+
+        Parameters
+        ----------
+        name : str or object
+            The object.
+
+        Returns
+        -------
+        str
+            The reason, in a sentence with no full stop.
+        """
+        name = self.name_of(name)
+        try:
+            self.check_not_issued(name)
+        except ValueError as error:
+            return str(error)
+        record = self.provenance.get(name)
+        if record is None or record['verb'] not in _RECOMPUTE:
+            made = next(((of, k + 1) for of, held in self.items()
+                         if isinstance(held, DerivationRecord)
+                         for k, step in reversed(list(enumerate(held.steps)))
+                         if any(held.aliases.get(entry['name'], entry['name']) == name
+                                for entry in step['produced'])), None)
+            if made is not None:
+                return (f'{name!r} is what step {made[1]} of {made[0]!r} made; do that step '
+                        'again there')
+            if record is not None:
+                return (f'{name!r} is made again by the operation that made it, with what it '
+                        'was given then')
+            return f'{name!r} records no derivation to re-run'
+        if record['source'] not in self:
+            return f"{name!r} was computed from {record['source']!r}, which is gone"
+        return ''
 
     def refresh(self, name: Any) -> str:
         """Recompute a derived object in place, under its own name.
@@ -11824,7 +13377,8 @@ class Project(dict):
         become stale by content, and are refreshed one at a time or all
         together with `refresh_stale`, never automatically. An object
         with no recorded derivation, or whose source is gone, raises
-        ValueError.
+        ValueError, and so does an issued specification: what its sources
+        are now belongs in its next revision.
 
         Parameters
         ----------
@@ -11838,15 +13392,14 @@ class Project(dict):
             The name refreshed.
         """
         name = self.name_of(name)
-        record = self.provenance.get(name)
-        if record is None:
-            raise ValueError(f'{name!r} records no derivation to re-run')
+        refusal = self.refresh_refusal(name)
+        if refusal:
+            raise ValueError(refusal)
+        record = self.provenance[name]
         source = record['source']
-        if source not in self:
-            raise ValueError(
-                f"{name!r} was computed from {source!r}, which is gone")
         verb, params = record['verb'], record.get('params', {})
         rebuilt = _RECOMPUTE[verb](self, source, params)
+        self._carry_label(rebuilt, [source], (verb, params))
         # what was set on the object itself is the user's, not the
         # recipe's: a comparison scale lost on a refresh put a -6 dB run
         # back on detection and the report read it as an under-test
@@ -11862,11 +13415,17 @@ class Project(dict):
         values = self._source_values(source, verb)
         if values is not None:
             record['source_print'] = values
+        record.pop('others_print', None)
+        values = self._others_values(source, verb, params)
+        if values is not None:
+            record['others_print'] = values
+        self._keep_origins(name, [source], (verb, params))
         return name
 
     def refresh_stale(self) -> list[str]:
         """Refresh every stale object, sources before the objects derived
         from them, until nothing is stale. Returns the names refreshed.
+        An issued specification stays as it was issued, and stale.
 
         This is the refresh on the project's row in the tree.
         """
@@ -11874,7 +13433,7 @@ class Project(dict):
         # bounded: each pass refreshes at least one or stops, and a
         # refresh can only newly stale things derived from it
         for _ in range(len(self.provenance) + 1):
-            waiting = self.stale()
+            waiting = [name for name in self.stale() if self.issued_as(name) is None]
             if not waiting:
                 break
             for name in self.ordered_names():
@@ -11885,10 +13444,19 @@ class Project(dict):
     # ---- the file ----------------------------------------------------------
 
     def save(self, path: str | os.PathLike, compress: bool = False,
-             **options: Any) -> str:
+             overwrite: bool = False, **options: Any) -> str:
         """Write the whole project to one file: `.hforge`, `.mat` for the
         same layout in a MATLAB file, or `.h5` for the Engineering
         Sciences Common Data Format.
+
+        The file is written beside the old one and takes its place whole
+        (`io.atomic.replacing`), so a save stopped at any point leaves the
+        old file as it was. A file that somebody else saved since this
+        project opened it, or last saved to it, is not written over: the
+        save is refused (`io.atomic.FileChanged`) and nothing is written.
+        Save to another path, open the file again, or pass `overwrite`. What a
+        `.mat` or ESCDF file has no place for (`left_out_of`) is said in a
+        warning and in `file_notes`.
 
         Parameters
         ----------
@@ -11906,6 +13474,9 @@ class Project(dict):
             size, a continuous random record by about a tenth, and the
             save takes longer (`io.native.compressed`). ValueError for
             any other format.
+        overwrite : bool, optional
+            Save over the file even when it changed since this project
+            opened or last saved it. The journal says that it was done.
         **options
             Passed to the MATLAB or ESCDF writer, for example an ESCDF
             file's `created_by`. Not used for a `.hforge` file.
@@ -11915,36 +13486,127 @@ class Project(dict):
         str
             The path written.
         """
-        from .io import export_file, save_test
+        from .io import atomic, export_file
         from .io.escdf_objects import SUFFIXES
         from .io.native import hforge_path
 
-        if compress and str(path).endswith(('.mat', *SUFFIXES)):
+        text = str(path)
+        exchanged = text.endswith(('.mat', *SUFFIXES))
+        if compress and exchanged:
             raise ValueError('compress applies to a .hforge file; the .mat and '
                              'ESCDF writers do not compress')
-        if str(path).endswith('.mat'):
-            export_file(self, str(path), **options)
-            return str(path)
-        if str(path).endswith(SUFFIXES):
-            # by name: the writer's own suffix is `.h5`, and picking by
-            # suffix would refuse the other two it keeps
-            export_file(self, str(path), format='escdf', **options)
-            return str(path)
+        written = text if exchanged else hforge_path(text)
+        target = os.path.abspath(os.path.expanduser(written))
+        key = atomic.key_of(target)
+        known, before = self._known_files.get(key), 'since this project opened or last saved it'
+        if known is None:
+            # a file named for the first time is replaced as asked; one that came to be, or
+            # changed, while this save waited its turn is not the one that was meant
+            known, before = atomic.held(target), 'while this save was being made'
+        now: list[atomic.Held | None] = []
+
+        def ready(partial: str) -> None:
+            if not overwrite:
+                atomic.check(target, known, before)
+            now.append(atomic.held(partial))
+
+        with atomic.in_turn(target):
+            over = None
+            try:
+                atomic.check(target, known, before)
+            except atomic.FileChanged as changed:
+                if not overwrite:
+                    self._changed_files[key] = changed
+                    raise
+                over = changed
+            left = self.left_out_of(target)
+            self._say([*atomic.clean(target), *(
+                [f'{os.path.basename(target)} does not hold ' + '; '.join(left) + '. Save the '
+                 'project as .hforge to keep all of it'] if left else [])])
+            if text.endswith('.mat'):
+                export_file(self, text, before=ready, **options)
+            elif exchanged:
+                # by name: the writer's own suffix is `.h5`, and picking by
+                # suffix would refuse the other two it keeps
+                export_file(self, text, format='escdf', before=ready, **options)
+            else:
+                kept = self._kept_references(target)
+                self._write(target, kept, compress, ready)
+                # an object edited since it was read is in this file now, whole
+                for name in set(self.references) - set(kept):
+                    del self.references[name]
+                    del self._reference_prints[name]
+                self.file = target
+            if now[0] is not None:
+                # the disk answers for a file that is there, so its key is asked for now
+                self._known_files[atomic.key_of(target)] = now[0]
+                atomic.saved_by(target, now[0], 'another window of this program')
+        self._journal_changed_file(key, target, over)
+        return written
+
+    def save_copy(self, path: str | os.PathLike, compress: bool = False) -> str:
+        """Write the whole project to a `.hforge` file of its own and stay
+        with the file the project has: for a copy to keep or hand on.
+        Neither `file` nor what a later `save` compares against changes, and a
+        copy replaces an earlier one at the same path without asking.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Where to write the copy, `.hforge` added when missing.
+        compress : bool, optional
+            As for `save`.
+
+        Returns
+        -------
+        str
+            The path written.
+        """
+        from .io import atomic
+        from .io.native import hforge_path
+
         written = hforge_path(str(path))
         target = os.path.abspath(os.path.expanduser(written))
-        kept = self._kept_references(target)
-        save_test(str(path), self.name, dict(self),
+        with atomic.in_turn(target):
+            atomic.clean(target)
+            self._write(target, self._kept_references(target), compress)
+        return written
+
+    def _write(self, path: str, kept: dict[str, Reference], compress: bool,
+               before: Callable[[str], None] | None = None) -> None:
+        from .io import save_test
+
+        save_test(path, self.name, dict(self),
                   active_geometry=self.active_geometry,
                   project_type=self.project_type, object_groups=self.object_groups,
                   provenance=self.provenance, projections=self.projection_records(),
                   data_index=self.data_index.records(), compress=compress,
-                  references={**kept, **self.unresolved})
-        # an object edited since it was read is in this file now, whole
-        for name in set(self.references) - set(kept):
-            del self.references[name]
-            del self._reference_prints[name]
-        self.file = target
-        return written
+                  references={**kept, **self.unresolved}, before=before,
+                  display_units=self.display_units, made_from=self.made_from)
+
+    def _say(self, notes: Sequence[str]) -> None:
+        """Say what opening or saving a file found beside it: a warning in a
+        script, and `file_notes` for a front end to show."""
+        from .io import ImportNote
+
+        self.file_notes = list(notes)
+        for note in notes:
+            warnings.warn(ImportNote(note), stacklevel=3)
+
+    def _journal_changed_file(self, key: str, target: str, over: Any) -> None:
+        """What was chosen after a save was refused because the file had
+        changed: another name, or saving over it. (Opening it again starts a
+        project of its own, whose journal says so.)"""
+        if over is not None:
+            who = f' by {over.who}' if over.who else ''
+            self.journal.append(f'# saved on purpose over {target}, as it was changed{who} '
+                                f'{over.when:%Y-%m-%d %H:%M:%S}')
+        else:
+            for other, changed in self._changed_files.items():
+                if other != key:
+                    self.journal.append(f'# saved under another name, as {changed.path} was '
+                                        f'changed {changed.when:%Y-%m-%d %H:%M:%S}')
+        self._changed_files.clear()
 
     def _kept_references(self, target: str) -> dict[str, Reference]:
         """The references a save to `target` writes: each object still
@@ -11978,23 +13640,37 @@ class Project(dict):
         file holding a single object rather than a project raises
         SingleObjectFile, a ValueError.
         """
-        from .io import import_file, load, run_convert, run_folder
+        from .io import atomic, import_file, load, run_convert, run_folder
         from .io.escdf_objects import SUFFIXES
 
         if run_folder.folder_of(path) is not None:
             # a control run's folder opens as the project file it
             # converts to, which is where the project saves
             path = run_convert.converted(path)
+        where = os.path.abspath(os.path.expanduser(str(path)))
+        notes = atomic.clean(where)
+        # as it is before the read: whatever changes it from here on is
+        # another's work
+        known = atomic.held(where)
         loaded = (import_file(str(path))
                   if str(path).endswith(('.mat', *SUFFIXES))
                   else load(str(path)))
         if isinstance(loaded, Project):
+            for name in [each for each in loaded if shown_name(each) != each]:
+                called = loaded.rename(name, loaded._unique(name, loaded._named_missing()))
+                notes = [*notes, (f'An object is called {called} here: its name in the file '
+                                  'holds characters that cannot be shown')]
             # whatever the loader did on the way — construct, add,
             # link — the session's story starts here: one line that
             # reproduces this state exactly
             loaded.journal = [
                 f'project = hertzforge.Project.open({str(path)!r})']
-            loaded.file = os.path.abspath(os.path.expanduser(str(path)))
+            loaded.file = where
+            if known is not None:
+                loaded._known_files[atomic.key_of(where)] = known
+            loaded._split_revisions()
+            loaded.journal = loaded.journal[:1]
+            loaded._say(notes)
             return loaded
         raise SingleObjectFile(f'{path} holds a single object, not a project')
 
@@ -12155,6 +13831,8 @@ class Project(dict):
         ('np.array(', 'import numpy as np'),
         ('hertzforge.core.sweep_rate.',
          'import hertzforge.core.sweep_rate'),
+        ('hertzforge.service.ops_environment.',
+         'import hertzforge.service.ops_environment'),
         ('GroupProperties(',
          ('from hertzforge.core.fem import RIGID, GroupProperties, '
           'Material, Section')),
@@ -12541,6 +14219,13 @@ def _dof_nodes(obj) -> set[int]:
     return found
 
 
+@functools.cache
+def _first_words(doc):
+    """A docstring's first paragraph on one line. Kept, since every object is asked for its verbs
+    at each request."""
+    return ' '.join(inspect.cleandoc(doc).split('\n\n', 1)[0].split())
+
+
 def _reads_as(project, obj, direction):
     """Whether some shape set in the project reads `obj` as physical
     (transformable) or modal (expandable) — the applicability of a
@@ -12861,7 +14546,9 @@ _JOURNALED_VERBS = (
     'merge_groups', 'set_view', 'set_comparison_scale',
     'transform_responses', 'follow_averaging',
     'convert_to_specification', 'convert_to_psd',
-    'author_specification', 'derive_specification',
+    'author_specification', 'scale_levels', 'derive_specification',
+    'new_environment', 'edit_event', 'add_source', 'take_changed_source',
+    'start_derivation', 'append_step', 'issue_derivation',
     'transform', 'expand', 'project_onto_basis', 'set_projection', 'expand_modes',
     'match_modes',
     'extract_sine', 'refresh', 'refresh_stale', 'work_up',
@@ -13009,7 +14696,8 @@ def _derived_again(project, params):
     recipe: what `refresh` does when the set's levels have moved."""
     settings = {key: params[key] for key in (
         'statistic', 'coverage', 'confidence', 'k', 'sigma_db', 'band',
-        'max_overshoot_db', 'rms', 'max_breakpoints') if key in params}
+        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db')
+        if key in params}
     fit = project.field_limit(params['sources'], params.get('records'),
                               **settings)
     return fit.specification(margin_db=params.get('margin_db', 0.0),
@@ -13041,6 +14729,23 @@ def _keeps_cross_terms(spec, draft):
     return False
 
 
+def loses_cross_terms(spec: Specification, draft: Any) -> bool:
+    """Whether writing a sheet back into `spec` would leave out a cross term
+    it holds: one that varies over frequency, which a sheet cannot state,
+    where the sheet is not on the specification's own lines any more
+    (`_keeps_cross_terms`)."""
+    from .core.author import SpecificationDraft
+
+    references = spec.reference_dof or list(spec.response_dof)
+    pairs = [{a, b} for a, b in zip(spec.response_dof, references, strict=True) if a != b]
+    autos = {a for a, b in zip(spec.response_dof, references, strict=True) if a == b}
+    if not pairs or set(draft.channels) != autos or _keeps_cross_terms(spec, draft):
+        return False
+    opened = SpecificationDraft.from_specification(spec)
+    return any(held is None and {opened.channels[a], opened.channels[b]} in pairs
+               for (a, b), held in opened.pairs.items())
+
+
 def _rewritten(spec, draft, comment):
     """The specification as the sheet leaves it: the sheet's own
     form when it holds every channel (fold a target to its
@@ -13061,9 +14766,55 @@ def _rewritten(spec, draft, comment):
     return out
 
 
+def _kept_levels(spec):
+    """The levels and limits of a specification, to the bit, as a file's
+    JSON holds them."""
+    def packed(values):
+        values = np.asarray(values)
+        return {'type': values.dtype.str, 'shape': list(values.shape),
+                'bytes': base64.b64encode(values.tobytes()).decode('ascii')}
+
+    return {'ordinate': packed(spec.ordinate),
+            'limits': {key: packed(value) for key, value in spec.limits.items()}}
+
+
+def _scaled_levels(spec, kept, by_db):
+    """A copy of `spec` with the levels and limits `_kept_levels` kept, each
+    record raised by the mean of its two channels' decibels."""
+    def read(held):
+        return np.frombuffer(base64.b64decode(held['bytes']), dtype=held['type']
+                             ).reshape(held['shape']).copy()
+
+    out = copy.deepcopy(spec)
+    seconds = spec.reference_dof or spec.response_dof
+    decibels = [(by_db.get(a, 0.0) + by_db.get(b, 0.0)) / 2.0
+                for a, b in zip(spec.response_dof, seconds, strict=True)]
+    # a record that is not moved is not multiplied, by one or by anything
+    factor = [None if not each else 10.0 ** (each / 10.0) for each in decibels]
+
+    def scaled(held):
+        values = read(held)
+        for row, by in zip(values, factor, strict=True):
+            if by is not None:
+                row *= by
+        return values
+
+    out.ordinate = scaled(kept['ordinate'])
+    for key, held in kept['limits'].items():
+        out.limits[key] = scaled(held)
+    return out
+
+
 def _authored(project, source, params):
     from .core.author import SpecificationDraft
 
+    if params.get('scaled'):
+        # raised or lowered in place: it is what it was made
+        return copy.deepcopy(project[source])
+    if params.get('raised'):
+        # one of its own with the levels of another changed (`Project.scale_levels`)
+        spec = project[source]
+        return _scaled_levels(spec, _kept_levels(spec), params['raised'])
     draft = SpecificationDraft.from_dict(params['draft'])
     if params.get('into'):
         # the sheet written into the specification again: the same
@@ -13085,8 +14836,10 @@ def _through(project, source, params, which):
         result, report = transform.to_modal(project[source],
                                             project[shapes], records)
     else:
+        project._room_to_expand(source, project[source], shapes, project[shapes], records)
         result, report = transform.to_physical(project[source],
                                                project[shapes], records)
+        project._said_expanded(source, shapes, result)
     result.transform_report = report
     return result
 
@@ -13173,6 +14926,7 @@ def _at_channels(project, source, params):
     report.basis = basis
     report.projection = projection
     result.transform_report = report
+    project._said_expanded(source, basis, result)
     return result
 
 
@@ -14100,7 +15854,7 @@ def sine_report(run: Any = ASK, path: str | os.PathLike | None = None, *,
     worked up by `sine_run`, and the Sine Sweep report is written as one
     self-contained HTML file. Returns the path written, or the list of
     them when several runs were chosen. `marking` is the banner across
-    every page of the report, 'UNCLASSIFIED' when omitted.
+    every page of the report, none when omitted.
 
     Parameters
     ----------
@@ -14126,7 +15880,7 @@ def sine_report(run: Any = ASK, path: str | os.PathLike | None = None, *,
         default, 'in-slinch-lbf-s (g)'.
     marking : str, optional
         The banner across the top and bottom of every page.
-        'UNCLASSIFIED' when omitted.
+        No banner when omitted.
 
     Returns
     -------
@@ -14270,7 +16024,7 @@ def run_report(run: Any = ASK, path: str | os.PathLike | None = None, *,
         default, 'in-slinch-lbf-s (g)'.
     marking : str, optional
         The banner across the top and bottom of every page.
-        'UNCLASSIFIED' when omitted.
+        No banner when omitted.
     progress : callable, optional
         Called as ``progress(done, total)`` before the first run and
         after each one. It may raise to stop the batch between runs.
@@ -14391,7 +16145,7 @@ def system_id_report(run: Any = ASK,
         default, 'in-slinch-lbf-s (g)'.
     marking : str, optional
         The banner across the top and bottom of every page.
-        'UNCLASSIFIED' when omitted.
+        No banner when omitted.
 
     Returns
     -------
@@ -14473,7 +16227,7 @@ def random_vibration_report(run: Any = ASK,
         default, 'in-slinch-lbf-s (g)'.
     marking : str, optional
         The banner across the top and bottom of every page.
-        'UNCLASSIFIED' when omitted.
+        No banner when omitted.
 
     Returns
     -------

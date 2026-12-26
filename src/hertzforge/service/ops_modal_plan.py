@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .mesh import drawn_mesh
@@ -227,7 +229,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     how = ('every mode above 0 Hz' if modes == elastic(shapes) else 'the modes named')
     rows = [v.row('Shape set', f'{source}, on {geometry_name}', None, 'info'),
             v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({picks_text(modes)}), '
-                  f'{low:,.4g} to {high:,.4g} Hz: {how}', None, 'info'),
+                  f'{low_to_high(low, high):,.4g} Hz: {how}', None, 'info'),
             v.row('Element groups', groups_text(geometry, elements_of(geometry, groups)),
                   None, 'info'),
             v.row('Surfaces', f'sensors on {len(kept)} of {len(offered)}', None, 'info'),
@@ -256,7 +258,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
                     axes=list(axes), name=base, edge_distance=distance, unit='m',
                     progress=hook())
         rows.append(v.row('Kept', f'{added["geometry"]}, {added["channels"]} and '
-                          f'{added["shapes"]}', None, 'pass'))
+                          f'{added["shapes"]}', None, 'info'))
     else:
         rows.append(v.row('Not kept', 'run with Keep to add the geometry, the channel table '
                           'and the modes at those channels', None, 'info'))
@@ -367,7 +369,7 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Note', f'every mode kept, the highest at '
                           f'{shapes.frequency.max():.4g} Hz; set the controller\'s Nyquist '
                           'frequency to leave out the modes above it', None, 'warn'))
-    rows.append(v.row('File', f'wrote {path}: {model.summary()}', None, 'pass') if path else
+    rows.append(v.row('File', f'wrote {path}: {model.summary()}', None, 'info') if path else
                 v.row('File', 'not written: name a .npz to write the model', None, 'info'))
 
     kinds, dofs = table.types(), model.channel_dof

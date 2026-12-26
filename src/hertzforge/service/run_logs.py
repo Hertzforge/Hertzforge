@@ -36,6 +36,7 @@ from datetime import datetime, time
 from typing import Any
 
 from hertzforge.core import run_log_model as model_module
+from hertzforge.core.ranges import low_to_high
 from hertzforge.core.run_log import (
     ANSWERS,
     DIRECTIONS,
@@ -64,6 +65,7 @@ from hertzforge.core.run_log_model import (
     project,
 )
 
+from . import acting
 from .protocol import bad_request, core_refusals, refused
 
 RUN_LOG_METHODS = ('runlog.new', 'runlog.open', 'runlog.close', 'runlog.reload',
@@ -196,14 +198,14 @@ def _iso(when: datetime | None) -> str | None:
 def entry_line(entry: Entry) -> str:
     """An entry on one line, as the day list shows it: its time, kind,
     place, fields as the plain text export writes them, free text and
-    author."""
+    who entered it, with the author typed."""
     parts = [_clock(entry.event_time), entry.label, _where(entry)]
     fields = _fields_text(entry, entry.fields)
     if fields:
         parts.append(fields)
     if entry.text:
         parts.append(f'"{entry.text}"')
-    parts.append(entry.author)
+    parts.append(entry.signed)
     return '   '.join(parts)
 
 
@@ -241,7 +243,7 @@ def snapshot(log: RunLog, read_only: str = '') -> dict[str, Any]:
     for entry in model.entries:
         stored = log.entry(entry.id)
         corrections = [f'{_correction_text(log, correction)} (#{correction.id}, '
-                       f'{correction.author}, {_clock(correction.event_time)})'
+                       f'{correction.signed}, {_clock(correction.event_time)})'
                        for correction in log.corrections_of(entry.id)]
         rows.append({'id': entry.id, 'kind': entry.kind, 'test': entry.test,
                      'date': entry.event_time.date().isoformat(),
@@ -891,11 +893,11 @@ def predicted_notch_text(predictions: Predictions, band: Any, depth_db: float | 
         low, high = band_hz(band, 'the band')
     except RunLogError as error:
         return f'{said}: not compared: {error}'
-    observed = (f'Observed: {low:g} to {high:g} Hz, '
+    observed = (f'Observed: {low_to_high(low, high):g} Hz, '
                 + (f'{abs(depth_db):g} dB deep' if depth_db is not None else 'no depth given'))
     near = [notch for notch in prediction.notches if notch.low <= high and notch.high >= low]
     if not near:
-        return (f'{said}: no notch from {low:g} to {high:g} Hz; {prediction.verdict()}\n'
+        return (f'{said}: no notch from {low_to_high(low, high):g} Hz; {prediction.verdict()}\n'
                 f'{observed}')
     return (f'{said}: ' + '; '.join(notch.describe(prediction.dimension, prediction.tolerance,
                                                     system) for notch in near)
@@ -1238,7 +1240,8 @@ class Keeper:
 
     def write(self, name: str, texts: Mapping[str, Any], text: str, when: str, taken: str,
               author: str, axis: str | None, target: Any) -> dict[str, Any]:
-        """Write form `name` as typed by `author`, and the log as it then
+        """Write form `name`, its entries saying who asked (`acting.who`)
+        beside the `author` typed, and the log as it then
         stands with what the window says after (`said_after`)."""
         if name == 'new log':
             spec = form_spec('new log', None)
@@ -1260,8 +1263,9 @@ class Keeper:
             raise bad_request(f'runlog.write "taken" is not a time: {taken!r}') from None
         try:
             spec = form_spec(name, seen, log, axis, target)
-            written = write(log, seen, name, spec, texts, text, when, taken_at,
-                            author.strip(), axis)
+            with log.entering(acting.who()):
+                written = write(log, seen, name, spec, texts, text, when, taken_at,
+                                author.strip(), axis)
         except RunLogError as error:
             raise refused(str(error)) from None
         except OSError as error:
@@ -1312,7 +1316,7 @@ def self_entries(keeper: Keeper) -> tuple[Entry, ...]:
 
 def accept_event(keeper: Keeper, project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
     """`runlog.accept_event`: write the run record's event `index` into the
-    open log, as `author` confirms it, at the controller's time (or `time`
+    open log, saying who asked (`acting.who`) beside the `author` typed, at the controller's time (or `time`
     for an event the record has none for), in `test` and `run` when given.
     Refused with no log open for writing, without initials, and for an
     event the log holds already."""
@@ -1343,7 +1347,7 @@ def accept_event(keeper: Keeper, project: Any, params: Mapping[str, Any]) -> dic
         at = datetime.fromisoformat(when) if when else None
     except ValueError:
         raise bad_request(f'{method} "time" is not a time: {when!r}') from None
-    with core_refusals():
+    with core_refusals(), keeper.log.entering(acting.who()):
         entry = run_log_events.accept(keeper.log, offered[index], author=author,
                                       axis=_text(params, 'axis', method).strip() or None,
                                       event_time=at, **place)

@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_sine_shock import _record
@@ -38,11 +40,13 @@ def kurtosis(project: Any, params: dict[str, Any]) -> list[dict]:
     is dimensionless."""
     from hertzforge.core.kurtosis import analyzed_span, channel_kurtosis
 
-    from .ops_project import narrowed
+    from .ops_project import picked_records
+    from .screened_samples import without_masked
 
     name = params['history']
     # the channels picked, every channel when none is
-    history = narrowed(project, params, 'history')
+    history = without_masked(project, name).kept(
+        picked_records(project, name, params.get('history_records', '')))
     low, high = params['low'], params['high']
     if not low < high:
         raise refused(f'the band runs from its low edge up; {low:g} to {high:g} does not')
@@ -58,7 +62,7 @@ def kurtosis(project: Any, params: dict[str, Any]) -> list[dict]:
         outside += not inside
         rows.append(v.row(label, float(value), '', 'pass' if inside else 'warn'))
     rows.append(v.row('Outside the band', f'{outside} of {len(rows)} channels, '
-                      f'band {low:g} to {high:g}', None, 'warn' if outside else 'pass'))
+                      f'band {low_to_high(low, high):g}', None, 'warn' if outside else 'pass'))
     return [v.reading(f'Kurtosis of {name}, {phrase}', rows)]
 
 

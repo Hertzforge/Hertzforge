@@ -1,0 +1,81 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "specify.tailored_in_policy",
+ "version": 1,
+ "title": "Tailored inside its policy",
+ "summary": "Whether every notch of a tailored revision is inside the tailoring policy a person signed: the notches are worked out again from the article model, the specification and the policy the step read, and held to the policy's depth, width, count and bands.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "project_file",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "derivation": ""
+ },
+ "neutral": [
+  "derivation"
+ ],
+ "operations": [
+  {
+   "op": "tailoring_in_policy",
+   "params": {
+    "derivation": "$derivation"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "policy_named",
+   "measure": "policy_named",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "tailoring"
+   ],
+   "text": "The revision was tailored under a signed policy."
+  },
+  {
+   "id": "inputs_as_read",
+   "measure": "inputs_as_read",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "tailoring"
+   ],
+   "text": "The model, the specification and the policy are the ones the step read."
+  },
+  {
+   "id": "as_worked_out",
+   "measure": "as_worked_out",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "tailoring"
+   ],
+   "text": "The specification made is the one read with these notches in it, and nothing else."
+  },
+  {
+   "id": "in_policy",
+   "measure": "refused",
+   "test": "at_most",
+   "limit": 0,
+   "applies_to": [
+    "tailoring"
+   ],
+   "text": "The policy refuses none of the notches together."
+  },
+  {
+   "id": "notch_in_policy",
+   "measure": "refused",
+   "test": "at_most",
+   "limit": 0,
+   "applies_to": [
+    "notch"
+   ],
+   "text": "The policy allows this notch."
+  }
+ ]
+}

@@ -37,6 +37,8 @@ from typing import Any
 
 import numpy as np
 
+from .atomic import asked_first
+
 HEADER_FILE = 'model.json'
 BINARY_FILE = 'model.bin'
 MAGIC = b'HFMDL01\0'
@@ -1389,6 +1391,7 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     # what a reader would refuse is not written, nor what would mislead one
     model = _checked(folder, made, binary)
     _check_written(model)
+    asked_first(folder)
     os.makedirs(folder, exist_ok=True)
     _put_file(os.path.join(folder, BINARY_FILE), binary)
     _put_file(path, _json_bytes(made))
@@ -1597,4 +1600,5 @@ def replace_ledger(path: str | os.PathLike, ledger: Mapping[str, Any]) -> None:
     count = len(stored['entries'])
     _need(canonical(new['entries'][:count]) == canonical(stored['entries']),
           f'{path} is only added to, and the new ledger does not start with its {count} entries')
+    asked_first(path)
     _put_file(path, _json_bytes(new))

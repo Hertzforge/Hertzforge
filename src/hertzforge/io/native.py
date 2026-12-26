@@ -43,14 +43,21 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core.stored_rows import StoredRows, pieces
 from ..project import Project
+from .apart import open_hdf5
+from .atomic import replacing
+from .refusals import reading
 
 if TYPE_CHECKING:                                    # pragma: no cover
     import h5py
 
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray
     from ..core.data_index import Reference
+    from ..core.derivation import DerivationRecord
+    from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
     from ..core.photos import Photos
@@ -60,6 +67,8 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.tailoring import TailoringPolicy
+    from ..core.test_series import TestSeries
     from ..core.test_setup import TestSetup
 
 #: the root attribute every file written here is stamped with
@@ -72,11 +81,12 @@ STAMP = 'hertzforge_schema'
 #: (`MEASURED_POINT`), and for a few days a `scan/` group, which is
 #: still read (as a geometry) and no longer written; schema 6 adds the
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
-#: an element shape set's elasticity in place of its stress. The schema
-#: grows by addition, and a file is stamped with the earliest version that
-#: holds everything in it, so an older build opens every file that does not
-#: need a later one.
-SCHEMA_VERSION = 8
+#: an element shape set's elasticity in place of its stress; schema 9
+#: adds the service life and the derivation record. The schema grows by
+#: addition, and a file is stamped with the earliest version that holds
+#: everything in it, so an older build opens every file that does not need a
+#: later one.
+SCHEMA_VERSION = 9
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -117,6 +127,10 @@ TIME_COMPARISON_SCHEMA = 7
 #: only up to schema 7 looks for the stress, and is told to update
 STRAIN_SHAPES_SCHEMA = 8
 
+#: the stamp of a file holding a service life (`core.environment`) or the
+#: record of a derivation from one (`core.derivation`)
+ENVIRONMENT_SCHEMA = 9
+
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
 #: run is mapped from rather than read (`MAP_FROM_BYTES`), where a
@@ -154,6 +168,18 @@ _compressing: contextvars.ContextVar[bool] = contextvars.ContextVar(
 #: names a mapped array by where it is mapped instead of copying it
 _fingerprinting: contextvars.ContextVar[bool] = contextvars.ContextVar(
     'fingerprinting', default=False)
+
+#: the large arrays of the object being read as it would be saved
+#: (`as_saved`), by their place in the file; None for a save
+_beside: contextvars.ContextVar[
+    dict[str, np.ndarray | StoredRows] | None] = contextvars.ContextVar(
+    'beside', default=None)
+
+#: the smallest array `as_saved` leaves where it is instead of copying
+BESIDE_FROM_BYTES = 2**20
+
+#: how much of an array is hashed at a time
+HASH_BYTES = 8 * 2**20
 
 
 @contextlib.contextmanager
@@ -261,29 +287,32 @@ def _refuse_mapped(path: str) -> None:
 
 
 @contextlib.contextmanager
-def _replaced(path: str) -> Iterator[str]:
-    """A path beside `path` to write the file to; on success it replaces
-    `path` in one rename, and on failure it is removed and `path` is left
-    as it was. A crash mid-save therefore never costs the last saved
-    file, and an open project whose arrays are mapped from `path` keeps
-    reading the bytes it mapped, which the rename does not touch. Where a
-    mapped file cannot be replaced (Windows), a save over one is refused
-    before anything is written (`MappedFileError`)."""
+def _replaced(path: str, before: Callable[[str], None] | None = None) -> Iterator[str]:
+    """A path beside `path` to write the file to, which takes its place whole
+    when the block ends (`io.atomic.replacing`). A crash mid-save therefore
+    never costs the last saved file, and an open project whose arrays are
+    mapped from `path` keeps reading the bytes it mapped, which the rename does
+    not touch. Where a mapped file cannot be replaced (Windows), a save over one
+    is refused before anything is written (`MappedFileError`)."""
     _refuse_mapped(path)
-    folder, name = os.path.split(os.path.abspath(path))
-    partial = os.path.join(folder, f'.{name}.{os.getpid()}.partial')
-    try:
+    with replacing(path, before) as partial:
         yield partial
-        os.replace(partial, path)
-    finally:
-        if os.path.exists(partial):
-            os.remove(partial)
 
 
 def _write_array(group: h5py.Group, name: str, data: Any) -> None:
     """A numeric dataset, compressed when the save asks and the array is
     large enough (`compressed`)."""
+    if isinstance(data, StoredRows):
+        _write_rows(group, name, data)
+        return
     array = np.asarray(data)
+    beside = _beside.get()
+    if (beside is not None and array.nbytes >= BESIDE_FROM_BYTES
+            and array.dtype.kind in 'iufc'):
+        # its place and kind are in the file, its values where they already are
+        beside[f'{group.name}/{name}'.lstrip('/')] = array
+        group.create_dataset(name, shape=array.shape, dtype=array.dtype)
+        return
     if _fingerprinting.get() and (mapped := _mapping_of(array)) is not None:
         group.attrs[f'{name}@mapped'] = (
             f'{id(mapped)} {array.__array_interface__["data"][0]} '
@@ -297,6 +326,26 @@ def _write_array(group: h5py.Group, name: str, data: Any) -> None:
     chunks = (*(1,) * (array.ndim - 1), min(array.shape[-1], run))
     group.create_dataset(name, data=array, chunks=chunks, compression='gzip',
                          compression_opts=1, shuffle=True)
+
+
+def _write_rows(group: h5py.Group, name: str, rows: StoredRows) -> None:
+    """The samples of a long record, written as the doubles `_write_array`
+    would write of them, a block at a time."""
+    beside = _beside.get()
+    if beside is not None and rows.nbytes >= BESIDE_FROM_BYTES:
+        beside[f'{group.name}/{name}'.lstrip('/')] = rows
+        group.create_dataset(name, shape=rows.shape, dtype=np.float64)
+        return
+    if _fingerprinting.get():
+        for k in range(rows.shape[0]):
+            _write_array(group, f'{name}_{k}', rows.stored(k))
+        return
+    stored = ({'chunks': (1, min(rows.shape[1], CHUNK_BYTES // 8)), 'compression': 'gzip',
+               'compression_opts': 1, 'shuffle': True}
+              if _compressing.get() and rows.nbytes >= COMPRESS_FROM_BYTES else {})
+    dataset = group.create_dataset(name, shape=rows.shape, dtype=np.float64, **stored)
+    for channel, first, values in rows.blocks():
+        dataset[channel, first:first + values.size] = values
 
 
 def _mapping_of(array: np.ndarray) -> mmap.mmap | None:
@@ -634,7 +683,7 @@ def save_data(data: DataArray, group: h5py.Group) -> None:
     from ..core.data import DataArray  # noqa: F401 (documented schema owner)
 
     _write_array(group, 'abscissa', data.abscissa)
-    _write_array(group, 'ordinate', data.ordinate)
+    _write_array(group, 'ordinate', data.stored)
     _save_data_fields(data, group)
 
 
@@ -849,7 +898,7 @@ def _load_averaging(group):
         overlap=float(group.attrs['averaging_overlap']),
         window=str(group.attrs['averaging_window']),
         frames=int(group.attrs['averaging_frames']),
-        start=float(group.attrs['averaging_start']),
+        start=_number_in(group, 'averaging_start', least=0.0),
         # absent in every file written before 2026-08-29: the
         # default is the behavior those files were computed with
         detrend=str(group.attrs.get('averaging_detrend', 'none')),
@@ -920,7 +969,12 @@ def load_data(group: h5py.Group) -> DataArray:
     if 'band_constraints' in group.attrs:
         import json
 
-        data.band_constraints = json.loads(str(group.attrs['band_constraints']))
+        held = json.loads(str(group.attrs['band_constraints']))
+        if not isinstance(held, dict):
+            raise ValueError(
+                f'band constraints of {_name_of(group)!r} are not by channel in the file: the '
+                'file is damaged there. Open an earlier copy of it')
+        data.band_constraints = held
     if 'scale_db' in group.attrs:
         data.scale_db = int(group.attrs['scale_db'])
     if 'source' in group.attrs:
@@ -932,11 +986,11 @@ def load_data(group: h5py.Group) -> DataArray:
         data.narrowbands = narrowbands_from_json(
             str(group.attrs['narrowbands']))
     if 'tone_exclusion' in group.attrs:
-        data.tone_exclusion = float(group.attrs['tone_exclusion'])
+        data.tone_exclusion = _number_in(group, 'tone_exclusion', least=0.0)
     if 'statistical_dof' in group:
-        data.statistical_dof = group['statistical_dof'][()]
+        data.statistical_dof = _numbers_in(group, 'statistical_dof')
     if 'line_correlation' in group:
-        data.line_correlation = group['line_correlation'][()]
+        data.line_correlation = _numbers_in(group, 'line_correlation')
     averaging = _load_averaging(group)
     if averaging is not None:
         data.averaging = averaging
@@ -1080,6 +1134,10 @@ def save_shapes(shapes: ShapeSet, group: h5py.Group) -> None:
         _write_strings(group, 'reference_only', shapes.reference_only)
     if any(getattr(shapes, 'scale_reference', ())):
         _write_strings(group, 'scale_reference', shapes.scale_reference)
+    # simulated or measured, written only when something said, as a
+    # data object's is
+    if getattr(shapes, 'source', None) is not None:
+        group.attrs['source'] = shapes.source
 
 
 def load_shapes(group: h5py.Group) -> ShapeSet:
@@ -1087,7 +1145,7 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
     reads back as None."""
     from ..core.shapes import ShapeSet
 
-    return ShapeSet(
+    shapes = ShapeSet(
         frequency=group['frequency'][()],
         damping=group['damping'][()],
         coordinate=_read_strings(group, 'coordinate'),
@@ -1104,6 +1162,26 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
         scale_reference=(_read_strings(group, 'scale_reference')
                          if 'scale_reference' in group else None),
     )
+    if 'source' in group.attrs:
+        source = group.attrs['source']
+        shapes.source = source.decode('utf-8') if isinstance(source, bytes) else str(source)
+    return shapes
+
+
+def _write_label(obj: Any, group: h5py.Group) -> None:
+    """Write whether `obj` is simulated or measured, as `data/` does: no
+    attribute where nothing has said."""
+    label = getattr(obj, 'source', None)
+    if label is not None:
+        group.attrs['source'] = label
+
+
+def _read_label(obj: Any, group: h5py.Group) -> Any:
+    """`obj` with the label `_write_label` wrote; one with none, as every
+    file before it was kept has, says nothing."""
+    if 'source' in group.attrs:
+        obj.source = str(group.attrs['source'])
+    return obj
 
 
 def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
@@ -1115,6 +1193,7 @@ def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
     group.attrs['mass_unit'] = shapes.mass_unit or ''
     group.attrs['length_unit'] = shapes.length_unit or ''
     group.attrs['comment'] = shapes.comment
+    _write_label(shapes, group)
     group.create_dataset('frequency', data=shapes.frequency)
     group.create_dataset('damping', data=shapes.damping)
     group.create_dataset('element', data=shapes.element)
@@ -1146,14 +1225,14 @@ def load_element_shapes(group: h5py.Group) -> Any:
                                                                  strict=True))
     else:
         held = {name: _read_array(group[name]) for name in ('lame', 'shear')}
-    return ElementShapeSet(
+    return _read_label(ElementShapeSet(
         frequency=group['frequency'][()], damping=group['damping'][()],
         element=group['element'][()], point=group['point'][()],
         xyz=_read_array(group['xyz']), weight=_read_array(group['weight']),
         strain=strain, **held,
         mass_unit=group.attrs['mass_unit'] or None,
         length_unit=group.attrs['length_unit'] or None,
-        comment=str(group.attrs.get('comment', '')))
+        comment=str(group.attrs.get('comment', ''))), group)
 
 
 def save_report(report: Report, group: h5py.Group) -> None:
@@ -1178,6 +1257,7 @@ def save_report(report: Report, group: h5py.Group) -> None:
         group.attrs['identity'] = json.dumps(report.identity)
     group.create_dataset('blocks', data=json.dumps(report.blocks),
                          dtype=h5py.string_dtype('utf-8'))
+    _save_brought(report, group)
 
 
 def load_report(group: h5py.Group) -> Report:
@@ -1199,11 +1279,11 @@ def load_report(group: h5py.Group) -> Report:
     identity = group.attrs.get('identity', '{}')
     if isinstance(identity, bytes):
         identity = identity.decode('utf-8')
-    return Report(title=str(group.attrs['title']),
-                  blocks=json.loads(blocks),
-                  marking=str(group.attrs['marking']),
-                  marking_color=str(group.attrs['marking_color']),
-                  features=features, identity=settled(json.loads(identity)))
+    return _with_brought(Report(title=str(group.attrs['title']),
+                                blocks=json.loads(blocks),
+                                marking=str(group.attrs['marking']),
+                                marking_color=str(group.attrs['marking_color']),
+                                features=features, identity=settled(json.loads(identity))), group)
 
 
 def save_predictions(predictions: Predictions, group: h5py.Group) -> None:
@@ -1357,6 +1437,7 @@ def save_sine_specification(spec: SineSweepSpecification,
     group.attrs['ordinate_dim'] = spec.ordinate_dim
     group.attrs['ordinate_unit'] = spec.ordinate_unit or ''
     group.attrs['comment'] = spec.comment
+    _write_label(spec, group)
     _write_strings(group, 'tone_order', [tone.name for tone in spec.tones])
     tones = group.create_group('tones')
     for k, tone in enumerate(spec.tones):
@@ -1387,16 +1468,16 @@ def load_sine_specification(group: h5py.Group) -> SineSweepSpecification:
         limits = {limit: sub[limit][()]
                   for limit in SineTone.LIMITS if limit in sub}
         tones.append(SineTone(
-            name=name, start_time=float(sub.attrs['start_time']),
+            name=name, start_time=_number_in(sub, 'start_time'),
             frequency=sub['frequency'][()],
             amplitude=sub['amplitude'][()], phase=sub['phase'][()],
             segment_type=sub['segment_type'][()],
             segment_rate=sub['segment_rate'][()], from_file=True, **limits))
-    return SineSweepSpecification(
+    return _read_label(SineSweepSpecification(
         tones=tones, response_dof=_read_strings(group, 'response_dof'),
         ordinate_dim=str(group.attrs['ordinate_dim']),
         ordinate_unit=str(group.attrs['ordinate_unit']) or None,
-        comment=str(group.attrs['comment']))
+        comment=str(group.attrs['comment'])), group)
 
 
 def save_sine_levels(levels: SineLevelSet, group: h5py.Group) -> None:
@@ -1406,6 +1487,7 @@ def save_sine_levels(levels: SineLevelSet, group: h5py.Group) -> None:
                    [level.tone for level in levels.levels])
     if levels.cycles is not None:
         group.attrs['sine_cycles'] = float(levels.cycles)
+    _write_label(levels, group)
     tones = group.create_group('tones')
     for k, level in enumerate(levels.levels):
         save_data(level, tones.create_group(str(k)))
@@ -1416,11 +1498,11 @@ def load_sine_levels(group: h5py.Group) -> SineLevelSet:
     level by `load_data`."""
     from ..core.sine import SineLevelSet
 
-    return SineLevelSet([load_data(group['tones'][str(k)])
+    return _read_label(SineLevelSet([load_data(group['tones'][str(k)])
                          for k in range(len(
                              _read_strings(group, 'tone_order')))],
                         cycles=(float(group.attrs['sine_cycles'])
-                                if 'sine_cycles' in group.attrs else None))
+                                if 'sine_cycles' in group.attrs else None)), group)
 
 
 #: the most bytes of samples `save_streamed_history` asks for at once
@@ -1616,6 +1698,228 @@ def load_test_setup(group: h5py.Group) -> TestSetup:
                      origin=json.loads(held_origin) if held_origin else None)
 
 
+def _text_in(group: h5py.Group, name: str) -> str:
+    raw = group[name][()]
+    if isinstance(raw, np.number):
+        raise ValueError(  # noqa: TRY004 (as `_words_in`)
+            f'{name.replace("_", " ")} of {_name_of(group)!r} is not text in the file: the file '
+            'is damaged there. Open an earlier copy of it')
+    return raw.decode('utf-8') if isinstance(raw, bytes) else str(raw)
+
+
+def _json_in(group: h5py.Group, name: str) -> Any:
+    """The JSON text a dataset holds, refused in words where a project could
+    not hold it (`strict_json.parsed`)."""
+    from .strict_json import parsed
+
+    return parsed(_text_in(group, name), f'{name!r} of {_name_of(group)}')
+
+
+#: what every kind of object that has them holds as text, or as a list of texts
+_WORDS = ('kind', 'title', 'source', 'interpolation', 'comment', 'ordinate_dim', 'ordinate_unit',
+          'data_class')
+
+
+def _words_in(attrs: h5py.AttributeManager, name: str, of: str) -> None:
+    """Refuse a file where an attribute that is words holds something else: read as its text, a
+    number put there by damage would be taken for a name somebody gave."""
+    said = attrs.get(name, '')
+    try:
+        whole = not isinstance(said.decode('utf-8') if isinstance(said, bytes) else said,
+                               (int, float, np.number, np.bool_))
+    except UnicodeDecodeError:
+        whole = False
+    if not whole:
+        raise ValueError(
+            f'{name.replace("_", " ")} of {of} is not text in the file: the file is '
+            'damaged there. Open an earlier copy of it')
+
+
+def _number_in(group: h5py.Group, name: str, least: float = -np.inf) -> float:
+    """An attribute that is one finite number and no less than `least`, refused otherwise."""
+    held = group.attrs[name]
+    if not (isinstance(held, (int, float, np.number)) and np.isfinite(held) and held >= least):
+        of = _name_of(group if 'name' in group.attrs else group.parent.parent)  # a tone's object
+        raise ValueError(f'{name.replace("_", " ")} of {of!r} is not a number it can be: '
+                         'the file is damaged there. Open an earlier copy of it')
+    return float(held)
+
+
+def _numbers_in(group: h5py.Group, name: str) -> np.ndarray:
+    """A dataset of real numbers, refused where it holds anything else."""
+    if group[name].dtype.kind not in 'biuf':
+        raise ValueError(f'{name.replace("_", " ")} of {_name_of(group)!r} is not numbers in the '
+                         'file: the file is damaged there. Open an earlier copy of it')
+    return group[name][()]
+
+
+def _name_of(group: h5py.Group) -> str:
+    """What the object in `group` is called; refused where its name is damaged,
+    since nothing else in the file could find it by another."""
+    # only an object of a project is written with a name
+    raw = group.attrs.get('name', None if group.name.startswith('/objects/') else '')
+    try:
+        said = (raw.decode('utf-8') if isinstance(raw, bytes)
+                else raw if isinstance(raw, str) else None)
+    except UnicodeDecodeError:
+        said = None
+    if said is None:
+        place = group.name.rsplit('/', 1)[-1]
+        place = str(int(place) + 1) if place.isdigit() else repr(place)
+        raise ValueError(f'object {place} of the file has no name that can be read: the file is '
+                         'damaged there. Open an earlier copy of it')
+    return said
+
+
+def save_environment(environment: Environment, group: h5py.Group) -> None:
+    """Write an `Environment` into `group`: its title as an attribute, its
+    notes, and its events and issued specifications as JSON, each one
+    UTF-8 string dataset."""
+    import h5py
+
+    from ..core.canonical import canonical
+
+    held = environment.as_dict()
+    group.attrs['title'] = held['title']
+    text = h5py.string_dtype('utf-8')
+    group.create_dataset('notes', data=held['notes'], dtype=text)
+    for name in ('events', 'specifications'):
+        group.create_dataset(name, data=canonical(held[name]).decode('utf-8'), dtype=text)
+    _save_brought(environment, group)
+
+
+def load_environment(group: h5py.Group) -> Environment:
+    """Read an `Environment` written by `save_environment`."""
+    from ..core.environment import Environment
+
+    title = group.attrs.get('title', '')
+    return _with_brought(Environment.from_dict({
+        'title': title.decode('utf-8') if isinstance(title, bytes) else str(title),
+        'notes': _text_in(group, 'notes'),
+        **{name: _json_in(group, name) for name in ('events', 'specifications')}}), group)
+
+
+def save_derivation(record: DerivationRecord, group: h5py.Group) -> None:
+    """Write a `DerivationRecord` into `group`: its canonical JSON as one
+    UTF-8 string dataset, the SHA-256 it was issued with as an attribute,
+    and what its objects are called now, which its hash leaves out."""
+    import h5py
+
+    from ..core.canonical import canonical
+    from ..core.derivation import SCHEMA
+
+    text = h5py.string_dtype('utf-8')
+    group.attrs['schema'] = SCHEMA
+    if record.seal is not None:
+        group.attrs['sha256'] = record.seal
+    group.create_dataset('record', data=record.to_json(), dtype=text)
+    group.create_dataset('aliases', data=canonical(record.aliases).decode('utf-8'), dtype=text)
+    if record.event_names:
+        group.create_dataset('event_names', data=canonical(record.event_names).decode('utf-8'),
+                             dtype=text)
+    _save_brought(record, group)
+
+
+def load_derivation(group: h5py.Group) -> DerivationRecord:
+    """Read a `DerivationRecord` written by `save_derivation`. One whose
+    content no longer has the SHA-256 it was issued with opens and says so
+    (`DerivationRecord.intact`)."""
+    from ..core.derivation import DerivationRecord
+    from .strict_json import TEXT, of_form
+
+    # an issued record always has one, so a file that lost it does not read as issued intact
+    seal = group.attrs.get('sha256', '')
+    record = DerivationRecord.from_json(
+        _text_in(group, 'record'), seal.decode('utf-8') if isinstance(seal, bytes) else seal)
+    for name in ('aliases', 'event_names'):
+        if name == 'aliases' or name in group:
+            held = _json_in(group, name)
+            of_form(held, {'*': TEXT}, (name,))
+            setattr(record, name, held)
+    return _with_brought(record, group)
+
+
+def save_article_model(model: ArticleModel, group: h5py.Group) -> None:
+    """Write an `ArticleModel` into `group`: its header as the canonical JSON
+    its hash is of, its arrays as the one block they came in, and the ledger
+    of its checks. The ledger is left out where the object is read to be
+    hashed (`as_saved`): a check changes nothing that was measured."""
+    import h5py
+
+    text = h5py.string_dtype('utf-8')
+    group.create_dataset('header', data=_json_text(model.header), dtype=text)
+    _write_array(group, 'block', np.frombuffer(model.block, np.uint8))
+    if _beside.get() is None:
+        group.create_dataset('ledger', data=_json_text(model.ledger), dtype=text)
+        _save_brought(model, group)
+        if model.imported_by is not None:
+            group.create_dataset('imported_by', data=_json_text(model.imported_by), dtype=text)
+
+
+def load_article_model(group: h5py.Group) -> ArticleModel:
+    """Read an `ArticleModel` written by `save_article_model`."""
+    from ..core.article_model import ArticleModel
+    from .strict_json import TEXT, of_form
+
+    model = ArticleModel(_json_in(group, 'header'), group['block'][()].tobytes(),
+                         _json_in(group, 'ledger'))
+    if 'imported_by' in group:
+        model.imported_by = _json_in(group, 'imported_by')
+        of_form(model.imported_by, {'by': TEXT}, ('imported_by',))
+    return _with_brought(model, group)
+
+
+def _save_brought(obj: Any, group: h5py.Group) -> None:
+    """Write how an object came by import (`core.brought_in`), but not where it is read to be
+    hashed: it is not part of what the object says."""
+    import h5py
+
+    if obj.brought is not None and _beside.get() is None:
+        group.create_dataset('brought', data=_json_text(obj.brought),
+                             dtype=h5py.string_dtype('utf-8'))
+
+
+def _with_brought(obj: Any, group: h5py.Group) -> Any:
+    from .strict_json import COUNT, TEXT, Maybe, of_form
+
+    if 'brought' in group:
+        held = _json_in(group, 'brought')
+        of_form(held, {'by': {'by': TEXT}, 'at': TEXT, 'file': TEXT, 'first': Maybe(COUNT),
+                       'confirmed': Maybe({'by': TEXT, 'at': TEXT, 'sha256': TEXT})}, ('brought',))
+        obj.brought = held
+    return obj
+
+
+def _json_text(value: Any) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                      separators=(',', ':'))
+
+
+def save_plain(obj: TailoringPolicy | TestSeries, group: h5py.Group) -> None:
+    """Write a `TailoringPolicy` or a `TestSeries` into `group`: what it says
+    as one JSON text."""
+    import h5py
+
+    group.create_dataset('held', data=_json_text(obj.as_dict()), dtype=h5py.string_dtype('utf-8'))
+    _save_brought(obj, group)
+
+
+def load_tailoring_policy(group: h5py.Group) -> TailoringPolicy:
+    """Read a `TailoringPolicy` written by `save_plain`."""
+    from ..core.tailoring import TailoringPolicy
+
+    return _with_brought(TailoringPolicy.from_dict(_json_in(group, 'held')), group)
+
+
+def load_test_series(group: h5py.Group) -> TestSeries:
+    """Read a `TestSeries` written by `save_plain`."""
+    from ..core.test_series import TestSeries
+
+    return _with_brought(TestSeries.from_dict(_json_in(group, 'held')), group)
+
+
 def load_scan(group: h5py.Group) -> Geometry:
     """Read a `scan/` group as a geometry. Schema 5 stored measured points
     as an object of their own for a few days in November 2026; they are a
@@ -1635,9 +1939,12 @@ def load_scan(group: h5py.Group) -> Geometry:
 
 
 def _savers():
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray, TimeComparison
+    from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
+    from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
     from ..core.photos import Photos
@@ -1647,12 +1954,19 @@ def _savers():
     from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.tailoring import TailoringPolicy
+    from ..core.test_series import TestSeries
     from ..core.test_setup import TestSetup
 
     return [(Geometry, 'geometry', save_geometry),
             (StreamedHistory, 'data', save_streamed_history),
             (RunRecord, 'run_record', save_run_record),
             (TestSetup, 'test_setup', save_test_setup),
+            (Environment, 'environment', save_environment),
+            (DerivationRecord, 'derivation', save_derivation),
+            (ArticleModel, 'article_model', save_article_model),
+            (TailoringPolicy, 'tailoring_policy', save_plain),
+            (TestSeries, 'test_series', save_plain),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -1683,7 +1997,12 @@ _LOADERS = {'geometry': load_geometry,
             'predictions': load_predictions,
             'run_log_extract': load_run_log_extract,
             'run_record': load_run_record,
-            'test_setup': load_test_setup}
+            'test_setup': load_test_setup,
+            'environment': load_environment,
+            'derivation': load_derivation,
+            'article_model': load_article_model,
+            'tailoring_policy': load_tailoring_policy,
+            'test_series': load_test_series}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -1722,6 +2041,9 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
+        `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
+        record, an article model, a tailoring policy or a test series,
+        otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
@@ -1731,6 +2053,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if kinds & {'environment', 'derivation', 'article_model', 'tailoring_policy', 'test_series'}:
+        return ENVIRONMENT_SCHEMA
     if 'element_shapes' in kinds:
         return STRAIN_SHAPES_SCHEMA
     if 'time_comparison' in kinds:
@@ -1837,20 +2161,98 @@ def fingerprint(obj: Any) -> str:
         _fingerprinting.reset(token)
 
 
-def _tree_digest(f: h5py.File) -> str:
+@contextlib.contextmanager
+def as_saved(obj: Any) -> Iterator[
+        tuple[h5py.File, dict[str, np.ndarray | StoredRows]]]:
+    """`obj` as saving would write it: an HDF5 file in memory, and beside it
+    the large arrays by their place in the file, which hold no values in the
+    file itself, so reading a large object does not copy it."""
+    import h5py
+
+    beside: dict[str, np.ndarray | StoredRows] = {}
+    # a name of its own: HDF5 opens no two files of one name at once, and two threads may read
+    # the same object
+    with h5py.File(f'as-saved-{uuid.uuid4().hex}', 'w', driver='core', backing_store=False) as f:
+        token = _beside.set(beside)
+        try:
+            save_into(obj, f)
+        finally:
+            _beside.reset(token)
+        yield f, beside
+
+
+def blocks(array: np.ndarray | StoredRows, most: int = HASH_BYTES) -> Iterator[np.ndarray]:
+    """An array's values in order, as contiguous pieces of at most `most`
+    bytes, so none of it is copied whole."""
+    if isinstance(array, StoredRows):
+        # cut where the array of doubles it stands for would be
+        channels, count = array.shape
+        together = channels if array.nbytes <= most else most // (8 * count)
+        for at in range(0, channels, max(together, 1)):
+            if together:
+                yield np.stack([array.read(k) for k in range(channels)[at:at + together]])
+            else:
+                for first, stop in pieces(count, most // 8):
+                    yield array.read(at, first, stop)
+    elif array.nbytes <= most or array.ndim == 0:
+        yield np.ascontiguousarray(array)
+    elif array.ndim == 1 or array[0].nbytes <= most:
+        rows = max(1, most // array[0].nbytes)
+        for at in range(0, len(array), rows):
+            yield np.ascontiguousarray(array[at:at + rows])
+    else:
+        for row in array:
+            yield from blocks(row, most)
+
+
+#: from what size `_scalar_text` writes a number with an exponent: 10 to the digits its kind
+#: holds, as numpy 2 does
+_POSITIONAL_BELOW = {'float16': 1e3, 'float32': 1e6, 'float64': 1e16}
+
+
+def _scalar_text(value: Any) -> str:
+    """What `repr` gives for a scalar under numpy 2, written here so that a
+    digest does not follow a numpy version or its print options."""
+    if isinstance(value, np.bool_):
+        return f'np.{bool(value)}_'
+    if isinstance(value, np.str_):
+        return f'np.str_({str(value)!r})'
+    if isinstance(value, np.bytes_):
+        return f'np.bytes_({bytes(value)!r})'
+    if isinstance(value, np.integer):
+        return f'np.{value.dtype.name}({int(value)})'
+    if isinstance(value, np.floating) and value.dtype.name in ('float16', 'float32', 'float64'):
+        size = abs(value)
+        if not np.isfinite(value):
+            said = str(float(value))
+        elif size == 0 or 1e-4 <= float(size) < _POSITIONAL_BELOW[value.dtype.name]:
+            said = np.format_float_positional(value, unique=True, trim='0')
+        else:
+            said = np.format_float_scientific(value, unique=True, trim='-', exp_digits=2)
+        return f'np.{value.dtype.name}({said})'
+    if isinstance(value, np.generic):       # rare in a file: its kind and its bytes
+        return f'{value.dtype.str}:{value.tobytes().hex()}'
+    return repr(value)
+
+
+def _tree_digest(f: h5py.File,
+                 beside: Mapping[str, np.ndarray | StoredRows] | None = None) -> str:
+    """The SHA-256 of everything in the file, in a fixed order, the values
+    of the arrays kept `beside` it (`as_saved`) read from there."""
     import h5py
 
     hasher = hashlib.sha256()
 
     def add(value: Any) -> None:
-        if isinstance(value, np.ndarray) and value.dtype.kind != 'O':
+        if isinstance(value, np.ndarray | StoredRows) and value.dtype.kind != 'O':
             hasher.update(value.dtype.str.encode())
-            hasher.update(repr(value.shape).encode())
-            hasher.update(np.ascontiguousarray(value).tobytes())
+            hasher.update(repr(tuple(int(n) for n in value.shape)).encode())
+            for block in blocks(value):
+                hasher.update(block.reshape(-1).view(np.uint8) if block.size else b'')
         elif isinstance(value, np.ndarray):
             hasher.update(repr(value.tolist()).encode())
         else:
-            hasher.update(repr(value).encode())
+            hasher.update(_scalar_text(value).encode())
 
     names: list[str] = []
     f.visit(names.append)
@@ -1861,7 +2263,7 @@ def _tree_digest(f: h5py.File) -> str:
             hasher.update(f'@{key}='.encode())
             add(item.attrs[key])
         if isinstance(item, h5py.Dataset):
-            add(item[()])
+            add(beside[name] if beside and name in beside else item[()])
     return hasher.hexdigest()
 
 
@@ -1878,7 +2280,7 @@ def object_sizes(path: str | os.PathLike) -> dict[str, tuple[str, int]]:
             else None)
         return sum(sizes)
 
-    with h5py.File(path, 'r') as f:
+    with open_hdf5(path) as f:
         if 'objects' in f:
             return {group.attrs['name']: (group.attrs['kind'], stored(group))
                     for group in f['objects'].values()}
@@ -1916,7 +2318,6 @@ def _follow(group: h5py.Group, folder: str, depth: int = 0
     the SHA-256 matches, since a copied or moved file keeps its bytes.
     When no candidate is the file, the object is None and the reference
     says why (`NOT_FOUND`, `CHANGED`)."""
-    import h5py
 
     from ..core.data_index import CHANGED, NOT_FOUND, Reference, digest, file_state
 
@@ -1943,7 +2344,7 @@ def _follow(group: h5py.Group, folder: str, depth: int = 0
         if (modified != expected.modified_ns
                 and digest(where)[1] != expected.sha256):
             continue
-        with h5py.File(where, 'r') as f:
+        with open_hdf5(where) as f:
             if expected.object:
                 target = next((g for g in f.get('objects', {}).values()
                                if g.attrs['name'] == expected.object), None)
@@ -1981,7 +2382,10 @@ def save_test(path: str | os.PathLike, name: str,
               data_index: Sequence[Mapping[str, Any]] | None = None,
               compress: bool = False,
               projections: Sequence[Mapping[str, Any]] | None = None,
-              references: Mapping[str, Reference] | None = None) -> None:
+              references: Mapping[str, Reference] | None = None,
+              before: Callable[[str], None] | None = None,
+              display_units: str | None = None,
+              made_from: Mapping[str, Any] | None = None) -> None:
     """Save a whole test, every named object, to one .hforge file.
 
     Objects go in numbered groups with the name as an attribute, so a
@@ -2001,14 +2405,18 @@ def save_test(path: str | os.PathLike, name: str,
     written as its reference in its place, and any other is written
     after the objects, as a reference kept for an object that is not
     loaded. A file with any reference is stamped schema 2, and one
-    without, schema 1.
+    without, schema 1. `before` is called with the finished file just before
+    it takes the place of the old one, and stops that by raising
+    (`io.atomic.replacing`). `display_units` names the unit system the project
+    was shown in when it was saved, to show it in again.
     """
     import h5py
 
-    with (_replaced(hforge_path(path)) as partial,
+    with (_replaced(hforge_path(path), before) as partial,
           h5py.File(partial, 'w') as f, compressed(compress)):
         save_test_into(f, name, objects, active_geometry, project_type,
-                       object_groups, provenance, data_index, references, projections)
+                       object_groups, provenance, data_index, references, projections,
+                       display_units, made_from)
 
 
 def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
@@ -2018,8 +2426,9 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
                    provenance: Mapping[str, Any] | None = None,
                    data_index: Sequence[Mapping[str, Any]] | None = None,
                    references: Mapping[str, Reference] | None = None,
-                   projections: Sequence[Mapping[str, Any]] | None = None
-                   ) -> None:
+                   projections: Sequence[Mapping[str, Any]] | None = None,
+                   display_units: str | None = None,
+                   made_from: Mapping[str, Any] | None = None) -> None:
     """`save_test` into an open, empty HDF5 file (see `save_into`).
     References are written relative to the folder the file is in."""
     references = dict(references or {})
@@ -2042,6 +2451,9 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
         # Project; written only when one is set, so a project with none is stored as it
         # always was
         f.attrs['projections'] = json.dumps(list(projections))
+    if display_units:
+        # written only when known, as the projections are; the values are SI whatever it says
+        f.attrs['display_units'] = display_units
     if data_index:
         # the files the project rests on, by name, size and SHA-256. A
         # dataset, not an attribute: an attached settings list rides in
@@ -2052,6 +2464,13 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
         import h5py
 
         f.create_dataset('data_index', data=json.dumps(list(data_index)),
+                         dtype=h5py.string_dtype('utf-8'))
+    if made_from:
+        # what each object outside a derivation was made from, by which it is stale when that is.
+        # Written only when there is one, as the data index is
+        import h5py
+
+        f.create_dataset('made_from', data=json.dumps(dict(made_from)),
                          dtype=h5py.string_dtype('utf-8'))
     container = f.create_group('objects')
     folder = (os.path.dirname(os.path.abspath(f.filename))
@@ -2160,9 +2579,8 @@ def load(path: str | os.PathLike,
         written with a newer schema,
         or holds nothing this reader recognizes.
     """
-    import h5py
-
-    with h5py.File(path, 'r') as f:
+    with (reading(path, 'older project file (.vdyn)' if str(path).lower().endswith('.vdyn')
+                  else 'Hertzforge file (.hforge)'), open_hdf5(path) as f):
         return load_from(f, progress, str(path))
 
 
@@ -2199,7 +2617,12 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
             progress(0, len(keys))
         for done, key in enumerate(keys, start=1):
             group = f['objects'][key]
-            name = group.attrs['name']
+            name = _name_of(group)
+            for each in _WORDS:
+                _words_in(group.attrs, each, repr(name))
+            if name in objects or name in unresolved:
+                raise ValueError(f'the file holds two objects called {name!r}, and a project '
+                                 'tells its objects apart by name: the file is damaged')
             if 'reference_sha256' in group.attrs:
                 obj, reference = _follow(group, folder)
                 if obj is None:
@@ -2217,6 +2640,12 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
             raw = f['data_index'][()]
             indexed = json.loads(raw.decode('utf-8') if isinstance(raw, bytes)
                                  else raw)
+        made_from = {}
+        if 'made_from' in f:
+            raw = f['made_from'][()]
+            made_from = json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+        for each in ('test_name', 'active_geometry', 'project_type'):
+            _words_in(f.attrs, each, 'the project')
         project = Project(f.attrs['test_name'], objects,
                           f.attrs['active_geometry'] or None,
                           f.attrs['project_type'] or None,
@@ -2224,7 +2653,9 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                                              else 'object_groups']),
                           provenance=json.loads(f.attrs['provenance']),
                           data_index=indexed,
-                          projections=json.loads(f.attrs.get('projections', '[]')))
+                          projections=json.loads(f.attrs.get('projections', '[]')),
+                          made_from=made_from)
+        project.shown_in(f.attrs.get('display_units'))
         if VDYN_STAMP in f.attrs:
             _group_histories_by_origin(project, list(objects))
         for name, reference in followed.items():

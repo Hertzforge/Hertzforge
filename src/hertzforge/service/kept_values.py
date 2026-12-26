@@ -1,0 +1,109 @@
+"""What a form of a derivation opens on that no field's default says: the values a person stated in
+an earlier step, which the operation keeps for the same records unless it is sent another.
+
+The operations keep them themselves (`ops_specify_shock._as_before`, `ops_specify_screen._stated`,
+`ops_specify_tones._carried`, `sine_answers.carried`). This says the same beforehand, for the stages view, so that a form
+shows what would run and from which step it is, and never a default that would not be used."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator, Mapping
+from typing import Any
+
+#: the table of the stages view, and its columns: `Value` as the param holds it, in SI, and `Shown`
+#: as a person reads it; a row holds for a form that reads `Object`
+TITLE = 'Values kept from earlier steps'
+COLUMNS = ('Operation', 'Param', 'Value', 'Step', 'From', 'Object', 'Label', 'Shown')
+
+
+def _rows(op_id: str, param: Any, value: Any, step: int, title: str, of: str) -> list[str]:
+    from .ops_environment import value_words
+
+    return [op_id, param.name, value if isinstance(value, str) else json.dumps(value), str(step),
+            title, of, param.label, value_words(param, value)]
+
+
+def _last_reads(steps: list[Mapping[str, Any]], op_ids: tuple[str, ...]
+                ) -> dict[str, tuple[int, Mapping[str, Any]]]:
+    """{object: (number, step)} of the last step that ran one of these on it."""
+    out: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    for number, step in enumerate(steps, 1):
+        if step['operation'] in op_ids and not step.get('by_hand'):
+            out.update({entry['name']: (number, step) for entry in step['reads']})
+    return out
+
+
+def _of_shocks(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, int, str]]:
+    from . import ops_specify_shock as shock
+
+    forms = {
+        'project.screen_shocks': shock.READ[2:], 'project.reduce_shocks': shock.READ[2:],
+        'project.limit_shocks': (*shock.READ[2:], *shock.LIMITED_BY),
+        shock.PROPOSE: shock.FIND[1:], shock.SEVERAL: shock.FIND[1:]}
+    for op_id, stated in forms.items():
+        finds = op_id in shock.FINDING
+        alike = _last_reads(steps, shock.FINDING if finds else shock.READING)
+        own = _last_reads(steps, (op_id,))
+        for param in stated:
+            for of, (number, step) in (alike if finds or param in shock.READ else own).items():
+                who = step['chosen'].get(param.name)
+                if who is None or who['by'] != 'person':
+                    continue
+                value = step['params'][param.name]
+                if param in shock.BY_RECORD:
+                    value = shock._lines_about(value, [of], [e['name'] for e in step['reads']])
+                    if not value:
+                        continue                 # stated of another record alone
+                yield op_id, param, value, number, of
+
+
+def _of_screen(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, int, str]]:
+    from . import ops_specify_screen as screen
+    from .ops_environment import _params_of
+
+    params = _params_of(screen.SCREEN)
+    for of, (number, step) in _last_reads(steps, (screen.SCREEN,)).items():
+        for key in screen.STATED:
+            who = step['chosen'].get(key)
+            if who is not None and who['by'] == 'person':
+                yield screen.SCREEN, params[key], step['params'][key], number, of
+
+
+def _of_tones(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, int, str]]:
+    from . import ops_specify_tones as tones
+
+    for of, (number, step) in _last_reads(steps, (tones.FIND,)).items():
+        for param in tones.FINDER:
+            value = step['params'].get(param.name, param.default)
+            if param.name not in ('source', 'more') and value != param.default:
+                yield 'project.lift_tones', param, value, number, of
+
+
+def _of_shape(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, int, str]]:
+    """What the last sine profile was shaped by, which the next is whatever limit it is over."""
+    from . import ops_specify_sine as sine
+
+    shaped = [(number, step) for number, step in enumerate(steps, 1)
+              if step['operation'] == sine.SHAPE_OP and not step.get('by_hand')]
+    if not shaped:
+        return
+    number, step = shaped[-1]
+    limits = dict.fromkeys(entry['name'] for each in steps for entry in (
+        each['produced'] if each['operation'] == sine.LIMIT_OP else
+        each['reads'] if each['operation'] == sine.SHAPE_OP else ()))
+    for param in (sine.SHAPE, sine.SEGMENTS):
+        value = step['params'].get(param.name, param.default)
+        if value != param.default:
+            for of in limits:
+                yield sine.SHAPE_OP, param, value, number, of
+
+
+def rows(project: Any, derivation: str) -> list[list[str]]:
+    """A row for each value a form of this open derivation keeps, by the object it was stated of."""
+    from .ops_environment import _op_title
+
+    steps = project[derivation].steps
+    return [_rows(op_id, param, value, number, _op_title(steps[number - 1]['operation']), of)
+            for found in (_of_screen, _of_shocks, _of_tones, _of_shape)
+            for op_id, param, value, number, of in found(steps)]

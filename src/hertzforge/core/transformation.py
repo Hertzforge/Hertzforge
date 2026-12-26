@@ -87,6 +87,7 @@ from .transform import (
     _rms,
     modal_dofs,
 )
+from .wording import count_of, kind_said
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray
@@ -137,7 +138,7 @@ def _kinds(names: Sequence[str], kinds: Sequence[str] | None,
     if kinds is not None:
         kinds = tuple(str(kind) for kind in kinds)
         if len(kinds) != len(names):
-            raise ValueError(f'{len(kinds)} {what} kinds for {len(names)} '
+            raise ValueError(f'{len(kinds)} {count_of(what, "kind")} for {len(names)} '
                              f'{what}s')
         bad = [kind for kind in kinds if kind not in KINDS]
         if bad:
@@ -148,7 +149,7 @@ def _kinds(names: Sequence[str], kinds: Sequence[str] | None,
     if unknown:
         raise ValueError(
             f'{unknown[0]} says nothing of whether it is a translation or '
-            f'a rotation: state the {what} kinds')
+            f'a rotation: state the {count_of(what, "kind")}')
     return tuple(read)                                # type: ignore[arg-type]
 
 
@@ -196,7 +197,7 @@ def _checked_pinv(matrix: np.ndarray, input_kinds: Sequence[str],
     if rank < needed:
         raise ValueError(
             f'{what}: the matrix has rank {rank} of {needed}, so '
-            f'{needed - rank} direction{"s" * (needed - rank != 1)} cannot '
+            f'{count_of(needed - rank, "direction")} cannot '
             'be resolved — measure more directions, or farther from the '
             'point')
     condition = _condition(values)
@@ -271,7 +272,8 @@ class Transformation:
         if matrix.shape != (len(outputs), len(inputs)):
             raise ValueError(
                 f'the matrix is {matrix.shape[0]} by {matrix.shape[1]}, but '
-                f'there are {len(outputs)} outputs and {len(inputs)} inputs')
+                f'there are {count_of(len(outputs), "output")} and '
+                f'{count_of(len(inputs), "input")}')
         for names, what in ((inputs, 'input'), (outputs, 'output')):
             bases = [_split_sign(name)[0] for name in names]
             repeated = sorted({base for base in bases if bases.count(base) > 1})
@@ -288,7 +290,7 @@ class Transformation:
         description = tuple(str(line) for line in self.description)
         if description and len(description) != len(outputs):
             raise ValueError(f'{len(description)} descriptions for '
-                             f'{len(outputs)} outputs')
+                             f'{count_of(len(outputs), "output")}')
         matrix.setflags(write=False)
         object.__setattr__(self, 'matrix', matrix)
         object.__setattr__(self, 'inputs', inputs)
@@ -369,12 +371,12 @@ class Transformation:
         # its rows the inputs'
         inverse = _checked_pinv(phi, output_kinds, input_kinds, length,
                                 max_condition, phi.shape[1],
-                                f'the {len(kept)} inputs')
+                                f'the {count_of(len(kept), "input")}')
         return cls(inverse, tuple(kept), tuple(modal_dofs(shapes)),
                    input_kinds, output_kinds,
                    description=tuple(shapes.description),
                    length_scale=length,
-                   origin=f'rigid body through {len(kept)} channels')
+                   origin=f'rigid body through {count_of(len(kept), "channel")}')
 
     @classmethod
     def from_geometry(cls, geometry: Geometry,
@@ -424,7 +426,7 @@ class Transformation:
         made = cls.from_shapes(shapes, inputs, max_condition=max_condition)
         where = ', '.join(f'{v:.4g}' for v in properties.point)
         return replace(made, origin=f'rigid body about ({where}) m through '
-                                    f'{len(made.inputs)} channels')
+                                    f'{count_of(len(made.inputs), "channel")}')
 
     @classmethod
     def typed(cls, matrix: Any, inputs: Sequence[str],
@@ -586,7 +588,7 @@ class Transformation:
     def describe(self) -> str:
         """One line: the shape, the conditioning and how it was made."""
         condition = self.condition
-        text = (f'{len(self.inputs)} input{"s" * (len(self.inputs) != 1)} '
+        text = (f'{count_of(len(self.inputs), "input")} '
                 f'to {len(self.outputs)} output'
                 f'{"s" * (len(self.outputs) != 1)}, conditioning '
                 + (f'{condition:.3g}' if np.isfinite(condition)
@@ -695,7 +697,7 @@ class Transformation:
                 'matrix and its references by the force rule — use '
                 'transform.to_modal through the shape set')
         if not isinstance(data, (TimeHistory, Spectrum)):
-            raise TypeError(f'{type(data).__name__} does not transform '
+            raise TypeError(f'{kind_said(data)} does not transform '
                              'row by row; transform the time history')
         return self._apply_rows(data, records, quantity)
 
@@ -818,7 +820,7 @@ class Transformation:
                 f'takes {expected} there ({self.input_kinds[column]})')
         raise ValueError(
             f'no record at {name}: the transformation needs every one of '
-            f'its {len(self.inputs)} inputs')
+            f'its {count_of(len(self.inputs), "input")}')
 
     def _apply_density(self, data, records, quantity):
         from .data import channel_quantities
@@ -863,7 +865,7 @@ class Transformation:
             raise ValueError(
                 f'no {self._expected(base, self.inputs.index(missing[0]))} '
                 f'density at {missing[0]}: the transformation needs every '
-                f'one of its {len(self.inputs)} inputs')
+                f'one of its {count_of(len(self.inputs), "input")}')
         dofs = [stored[_split_sign(name)[0]] for name in self.inputs]
         block = _hermitian_block(entries, data.ordinate, dofs,
                                  f'{base} density')
@@ -1099,8 +1101,8 @@ def read_residual(transformation: Transformation, density: DataArray,
                          'must all be translations of one quantity')
     if not isinstance(density, Psd):
         raise TypeError(f'a residual against frequency is read from a '
-                         f'cross-spectral density, not a '
-                         f'{type(density).__name__}')
+                         f'cross-spectral density, not '
+                         f'{kind_said(density)}')
     if np.linalg.matrix_rank(transformation.matrix) >= len(
             transformation.inputs):
         notes = [('the transformation is square and invertible, so it '
@@ -1162,7 +1164,7 @@ def read_residual(transformation: Transformation, density: DataArray,
     total = np.sum(g, axis=0)
     empty = int(np.sum(~(total > 0.0)))
     if empty and empty < len(total):
-        notes.append(f'{empty} line{"s" * (empty != 1)} with no measured '
+        notes.append(f'{count_of(empty, "line")} with no measured '
                      'power, where the residual is not read')
     return TransformationResidual(
         transformation, np.asarray(density.abscissa, dtype=np.float64),

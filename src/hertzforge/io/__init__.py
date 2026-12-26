@@ -22,12 +22,14 @@ results as Exodus or universal files.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from . import (
     adf,
+    apart,
     delimited,
     escdf_objects,
     excel,
@@ -63,6 +65,7 @@ from . import (
 from .exporters import export_file, exporters, register_exporter
 from .native import TestContents, load, save, save_test
 from .notes import ImportNote
+from .refusals import DamagedFile, reading, words
 from .sep005 import from_sep005
 
 
@@ -139,7 +142,7 @@ def project_type_of(path: str | os.PathLike) -> str | None:
         try:
             if imp.sniff(path):
                 return imp.project_type(path)
-        except (ValueError, OSError):
+        except Exception:  # noqa: BLE001 - a file that cannot be read records nothing
             return None
     return None
 
@@ -217,7 +220,9 @@ def identify_runs(path: str, result: Any) -> Any:
     often are, and it is not kept after the import, so it is read here
     (`core.runs.read_name`), with a Rattlesnake run's environment names
     beside it. A name that says nothing gives nothing, and the history
-    is left as it was. A field the names give two ways, or a level
+    is left as it was, and so is every object of a project saved here: the
+    file's name is the project's, not a run's, and one object saved here as `.mat` holds the
+    identity it has. A field the names give two ways, or a level
     without a sign, is not read: an `ImportNote` names the file and the
     field, to be entered. A history that already carries an identity (a
     reader's own) keeps it.
@@ -233,6 +238,8 @@ def identify_runs(path: str, result: Any) -> Any:
         read_name,
     )
 
+    if _saved_here(path, result):
+        return result
     objects = (list(result.values()) if isinstance(result, dict)
                else [result])
     histories = [obj for obj in objects if isinstance(obj, TimeHistory)
@@ -267,8 +274,19 @@ def identify_runs(path: str, result: Any) -> Any:
     return result
 
 
+def _saved_here(path: str, result: Any) -> bool:
+    """Whether `result` is a whole project this program saved to `path`, in
+    whichever container, or one object it saved as `.mat`, rather than another
+    program's file read as one."""
+    from ..project import Project
+
+    if not isinstance(result, Project):
+        return matlab.written_here(path)
+    return matlab.sniff(path) or escdf_objects.written_here(path)
+
+
 #: the readers tried ahead of delimited text on files it recognizes too
-_SPECTRUM_TABLES = ('asd_table', 'srs_table')
+_SPECTRUM_TABLES = ('asd_table', 'srs_table', 'sine_table')
 
 
 def _left_to_delimited(imp: Importer, given: dict[str, Any]) -> bool:
@@ -337,7 +355,17 @@ def import_file(path: str | os.PathLike, format: str | None = None,
         if progress is not None and 'progress' in inspect.signature(
                 imp.load).parameters:
             kwargs_for['progress'] = progress
-        return imp.load(path, **kwargs_for)
+        with reading(path, imp.description):
+            try:
+                return imp.load(path, **kwargs_for)
+            except TypeError as error:
+                if not any(f"unexpected keyword argument '{key}'" in str(error)
+                           for key in kwargs_for):
+                    raise
+                mistaken = error
+        # an argument the reader does not take is the caller's mistake: the
+        # file is not blamed for it
+        raise mistaken
 
     # a person types a path where the window hands one over: `~` is
     # theirs to write and Python's to expand, and a path that is not
@@ -353,6 +381,9 @@ def import_file(path: str | os.PathLike, format: str | None = None,
         return load(run_convert.converted(path), progress=progress)
     if os.path.isdir(path):
         raise IsADirectoryError(f'{path} is a folder, not a file')
+    if not os.path.getsize(path):
+        raise DamagedFile(f'{os.path.basename(path)} is empty: it holds no bytes to read; copy '
+                          'or write it again from where it came from')
     if os.path.splitext(path)[1].lower() in ('.hforge', '.vdyn'):
         return load(path, progress=progress)
     if format is not None:
@@ -361,17 +392,45 @@ def import_file(path: str | os.PathLike, format: str | None = None,
                 return identify_runs(path, load_with(imp))
         raise ValueError(f"No importer named {format!r}; "
                          f"available: {[i.name for i in _IMPORTERS]}")
+    # before the sniffers, some of which open the file to look
+    apart.check(path)
     for imp in _IMPORTERS:
-        if not _left_to_delimited(imp, kwargs) and imp.sniff(path):
+        if not _left_to_delimited(imp, kwargs) and _takes(imp, path):
             return identify_runs(path, load_with(imp))
     # a refusal that says what the file *is* saves a round trip: a
     # container whose contents decide the reader, and whose name does
     # not, is the case that brought this up (Brandon, 2026-09-20)
     from .sniffing import describe
 
-    said = describe(path)
+    said = describe(path) or _not_as_named(path)
     raise ValueError(f"No importer recognizes {path}"
                      + (f" — {said}" if said else ''))
+
+
+def _takes(imp: Importer, path: str) -> bool:
+    """Whether an importer recognizes the file. One that trips over it
+    does not."""
+    try:
+        return bool(imp.sniff(path))
+    except Exception:  # noqa: BLE001 - whatever a sniffer trips over is not its file
+        return False
+
+
+def _not_as_named(path: str) -> str | None:
+    """Why a file is not what its suffix says, when no importer took it:
+    text without columns of numbers, or damaged at its start."""
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix in delimited.SUFFIXES:
+        try:
+            delimited.text_layout(path)
+        except Exception as error:  # noqa: BLE001 - said, not raised
+            return words(error)
+    kinds = [imp.description for imp in _IMPORTERS
+             if suffix and suffix in re.findall(r'\.\w+', imp.description)]
+    if not kinds:
+        return None
+    return (f'its name ends as {" or ".join(kinds)} does, and it does not begin as one: it '
+            'is damaged, cut short or another kind of file')
 
 
 register_importer('sdynpy_geometry', 'sdynpy native geometry (.npz)',
@@ -448,6 +507,8 @@ register_importer('asd_table', 'ASD breakpoint table (.csv/.tsv/.txt)',
                   spectrum_tables.sniff_asd, spectrum_tables.load_asd)
 register_importer('srs_table', 'SRS breakpoint table (.csv/.tsv/.txt)',
                   spectrum_tables.sniff_srs, spectrum_tables.load_srs)
+register_importer('sine_table', 'Sine amplitude table (.csv/.tsv/.txt)',
+                  spectrum_tables.sniff_sine, spectrum_tables.load_sine)
 # last on purpose: a text file another importer recognizes by its
 # content is that importer's, and only numbers in columns are left here
 register_importer('delimited',
@@ -527,6 +588,7 @@ register_exporter('delimited', 'Delimited text time history (.csv)', '.csv',
                   delimited.handles, delimited.save)
 
 __all__ = [
+    'DamagedFile',
     'ImportNote',
     'TestContents',
     'export_file',

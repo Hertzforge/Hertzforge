@@ -35,8 +35,8 @@ class Report:
 
     `title` is the report's heading. `marking` is the classification
     marking drawn as a banner across the top and bottom of the rendered
-    document, 'UNCLASSIFIED' by default; an empty string draws no
-    banner. `marking_color` is 'ink' (the page's own text color) or
+    document, as a person set it; the empty string it is by default
+    draws no banner. `marking_color` is 'ink' (the page's own text color) or
     'red'; any other value is read as 'ink'. `features` holds the keys
     of the report features enabled on it (`hertzforge.report.features`),
     none by default; with none, the report renders as it always has.
@@ -47,13 +47,18 @@ class Report:
 
     Block shapes:
       {'kind': 'text',  'text': str}
+        ('tables': True to read pipe tables in it, `report.markdown`;
+        'new_page': True to begin a new page with it in print;
+        'tight': True to set it smaller, for a text one page must hold)
         (a text block carrying 'section' holds the author's words for
         one section of the skeleton, and 'by' who interpreted, in the
         discussion; it is drawn only while the report feature
         `skeleton_sections` is on: `hertzforge.report.skeleton`.
         The deviations section's block may also carry 'findings', the
         findings register, drawn only while the report feature
-        `findings` is on: `hertzforge.report.findings`)
+        `findings` is on: `hertzforge.report.findings`. A finding, and
+        the chronology section's block, may carry 'acts': who accepted,
+        discarded or wrote it, and when, `hertzforge.core.acts`)
       {'kind': 'plot',  'source': name,
                         'mode': curves|cmif|mac|map|stage|scalogram|
                                 pair|ratio|overlay,
@@ -66,7 +71,9 @@ class Report:
         'tone', one tone of a sine level set; 'floor', the ambient
         density for 'pair' and 'ratio'; 'shapes'; 'octave', to band
         the data for the comparison; 'averaging': False to leave
-        the averaging frames off a time plot; and 'record_caption':
+        the averaging frames off a time plot; 'sha256', the content its
+        source had when the report was made, without which it is not
+        drawn (`core.environment.content_hash`); and 'record_caption':
         True to draw, under a figure of a measured spectrum, the
         caption block read off its record, `Project.caption_of`)
       {'kind': 'scene', 'geometry': name, 'shapes': name-or-'',
@@ -136,7 +143,7 @@ class Report:
 
     def __init__(self, title: str = 'Report',
                  blocks: Sequence[Mapping[str, Any]] | None = None,
-                 marking: str = 'UNCLASSIFIED',
+                 marking: str = '',
                  marking_color: str = 'ink',
                  features: Sequence[str] | None = None,
                  identity: Mapping[str, Any] | None = None) -> None:
@@ -144,10 +151,11 @@ class Report:
         #: the classification marking, carried as a banner across the
         #: top and bottom of the rendered document — one value, two
         #: places, because markings that can disagree are markings that
-        #: will. 'UNCLASSIFIED' by default: work that carries markings
-        #: is the intended use, and a document that says its level
-        #: outright beats one that says nothing. Empty means unmarked —
-        #: no banner at all.
+        #: will. Only what a person set, never a default: a level nobody
+        #: decided is not one a document may state. Empty means unmarked —
+        #: no banner at all. A report saved when 'UNCLASSIFIED' was the
+        #: default keeps it, since nothing in the file tells it from one
+        #: a person typed.
         self.marking: str = str(marking)
         #: 'ink' draws the banner in the page's own black-or-white;
         #: 'red' is the conventional color for the levels that demand
@@ -162,6 +170,8 @@ class Report:
                 raise ValueError(f"unknown block kind {block.get('kind')!r}")
         self.features = features or []
         self.identity = identity or {}
+        #: how it came into the project, for one a file brought (`core.brought_in`)
+        self.brought: dict[str, Any] | None = None
 
     @property
     def identity(self) -> dict[str, Any]:
@@ -463,6 +473,9 @@ def resolve_binding(value: str | None, objects: Mapping[str, Any],
         key=lambda name: isinstance(objects[name], flavors))
     basis = next((set(group['members']) for group in (object_groups or [])
                   if group.get('role') == 'Basis'), None)
+    if basis is None and (run := run_group(objects, object_groups)) is not None:
+        # with no Basis named, a run's own records are read before what was in the project
+        names.sort(key=lambda name: name not in run['members'])     # stable: in order in each
     if role == 'basis':
         if basis is None:
             return names[0] if names else None
@@ -480,6 +493,173 @@ def resolve_binding(value: str | None, objects: Mapping[str, Any],
         outside = [name for name in names if name not in basis]
         return outside[0] if outside else None
     return names[0] if names else None
+
+
+def run_group(objects: Mapping[str, Any],
+              object_groups: Sequence[Mapping[str, Any]] | None) -> Mapping[str, Any] | None:
+    """The object group of the project's first run record: what the control service recorded in
+    that run. None where the project holds no run record, or one in no group."""
+    from .run_record import RunRecord
+
+    record = next((name for name, obj in objects.items() if isinstance(obj, RunRecord)), None)
+    return next((group for group in object_groups or () if record in group['members']), None)
+
+
+def run_with_no_template(objects: Mapping[str, Any], template: str, run: str | None,
+                         object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The run record a report from `template` would be of, where its test only borrows that
+    template (`BORROWED`) and it is to be reported from its own record; else None. `run` is the
+    one chosen; without it, the first run in the Basis group, or in the project where no group is
+    the Basis, that `template` reports."""
+    from .run_record import RunRecord
+
+    basis = next((group['members'] for group in object_groups or ()
+                  if group.get('role') == 'Basis'), None)
+    found = run or next((name for name, obj in objects.items() if isinstance(obj, RunRecord)
+                         and TEST_TEMPLATES.get(obj.test) == template
+                         and (basis is None or name in basis)), None)
+    held = objects.get(found or '')
+    return found if isinstance(held, RunRecord) and held.test in BORROWED else None
+
+
+def the_run(objects: Mapping[str, Any], template: str,
+            object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The run record a report from `template` is of with none chosen: the project's first run's,
+    where `template` is the one its test is reported in and no group is the Basis. None otherwise."""
+    from .run_record import RunRecord
+
+    run = run_group(objects, object_groups)
+    if run is None or any(group.get('role') == 'Basis' for group in object_groups or ()):
+        return None
+    name = next(name for name, obj in objects.items()
+                if isinstance(obj, RunRecord) and name in run['members'])
+    return name if TEST_TEMPLATES.get(objects[name].test) == template else None
+
+
+def _holds_shots(obj: Any) -> bool:
+    """Whether `obj` is a recording of a run's pulses or plays: its records are labeled with the
+    number the control service gave each, which an identification has none of."""
+    from .data import TimeHistory
+
+    labels = getattr(obj, 'block', None) if isinstance(obj, TimeHistory) else None
+    return bool(labels) and all(re.fullmatch(r'(?:pulse|play) \d+', str(label)) for label in labels)
+
+
+def only_the_run(objects: Mapping[str, Any], run: str,
+                 object_groups: Sequence[Mapping[str, Any]] | None
+                 ) -> tuple[dict[str, Any], list[Mapping[str, Any]]]:
+    """What a report of the run whose record is `run` is made from, in a project that may hold
+    others: the objects without what other runs recorded, and that run's group as the Basis. Of a
+    test that fires pulses or plays, their recordings come before that of the identification, so
+    the response a report shows is the test's. ValueError where no run record has the name."""
+    from .run_record import RunRecord
+
+    records = {name for name, obj in objects.items() if isinstance(obj, RunRecord)}
+    if run not in records:
+        raise ValueError(f'the project holds no run named {run!r}')
+    groups = list(object_groups or ())
+    own = run_group({run: objects[run]}, groups)
+    kept = {run} if own is None else {*own['members'], run}
+    others = {member for group in groups if group is not own
+              and any(isinstance(objects.get(each), RunRecord) for each in group['members'])
+              for member in group['members']}
+    others |= records
+    held = {name: obj for name, obj in objects.items() if name in kept or name not in others}
+    fired = [name for name, obj in held.items() if name in kept and _holds_shots(obj)]
+    return ({name: held[name] for name in dict.fromkeys([*fired, *held])},
+            [{'name': run, **(own or {}), 'members': [name for name in objects if name in kept],
+              'role': 'Basis'}])
+
+
+#: the objects of a report that are of the article and not of a run
+_OF_THE_ARTICLE = frozenset({'Geometry', 'ShapeSet', 'Photos'})
+
+
+def bound_to(report: Report, objects: Mapping[str, Any],
+             object_groups: Sequence[Mapping[str, Any]]) -> None:
+    """Name what each binding of `report` finds in `objects`, in its fields and in its text, so
+    that it stays the report of one run in a project that holds several. What the run did not
+    record is named `@run:`, which nothing else in the project answers, now or later; the article's
+    own geometry, shapes and photographs may still be added."""
+    def named(match: re.Match) -> str:
+        found = resolve_binding(match[0], objects, object_groups)
+        kind = match[0].partition(':')[2]
+        return found or (match[0] if kind in _OF_THE_ARTICLE else f'@run:{kind}')
+
+    for block in report.blocks:
+        for key, value in block.items():
+            if isinstance(value, str):
+                block[key] = re.sub(r'@(?:basis|other|any):\w+', named, value)
+
+
+def names_its_run(report: Report, template: str, label: str, objects: Mapping[str, Any],
+                  object_groups: Sequence[Mapping[str, Any]] | None) -> None:
+    """Open `report` with the run it is of, where `template` (called `label`) is the one its test is
+    reported in: its name, its number and when it started, and the template."""
+    record = _holds_record(objects, object_groups)
+    if record is None or TEST_TEMPLATES.get(record.test) != template:
+        return
+    report.blocks.insert(0, {'kind': 'text', 'text':
+        f'**Run:** {_rec("title")}, {_rec("run_id")}, started {_rec("start")}. '
+        f'Made from the {label} template.'})
+    prune_unbound(report, objects, object_groups, of_the_article=False)
+    _drop_unanswered(report, objects, object_groups)
+
+
+def _draws_nothing(block: Mapping[str, Any], objects: Mapping[str, Any],
+                   object_groups: Sequence[Mapping[str, Any]] | None) -> bool:
+    """Whether a figure would be empty: of a quantity its recording has no channel of, or of a
+    waveform and a target that cannot be laid over each other."""
+    if block['kind'] == 'plot' and str(block.get('select') or '').startswith('dim:'):
+        source = objects.get(resolve_binding(block.get('source'), objects, object_groups) or '')
+        dims = getattr(source, 'ordinate_dim', None)
+        return dims is not None and block['select'][len('dim:'):] not in dims
+    if block.get('mode') not in ('overlay', 'waveform'):
+        return False
+    from ..report import _build_block
+    from ..units import DEFAULT_SYSTEM
+
+    built = _build_block(block, objects, DEFAULT_SYSTEM, object_groups)
+    return not built or bool(built.get('empty')) or built.get('kind') == 'unbound'
+
+
+def _drop_unanswered(report: Report, objects: Mapping[str, Any],
+                     object_groups: Sequence[Mapping[str, Any]] | None) -> None:
+    """Leave out of `report` each sentence that cites a figure it has no place for, or a value the
+    run did not record, and the sentences after a figure left out that go on about it. A figure
+    whose place waits to be filled keeps its sentence, which a read or printed page leaves out
+    until it is."""
+    from ..report import _ANY_REFERENCE, _CITATION, _SENTENCE_END, resolve_references
+    from ..units import DEFAULT_SYSTEM
+
+    captions = [str(block.get('caption') or '').lower() for block in report.blocks
+                if block['kind'] != 'text']
+
+    def answered(match: re.Match) -> bool:
+        cited = _CITATION.fullmatch(match[1])
+        if cited is None:
+            return resolve_references(match[0], objects, DEFAULT_SYSTEM, object_groups) != match[0]
+        return any(caption.startswith(cited[2].strip().lower()) for caption in captions)
+
+    def kept(line: str) -> str:
+        sentences, gone = [], False
+        for sentence in _SENTENCE_END.split(line):
+            cited = list(_ANY_REFERENCE.finditer(sentence))
+            if cited:
+                gone = not all(map(answered, cited)) and any(
+                    _CITATION.fullmatch(each[1]) for each in cited)
+                if not all(map(answered, cited)):
+                    continue
+            elif gone:
+                continue
+            sentences.append(sentence)
+        return ' '.join(sentences)
+
+    for block in report.blocks:
+        if block['kind'] == 'text':
+            block['text'] = '\n'.join(
+                line if line.lstrip().startswith(('#', '|', '- ')) else kept(line)
+                for line in block['text'].split('\n'))
 
 
 def binding_label(value: str) -> str:
@@ -1523,7 +1703,7 @@ def front_matter(objects: Mapping[str, Any],
              'caption': f'{role} degrees of freedom ({quantity})'})
     blocks += photo_blocks
     blocks.append({'kind': 'table', 'source': '@basis:ChannelTable',
-                   'caption': 'Instrumentation'})
+                   'project_units': True, 'caption': 'Instrumentation'})
     blocks += transformation_blocks(objects, object_groups, kind)
     return blocks
 
@@ -1970,7 +2150,7 @@ def shock_template(objects: Mapping[str, Any], object_groups: Sequence[Mapping[s
 
     excitation, response = dof_references(objects, object_groups,
                                           '@basis:TimeHistory')
-    return Report('Shock Test Report', [
+    return _as_run(Report('Shock Test Report', [
         {'kind': 'text', 'text':
             '## Test Summary\n\n'
             'A shock test was run to subject the article to a required '
@@ -1982,10 +2162,11 @@ def shock_template(objects: Mapping[str, Any], object_groups: Sequence[Mapping[s
             'the events as they were recorded, the spectrum each '
             'produced, and how far each sits from what was '
             'required.\n\n'
-            f'{ref(time, "num_shocks")} events were recorded across '
-            f'{ref(time, "num_channels")} channels at '
-            f'{ref(time, "sample_rate")} over '
-            f'{ref(time, "duration")} of record. The spectra are '
+            + (NO_HISTORY if _kept_no_history(objects, object_groups, time) else
+               f'{ref(time, "num_shocks")} events were recorded across '
+               f'{ref(time, "num_channels")} channels at '
+               f'{ref(time, "sample_rate")} over '
+               f'{ref(time, "duration")} of record.') + ' The spectra are '
             f'computed from {ref(srs, "min_frequency")} to '
             f'{ref(srs, "max_frequency")}.'},
         {'kind': 'text', 'text':
@@ -2096,7 +2277,7 @@ def shock_template(objects: Mapping[str, Any], object_groups: Sequence[Mapping[s
             'caught a neighboring event, or over a channel that '
             'clipped, will sit wrong in a way no spectral figure can '
             'reveal on its own.'},
-    ])
+    ]), objects, object_groups)
 
 
 def _sine_level_blocks(objects: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -2239,9 +2420,7 @@ def sine_template(objects: Mapping[str, Any],
             'the instrumentation, the recording, the level each tone '
             'actually reached against what it was required to reach, '
             'and how far apart those two are.\n\n'
-            f'The run was recorded on {ref(time, "num_channels")} '
-            f'channels at {ref(time, "sample_rate")} over '
-            f'{ref(time, "duration")}.'},
+            + _recorded_on(objects, object_groups, time)},
         {'kind': 'text', 'text':
             '## Test Article and Instrumentation\n\n'
             + (geometry_sentence(objects, object_groups,
@@ -2575,6 +2754,18 @@ def sysid_template(objects: Mapping[str, Any],
     ])
 
 
+def _full_level_play(objects: Mapping[str, Any],
+                     object_groups: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The last play a TWR run judged at full level, by the label its recording gives it ('play
+    4'), as its record says; '' where it judged none there, None where the report is not of one."""
+    record = _holds_record(objects, object_groups)
+    if record is None or record.test != 'twr':
+        return None
+    plays = (record.results.get('plays') or {}).get('records') or ()
+    return next((f'play {play["index"] + 1}' for play in reversed(plays)
+                 if play.get('level_db') == 0 and play.get('outcome') == 'judged'), '')
+
+
 def transient_template(objects: Mapping[str, Any],
                        object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
     """A transient replication report: the target waveform and the measured one.
@@ -2594,6 +2785,11 @@ def transient_template(objects: Mapping[str, Any],
     end the report.
     """
     time = '@basis:TimeHistory'
+    replayed = _full_level_play(objects, object_groups)
+    # of a run's own plays the one it was judged on: one under full level is not the target's size
+    of_play = {} if replayed is None else {'play': replayed}
+    overlay = (f'{replayed.capitalize()}, the last at full level, against the target waveform'
+               if replayed else 'First playing against the target waveform')
 
     def ref(name: str, field: str) -> str:
         return '{{' + f'{name}.{field}' + '}}'
@@ -2610,9 +2806,7 @@ def transient_template(objects: Mapping[str, Any],
             'instrumentation, the waveform that was asked for, what '
             'the article actually saw, and the two readings of how '
             'far apart those are.\n\n'
-            f'The run was recorded on {ref(time, "num_channels")} '
-            f'channels at {ref(time, "sample_rate")} over '
-            f'{ref(time, "duration")}.'},
+            + _recorded_on(objects, object_groups, time)},
         {'kind': 'text', 'text': instrumentation_text(objects, object_groups,
                                                       time)},
         *front_matter(objects, object_groups, time, 'transient'),
@@ -2635,8 +2829,8 @@ def transient_template(objects: Mapping[str, Any],
             "specification's own length, the repeats run back to back, "
             'and the window is rectangular, because a taper would '
             'distort the very waveform being replicated.\n\n'
-            'The overlay ({{figure:First playing against the target '
-            'waveform}}) puts one playing directly over the waveform '
+            f'The overlay ({{{{figure:{overlay}}}}}) '
+            'puts one playing directly over the waveform '
             'it was aiming at, channel by channel. It is the only '
             'figure here that shows the comparison the way it is '
             'actually judged — by eye, sample against sample — and '
@@ -2653,10 +2847,11 @@ def transient_template(objects: Mapping[str, Any],
          'caption': 'Measured control response'},
         # the comparison itself: a playing over the waveform it was
         # aiming at, channel by channel — the app's overlay view
-        {'kind': 'plot', 'mode': 'overlay',
-         'source': '@basis:TimeHistory',
-         'specification': '@basis:TransientSpecification',
-         'caption': 'First playing against the target waveform'},
+        *([] if replayed == '' else [{
+            'kind': 'plot', 'mode': 'overlay',
+            'source': '@basis:TimeHistory',
+            'specification': '@basis:TransientSpecification',
+            'caption': overlay, **of_play}]),
         {'kind': 'plot', 'source': '@basis:TimeHistory', 'mode': 'curves',
          'select': 'dim:force',
          'caption': 'Drive forces the controller produced'},
@@ -2704,20 +2899,25 @@ def transient_template(objects: Mapping[str, Any],
             'difference between the two waveforms against the size of '
             'the target. Amplitude, phase and shape all move it, and '
             'it is what the controller is minimizing — the level above '
-            'is the scale alone; this is everything at once.\n\nOne '
-            'bar per channel per playing of the waveform, and none of '
-            'them singled out — which repeat was the bad one depends '
-            'on the reading you care about and on what the article is '
-            'for, so they are all here. The threshold is a line for '
+            'is the scale alone; this is everything at once.\n\n'
+            + (f'One bar per channel, of {replayed}, the last at full level. '
+               if replayed else
+               'One '
+               'bar per channel per playing of the waveform, and none of '
+               'them singled out — which repeat was the bad one depends '
+               'on the reading you care about and on what the article is '
+               'for, so they are all here. ') + 'The threshold is a line for '
             'the eye and nothing more: there is no accepted tolerance '
             'on how closely a replicated transient must follow its '
             'target.'},
-        {'kind': 'bars', 'mode': 'waveform',
-         'source': '@basis:TransientSpecification',
-         'measured': '@basis:TimeHistory',
-         'caption': 'Waveform error by control channel'},
-        kurtosis_block(),
-        {'kind': 'text', 'text':
+        *([] if replayed == '' else [{
+            'kind': 'bars', 'mode': 'waveform',
+            'source': '@basis:TransientSpecification',
+            'measured': '@basis:TimeHistory',
+            'caption': 'Waveform error by control channel', **of_play}]),
+        # none of a recorded run: its plays sit well above three, as they should, and a chart that
+        # calls them outside its band reads as a run that failed
+        *([] if replayed is not None else [kurtosis_block(), {'kind': 'text', 'text':
             '## The Shape Of The Record\n\n'
             'Pearson kurtosis ({{figure:Pearson kurtosis}}) reads the '
             'record\'s distribution rather than its level or its '
@@ -2727,7 +2927,7 @@ def transient_template(objects: Mapping[str, Any],
             'three and is expected to. What it is watched for is '
             'change: a channel far from its neighbors, or a run far '
             'from the last one, is a channel where something clipped '
-            'or rattled rather than reproduced.'},
+            'or rattled rather than reproduced.'}]),
         {'kind': 'text', 'text':
             '## Conclusions\n\n'
             'How closely the run reproduced its specification is read '
@@ -2738,9 +2938,11 @@ def transient_template(objects: Mapping[str, Any],
             'follow the waveform badly. {{figure:Waveform error by '
             'control channel}} is everything at once — amplitude, '
             'phase and shape — which is what the controller was '
-            'minimizing, and it is reported per playing because which '
-            'repeat was the bad one depends on what the article is '
-            'for.\n\n'
+            'minimizing'
+            + ('.\n\n' if replayed else
+               ', and it is reported per playing because which '
+               'repeat was the bad one depends on what the article is '
+               'for.\n\n') +
             'There is no accepted tolerance on how closely a '
             'replicated transient must follow its target, so no line '
             'here is a pass mark: the threshold on the waveform chart '
@@ -2887,8 +3089,8 @@ def _figures_text(labels: Sequence[str], sequence: str, grid: str) -> str:
 
 
 def prune_unbound(report: Report, objects: Mapping[str, Any],
-                  object_groups: Sequence[Mapping[str, Any]] | None = None
-                  ) -> Report:
+                  object_groups: Sequence[Mapping[str, Any]] | None = None,
+                  of_the_article: bool = True) -> Report:
     """Remove the figures and sections the project cannot fill.
 
     Every unbound figure is removed, and so is every section with no
@@ -2905,7 +3107,10 @@ def prune_unbound(report: Report, objects: Mapping[str, Any],
     so does a skeleton section's own text block (one carrying
     'section', report feature `skeleton_sections`) wherever it sits. An
     empty project keeps the whole outline, since there the template
-    itself is being read. `report` is changed in place and returned.
+    itself is being read. Without `of_the_article` a figure that waits
+    only for the article's geometry, shapes or photographs stays, and one
+    that would be drawn empty goes.
+    `report` is changed in place and returned.
     """
     # Brandon, 2026-09-19: once the project holds anything, what it
     # cannot fill is removed.
@@ -2917,7 +3122,9 @@ def prune_unbound(report: Report, objects: Mapping[str, Any],
     def bound(block):
         needed = [block.get(key) for key in keys if block.get(key)]
         return all(resolve_binding(name, objects, object_groups) in objects
-                   for name in needed)
+                   or (not of_the_article and name.partition(':')[2] in _OF_THE_ARTICLE)
+                   for name in needed) and (
+                       of_the_article or not _draws_nothing(block, objects, object_groups))
 
     def heading(block):
         return (block.get('kind') == 'text'
@@ -3136,13 +3343,8 @@ def random_template(objects: Mapping[str, Any], object_groups: Sequence[Mapping[
             'controlled to, how closely each control channel held it, '
             'and the checks that say whether those numbers can be '
             'trusted.\n\n'
-            f'The run was recorded on {ref(time, "num_channels")} '
-            f'channels at {ref(time, "sample_rate")} over '
-            f'{ref(time, "duration")}. The control spectra are '
-            f'averaged over {ref(time, "num_frames")} frames of '
-            f'{ref(time, "frame_length")} samples with a '
-            f'{ref(time, "window")} window at {ref(time, "overlap")} '
-            'overlap'
+            + _recorded_on(objects, object_groups, time) + ' The control spectra are '
+            + _averaged(objects, object_groups, time)
             + (f', giving {ref(psd, "frequency_resolution")} resolution '
                f'out to {ref(psd, "max_frequency")}.' if present(psd)
                else '.')},
@@ -3337,8 +3539,8 @@ def _mimo_drive_blocks(predicted: bool, reported: bool,
     if predicted:
         text += f'The drive prediction, from the run record: {_rec("drive_prediction")}. '
     if drive_spectra:
-        text += ("Each drive's spectral density in force at each loop "
-                 '({{figure:Drive spectra}}). ')
+        text += ("Each drive's spectral density in force at the last loop at the highest "
+                 'level the run came to ({{figure:Drive spectra}}). ')
     if reported:
         text += f'From the run record, {_rec("drive_rms")}.'
     text += ('\n\nThe force, velocity and travel against the amplifier and shaker '
@@ -3346,8 +3548,8 @@ def _mimo_drive_blocks(predicted: bool, reported: bool,
              '(`core.drive_prediction.predict_drives`).')
     blocks: list[dict[str, Any]] = [{'kind': 'text', 'text': text}]
     if drive_spectra:
-        blocks.append({'kind': 'plot', 'source': drive_spectra, 'mode': 'curves',
-                       'record_caption': True, 'caption': 'Drive spectra'})
+        blocks.append({'kind': 'plot', 'source': drive_spectra, 'mode': 'run_drives',
+                       'caption': 'Drive spectra'})
     return blocks
 
 
@@ -3400,6 +3602,9 @@ def mimo_template(objects: Mapping[str, Any],
     -------
     Report
     """
+    from ..report.run_figures import MOST_ACROSS
+    from .compliance import LINES_PERCENT
+
     time = '@basis:TimeHistory'
     psd = '@basis:Psd'
     frf = '@basis:Frf'
@@ -3432,7 +3637,9 @@ def mimo_template(objects: Mapping[str, Any],
     if controlled:
         psd = controlled
     controls = control_channel_labels(objects, object_groups)
-    refusal = _matrix_refusal(objects, object_groups, psd)
+    # and the matrix it kept of its last loop at full level
+    matrix = _named(objects, 'control_sdm', 'Psd') if controlled else ''
+    refusal = _matrix_refusal(objects, object_groups, matrix or psd)
     # what the run record of a recorded run holds of the owed readings:
     # the identification's condition numbers and the drives the law's
     # seed asked for, the drives played and the control error at the end
@@ -3497,6 +3704,18 @@ def mimo_template(objects: Mapping[str, Any],
         verdicts = {'kind': 'text', 'text':
                     f'## Cross-Term Verdicts\n\n**Not judged:** {refusal}. '
                     'No cross term is counted as passing.'}
+    elif matrix:
+        grid = {'kind': 'text', 'text':
+                '## Matrix Grid\n\nThe control matrix the run kept against its '
+                'specification, a cell a pair of controls ({{table:The control matrix '
+                'against its specification}}).' if len(controls) <= MOST_ACROSS else
+                f'## Matrix Grid\n\nOf {len(controls)} controls no grid fits a page; each '
+                'level is in the comparison above and each pair in the table below.'}
+        verdicts = {'kind': 'text', 'text':
+                    '## Cross-Term Verdicts\n\nEach pair\'s coherence and phase against the '
+                    'specification\'s, line by line, those out first ({{table:Cross terms '
+                    'against the specification}}). A pair is out when more than '
+                    f'{LINES_PERCENT:g} % of the lines judged are.'}
     else:
         grid = _owed('Matrix Grid',
                      'the control matrix against its specification as one '
@@ -3512,7 +3731,7 @@ def mimo_template(objects: Mapping[str, Any],
                          'the verdict on the matrix as a whole, read with '
                          'the Matrix reading '
                          '(`core.matrix_comparison.compare_matrix`).')
-    return prune_unbound(Report('MIMO Random Vibration Test Report', [
+    return _as_run(prune_unbound(Report('MIMO Random Vibration Test Report', [
         {'kind': 'text', 'text':
             '## Test Summary\n\n'
             'A multiple-input multiple-output (MIMO) random vibration test '
@@ -3527,13 +3746,8 @@ def mimo_template(objects: Mapping[str, Any],
             'matrix held it, and the checks that say whether those numbers '
             f'can be trusted. A section marked {OWED} is read in the app '
             'and written in by the author.\n\n'
-            f'The run was recorded on {ref(time, "num_channels")} '
-            f'channels at {ref(time, "sample_rate")} over '
-            f'{ref(time, "duration")}. The control spectra are averaged '
-            f'over {ref(time, "num_frames")} frames of '
-            f'{ref(time, "frame_length")} samples with a '
-            f'{ref(time, "window")} window at {ref(time, "overlap")} '
-            'overlap'
+            + _recorded_on(objects, object_groups, time) + ' The control spectra are '
+            + _averaged(objects, object_groups, time)
             + (f', giving {ref(psd, "frequency_resolution")} resolution '
                f'out to {ref(psd, "max_frequency")}.' if present(psd)
                else '.')},
@@ -3541,7 +3755,7 @@ def mimo_template(objects: Mapping[str, Any],
                                                       time)},
         *front_matter(objects, object_groups, time, 'random'),
         *([run_record_block(objects, object_groups,
-                            [('Control error', 'control_error')])]
+                            [('Control error', 'control_levels')])]
           if record is not None else []),
         _owed('Transformation',
               'the transformation from the control channels to the '
@@ -3604,7 +3818,13 @@ def mimo_template(objects: Mapping[str, Any],
          'measured': psd,
          'caption': 'Band outside the abort limits, by control channel'},
         grid,
+        *([{'kind': 'table', 'form': 'matrix_grid', 'source': matrix, 'specification': spec,
+            'measured': psd, 'caption': 'The control matrix against its specification'}]
+          if matrix and not refusal and len(controls) <= MOST_ACROSS else []),
         verdicts,
+        *([{'kind': 'table', 'form': 'cross_terms', 'source': matrix, 'specification': spec,
+            'measured': psd, 'caption': 'Cross terms against the specification'}]
+          if matrix and not refusal else []),
         {'kind': 'text', 'text':
             '## Data Quality\n\n'
             + ('Multiple coherence ({{figure:Multiple coherence}}) says '
@@ -3647,7 +3867,7 @@ def mimo_template(objects: Mapping[str, Any],
             'controller can hold. Where a channel is out, the data '
             'quality figures decide whether the article or the '
             'measurement is at fault.'},
-    ]), objects, object_groups)
+    ]), objects, object_groups), objects, object_groups)
 
 
 #: every built-in report template by the key `Project.generate_report`
@@ -3698,43 +3918,37 @@ def model_template(objects: Mapping[str, Any],
 
 
 def specify_template(objects: Mapping[str, Any],
-                     object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
-    """A specification report, the Specify module's default: each kind of
-    specification the project holds drawn with its limits. A kind the
-    project does not hold stays an unbound slot and is not drawn.
+                     object_groups: Sequence[Mapping[str, Any]] | None = None,
+                     specification: str | None = None,
+                     revision: str | None = None) -> Report:
+    """A specification report, the Specify module's default: each issued
+    specification drawn as its derivation issued it, then how it was
+    derived, on one page and in full, from its record (`report.derivation`).
+    A project with none issued has every specification it holds drawn, each
+    under its name and said not to be issued; with no specification at all
+    the figures are unbound slots.
+
+    `specification` names the one to report on. One that is not in the
+    project, or not as a derivation issued it, raises ValueError. `revision`
+    is the letter of the revision of it wanted.
     """
-    random, banded = '@any:Specification', '@any:OctaveSpecification'
-    shock, sine = '@any:ShockSpecification', '@any:SineSweepSpecification'
-    transient = '@any:TransientSpecification'
-    return Report('Specification Report', [
+    from ..report.derivation import report_title, specification_blocks
+
+    blocks = specification_blocks(objects, specification, revision)
+    title = report_title(blocks)
+    if not blocks:
+        blocks = [{'kind': 'plot', 'source': f'@any:{token}', 'mode': 'curves',
+                   'caption': caption} for token, caption in (
+            ('Specification', 'Random specification'),
+            ('ShockSpecification', 'Shock response spectrum specification'),
+            ('SineSweepSpecification', 'Sine sweep specification'),
+            ('TransientSpecification', 'Transient waveform specification'))]
+    return Report(title, [
         {'kind': 'text', 'text':
             '## Specification Summary\n\n'
-            'This report records the test specifications in the project: what each '
-            'control channel is required to see, and the limits a test is held to. '
-            f'The random specification covers {_ref(random, "num_records")} control '
-            f'channels from {_ref(random, "min_frequency")} to '
-            f'{_ref(random, "max_frequency")}.'},
-        {'kind': 'text', 'text':
-            '## Random\n\n'
-            'The random specification ({{figure:Random specification}}) is drawn one '
-            'control channel at a time, with its alarm and abort limits; the list '
-            'over the plot reaches the other channels. Its octave-band form follows '
-            'where the project holds one.'},
-        {'kind': 'plot', 'source': random, 'mode': 'curves',
-         'caption': 'Random specification'},
-        {'kind': 'plot', 'source': banded, 'mode': 'curves',
-         'caption': 'Random specification, octave bands'},
-        {'kind': 'text', 'text':
-            '## Shock, Sine and Transient\n\n'
-            'A shock response spectrum, a sine sweep and a transient waveform are each '
-            'drawn with their tolerances where the project holds them.'},
-        {'kind': 'plot', 'source': shock, 'mode': 'curves',
-         'caption': 'Shock response spectrum specification'},
-        {'kind': 'plot', 'source': sine, 'mode': 'curves',
-         'caption': 'Sine sweep specification'},
-        {'kind': 'plot', 'source': transient, 'mode': 'curves',
-         'caption': 'Transient waveform specification'},
-    ])
+            'This report records test specifications: what each control channel is '
+            'required to see, and the limits a test is held to.'},
+        *blocks])
 
 
 def signals_template(objects: Mapping[str, Any],
@@ -3784,9 +3998,9 @@ def signals_template(objects: Mapping[str, Any],
 
 #: the template each test is reported in, by the name a run's manifest
 #: gives its test (`RunRecord.test`); a test not here has none of its own.
-#: A multiple-input sine, transient or mixed run is reported as its
-#: single-input counterpart is (its controls against their references),
-#: since no template reads those runs' matrices yet. A Playback run is its
+#: A multiple-input sine, transient or mixed test starts from its
+#: single-input counterpart's, since none is written for it yet, and a
+#: recorded run of one is reported from its own record (`BORROWED`). A Playback run is its
 #: time histories, as Signals reports them; a Modal Test's FRFs are
 #: reported as the modal fit reports them.
 TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
@@ -3795,6 +4009,12 @@ TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
                   'mimo_sine': 'sine', 'mimo_twr': 'transient', 'mimo_mixed': 'mixed_mode',
                   'explorer': 'explorer', 'recorder': 'recorder', 'playback': 'signals',
                   'modal_test': 'modal'}
+
+#: the tests of `TEST_TEMPLATES` whose template was written for another test. It reads a run of
+#: theirs wrongly (a replication's probe for its plays, a dwell for a sweep, a floor held at a low
+#: level against the full one), so a run of one is reported from its own record
+#: (`own_record_template`), and the template is for data with no run record.
+BORROWED = frozenset({'mimo_sine', 'mimo_twr', 'mimo_mixed'})
 
 #: the binding of the project's run record
 RUN_RECORD = '@basis:RunRecord'
@@ -3808,6 +4028,20 @@ def _holds_record(objects: Mapping[str, Any],
                   object_groups: Sequence[Mapping[str, Any]] | None) -> Any:
     """The run record `RUN_RECORD` binds, or None."""
     return objects.get(resolve_binding(RUN_RECORD, objects, object_groups) or '')
+
+
+def _as_run(report: Report, objects: Mapping[str, Any],
+            object_groups: Sequence[Mapping[str, Any]] | None) -> Report:
+    """`report` with its comparisons marked to be read as a recorded run was run: each pulse
+    against the target at the level it was fired at, and the last loop at full level."""
+    if _holds_record(objects, object_groups) is not None:
+        for block in report.blocks:
+            if (block['kind'] in ('plot', 'bars') and ('specification' in block or 'measured' in block)
+                    or block.get('form') in ('matrix_grid', 'cross_terms')):
+                block['as_run'] = True
+            if block.get('form') == 'matrix_grid':
+                block['says_rule'] = True
+    return report
 
 
 def _recorded_run(objects: Mapping[str, Any],
@@ -3834,19 +4068,51 @@ def run_record_block(objects: Mapping[str, Any],
                 'of the control service, so who ran the test, on what article, '
                 'to which document, its levels, holds, trips and outcome are not '
                 'read here. They are for the author to enter.'}
-    lines = [('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'),
-             ('Operator', 'operator'), ('Article', 'article'),
+    lines = [('Test', 'test_type'), ('Run', 'run_id'), ('Source', 'source'),
+             ('Operator', 'ran_by'), ('Article', 'article'),
              ('Specification', 'specification'), ('Started', 'start'),
-             ('Levels', 'levels'), ('Holds, resumes and trips', 'interruptions'),
-             ('Alarms', 'alarms'), ('Overloads', 'overloads'),
-             ('Counts', 'counts'), *extra, ('Outcome', 'outcome'),
-             ('Against its tolerances', 'met'),
+             ('Levels', 'run_levels'), ('Holds, resumes and trips', 'run_interruptions'),
+             ('Alarms', 'run_alarms'), ('Overloads', 'run_overloads'),
+             ('Counts', 'run_counts'), *extra, ('Outcome', 'outcome'),
+             ('Against its tolerances', 'run_met'),
              ('What the record lacked', 'missing')]
     return {'kind': 'text', 'text':
             '## The Run\n\nAs the control service recorded it, in its run record. '
             'A run on the simulator is labeled SIM; a fact the record does not '
             'hold says so.\n\n'
             + '\n'.join(f'- **{label}:** {_rec(field)}' for label, field in lines)}
+
+
+def _averaged(objects: Mapping[str, Any], object_groups: Sequence[Mapping[str, Any]] | None,
+              time: str) -> str:
+    """How the control spectra were averaged: the framing of the record they are of, or that the
+    controller made them, for a recorded run nobody has framed."""
+    history = objects.get(resolve_binding(time, objects, object_groups) or '')
+    if (getattr(history, 'averaging', None) is None
+            and _holds_record(objects, object_groups) is not None):
+        return 'the controller\'s own, as its loop averaged them'
+    return (f'averaged over {_ref(time, "num_frames")} frames of {_ref(time, "frame_length")} '
+            f'samples with a {_ref(time, "window")} window at {_ref(time, "overlap")} overlap')
+
+
+#: what a report of a run that kept none says of its time histories
+NO_HISTORY = 'The run kept no time history.'
+
+
+def _kept_no_history(objects: Mapping[str, Any],
+                     object_groups: Sequence[Mapping[str, Any]] | None, time: str) -> bool:
+    """Whether the report is of a recorded run that kept no time history."""
+    return (_holds_record(objects, object_groups) is not None
+            and resolve_binding(time, objects, object_groups) is None)
+
+
+def _recorded_on(objects: Mapping[str, Any], object_groups: Sequence[Mapping[str, Any]] | None,
+                 time: str) -> str:
+    """What the run was recorded on, or that it kept no time history (its streams switched off)."""
+    if _kept_no_history(objects, object_groups, time):
+        return NO_HISTORY
+    return (f'The run was recorded on {_ref(time, "num_channels")} channels at '
+            f'{_ref(time, "sample_rate")} over {_ref(time, "duration")}.')
 
 
 def _summary(objects: Mapping[str, Any],
@@ -3856,8 +4122,8 @@ def _summary(objects: Mapping[str, Any],
     recorded = _holds_record(objects, object_groups) is not None or not objects
     text = f'## Test Summary\n\n{what}'
     if recorded:
-        text += (f'\n\nTest: {_rec("test")}, on {_rec("source")}. Operator: '
-                 f'{_rec("operator")}. Article: {_rec("article")}. Specification: '
+        text += (f'\n\nTest: {_rec("test_type")}, on {_rec("source")}. Operator: '
+                 f'{_rec("ran_by")}. Article: {_rec("article")}. Specification: '
                  f'{_rec("specification")}. It ended {_rec("outcome")}')
     present = not objects or resolve_binding(time, objects, object_groups) in objects
     if present:
@@ -3865,15 +4131,19 @@ def _summary(objects: Mapping[str, Any],
                  f'{_ref(time, "num_channels")} channels at '
                  f'{_ref(time, "sample_rate")} over {_ref(time, "duration")}.')
     elif recorded:
-        text += '.'
+        text += f'. {NO_HISTORY}'
     return {'kind': 'text', 'text': text}
 
 
 def _named(objects: Mapping[str, Any], name: str, cls_name: str) -> str:
     """`name` when the project holds an object of that name and class
-    (a run's converted result keeps its folder's name), else ''."""
-    obj = objects.get(name)
-    return name if obj is not None and type(obj).__name__ == cls_name else ''
+    (a run's converted result keeps its folder's name, numbered where another
+    run's has it), else ''."""
+    from ..report.run_records import stream
+
+    held = [each for each, obj in objects.items()
+            if stream(each) == name and type(obj).__name__ == cls_name]
+    return name if name in held else next(iter(held), '')
 
 
 def mixed_template(objects: Mapping[str, Any],
@@ -3986,7 +4256,7 @@ def explorer_template(objects: Mapping[str, Any],
                  'the steering, the survey and the measured data.'),
         {'kind': 'text', 'text': instrumentation_text(objects, object_groups, time)},
         *front_matter(objects, object_groups, time),
-        run_record_block(objects, object_groups, [('Steering', 'steering')]),
+        run_record_block(objects, object_groups, [('Steering', 'run_steering')]),
         {'kind': 'text', 'text':
             '## The Survey\n\nThe control row\'s amplitude at the tone, peak, at each '
             f'frequency the tone visited: {_rec("survey")}. The survey and the '
@@ -4038,7 +4308,7 @@ def recorder_template(objects: Mapping[str, Any],
         {'kind': 'text', 'text':
             '## Conclusions\n\nA recording has no specification and no verdict. '
             f'The run ended {_rec("outcome")}; overloads in its log: '
-            f'{_rec("overloads")}. What the recordings show is the author\'s to say.'},
+            f'{_rec("run_overloads")}. What the recordings show is the author\'s to say.'},
     ]), objects, object_groups)
 
 
@@ -4061,15 +4331,31 @@ def mimo_shock_template(objects: Mapping[str, Any],
     its specification and the deviation bars, and the identified plant's
     singular values. The run section reads the run record through the
     same live references every recorded test uses. The per-control
-    verdict grid, the delays between points and the ladder (pulses fired
-    and passed at each level) are written as owed and say they wait for
-    the module's run record; nothing is read in their place.
+    verdicts and the ladder (pulses fired and passed at each level) are
+    the run record's; a project with none has them written as owed, and
+    nothing is read in their place.
     """
     time, srs, spec = '@basis:TimeHistory', '@basis:Srs', '@basis:ShockSpecification'
     recorded = _holds_record(objects, object_groups)
-    waits = '' if recorded is not None and recorded.test == 'mimo_shock' \
-        else f' {_MIMO_SHOCK_WAITS}'
-    return prune_unbound(Report('MIMO Shock Test Report', [
+    if recorded is not None and recorded.test == 'mimo_shock':
+        judged = [
+            {'kind': 'text', 'text':
+                '## Verdicts\n\nEvery pulse as the controller judged it at its level '
+                '({{table:Every pulse}}).'},
+            {'kind': 'table', 'source': RUN_RECORD, 'form': 'pulses',
+             'caption': 'Every pulse as the controller judged it'},
+            {'kind': 'text', 'text':
+                f'## The Level Ladder\n\n{_rec("ladder")}. The run ended at {_rec("level")}.'}]
+    else:
+        judged = [
+            _owed('Verdicts',
+                  'every control on every pulse with its verdict, its signed error in '
+                  'dB and the delay of its peak, and the verdict mode the ladder was '
+                  f'fed. {_MIMO_SHOCK_WAITS}'),
+            _owed('The Level Ladder',
+                  'each level with the pulses fired and passed at it, and the level '
+                  f'the run ended at. {_MIMO_SHOCK_WAITS}')]
+    return _as_run(prune_unbound(Report('MIMO Shock Test Report', [
         _summary(objects, object_groups,
                  'A multiple-input shock test was run: one shock at a time on '
                  'several shakers at once, each control point judged against its '
@@ -4078,7 +4364,7 @@ def mimo_shock_template(objects: Mapping[str, Any],
                  'its target and the plant the drives were built through.'),
         {'kind': 'text', 'text': instrumentation_text(objects, object_groups, time)},
         *front_matter(objects, object_groups, time),
-        run_record_block(objects, object_groups, [('Pulses', 'pulses')]),
+        run_record_block(objects, object_groups, [('Pulses', 'run_pulses')]),
         {'kind': 'text', 'text':
             '## The Events\n\nThe measured transients ({{figure:Measured}}), every '
             'control and monitor channel, each pulse in turn.'},
@@ -4095,13 +4381,7 @@ def mimo_shock_template(objects: Mapping[str, Any],
          'caption': 'Measured shock response spectra against the specification'},
         {'kind': 'bars', 'mode': 'srs', 'source': spec, 'measured': srs,
          'caption': 'SRS deviation by channel'},
-        _owed('Verdicts',
-              'every control on every pulse with its verdict, its signed error in '
-              'dB and the delay of its peak, and the verdict mode the ladder was '
-              'fed.' + waits),
-        _owed('The Level Ladder',
-              'each level with the pulses fired and passed at it, and the level '
-              'the run ended at.' + waits),
+        *judged,
         {'kind': 'text', 'text':
             '## The Plant\n\nThe singular values of the identified transfer function '
             'matrix ({{figure:Singular values of the identified plant}}): where the '
@@ -4114,7 +4394,69 @@ def mimo_shock_template(objects: Mapping[str, Any],
             '## Conclusions\n\nWhether the run met its targets is read control by '
             'control off the comparison above and the verdicts. A control not '
             'judged is not a control passed.'},
-    ]), objects, object_groups)
+    ]), objects, object_groups), objects, object_groups)
+
+
+def own_record_template(objects: Mapping[str, Any],
+                        object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
+    """The report of a run whose module has no template of its own yet (`BORROWED`): what the
+    run's record says, in its own words, and no figure or verdict of this project's making.
+
+    It says so at its head. Then the run as recorded with the highest level it came to and its
+    verdict, each control as the run judged it and as the module read it
+    (`report.own_record`), and the channel table."""
+    from ..report import own_record
+    from ..report.run_records import TEST_TYPES
+
+    record = _holds_record(objects, object_groups)
+    module = TEST_TYPES[record.test]
+    lines = [('Module', 'test_type'), ('Name', 'title'), ('Run', 'run_id'), ('Source', 'source'),
+             ('Started', 'start'), ('Operator', 'ran_by'), ('Article', 'article'),
+             ('Specification', 'specification'),
+             *([('Schedule', 'schedule')] if record.test == 'mimo_sine' else []),
+             ('Levels', 'run_levels'), ('Highest level reached', 'level_reached'),
+             ('Holds, resumes and trips', 'run_interruptions'), ('Alarms', 'run_alarms'),
+             ('Overloads', 'run_overloads'), ('Counts', 'run_counts'), ('Outcome', 'outcome'),
+             ('Against its tolerances', 'own_verdict'), ('What the record lacked', 'missing')]
+    blocks: list[dict[str, Any]] = [
+        {'kind': 'text', 'text':
+            f'## {module}: {_rec("title")}\n\n**{module} has no report template of its own yet.** '
+            'This report prints what the run\'s own record says. It draws no figure of the '
+            'measured data and judges nothing itself.\n\n'
+            f'The run ended {_rec("outcome")}.'},
+        {'kind': 'text', 'text': '## The Run\n\nAs the control service recorded it.\n\n'
+            + '\n'.join(f'- **{label}:** {_rec(field)}' for label, field in lines)}]
+    tables = [('own_judged', 'Each control against its tolerance',
+               'What the run judged, against the tolerances it was set up with'),
+              *own_record.TABLES[record.test]]
+    held = [each for each in tables if own_record.READERS[each[0]](record) is not None]
+    if held:
+        blocks.append({'kind': 'text', 'text': '## The Controls\n\n' + ' '.join(
+            f'{said} ({{{{table:{caption}}}}}).' for _form, caption, said in held)})
+        blocks += [{'kind': 'table', 'source': RUN_RECORD, 'form': form, 'caption': caption}
+                   for form, caption, _said in held]
+    blocks += [
+        {'kind': 'text', 'text':
+            '## Instrumentation\n\nThe channel table the run was armed with '
+            '({{table:Instrumentation}}).'},
+        {'kind': 'table', 'source': '@basis:ChannelTable', 'project_units': True,
+         'caption': 'Instrumentation'}]
+    return prune_unbound(Report(f'{module} Run Report', blocks), objects, object_groups)
+
+
+def specify_sheet_template(objects: Mapping[str, Any],
+                           object_groups: Sequence[Mapping[str, Any]] | None = None,
+                           specification: str | None = None,
+                           revision: str | None = None) -> Report:
+    """The specification sheet alone, on one printed page (`report.derivation.sheet_report`).
+
+    `specification` names the one it is of, and may be left out where the
+    project has issued one; one that no derivation issued raises ValueError.
+    `revision` is the letter of the revision of it wanted.
+    """
+    from ..report.derivation import sheet_report
+
+    return sheet_report(objects, specification, revision)
 
 
 TEMPLATE_BUILDERS = {'modal': modal_template, 'random': random_template,
@@ -4122,6 +4464,7 @@ TEMPLATE_BUILDERS = {'modal': modal_template, 'random': random_template,
                      'sine': sine_template,
                      'sysid': sysid_template, 'mimo': mimo_template,
                      'model': model_template, 'specify': specify_template,
+                     'specify_sheet': specify_sheet_template,
                      'signals': signals_template, 'mixed_mode': mixed_template,
                      'explorer': explorer_template, 'recorder': recorder_template,
                      'mimo_shock': mimo_shock_template}

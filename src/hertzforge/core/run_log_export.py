@@ -46,12 +46,12 @@ VIEWS = {'text': '.txt', 'csv': '.csv', 'machine': '.csv'}
 CSV_COLUMNS = ('id', 'kind', 'label', 'event_time', 'recorder_time',
                'entered_at', 'late', 'author', 'login', 'computer', 'test',
                'axis', 'run', 'fields', 'text', 'files', 'corrects',
-               'corrected_by', 'hash')
+               'corrected_by', 'hash', 'entered_by')
 
 #: the machine log's columns, in order
 MACHINE_COLUMNS = ('date', 'time', 'utc_offset', 'recorder_time', 'event',
                    'detail', 'test', 'test_title', 'axis', 'run', 'author',
-                   'entry', 'corrected')
+                   'entry', 'corrected', 'entered_by')
 
 
 def _selected(entries: list[Entry], test: Any) -> list[Entry]:
@@ -158,7 +158,7 @@ def to_text(log: RunLog, *, test: int | str | None = ALL,
              '']
     for entry in entries:
         recorder = log.recorder_time(entry)
-        lines.append(f'#{entry.id}  {_clock(entry.event_time)}  {entry.author}'
+        lines.append(f'#{entry.id}  {_clock(entry.event_time)}  {entry.signed}'
                      f' ({entry.login or "?"} on {entry.computer or "?"})  '
                      f'{_where(entry)}')
         if entry.kind == 'correction':
@@ -233,7 +233,8 @@ def to_csv(log: RunLog, *, test: int | str | None = ALL,
         is 'late' or blank; `fields` is the entry's fields as JSON;
         `files` lists each file as its name and SHA-256; a corrected
         entry lists its corrections in `corrected_by`, and a correction
-        names its entry in `corrects`.
+        names its entry in `corrects`; `entered_by` says who made the
+        entry, whose `author` is only what was typed.
     """
     rows = []
     for entry in _selected(list(log.entries), test):
@@ -254,7 +255,7 @@ def to_csv(log: RunLog, *, test: int | str | None = ALL,
             '; '.join(f'{ref.name} {ref.sha256}' for ref in entry.files),
             _optional(entry.corrects),
             ' '.join(str(c.id) for c in log.corrections_of(entry.id)),
-            entry.hash])
+            entry.hash, entry.entered])
     return _csv(rows, CSV_COLUMNS)
 
 
@@ -278,7 +279,8 @@ def machine_log_csv(log: RunLog, *, test: int | str | None = ALL) -> str:
         time on the recorders' clock where a clock check is in force,
         the event in words ('Abort or trip'), its details, the test
         that was running and its title, the axis and run, the author,
-        the entry's id, and 'corrected' when a correction changed it.
+        the entry's id, 'corrected' when a correction changed it, and
+        who made the entry.
     """
     view = log.view()
     titles: dict[int, str] = {}
@@ -304,7 +306,8 @@ def machine_log_csv(log: RunLog, *, test: int | str | None = ALL) -> str:
             kind.label, detail, _optional(entry.test),
             titles.get(entry.test, '') if entry.test is not None else '',
             _optional(entry.axis), _optional(entry.run), entry.author,
-            entry.id, 'corrected' if entry.corrected_by else ''])
+            entry.id, 'corrected' if entry.corrected_by else '',
+            entry.entered])
     return _csv(rows, MACHINE_COLUMNS)
 
 
@@ -352,6 +355,9 @@ def export(log: RunLog, path: str | os.PathLike, view: str = 'text', *,
         text = to_csv(log, test=test)
     else:
         text = machine_log_csv(log, test=test)
+    from ..io.atomic import asked_first
+
+    asked_first(path)
     with open(path, 'w', encoding='utf-8', newline='') as handle:
         handle.write(text)
     return path

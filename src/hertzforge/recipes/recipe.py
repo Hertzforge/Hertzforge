@@ -7,7 +7,9 @@ A recipe is a JSON object:
 - `status`: "ready", or "waits" with `waits_on` saying what it waits for (it is listed and
   refused to run);
 - `inputs`: the run folders it reads: `run` always, and any other by name (`reference_run`),
-  each `{"name", "kind": "run_folder", "required"}`;
+  each `{"name", "kind", "required"}`, the kind `run_folder`, or `project_file` for a recipe
+  that judges a derivation in a project (its `run` is then the project file, or left out for the
+  project open on the connection);
 - `parameters`: each parameter's default; a run may give any of them, and no other;
 - `ranges` (optional): `{name: [low, high]}`, the values a run may give a parameter. A run may
   tighten a criterion's limit freely; it may loosen one only within the limit's range, and a
@@ -41,17 +43,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hertzforge.io.strict_json import NUMBER, holdable, read
+
 from . import checks
 
 FORMAT = 'hertzforge-recipe/1'
 TESTS = ('at_least', 'at_most', 'within', 'equals')
 STATUSES = ('ready', 'waits')
+#: what an input is: a run's folder, or a project
+INPUT_KINDS = ('run_folder', 'project_file')
 KNOWN = ('format', 'id', 'version', 'title', 'summary', 'status', 'waits_on', 'inputs',
          'parameters', 'ranges', 'weakens', 'neutral', 'operations', 'criteria')
 #: the directions in which a parameter that is not a limit weakens a check
@@ -78,7 +85,8 @@ def digest(value: Mapping[str, Any]) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and not NUMBER.wrong(value))
 
 
 @dataclass(frozen=True)
@@ -130,6 +138,10 @@ def check(body: Any) -> dict[str, Any]:
     """`body` as a recipe, every member checked; RecipeError names the first fault."""
     if not isinstance(body, dict):
         raise RecipeError('a recipe is a JSON object')
+    try:
+        holdable(body)
+    except ValueError as error:
+        raise RecipeError(f'the recipe cannot be taken: {error}') from None
     body = {k: v for k, v in body.items() if k not in ('digest', 'builtin')}
     extra = sorted(set(body) - set(KNOWN))
     if extra:
@@ -155,9 +167,10 @@ def check(body: Any) -> dict[str, Any]:
     names = []
     for one in inputs:
         if (not isinstance(one, dict) or set(one) - {'name', 'kind', 'required'}
-                or not isinstance(one.get('name'), str) or one.get('kind') != 'run_folder'
+                or not isinstance(one.get('name'), str) or one.get('kind') not in INPUT_KINDS
                 or not isinstance(one.get('required', True), bool)):
-            raise RecipeError('an input is {"name", "kind": "run_folder", "required"}')
+            raise RecipeError('an input is {"name", "kind", "required"}, the kind one of '
+                              + ', '.join(INPUT_KINDS))
         names.append(one['name'])
     if names[0] != 'run' or len(set(names)) != len(names):
         raise RecipeError('a recipe\'s first input is "run", and no input is named twice')
@@ -185,7 +198,7 @@ def check(body: Any) -> dict[str, Any]:
     for one in operations:
         if not isinstance(one, dict) or set(one) - {'op', 'params'}:
             raise RecipeError('an operation is {"op", "params"}')
-        if one.get('op') not in checks.OPERATIONS:
+        if not isinstance(one.get('op'), str) or one['op'] not in checks.OPERATIONS:
             raise RecipeError(f'no operation {one.get("op")!r}; the operations are '
                               f'{", ".join(checks.OPERATIONS)}')
         params = one.get('params', {})
@@ -226,7 +239,7 @@ def check(body: Any) -> dict[str, Any]:
     limits = _limit_names(criteria)
     weakens = body.get('weakens', {})
     neutral = body.get('neutral', [])
-    if not isinstance(weakens, dict) or not all(v in DIRECTIONS for v in weakens.values()):
+    if not isinstance(weakens, dict) or not all(isinstance(v, str) and v in DIRECTIONS for v in weakens.values()):
         raise RecipeError(f'a recipe\'s weakens is an object: {{name: one of '
                           f'{", ".join(DIRECTIONS)}}}')
     if not isinstance(neutral, list) or not all(isinstance(n, str) for n in neutral):
@@ -250,8 +263,11 @@ def _limit_names(criteria: Any) -> set[str]:
 
 def _load(path: Path, builtin: bool) -> Recipe:
     try:
-        raw = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as error:
+        raw = read(path, RecipeError)
+    except OSError as error:
+        raise RecipeError(f'{path} cannot be read as a recipe: '
+                          f'{(error.strerror or "it does not open").lower()}') from None
+    except RecipeError as error:
         raise RecipeError(f'{path} cannot be read as a recipe: {error}') from None
     try:
         body = check(raw)
@@ -342,9 +358,18 @@ def save(body: Any, saved: Path | None = None) -> Recipe:
     where.mkdir(parents=True, exist_ok=True)
     path = where / f'v{body["version"]}.json'
     text = json.dumps(body, indent=1, ensure_ascii=False) + '\n'
+    from ..io.atomic import asked_first
+
+    asked_first()                       # in the station's own folder, by its id and version
     # exclusive: a version is never written twice, even by two savers at once
-    with open(path, 'x', encoding='utf-8') as f:
-        f.write(text)
+    try:
+        with open(path, 'x', encoding='utf-8') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+    except FileExistsError:
+        raise RecipeError(f'{body["id"]} version {body["version"]} is kept already; a changed '
+                          'recipe is a new version') from None
     return Recipe(body, digest(body), False)
 
 

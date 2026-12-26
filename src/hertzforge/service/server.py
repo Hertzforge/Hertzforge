@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import importlib
 import itertools
 import json
@@ -30,8 +31,9 @@ import pkgutil
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,32 +44,70 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from ..core import names_said
 from ..drawing.viz.geometry import forget_drawings
+from ..io.atomic import ASKED_FIRST, ASKED_WHERE
 from ..recipes import service as recipe_service
 from . import (
+    acting,
     agent_levels,
     agent_paths,
     article_models,
     dialogs,
     display_units,
     drive_files,
+    exports,
     fitting,
     frames,
+    hand_edits,
     op_progress,
     ops_simulate,
+    ops_specify_shock,
+    ops_specify_tones,
     projects,
+    recovery,
+    redo,
     reports,
+    rests_on,
     run_files,
     run_logs,
+    signatures,
+    station_saves,
     table_files,
+    typed_units,
     uploads,
     verbs,
     zoom,
 )
 from .descriptors import Operation, json_type
-from .protocol import ProtocolError, bad_request, hello, not_found, refused
+from .ops_environment import ALONE, INSIDE
+from .protocol import ProtocolError, bad_request, core_refusals, hello, not_found, refused
 
 log = logging.getLogger('hertzforge.service')
+
+#: the level the agent whose request is being answered was admitted at; a request is a task of
+#: its own, so two on one connection keep their own
+_LEVEL: ContextVar[int | None] = ContextVar('request_level', default=None)
+#: whether the request being answered may change the project (`_may_change`)
+_CHANGES: ContextVar[bool] = ContextVar('request_changes', default=True)
+#: who the request being answered is run for (`acting`), and, for an agent's that writes, what asks
+#: again whether it still may: its work can wait for a worker or the project while a person takes
+#: the seat back. Every call of the request on a worker thread is made so (`Service.in_worker`)
+_ASKED: ContextVar[tuple[Any, _Still | None]] = ContextVar(
+    'request_asked', default=(None, None))
+#: how long the seat's holder is asked for before a write that waits on the answer is refused
+SEAT_ASKED_S = 10.0
+#: whether the request being answered confirms that it may leave a signature not standing
+_VOIDS: ContextVar[bool] = ContextVar('request_voids', default=False)
+
+#: what a derivation calls each change of a project no operation makes, where it was made in place
+EDIT_TITLES = {'project.rename': 'Rename', 'project.retitle': 'Rename Project',
+               'project.remove': 'Remove', 'project.delete_parts': 'Delete Parts',
+               'project.activate': 'Activate Geometry', 'project.duplicate': 'Duplicate',
+               'project.refresh': 'Refresh', 'project.save_setup': 'Save Setup',
+               'project.put_channel_table': 'Put Channel Table', 'project.import': 'Import',
+               'project.define_units': 'Define Units', 'report.generate': 'Generate Report',
+               'report.operate': 'Edit Report', 'report.issue': 'Issue Report'}
 
 #: the operation modules served first, in this order; every other `ops_*` module of this package
 #: follows, by name, so a module of operations is served by being added
@@ -75,12 +115,16 @@ FIRST_MODULES = ('ops_project', 'ops_settings', 'ops_model', 'ops_specify', 'ops
 
 
 def _operations() -> tuple[Operation, ...]:
-    """Every `ops_*` module's `OPERATIONS`, the `FIRST_MODULES` first."""
+    """Every `ops_*` module's `OPERATIONS`, the `FIRST_MODULES` first, each saying when a
+    specification it takes is stale, and outside Specify what a screen masked of the record it
+    reads."""
+    from .screened_samples import saying_what_was_masked
+
     found = [m.name for m in pkgutil.iter_modules([str(Path(__file__).parent)])
              if m.name.startswith('ops_')]
     ordered = [n for n in FIRST_MODULES if n in found] + sorted(
         n for n in found if n not in FIRST_MODULES)
-    return tuple(op for name in ordered
+    return tuple(exports.keeping_origins(exports.saying_stale(saying_what_was_masked(op))) for name in ordered
                  for op in importlib.import_module(f'{__package__}.{name}').OPERATIONS)
 
 
@@ -96,12 +140,37 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.duplicate', 'project.refresh',
                    'project.units', 'project.define_units', 'project.children', 'project.entity_rows',
                    'project.mesh_size', 'project.journal',
+                   # combining, shaping and margins for a random event
+                   'project.suggest_breakpoints',
+                   # shock events in Specify
+                   'project.suggest_shock_events',
+                   # specify, several shakers
+                   'project.suggest_controls', 'project.suggest_cross_terms',
+                   'project.suggest_combination',
+                   'project.suggest_events',
                    'project.show', 'project.element_values', 'project.averaging',
                    'project.truncation',
                    'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
-                   'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file')
+                   'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file',
+                   # ops_specify_tones: a value suggested for a field, and why
+                   'project.suggest_tone_band', 'project.suggest_tone_classes',
+                   'project.suggest_tone_follow', 'project.suggest_taper')
+# the Screen and Reduce stages (`ops_specify_screen`)
+PROJECT_METHODS += ('project.rests_on', 'project.frame_length', 'project.high_pass_corner')
+# what a text file's form suggests (`ops_files`)
+PROJECT_METHODS += ('project.time_column',)
+# where a derivation stands, as data (`specify_status`)
+PROJECT_METHODS += ('project.derivation_status',)
+# work not saved when a service or a page ended (`recovery`)
+PROJECT_METHODS += ('project.recovery', 'project.recover')
+# who is at the station
+PROJECT_METHODS += ('project.station',)
+
+#: the requests, beside operations, that change what a project holds
+CHANGES = frozenset({*EDIT_TITLES, 'project.import', 'project.define_units', 'report.generate',
+                     'report.operate', 'report.issue'})
 
 #: the requests that change no geometry, so the drawings the views kept stay good across
 #: them; any other request forgets them as it starts and as it ends
@@ -109,10 +178,24 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
 KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'project.show',
                             'project.element_values', 'project.actions', 'project.children'})
 
+#: the requests that change nothing the project holds, so what was read of it stands
+#: (`projects.reading`). One not named here is taken to change it
+CHANGES_NOTHING = KEEPS_DRAWINGS | {
+    'project.seeds', 'project.seed', 'project.checksums', 'project.derivation_status',
+    'project.rests_on', 'project.setups', 'project.open_setup', 'project.channel_table',
+    'project.station', 'files.choose'}
+#: the operations that only show where the project stands, asked for after every change
+SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
+                   'project.plan_specifications', 'project.compare_revisions'})
+
 #: the requests that can bring objects into the project, after which what the action
 #: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed
 #: the project reads ahead too (`Connection.project_op`)
 READS_AHEAD = frozenset({'project.claim', 'project.open', 'project.import'})
+
+#: the requests a form's Suggest sends the whole form with; the element size reads no number of it
+SUGGESTED_FORMS = frozenset(param.suggest for op in OPERATIONS for param in op.params
+                            if param.suggest) - {'project.mesh_size'}
 
 #: the largest frame a client may send; requests are small
 MAX_INCOMING = 16 * 2**20
@@ -166,6 +249,8 @@ PRELOAD = (
     'hertzforge.core.modal_frf',
     # solving a model's modes
     'hertzforge.core.sparse_solve',
+    # what a setup is seeded from, listed for a project (`projects.seeds`)
+    'hertzforge.io.seeds',
     # imported inside the readers and solvers, at first use (pandas by the
     # channel table a random run carries)
     'netCDF4',
@@ -225,12 +310,18 @@ def _preview_copy(project: Any, *names: str) -> Any:
     copies of the geometries linked to it, and the active geometry is copied for an object
     with none, so a preview draws on, and matches against, the geometry Apply would."""
     from hertzforge import Project
+    from hertzforge.core.environment import Environment
     from hertzforge.core.geometry import Geometry
 
     scratch = Project('preview')
     named = list(dict.fromkeys(names))
     for name in named:
         scratch.add(name, copy.deepcopy(project[name]))
+    for name in named:
+        # what a derivation's event says of its sources is in the result, so it is in the preview
+        life = project.get(getattr(project[name], 'environment', None) or '')
+        if isinstance(life, Environment) and project[name].environment not in scratch:
+            scratch.add(project[name].environment, copy.deepcopy(life))
     lonely = False
     for name in named:
         if isinstance(project[name], Geometry):
@@ -250,8 +341,37 @@ def _preview_copy(project: Any, *names: str) -> Any:
     return scratch
 
 
+def _whole_preview_copy(project: Any, *names: str) -> Any:
+    """The project as Apply would find it, for a Specify operation to preview on: copies of the
+    objects `names` and of the environments of the derivations among them, and every other object
+    as it is, with how each was made and what is linked. What an operation reads without being
+    named it (the sines a floor goes with, what a limit was made from) is there for the preview
+    as it is for the run, so the two take and refuse the same."""
+    from hertzforge import Project
+    from hertzforge.core.environment import Environment
+
+    copied = {name for name in names if name in project}
+    copied |= {life for name in tuple(copied)
+               if isinstance(project.get(life := getattr(project[name], 'environment', None) or ''),
+                             Environment)}
+    return Project('preview', {
+        name: copy.deepcopy(obj) if name in copied else obj for name, obj in project.items()},
+        active_geometry=project.active_geometry,
+        object_groups=copy.deepcopy(project.object_groups),
+        provenance=copy.deepcopy(project.provenance), made_from=project.made_from,
+        projections=[{'first': pair[0], 'second': pair[1], **held}
+                     for pair, held in project.projections.items()])
+
+
 #: a reading's labels as a preview says them: nothing has happened yet
 AS_PREVIEW = {'Added': 'Would add', 'Changed': 'Would change', 'Made': 'Would make'}
+
+
+def _named_in(op: Operation, values: Mapping[str, Any], *held: Mapping[str, Any]) -> Iterator[str]:
+    """What an operation was given by a name, and the names in each project it had."""
+    yield from names_said.of_request(op.params, values)
+    for each in held:
+        yield from names_said.of_project(each)
 
 
 def _said_as_preview(views: list[dict[str, Any]], units: Any) -> list[dict[str, Any]]:
@@ -290,6 +410,13 @@ class Kept:
     fit: Any
     uploads: uploads.Uploads
     since: float
+    aside: recovery.Aside
+    person: str = ''
+
+    def end(self) -> None:
+        """Nobody took it back: its recovery copy is left for a later page to find."""
+        self.uploads.close()
+        self.aside.let_go()
 
 
 class Service:
@@ -320,6 +447,8 @@ class Service:
         #: the connected pages by the name each gave (`project.claim`), for a second
         #: connection of the same window to work on that page's project (`project.join`)
         self.pages: dict[str, Connection] = {}
+        #: the tasks that write the recovery copies of what was changed (`Connection.set_aside`)
+        self.writing: set[asyncio.Task] = set()
 
     def close(self) -> None:
         """Stop the worker threads without waiting; work not yet started is
@@ -327,7 +456,13 @@ class Service:
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.reader.shutdown(wait=False, cancel_futures=True)
         for session in list(self.kept):
-            self.kept.pop(session).uploads.close()
+            self.kept.pop(session).end()
+
+    async def copies_written(self) -> None:
+        """Return once the recovery copy of every change made so far is written: a change that was
+        answered is in one before the service stops."""
+        while self.writing:
+            await asyncio.wait(set(self.writing))
 
     def keep(self, session: str, kept: Kept) -> None:
         """Hold a broken-off connection's project for `KEPT_S`, for its session to claim."""
@@ -345,13 +480,14 @@ class Service:
         """Let go of every project held longer than `KEPT_S`."""
         now = time.monotonic()
         for session in [s for s, kept in self.kept.items() if now - kept.since > KEPT_S]:
-            self.kept.pop(session).uploads.close()
+            self.kept.pop(session).end()
 
     async def in_worker(self, call: Callable[..., Any], *args: Any) -> Any:
-        """`call(*args)` run on a worker thread, awaited without blocking the
-        event loop."""
+        """`call(*args)` run on a worker thread for whoever asked the request being answered
+        (`_ASKED`), awaited without blocking the event loop."""
+        who, still = _ASKED.get()
         return await asyncio.get_running_loop().run_in_executor(
-            self.executor, call, *args)
+            self.executor, _run_for, who, still, call, *args)
 
     async def in_reader(self, call: Callable[..., Any], *args: Any) -> Any:
         """`call(*args)` run on the reader thread (`reader`), awaited without
@@ -366,18 +502,60 @@ class Service:
 
     # ---- methods --------------------------------------------------------------
 
-    def catalog_list(self) -> dict[str, Any]:
-        """The `catalog.list` result: every operation's descriptor."""
-        return {'operations': [op.to_json() for op in self.operations.values()]}
+    def catalog_list(self, system: str | None = None) -> dict[str, Any]:
+        """The `catalog.list` result: every operation's descriptor, in the units of the
+        display `system`."""
+        return {'operations': [op.to_json(system) for op in self.operations.values()]}
 
     def operation(self, params: Any) -> Operation:
         """The operation an `op.run` names."""
-        _only(params, ('op', 'params', 'preview', 'span'), 'op.run')
+        _only(params, ('op', 'params', 'preview', 'span', 'derivation', 'preselected',
+                       'ask_replace'), 'op.run')
+        if not isinstance(params.get('ask_replace', False), bool):
+            raise bad_request('op.run "ask_replace" is true or false')
+        _preselected(params)
+        _of_the_open_one(params)
         op = self.operations.get(params.get('op'))
         if op is None:
             raise not_found(f'No operation named {params.get("op")!r}; '
                             'catalog.list names the ones that exist.')
         return op
+
+
+def _preselected(params: Mapping[str, Any]) -> frozenset[str]:
+    """The params of the request its form filled in and nobody touched."""
+    names, sent = params.get('preselected', []), params.get('params', {})
+    if not isinstance(names, list) or not all(isinstance(each, str) for each in names):
+        raise bad_request('op.run "preselected" is a list of names of the params sent')
+    if isinstance(sent, Mapping) and (absent := sorted(set(names) - set(sent))):
+        raise bad_request('op.run "preselected" names params that were not sent: '
+                          + ', '.join(absent))
+    return frozenset(names)
+
+
+def _may_change(method: Any, params: Any) -> bool:
+    """Whether a request may change what the project holds. A preview changes copies."""
+    if method == 'op.run' and isinstance(params, Mapping):
+        return params.get('preview') is not True and params.get('op') not in SHOWS
+    return method not in CHANGES_NOTHING
+
+
+def _of_the_open_one(params: Mapping[str, Any]) -> None:
+    """Refuse an operation whose form was filled in for one derivation and sent while another
+    is open: its objects are the other one's, whatever it now names."""
+    held = params.get('derivation')
+    if held is None:
+        return
+    if not isinstance(held, Mapping) or set(held) - {'built_for', 'open'} \
+            or not all(isinstance(each, str) for each in held.values()):
+        raise bad_request('op.run "derivation" names the derivation the form was "built_for" and '
+                          'the one that is "open"')
+    given = params.get('params')
+    named = given.get('derivation') if isinstance(given, Mapping) else None
+    names = [*held.values(), *([named] if named else [])]
+    if len(set(names)) > 1:
+        raise refused(f'This form was filled in for {held.get("built_for") or names[-1]} and '
+                      f'{held.get("open") or named} is open. Nothing was done; open the form again')
 
 
 def _only(params: Any, allowed: Sequence[str], method: str) -> None:
@@ -388,6 +566,18 @@ def _only(params: Any, allowed: Sequence[str], method: str) -> None:
     if extra:
         raise bad_request(f'{method} takes {", ".join(map(repr, allowed)) or "no params"}; '
                           f'it has no {", ".join(map(repr, extra))}')
+
+
+def _confirmed(method: Any, params: Any) -> tuple[Any, bool]:
+    """The params of a request without `signatures.CONFIRM`, and whether it is there and true. Any
+    request that changes a project takes it."""
+    if not isinstance(params, Mapping) or signatures.CONFIRM not in params \
+            or not str(method).startswith(('op.run', 'project.', 'fit.')):
+        return params, False
+    said = params[signatures.CONFIRM]
+    if not isinstance(said, bool):
+        raise bad_request(f'"{signatures.CONFIRM}" must be true or false, not {json_type(said)}')
+    return {key: value for key, value in params.items() if key != signatures.CONFIRM}, said
 
 
 #: the shortest gap between two `project.progress` events of one file
@@ -401,6 +591,76 @@ HEARTBEAT_S = 10.0
 #: a client times a request out only after a stretch with no word of it, so a slow answer is
 #: waited for and a service that has stopped is found within a few of these
 WORKING_S = 2.0
+
+
+class _ProjectLock(asyncio.Lock):
+    """The lock on a project. What was read of the project is let go of (`forget`) as the lock is
+    given up by a request that may have changed it, before the next one has it."""
+
+    def __init__(self, forget: Callable[[], None]) -> None:
+        super().__init__()
+        self._forget = forget
+
+    def release(self) -> None:
+        if _CHANGES.get():
+            self._forget()
+        super().release()
+
+
+class _Still:
+    """Asks, from a worker thread, whether `agent` may still make a request that it was admitted to,
+    by the same rule (`agent_levels.admit`), and refuses it where it may not. Made on the loop."""
+
+    def __init__(self, agent: Any, method: str, params: Any) -> None:
+        self.agent, self.method, self.params = agent, method, params
+        self.loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+        #: whether the request's work has begun: a call after the first one, which may only put
+        #: its answer together, is asked nothing but where it writes a file
+        self.begun: bool = False
+
+    def __call__(self) -> None:
+        self.begun = True
+        waiting = asyncio.run_coroutine_threadsafe(
+            self.agent.standing(self.method, self.params), self.loop)
+        try:
+            level, holds = waiting.result(SEAT_ASKED_S)
+        except TimeoutError:
+            waiting.cancel()
+            level, holds = self.agent.level, None
+        try:
+            agent_levels.admit(level, self.agent.name, self.method, self.params, holds)
+        except ProtocolError as error:
+            raise refused(f'{error.message}. The seat changed while the request waited, so nothing '
+                          'was written', error.reason, error.detail) from None
+
+
+def _run_for(who: Any, still: _Still | None, call: Callable[..., Any],
+             *args: Any) -> Any:
+    """`call(*args)` as `who` asked for it, on the thread this runs on. `still`, where given, is
+    asked when the request's work begins and before each file it writes takes its place, and stops
+    it by raising; so is the path of each such file (`agent_paths.check_written`)."""
+    if still is None:
+        return acting.running_as(who, call, *args)
+    if not still.begun:
+        still()
+    token, where = ASKED_FIRST.set(still), ASKED_WHERE.set(agent_paths.check_written)
+    try:
+        return acting.running_as(who, call, *args)
+    finally:
+        ASKED_WHERE.reset(where)
+        ASKED_FIRST.reset(token)
+
+
+def _refuse_stale_issue(project: Any, op: Operation, given: Any) -> None:
+    """Say why a specification that rests on a step done again is not issued to a module: that it
+    is not among the issued ones, which is all its list knows, would not say what to do."""
+    from ..core.derivation import refuse_stale
+
+    for param in op.params if isinstance(given, Mapping) else ():
+        name = given.get(param.name)
+        if (param.verb or '').startswith('issued_') and isinstance(name, str) and name in project:
+            with core_refusals():
+                refuse_stale(project, name)
 
 
 class Connection:
@@ -418,7 +678,8 @@ class Connection:
         self._project: projects.OpenProject = projects.new({})
         #: one project request at a time: two imports must not add to one
         #: project at once, and a save must not write one half-imported
-        self._project_lock: asyncio.Lock = asyncio.Lock()
+        self._project_lock: asyncio.Lock = _ProjectLock(
+            lambda: projects.forget_read(self._project))
         #: the page whose project this connection works on in place of one of its own
         #: (`project.join`): the Simulate workspace's frame, on the window's project
         self.follows: Connection | None = None
@@ -446,8 +707,15 @@ class Connection:
         #: the session the browser named (`project.claim`): the project is kept under it when
         #: the connection breaks off, for the same page to take back
         self.session: str | None = None
+        #: the recovery copy of the project (`recovery`), and the task that writes it
+        self._aside: recovery.Aside = recovery.Aside()
+        self._writing: asyncio.Task | None = None
+        self._changed: bool = False
+        #: who is at the station, as the person said (`project.station`); '' for not named
+        self.person: str = ''
         #: whether the project was kept when the connection ended (`serve`)
         self.kept: bool = False
+        station_saves.OPEN.add(self)
 
     async def send(self, frame: str | bytes) -> None:
         """Send one frame, under the lock, so concurrent responses never
@@ -488,17 +756,19 @@ class Connection:
         from hertzforge.core.progress import Cancelled
 
         loop = asyncio.get_running_loop()
-        last = [-PROGRESS_INTERVAL_S, None]
+        last = [-PROGRESS_INTERVAL_S, None, '']
 
         def report(done: int, total: int) -> None:
             if self.cancel_asked:
                 raise Cancelled(f'{op_id} was cancelled')
             now = time.monotonic()
-            if (now - last[0] < PROGRESS_INTERVAL_S and total == last[1]
+            step = op_progress.named()
+            if (now - last[0] < PROGRESS_INTERVAL_S and total == last[1] and step == last[2]
                     and (total < 0 or done < total)):
                 return
-            last[0], last[1] = now, total
-            data = {'op': op_id, 'done': int(done), 'total': int(total)}
+            last[0], last[1], last[2] = now, total, step
+            data = {'op': op_id, 'done': int(done), 'total': int(total),
+                    **({'step': step} if step else {})}
             self.progress_sent = (op_id, now, data)
             asyncio.run_coroutine_threadsafe(self.event('op.progress', data), loop)
         return report
@@ -547,6 +817,11 @@ class Connection:
             return await self.actions(params)
         async with self.project_lock:
             answer = await self._project_request(method, params)
+            if method in SUGGESTED_FORMS or method == 'project.derivation_status':
+                with names_said.kept(self._names):
+                    answer = display_units.reasons_in(answer, self.units)
+        if method in CHANGES:
+            self.set_aside()
         if method in READS_AHEAD:
             self.service.read_ahead(self.project)
         return answer
@@ -567,12 +842,12 @@ class Connection:
         op = self.service.operations[
             'project.simulation_plant_frf' if held is not None
             and projects.kind_of(held) == 'frf' else 'project.simulation_plant']
+        typed = typed_units.Typed(op, params.get('params', {}), project, self.units)
         values = op.resolve(
-            params.get('params', {}),
+            typed.given,
             objects={name: projects.kind_of(obj) for name, obj in project.items()},
             verbs={})
-        return project, display_units.typed_lengths(op.params, values, self.units,
-                                                    _typed_on(project, op, values))
+        return project, typed.into_si(values, _typed_on(project, op, values))
 
     async def actions(self, params: Any) -> dict[str, Any]:
         """`project.actions`, answered beside whatever holds the project's lock.
@@ -618,6 +893,7 @@ class Connection:
                 return {'project': None}
             self.uploads.close()
             self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
+            self._aside, self.person = kept.aside, kept.person
             return {'project': projects.summary(self.project)}
         if method == 'project.join':
             _only(params, ('session',), method)
@@ -629,7 +905,12 @@ class Connection:
             return {'project': projects.summary(self.project)}
         if method == 'project.new':
             _only(params, ('title',), method)
-            self.project = await call(projects.new, params)
+            new = await call(projects.new, params)
+            if self.agent is None:              # a person's choice throws away what was not saved
+                await call(self.page._aside.drop)
+            else:
+                self.page._aside.let_go()
+            self.project = new
             self.fit = None
             return {'project': projects.summary(self.project)}
         if method == 'project.upload':
@@ -638,24 +919,69 @@ class Connection:
         if method == 'project.open':
             _only(params, ('path', 'upload'), method)
             params, received = self._received(params, method)
-            self.project = await call(projects.open_file, params, received)
+            opened = await call(acting.running_as, self._asker(), projects.open_file,
+                                params, received)
+            projects.opened_again(self.project, opened)
+            if self.agent is None:              # as for a new project: a person was asked first
+                await call(self.page._aside.drop)
+            else:
+                self.page._aside.let_go()
+            self.project = opened
             self.fit = None
+            left = [] if received or not opened.project.file \
+                else await call(acting.running_as, self._asker(), recovery.found, opened.project.file)
+            return {'project': projects.summary(self.project), **self._file_notes(),
+                    **({'recovery': left} if left else {})}
+        if method == 'project.recovery':
+            _only(params, (), method)
+            return {'copies': await call(acting.running_as, self._asker(), recovery.found)}
+        if method == 'project.recover':
+            _only(params, ('id', 'action'), method)
+            if params.get('action') == 'discard':
+                await call(acting.running_as, self._asker(), recovery.discard, params)
+                return {'project': projects.summary(self.project)}
+            if params.get('action') != 'restore':
+                raise bad_request('project.recover "action" is "restore" or "discard"')
+            restored, aside = await call(acting.running_as, self._asker(), recovery.restore, params)
+            self.page._aside.let_go()
+            self.project, self.page._aside, self.fit = restored, aside, None
             return {'project': projects.summary(self.project)}
+        if method == 'project.station':
+            _only(params, ('name',), method)
+            if self.agent is not None:
+                raise refused('who is at the station is the person\'s there to say',
+                              'person_only')
+            name = params.get('name', '')
+            if not isinstance(name, str) or len(name) > 200 or not name.isprintable():
+                raise bad_request('project.station "name" is a name, or empty for not named')
+            self.page.person = name.strip()
+            return {'name': self.page.person}
         if method == 'project.import':
-            _only(params, ('path', 'upload', 'units', 'reference_node'), method)
+            _only(params, ('path', 'upload', 'units', 'reference_node', 'full_scale', 'replaces'),
+                  method)
             params, received = self._received(params, method)
             # a question the file raises is answered before it is read: the
             # shell asks it and sends the import again with the answer
-            ask = await call(projects.import_question, params)
+            ask = await call(acting.running_as, self._asker(), projects.import_question, params,
+                             None if self.project is None else self.project.project)
             if ask is not None:
                 if self.project is None:
                     self.project = await call(projects.new, {})
                 return {'added': [], 'ask': ask, 'project': projects.summary(self.project)}
             path = params.get('path')
             report = self.progress(path) if isinstance(path, str) else None
-            self.project, added = await call(projects.import_file, self.project,
-                                             params, report, received)
-            return {'added': added, 'project': projects.summary(self.project)}
+            if self.project is None:
+                self.project = await call(projects.new, {})
+            read: list[str] = []
+            added = (await self._edited(EDIT_TITLES[method], projects.import_file, params,
+                                        report, received, read))[1]
+            notes = [*await call(projects.again_notes, self.project.project, added),
+                     *projects.origin_notes(self.project.project, added), *read,
+                     *projects.unit_notes(self.project.project, added, read)]
+            return {'added': added, 'project': projects.summary(self.project),
+                    **({'notes': notes} if notes else {})}
+        if method == 'project.rests_on':
+            return await call(rests_on.answer, self.project, params)
         edits = {'project.rename': (projects.rename, ('name', 'to', 'index', *projects.SUB_ITEMS)),
                  'project.retitle': (projects.retitle, ('title',)),
                  'project.remove': (projects.remove, ('names',)),
@@ -668,30 +994,38 @@ class Connection:
             return await call(projects.setups, self.project, params)
         if method == 'project.save_setup':
             _only(params, ('name', 'setup', 'replace'), method)
-            name = await call(projects.save_setup, self.project, params)
+            name = await self._edited(EDIT_TITLES[method], projects.save_setup, params)
             return {'name': name, 'project': projects.summary(self.project)}
         if method == 'project.channel_table':
             _only(params, ('name',), method)
             return await call(projects.channel_table, self.project, params)
         if method == 'project.put_channel_table':
             _only(params, ('name', 'channels', 'environments', 'replace'), method)
-            name = await call(projects.put_channel_table, self.project, params)
+            name = await self._edited(EDIT_TITLES[method], projects.put_channel_table,
+                                      params)
             return {'name': name, 'project': projects.summary(self.project)}
         if method == 'project.open_setup':
             _only(params, ('name',), method)
             return {'setup': await call(projects.open_setup, self.project, params)}
         if method == 'project.seeds':
             _only(params, ('module',), method)
-            return await call(projects.seeds, self.project, params)
+            return await call(projects.reading, self.project, projects.seeds,
+                              self.project, params)
         if method == 'project.checksums':
             _only(params, ('names',), method)
-            return await call(projects.checksums, self.project, params)
+            return await call(projects.reading, self.project, projects.checksums,
+                              self.project, params)
         if method == 'project.seed':
-            _only(params, ('name', 'module', 'channel', 'record', 'units', 'tones'), method)
-            return await call(projects.seed, self.project, params)
+            _only(params, ('name', 'module', 'channel', 'record', 'units', 'tones', 'lines',
+                           'table'), method)
+            return await call(projects.reading, self.project, display_units.running_in,
+                              self.units, projects.seed, self.project,
+                              params)
         if method == 'project.plant_file':
             _only(params, ('params',), method)
-            return await call(ops_simulate.plant_file, *self._plant_values(params))
+            project, values = self._plant_values(params)
+            exports.refuse_stale(project, exports.named_in(project, values))
+            return await call(ops_simulate.plant_file, project, values)
         if method == 'project.journal':
             _only(params, (), method)
             return await call(projects.journal, self.project, params)
@@ -707,12 +1041,67 @@ class Connection:
         if method == 'project.truncation':
             _only(params, ('name', 'truncation'), method)
             return await call(projects.truncation, self.project, params)
+        if method in SUGGESTED_FORMS and self.project is not None:
+            # the numbers of the form as the operation it is of would read them
+            params = await call(typed_units.form, method, params, self.project.project,
+                                self.units)
+        if method == 'project.suggest_controls':
+            # specify, several shakers: Suggest on the control points, the whole form along
+            return await call(projects.suggest_controls, self.project, params)
+        if method == 'project.suggest_cross_terms':
+            # and on the cross terms of a reference from levels
+            from .ops_specify_mimo import suggest_cross_terms
+
+            return await call(lambda state, given: suggest_cross_terms(
+                projects._open(state, method).project, given), self.project, params)
+        if method == 'project.suggest_combination':
+            # and on how the records of a reference matrix are combined
+            from .ops_specify_mimo import suggest_combination
+
+            return await call(lambda state, given: suggest_combination(
+                projects._open(state, method).project, given), self.project, params)
+        if method == 'project.suggest_events':
+            # the events a reference may combine, each with its own current matrices
+            from .ops_specify_mimo import suggest_events
+
+            return await call(lambda state, given: suggest_events(
+                projects._open(state, method).project, given), self.project, params)
         if method == 'project.mesh_size':
             # the whole form comes along; only these are read
             found = await call(projects.mesh_size, self.project, params)
             scale = display_units.length_of(self.units)['to_si'] if found['defined'] else 1.0
             # to four figures, as the row's own fill is
             return {'value': float(f"{found['value'] / scale:.4g}")}
+        if method == 'project.time_column':
+            return await call(projects.time_column, params)
+        # the Screen and Reduce stages (`ops_specify_screen`): a value and why, for the whole form
+        if method in ('project.frame_length', 'project.high_pass_corner'):
+            return await call(projects.specify_suggestion, self.project, method, params)
+        # where a derivation stands, as data (`specify_status`)
+        if method == 'project.derivation_status':
+            from . import specify_status
+
+            _only(params, ('derivation', 'suggestions'), method)
+            # with what each Suggest gives, one of which can take many seconds
+            return await self._counted(method, lambda: display_units.running_in(
+                self.units, projects.reading,
+                # a Suggest reads copies, which are not to be held after it
+                None if params.get('suggestions') else self.project,
+                specify_status.request, self.project, params))
+        # combining, shaping and margins for a random event
+        if method == 'project.suggest_breakpoints':
+            from .ops_specify_random import suggest_breakpoints
+
+            # the whole form comes along; only what shapes the profile is read
+            # it can take many seconds, so it is counted and cancelled as an operation is
+            return await self._counted(method, lambda: suggest_breakpoints(
+                projects._open(self.project, method).project, params))
+        if method in ops_specify_shock.SUGGESTIONS:
+            return await call(lambda state, given: ops_specify_shock.SUGGESTIONS[method](
+                projects._open(state, method).project, given), self.project, params)
+        if method in ops_specify_tones.SUGGESTIONS:
+            # the whole form comes along, as for the element size
+            return await call(ops_specify_tones.suggestion, self.project, method, params)
         if method == 'project.entity_rows':
             _only(params, ('geometry', 'kind', 'family', 'groups', 'start', 'count'), method)
             page = await call(projects.entity_rows, self.project, params)
@@ -733,7 +1122,8 @@ class Connection:
             display_units.convert(shown['views'], self.units)
             if verbs.part_key(params.get('part')) in ('solids', 'solid'):
                 # the solids table says its lengths in words, as Move Part's own answer does
-                display_units.say_lengths(shown['views'], self.units)
+                with names_said.kept(self._names):
+                    display_units.say_lengths(shown['views'], self.units)
             return shown
         if method == 'project.element_values':
             _only(params, ('objects', 'records', 'part', 'prefs'), method)
@@ -742,19 +1132,65 @@ class Connection:
                 found['element_values'], found['motion_unit'], self.units)}
         if method == 'project.define_units':
             _only(params, ('name', 'units'), method)
-            converted = await call(projects.define_units, self.project, params)
+            converted = await self._edited(EDIT_TITLES[method], projects.define_units, params)
             return {'converted': converted, 'project': projects.summary(self.project)}
         if method in edits:
             edit, keys = edits[method]
             _only(params, keys, method)
-            await call(edit, self.project, params)
+            await self._edited(EDIT_TITLES[method], edit, params)
             return {'project': projects.summary(self.project)}
         if method == 'project.drag_out':
             _only(params, ('project', 'names'), method)
-            return {'paths': await call(projects.drag_out, self.project, params)}
-        _only(params, ('path', 'compress'), method)
-        written = await call(projects.save, self.project, params)
-        return {'path': written, 'project': projects.summary(self.project)}
+            return {'paths': await call(acting.running_as, self._asker(), projects.drag_out,
+                                        self.project, params)}
+        _only(params, ('path', 'compress', 'overwrite', 'leave_out'), method)
+        written = await call(acting.running_as, self._asker(), projects.save, self.project, params,
+                             self.page.units)
+        self.page._changed = False
+        await call(self.page._aside.drop)
+        return {'path': written, 'project': projects.summary(self.project), **self._file_notes()}
+
+    def _file_notes(self) -> dict[str, list[str]]:
+        """What opening or saving found beside the project's file, for the answer: what a save
+        stopped before the end had left there, now removed."""
+        notes = self.project.project.file_notes if self.project is not None else []
+        return {'notes': list(notes)} if notes else {}
+
+    @property
+    def page(self) -> Connection:
+        """The connection whose project this one works on: itself, or the page it joined."""
+        return self if self.follows is None else self.follows
+
+    def _asker(self) -> acting.Agent | acting.Person | None:
+        """Who this request is run for: this connection's agent at the level it was admitted at,
+        a person by the name they gave, or None for a person not named."""
+        if self.agent is not None:
+            return acting.Agent(self.agent.name, _LEVEL.get())
+        return acting.Person(self.page.person) if self.page.person else None
+
+    async def _edited(self, title: str, edit: Callable[..., Any], params: Mapping[str, Any],
+                      *args: Any) -> Any:
+        """`edit(state, params, *args)` for whoever asked for it, held to what they may change
+        (`_held`)."""
+        state = self.project
+
+        def run(_project: Any) -> Any:
+            return edit(state, params, *args)
+
+        if state is None:
+            return await self.service.in_worker(run, state)
+        return await self._held(title, params, run)
+
+    async def _held(self, title: str, params: Mapping[str, Any], call: Callable[[Any], Any],
+                    *also: Any) -> Any:
+        """`call(project)` on this connection's project for whoever asked for it: what it changes
+        in place of a derivation's products refused or recorded there, and the project, with
+        what is held `also`, as it was where it is refused (`hand_edits.running`). Every request
+        that changes a project and is no operation is run by this."""
+        return await self.service.in_worker(
+            acting.running_as, self._asker(), acting.voiding, _VOIDS.get(),
+            functools.partial(hand_edits.running, also=also), title, params, call,
+            self.project.project)
 
     async def project_op(self, params: Mapping[str, Any]) -> dict[str, Any]:
         """An operation on this connection's project: its views and the
@@ -769,16 +1205,24 @@ class Connection:
         async with self.project_lock:
             state = self.project
             project = state.project
+            typed = typed_units.Typed(op, params.get('params', {}), project, self.units)
+            _refuse_stale_issue(project, op, typed.given)
             values = op.resolve(
-                params.get('params', {}),
+                typed.given,
                 objects={name: projects.kind_of(obj)
                          for name, obj in project.items()},
-                verbs={name: projects.verbs_of(project, name) for name in project})
+                verbs=projects.verbs_for(op, project))
+            if self.agent is not None and INSIDE in op.params and op.id not in ALONE \
+                    and not values['derivation']:
+                # outside a derivation nothing says that the agent chose the values
+                raise refused(f'name the derivation {op.id} is a step of: what agent '
+                              f'"{self.agent.name}" chooses is recorded there as its own choice',
+                              'needs_derivation')
             if op.id == 'project.save_as' and values['units'] == 'display':
                 values['units'] = self.units
-            if any(param.length or param.quantity for param in op.params):
-                values = display_units.typed_lengths(op.params, values, self.units,
-                                                     _typed_on(project, op, values))
+            values = typed.into_si(values, _typed_on(project, op, values))
+            if agent_levels.writes(op.id):
+                exports.refuse_stale(project, exports.named_in(project, values))
             if params.get('preview') and not op.previews:
                 raise bad_request(f'{op.id} does not preview')
             if params.get('preview'):
@@ -787,61 +1231,158 @@ class Connection:
                     # a preview that changes nothing needs no copy to change
                     scratch = project
                 else:
-                    scratch = _preview_copy(project, *(
+                    scratch = (_whole_preview_copy if op.workspace == 'specify'
+                               else _preview_copy)(project, *(
                         values[p.name] for p in op.params
-                        if (p.kinds or p.verb) and values.get(p.name) in project))
-                views, thinned = await self._ran(op, scratch, values, span=span)
+                        if (p.kinds or p.verb) and values.get(p.name) in project),
+                        # the further sources of an operation that reads several as one
+                        *(name for name in map(str.strip, str(values.get('more', '')).split('\n'))
+                          if name in project))
+                    if op.preview_reads is not None:
+                        op.preview_reads(project, scratch, values)
+                views, thinned = await self._ran(op, scratch, values, span=span, preview=True,
+                                                  typed=typed, filled=_preselected(params))
                 if thinned:
                     zoom.mark(views, 'op.run', params)
-                return {'views': _said_as_preview(views, self.units)}
+                return {'views': [*self._as_said(op, _said_as_preview(views, self.units), values,
+                                                 project, scratch),
+                                  *typed_units.echo(op, typed)]}
             before, journaled = list(project), len(project.journal)
             self.running_op, self.cancel_asked = op.id, False
             try:
                 views, thinned = await self._ran(op, project, values, self.op_progress(op.id),
-                                                 span=span)
+                                                 span=span, typed=typed,
+                                                 filled=_preselected(params),
+                                                 asks=params.get('ask_replace', False))
             finally:
                 self.running_op, self.cancel_asked = None, False
             changed = (op.edits and (op.edits_when is None or op.edits_when(values))
                        or list(project) != before or len(project.journal) != journaled)
             if changed:
                 state.modified = True
+                self.set_aside()
                 self.service.read_ahead(state)
             elif thinned:
                 # a run that changed nothing can be run again for the span a zoomed plot shows
                 zoom.mark(views, 'op.run', params)
             display_units.convert(views, self.units)
-            return {'views': views, 'project': projects.summary(state)}
+            return {'views': [*self._as_said(op, views, values, project, dict.fromkeys(before)),
+                              *typed_units.echo(op, typed)],
+                    'project': projects.summary(state)}
+
+    def _names(self) -> Iterator[str]:
+        """The names the open project holds, which no answer says in other units."""
+        return names_said.of_project({} if self.project is None else self.project.project)
+
+    def _as_said(self, op: Operation, views: list[dict], values: Mapping[str, Any],
+                 *held: Mapping[str, Any]) -> list[dict]:
+        """The views of an operation in the units shown, worded as Specify words them where it is
+        one of its, and with the levels its sentences say in those units where it is a shock's or
+        a sine's. What the operation was given by a name, and what the projects `held` have, is
+        named as it was."""
+        with names_said.kept(functools.partial(_named_in, op, values, *held)):
+            if op.workspace == 'specify':
+                return display_units.said_as_specify_says(views, self.units)
+            return display_units.levels_in_words(views, self.units) \
+                if op.workspace in display_units.SAYS_LEVELS else views
+
+    async def _counted(self, method: str, call: Callable[[], Any]) -> Any:
+        """What `call` answers for a request that is no operation and can take as long as one:
+        its progress goes out as `op.progress` with the method for its `op`, and `op.cancel`
+        stops it. It changes nothing in the project."""
+        from hertzforge.core.progress import Cancelled
+
+        self.running_op, self.cancel_asked = method, False
+        beat = asyncio.create_task(self.heartbeat(method))
+        try:
+            return await self.service.in_worker(op_progress.running_with,
+                                                self.op_progress(method), call)
+        except Cancelled:
+            raise refused('it was cancelled; the project is as it was') from None
+        finally:
+            beat.cancel()
+            self.running_op, self.cancel_asked = None, False
 
     async def _ran(self, op: Operation, project: Any, values: dict[str, Any],
                    report: Callable[[int, int], None] | None = None,
-                   span: tuple[float, float, int] | None = None) -> tuple[list[dict], bool]:
+                   span: tuple[float, float, int] | None = None,
+                   preview: bool = False,
+                   typed: typed_units.Typed | None = None,
+                   filled: Collection[str] = (), asks: bool = False) -> tuple[list[dict], bool]:
         """The operation's views, with what it says of lengths in words in the display system,
         and whether it thinned a trace (`zoom.drawn`); `report` its progress (`op_progress`),
-        which an operation's verb reports to, and `span` the part of x a zoomed plot shows."""
+        which an operation's verb reports to, and `span` the part of x a zoomed plot shows. What
+        it changes in place of a derivation's products is refused or recorded there
+        (`hand_edits`), but for a `preview`, which changes copies. `typed` holds what the values of
+        the request were understood as (`typed_units`), and `filled` the params its form filled
+        in, for the step it records; `asks`, to be asked before it replaces a step."""
         from hertzforge.core.progress import Cancelled
 
         beat = asyncio.create_task(self.heartbeat(op.id))
         try:
             views, thinned = await self.service.in_worker(
                 zoom.drawn, span, op_progress.running_with, report,
-                display_units.running_in, self.units, op.run, project, values)
+                acting.running_as, self._asker(), acting.with_preselected, filled,
+                redo.asking_first, asks,
+                display_units.running_in, self.units, typed_units.saying, op, typed,
+                *((projects.reading, self.project) if op.id in SHOWS and not preview else ()),
+                *(() if preview else (acting.voiding, _VOIDS.get(), functools.partial(
+                    hand_edits.running, edits=op.edits and (
+                        op.edits_when is None or op.edits_when(values))), op.title, values)),
+                op.run, project, values)
         except Cancelled:
             raise refused(f'{op.title} was cancelled; the project is as it was') from None
         except ProtocolError as error:
-            if op.says_lengths:
-                error.message = display_units.lengths_in_words(error.message, self.units)
-                error.args = (error.message,)
+            with names_said.kept(functools.partial(_named_in, op, values, project)):
+                if op.says_lengths:
+                    error.message = display_units.lengths_in_words(error.message, self.units)
+                    error.args = (error.message,)
+                if op.workspace in display_units.SAYS_LEVELS:
+                    error.message = display_units.quantities_in_words(error.message, self.units)
+                    error.args = (error.message,)
             raise
         finally:
             beat.cancel()
         if op.says_lengths:
-            display_units.say_lengths(views, self.units)
+            with names_said.kept(functools.partial(_named_in, op, values, project)):
+                display_units.say_lengths(views, self.units)
         return views, thinned
+
+    def set_aside(self) -> None:
+        """Have the project written to its recovery copy once nothing is running on it. Changes
+        that follow one another while it waits are written together."""
+        page = self if self.follows is None else self.follows
+        page._changed = True
+        if page._writing is None or page._writing.done():
+            page._writing = asyncio.create_task(page._write_aside())
+            self.service.writing.add(page._writing)
+            page._writing.add_done_callback(self.service.writing.discard)
+
+    async def _write_aside(self) -> None:
+        _ASKED.set((None, None))                       # it is the service's own, and no request's
+        _CHANGES.set(False)
+        while self._changed:
+            async with self._project_lock:
+                self._changed = False
+                if self._project.modified and (len(self._project.project)
+                                               or self._project.project.file):
+                    await self.service.in_worker(acting.running_as, self._asker(), self._aside.write,
+                                                 self._project.project)
+
+    async def _end_aside(self) -> None:
+        """The copy as the connection ends: finished, and removed where nothing is unsaved."""
+        if self._writing is not None:
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await self._writing
+        if self._project.modified:
+            self._aside.let_go()
+        else:
+            self._aside.drop()
 
     async def report_request(self, method: str, params: Any) -> dict[str, Any]:
         """Answer one `report.*` request on this connection's project."""
         keys = {'report.templates': ('module', 'test'),
-                'report.generate': ('template', 'name'), 'report.render': ('name', 'theme'),
+                'report.generate': ('template', 'name', 'specification', 'revision', 'run'), 'report.render': ('name', 'theme'),
                 'report.views': ('name',),
                 'report.export': ('name', 'path', 'anyway'),
                 'report.editor': ('name', 'selected'),
@@ -851,12 +1392,15 @@ class Connection:
                 'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
         _only(params, keys[method], method)
         call = self.service.in_worker
+        if method in CHANGES:
+            self.set_aside()
         async with self.project_lock:
             project = self.project.project
             if method == 'report.templates':
                 return await call(reports.templates, project, params)
             if method == 'report.generate':
-                name = await call(reports.generate, project, params)
+                name = await self._held(EDIT_TITLES[method], params,
+                                        lambda held: reports.generate(held, params))
                 self.project.modified = True
                 return {'name': name, 'project': projects.summary(self.project)}
             if method == 'report.render':
@@ -867,13 +1411,15 @@ class Connection:
             if method == 'report.print':
                 return await call(reports.print_page, project, params, self.system)
             if method == 'report.issue':
-                done = await call(reports.issue, project, params, self.system)
+                done = await self._held(EDIT_TITLES[method], params, lambda held: reports.issue(
+                    held, params, self.system))
                 self.project.modified = True
                 return {**done, 'project': projects.summary(self.project)}
             if method == 'report.editor':
                 return await call(reports.edit_page, project, params)
             if method == 'report.operate':
-                edited = await call(reports.operate, project, params)
+                edited = await self._held(EDIT_TITLES[method], params,
+                                          lambda held: reports.operate(held, params))
                 self.project.modified = True
                 return {**edited, 'project': projects.summary(self.project)}
             return await call(reports.export, project, params, self.system)
@@ -934,7 +1480,8 @@ class Connection:
                               'project; start the fit again')
             if method == 'fit.publish':
                 _only(params, ('name',), method)
-                name = await call(fitting.publish, project, fit, params)
+                name = await self._held('Mode Fit', params, lambda held: fitting.publish(
+                    held, fit, params), fit, fit.session)
                 self.project.modified = True
                 return {'name': name, 'project': projects.summary(self.project),
                         'fit': await call(self.fit_state, fit)}
@@ -946,8 +1493,13 @@ class Connection:
                     'fit.indicator': ('indicator',),
                     'fit.complex': ('complex',)}
             _only(params, keys.get(method, ()), method)
-            await call(fitting.act, fit, method, params)
-            if method in fitting.SAVES and await call(fitting.save, project, fit):
+
+            def step(held: Any) -> bool:
+                fitting.act(fit, method, params)
+                return method in fitting.SAVES and fitting.save(held, fit)
+
+            # what a step may not write to the project is no step of the fit either
+            if await self._held('Mode Fit', params, step, fit, fit.session):
                 # kept in the project as it goes: the tree shows the set as modes are confirmed
                 self.project.modified = True
                 return {'fit': await call(self.fit_state, fit),
@@ -994,6 +1546,7 @@ class Connection:
         except ConnectionClosed:
             pass
         finally:
+            station_saves.OPEN.discard(self)
             reporter.cancel()
             for task in self.tasks:
                 task.cancel()
@@ -1009,10 +1562,11 @@ class Connection:
             if self.session is not None and why_closed(self.socket) is not None:
                 # broken off, not closed by its page: the page reconnects and claims it
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
-                                                     time.monotonic()))
+                                                     time.monotonic(), self._aside, self.person))
                 self.kept = True
             else:
                 self.uploads.close()
+                await self._end_aside()
 
     @property
     def project(self) -> projects.OpenProject:
@@ -1059,21 +1613,29 @@ class Connection:
         as `internal`, so one failing request never ends the connection."""
         ident, method = request['id'], request.get('method')
         params = request.get('params', {})
-        started = time.perf_counter()
+        started, still = time.perf_counter(), None
         keeps = method in KEEPS_DRAWINGS
         if not keeps:
             forget_drawings()
+        changes = _may_change(method, params)
+        _CHANGES.set(changes)
         try:
             if self.agent is not None:
                 level, holds = await self.agent.standing(method, params)
                 agent_levels.admit(level, self.agent.name, method, params, holds)
+                _LEVEL.set(level)
                 self.agent.guard(params)
                 agent_paths.check(method, params)
+                if agent_levels.level_of(method, params) >= agent_levels.PREPARE:
+                    still = _Still(self.agent, method, params)
+            _ASKED.set((self._asker(), still))
+            params, voids = _confirmed(method, params)
+            _VOIDS.set(voids)
             if method == 'catalog.list':
                 _only(params, (), 'catalog.list')
                 frame = frames.encode_text(
                     {'type': 'response', 'id': ident,
-                     'result': self.service.catalog_list()})
+                     'result': self.service.catalog_list(self.units)})
             elif method == 'op.cancel':
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': self.cancel_op(params)})
@@ -1109,8 +1671,9 @@ class Connection:
             elif method in run_logs.RUN_LOG_METHODS:
                 async with self.run_log_lock:
                     project = self.project.project if self.project is not None else None
-                    result = await self.service.in_worker(run_logs.request, self.run_log,
-                                                          method, params, project, self.system)
+                    result = await self.service.in_worker(
+                        acting.running_as, self._asker(),
+                        run_logs.request, self.run_log, method, params, project, self.system)
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
             elif method in run_files.RUN_METHODS:
@@ -1148,7 +1711,19 @@ class Connection:
                     frames.pack, {'type': 'response', 'id': ident,
                                   'result': result})
             elif method in recipe_service.RECIPE_METHODS:
-                result = await self.service.in_worker(recipe_service.request, method, params)
+                if method == 'recipe.run' and isinstance(params, Mapping) \
+                        and not params.get('run'):
+                    # it may judge the open project, and replay what its record holds: an
+                    # agent's replay does no more than its requests may
+                    async with self.project_lock:
+                        result = await self.service.in_worker(
+                            acting.running_as, self._asker(),
+                            recipe_service.request, method, params,
+                            None if self.project is None else self.project.project)
+                else:
+                    result = await self.service.in_worker(
+                        acting.running_as, self._asker(),
+                        recipe_service.request, method, params)
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
             else:
@@ -1177,6 +1752,8 @@ class Connection:
         finally:
             if not keeps:
                 forget_drawings()
+            if changes:
+                projects.forget_read(self.project)
         log.info('%s #%s %.3f s', method, ident, time.perf_counter() - started)
         try:
             await self.send(frame)
@@ -1194,7 +1771,17 @@ def _error(ident: int, code: str, message: str, reason: str | None = None,
         error['reason'] = reason
     if detail is not None:
         error['detail'] = detail
-    return frames.encode_text({'type': 'response', 'id': ident, 'error': error})
+    # a refusal repeats what was asked, which may hold half of a surrogate pair: no text can be
+    # written with one, and a request is answered whatever is in it
+    return frames.encode_text(_writable({'type': 'response', 'id': ident, 'error': error}))
+
+
+def _writable(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.encode('utf-8', 'backslashreplace').decode('utf-8')
+    if isinstance(value, dict):
+        return {_writable(key): _writable(one) for key, one in value.items()}
+    return [_writable(one) for one in value] if isinstance(value, (list, tuple)) else value
 
 
 def _reason(text: str) -> str:

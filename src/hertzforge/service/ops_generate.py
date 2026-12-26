@@ -22,10 +22,13 @@ from typing import Any
 
 import numpy as np
 
-from . import display_units, run_logs
+from hertzforge.core.ranges import lasting, low_to_high
+
+from . import display_units, run_logs, station_limits
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
+from .ops_environment import INSIDE, step_of
 from .ops_project import RECORDS, narrowed, picked_dofs_of, picked_records, picks_param
 from .ops_sine_shock import (
     EDGE_WORDS,
@@ -38,6 +41,7 @@ from .ops_sine_shock import (
 )
 from .parsing import parse_optional_picks
 from .protocol import refused, refusing
+from .screened_samples import unbroken
 from .waterfalls import unit_text, waterfall_view
 
 FREQUENCY = v.axis('Frequency', 'Hz', 'log')
@@ -222,6 +226,14 @@ SYNTHESIS_RATE = Param('sample_rate', 'Sample rate, 0 for the one suggested', 'n
                        default=0.0, unit='Hz', min=0.0, step=1024.0)
 HALF_CYCLES = Param('half_cycles', 'Half cycles, at least', 'integer', default=5, min=3,
                     max=15, step=2)
+HELD = Param('held_duration', 'Hold an effective duration, 0 for none', 'number', default=0.0,
+             unit='s', min=0.0, step=0.001)
+HELD_LOW = Param('duration_low', 'Duration held, at least', 'number', default=80.0, unit='%',
+                 min=1.0, max=1000.0, step=5.0)
+HELD_HIGH = Param('duration_high', 'Duration held, at most', 'number', default=120.0, unit='%',
+                  min=1.0, max=1000.0, step=5.0)
+HELD_CREST = Param('crest', 'Crest factor of the duration', 'number', default=3.0, min=1.01,
+                   step=0.5)
 DRAWN = Param('record', 'Channel drawn', 'integer', default=1, min=1, step=1)
 
 
@@ -275,10 +287,16 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
     settings = {'sample_rate': rate, 'half_cycles': params['half_cycles'],
                 'dofs': _dofs(params['dofs']), **ratings}
+    if params['held_duration'] > 0.0:
+        settings |= {'held_duration': params['held_duration'], 'crest': params['crest'],
+                     'duration_range': (params['duration_low'] / 100.0,
+                                        params['duration_high'] / 100.0)}
+    chosen_settings = SignalSettings(**settings)
     made = refusing(lambda: synthesize(spec, sample_rate=rate,
-                                    rating=SignalSettings(**settings).rating(),
+                                    rating=chosen_settings.rating(),
                                     half_cycles=params['half_cycles'],
-                                    dofs=settings['dofs'], unit_system=hz.SI))
+                                    dofs=settings['dofs'], unit_system=hz.SI,
+                                    **chosen_settings.held()))
     if params['record'] > len(made.channels):
         raise refused(f'the synthesis has {len(made.channels)} channels; there is no channel '
                       f'{params["record"]}')
@@ -300,6 +318,11 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Inside the band', f'{judged["inside_count"]} of {judged["points"]} points',
                   None, 'pass' if judged['inside_count'] == judged['points'] else 'warn'),
             v.row('Within', chosen.worst_db, 'dB', 'info')]
+    if chosen.duration is not None:
+        held = chosen.duration
+        rows.append(v.row('Effective duration', held.concentrated, 's',
+                          'pass' if held.met else 'warn'))
+        rows += v.notes(chosen.shortfalls(), 'warn')
     for half, limit, share in chosen.tried:
         rows.append(v.row(f'{half} half cycles', f'ran out of {limit} at {100 * share:.0f} %',
                           None, 'info'))
@@ -617,6 +640,7 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['source']
     data = project[name]
     record = _record(data, params['record'], name)
+    data = unbroken(project, name, record, 'Damage counted by rainflow')
     given: dict[str, Any] = {'b': params['b'], 'q': params['q'], 'method': params['method']}
     pair = None
     if params['test_record']:
@@ -625,6 +649,7 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
         test_record = _record(test_data, params['test_record'], test_name)
         if (test_name, test_record) == (name, record):
             raise refused('the record is set against another record, not itself')
+        test_data = unbroken(project, test_name, test_record, 'Damage counted by rainflow')
         pair = refusing(lambda: compared(data, test_data, record, test_record,
                                       field_duration=params['duration'] or None,
                                       test_duration=params['test_duration'] or None, **given))
@@ -679,7 +704,7 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     f = field.frequency
     rows = [v.row('Field', f'{name}, {field.label}, {_seconds_words(field.duration)}', None,
                   'info'),
-            v.row('Natural frequencies', f'{f.size}, {f[0]:.4g} to {f[-1]:.4g} Hz'
+            v.row('Natural frequencies', f'{f.size}, {low_to_high(f[0], f[-1]):.4g} Hz'
                   if f.size > 1 else f'{f[0]:.4g} Hz', None, 'info')]
     if pair is not None:
         test = pair.test
@@ -696,8 +721,8 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
         exaggeration = np.asarray(pair.exaggeration, dtype=float)
         exaggeration = exaggeration[np.isfinite(exaggeration)]
         if exaggeration.size:
-            rows.append(v.row('Exaggeration', f'{exaggeration.min():.3g} to '
-                              f'{exaggeration.max():.3g}, cap {pair.cap:g}', None,
+            ends = low_to_high(exaggeration.min(), exaggeration.max())
+            rows.append(v.row('Exaggeration', f'{ends:.3g}, cap {pair.cap:g}', None,
                               'warn' if pair.over_cap.any() else 'info'))
         ers_db = np.asarray(pair.ers_db, dtype=float)
         ers_db = ers_db[np.isfinite(ers_db)]
@@ -709,6 +734,12 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
                       'info' if pair is None else 'pass' if pair.covers else 'fail'))
     notes = list(field.notes) + ([] if pair is None else
                                  [f'test: {note}' for note in pair.test.notes])
+    with step_of(project, 'project.fatigue', params, 'margin_duration',
+                 {'source': [name], 'test': [params['test']] if pair is not None else []}
+                 ) as step:
+        step.note = _sentence((pair or field).describe())
+        if notes:
+            step.quality.append({'record': name, 'notes': notes})
     rows += v.notes(notes)
     return [ers, fds, rule, v.reading(f'Fatigue of {name}, {field.label}', rows)]
 
@@ -725,7 +756,9 @@ WEIGHT = Param('weight', 'Tikhonov weight', 'number', default=0.001, min=1e-6, m
                step=0.001)
 RUN = Param('duration', 'Duration', 'number', default=60.0, unit='s', min=1.0, step=10.0)
 DRIVE_LIMIT = Param('drive_limit', 'Drive limit, 0 for none', 'number', default=0.0, min=0.0,
-                    step=1.0)
+                    step=1.0, reads=(
+                        'a bare number is in V for a drive that is a voltage; a force is typed '
+                        'with its unit where the project does not display newtons, "50 lbf"'))
 RESPONSE = Param('response', 'Response drawn, 0 for the first control channel', 'integer',
                  default=0, min=0, step=1)
 
@@ -797,8 +830,16 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     for demand in prediction.demands:
         status = 'info' if demand.share is None else 'fail' if demand.exceeds else 'pass'
         words = demand.describe(display_units.words_system()).removeprefix(f'{demand.name}: ')
+        # the largest expected grows with the time: a check over another time gives another
+        words = words.replace(' expected peak', f' peak expected in {lasting(params["duration"])}')
         rows.append(v.row(_sentence(demand.name), words, None, status))
     rows += v.notes(lines_said[1 + len(prediction.demands):])
+    own = station_limits.own_time(project, spec_name)
+    if own is not None and own[0] != params['duration']:
+        larger = 'larger' if own[0] > params['duration'] else 'smaller'
+        words = (f'The test runs {lasting(own[0])}, over which the peaks expected are {larger}. '
+                 'Type it in Duration to read them over that.')
+        rows += v.notes([words])
     return [top, middle, v.reading(f'Drive prediction: {spec_name} through {frf_name}', rows)]
 
 
@@ -1040,8 +1081,10 @@ OPERATIONS = (
         id='project.srs_synthesis', title='SRS Synthesis', workspace='shock',
         summary='A shock a shaker can play, synthesized as a sum of wavelets to meet a shock '
                 'specification and read against the shaker\'s ratings, added as a time '
-                'history.',
-        params=(REQUIREMENT, SYNTHESIS_RATE, HALF_CYCLES, *STROKE_RATINGS, DOFS, DRAWN),
+                'history. Holding an effective duration as well spreads the wavelets in '
+                'time, and has raised the peak velocity in the cases tried.',
+        params=(REQUIREMENT, SYNTHESIS_RATE, HALF_CYCLES, *STROKE_RATINGS, DOFS, DRAWN,
+                HELD, HELD_LOW, HELD_HIGH, HELD_CREST),
         outputs=('spectrum', 'reading'), run=srs_synthesis),
     Operation(
         id='project.compute_modal_responses', title='Compute Modal Responses',
@@ -1071,7 +1114,7 @@ OPERATIONS = (
                 'and with a candidate test, the margin, factor and duration that cover the '
                 'record at every natural frequency.',
         params=(FIELD, FIELD_RECORD, EXPONENT, FATIGUE_Q, METHOD, FIELD_DURATION, TEST,
-                TEST_RECORD, TEST_DURATION),
+                TEST_RECORD, TEST_DURATION, INSIDE),
         outputs=('spectrum', 'reading'), run=fatigue),
     Operation(
         id='project.drive_prediction', title='Drive Prediction', workspace='specify',

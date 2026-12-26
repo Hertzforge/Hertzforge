@@ -21,6 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from . import views as v
 from .descriptors import Operation, Param
 from .mesh import drawn_mesh
@@ -327,7 +329,7 @@ def read_rows(geometry: Any, shapes: Any) -> list[dict]:
     from hertzforge.core.element_shapes import LIMIT, size_text
 
     lowest, highest = float(shapes.frequency.min()), float(shapes.frequency.max())
-    modes = f'{shapes.num_shapes:,}, {lowest:.4g} to {highest:.4g} Hz'
+    modes = f'{shapes.num_shapes:,}, {low_to_high(lowest, highest):.4g} Hz'
     return [v.row('Element groups', groups_text(geometry, shapes.elements), None, 'info'),
             v.row('Modes', modes if shapes.num_shapes > 1 else f'1, {lowest:.4g} Hz', None,
                   'info'),

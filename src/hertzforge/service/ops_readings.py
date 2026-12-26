@@ -13,10 +13,14 @@ from . import display_units
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_sine_shock import _record
-from .protocol import core_refusals, refused
+from .protocol import core_refusals, of_param, refused
+from .screened_samples import without_masked
 from .waterfalls import axes, unit_text
 
 SPECTRUM = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
+CHECKED = Param('history', 'Checked against, blank for the time history the spectrum came from',
+                'enum', default='', options_from='objects:time_history',
+                required_when='the spectrum records no time history it was computed from')
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 RANGED = Param('history', 'Time history', 'enum', options_from='verb:overload_check')
@@ -40,7 +44,11 @@ def rms_check(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['spectrum']
     record = _record(project[name], params['record'], name)
     with core_refusals():
-        check = project.rms_check(name, record)
+        if not params['history'] and project.rms_source(name) is None:
+            raise refused(f'{name} does not say which time history it was computed from: choose '
+                          f'the one to check it against under "{CHECKED.label.split(",")[0]}"',
+                          detail=of_param('history'))
+        check = project.rms_check(name, record, history=params['history'] or None)
     unit = unit_text(project[name].ordinate_dim[record].partition('**')[0])
     gap = check.gap_db
     status = 'pass' if check.passed else 'warn' if check.unjudged else 'fail'
@@ -68,7 +76,7 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
     gives the channel its range, the samples on the rail are counted and
     the range is drawn on the trace (`TimeHistory.overload_check`)."""
     name = params['history']
-    data = project[name]
+    data = without_masked(project, name)
     record = _record(data, params['record'], name)
     stats, table_name = _ranged_statistics(project, name, data, record)
     if stats is None:
@@ -360,7 +368,7 @@ OPERATIONS = (
         summary='One record of an autospectrum against the time history it came '
                 'from: the RMS from the area under the spectrum beside the record\'s '
                 'own, and the gap in dB.',
-        params=(SPECTRUM, RECORD), outputs=('reading',), run=rms_check),
+        params=(SPECTRUM, RECORD, CHECKED), outputs=('reading',), run=rms_check),
     Operation(
         id='project.time_statistics', title='Time Statistics', workspace='signals',
         summary='One channel\'s statistics in the time domain, each judged against '

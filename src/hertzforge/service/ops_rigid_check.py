@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
 from hertzforge.core.rigid_check import (
     GAIN_OFF,
     MEASURED,
@@ -181,7 +182,7 @@ def _band_words(check: Any) -> str:
     low, high = check.band
     band = ('as it stands, not filtered' if low is None and high is None
             else f'above {low:g} Hz' if high is None else f'below {high:g} Hz' if low is None
-            else f'{low:g} to {high:g} Hz')
+            else f'{low_to_high(low, high):g} Hz')
     if not check.chosen or check.bands is None:
         return band
     clear = check.bands.clear
@@ -225,7 +226,7 @@ def rigid_body_check(project: Any, params: dict[str, Any]) -> list[dict]:
               '' if one.leverage is None else f'{one.leverage:.2f}',
               'yes' if one.fitted else 'no', one.off or one.reason]
              for one in scored]
-    table = v.table(f'{name} on {on}: scores, {data.start:g} s to {data.stop:g} s',
+    table = v.table(f'{name} on {on}: scores, {low_to_high(data.start, data.stop, ' s'):g} s',
                     ['Channel', 'DOF', 'TRAC', 'sTRAC', 'Not given [%]', 'Level [%]', 'Leverage',
                      'In the fit', 'Note'], cells)
     table['select'] = {'op': OP, 'params': held, 'param': 'station', 'column': 0,
@@ -233,7 +234,7 @@ def rigid_body_check(project: Any, params: dict[str, Any]) -> list[dict]:
 
     rows = [v.row('Geometry', on, None, 'info'),
             v.row('Band', _band_words(check), None, 'info'),
-            v.row('Scored', f'{data.start:g} s to {data.stop:g} s'
+            v.row('Scored', f'{low_to_high(data.start, data.stop, ' s'):g} s'
                   + ('' if check.band == (None, None)
                      else ': the ends, where the filter settles, are left out'), None, 'info'),
             v.row('Channels', f'{len(judged)} judged of {len(check.channels)} on {on}', None,

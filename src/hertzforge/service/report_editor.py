@@ -13,6 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from hertzforge.report.identity import record_edit
+
+from . import acting
 from .protocol import bad_request, refused
 
 # The Insert menu: Markdown, plus the Result drop-down's options. Each
@@ -214,6 +217,31 @@ def operate(project: Any, name: str, params: Mapping[str, Any]) -> int | None:
     return at
 
 
+def _done(params: Mapping[str, Any], selected: int | None) -> str:
+    """What an operation did, in words; a block by its number at the time."""
+    op, at = params['op'], params.get('at')
+    if op in ('insert', 'remove'):
+        return f'Block {(selected if op == "insert" else at) + 1} {op.removesuffix("e")}ed'
+    if op == 'move':
+        return f'Block {params["from"] + 1} moved to {selected + 1}'
+    if op in ('title', 'marking', 'marking_color'):
+        return f'{op.capitalize().replace("_", " ")} written'
+    what = 'text' if op == 'text' else str(params['field'])
+    return f'{what.capitalize().replace("_", " ")} of block {at + 1} written'
+
+
+def record(project: Any, name: str, params: Mapping[str, Any], selected: int | None) -> None:
+    """Keep who made the edit with the report, and say it in the journal. No verb of the
+    project makes these edits, so the line is a comment; typing on in one place is one line."""
+    done = _done(params, selected)
+    start = f'# {done} in {name!r}, not replayable: '
+    line = start + record_edit(project[name], done, params.get('value'), acting.who())
+    if project.journal and project.journal[-1].rpartition(', ')[0] == line.rpartition(', ')[0]:
+        project.journal[-1] = line
+    else:
+        project.journal.append(line)
+
+
 def pane(project: Any, name: str, selected: int | None) -> dict[str, Any]:
     """What the shell's pane shows for the selection: the report's own
     title and marking with nothing selected, a text block's text, or a
@@ -291,4 +319,24 @@ def editor(project: Any, name: str, selected: int | None) -> dict[str, Any]:
         selected = None
     out = pane(project, name, selected)
     out['selected'] = selected
+    out['no_issue'] = _no_issue(report)
     return out
+
+
+def _no_issue(report: Any) -> str | None:
+    """Why the report cannot be issued yet and where that is put right; None when it can be asked
+    for. The sections it still owes are read when it is issued, not here: they take the data."""
+    from hertzforge.report.features import enabled
+    from hertzforge.report.identity import FEATURE, NOT_ENTERED, issue_ready, missing
+
+    if FEATURE not in enabled(report):
+        return ('It has no identity to be issued under: turn on Identity and issue with Report '
+                'Features in the Report workspace')
+    try:
+        issue_ready(report)
+    except ValueError as error:
+        if gaps := missing(report):
+            return (f'{", ".join(gaps)} {"is" if len(gaps) == 1 else "are"} {NOT_ENTERED}: enter '
+                    f'{"it" if len(gaps) == 1 else "them"} with Report Identity in the Report workspace')
+        return str(error)
+    return None

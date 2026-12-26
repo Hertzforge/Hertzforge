@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
@@ -220,7 +222,7 @@ def spec_rms_error(project: Any, params: dict[str, Any]) -> list[dict]:
         else:
             found.append(v.row(label, _db(db), 'dB', 'pass' if low <= db <= high else 'fail'))
     found.append(_count_row([db for _l, db, _p in errors], lambda db: db > high or db < low,
-                            f'outside {low:g} to {high:g} dB', len(notes),
+                            f'outside {low_to_high(low, high):g} dB', len(notes),
                             compliance.comparison_note(rows)))
     found.append(_scale_row(scale, source))
     return [v.reading(f'RMS error of {params["spectrum"]} against {params["specification"]}',
@@ -843,7 +845,7 @@ def srs_error(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row(label, _db(row.db), 'dB',
                           inside if low <= row.db <= high else 'fail'))
     count = _count_row(values, lambda db: db > high or db < low,
-                       f'outside {low:g} to {high:g} dB', notes, comparison_note(found),
+                       f'outside {low_to_high(low, high):g} dB', notes, comparison_note(found),
                        'readings' if len(events) > 1 else 'channels')
     unread = next((row.unread for row in found if row.unread), None)
     if unread and count['status'] == 'pass':

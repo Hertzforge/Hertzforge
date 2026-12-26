@@ -1,4 +1,5 @@
-"""``python -m hertzforge.mcp``: serve the control service's methods as MCP tools over stdio.
+"""``python -m hertzforge.mcp``: serve the control service's methods, or with
+``--service analysis`` the analysis service's, as MCP tools over stdio.
 
 The station's address and this client's certificate come from the arguments, or else from the
 environment: ``HERTZFORGE_URL``, ``HERTZFORGE_CLIENT_CERT``, ``HERTZFORGE_CLIENT_KEY`` and
@@ -32,6 +33,9 @@ def add_arguments(parser: argparse.ArgumentParser, connection: bool = True) -> N
     """The adapter's own arguments; with `connection`, the station's address and the
     certificates as well (the client command line has those already)."""
     if connection:
+        parser.add_argument('--service', choices=('control', 'analysis'), default='control',
+                            help='the service whose methods are the tools (default control); the '
+                                 'analysis service is on the port after the control service\'s')
         parser.add_argument('--url', help='the agent listener\'s address (wss://...); default '
                                           '$HERTZFORGE_URL. Required: there is no default')
         parser.add_argument('--cert', help='this client\'s certificate (PEM); default '
@@ -57,7 +61,7 @@ def parser() -> argparse.ArgumentParser:
     """The adapter's command line."""
     top = argparse.ArgumentParser(
         prog='python -m hertzforge.mcp',
-        description='Serve the Hertzforge control service\'s methods as MCP tools over stdio, '
+        description='Serve the Hertzforge control or analysis service\'s methods as MCP tools over stdio, '
                     'one tool per method of the protocol description.')
     add_arguments(top)
     return top
@@ -93,7 +97,7 @@ def run(args: argparse.Namespace, url: str | None = None, cert: str | None = Non
         try:
             tls_context(cert, key, server_cert)
             client = Client(url, cert=cert, key=key, server_cert=server_cert,
-                            service='control', timeout=timeout)
+                            service=args.service or 'control', timeout=timeout)
             log = Transcript(args.log) if args.log else None
             if log is not None:
                 stack.callback(log.close)

@@ -28,11 +28,14 @@ from __future__ import annotations
 
 import datetime as _dt
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+
+from hertzforge.core.ranges import low_to_high
 
 #: what a fact the record does not hold reads as
 NOT_RECORDED = 'not in the run record'
@@ -44,6 +47,9 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
               'mimo_shock': 'MIMO Shock', 'explorer': 'Explorer',
               'recorder': 'Recorder', 'playback': 'Playback',
               'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication'}
+
+#: and the tests a report made before had no name for, whose own word it goes on giving
+TEST_TYPES = {**TEST_NAMES, 'mimo_sine': 'MIMO Sine', 'mimo_mixed': 'MIMO Mixed Mode'}
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
@@ -148,6 +154,8 @@ class RunFacts:
     outcome_text: str
     level_db: float | None
     levels: tuple[tuple[float | None, float], ...] = ()
+    fired: tuple[tuple[float | None, float], ...] = ()
+    had_control: tuple[str, ...] = ()
     at_full_level_s: float | None = None
     holds: tuple[Event, ...] = ()
     resumes: tuple[Event, ...] = ()
@@ -169,11 +177,19 @@ class RunFacts:
     def levels_text(self) -> str:
         """'-3 dB at 15.0 s, 0 dB at 17.0 s', or that the record holds
         no level change."""
-        if not self.levels:
-            return 'no level change in the run record'
-        return ', '.join(f'{_db(level)} ' + ('at a time not recorded' if at is None
-                                              else f'at {at:.1f} s')
-                         for at, level in self.levels)
+        return _levels(self.levels)
+
+    def level_changes_text(self) -> str:
+        """The same, or where the log has no level change of its own the level of each shot
+        that was at another than the one before: a shock or a replication run changes between
+        them, and may log no more of it."""
+        return _levels(self.levels or self.fired)
+
+    def ran_by(self) -> str:
+        """The operator the setup names, else who had control by the run's log."""
+        if self.operator != NOT_RECORDED or not self.had_control:
+            return self.operator
+        return f'{", ".join(self.had_control)}, who had control'
 
     def interruptions_text(self) -> str:
         """The holds, resumes and trips, in order, with their times."""
@@ -198,12 +214,20 @@ class RunFacts:
                   if self.alarms else 'none')
         overloads = ('; '.join(f'{e.when()}: {e.text}' for e in self.overloads)
                      if self.overloads else 'none')
-        return (f'{name}{with_}, from its run record: {self.test_name} run '
+        return (f'{name}{with_}, from its run record: {TEST_TYPES.get(self.test, self.test_name)} run '
                 f'{self.run_id or NOT_RECORDED}, {self.source}; operator '
-                f'{self.operator}; article {self.article}; specification '
-                f'{self.specification}; levels {self.levels_text()}; alarms '
+                f'{self.ran_by()}; article {self.article}; specification '
+                f'{self.specification}; levels {self.level_changes_text()}; alarms '
                 f'{alarms}; overloads {overloads}; {self.counts_text()}; ended '
                 f'{self.outcome_text.rstrip(".")}.')
+
+
+def _levels(levels: Sequence[tuple[float | None, float]]) -> str:
+    if not levels:
+        return 'no level change in the run record'
+    return ', '.join(f'{_db(level)} ' + ('at a time not recorded' if at is None
+                                          else f'at {at:.1f} s')
+                     for at, level in levels)
 
 
 def _db(level: float) -> str:
@@ -253,15 +277,29 @@ def start_text(manifest: Mapping[str, Any]) -> str:
 
 
 def _specification(manifest: Mapping[str, Any]) -> str:
+    from hertzforge.io.seeds import SEEDED_FROM, standing_in
+
     spec = manifest.get('specification')
+    seeded = standing_in(manifest.get('notes'))
+    # the setup's own notes say which specification it was seeded from, and how it stood
+    seeded = '' if seeded is None else f'{seeded.removeprefix(SEEDED_FROM).rstrip(".")}, by its setup'
     if not isinstance(spec, Mapping):
-        return NOT_RECORDED
+        return seeded or NOT_RECORDED
     document = str(spec.get('document') or '').strip()
     clause = str(spec.get('clause') or '').strip()
     if not document and not clause:
-        return NOT_RECORDED
-    return ', '.join(part for part in (document or 'document not recorded',
+        return seeded or NOT_RECORDED
+    said = ', '.join(part for part in (document or 'document not recorded',
                                        f'clause {clause}' if clause else '') if part)
+    return f'{said}; {seeded}' if seeded else said
+
+
+def lacked_text(found: RunFacts) -> str:
+    """What the record lacked: the parts of it that are not there, and the facts nobody gave."""
+    unnamed = [name for name in ('operator', 'article', 'specification')
+               if getattr(found, name) == NOT_RECORDED]
+    said = [*found.missing, *([f'{", ".join(unnamed)} not given'] if unnamed else [])]
+    return '; '.join(said) or 'nothing'
 
 
 def _end(record: Any) -> dict[str, Any]:
@@ -273,29 +311,39 @@ def _plural(n: int, one: str, many: str) -> tuple[int, str]:
     return n, one if n == 1 else many
 
 
-def facts(record: Any) -> RunFacts:
-    """What `record` (a `RunRecord`) says of its run.
-
-    Parameters
-    ----------
-    record : RunRecord
-        The run's record.
-
-    Returns
-    -------
-    RunFacts
-    """
-    manifest = record.manifest
-    start = manifest.get('start') if isinstance(manifest.get('start'), Mapping) else {}
-    origin = _number(start.get('unix'))
-    events: list[Event] = []
+def log_events(record: Any) -> tuple[Event, ...]:
+    """The entries of the run's log, in order, at the seconds from its start they were written."""
+    start = record.manifest.get('start')
+    origin = _number(start.get('unix')) if isinstance(start, Mapping) else None
+    events = []
     for entry in record.log:
         at = _number(entry.get('at_unix'))
         data = entry.get('data') if isinstance(entry.get('data'), Mapping) else {}
         events.append(Event(None if at is None or origin is None else at - origin,
                             str(entry.get('kind', '') or ''),
                             str(entry.get('text', '') or ''), dict(data)))
+    return tuple(events)
+
+
+def facts(record: Any, events: Sequence[Event] | None = None) -> RunFacts:
+    """What `record` (a `RunRecord`) says of its run.
+
+    Parameters
+    ----------
+    record : RunRecord
+        The run's record.
+    events : sequence of Event, optional
+        The entries of its log, where they are read at other times than
+        `log_events` gives.
+
+    Returns
+    -------
+    RunFacts
+    """
+    manifest = record.manifest
+    events = log_events(record) if events is None else events
     levels: list[tuple[float | None, float]] = []
+    fired: list[tuple[float | None, float]] = []
     holds: list[Event] = []
     resumes: list[Event] = []
     full_from: float | None = None
@@ -308,6 +356,10 @@ def facts(record: Any) -> RunFacts:
                 level = _number(event.data.get('to_db'))
             if level is not None:
                 levels.append((event.at_s, level))
+        elif event.kind in ('pulse', 'play'):
+            level = _number(event.data.get('level_db', event.data.get('rung_db')))
+            if level is not None and (not fired or fired[-1][1] != level):
+                fired.append((event.at_s, level))
         elif event.kind in HOLD_KINDS:
             holds.append(event)
         elif event.kind in RESUME_KINDS:
@@ -370,13 +422,21 @@ def facts(record: Any) -> RunFacts:
         specification=_specification(manifest),
         notes=_text(manifest.get('notes')), start=start_text(manifest),
         complete=record.complete, outcome=outcome, outcome_text=outcome_text,
-        level_db=level_db, levels=tuple(levels), at_full_level_s=full_s,
+        level_db=level_db, levels=tuple(levels), fired=tuple(fired),
+        had_control=_had_control(events), at_full_level_s=full_s,
         holds=tuple(holds), resumes=tuple(resumes),
         alarms=tuple(e for e in events if e.kind == 'alarm'), trips=tuple(trips),
         overloads=tuple(e for e in events if e.kind == 'overload'),
         operator_actions=tuple(e for e in events if _client_sent(e)),
         agent_notes=tuple(e for e in events if e.kind == AGENT_NOTE),
         counts=tuple(counts), events=tuple(events), missing=tuple(record.missing))
+
+
+def _had_control(events: Sequence[Event]) -> tuple[str, ...]:
+    """Who had control of the run, by its log."""
+    return tuple(dict.fromkeys(
+        str(e.data.get('by')).removesuffix(' (controller)') for e in events
+        if _client_sent(e) and str(e.data.get('by')).endswith(' (controller)')))
 
 
 def _client_sent(event: Event) -> bool:
@@ -437,9 +497,15 @@ def record_of(objects: Mapping[str, Any], name: str,
     return None
 
 
+def stream(name: str) -> str:
+    """The result of a run an object was converted from: its name without the number a project
+    gives it where an earlier run's has the name."""
+    return re.sub(r' \(\d+\)$', '', name)
+
+
 def full_level_records(objects: Mapping[str, Any], name: str,
-                       object_groups: Sequence[Mapping[str, Any]] | None = None
-                       ) -> list[int] | None:
+                       object_groups: Sequence[Mapping[str, Any]] | None = None,
+                       last: bool = False) -> list[int] | None:
     """The records of the spectrum `name` a report compares with its
     specification: the ones its run kept at full level, before the
     controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random run
@@ -448,15 +514,23 @@ def full_level_records(objects: Mapping[str, Any], name: str,
     ramp down; a Mixed run keeps its spectra the same way. None when the
     object has no run record, or its run kept no full-level spectrum (a
     run written before it was kept, or one that stopped before full
-    level): it is then read as before."""
-    from ..io.run_convert import full_level_label
+    level): it is then read as before. A MIMO Random run keeps the
+    spectra of each loop with its level, and with `last` the last at
+    full level is read, which is the one its end judges."""
+    from ..io.run_convert import full_level_label, record_label
+    from .run_figures import last_loop
 
     measured = objects.get(name)
     blocks = getattr(measured, 'block', None)
     record = record_of(objects, name, object_groups) if blocks is not None else None
     if record is None:
         return None
-    label = full_level_label((record.results.get(name) or {}).get('records'))
+    lines = (record.results.get(stream(name)) or {}).get('records')
+    label = full_level_label(lines)
+    if last and label is None and record.test == 'mimo_random' and lines:
+        at = last_loop(lines)
+        if at is not None and lines[at]['level_db'] == 0.0:
+            label = record_label(lines[at], at)
     rows = [i for i, block in enumerate(blocks) if block == label]
     return rows or None
 
@@ -505,7 +579,7 @@ def condition_text(record: Any) -> str:
     at = '' if lines is None else f' at {lines[worst]:g} Hz'
     text = (f'the condition number (dimensionless) of the identified transfer '
             f'function over {values.size} line{"s" * (values.size != 1)} runs from '
-            f'{np.nanmin(values[finite]):.4g} to {values[worst]:.4g}{at}')
+            f'{low_to_high(np.nanmin(values[finite]), values[worst]):.4g}{at}')
     gates = ((record.end or {}).get('report') or {}).get('gates') if record.end else None
     if isinstance(gates, Mapping) and _number(gates.get('condition_limit')) is not None:
         verdict = gates.get('passed')
@@ -608,6 +682,34 @@ def control_error_text(record: Any) -> str:
         f'{labels[k]} {measured[k]:.4g}{unit} against its reference '
         f'{wanted[k]:.4g}{unit}, {errors[k]:+.2f} dB'
         for k in range(len(errors)))
+
+
+def control_levels_text(record: Any) -> str:
+    """Each controlled quantity's rms against its reference's, as the
+    end's report gives them, and the one over the other in dB. The end's
+    own `control_error_db` is another reading, the rms over the lines of
+    the error at each, and is not said beside two levels it is not the
+    ratio of."""
+    report = (record.end or {}).get('report') if record.end else None
+    if not isinstance(report, Mapping):
+        return f'the control error is {NOT_RECORDED}'
+    measured, wanted = report.get('control_rms'), report.get('reference_rms')
+    if not all(isinstance(v, list) and all(_number(each) for each in v)
+               for v in (measured, wanted)) or len(measured) != len(wanted):
+        return f'the control error is {NOT_RECORDED}'
+    unit = ''
+    controls = (record.resolved.get('channels') or {}).get('controls') or []
+    units = {str(c.get('unit') or '') for c in controls if isinstance(c, Mapping)}
+    if len(units) == 1:
+        unit = f' {units.pop()} rms'
+    labels = [str(c.get('label') or f'control {k + 1}') for k, c in enumerate(controls)
+              if isinstance(c, Mapping)]
+    if len(labels) != len(measured):
+        labels = [f'control {k + 1}' for k in range(len(measured))]
+    return 'at the end, the rms over the band, ' + '; '.join(
+        f'{labels[k]} {measured[k]:.4g}{unit} against its reference '
+        f'{wanted[k]:.4g}{unit}, {20.0 * math.log10(measured[k] / wanted[k]):+.2f} dB'
+        for k in range(len(measured)))
 
 
 def _last_at_level(level: np.ndarray | None, time: np.ndarray | None,
@@ -736,6 +838,9 @@ def outcome_summary_text(record: Any) -> str:
     if not judged:
         # A module with nothing to judge says why in `judged_on` itself.
         words = str(on) if on else 'nothing was judged against a tolerance'
+        if words.startswith('every '):
+            # what a module would judge, which reads as what the run did
+            words = f'nothing was judged: the test judges {words}, and the run has none'
     elif on:
         words += f' (judged on {on})'
     detail = summary.get('detail')
@@ -851,7 +956,13 @@ def events_text(found: Sequence[Event]) -> str:
 
 
 #: every live reference a report may make to a run record, by field
+#: a report holds these names and reads them again each time it is drawn, so one issued keeps its
+#: words only while each goes on reading as it did: a better reading is another name
 FIELDS = {
+    'test_type': lambda r, f: TEST_TYPES.get(f.test, f.test_name),
+    'ran_by': lambda r, f: f.ran_by(),
+    'level_changes': lambda r, f: f.level_changes_text(),
+    'control_levels': lambda r, f: control_levels_text(r),
     'test': lambda r, f: f.test_name,
     'run_id': lambda r, f: f.run_id or NOT_RECORDED,
     'title': lambda r, f: f.title or NOT_RECORDED,
@@ -871,7 +982,7 @@ FIELDS = {
     'overloads': lambda r, f: events_text(f.overloads),
     'operator_actions': lambda r, f: events_text(f.operator_actions),
     'counts': lambda r, f: f.counts_text(),
-    'missing': lambda r, f: '; '.join(f.missing) or 'nothing',
+    'missing': lambda r, f: lacked_text(f),
     'condition': lambda r, f: condition_text(r),
     'drive_prediction': lambda r, f: drive_prediction_text(r),
     'drive_rms': lambda r, f: drive_rms_text(r),
@@ -883,9 +994,34 @@ FIELDS = {
     'recordings': lambda r, f: recordings_text(r),
     'row_statistics': lambda r, f: row_statistics_text(r),
     'station_calibration': lambda r, f: _station_calibration(r),
+    'ladder': lambda r, f: _ladder(r),
     'pulses': lambda r, f: events_text([e for e in f.events if e.kind == 'pulse']),
     'plays': lambda r, f: events_text([e for e in f.events if e.kind == 'play']),
+    'own_verdict': lambda r, f: _own(r, 'verdict_text'),
+    'level_reached': lambda r, f: _own(r, 'level_reached_text'),
+    'schedule': lambda r, f: _own(r, 'schedule_text'),
+    **{field: lambda r, f, field=field: _anew(r, field) for field in (
+        'run_levels', 'run_interruptions', 'run_alarms', 'run_overloads', 'run_counts', 'run_met',
+        'run_pulses', 'run_steering')},
 }
+
+
+def _anew(record: Any, field: str) -> str:
+    from .run_readings import FIELDS as readings
+
+    return readings[field](record)
+
+
+def _own(record: Any, reader: str) -> str:
+    from . import own_record
+
+    return getattr(own_record, reader)(record)
+
+
+def _ladder(record: Any) -> str:
+    from .run_figures import ladder_text
+
+    return ladder_text(record)
 
 
 def _station_calibration(record: Any) -> str:

@@ -12,11 +12,15 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
 from hertzforge.units import signed
 
 from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
+from .marked_sources import REMOVED as REMOVE_TITLE
+from .marked_sources import WINDOW as WINDOW_TITLE
+from .marked_sources import marking
 from .ops_project import picks_param
 from .parsing import parse_numbers, parse_optional_picks
 from .protocol import core_refusals, refused
@@ -103,6 +107,8 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name, spec_name = params['history'], params['specification']
     history, spec = project[name], project[spec_name]
+    with core_refusals():
+        project.check_not_issued(name)
     automatic = params['smoothing'] == 'automatic'
     with core_refusals():
         rate = float(history.sample_rate)
@@ -118,7 +124,8 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Cycles used', cycles, 'cycles', 'info'))
     _t, f = spec.tones[0].trajectory(1.0 / rate)
     first, last = cycles / max(float(f[0]), 1e-9), cycles / max(float(f[-1]), 1e-9)
-    rows.append(v.row('Window, start to end', f'{first:.2f} s to {last:.2f} s', None, 'info'))
+    rows.append(v.row('Window, start to end', f'{low_to_high(first, last, " s"):.2f} s',
+                      None, 'info'))
     scatter = np.concatenate([np.ravel(r['scatter_db']) for r in sampled])
     finite = scatter[np.isfinite(scatter)]
     rows.append(v.row('Predicted scatter', float(np.median(finite)), 'dB', 'info')
@@ -308,8 +315,8 @@ def _readout_rows(check: Any, dof: str, label: str, over_words: str, inside_word
                 v.row('Verdict', 'not judged', None, 'info')]
     if over:
         span = specified[check.over[row]]
-        return [v.row(label, f'{over} of {judged} lines, {span.min():.4g} to '
-                      f'{span.max():.4g} Hz', None, 'fail'),
+        return [v.row(label, f'{over} of {judged} lines, '
+                      f'{low_to_high(span.min(), span.max()):.4g} Hz', None, 'fail'),
                 v.row('Verdict', over_words, None, 'fail')]
     return [v.row(label, f'none of {judged} lines', None, 'pass'),
             v.row('Verdict', inside_words, None, 'pass')]
@@ -509,7 +516,7 @@ def mixed_mode(project: Any, params: dict[str, Any]) -> list[dict]:
                           f'{_level(reading.tones_measured, rms)}, error {signed(error, "%")}; '
                           'none: each tone is judged', None, 'info'))
     for tone in reading.tones:
-        where = f'{tone.low:.4g} Hz' if tone.fixed else f'{tone.low:.4g} to {tone.high:.4g} Hz'
+        where = f'{tone.low:.4g} Hz' if tone.fixed else f'{low_to_high(tone.low, tone.high):.4g} Hz'
         rows.append(v.row(f'Tone {tone.name}',
                           f'{where}: written {_level(tone.reference, peak)}, measured '
                           f'{_level(tone.measured, peak)}, error {signed(tone.error, "%")}; '
@@ -517,9 +524,9 @@ def mixed_mode(project: Any, params: dict[str, Any]) -> list[dict]:
                                                       else '; no reading left'),
                           None, _verdict(tone.passed)))
     for band in reading.narrowbands:
-        where = (f'{band.low:.4g} to {band.high:.4g} Hz' if not band.swept
-                 else f'{band.span[0]:.4g} to {band.span[1]:.4g} Hz, swept')
-        tolerance = f'{signed(band.low_db, "dB")} to {signed(band.high_db, "dB")}'
+        where = (f'{low_to_high(band.low, band.high):.4g} Hz' if not band.swept
+                 else f'{low_to_high(band.span[0], band.span[1]):.4g} Hz, swept')
+        tolerance = f'{low_to_high(signed(band.low_db, "dB"), signed(band.high_db, "dB"))}'
         tolerance += (f' at {band.dof:.0f} dof' if band.slices else '; not read, see the notes')
         if band.swept and band.slices:
             tolerance += (f'; {band.slices} slices of {band.slice_dof:.0f} dof, '
@@ -1000,8 +1007,8 @@ def _velocity_check(history: Any) -> list[dict]:
 def _shocks_reading(name: str, history: Any) -> dict:
     origin = float(history.abscissa[0])
     shocks = tuple(history.shocks or ())
-    rows = [v.row(f'Shock {k + 1}', f'{origin + shock.start:.4f} s to '
-                  f'{origin + shock.stop:.4f} s, {shock.duration:.4f} s long', None, 'info')
+    rows = [v.row(f'Shock {k + 1}', f'{low_to_high(origin + shock.start, origin + shock.stop, " s"):.4f} s, '
+                  f'{shock.duration:.4f} s long', None, 'info')
             for k, shock in enumerate(shocks)]
     covered = sum(shock.duration for shock in shocks)
     rows.append(v.row('Shocks', f'{len(shocks)} shock{"s" * (len(shocks) != 1)}, '
@@ -1099,6 +1106,8 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     shocks, rate = _editable(history)
+    with core_refusals():
+        project.check_not_issued(name)
     number = params['shock']
     if number > len(shocks) + 1:
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; the next '
@@ -1116,8 +1125,10 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     else:
         edited = tuple(sorted((*shocks, moved), key=lambda shock: shock.start))
         index = edited.index(moved)
-    _store_shocks(history, held_apart(edited, moved=index), rate)
-    project.record_setting(name, 'shocks', history.shocks)
+    with marking(project, name, WINDOW_TITLE, {
+            'history': name, 'shock': number, 'start': params['start'], 'stop': params['stop']}):
+        _store_shocks(history, held_apart(edited, moved=index), rate)
+        project.record_setting(name, 'shocks', history.shocks)
     return _shock_views(name, history, params)
 
 
@@ -1129,12 +1140,15 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     shocks, _rate = _editable(history)
+    with core_refusals():
+        project.check_not_issued(name)
     number = params['shock']
     if number > len(shocks):
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; there is '
                       f'no shock {number}')
-    history.shocks = tuple(shock for k, shock in enumerate(shocks) if k != number - 1)
-    project.record_setting(name, 'shocks', history.shocks)
+    with marking(project, name, REMOVE_TITLE, {'history': name, 'shock': number}):
+        history.shocks = tuple(shock for k, shock in enumerate(shocks) if k != number - 1)
+        project.record_setting(name, 'shocks', history.shocks)
     return _shock_views(name, history, params)
 
 
@@ -1213,7 +1227,7 @@ def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = [v.row('Channel', tracked.dof, None, 'info'),
             v.row('Tone', tracked.tone, None, 'info'),
             v.row('Band', setting.describe(), None, 'info'),
-            v.row('Drive', f'{drive.min():.4g} to {drive.max():.4g} Hz', None, 'info'),
+            v.row('Drive', f'{low_to_high(drive.min(), drive.max()):.4g} Hz', None, 'info'),
             v.row('Shown at', float(drive[k]), 'Hz', 'info'),
             v.row('Width there', float(width[k]), 'Hz', 'info'),
             v.row('Level there', float(tracked.level[k]), unit, 'info')]
@@ -1299,14 +1313,14 @@ OPERATIONS = (
         params=(HISTORY, RECORD, LOW_HZ, HIGH_HZ, PER_OCTAVE, OMEGA0),
         outputs=('waterfall', 'matrix', 'spectrum', 'reading'), run=wavelet),
     Operation(
-        id='project.set_shock', title='Shock Window', workspace='shock',
+        id='project.set_shock', title=WINDOW_TITLE, workspace='shock',
         summary='One shock window typed by its start and stop on the record\'s clock, or '
                 'dragged on the plot, held off its neighbors; one past the last adds a '
                 'window.',
         params=(HISTORY, SHOCK, START, STOP, SHOWN),
         outputs=('spectrum', 'waterfall', 'reading'), run=set_shock, edits=True),
     Operation(
-        id='project.remove_shock', title='Remove Shock', workspace='shock',
+        id='project.remove_shock', title=REMOVE_TITLE, workspace='shock',
         summary='One shock window dropped from a time history.',
         params=(HISTORY, REMOVED, SHOWN), outputs=('spectrum', 'waterfall', 'reading'),
         run=remove_shock, edits=True),

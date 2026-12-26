@@ -221,7 +221,7 @@ def new_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
         unit = 'm'
     added = refusing(lambda: project.new_geometry(params['name'].strip() or 'Geometry', unit=unit))
     return [v.reading(f'New geometry {added}', [
-        v.row('Added', added, None, 'pass'),
+        v.row('Added', added, None, 'info'),
         v.row('Length unit', unit, None, 'info'),
         v.row('Next', 'add a plate, a block or another solid to it', None, 'info')])]
 
@@ -380,7 +380,7 @@ def _add(project: Any, params: dict[str, Any], make: Callable[[str], int],
         return _edited(project, name, geometry, params, kind)
     new = refusing(lambda: make(name))
     item = solids.solid(geometry, new)
-    rows = [v.row('Added', f'{_label(item)}, solid {new}', None, 'pass')]
+    rows = [v.row('Added', f'{_label(item)}, solid {new}', None, 'info')]
     try:
         if item.kind in solids.FLAT:
             rows.append(v.row('Area', solids.area(geometry, new),
@@ -516,7 +516,7 @@ def edit_solid(project: Any, params: dict[str, Any]) -> list[dict]:
     refusing(lambda: project.edit_solid(name, solid_id, **changes))
     item = solids.solid(geometry, solid_id)
     rows = [v.row('Changed', f'{_label(item)}, solid {solid_id}: {", ".join(changes)}',
-                  None, 'pass')]
+                  None, 'info')]
     if geometry.num_nodes:
         rows.append(v.row('Mesh', 'Mesh Solids again to mesh the change', None, 'info'))
     return _result(name, geometry, f'Edited {name}', rows)
@@ -732,21 +732,21 @@ def _made_rows(geometry: Any, made: dict, earlier: int) -> list[dict]:
     unit = _in_meters(geometry)
     method = made.get('method')
     if 'tets' in made:
-        rows += [v.row('Ten-node tetrahedra', float(made['tets']), '', 'pass'),
+        rows += [v.row('Ten-node tetrahedra', float(made['tets']), '', 'info'),
                  v.row('Nodes', float(made['nodes']), '', 'info'),
                  v.row('Settled in', float(made['steps']), 'steps', 'info'),
                  v.row('Worst radius ratio', float(made['quality']), '',
                        'warn' if made['poor'] else 'pass'),
                  v.row('Under 0.3', float(made['poor']), '', 'info')]
     elif method == 'shells':
-        rows += [v.row('Shells', float(made['elements']), '', 'pass'),
+        rows += [v.row('Shells', float(made['elements']), '', 'info'),
                  v.row('Nodes', float(made['nodes']), '', 'info'),
                  v.row('Where', ' and '.join(w for w, n in (
                      ('on their plane', made['flat']),
                      ('on the outer surface', made['surfaces'])) if n), None, 'info'),
                  v.row('Thickness', 'set on the element group', None, 'info')]
     else:
-        rows += [v.row('Bricks', float(made['bricks']), '', 'pass'),
+        rows += [v.row('Bricks', float(made['bricks']), '', 'info'),
                  v.row('Nodes', float(made['nodes']), '', 'info')]
         if method == 'pieces':
             for piece in made['pieces']:
@@ -1025,7 +1025,7 @@ def mate_surfaces(project: Any, params: dict[str, Any]) -> list[dict]:
             raise refused(f'{len(found)} patch{"es were" if len(found) > 1 else " was"} found; '
                           f'there is no patch {params["patch"]}')
         rows += [v.row('Tolerance', float(tolerance), _meters(geometry), 'info'),
-                 v.row('Patches found', float(len(found)), '', 'pass')]
+                 v.row('Patches found', float(len(found)), '', 'info')]
         views.append(v.table(f'Patches of {name}', ['Patch', 'First side (follows)',
                                                     'Second side', 'Nodes'], [
             [str(k + 1), _group_name(geometry, p['groups'][0]),

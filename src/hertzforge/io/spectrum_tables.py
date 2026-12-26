@@ -1,5 +1,6 @@
 """Specifications from breakpoint tables with no measurement behind them:
-an ASD (frequency, level, slopes) and an SRS (frequency, level, Q).
+an ASD (frequency, level, slopes) and an SRS (frequency, level, Q), and a
+sine's amplitude (frequency, acceleration, velocity or displacement).
 
     spec = hertzforge.import_file('levels.csv', format='asd_table', dof='101Z+')
     spec = asd_from_text('Frequency (Hz), ASD (g²/Hz)\\n20, 0.01\\n80, 0.04', dof='1Z+')
@@ -37,6 +38,10 @@ as the table has them, read as straight lines on log axes. A tolerance
 that is one band over the whole table comes in as the limits; one that
 changes from row to row is left out, with a note, and a table with none
 has no limits.
+
+A sine amplitude becomes a `SineLevel`, held as peak. A heading or a line
+``# Amplitude: rms`` says what the numbers are; a table that does not say is
+held as written and its comment says so (`sine_environment.UNSTATED`).
 """
 
 from __future__ import annotations
@@ -90,9 +95,59 @@ def density_unit(unit: str) -> str:
     return base
 
 
+#: motion units as a heading writes them that the units module does not
+_WRITTEN = {'m/s2': 'm/s^2', 'm/sec2': 'm/s^2', 'm/sec^2': 'm/s^2', 'ips': 'in/s', 'gs': 'g',
+            'inches': 'in', 'inch': 'in', 'g\'s': 'g'}
+#: a heading's word for what an amplitude is, as `sine_environment.TO_PEAK` names it
+_AMPLITUDE = {'peak to peak': 'peak to peak', 'peak-to-peak': 'peak to peak',
+              'pk-pk': 'peak to peak', 'pk to pk': 'peak to peak', 'pkpk': 'peak to peak',
+              'p-p': 'peak to peak', 'double amplitude': 'peak to peak', '0-pk': 'peak',
+              '0-peak': 'peak', 'zero to peak': 'peak', 'peak': 'peak', 'pk': 'peak',
+              'rms': 'rms'}
+_AMPLITUDE_WORD = re.compile(
+    r'(?<![a-z0-9])(' + '|'.join(re.escape(w) for w in _AMPLITUDE) + r')(?![a-z0-9])',
+    re.IGNORECASE)
+_MOTION = {'acceleration': 'acceleration', 'accel': 'acceleration', 'velocity': 'velocity',
+           'displacement': 'length', 'disp': 'length'}
+
+
+def _amplitude_column(heading: Any) -> tuple[str, str, str | None] | None:
+    """(the dimension, the unit or '', 'peak', 'rms', 'peak to peak' or
+    None) a heading of a sine amplitude states; None for a heading that is
+    not one. A dimension comes from the unit, and from a word where there is
+    no unit."""
+    from ..units import dimension_of
+
+    text = str(heading or '')
+    if re.search(r'srs|psd|asd|phase|/\s*hz|response spectrum', text, re.IGNORECASE):
+        return None
+    said = _AMPLITUDE_WORD.search(text)
+    held = _AMPLITUDE[said[1].lower()] if said else None
+    text = _AMPLITUDE_WORD.sub(' ', text)
+    word = next((dim for name, dim in _MOTION.items()
+                 if re.match(rf'\W*{name}(?![a-z])', text, re.IGNORECASE)), None)
+    unit = (tables._unit_in(text) or '').strip(' ,;')
+    if not unit and word:
+        # 'Accel g' and 'Acceleration_g': what follows the word
+        rest = re.sub(r'[()\[\]]', ' ', re.sub(r'^\W*[A-Za-z]+[\s_]*', '', text)).strip(' ,;_')
+        unit = rest
+    unit = _WRITTEN.get(unit.lower(), unit)
+    if unit:
+        try:
+            found = dimension_of(unit)
+        except ValueError:
+            found = None
+        if found in _MOTION.values():
+            return found, unit, held
+        return None if word is None else (word, '', held)
+    return None if word is None else (word, '', held)
+
+
 def _kind_of(headings: Sequence[Any]) -> str | None:
-    """Which table a heading row belongs to, 'asd' or 'srs', by a first
-    column of frequency and a second whose unit or name can only be one."""
+    """Which table a heading row belongs to, 'asd', 'srs' or 'sine', by a
+    first column of frequency and a second whose unit or name can only be
+    one. An amplitude of a motion against frequency is a sine's: an SRS is
+    headed as one."""
     cells = [str(h or '') for h in headings]
     if len(cells) < 2 or not tables._Matcher((tables.FREQUENCY,), _ALSO).match(cells[0]):
         return None
@@ -102,7 +157,9 @@ def _kind_of(headings: Sequence[Any]) -> str | None:
         return 'asd'
     except ValueError:
         pass
-    return 'srs' if tables.normalize(cells[1]).startswith('srs') else None
+    if tables.normalize(cells[1]).startswith('srs'):
+        return 'srs'
+    return 'sine' if _amplitude_column(cells[1]) else None
 
 
 def _sniffed(path: str | os.PathLike) -> str | None:
@@ -140,6 +197,14 @@ def sniff_srs(path: str | os.PathLike) -> bool:
     then a column named for an SRS. A file that states its sampling is a
     time history's, whatever its columns are."""
     return _sniffed(path) == 'srs'
+
+
+def sniff_sine(path: str | os.PathLike) -> bool:
+    """Whether a text file's heading row is a sine amplitude table's: a
+    frequency, then an acceleration, a velocity or a displacement. A file
+    that states its sampling is a time history's, whatever its columns
+    are."""
+    return _sniffed(path) == 'sine'
 
 
 def _read(grid: Any, name: str, table_kind: str, column: str,
@@ -187,8 +252,11 @@ def _frequencies(table: tables.Table, unit: str) -> np.ndarray:
     out = np.asarray(given, dtype=float) * si_factor(unit, 'frequency')
     if not out[0] > 0 or not np.all(np.diff(out) > 0):
         k = int(np.flatnonzero(np.r_[out[0] <= 0, np.diff(out) <= 0])[0])
-        raise ValueError(f'breakpoint {k + 1} is at {given[k]:g} {unit}; the frequencies '
-                         'must be positive and increasing')
+        raise ValueError(f'breakpoint {k + 1} is at {given[k]:g} {unit}'
+                         + (f', after one at {given[k - 1]:g} {unit}' if k else '')
+                         + '; the frequencies must be positive and increasing. '
+                         + ('Put the rows in order, the lowest frequency first, each once'
+                            if out[k] > 0 else 'Take the row out, or correct its frequency'))
     return out
 
 
@@ -320,6 +388,88 @@ def _srs(grid: Any, name: str, dof: str | Sequence[str], q: float | None, kind: 
     return spec
 
 
+def _sine(grid: Any, name: str, dof: str | Sequence[str], amplitude: str | None,
+          frequency_unit: str | None, level_unit: str | None) -> Any:
+    from ..core.sine import SineLevel
+    from ..core.sine_environment import TO_PEAK, UNSTATED
+    from ..units import dimension_of, si_factor
+
+    if amplitude is not None and amplitude not in TO_PEAK:
+        raise ValueError(f'amplitude is one of {", ".join(TO_PEAK)}, not {amplitude!r}')
+    headings = [str(h or '').strip() for h in grid.rows[0][1]]
+    x_unit = tables._unit_in(headings[0]) or _HEADED.get(tables.normalize(headings[0]), '')
+    if frequency_unit and x_unit and frequency_unit != x_unit:
+        raise ValueError(f'the frequency is stated in {frequency_unit!r} and headed in '
+                         f'{x_unit!r}; leave one out')
+    x_unit = x_unit or frequency_unit or ''
+    if not x_unit:
+        raise ValueError('the frequency has no unit; head its column with one, as in '
+                         '"Frequency (Hz)", or give frequency_unit')
+    if dimension_of(x_unit) != 'frequency':
+        raise ValueError(f'the frequency is in {x_unit!r}, which is not a unit of frequency')
+    said = _AMPLITUDE_WORD.search(str(grid.said.get('amplitude', '')))
+    stated = _AMPLITUDE[said[1].lower()] if said else amplitude
+    found = [(k, heading, column) for k, heading in enumerate(headings[1:], 1)
+             if (column := _amplitude_column(heading))]
+    notes = [f'read "{headings[0]}" as frequency in {x_unit}']
+    left = [heading for k, heading in enumerate(headings[1:], 1)
+            if heading and k not in {each[0] for each in found}]
+    rows = [(line, [tables._number(cell) for cell in cells]) for line, cells in grid.rows[1:]]
+    f = [cells[0] if cells else None for _line, cells in rows]
+    if None in f:
+        raise ValueError(f'line {rows[f.index(None)][0]} has no frequency')
+    x = np.asarray(f, dtype=float) * si_factor(x_unit, 'frequency')
+    if x.size < 2:
+        raise ValueError('the table has fewer than two frequencies')
+    if not x[0] > 0 or not np.all(np.diff(x) > 0):
+        k = int(np.flatnonzero(np.r_[x[0] <= 0, np.diff(x) <= 0])[0])
+        raise ValueError(f'line {rows[k][0]} is at {f[k]:g} {x_unit}; the frequencies must be '
+                         'positive and increasing')
+    levels, dims, units, comments = [], [], [], []
+    for k, heading, (dim, unit, held) in found:
+        if level_unit and unit and level_unit != unit:
+            raise ValueError(f'the level is stated in {level_unit!r} and "{heading}" in {unit!r}; '
+                             'leave one out')
+        unit = unit or level_unit or ''
+        if not unit:
+            raise ValueError(f'"{heading}" has no unit; head its column with one, as in '
+                             '"Acceleration (g peak)", or give level_unit')
+        if dimension_of(unit) != dim:
+            raise ValueError(f'"{heading}" is in {unit!r}, which is not one of its units')
+        if held and stated and held != stated:
+            raise ValueError(f'"{heading}" is {held}, and {stated} was stated; leave one out')
+        what = held or stated
+        level = [cells[k] if k < len(cells) else None for _line, cells in rows]
+        bad = next((n for n, each in enumerate(level) if each is None or not each > 0), None)
+        if bad is not None:
+            raise ValueError(f'line {rows[bad][0]} has '
+                             + ('no level' if level[bad] is None else f'a level of {level[bad]:g}')
+                             + f' under "{heading}"; a level is more than zero')
+        factor = 1.0 if what is None else TO_PEAK[what]
+        levels.append(np.asarray(level, dtype=float) * si_factor(unit, dim) * factor)
+        quantity = 'displacement' if dim == 'length' else dim
+        shown = {'rms': 'RMS'}.get(what or '', what)
+        read = (f'"{heading}" read as {quantity} in {unit}, '
+                + (UNSTATED if what is None else shown if what == 'peak' else
+                   f'{shown}, and held as peak'))
+        notes.append(read)
+        dims.append(dim)
+        units.append(unit)
+        comments.append(f'{INHERITED}: sine amplitude from {name}, {read}')
+    if left:
+        notes.append(f'left out {", ".join(repr(each) for each in left)}, which '
+                     f'{"are" if len(left) > 1 else "is"} no amplitude')
+    notes.append('taken as the amplitude of a sine against frequency; a shock response spectrum '
+                 'has "SRS" in its heading')
+    dofs = [dof] * len(found) if isinstance(dof, str) else list(dof)
+    if len(dofs) != len(found):
+        raise ValueError(f'{len(dofs)} points were given for {len(found)} columns of amplitude')
+    made = SineLevel(x, np.vstack(levels), response_dof=dofs, ordinate_dim=dims,
+                     ordinate_unit=units, comment=comments)
+    say(name, notes + _unplaced(dofs))
+    return made
+
+
 def _refusing(name: str, make: Any) -> Any:
     try:
         return make()
@@ -380,6 +530,44 @@ def asd_from_text(text: str, dof: str | Sequence[str] = '',
     comma-separated text, or as columns split by spaces."""
     return _refusing('pasted text', lambda: _asd(_pasted(text), 'pasted text', dof,
                                                  frequency_unit, level_unit))
+
+
+def load_sine(path: str | os.PathLike, dof: str | Sequence[str] = '',
+              amplitude: str | None = None, frequency_unit: str | None = None,
+              level_unit: str | None = None) -> Any:
+    """A table of sine amplitude against frequency in a text file, as a
+    `SineLevel` with a record for each column of acceleration, velocity or
+    displacement. What each column was taken to be is said and is in the
+    record's comment.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        A `.csv`, `.tsv` or `.txt`.
+    dof : str or sequence of str, optional
+        The point and direction it applies to, or one for each column.
+    amplitude : str, optional
+        'peak', 'rms' or 'peak to peak', where neither a heading nor a line
+        "# Amplitude: rms" says.
+    frequency_unit, level_unit : str, optional
+        The units, where the table does not state them.
+
+    Returns
+    -------
+    SineLevel
+        In SI, peak. Where nothing says whether the numbers are peaks they
+        are held as written, and the comment says that it is not stated.
+
+    Raises
+    ------
+    ValueError
+        For a unit or an amplitude stated two ways, a unit stated nowhere,
+        fewer than two frequencies or frequencies out of order, and a level
+        that is not positive.
+    """
+    name = os.path.basename(str(path))
+    return _refusing(name, lambda: _sine(_file_grid(path), name, dof, amplitude, frequency_unit,
+                                         level_unit))
 
 
 def load_srs(path: str | os.PathLike, dof: str | Sequence[str] = '',

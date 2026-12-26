@@ -27,6 +27,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .refusals import read_json, reading
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.report import Report
 
@@ -116,10 +118,14 @@ def load(path: str | os.PathLike, **_ignored: Any) -> Report:
     Raises ValueError when the file has no template marker, when `features`
     is not a list of keys, or when `identity` is not a mapping.
     """
+    with reading(path, 'a report template'):
+        return _read(path)
+
+
+def _read(path: str | os.PathLike) -> Report:
     from ..core.report import Report
 
-    with open(path, encoding='utf-8') as handle:
-        data = json.load(handle)
+    data = read_json(path, f'{path} is not a report template: it')
     if not isinstance(data, dict) or not (MARKER in data or OLDER_MARKER in data):
         raise ValueError(f'{path} is not a report template')
     features = data.get('features', [])
@@ -136,7 +142,9 @@ def load(path: str | os.PathLike, **_ignored: Any) -> Report:
                          f'{identity!r}')
     return Report(title=str(data.get('title', 'Report')),
                   blocks=data.get('blocks', []),
-                  marking=str(data.get('marking', 'UNCLASSIFIED')),
+                  # as the file holds it: an 'UNCLASSIFIED' that was once the default cannot be
+                  # told from one a person typed
+                  marking=str(data.get('marking', '')),
                   marking_color=str(data.get('marking_color', 'ink')),
                   features=features,
                   identity={key: identity[key] for key in TEMPLATE_FIELDS
