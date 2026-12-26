@@ -81,6 +81,9 @@ const MIN_BAND_LINES: usize = 5;
 const DELAY_PHASE_RAD: f64 = 0.25;
 /// And when one delay explains the lines at least this well.
 const DELAY_STRENGTH: f64 = 0.8;
+/// And when it is more than one sample of the slower record by this many standard errors of the fit:
+/// two runs line drive and response up to a whole sample each, so a sample is not told from none.
+const DELAY_SIGMAS: f64 = 4.0;
 
 /// A resonance has moved when the shift is at least this fraction of its frequency, this many
 /// half-power bandwidths and this many standard errors of the fit.
@@ -216,6 +219,9 @@ pub struct CheckInput<'a> {
     pub gates: Gates,
     /// The setup against the model's. Only `Same` is judged.
     pub setup: SetupState,
+    /// The time from one sample to the next, seconds, of the slower of the two measurements. A
+    /// change of the common delay is told only from here up.
+    pub sample_s: f64,
 }
 
 /// How one resonance found in both responses changed.
@@ -708,7 +714,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     if pair.lines.is_empty() {
         return Err(CheckError::NothingToCompare);
     }
-    let delay = pair.align();
+    let (delay, delay_error_s) = pair.align().unzip();
     let bands = third_octaves(input.freqs_hz, &pair.lines);
     let whole = pair.change(&pair.used, None);
     let (worst, noise) = worst_band(&bands, &whole);
@@ -754,7 +760,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         &bands,
         &resonances,
         extent,
-        delay,
+        delay.zip(delay_error_s),
         is_change,
         &mut sorting,
     );
@@ -890,6 +896,9 @@ fn validate(input: &CheckInput<'_>) -> Result<(), CheckError> {
     }
     if !(input.burst.averages.is_finite() && input.burst.averages > 0.0) {
         return value("averages", 0);
+    }
+    if !(input.sample_s.is_finite() && input.sample_s > 0.0) {
+        return value("sample time", 0);
     }
     let bad = |r: &Resonance| {
         let ok = r.f_hz.is_finite()
@@ -1032,8 +1041,8 @@ impl<'a> Pair<'a> {
         self.row(h, line, gauge).iter().map(|x| x.norm_sqr()).sum()
     }
 
-    /// Fits the common delay and takes it out of the measured response.
-    fn align(&mut self) -> Option<DelayFit> {
+    /// Fits the common delay, with its standard error, and takes it out of the measured response.
+    fn align(&mut self) -> Option<(DelayFit, f64)> {
         let freqs = self.input.freqs_hz;
         let spacing = freqs
             .windows(2)
@@ -1049,22 +1058,23 @@ impl<'a> Pair<'a> {
                 Some((freqs[b], delay::term(both)?))
             };
             let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
-            delay::search(&lines, delay::limit_s(spacing))
+            let fit = delay::search(&lines, delay::limit_s(spacing))?;
+            Some((fit, delay::error_s(&lines, fit.fitted_s)))
         };
         let mut fit = fit_without(None)?;
         // One gauge turned round can cancel the rest, and a delay is then found that is no
         // gauge's and shows every one of them as changed.
-        if fit.strength < ONE_DELAY && self.used.len() > 1 {
+        if fit.0.strength < ONE_DELAY && self.used.len() > 1 {
             let rest = self.used.iter().filter_map(|&g| fit_without(Some(g)));
-            let best = rest.max_by(|a, b| a.strength.total_cmp(&b.strength));
-            if let Some(best) = best.filter(|b| b.strength >= ONE_DELAY) {
+            let best = rest.max_by(|a, b| a.0.strength.total_cmp(&b.0.strength));
+            if let Some(best) = best.filter(|b| b.0.strength >= ONE_DELAY) {
                 fit = best;
             }
         }
         let per_line = self.input.gauges * self.input.drives;
         for h in [&mut self.measured, &mut self.measured_seen] {
             for (row, f) in h.chunks_exact_mut(per_line).zip(freqs) {
-                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * fit.fitted_s);
+                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * fit.0.fitted_s);
                 row.iter_mut().for_each(|x| *x *= turn);
             }
         }
@@ -1464,14 +1474,16 @@ fn sort_change(
     bands: &[Band],
     resonances: &Resonances,
     extent: Extent,
-    delay: Option<DelayFit>,
+    delay: Option<(DelayFit, f64)>,
     is_change: bool,
     out: &mut Vec<Finding>,
 ) {
     let gates = &pair.input.gates;
     let highest = pair.input.freqs_hz[pair.lines[pair.lines.len() - 1]];
-    if let Some(delay) = delay.filter(|d| {
-        2.0 * PI * highest * d.fitted_s.abs() >= DELAY_PHASE_RAD && d.strength >= DELAY_STRENGTH
+    if let Some((delay, _)) = delay.filter(|(d, error_s)| {
+        2.0 * PI * highest * d.fitted_s.abs() >= DELAY_PHASE_RAD
+            && d.strength >= DELAY_STRENGTH
+            && d.fitted_s.abs() > pair.input.sample_s + DELAY_SIGMAS * error_s
     }) {
         out.push(Finding {
             delay_change_s: Some(delay.fitted_s),

@@ -999,12 +999,20 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `common_gain` | The input: one gain on every gauge, or on one drive, and no frequency moved |
 | `one_gauge` | That sensor, its cable or its mounting. The verdict is never `current` |
 | `low_frequency_disagreement` | A sensor or the mounting: gauges disagree below the first resonance |
-| `delay_changed` | Timing: the front end or its configuration |
+| `delay_changed` | Timing: the front end or its configuration. Only for a delay the two measurements can tell from none, below |
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
 | `over_prediction` | That gauge or its setup: it read far over what the model predicts, so the check's signal was ended early. There is no reading, the verdict is `not_judged_setup`, `gain_change_db` is how far over it read and `note` has the figures |
 | `limit_reached` | A response reached a limit or the abort line of the test during the burst, or a protection ended the run there. The burst was ended at once |
+
+Two runs line a drive and its response up to a whole sample each, so an article nobody touched can
+read one sample earlier or later than its model. `delay_changed` is therefore given only when the
+fitted delay is more than one sample of the slower of the two measurements by four standard errors
+of the fit, one delay explains the lines (a strength of 0.8 or more), and it turns the phase of the
+highest line by 0.25 rad or more. The standard error is that of a straight line through the lines'
+phases. A smaller delay is taken out of the comparison all the same and is still in `delay`; it is
+not a finding.
 
 Six findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and

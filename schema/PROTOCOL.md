@@ -181,7 +181,10 @@ Its `2.3` adds the ceiling a person types for an article: `operator` in `model_f
 `ceiling.needed` and `ceiling.typed` in the state, the refusals `ceiling_not_typed` and `ceiling_raise`,
 the burst outcome `lowered` and the end reason `ceiling_lowered`. It also adds `told_percent`, the
 smallest change that can be told, to each of the state's `resonances`, and `sample_rate` to the
-`differences` a stored model's `identity` lists. The analysis service's `1.5` adds
+`differences` a stored model's `identity` lists. Since `2.3` a check's `sorting` gives
+`delay_changed` only for a delay over one sample of the slower of the two measurements
+(`docs/article-model.md`); one made before may have it for less, which says nothing of the station.
+The verdict and the rest of the reading are as they were. The analysis service's `1.5` adds
 `told_percent` and `changed` to each change `article_model.resonances` gives, worked out from the
 `f_error_hz` a model's file now has for a resonance, and `typed_words` and `means` to the `climb` of
 `article_model.read`.

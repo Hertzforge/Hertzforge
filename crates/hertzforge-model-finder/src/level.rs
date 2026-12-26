@@ -421,7 +421,7 @@ fn side_by_side<T>(
     new: &InHand,
     then: impl FnOnce(&CheckInput<'_>) -> Result<T, CheckError>,
 ) -> Result<T, String> {
-    let (_, gauges, drives) = old.response.dims();
+    let (lines, gauges, drives) = old.response.dims();
     let freqs: Vec<f64> = (band.0..band.1).map(|k| k as f64 * df_hz).collect();
     let rows: Vec<&ChannelRow> = rows.iter().take(gauges).collect();
     let scales = unit_scales(&rows, drives, old.over(band)).map_err(|e| e.to_string())?;
@@ -446,6 +446,7 @@ fn side_by_side<T>(
         resonances: &old.resonances,
         gates: Gates::default(),
         setup: SetupState::Same,
+        sample_s: 1.0 / (2.0 * (lines - 1) as f64 * df_hz),
     })
     .map_err(|e| e.to_string())
 }

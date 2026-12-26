@@ -130,6 +130,11 @@ pub enum ShortStart {
 }
 
 impl Test {
+    /// The rate the test samples at, from its grid.
+    fn rate_hz(&self) -> f64 {
+        2.0 * (self.lines as f64 - 1.0) * self.grid.df_hz
+    }
+
     fn gauges(&self) -> Vec<u32> {
         [&self.controls[..], &self.limits, &self.monitors].concat()
     }
@@ -340,7 +345,7 @@ pub fn with_places(said: String, c: &IdentityComparison) -> String {
 /// setup, so it neither refuses the model nor makes the setup another.
 fn compared_json(standing: &Standing, model_hz: f64, test: &Test) -> Value {
     let mut v = comparison_json(standing);
-    let test_hz = 2.0 * (test.lines as f64 - 1.0) * test.grid.df_hz;
+    let test_hz = test.rate_hz();
     if (model_hz / test_hz - 1.0).abs() > 1e-6 {
         if let Some(d) = v["differences"].as_array_mut() {
             d.push(
@@ -1076,6 +1081,7 @@ impl Loaded {
             resonances: to.resonances,
             gates: self.gates,
             setup: to.setup,
+            sample_s: 1.0 / self.model_hz.min(self.test.rate_hz()),
         })
         .map_err(|e| e.to_string())?;
         let judgment = found

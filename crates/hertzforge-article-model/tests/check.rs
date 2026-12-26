@@ -10,6 +10,7 @@ use std::f64::consts::PI;
 const G: usize = 3;
 const D: usize = 2;
 const AVERAGES: f64 = 38.0;
+const SAMPLE_S: f64 = 1.0 / 8192.0;
 const COHERENCE: f64 = 0.998;
 
 #[derive(Clone, Copy)]
@@ -143,6 +144,7 @@ impl Case {
             resonances: &self.resonances,
             gates: self.gates,
             setup: self.setup,
+            sample_s: SAMPLE_S,
         }
     }
 
@@ -340,6 +342,29 @@ fn a_pure_delay_is_not_a_change_of_the_article() {
         assert_eq!(c.sorting.len(), 1);
         assert_eq!(c.sorting[0].pattern, Pattern::DelayChanged);
         assert_eq!(c.sorting[0].delay_change_s, Some(c.delay.unwrap().fitted_s));
+    }
+}
+
+/// Two runs line drive and response up to a whole sample each. An untouched article then read a
+/// changed front end beside every reading of a model from another module.
+#[test]
+fn a_delay_of_one_sample_is_not_told_as_a_change_and_one_past_it_is() {
+    let of = |samples: f64| {
+        let mut case = Case::new(&MODES);
+        let freqs = case.freqs.clone();
+        let delay = samples * SAMPLE_S;
+        case.scale(|b, _, _| Complex64::from_polar(1.0, -2.0 * PI * freqs[b] * delay));
+        let c = case.check("delay in samples");
+        assert_eq!(c.verdict, Verdict::Current);
+        let fitted = c.delay.unwrap().fitted_s;
+        assert!((fitted - delay).abs() < 0.01 * SAMPLE_S, "taken out all the same");
+        c.sorting.len()
+    };
+    for samples in [-1.0, 0.5, 1.0] {
+        assert_eq!(of(samples), 0, "{samples}");
+    }
+    for samples in [-1.5, 1.1, 2.0] {
+        assert_eq!(of(samples), 1, "{samples}");
     }
 }
 
