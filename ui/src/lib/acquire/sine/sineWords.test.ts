@@ -120,9 +120,11 @@ describe('the Sine words', () => {
 	});
 
 	it('count the sweep under way, of the count at this level', () => {
-		expect(sweepWords(state())).toBe('Sweep 2 of 2, up');
-		expect(sweepWords(state({ sweeps: { done: 0, of: null }, direction: 'down' }))).toBe('Sweep 1, down');
-		expect(sweepWords(state({ sweeps: { done: 2, of: 2 } }))).toBe('Sweep 2 of 2, up');
+		expect(sweepWords(state())).toBe('Sweep 2 of 2 at this level, up');
+		expect(sweepWords(state({ sweeps: { done: 0, of: null }, direction: 'down' }))).toBe('Sweep 1 at this level, down');
+		// a sweep that is done has turned: its direction is the next one's, and is not said
+		expect(sweepWords(state({ sweeps: { done: 2, of: 2 } }))).toBe('2 of 2 sweeps done at this level');
+		expect(sweepWords(state({ state: 'finished', sweeps: { done: 1, of: 1 }, direction: 'down' }))).toBe('1 of 1 sweep done at this level');
 		expect(sweepWords(state({ sweeps: null }))).toBeNull();
 	});
 

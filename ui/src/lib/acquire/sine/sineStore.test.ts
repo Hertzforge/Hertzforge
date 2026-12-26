@@ -220,7 +220,7 @@ describe('the Sine store', () => {
 		await until(() => (sine.live?.frequency_hz ?? 0) > f0 + 5);
 		expect(sine.now?.direction).toBe('up');
 		expect(sineLevelStatus(sine.now, sine.live, sine.runConfig).text).toBe('Sweeping up at 32 oct/min at -6.0 dB');
-		expect(sweepWords(sine.now)).toBe('Sweep 1 of 1, up');
+		expect(sweepWords(sine.now)).toBe('Sweep 1 of 1 at this level, up');
 		expect(errorWords(sine.live)).toMatch(/^[\d.]+ g against [\d.]+ g, [+-][\d.]+ dB$/);
 		await until(() => sine.now?.phase === 'full_level');
 		await until(() => sine.status?.state === 'finished', 15000);

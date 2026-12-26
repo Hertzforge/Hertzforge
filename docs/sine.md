@@ -91,9 +91,10 @@ shaker's ratings.
 ## The Test
 
 - **Sweep:** the frequency moves across the band, at octaves a minute or hertz a second, up and
-  down. **Start at** is the band's low edge unless given; **First leg** says which way it starts.
-  The run ends after a count of one-way sweeps, a test time, or whichever comes first, counted over
-  the whole run from engage at every level.
+  down. **Start at** is the band's low edge unless given; **First leg** says which way it starts
+  at the first level; each later level goes on the way the sweep was heading. The
+  run ends after a count of one-way sweeps, a test time, or whichever comes first, counted over the
+  whole run from engage at every level.
 - **Dwell:** the tone holds one frequency for some seconds or cycles.
 - **Step:** the tone holds each step across the band in turn, so many steps an octave, evenly in
   octaves or in hertz, each for as long as it needs, or for some seconds or cycles.
@@ -210,7 +211,7 @@ schedule", "Take control to turn the sweep", "Switch the ladder to manual to ste
 The level card beside the pages says what the run is doing in plain words ("Sweeping up at 4 oct/min
 at -6.0 dB", "Holding at 251.3 Hz", "Limiting on channel 3", "Ramping to -6.0 dB at 100.0 Hz",
 "Holding for review"), shows the tone's frequency large with the sweep's direction, which sweep is
-under way ("Sweep 2 of 4, up"), the level the drive is at against the level commanded, the target
+under way ("Sweep 2 of 4 at this level, up"), the level the drive is at against the level commanded, the target
 against the measured amplitude with the difference in dB, how far through the schedule the run is,
 and the drive. It also shows the law's unusable calls and the ticks a limit held it back, and the
 identification (the coherence against the one asked for, the share of the band it trusts, the

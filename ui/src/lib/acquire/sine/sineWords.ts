@@ -184,10 +184,11 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 export function sweepWords(s: Pick<SineState, 'sweeps' | 'direction' | 'state'> | null): string | null {
 	const sw = s?.sweeps;
 	if (!sw) return null;
-	const n = s?.state === 'finished' || (sw.of !== null && sw.done >= sw.of) ? Math.max(1, sw.done) : sw.done + 1;
 	const of = sw.of !== null ? ` of ${sw.of}` : '';
+	// at the end of a sweep the direction is already the next one's
+	if (s?.state === 'finished' || (sw.of !== null && sw.done >= sw.of)) return `${sw.done}${of} ${(sw.of ?? sw.done) === 1 ? 'sweep' : 'sweeps'} done at this level`;
 	const dir = s?.direction ? `, ${s.direction}` : '';
-	return `Sweep ${n}${of}${dir}`;
+	return `Sweep ${sw.done + 1}${of} at this level${dir}`;
 }
 
 /** The target against the measured amplitude: "0.502 g against 0.500 g, +0.03 dB". */
