@@ -488,13 +488,26 @@ fn told_as_played(d: &Desk, end: &Value, told: &[f64]) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator() {
     let _one = ONE.lock().await;
+    // Of each burst, by its place: the highest response the control was predicted to have from
+    // the drive that was then played.
+    let ahead = Mutex::new([0.0; 2]);
     let (d, end) = until_on_time("whole", |d| async {
+        *ahead.lock().unwrap() = [0.0; 2];
         d.ok("model_finder.arm", json!({})).await;
         assert!(d.locked(), "the lock is taken with the station");
         d.ok("model_finder.start", json!({})).await;
         let on = d.climbing().await;
         assert!(d.locked() || on["state"] == "finished");
-        let end = d.finished().await;
+        let end = d
+            .until(|v| {
+                let said = &v["playing"]["predicted"]["gauges"][0]["rms"];
+                if let (Some(rms), Some(done)) = (said.as_f64(), v["bursts"].as_array()) {
+                    let most = &mut ahead.lock().unwrap()[done.len()];
+                    *most = rms.max(*most);
+                }
+                false
+            })
+            .await;
         (d, end)
     })
     .await;
@@ -544,7 +557,9 @@ async fn a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator()
         let drive = drives[from..].iter().position(|v| *v != 0.0).unwrap();
         let control = inputs[2 * from..].iter().step_by(2);
         let heard = control.map(|v| v.abs()).position(|v| v > 1e-3).unwrap();
-        // The module is a few milliseconds late, by another amount at each start.
+        // The module is a few milliseconds late, by another amount at each start: the time the
+        // start command takes to reach it. This is a bound in real time, so the test is one of
+        // `scripts/rust_timing_tests.txt`.
         assert!(
             heard > drive && heard - drive < 1000,
             "at {from}: driven from {drive}, heard from {heard}"
@@ -554,10 +569,17 @@ async fn a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator()
     // Nothing is asked for or predicted above the half of the reference that a person typed.
     // A gauge can read over it by what the model in hand is off, and comes nowhere near the
     // next ceiling up.
-    for b in &bursts {
-        for of in ["asked_rms", "predicted_rms"] {
-            let share = b["controls"][0][of].as_f64().unwrap() / REFERENCE_G;
-            assert!(share < 0.5001, "{of}: {share} of the reference");
+    // `predicted_rms` of a burst that has ended is of the drive as it was measured, which
+    // scatters about the one that was asked for, so the prediction is looked at as the burst
+    // plays.
+    for (b, predicted) in bursts.iter().zip(*ahead.lock().unwrap()) {
+        let asked = b["controls"][0]["asked_rms"].as_f64().unwrap();
+        for (of, rms) in [("asked", asked), ("predicted", predicted)] {
+            let share = rms / REFERENCE_G;
+            assert!(
+                share > 0.0 && share < 0.5001,
+                "{of}: {share} of the reference"
+            );
         }
     }
     let most = loudest(&inputs) / REFERENCE_G;
@@ -768,7 +790,14 @@ async fn a_ceiling_lowered_in_the_climb_holds_on_the_station() {
     let (_d, end) = until_on_time("lowered", |d| async {
         d.go().await;
         d.climbing().await;
-        d.type_ceiling(20.0).await;
+        // A loaded machine may end the run before the word reaches it. What ended it is then
+        // for `until_on_time` to look at, and for the reason below.
+        let lower = json!({"ceiling_percent": 20, "operator": "A. Person", "reason": "Lower"});
+        if let Err(e) = d.call("model_finder.set_ceiling", lower).await {
+            eprintln!("the run ended before its ceiling was lowered: {e:?}");
+            let end = d.finished().await;
+            return (d, end);
+        }
         let up = json!({"ceiling_percent": 50, "operator": "A. Person", "reason": "Back up"});
         let e = d.refused("model_finder.set_ceiling", up).await;
         if d.status().await["state"] != "finished" {

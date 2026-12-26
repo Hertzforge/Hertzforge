@@ -878,3 +878,9 @@ sds-control  test:lanxi_drive  a_mimo_shock_passes_on_both_controls
 sds-control  test:lanxi_drive  a_recorded_waveform_is_replicated_on_one_drive_and_on_two
 sds-control  test:lanxi_drive  a_mixed_test_holds_its_floor_and_its_tones
 sds-control  test:lanxi_drive  random_goes_from_its_identification_to_its_loop_at_every_rate
+
+# A Model Finder climb on an emulated LAN-XI module: the scheduling guard is armed, so a loop
+# that is not ticked in time ends the run, and what the module plays has to be heard within
+# 1000 samples of each start
+sds-control  lib  model_finder::hardware_tests::a_ceiling_lowered_in_the_climb_holds_on_the_station
+sds-control  lib  model_finder::hardware_tests::a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator
