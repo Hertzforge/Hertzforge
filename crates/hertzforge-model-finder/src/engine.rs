@@ -11,7 +11,7 @@
 
 use crate::config::{at_level, BurstLaw, FinderConfig};
 use crate::inside::{Excess, Guard, Known, DOWN_S};
-use crate::level::{self, compare, InHand, Measured};
+use crate::level::{self, compare, InHand, Measured, ResonanceReading};
 use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 use crate::plan::{burst_s, entry_frames, frames_s, survey_entry_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
@@ -267,6 +267,8 @@ pub struct LevelRecord {
     /// The resonances found in this level itself, by `mode`: not the ones that keep the
     /// figures of a level before, nor any followed out of the measured band.
     pub found: Vec<u32>,
+    /// Those of them as this level itself reads them, to be held against the other levels'.
+    pub read: Vec<ResonanceReading>,
     /// `[band line, direction]`, strongest first: measured here, or carried.
     pub directions: Vec<bool>,
     /// The delay against the first survey, and the one taken out.
@@ -279,9 +281,8 @@ pub struct LevelRecord {
 
 impl LevelRecord {
     /// The resonances that were read from this level's own measurement.
-    pub fn resonances(&self) -> impl Iterator<Item = &Resonance> {
-        let list = self.response.resonances.iter();
-        list.filter(|r| self.found.contains(&r.mode))
+    pub fn resonances(&self) -> &[ResonanceReading] {
+        &self.read
     }
 }
 
@@ -2261,6 +2262,7 @@ impl ModelFinder {
                 time_s: p.time_s,
                 measured,
                 found: Vec::new(),
+                read: Vec::new(),
                 response: hand.clone(),
                 directions,
                 fit: None,
@@ -2296,6 +2298,10 @@ impl ModelFinder {
             hand.resonances = self.resonances.clone();
             self.levels[0].response.resonances = self.resonances.clone();
             self.levels[0].found = self.resonances.iter().map(|r| r.mode).collect();
+            let survey = &self.levels[0].response;
+            // The second survey's frames say how far the first one's carry: they are as many,
+            // at the same drive.
+            self.levels[0].read = self.own_reading(survey, &self.levels[0].found, &p.parts, late);
             self.note_narrow();
             self.opening.push(record);
             // What the averaging of two short surveys alone reads is no change.
@@ -2708,6 +2714,29 @@ impl ModelFinder {
 
     fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
         compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)
+    }
+
+    /// The resonances `found` in a level as it reads them itself, without any that reads out
+    /// of the band. `parts` are the level's frame lengths, and `applied_s` the delay that was
+    /// taken out of it. A level that cannot be read has none: a reading only tells what was
+    /// measured, and never ends a run.
+    fn own_reading(
+        &self,
+        level: &InHand,
+        found: &[u32],
+        parts: &[Estimate],
+        applied_s: f64,
+    ) -> Vec<ResonanceReading> {
+        let survey = &self.levels[0].response;
+        let held = self.hand.as_ref();
+        let floor = self.cfg.burst.direction_floor;
+        let df_hz = self.df_hz;
+        let again = |m: &Measured| InHand::with(held, m, floor, applied_s, df_hz).map(|(h, _)| h);
+        let grid = (&self.rows[..], self.band, df_hz);
+        let mut read = level::read(grid, survey, level, parts, again).unwrap_or_default();
+        let (first, last) = (self.band.0 as f64, (self.band.1 - 1) as f64);
+        read.retain(|r| found.contains(&r.mode) && (first..=last).contains(&(r.f_hz / self.df_hz)));
+        read
     }
 
     /// A survey after the climb against another, on the run's gates, without the gauges set
@@ -3523,8 +3552,13 @@ impl ModelFinder {
         let inside = |hz: f64| (first..=last).contains(&(hz / self.df_hz));
         let fitted = reading.resonance_shifts.iter();
         let found = fitted.filter(|s| inside(s.f_after_hz)).map(|s| s.mode);
+        let found: Vec<u32> = found.collect();
+        // One that the survey gave no reading of has nothing to be held against.
+        let mut read = self.own_reading(&hand, &found, &p.parts, applied_s);
+        read.retain(|r| self.levels[0].read.iter().any(|s| s.mode == r.mode));
         self.levels.push(LevelRecord {
-            found: found.collect(),
+            found,
+            read,
             asked_db: Some(self.cfg.ceiling_db() + reached_rung_db),
             started_unix: p.started_unix,
             time_s: p.time_s,

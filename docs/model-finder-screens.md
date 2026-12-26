@@ -14,10 +14,12 @@ plays, so a test can start from the model at once. With one drive that is the st
 Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random, for 4 by 4, 12 by 6,
 24 by 24 or 72 by 24, gauges by drives. For any other table the setup says which sizes there are.
 
-These structures answer the same at every level. The two resonances of the one-drive structure are very
-broad, so the frequency read for them can still move by some percent from level to level: that is the
-reading and not the article. To see an article change with level on the simulator, give it a structure
-file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
+These structures answer the same at every level, and the page says that no change with level can be
+told. The one-drive structure is very broad, so the smallest change that can be told on it is some
+percent. A sharper resonance tells a much smaller one. The Station panel gives its resonances as near
+200 and 550 Hz. The page lists one, near 453 Hz at every level: they are so broad that they overlap, and
+a fit of one resonance over that width takes in part of the lower one and reads below 550 Hz. To see an article change with level on the
+simulator, give it a structure file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
 and a test that would run on another simulated structure refuses it by name. Random and MIMO Random play
 a structure file; Mixed Mode and TWR do not.
 
@@ -132,7 +134,8 @@ them, in control or not.
   to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
-- **Resonances** compares each resonance now with the opening survey.
+- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
+  How finely it is read is not worked out, so a difference is not stated as a change.
 
 ## A Hold
 
@@ -184,7 +187,9 @@ that was passed is named, and whether the burst was cut. **Completed** alone mea
 Any other reading is in the title (**Completed, Not Back Within the Time Allowed**; **Completed, Different at the End**;
 **Completed, Closing Survey Not Judged**), with what to do before the model is used. A run stopped in its closing survey
 says that the survey was started and stopped, or that nothing was playing yet when the stop came. One line
-says how far the resonances moved with level. The highest level is the one reached, with the one asked
+says how far the resonances changed with level, and the smallest change this measurement can tell. A
+smaller difference between two readings is not stated as a change. The table of resonances has both
+for each. The highest level is the one reached, with the one asked
 for beside it when they differ. The card also says whether the closing survey matches the opening one, and where the
 model is stored, with its identity and whole content hash. **Open the Model** adds the model to the
 project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open in Analysis** opens

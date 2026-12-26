@@ -399,8 +399,12 @@ describe('the panels', () => {
 	});
 
 	it('say how far the resonances moved with level, and whether they came back', () => {
-		expect(card(clean)).toContain('Resonance 1 fell 6.3% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The closing survey found it back where it was.');
+		expect(card(clean)).toContain('Resonance 1 fell 6.3% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The smallest change this measurement can tell there is 0.5%. The closing survey found it back where it was.');
 		expect(card(DONE)).not.toContain('back where it was');
+		// a change inside what the measurement can tell is not stated
+		const still = clean.resonances.map((r) => ({ ...r, told_percent: 8 }));
+		expect(card({ ...clean, resonances: still })).toContain('No change with level that this measurement can tell. It can tell one of 8% or more.');
+		expect(card({ ...clean, resonances: still })).not.toContain('fell');
 	});
 
 	it('end a run whose survey could not be used by name, with what to do and whose article it was', () => {

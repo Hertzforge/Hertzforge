@@ -52,6 +52,11 @@ async fn found(c: &mut Client, mut config: Value) -> (String, String) {
     c.ok("model_finder.arm", json!({})).await;
     c.ok("model_finder.start", json!({})).await;
     let end = finder::until(c, "the end", |s| s["state"] == "finished").await;
+    // The structures the simulator ships do not change with level, and none is said to.
+    let read = end["resonances"].as_array().expect("the resonances");
+    let of = |r: &Value, k: &str| r[k].as_f64().expect("a number");
+    let still = |r: &Value| of(r, "change_percent").abs() < of(r, "told_percent");
+    assert!(!read.is_empty() && read.iter().all(still), "{read:?}");
     let of = |k: &str| end["model"][k].as_str().map(str::to_owned);
     let model = of("folder").zip(of("content_hash"));
     model.unwrap_or_else(|| panic!("no model was stored: {} {}", end["end"], end["model"]))

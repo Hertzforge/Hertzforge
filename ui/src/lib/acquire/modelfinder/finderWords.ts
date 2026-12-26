@@ -259,15 +259,22 @@ export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>
 	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' || reason === 'control_gauge' ? `. A ${reason === 'limit_gauge' ? 'limit' : 'control'} gauge read far too low there, which can hide them` : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
 }
 
-/** How far the article's resonances depend on level, in a sentence; null when none was followed. */
+/** Whether a resonance's change is one this measurement can tell. */
+export const isTold = (r: Pick<FinderResonance, 'change_percent' | 'told_percent'>): boolean => r.told_percent !== null && Math.abs(r.change_percent) >= r.told_percent;
+
+/** How far the article's resonances depend on level, in a sentence that says how small a change could be told; null when none was followed. */
 export function dependsWords(resonances: FinderResonance[], closing: Pick<FinderClosing, 'verdict'> | null): string | null {
 	const moved = resonances.filter((r) => r.by_level.length > 1).sort((a, b) => Math.abs(b.change_percent) - Math.abs(a.change_percent));
 	if (!moved.length) return null;
 	const back = closing?.verdict === 'current' ? ' The closing survey found it back where it was.' : closing?.verdict === 'came_back' ? ' A survey taken again after the run found it back where it was.' : '';
-	const top = moved[0];
-	if (Math.abs(top.change_percent) < 1) return 'No resonance moved by as much as 1% from the survey to the highest level it was found at.';
-	const more = moved.filter((r) => Math.abs(r.change_percent) >= 1).length - 1;
-	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(1)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${more ? `, the most of ${more + 1} that moved` : ''}.${back}`;
+	const percent = (v: number | null) => `${Number((v ?? 0).toPrecision(2))}%`;
+	const changed = moved.filter(isTold);
+	if (!changed.length) {
+		const least = percent(Math.max(...moved.map((r) => r.told_percent ?? 0)));
+		return `No change with level that this measurement can tell. It can tell one of ${least} or more${moved.length > 1 ? ' in every resonance' : ''}.`;
+	}
+	const top = changed[0];
+	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(1)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${changed.length > 1 ? `, the most of ${changed.length} that changed` : ''}. The smallest change this measurement can tell there is ${percent(top.told_percent)}.${back}`;
 }
 
 /** Where in its frame the drives stopped, or null when the run does not say. */

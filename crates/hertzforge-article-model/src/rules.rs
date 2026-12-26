@@ -260,6 +260,9 @@ pub(crate) fn schema(h: &Header) -> Check {
         || "levels.limit_mask: there is a mask and no limits".into(),
     )?;
     per_gauge("validity.highest.gauges", &h.validity.highest.gauges)?;
+    need(h.format_minor >= 1 || !h.has_errors(), || {
+        "levels.resonances.f_error_hz: minor version 0 has no such member".into()
+    })?;
     h.climb.as_ref().map_or(Ok(()), |c| {
         need(h.format_minor >= 1, || {
             "climb: minor version 0 has no such member".into()
@@ -620,6 +623,9 @@ fn level(at: &str, l: &Level) -> Check {
         counted(&format!("{at}.mode"), r.mode.into())?;
         positive(&format!("{at}.f_hz"), r.f_hz)?;
         positive(&format!("{at}.damping_ratio"), r.damping_ratio)?;
+        if let Some(e) = r.f_error_hz {
+            not_negative(&format!("{at}.f_error_hz"), e)?;
+        }
         per_gauge(&format!("{at}.peak_response"), &r.peak_response)?;
     }
     if let Some(r) = &l.random {

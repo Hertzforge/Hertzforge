@@ -313,6 +313,7 @@
         "mode": {"$ref": "#/$defs/mode"},
         "f_hz": {"$ref": "#/$defs/positive"},
         "damping_ratio": {"$ref": "#/$defs/positive"},
+        "f_error_hz": {"$ref": "#/$defs/nonnegative"},
         "peak_response": {"$ref": "#/$defs/per_channel"}
       }
     },
@@ -749,7 +750,12 @@
       },
       "if": {"not": {"required": ["limits"]}},
       "then": {"properties": {"levels": {"items": {"properties": {"limit_mask": false}}}}},
-      "allOf": [{"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}}]
+      "allOf": [
+        {"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}},
+        {"if": {"required": ["levels"], "properties": {"levels": {"contains": {"required": ["resonances"], "properties": {
+                "resonances": {"contains": {"required": ["f_error_hz"]}}}}}}},
+         "then": {"properties": {"format_minor": {"const": 1}}}}
+      ]
     }
   }
 }

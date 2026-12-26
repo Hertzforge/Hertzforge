@@ -284,6 +284,16 @@
       "set": {"/format_minor": 0}
     },
     {
+      "why": "an error of a resonance in a model of minor version 0",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/f_error_hz": 0.2}
+    },
+    {
+      "why": "an error of a resonance under zero",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/f_error_hz": -0.2, "/format_minor": 1}
+    },
+    {
       "why": "a burst that left a level that is not there",
       "base": "article_model_climb",
       "set": {"/climb/bursts/0/level": 2}

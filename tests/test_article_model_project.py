@@ -210,8 +210,18 @@ def test_tracks_follow_the_response_reached_and_not_the_order_measured():
     assert [p['level'] for p in first['points']] == [0, 2, 1, 3]
     assert first['points'][0]['change'] is None
     assert first['points'][2]['change'] == pytest.approx(
-        {'f_hz': -5.0, 'f_percent': -100 * 5 / 95, 'damping_ratio': 0.01})
+        {'f_hz': -5.0, 'f_percent': -100 * 5 / 95, 'told_percent': None, 'changed': None,
+         'damping_ratio': 0.01})
     assert first['whole']['f_hz'] == pytest.approx(-11.0)
+    # Errors of 0.3 and 0.4 Hz tell a change of 2 Hz and no smaller one.
+    for hz, changed in ((97.9, True), (98.1, False)):
+        both = [level(-6.0, [(1, 100.0, 0.01)]), level(0.0, [(1, hz, 0.01)])]
+        for of, error in zip(both, (0.3, 0.4), strict=True):
+            of['resonances'][0]['f_error_hz'] = error
+        said = reading.resonance_tracks(Fake(both))
+        assert said['tracks'][0]['whole']['told_percent'] == pytest.approx(2.0)
+        assert said['tracks'][0]['whole']['changed'] is changed
+        assert ('no change told' in reading.whole_words(said)) is not changed
     assert not reading.resonance_tracks(Fake([level(0.0)]))['made']
     assert reading.resonance_tracks(Fake([level(0.0, [])]))['made']
 

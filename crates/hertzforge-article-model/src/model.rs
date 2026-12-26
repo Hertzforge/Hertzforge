@@ -91,7 +91,7 @@ pub fn write(dir: &Path, mut header: Header, blocks: Blocks) -> Result<ArticleMo
     let bytes = blocks.into_bytes();
     header.format = FORMAT.into();
     // The lowest that has what the header holds, so that older software validates it.
-    header.format_minor = u64::from(header.climb.is_some());
+    header.format_minor = u64::from(header.climb.is_some() || header.has_errors());
     header.convention = CONVENTION.into();
     header.binary = Binary {
         file: BINARY_FILE.into(),

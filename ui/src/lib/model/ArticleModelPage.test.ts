@@ -9,6 +9,7 @@ import type { ArticleModelCheck, ArticleModelTimeline } from '$lib/protocol/arti
 import ArticleModelPage from './ArticleModelPage.svelte';
 import { goldenAnswer, overlay } from './articleModelFixtures';
 import { ArticleModelStore } from './articleModelStore.svelte';
+import { DAMPING_AS_READ } from './modelWords';
 
 async function page(over: Record<string, unknown> = {}, act: (s: ArticleModelStore) => void = () => {}) {
 	const store = new ArticleModelStore({
@@ -46,7 +47,9 @@ describe('the article model page', () => {
 		const { html, text } = await page();
 		expect(html).toContain('data-testid="model-tracks"');
 		expect(text).toContain('-2.00 Hz (-2.08%)');
-		expect(text).toMatch(/8\.50\s+\+0\.50/);
+		expect(text).toContain('8.50');
+		expect(text).not.toContain('+0.50');
+		expect(text).toContain(DAMPING_AS_READ);
 	});
 
 	it('says so plainly when the model has no resonance table, and draws no empty plot', async () => {

@@ -7101,7 +7101,7 @@ def _article_model_resonances() -> dict:
         encoding='utf-8'))['levels']
     reached = [level['reached']['overall_db'] for level in levels]
     change = {'f_hz': -2.0, 'f_percent': 100.0 * (94.0 / 96.0 - 1.0),
-              'damping_ratio': 0.085 - 0.08}
+              'told_percent': None, 'changed': None, 'damping_ratio': 0.085 - 0.08}
     return {**_MODEL_HEAD, 'made': True,
             'levels': [{'level': i, 'reached_db': db, 'state': 'found'}
                        for i, db in enumerate(reached)],
@@ -7668,7 +7668,8 @@ MODEL_FINDER_HELD = {
     'repeat': {'reading': 1.5, 'noise': 1.25, 'current_below': 5.0, 'changed_above': 10.0},
     'bursts': [_mf_burst(1, -6.0, 0.375, _MF_SMOOTH, -6.5), _mf_burst(2, -3.0, 0.53125, _MF_ABRUPT, -3.5)],
     'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 134.0, 'level_db': -3.0,
-                    'change_percent': -6.25, 'survey_damping_percent': 1.25, 'damping_percent': 2.0,
+                    'change_percent': -6.25, 'told_percent': 0.5,
+                    'survey_damping_percent': 1.25, 'damping_percent': 2.0,
                     'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
                                  {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5},
                                  {'level_db': -3.0, 'hz': 134.0, 'damping_percent': 2.0}]}],
@@ -7742,7 +7743,8 @@ MODEL_FINDER_GAUGE_HELD = {
     **MODEL_FINDER_HELD,
     'bursts': [MODEL_FINDER_HELD['bursts'][0], {**MODEL_FINDER_HELD['bursts'][1], 'verdict': None}],
     'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 141.0, 'level_db': -6.0,
-                    'change_percent': -1.5, 'survey_damping_percent': 1.25, 'damping_percent': 1.5,
+                    'change_percent': -1.5, 'told_percent': 0.5,
+                    'survey_damping_percent': 1.25, 'damping_percent': 1.5,
                     'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
                                  {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5}]}],
     'hold': {'what': 'control_gauge',

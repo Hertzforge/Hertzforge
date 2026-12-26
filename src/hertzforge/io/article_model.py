@@ -1438,7 +1438,9 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     body = put(header)
     binary = bytes(data)
     # the lowest that has what the header holds, so that older software validates it
-    made = {'format': FORMAT, 'format_minor': int('climb' in body), 'content_hash': '',
+    newer = 'climb' in body or any('f_error_hz' in found for level in body.get('levels') or ()
+                                   for found in level.get('resonances') or ())
+    made = {'format': FORMAT, 'format_minor': int(newer), 'content_hash': '',
             'binary': {'file': BINARY_FILE, 'bytes': len(binary), 'sha256': _sha256(binary)},
             'convention': CONVENTION}
     given = sorted(set(made) & set(body))
