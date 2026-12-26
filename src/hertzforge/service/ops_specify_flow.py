@@ -68,7 +68,9 @@ REACHES = {
     **dict.fromkeys(('project.derive_reference_matrix', 'project.derive_table_reference'),
                     'margin_duration'),
     # a conditioned record is a new one, and is screened as one
-    'project.condition_shocks': 'sources'}
+    'project.condition_shocks': 'sources',
+    # played as it was measured: nothing is shaped or raised
+    'project.replicate_shock': 'margin_duration'}
 #: the operations that ask for what no rule chooses, by the kind of event and the stage, in order
 PERSONS: dict[tuple[str, str], tuple[str, ...]] = {
     ('random', 'margin_duration'): ('project.add_margin',),
@@ -83,6 +85,8 @@ APPLY = 'project.apply_finding_action'
 #: how the finding of an agent's values begins: a person approves them on issuing
 APPROVAL = 'An agent chose'
 MEASURED = ('field', 'lab')
+#: the operations that read the shocks marked on several records
+READS_MARKS = ('project.screen_shocks', 'project.reduce_shocks', 'project.limit_shocks')
 
 
 @dataclass(frozen=True)
@@ -135,10 +139,14 @@ def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
     what `became` says, where it was asked already, and `classes` those of source it is of."""
     from .same_record import MATRICES, channels
 
+    # a record whose shocks were all unmarked has none to read
+    marked = op_id in READS_MARKS
     of: dict[str, list[tuple[str, int]]] = {}
     for made, source, step in env.became(project, name) if held is None else held:
         if source['class'] in classes and made in project \
-                and projects.kind_of(project[made]) in kinds:
+                and projects.kind_of(project[made]) in kinds \
+                and not (marked and projects.kind_of(project[made]) == 'time_history'
+                         and not project[made].shocks and _was_marked(project, name, made)):
             of.setdefault(source['object'], []).append((made, step))
     if op_id == SCREEN:
         # what was recorded: its screened copy has been screened
@@ -156,6 +164,14 @@ def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
                 out.append(each)
                 read.append(dofs)
     return out
+
+
+def _was_marked(project: Any, name: str, record: str) -> bool:
+    """Whether the last step of a derivation that marked this record by hand left it no shock."""
+    from .marked_sources import marks_of
+
+    return any(held['record'] == record for step in project[name].steps
+               if (held := marks_of(step)) is not None)
 
 
 def _is_matrix(obj: Any) -> bool:

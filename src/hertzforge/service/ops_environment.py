@@ -1303,10 +1303,12 @@ for _stage, _ops in {
                    'project.suggest_shock_settings',
                    'project.screen_shocks', 'project.condition_shocks',
                    # marked by hand, on the record itself
-                   'project.set_shock', 'project.detect_shocks'),
-        'reduce': ('project.reduce_shocks',), 'combine': ('project.limit_shocks',),
+                   'project.set_shock', 'project.remove_shock', 'project.detect_shocks'),
+        'reduce': ('project.reduce_shocks',),
+        # a replication takes the place of a limit and what is shaped from it
+        'combine': ('project.limit_shocks', 'project.replicate_shock'),
         'shape': ('project.shape_shock',), 'margin_duration': ('project.margin_shock',),
-        'check_issue': ('project.synthesize_shock_pulse', 'project.replicate_shock')}.items():
+        'check_issue': ('project.synthesize_shock_pulse',)}.items():
     STAGE_OPERATIONS[_stage] = (*(Offered(op, ('shock',)) for op in _ops),
                                 *STAGE_OPERATIONS[_stage])
 

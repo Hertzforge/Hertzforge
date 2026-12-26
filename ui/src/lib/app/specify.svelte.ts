@@ -33,6 +33,8 @@ const CHOSE: Partial<Record<Chosen['by'], (name: string) => string>> = {
 	AGENT: (name) => `Agent ${name} chose this.`,
 	APPROVED: (name) => `An agent chose this and ${name} approved it.`
 };
+/** Its form opens on the times of a shock that is marked. */
+const MARK_SHOCK = 'project.set_shock';
 /** The choices each person who signs makes anew: no form is filled with what the last one chose. */
 const EACH_TIME: Record<string, string[]> = { 'project.new_tailoring_policy': ['two_people'] };
 /** A value a person stated in an earlier step, which a step runs with unless it is stated again. */
@@ -861,7 +863,7 @@ export class SpecifyState {
 		const kind = this.opId === ADD_EVENT && KIND_NOTES[this.values.kind as LifeEvent['kind']];
 		if (kind) out.kind = { text: kind };
 		for (const [name, each] of Object.entries(this.kept_.values)) {
-			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
+			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : this.opId === MARK_SHOCK ? { lead: 'As it stands.', text: 'Applied as it is, this moves nothing on a record that has shocks marked. For another shock, change its number and its times.' } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
 			else if (this.edited.has(name) && !Object.is(this.values[name], each.value)) {
 				const place = each.differ ? 'of what the sources hold' : `of ${this.saidAs(name, each.value)}, kept from step ${each.step}`;
 				out[name] = { lead: 'Yours.', text: holdsNothing(this.values[name]) && !holdsNothing(this.bare[name]) ? `Blank runs the default, ${this.saidAs(name, this.bare[name])}, in place ${place}.` : `It is run in place ${place}.` };
@@ -1542,9 +1544,9 @@ export class SpecifyState {
 	private blank(): ParamValues {
 		const out = defaultValues(this.params);
 		const sources = this.event?.sources.map((s) => s.object) ?? [];
-		// what the open derivation would issue comes first: a later step may stand on what an earlier revision issued
+		// what the open derivation would issue comes first, the last made of it before the rest: a later step may stand on what an earlier revision issued
 		const [own, read] = this.ofItself();
-		const made = [...this.toIssue.map((each) => each.specification), ...this.steps.flatMap((s) => s.makes).reverse(), ...read].filter((name) => !own.has(name));
+		const made = [...this.toIssue.map((each) => each.specification).reverse(), ...this.steps.flatMap((s) => s.makes).reverse(), ...read].filter((name) => !own.has(name));
 		// up to Combine an operation reads the sources; past it, what the last step made, but for one
 		// that reads a record, which is a source at any stage
 		const past = this.stage > this.stages.findIndex((s) => s.name === 'Combine');

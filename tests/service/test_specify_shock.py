@@ -784,7 +784,7 @@ def test_a_measured_pulse_is_replicated_unscaled(project, validate):
     np.testing.assert_array_equal(project[added].ordinate, core.specification.ordinate)
     assert rows(found(views, 'Replication of Drop A event 2'))['Scale']['value'] == 'none'
     step = project['Record'].steps[0]
-    assert step['stage'] == 'check_issue' and step['note'] == 'Nothing was scaled'
+    assert step['stage'] == 'combine' and step['note'] == 'Nothing was scaled'
     assert {r['kind'] for r in step['quality'][0]['repairs']} == {'taper', 'high_pass'}
     assert step['quality'][0]['taper_s'] == core.taper
     assert replay(project, project['Record'])['identical']
@@ -912,6 +912,16 @@ def test_a_preview_reads_what_the_operation_does_and_changes_nothing(project, mo
     assert list(project) == before and len(project['Record'].steps) == steps
 
 
+def test_the_velocity_change_stated_for_a_record_is_kept_for_a_replication(project):
+    from hertzforge.service import kept_values
+
+    run(project, 'screen_shocks', source='Drop A', known_change='0.001 m/s', derivation='Record',
+        per_octave='12')
+    (kept,) = [row for row in kept_values.rows(project, 'Record')
+               if row[:2] == ['project.replicate_shock', 'known_change']]
+    assert (kept[2], kept[5]) == ('0.001 m/s', 'Drop A')
+
+
 def test_each_is_offered_at_its_stage_for_a_shock_alone():
     at = {op: stage for stage, offered in env.STAGE_OPERATIONS.items() for op, kinds in offered
           if kinds == ('shock',) and op not in (                      # `ops_specify_issue`'s
@@ -919,16 +929,17 @@ def test_each_is_offered_at_its_stage_for_a_shock_alone():
     assert at == {
         'project.propose_shocks': 'screen',
         'project.propose_shocks_of_several': 'screen',
-        'project.set_shock': 'screen', 'project.detect_shocks': 'screen',
+        'project.set_shock': 'screen', 'project.remove_shock': 'screen',
+        'project.detect_shocks': 'screen',
         'project.set_number_of_shocks': 'margin_duration',
         'project.suggest_shock_settings': 'screen', 'project.screen_shocks': 'screen',
         'project.condition_shocks': 'screen', 'project.reduce_shocks': 'reduce',
         'project.limit_shocks': 'combine', 'project.shape_shock': 'shape',
         'project.margin_shock': 'margin_duration',
         'project.synthesize_shock_pulse': 'check_issue',
-        'project.replicate_shock': 'check_issue'}
+        'project.replicate_shock': 'combine'}
     assert set(at) - {'project.propose_shocks_of_several', 'project.set_number_of_shocks',
-                      'project.set_shock', 'project.detect_shocks'} == {
+                      'project.set_shock', 'project.remove_shock', 'project.detect_shocks'} == {
         op.id for op in SHOCK_OPERATIONS}
 
 

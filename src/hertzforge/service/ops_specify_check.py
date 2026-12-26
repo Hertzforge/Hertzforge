@@ -380,10 +380,9 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
     it changes against the revision in force. None of an issued record."""
     from hertzforge.core.data import Specification
     from hertzforge.core.derivation import (
-        _TEST_TIMES,
-        _rests_on,
         ends_of_chain,
         next_revision,
+        time_on_test,
     )
     from hertzforge.project import _ISSUED_KINDS
     from hertzforge.report.revision_change import change_between, change_since
@@ -409,10 +408,7 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
                 if len(sines) == 1 and sines[0] in project:
                     level = (f'{level} for the floor, '
                              f'{_overall(spec, project[sines[0]])} with its tones')
-        steps = record.steps
-        lasts = next((float(steps[k]['params'][key]) for k in sorted(
-            _rests_on(steps, own), reverse=True) for key in _TEST_TIMES
-            if steps[k]['params'].get(key)), None)
+        lasts = time_on_test(record, own)
         change = change_between(project, in_place, record, own) if isinstance(
             in_place, DerivationRecord) else change_since(project, record, own)
         rows.append([end.name, name, revision, level,

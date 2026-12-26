@@ -2606,6 +2606,10 @@ describe('what a form of Specify opens with, and who signs', () => {
 		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.x', title: 'X', params: [enumOf('specification', 'objects:specification')] }] } as never;
 		s.openOp('project.x');
 		expect(s.values.specification).toBe('New');
+		// a replication made beside what the revision carried over is the one worked on
+		s['read'] = { ...s['read'], toIssue: [{ ...s['read'].toIssue[0], specification: 'Old' }, { ...s['read'].toIssue[0], specification: 'New' }] };
+		s.openOp('project.x');
+		expect(s.values.specification).toBe('New');
 	});
 });
 

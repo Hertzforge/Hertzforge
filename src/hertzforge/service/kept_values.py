@@ -40,6 +40,8 @@ def _of_shocks(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, 
     forms = {
         'project.screen_shocks': shock.READ[2:], 'project.reduce_shocks': shock.READ[2:],
         'project.limit_shocks': (*shock.READ[2:], *shock.LIMITED_BY),
+        # it reads one event of a record, whose range and velocity change are the record's own
+        'project.replicate_shock': (shock.FULL_SCALE, shock.KNOWN_CHANGE),
         shock.PROPOSE: shock.FIND[1:], shock.SEVERAL: shock.FIND[1:]}
     for op_id, stated in forms.items():
         finds = op_id in shock.FINDING
@@ -99,6 +101,21 @@ def _of_shape(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, i
                 yield sine.SHAPE_OP, param, value, number, of
 
 
+def _marked(project: Any, derivation: str) -> Iterator[list[str]]:
+    """The first shock marked on each record of the derivation as it stands, which Mark Shock opens
+    on: applied untouched it moves nothing. The start of a record with none marked."""
+    from .action_table import _shock_fill
+    from .ops_environment import _op_title, _params_of, became
+
+    params, steps = _params_of('project.set_shock'), project[derivation].steps
+    for name in dict.fromkeys(made for made, _source, _step in became(project, derivation)):
+        number = next((k for k, step in reversed(list(enumerate(steps, 1)))
+                       if any(entry['name'] == name for entry in step['produced'])), 0)
+        for key, value in _shock_fill(project, name).items():
+            yield _rows('project.set_shock', params[key], json.loads(value), number,
+                        _op_title(steps[number - 1]['operation']) if number else 'the record', name)
+
+
 def rows(project: Any, derivation: str) -> list[list[str]]:
     """A row for each value a form of this open derivation keeps, by the object it was stated of."""
     from .ops_environment import _op_title
@@ -106,4 +123,4 @@ def rows(project: Any, derivation: str) -> list[list[str]]:
     steps = project[derivation].steps
     return [_rows(op_id, param, value, number, _op_title(steps[number - 1]['operation']), of)
             for found in (_of_screen, _of_shocks, _of_tones, _of_shape)
-            for op_id, param, value, number, of in found(steps)]
+            for op_id, param, value, number, of in found(steps)] + list(_marked(project, derivation))

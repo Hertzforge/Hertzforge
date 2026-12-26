@@ -949,6 +949,7 @@
 						{#if s.canSetTolerance}<p><button class="btn sm" data-testid="set-tolerance" aria-label="Set the tolerance of {specification}" onclick={() => (s.setTolerance(specification), void toForm())}>Set tolerance</button></p>{/if}
 					{/if}
 				{/snippet}
+				{#if s.toIssue.length > 1}<p class="note" data-testid="one-of-them">The derivation ends in {s.toIssue.length} specifications, and one issue takes one of them: the one named under Specification in Issue Specification.</p>{/if}
 				{#each s.toIssue as each, i (i)}<p><strong>{each.name || each.specification}</strong>{each.revision ? `, revision ${each.revision}` : ''}{each.name && each.name !== each.specification ? `, from ${each.specification}` : ''}.{each.level ? ` Overall level: ${sentence(each.level)}` : ''}{each.duration ? ` Time on test: ${sentence(each.duration)}` : ''}</p>{#if each.against}<p>{sentence(each.against)}</p>{/if}{@render bands(each.specification)}{/each}
 				{#each alone as name, i (i)}<p><strong>{name}</strong></p>{@render bands(name)}{/each}
 			</section>

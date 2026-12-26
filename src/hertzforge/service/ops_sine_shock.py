@@ -1121,7 +1121,13 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     if moved.start >= length:
         raise refused(f'{name} ends at {origin + length:g} s; a window cannot start at '
                       f'{params["start"]:g} s')
+    left = ''
     if number <= len(shocks):
+        was = shocks[number - 1]
+        if min(was.stop, moved.stop) <= max(was.start, moved.start):
+            left = (f'Shock {number} was marked at {origin + was.start:.4g} to '
+                    f'{origin + was.stop:.4g} s, and nothing is marked there now. To mark another, '
+                    f'undo this and give it number {len(shocks) + 1}')
         edited = tuple(moved if k == number - 1 else shock for k, shock in enumerate(shocks))
         index = number - 1
     else:
@@ -1131,7 +1137,9 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
             'history': name, 'shock': number, 'start': params['start'], 'stop': params['stop']}):
         _store_shocks(history, held_apart(edited, moved=index), rate)
         project.record_setting(name, 'shocks', history.shocks)
-    return _shock_views(name, history, params)
+    said = [v.reading('Moved off what it marked', [v.row('Shock moved', left, None, 'warn')])] \
+        if left else []
+    return [*_shock_views(name, history, params), *said]
 
 
 REMOVED = Param('shock', 'Shock', 'integer', default=1, min=1, step=1)

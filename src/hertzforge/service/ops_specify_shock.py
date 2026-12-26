@@ -2496,7 +2496,7 @@ def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     condition = FindingName(f'Replicate {event} although clipped ({mark})',
                             key_of('replicate_clipped', event, mark))
     left = left_as_measured(project, params, name)
-    with step_of(project, 'project.replicate_shock', params, 'check_issue',
+    with step_of(project, 'project.replicate_shock', params, 'combine',
                  {'source': [name]}) as step:
         who = _accepted(project, params, condition)
         with core_refusals():

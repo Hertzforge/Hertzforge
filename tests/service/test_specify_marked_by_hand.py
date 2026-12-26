@@ -289,3 +289,46 @@ def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(lis
     line = next(each for each in text.split('\n') if 'Step 2' in each and 'Mark Shock' in each)
     assert f'changed `{COPY}`' in line and ' made ' not in line, line
     assert '| Stop | 3.25 s |' in text
+
+
+def stage_rows(p, title):
+    views = asked.done(p, 'derivation_stages', derivation='Record').views
+    table = next(view for view in views if view.get('title') == title)
+    return [dict(zip(table['columns'], row, strict=False)) for row in table['rows']]
+
+
+def test_mark_shock_opens_on_the_first_shock_and_applied_untouched_moves_nothing(listed):
+    p = listed
+    mark(p, 0.012, start=0.002)
+    was = p['Short'].shocks
+    opens = {row['Param']: float(row['Value'])
+             for row in stage_rows(p, 'Values kept from earlier steps')
+             if row['Operation'] == 'project.set_shock' and row['Object'] == 'Short'}
+    views = asked.done(p, 'set_shock', history='Short', shock=int(opens['shock']),
+                       start=opens['start'], stop=opens['stop']).views
+    np.testing.assert_allclose([(each.start, each.stop) for each in p['Short'].shocks],
+                               [(each.start, each.stop) for each in was], atol=1e-9)
+    assert not [view for view in views if view.get('title') == 'Moved off what it marked']
+
+
+def test_a_shock_moved_off_what_it_marked_is_said(listed):
+    p = listed
+    mark(p, 0.012)
+    (was,) = p['Short'].shocks
+    views = mark(p, was.stop + 0.004, start=was.stop + 0.002).views
+    (row,) = next(view for view in views if view.get('title') == 'Moved off what it marked')['rows']
+    assert row['status'] == 'warn'
+
+
+def test_a_record_with_every_shock_unmarked_is_not_ticked_to_be_read(listed):
+    p = listed
+
+    def ticked():
+        return next(row['Sources'] for row in stage_rows(p, 'Sources each operation opens with')
+                    if row['Operation'] == 'project.screen_shocks').split('\n')
+
+    mark(p, 0.012)
+    before = ticked()
+    assert 'Short' in before
+    asked.done(p, 'remove_shock', history='Short', shock=1)
+    assert ticked() == [name for name in before if name != 'Short']
