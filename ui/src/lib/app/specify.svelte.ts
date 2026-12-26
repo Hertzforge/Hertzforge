@@ -52,6 +52,7 @@ const SET_TOLERANCE = 'project.set_tolerance';
 /** The bands of a specification, by the field that states each. */
 const BANDS: Record<string, string> = { alarm_db: 'Alarm', abort_db: 'Abort' };
 const SCREEN_DATA = 'project.screen_data';
+const SCREEN_FINDINGS = 'project.screen_findings';
 /** The action that is done by screening again with two other channels, and not by Apply Action. */
 const ANOTHER_PAIR = 'name_another_pair';
 /** The refusal of a margin beside a floor that no document orders. */
@@ -2091,11 +2092,15 @@ export class SpecifyState {
 		this.findingError = null;
 		let res: OpResult | null = null;
 		let settled = 0;
+		// a screen on show lists what is settled here as waiting: each record's is drawn as the last action left it
+		const shows = op === APPLY_ACTION && [SCREEN_DATA, SCREEN_FINDINGS, APPLY_ACTION].some((id) => this.result?.title === this.titleOf(id));
+		const left = new Map<string, View[]>();
 		try {
 			for (const params of each) {
 				if (each.length > 1) this.doing = `Recording ${settled + 1} of ${each.length} findings`;
 				res = await this.app.project.knowingly((more) => this.app.analysis.request<OpResult>('op.run', { op, params: { ...params, derivation: record.name }, ...more }));
 				settled++;
+				left.set(String(params.data), res.views);
 			}
 			if (!res) return false;
 			// what an operation was refused for may be what was just settled
@@ -2116,8 +2121,14 @@ export class SpecifyState {
 			if (res?.project) this.app.project.apply(res.project);
 			return false;
 		} finally {
+			const views = [...left.values()].flat().filter((v) => !(v.view === 'reading' && v.title === UNDERSTOOD));
+			if (shows && views.length) this.result = { title: this.titleOf(op), views, units: this.app.units.name ?? undefined };
 			this.ended();
 		}
+	}
+
+	private titleOf(op: string): string {
+		return this.app.catalog?.operations.find((o) => o.id === op)?.title ?? '';
 	}
 
 	/** Ask a value for each field the service can suggest one for. What it gives stands beside the form for a person to take: nothing typed is replaced. */

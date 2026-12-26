@@ -697,6 +697,19 @@ describe('the Specify workspace', () => {
 		expect(runs).toEqual([{ op: 'project.apply_finding_action', params: { data: 'Flight 1 Screened', findings: '2', action: 'mask', derivation: 'Record' } }]);
 	});
 
+	it('draws the screen on show as an action left it, and no other result', async () => {
+		const after = [{ view: 'table', title: 'Findings of Flight 1 Screened', columns: ['State'], rows: [['Chosen: Mask']] }];
+		const { s } = await make(project(...FULL, record('Record')), () => ({ views: after, project: project(...FULL, record('Record')) }));
+		s.result = { title: 'Reduce Data', views: [] };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(s.result?.title).toBe('Reduce Data');
+		await s.refresh();
+		s.result = { title: 'Apply Action', views: [{ view: 'table', title: 'Findings', columns: ['State'], rows: [['A person chooses']] }] as never };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(JSON.stringify(s.result?.views)).not.toContain('A person chooses');
+		expect(s.result?.views).toEqual(after);
+	});
+
 	it('takes no second action on a finding until the list says what the first one left open', async () => {
 		const after = project(...FULL, record('Record'));
 		const { app, s, runs } = await make(project(...FULL, record('Record')), () => ({ views: [], project: after }));
