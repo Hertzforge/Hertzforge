@@ -22,6 +22,12 @@
    its parentheses and precedence: an `OR` needs one allowed side, an
    `AND` needs all of them. LGPL is not on this list: the shell bundles
    its packages rather than loading them as separate libraries.
+4. **No path of one person's.** No tracked file names a path under a
+   person's home folder. An example uses one of the made-up names in
+   EXAMPLE_HOMES, or a folder of IN_ANY_HOME. A checkout may hold more
+   patterns to look for in EXTRA_PATTERNS, an optional file git does not
+   track: one regular expression a line, `#` for a comment. Without it
+   only the patterns here are looked for.
 
     python tools/check_tree.py                # exit 0 clean, 1 with findings
     python tools/check_tree.py --hash "a name"  # the line to add to NAMES
@@ -109,6 +115,25 @@ _WORD = re.compile(r'[a-z0-9]+')
 _ADDRESS = re.compile(r'[a-z][a-z0-9+.-]{0,31}://[^\s\'"<>()\[\]]+', re.IGNORECASE)
 
 
+#: The made-up people whose home folders the examples and tests use.
+EXAMPLE_HOMES = ('someone', 'operator', 'op', 'me', 'user', 'runner')
+
+#: What is written after `~/` in any home folder: the platform's and the
+#: tools' own folders, this program's data folder, and the examples' builds.
+IN_ANY_HOME = ('.cargo', '.config', '.local', '.tauri', 'Applications', 'Hertzforge_Data',
+               'Library', 'Models', 'builds')
+
+#: a path under anybody else's home folder
+_HOME = re.compile(r'(?:/Users|/home|[A-Za-z]:\\+Users)[/\\]+(?!(?:'
+                   + '|'.join(EXAMPLE_HOMES) + r')\b)[A-Za-z0-9_]'
+                   r'|(?<![\w~])~/(?!(?:' + '|'.join(map(re.escape, IN_ANY_HOME))
+                   + r')/)[\w.-]+/[\w.-]')
+
+#: More patterns to look for, on the machine that has this file (see the
+#: docstring). It is optional, and .gitignore names it.
+EXTRA_PATTERNS = 'tools/extra_patterns.txt'
+
+
 def phrase_hash(text: str) -> str:
     """The hash a name is stored and looked up under."""
     normalized = ' '.join(_WORD.findall(text.lower()))
@@ -181,6 +206,31 @@ def check_names(files: Iterable[pathlib.Path], root: pathlib.Path = ROOT,
     return found
 
 
+def extra_patterns(root: pathlib.Path = ROOT) -> list[re.Pattern[str]]:
+    """The patterns of EXTRA_PATTERNS, or none where a checkout has no such file."""
+    path = root / EXTRA_PATTERNS
+    if not path.is_file():
+        return []
+    lines = (line.strip() for line in path.read_text(encoding='utf-8').splitlines())
+    return [re.compile(line) for line in lines if line and not line.startswith('#')]
+
+
+def check_paths(files: Iterable[pathlib.Path], root: pathlib.Path = ROOT) -> list[str]:
+    """Every line that names a path under a person's home folder, or has a
+    pattern of EXTRA_PATTERNS. A finding gives the place, never the text."""
+    looked_for = [(_HOME, "names a path under a person's home folder")] + [
+        (pattern, f'has a pattern of {EXTRA_PATTERNS}') for pattern in extra_patterns(root)]
+    found = []
+    for path in files:
+        if path.name in SKIPPED:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for number, line in enumerate((_text(path) or '').splitlines(), start=1):
+            found += [f'{rel}: line {number} {what}' for pattern, what in looked_for
+                      if pattern.search(line)]
+    return found
+
+
 def check_npm_licenses(lockfile: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
     """Every package in an npm lockfile whose license is missing or not allowed."""
     packages = json.loads(lockfile.read_text(encoding='utf-8')).get('packages', {})
@@ -207,7 +257,7 @@ def main(argv: Sequence[str] = (), root: pathlib.Path = ROOT) -> int:
     files = tracked_files(root)
     # every npm lockfile in the tree, the shell's and any tool's
     lockfiles = [path for path in files if path.name == 'package-lock.json']
-    findings = (check_names(files, root)
+    findings = (check_names(files, root) + check_paths(files, root)
                 + check_licenses.check_scopes([f for f in files if f.suffix == '.py'], root))
     for lockfile in lockfiles:
         findings += check_npm_licenses(lockfile, root)

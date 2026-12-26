@@ -96,7 +96,7 @@
 	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
 	import { mark, marked } from './marks.svelte';
-	import { formatCount, formatFixed, formatNumber } from './format';
+	import { formatCount, formatFixed, formatNumber, counted } from './format';
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
 	import { sphereSprite } from './sphere';
 	import { shapeDots, splitOnFaces } from './edges';
@@ -2456,7 +2456,7 @@
 					<span class="hovercap" data-testid="shape3d-hover">{caption(hovered)}{trueAt(hovered)}</span>
 				{/if}
 				<span class="fps" data-testid="shape3d-fps" class:paused={!playing}>{playing ? (fps === null ? '-- fps' : `${fps} fps`) : 'Paused'}</span>
-				<span>{formatCount(nodeCount)} nodes</span>
+				<span>{counted(nodeCount, 'node')}</span>
 				<span>{formatCount(triCount)} triangles</span>
 			</div>
 		</div>

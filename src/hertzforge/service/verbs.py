@@ -35,6 +35,8 @@ HIDDEN = frozenset(f'project.{name}' for name in (
     # dragged on the plot
     'drag_averaging',
     'set_band_edge',
+    # offered by a stage of Specify, on what is about to be issued
+    'set_tolerance',
     # drawn while a filter's pass-band edge is dragged
     'filter_response',
     # the table's own rows
@@ -45,6 +47,9 @@ HIDDEN = frozenset(f'project.{name}' for name in (
 ))
 
 VERBS = {f'project.{name}': verb for name, verb in {
+    # combining, shaping and margins for a random event
+    'combine_sources': 'Combine', 'shape_profile': 'Shape', 'add_margin': 'Add Margin',
+    'workmanship_floor': 'Apply Floor',
     'compute_psds': 'Compute PSDs', 'compute_frfs': 'Compute FRFs', 'fit_modes': 'Fit Modes',
     'integrate': 'Integrate', 'differentiate': 'Differentiate', 'filter_data': 'Apply Filter',
     'truncate_data': 'Apply Truncation', 'resample': 'Resample', 'rescale': 'Rescale',
@@ -136,7 +141,68 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'cmif': 'Mode Indicators', 'drive_points': 'Drive Points',
     'reciprocal_pairs': 'Reciprocal Pairs', 'paired_stage': 'Paired Stage',
     'spec_stage': 'Spec Stage', 'match_modes': 'Match Modes', 'add_matches': 'Add Matches',
-    'delete_matches': 'Delete Matches',
+    'delete_matches': 'Delete Matches', 'new_environment': 'Create Environment',
+    'add_environment_event': 'Add Event', 'edit_environment_event': 'Edit Event',
+    'remove_environment_event': 'Remove Event', 'add_environment_source': 'Add Source',
+    'answer_changed_source': 'Changed Source',
+    'remove_environment_source': 'Remove Source', 'set_source_origin': 'Set Origin',
+    'compare_revisions': 'Compare Revisions',
+    'plan_specifications': 'Issues',
+    'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
+    'confirm_brought_in': 'Confirm Import',
+    'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
+    'bring_up_to_date': 'Bring Up-to-Date', 'remove_derivation_step': 'Remove Step',
+    'undo_last_step': 'Undo Step', 'withdraw_acceptance': 'Withdraw',
+    'same_channels': 'Same Channels', 'import_files': 'Import Files',
+    'set_test_duration': 'Test Duration', 'set_number_of_shocks': 'Set Shocks',
+    # check and issue (service.ops_specify_issue)
+    'open_findings': 'Findings', 'check_feasibility': 'Feasibility',
+    'issue_to_random': 'To Random', 'issue_to_sine': 'To Sine', 'issue_to_srs': 'To SRS',
+    'issue_to_classical_shock': 'To Shock', 'issue_to_twr': 'To TWR', 'issue_to_mixed': 'To Mixed',
+    'issue_to_mimo_random': 'MIMO Random',
+    'issue_to_mimo_sine': 'MIMO Sine', 'issue_to_mimo_shock': 'MIMO Shock',
+    'issue_to_mimo_mixed': 'MIMO Mixed', 'issue_to_mimo_twr': 'MIMO TWR',
+    'issue_to_playback': 'To Playback',
+    # every stage by its own rules (`ops_specify_flow`)
+    'run_all_stages': 'Run Stages',
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'screen_data': 'Screen', 'screen_findings': 'Show Findings', 'apply_finding_action': 'Apply Action',
+    'suggest_reduction': 'Suggest Settings', 'reduce_data': 'Reduce',
+    # mission and damage
+    'life_damage': 'Life Damage', 'damage_test': 'Damage Test',
+    'compress_test': 'Compress Time', 'damage_test_margin': 'Damage Margin',
+    'suggest_test_track': 'Suggest Track',
+    # ops_specify_tones: tones and replication
+    'find_tones': 'Find Tones', 'lift_tones': 'Lift Tones', 'mixed_specification': 'Add Tones',
+    'margin_on_tones': 'Tones Margin', 'replication_reference': 'Replication Reference',
+    # shock events in Specify (`ops_specify_shock`)
+    'propose_shocks': 'Propose Shocks', 'propose_shocks_of_several': 'Propose Several',
+    'suggest_shock_settings': 'Suggest', 'screen_shocks': 'Screen Shocks',
+    'condition_shocks': 'Condition Shocks', 'reduce_shocks': 'Reduce Shocks',
+    'limit_shocks': 'Shock Limit', 'shape_shock': 'Shape Shock', 'margin_shock': 'Shock Margin',
+    'synthesize_shock_pulse': 'Shock Pulse', 'replicate_shock': 'Replicate Shock',
+    # swept sine in Specify (`ops_specify_sine`)
+    'track_sweep': 'Track Sweep',
+    'limit_sines': 'Sine Limit', 'shape_sine': 'Shape Sine', 'margin_sine': 'Sine Margin',
+    'notch_sine': 'Notch Sine', 'sweep_sine': 'Set Sweep',
+    # specify, several shakers (ops_specify_mimo)
+    'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
+    'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
+    'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Gauges',
+    'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',
+    # tailoring to an article model, and the test series (`ops_specify_tailor`)
+    'import_article_model': 'Import Model', 'set_model_ledger': 'Model Checks',
+    'new_tailoring_policy': 'Sign Policy', 'tailor_specification': 'Tailor',
+    'attach_article_model': 'Attach Model', 'tailor_controls': 'Control Set',
+    'tailor_reference': 'Cross Terms', 'tailor_levels': 'Match Field', 'tailor_notches': 'Notch',
+    'tailor_feasibility': 'Check Station', 'tailor_response': 'Predict Gauges',
+    'new_test_series': 'Make Series', 'add_series_test': 'Add Test',
+    'edit_series_test': 'Edit Test', 'remove_series_test': 'Remove Test',
+    'test_series': 'Test Series', 'sign_test_series': 'Sign Series',
+    'build_series_envelope': 'Envelope', 'check_series_envelope': 'Check Envelope',
+    'series_needs': 'Measuring Needs', 'pretest_exposure': 'Count Exposure',
+    'write_test_series': 'Write Series', 'read_test_series': 'Read Series',
+    'set_series_terms': 'Series Terms',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {
@@ -220,7 +286,10 @@ PARTS = {f'project.{name}': part for name, part in {
 #: picking them (Brandon, 2026-11-10; Edit, not the plot, holds the table, 2026-11-13);
 #: and modes are fitted on the fitting screen alone, the band fit left to scripts and
 #: to recomputing what it made (2026-11-14)
-UNOFFERED = frozenset({'project.add_solid_hole', 'project.place', 'project.reorder_solids',
+UNOFFERED = frozenset({
+                       # a source that changed is answered beside its finding
+                       'project.answer_changed_source',
+                       'project.add_solid_hole', 'project.place', 'project.reorder_solids',
                        # elements are moved by dragging them onto a group in the tree
                        'project.move_elements',
                        'project.delete_entities', 'project.solids', 'project.fit_modes',
@@ -237,7 +306,10 @@ UNOFFERED = frozenset({'project.add_solid_hole', 'project.place', 'project.reord
                        'project.truncate_data',
                        # an element is added in its family's Edit, by clicking its nodes
                        # in Add mode
-                       'project.add_element'})
+                       'project.add_element',
+                       # a step recorded by hand is typed as JSON, for a script or an agent;
+                       # an operation run inside a derivation records its own
+                       'project.add_derivation_step'})
 
 #: the operations on element groups that tie or merge two or more of them
 TWO_GROUPS = frozenset({'project.merge_element_groups', 'project.align_meshes',

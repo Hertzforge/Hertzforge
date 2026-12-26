@@ -136,6 +136,26 @@ def test_an_indexed_file_changed_after_issue_is_a_change(project, tmp_path):
         reports.print_page(project, {'name': name, 'anyway': True})
 
 
+def test_the_rest_of_the_project_does_not_change_an_issued_data_index(project, tmp_path):
+    """The index lists every file and derived object of the project, so another report or
+    another import after the issue changed the page of a report that had not changed."""
+    name = _identified(project, 'data_index')
+    _indexed(project, tmp_path)
+    issued = _issued(project, name, tmp_path)
+    another = project.generate_report('modal', name='Another one')
+    later = tmp_path / 'later.csv'
+    later.write_text('gain,9\n', encoding='utf-8')
+    project.index_file(str(later), 'later settings')
+    written = reports.export(project, {'name': name, 'path': str(tmp_path / 'same.html')})['path']
+    exported = Path(written).read_text(encoding='utf-8')
+    said = page_text(exported)
+    assert another not in said and 'later' not in said and 'settings.csv' in said
+    assert ri.content_hash(exported) == ri.content_hash(issued)
+    project.remove(another)
+    project.save(tmp_path / 'saved.hforge')
+    assert reports.print_page(hertzforge.load(tmp_path / 'saved.hforge'), {'name': name})['html']
+
+
 def test_text_written_like_a_stamp_is_still_content(project, tmp_path):
     """The stamp is on the block's own key, which a quote typed by the author
     cannot reach, so typed text cannot be hidden from the hash."""
@@ -155,7 +175,10 @@ def test_a_report_issued_before_the_page_had_one_theme_still_compares(project, t
     report = project[name]
     ri.mark_issued(report, 'issued')
     earlier = render_html(report, project, object_groups=project.object_groups)
+    # a page of then did not say who is not on record as naming the people authorizing it
+    earlier = ri._KEYED.sub(ri._without, earlier)
     ri.record_issue(report, earlier, b'%PDF', 'old.pdf')
+    del report.identity['record'][0]['form']     # which such a record never had
     report.identity['record'][0]['content'] = hashlib.sha256(earlier.encode()).hexdigest()
     project.save(tmp_path / 'old.hforge')
     back = hertzforge.load(tmp_path / 'old.hforge')

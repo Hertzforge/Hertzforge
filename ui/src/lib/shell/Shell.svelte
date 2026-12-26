@@ -6,16 +6,18 @@
 	import { onMount } from 'svelte';
 	import { getApp } from '$lib/app/state.svelte';
 	import { hasFileMenu, listenForDrops, listenForFileMenu, listenForOpenedFiles } from '$lib/project/files';
-	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import Acquire from '$lib/workspaces/Acquire.svelte';
 	import Analysis from '$lib/workspaces/Analysis.svelte';
+	import PaneGuard from './PaneGuard.svelte';
+	import Specify from '$lib/workspaces/Specify.svelte';
 	import Simulate from '$lib/workspaces/Simulate.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import { listenForUpdateMenu } from './updates';
 	import UpdateProgress from './UpdateProgress.svelte';
 	import DisplayWindow from './DisplayWindow.svelte';
 	import Report from '$lib/workspaces/Report.svelte';
+	import FrameNotices from './FrameNotices.svelte';
 	import Console from './Console.svelte';
 	import Rail from './Rail.svelte';
 	import RunLogPanel from '$lib/runlog/RunLogPanel.svelte';
@@ -41,6 +43,7 @@
 				if (e.origin !== location.origin) return;
 				if (e.data?.hertzforge === 'project') void app.project.join().then(() => simulation.changed(app));
 				if (e.data?.hertzforge === 'simulate') simulation.take(app, e.data.flags);
+				if (e.data?.hertzforge === 'simulate-shown') app.control.rest(!e.data.shown);
 			});
 			// the window sends the project and its flags again once the frame can hear them
 			window.parent?.postMessage({ hertzforge: 'simulation-ready' }, location.origin);
@@ -79,6 +82,7 @@
 	// shell takes up the empty project the connection starts with
 	$effect(() => {
 		if (app.config.popout || !app.analysis.isOpen) return;
+		void app.person.tell();
 		void app.units.sync();
 		void app.project.connected();
 	});
@@ -147,10 +151,22 @@
 		}
 	}
 
-	const info = $derived(workspaceInfo(app.workspace));
+	const info = $derived(app.info);
+	let work = $state<HTMLElement | null>(null);
+
+	/** Past the top bar and the rail: the workspace's first control, or the workspace itself. */
+	function toWorkspace() {
+		work?.focus();
+	}
+
+	/** A tab closed or read again loses what the project has not saved: the browser asks first. */
+	function onLeave(e: BeforeUnloadEvent) {
+		if (app.config.popout || app.config.embed || !app.project.summary?.modified) return;
+		e.preventDefault();
+	}
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onbeforeunload={onLeave} />
 <svelte:head>{#if !app.config.popout}<title>{info.title} | Hertzforge</title>{/if}</svelte:head>
 
 {#if app.config.popout}
@@ -159,16 +175,22 @@
 	<div class="embedded"><Acquire {app} /></div>
 {:else}
 <div class="shell">
-	<TopBar {app} />
+	<div class="head">
+		<button class="skip btn sm" data-testid="skip-link" onclick={toWorkspace}>Skip to the Workspace</button>
+		<TopBar {app} />
+		<FrameNotices {app} />
+	</div>
 	<div class="body" class:collapsed={app.railCollapsed} class:logged={app.runLog.shown && !app.runLog.windowed} class:alone={app.runLog.shown && !app.runLog.windowed && app.runLog.alone} style:--runlog-width="{app.runLog.width}px">
-		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} />{/if}
+		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} specify={app.specifyShown} onspecify={(on) => app.showSpecify(on)} />{/if}
 		<div class="workspace" hidden={app.runLog.shown && !app.runLog.windowed && app.runLog.alone}>
-			<div class="ws">
+			<div class="ws" role="main" tabindex="-1" aria-label={info.title} bind:this={work}>
 			{#if simulateOpened}<div class="kept" hidden={app.workspace !== 'simulate'}><Simulate {app} /></div>{/if}
 			{#if app.workspace === 'acquire'}
 				<Acquire {app} />
 			{:else if app.workspace === 'simulate'}
 				<!-- drawn above, where it stays -->
+			{:else if app.workspace === 'specify'}
+				<PaneGuard><Specify {app} /></PaneGuard>
 			{:else if app.workspace === 'report'}
 				<Report {app} />
 			{:else}
@@ -211,9 +233,36 @@
 
 	.shell {
 		display: grid;
-		grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
 		height: 100vh;
 		height: 100dvh;
+	}
+
+	.head {
+		position: relative;
+		min-width: 0;
+	}
+
+	/* the first stop of the page, seen only while it has the focus */
+	.skip {
+		position: absolute;
+		top: 6px;
+		left: 8px;
+		z-index: 30;
+	}
+
+	.skip:not(:focus) {
+		clip-path: inset(50%);
+		pointer-events: none;
+	}
+
+	.ws:focus {
+		outline: none;
+	}
+
+	.ws:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
 	}
 
 	.body {
@@ -267,7 +316,11 @@
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		overflow: hidden;
+		/* What a pane places without a place of its own (the hidden box of a switch far down a form) is held
+		   here. Held by the page, it makes the page taller than the window, and moving focus to it pushes
+		   the header out of sight. Clip, not hidden: a hidden box can still be scrolled by focus. */
+		position: relative;
+		overflow: clip;
 	}
 
 	.ws {

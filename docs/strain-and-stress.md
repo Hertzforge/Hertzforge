@@ -208,8 +208,8 @@ in an element that the field strains, the ratio there is minus infinity, and the
 the error and the mean are not finite.
 
 Both results are saved in the project. When the CPSD, the modes or either stress changes, the result
-is marked as out of date and can be refreshed. A result read from a simulated run stays labeled as
-simulated.
+is marked as out of date and can be refreshed. A stress is labeled as simulated when its modes were
+solved on a model or its response is simulated, and a comparison when either of its stresses is.
 
 From Python, with the field in one project and the test in another:
 

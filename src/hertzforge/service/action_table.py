@@ -61,6 +61,8 @@ _HISTORY = ('time_history',)
 _RECORDS = ('time_history', 'spectrum', 'frf', 'psd', 'coherence', 'multiple_coherence', 'srs',
             'specification')
 
+_ISSUE_IT = 'It is not issued; issue its derivation first'
+
 #: a core verb's object types, and why one of them may still not take it
 #: (`Project.verbs`'s predicates answer only yes or no). A reason of '' means
 #: the type is all it takes.
@@ -105,6 +107,16 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'compute_element_stress': (('element_shape_set',),
                                'Nothing says which modes it was read from: read it again'),
     'compare_element_stresses': (('element_stress',), ''),
+    'shape_profile': (
+        ('psd',), 'It is not one limit; take one over its records with Combine Sources'),
+    'shape_shock': (('srs',), 'It was not made by Shock Limit'),
+    # the specifications a derivation issued, by the kind a test module takes
+    'issued_specification': (('specification',), _ISSUE_IT),
+    'issued_shock_specification': (('shock_specification',), _ISSUE_IT),
+    'issued_transient_specification': (('transient_specification',), _ISSUE_IT),
+    'issued_sine_sweep_specification': (
+        ('sine_sweep_specification',),
+        f'{_ISSUE_IT}. The sines issued with a floor go with it to Mixed Mode'),
     'overload_check': (_HISTORY, 'No linked channel table gives its ranges'),
 }
 
@@ -157,6 +169,7 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.cmif': {'records': 'frf', 'modes': 'shapes'},
           # one channel read against a reference: the measured object's record
           'project.spec_chance': {'record': 'spectrum'},
+          'project.rms_check': {'record': 'spectrum'},
           'project.signature': {'record': 'before'},
           'project.srs_points': {'record': 'srs'},
           'project.replication_segments': {'record': 'history'},
@@ -186,6 +199,10 @@ RESIDUAL = {'project.synthesize_modal_frfs': 'source'}
 #: the actions that take an object whole whatever is picked under it, and why: every other
 #: action reads what is picked (`PICKED`, `PICKED_LISTS`)
 WHOLE = {
+    'project.set_test_duration': 'a time on test is the whole specification\'s',
+    'project.compare_revisions': 'a revision is compared whole, with every channel both have',
+    'project.set_number_of_shocks': 'a number of shocks is the whole specification\'s',
+    'project.same_channels': 'it pairs the names of all the channels of a source with the project\'s',
     'project.set_projection': 'it maps the DOFs of two sets onto each other, which modes do '
                               'not change',
     'project.expand': 'the modes it expands through are the ones its modal records name, and '
@@ -215,10 +232,57 @@ WHOLE = {
                                  'each time the report is drawn',
     'project.report_run_identity': 'it fills a field of the run itself',
     'project.sensors': 'it is the sheet of every sensor the table holds',
+    'project.add_environment_source': 'a source is hashed whole, so a change to any of it '
+                                      'shows; the operations that reduce it read the records '
+                                      'picked',
+    'project.issue_derivation': 'a specification is issued whole',
     'project.add_channels': 'it adds channels to the table',
     'project.add_controller_settings': 'a controller column belongs to every row of the table',
     'project.remove_controller_settings': 'a controller column belongs to every row of the '
                                           'table',
+    # Specify: an operation reads what it takes whole, and its hash in the derivation is of the
+    # whole object
+    **dict.fromkeys((
+        'project.check_feasibility', 'project.issue_to_random', 'project.issue_to_sine',
+        'project.issue_to_srs', 'project.issue_to_mixed', 'project.issue_to_mimo_random',
+        'project.issue_to_mimo_sine', 'project.issue_to_mimo_shock',
+        'project.issue_to_mimo_mixed', 'project.issue_to_mimo_twr',
+        'project.issue_to_playback',
+        'project.write_reference_folder', 'project.add_series_test',
+        'project.check_series_envelope'),
+        'a specification is checked, issued and handed on whole; one channel or record of it is '
+        'a setting of the form'),
+    **dict.fromkeys((
+        'project.derive_reference_matrix', 'project.derive_limit_rebuild',
+        'project.reference_from_levels', 'project.derive_table_reference',
+        'project.expand_field', 'project.preview_lab_test'),
+        'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
+    'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
+    **dict.fromkeys((
+        'project.shape_profile', 'project.workmanship_floor', 'project.add_margin',
+        'project.shape_shock', 'project.margin_shock', 'project.shape_sine',
+        'project.margin_sine', 'project.notch_sine', 'project.sweep_sine', 'project.mixed_specification',
+        'project.margin_on_tones'),
+        'a limit or a specification is shaped and given its margin whole, so every channel has '
+        'the same treatment'),
+    **dict.fromkeys((
+        'project.attach_article_model', 'project.tailor_notches', 'project.tailor_feasibility',
+        'project.tailor_response', 'project.tailor_controls', 'project.tailor_reference',
+        'project.tailor_levels'),
+        'an article model answers every control of a specification together'),
+    **dict.fromkeys((
+        'project.screen_data', 'project.screen_findings', 'project.apply_finding_action',
+        'project.suggest_reduction', 'project.reduce_data'),
+        'a record is screened and reduced whole, and a channel is left out by a finding\'s '
+        'action, which the derivation keeps'),
+    **dict.fromkeys((
+        'project.propose_shocks', 'project.suggest_shock_settings', 'project.screen_shocks',
+        'project.condition_shocks',
+        'project.reduce_shocks', 'project.limit_shocks', 'project.replicate_shock'),
+        'the channels are named in the form, and one left out is named with why, which the '
+        'derivation keeps'),
+    'project.track_sweep': 'the channel is named in the form, for every record read together',
+    'project.limit_sines': 'a limit is over every record of the sources named in the form',
 }
 
 #: the objects an action reads whole while it reads what is picked under the others, by the
@@ -233,6 +297,7 @@ WHOLE_OBJECTS = {
     'project.project_onto_basis': {'onto': 'the DOFs projected onto are every DOF of the '
                                            'target; Project onto Picked Channels takes the '
                                            'rows picked under a channel table'},
+    'project.rms_check': {'history': 'the check is of the channel of the spectrum picked'},
     'project.spec_chance': {'specification': _AT_ITS_CHANNEL},
     'project.signature': {'after': _AT_ITS_CHANNEL},
     'project.srs_points': {'requirement': _AT_ITS_CHANNEL},
@@ -565,6 +630,8 @@ NESTS: dict[str, tuple[str, ...]] = {
                                    'project.specification_areas'),
     'project.realizability': ('project.make_realizable', 'project.conditioning'),
     'project.convert_to_specification': ('project.derive_specification',),
+    'project.add_environment_event': ('project.edit_environment_event',
+                                      'project.remove_environment_event'),
     'project.sensors': ('project.set_sensor_model', 'project.calibration_check'),
     'project.set_control': ('project.add_controller_settings',
                             'project.remove_controller_settings'),
@@ -695,9 +762,14 @@ def _own_rows(project: Any, objects: list[str]) -> list[dict[str, Any]]:
     units = [getattr(project[n], 'units_defined', None) for n in objects
              if projects.kind_of(project[n]) != 'time_comparison']
     if any(u is not None for u in units):
-        rows.append(_row('self.units', 'Units', 'self', '' if one else 'Select one object'))
+        issued = project.issued_as(one) if one else None
+        rows.append(_row('self.units', 'Units', 'self', 'Select one object' if not one else
+                         f'It is issued, as revision {issued[1]}, and does not change'
+                         if issued else ''))
+    # what is issued, or was made by a step, is not made again from here
     rows.append(_row('self.recompute', 'Recompute', 'self',
-                     '' if any(n in stale for n in objects) else 'Nothing here is out of date'))
+                     next(filter(None, map(project.refresh_refusal, filter(stale.get, objects))), '')
+                     if any(n in stale for n in objects) else 'Nothing here is out of date'))
     if len(objects) > 1:
         rows.append(_row('self.link', 'Link', 'self'))
     not_grouped = '' if grouped else 'It is in no group' if one else 'Select one object'
@@ -717,7 +789,8 @@ def _project_rows(project: Any) -> list[dict[str, Any]]:
     return [_row('self.open', 'Open', 'self'), _row('self.import', 'Import', 'self'),
             _row('self.save', 'Save', 'self'),
             _row('self.recompute_all', 'Recompute All', 'self',
-                 '' if project.stale() else 'Nothing is out of date')]
+                 '' if any(not project.refresh_refusal(n) for n in project.stale())
+                 else 'Nothing is out of date that can be recomputed')]
 
 
 def _fit_refusal(project: Any, names: list[str], records: dict[str, list[int]]) -> str:
@@ -775,6 +848,38 @@ SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
 #: of those, the ones that read their histories together and take one geometry beside
 #: them, as the param named: the nodes already placed (`Project.motion_sensors`)
 GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
+#: operations on one set of spectra that also take several picked together as one set, all PSDs
+#: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
+SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
+# combining, shaping and margins for a random event
+SEVERAL_SPECTRA['project.combine_sources'] = 'derivation'
+# specify, several shakers (ops_specify_mimo): the matrices of an event, averaged
+SEVERAL_SPECTRA |= {'project.derive_reference_matrix': 'derivation',
+                    'project.derive_limit_rebuild': 'derivation'}
+
+
+def _spectra_row(op: Operation, names: list[str], kinds: list[str],
+                 records: dict[str, list[int]]) -> dict[str, Any] | None:
+    """The row of an operation in `SEVERAL_SPECTRA` for several objects picked, filled as
+    `_several_row` fills one; no row unless they are two or more of one kind it takes, and at
+    most one derivation."""
+    beside = SEVERAL_SPECTRA[op.id]
+    param = {p.name: p for p in op.params}
+    records_of = [n for n, kind in zip(names, kinds, strict=True) if kind in param[beside].kinds]
+    spectra = [n for n in names if n not in records_of]
+    found = {kind for n, kind in zip(names, kinds, strict=True) if n in spectra}
+    if len(records_of) > 1 or len(spectra) < 2 or len(found) != 1 \
+            or not found <= set(param['source'].kinds):
+        return None
+    fill = {'source': spectra[0], 'more': '\n'.join(spectra[1:]),
+            'records': picks_text(records.get(spectra[0], [])),
+            'more_records': '\n'.join(picks_text(records.get(n, [])) for n in spectra[1:])}
+    if records_of:
+        fill[beside] = records_of[0]
+    fill = {**{p.name: '' for p in _object_params(op) if p.optional}, **fill}
+    # a matrix is read whole, so its operations have no records to fill
+    fill = {name: value for name, value in fill.items() if name in param}
+    return _op_row(op, fill=fill, omit=list(fill))
 
 
 def _several_row(op: Operation, names: list[str], kinds: list[str],
@@ -871,6 +976,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             if several is not None:
                 rows.append(several)
             continue
+        if fill is None and op.id in SEVERAL_SPECTRA and len(chosen) > 1:
+            several = _spectra_row(op, names, kinds, records)
+            if several is not None:
+                rows.append(several)
+            continue
         if fill is None:
             # a geometry an operation reads through an object is no param of its own
             read = [k for k in kinds if k != 'geometry'] if op.id in READS else kinds
@@ -929,8 +1039,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # first one's name, renamed in the tree like anything else
                 fill[param.name] = ''
                 unasked.append(param.name)
-            elif op.id in SEVERAL_HISTORIES and param.name in ('more', 'more_records'):
-                # one history picked: there are no more
+            elif (op.id in SEVERAL_HISTORIES or op.id in SEVERAL_SPECTRA) \
+                    and param.name in ('more', 'more_records'):
+                # one picked: there are no more
                 fill[param.name] = ''
                 unasked.append(param.name)
             elif param.name in PICKED_ONE and param.type == 'integer':
@@ -1511,9 +1622,11 @@ _BESIDE = {'shape_set': ('geometry', 'channel_table'), 'element_shape_set': ('ge
 def _more(project: Any, kinds: list[str], names: list[str]) -> list[str]:
     """The kinds of object the project holds that the selection could do more with, for one
     line under its actions: which objects to pick is learned there, and what they do is
-    offered once they are picked."""
+    offered once they are picked. What only Specify offers is no reason to pick: its own
+    screens ask for its objects, and no module with this table has the action."""
     from .server import OPERATIONS
 
+    offered = [op for op in _rows_of(OPERATIONS) if verbs.modules_of(op) != ('specify',)]
     held = dict.fromkeys(projects.kind_of(obj) for _name, obj in project.items())
     counts = {kind: sum(projects.kind_of(obj) == kind for _name, obj in project.items())
               for kind in held}
@@ -1533,7 +1646,7 @@ def _more(project: Any, kinds: list[str], names: list[str]) -> list[str]:
                        and (_kinds_fit(op, joined) or kind != 'geometry' and op.id in READS
                             # a geometry it reads through another object is no param of its own
                             and _kinds_fit(op, [one for one in joined if one != 'geometry']))
-                       for op in _rows_of(OPERATIONS))):
+                       for op in offered)):
             found.append(kind)
     return found
 

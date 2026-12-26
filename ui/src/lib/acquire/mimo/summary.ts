@@ -4,6 +4,7 @@
  * the stores hold.
  */
 
+import { counted } from '$lib/viz/format';
 import type { LawEntry, MimoReferenceResult, MimoValidation } from '$lib/protocol/mimo';
 import type { SetupStatus } from '../actions';
 import type { EffectiveSpace, MimoDraft, MimoSection, TestChannels } from './mimoSetup';
@@ -25,8 +26,8 @@ export interface SummaryInputs {
 	/** The reference request's answer for the draft as it stands, or null. */
 	ref: MimoReferenceResult | null;
 	refBusy: boolean;
-	/** The reference a setup opened or seeded from the project brought (the `field` method), held by the screen. */
-	held?: boolean;
+	/** Where the reference a setup opened or seeded from the project brought (the `field` method) came from, while the screen holds it. */
+	held?: string | null;
 	law: LawEntry | null;
 	lawsLoaded: boolean;
 	/** The dry run for the setup as it stands, or null. */
@@ -77,9 +78,9 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		const r = x.ref;
 		const method = d.reference.method;
 		let state = METHOD_WORDS[method];
-		if (method === 'field' && x.held) state += ', held from the setup opened or the seed taken';
+		if (method === 'field' && x.held) state = x.held;
 		else if (x.refBusy) state += ', being built';
-		else if (r?.ok && r.reference) state += `: ${r.labels.length} by ${r.labels.length} on ${r.lines} lines`;
+		else if (r?.ok && r.reference) state += `: ${r.labels.length} by ${r.labels.length} on ${counted(r.lines, 'line')}`;
 		else if (r && !r.ok) state += ', not accepted';
 		else state += ', not built yet';
 		if (method === 'import' && !d.reference.importPath.trim()) missing.push('Give the path of the reference to import.');
@@ -87,7 +88,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		else if (method === 'import' && !r && !x.refBusy) missing.push('Import the reference.');
 		else if (r && !r.ok && r.psd.violations > 0 && r.psd.repair && !r.psd.repair_accepted) missing.push('Accept the repair, or change the pairs that cannot hold.');
 		if (method === 'rigid' && !x.space.response) missing.push('Give the sensor geometry; the fit sets the six degrees of freedom.');
-		if (r?.ok && r.labels.length && r.labels.length !== x.labels.length) missing.push(`The reference has ${r.labels.length} rows and the test controls ${x.labels.length}; they must match.`);
+		if (r?.ok && r.labels.length && r.labels.length !== x.labels.length) missing.push(`The reference has ${counted(r.labels.length, 'row')} and the test controls ${x.labels.length}; they must match.`);
 		const n = x.counts.reference.errors;
 		if (n > 0 && !missing.length) missing.push(fixWords(n));
 		out.push({ section: 'reference', title: 'Reference', state, missing, errors: n, warnings: x.counts.reference.warnings });

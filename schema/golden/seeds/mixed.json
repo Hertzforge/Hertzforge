@@ -1,11 +1,11 @@
 {
  "config": {
-  "title": "Seeded Mixed Mode",
+  "title": "Floor, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-   "document": "Example procedure",
+   "document": "Floor, not issued",
    "clause": "3.1"
   },
   "record": {
@@ -298,6 +298,14 @@
    {
     "path": "exclusion_hz",
     "value": 32.0
+   },
+   {
+    "path": "title",
+    "value": "Floor, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Floor, not issued"
    }
   ],
   "protective": [
@@ -322,6 +330,140 @@
      "object": "Tones",
      "checksum": "cb3a5483543a84aa4ae003a6a88c40a2abfe4ba9e275a1fdd03513924c40900c"
     }
+   ],
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Floor\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "exclusion_hz",
+    "notes",
+    "parts.*.abort_db",
+    "parts.*.alarm_db",
+    "parts.*.amplitude_g",
+    "parts.*.breakpoints.*.abort_db",
+    "parts.*.breakpoints.*.alarm_db",
+    "parts.*.breakpoints.*.freq_hz",
+    "parts.*.breakpoints.*.psd_g2_hz",
+    "parts.*.breakpoints.*.slope_db_oct",
+    "parts.*.enabled",
+    "parts.*.id",
+    "parts.*.kind",
+    "parts.*.level_g2_hz",
+    "parts.*.name",
+    "parts.*.profile",
+    "parts.*.profile.abort_db",
+    "parts.*.profile.alarm_db",
+    "parts.*.profile.label",
+    "parts.*.profile.rows.*.abort_db",
+    "parts.*.profile.rows.*.alarm_db",
+    "parts.*.profile.rows.*.freq_hz",
+    "parts.*.profile.rows.*.quantity",
+    "parts.*.profile.rows.*.value",
+    "parts.*.schedule.band_hz",
+    "parts.*.schedule.direction",
+    "parts.*.schedule.end.cycles",
+    "parts.*.schedule.end.duration_s",
+    "parts.*.schedule.end.seconds",
+    "parts.*.schedule.end.sweeps",
+    "parts.*.schedule.freq_hz",
+    "parts.*.schedule.kind",
+    "parts.*.schedule.of",
+    "parts.*.schedule.rate.hz_per_s",
+    "parts.*.schedule.rate.law",
+    "parts.*.schedule.rate.oct_per_min",
+    "parts.*.schedule.ratio",
+    "parts.*.schedule.start_hz",
+    "parts.*.width_hz",
+    "parts.*.width_share",
+    "parts.*.window.off_s",
+    "parts.*.window.on_s",
+    "schedule.full_level_s",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.fs_hz",
+    "acquisition.n_avg",
+    "acquisition.n_pts",
+    "acquisition.tick_ms",
+    "article",
+    "control.composite",
+    "control.control_dof",
+    "control.floor_settle_s",
+    "control.law.floor.id",
+    "control.law.floor.params",
+    "control.law.tones.id",
+    "control.law.tones.params",
+    "control.level_ramp_s",
+    "control.part_ramp_s",
+    "control.soft_start_db",
+    "control.soft_start_relax_db",
+    "control.tracking.hz",
+    "control.tracking.kind",
+    "control.weights.*.channel",
+    "control.weights.*.weight",
+    "feasibility.crest_factor",
+    "feasibility.moving_mass_lb.armature",
+    "feasibility.moving_mass_lb.drive_adapter",
+    "feasibility.moving_mass_lb.fixturing",
+    "feasibility.moving_mass_lb.slip_table",
+    "feasibility.moving_mass_lb.test_article",
+    "feasibility.shaker",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "record.streams",
+    "schedule.levels.*.db",
+    "schedule.levels.*.dwell_s",
+    "schedule.mode",
+    "specification.clause"
+   ],
+   "never": [
+    "control.coherence_floor",
+    "control.damping",
+    "control.drive_abort_vrms",
+    "control.drive_ceiling_vrms",
+    "control.law_guards.floor.law_budget",
+    "control.law_guards.floor.law_misses",
+    "control.law_guards.floor.max_change_db",
+    "control.law_guards.tones.divergence_s",
+    "control.law_guards.tones.fault_debounce_ticks",
+    "control.law_guards.tones.law_budget",
+    "control.law_guards.tones.law_misses",
+    "control.law_guards.tones.max_rise_db_per_s",
+    "control.law_guards.tones.max_step_db",
+    "control.max_lines_out",
+    "control.max_loops_out",
+    "control.max_sigma",
+    "control.pretest.averages",
+    "control.pretest.level_db",
+    "control.pretest.max_vrms",
+    "control.pretest.shaped",
+    "control.pretest.start_vrms",
+    "control.review_after_sysid",
+    "control.shutdown_ramp_s",
+    "control.trust_coherence",
+    "control.trust_h_floor_frac",
+    "limits.channels.*.channel",
+    "limits.channels.*.kind",
+    "limits.channels.*.rows.*.ceiling",
+    "limits.channels.*.rows.*.freq_hz",
+    "limits.drive_vpk_abort",
+    "limits.drive_vpk_ceiling",
+    "limits.kinematic_monitor"
    ]
   }
  }

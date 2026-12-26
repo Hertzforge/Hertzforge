@@ -17,6 +17,7 @@
 		setup: { schedule: ShockDraft['schedule']; spacing: ShockDraft['spacing'] };
 		locked: boolean;
 		fieldErrors: FieldErrors;
+		fieldWarnings: FieldErrors;
 		check: { derived: { spacing_s: number; call_budget_s: number } | null } | null;
 		checkedKey: string;
 		key: string;
@@ -34,6 +35,7 @@
 	const locked = $derived(shock.locked);
 	const E = $derived(shock.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
+	const W = $derived(shock.fieldWarnings);
 	const dry = $derived(shock.check && shock.checkedKey === shock.key ? shock.check.derived : null);
 	const total = $derived(s.levels.reduce((n, l) => n + (Number.isFinite(l.pulses) ? l.pulses : 0), 0));
 	const tableErrors = $derived(Object.entries(E).filter(([k]) => k === 'schedule.levels' || k === 'schedule.pulses' || /^schedule\.levels\.\d+/.test(k)).flatMap(([, v]) => v));
@@ -116,9 +118,9 @@
 			<div class="aq-head"><h2 id="sc-sp">Time Between Pulses</h2></div>
 			<p class="aq-lead aq-small">The time between pulses is at least the largest of the three. It also sets the control law's time budget.</p>
 			<div class="aq-fields">
-				<NumberField id="sc-cool" label="Cooling" unit="s" step={0.5} min={0} bind:value={d.spacing.cooling_s} errors={errs('spacing.cooling_s')} disabled={locked} testid="shock-cooling" help="For the shaker and the amplifier between pulses." />
-				<NumberField id="sc-set" label="Settling" unit="s" step={0.1} min={0} bind:value={d.spacing.settling_s} errors={errs('spacing.settling_s')} disabled={locked} testid="shock-settling" help="For the table to come to rest." />
-				<NumberField id="sc-cmp" label="Computing" unit="s" step={0.05} min={0} bind:value={d.spacing.compute_s} errors={errs('spacing.compute_s')} disabled={locked} testid="shock-compute" help="For the next drive to be computed and checked." />
+				<NumberField id="sc-cool" label="Cooling" unit="s" step={0.5} min={0} bind:value={d.spacing.cooling_s} errors={errs('spacing.cooling_s')} warnings={W['spacing.cooling_s'] ?? []} disabled={locked} testid="shock-cooling" help="For the shaker and the amplifier between pulses." />
+				<NumberField id="sc-set" label="Settling" unit="s" step={0.1} min={0} bind:value={d.spacing.settling_s} errors={errs('spacing.settling_s')} warnings={W['spacing.settling_s'] ?? []} disabled={locked} testid="shock-settling" help="For the table to come to rest." />
+				<NumberField id="sc-cmp" label="Computing" unit="s" step={0.05} min={0} bind:value={d.spacing.compute_s} errors={errs('spacing.compute_s')} warnings={W['spacing.compute_s'] ?? []} disabled={locked} testid="shock-compute" help="For the next drive to be computed and checked." />
 			</div>
 			{#if dry}
 				<p class="aq-small derived" data-testid="shock-spacing">Time between pulses: <span class="num">{formatNumber(dry.spacing_s, 3)} s</span>. The law's time budget: <span class="num">{formatNumber(dry.call_budget_s * 1000, 3)} ms</span> a call.</p>

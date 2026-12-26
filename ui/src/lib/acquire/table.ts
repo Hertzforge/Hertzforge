@@ -27,6 +27,9 @@ export function newRow(index: number, role: ChannelRole): ChannelRow {
 	};
 }
 
+/** An enabled control with no abort limit of its own: nothing in the table trips on it. */
+export const withoutLimits = (r: ChannelRow): boolean => r.enabled && r.role === 'control' && r.abort.accel_g === null && r.abort.velocity_ips === null && r.abort.displacement_mil === null;
+
 export function nextIndex(rows: ChannelRow[]): number {
 	return rows.reduce((m, r) => Math.max(m, Number.isFinite(r.index) ? r.index : 0), 0) + 1;
 }
@@ -111,7 +114,7 @@ const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 	control_group_gap: 'control_group'
 };
 
-/** Findings that only inform: nothing to fix (a drive row's sensitivity and range are advisory). */
+/** Findings that only inform: nothing to fix on this screen (a drive row's range is checked when a hardware station arms). */
 const ADVISORY = new Set<ReportItem['reason']>(['drive_channel_present']);
 
 /**
@@ -132,7 +135,7 @@ export interface RowFinding {
 
 /**
  * Findings per row index, and those about the whole table. Advisory notes the operator cannot
- * act on (a drive row's sensitivity being advisory) are kept, as warnings.
+ * act on here (that a hardware station checks a drive row's range at arming) are kept, as warnings.
  */
 export function rowFindings(report: ValidationReport | null): { rows: Map<number, RowFinding[]>; table: RowFinding[] } {
 	const rows = new Map<number, RowFinding[]>();
@@ -166,7 +169,7 @@ const FIELD_WORDS: Record<keyof ChannelRow, string> = {
 	range_max: 'range',
 	polarity: 'polarity',
 	control_group: 'control group',
-	abort: 'abort limits',
+	abort: 'measured-level abort',
 	node: 'node',
 	direction: 'direction',
 	channel_type: 'channel type',

@@ -13,7 +13,7 @@
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, ParamOption, StationClass } from '$lib/protocol/types';
+import type { ChannelRow, ParamOption, SpectrumView, StationClass } from '$lib/protocol/types';
 import type {
 	LawEntry,
 	LawsListResult,
@@ -23,6 +23,7 @@ import type {
 	MimoReportResult,
 	MimoRigidResult,
 	MimoSetup,
+	MimoSetupDryRunResult,
 	MimoSetupResult,
 	MimoOverrideReason,
 	MimoStatus,
@@ -31,16 +32,18 @@ import type {
 import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
-import { LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
+import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
+import { sameTie, tieOf, untiedWords } from '../controlTie';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { lawWireParams } from '../law/lawForm';
 import {
 	breakpointParams,
 	byKey,
+	NUMBER,
 	canonical,
 	channelErrors,
 	controlledLabels,
@@ -65,6 +68,8 @@ import {
 	type MimoSection,
 	type ReferenceMethod
 } from './mimoSetup';
+import { headed } from '../setupFiles/setupFile';
+import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
 import { noMoreBursts } from '../model/model';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 
@@ -105,7 +110,8 @@ export function loadMimoSetup(raw: string | null): MimoDraft {
 	const base = defaultMimoSetup();
 	if (!raw) return base;
 	try {
-		const saved = JSON.parse(raw, nanIn) as Partial<MimoDraft>;
+		const saved = JSON.parse(raw, nanIn) as Partial<MimoDraft> & { [MARK]?: unknown };
+		delete saved[MARK];
 		const out = { ...base, ...saved } as MimoDraft;
 		out.space = { ...base.space, ...(saved.space ?? {}) };
 		out.reference = { ...base.reference, ...(saved.reference ?? {}) };
@@ -125,6 +131,8 @@ export function loadMimoSetup(raw: string | null): MimoDraft {
 
 export interface MimoOptions {
 	local?: Storage | null;
+	/** Where a reference that came with a setup is kept across a reload. */
+	shelf?: ReferenceShelf | null;
 	/** Delay before a dry run or a reference build after an edit, ms. */
 	checkDelayMs?: number;
 	/** A display window observes: it keeps no draft and checks nothing. */
@@ -169,8 +177,17 @@ export class MimoState {
 	refKey = $state('');
 	refBusy = $state(false);
 	rigid = $state.raw<MimoRigidResult | null>(null);
-	/** The reference a setup opened from the project or a run brought; not kept across a reload. */
+	/** The reference a setup opened from the project, a run or a seed brought. */
 	openedReference = $state.raw<MimoReference | null>(null);
+	/** The views the last dry run drew of a held reference, and which one it drew. */
+	private drawn = $state.raw<{ of: MimoReference; views: SpectrumView[] } | null>(null);
+	/** Which one it is on the shelf, kept with the draft so that a reload finds it again; null when none came. */
+	private openedId = $state.raw<string | null>(null);
+	/** It is being read back after a reload. */
+	readingReference = $state(false);
+	private readonly shelf: ReferenceShelf | null;
+	/** The DOFs of the controls it was given for, in its order, and those of its virtual space. */
+	private openedFor = $state.raw<string[]>([]);
 	rigidKey = $state('');
 	/** The setup this screen applied: the run it made and the setup's key. */
 	held = $state.raw<{ runId: string | null; key: string } | null>(null);
@@ -205,7 +222,11 @@ export class MimoState {
 		this.localStore = options.local === undefined ? storageOf('localStorage') : options.local;
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
-		this.setup = loadMimoSetup(read(this.localStore, SETUP_KEY));
+		this.shelf = options.shelf === undefined ? (this.localStore ? browserShelf() : null) : options.shelf;
+		const kept = read(this.localStore, SETUP_KEY);
+		this.setup = loadMimoSetup(kept);
+		const mark = markIn(kept, MARK);
+		if (mark) void this.readBack(mark);
 		this.model = new StoredModel(this.modelHost());
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
@@ -308,10 +329,13 @@ export class MimoState {
 		return (this.laws ?? []).filter((l) => l.world === 'mimo');
 	}
 
+	/** The table's controls by their DOFs, in order, and the operator's virtual ones: what a reference is held for. */
+	readonly tie = $derived([...tieOf(this.channels.controls.map((r) => r.index), this.rows), ...(this.setup.space.kind === 'virtual' ? this.setup.space.dofs : [])]);
+
 	/** What the reference request is for the draft as it stands, as a key. */
 	readonly refInputKey = $derived.by(() => {
 		const d = this.setup;
-		if (d.reference.method === 'import') return canonical({ m: 'import', p: d.reference.importPath.trim(), q: d.reference.importPairPath.trim(), g: [d.estimation.fs_hz, d.estimation.n_pts], r: d.reference.acceptRepair, u: d.reference.unit, v: d.reference.previewPair });
+		if (d.reference.method === 'import') return canonical({ m: 'import', p: d.reference.importPath.trim(), q: d.reference.importPairPath.trim(), g: [d.estimation.fs_hz, d.estimation.n_pts], r: d.reference.acceptRepair, u: d.reference.unit, v: d.reference.previewPair, c: tieOf(this.channels.controls.map((r) => r.index), this.rows) });
 		if (d.reference.method === 'field') return '';
 		return canonical({ m: 'bp', p: breakpointParams(d, this.labels) });
 	});
@@ -319,23 +343,58 @@ export class MimoState {
 	/** The reference for the setup, when the service's answer is for the draft as it stands, or
 	 * the one a setup opened from the project or a run brought (the `field` method). */
 	get reference(): MimoReference | null {
-		if (this.setup.reference.method === 'field' && this.openedReference) return this.openedReference;
+		if (this.setup.reference.method === 'field') return this.untied ? null : this.openedReference;
 		return this.ref && this.refKey === this.refInputKey ? this.ref.reference : null;
 	}
 
 	/**
 	 * Fill the draft from a setup opened from the project or a run (`fromMimoSetup`). Only the
 	 * draft changes: it is checked by the service's dry run as a typed one is, and applied, armed or
-	 * started only by the operator.
+	 * started only by the operator. The reference is for the controls `controls` names, the draft's
+	 * own where nothing else is said.
 	 */
-	openSetup(draft: MimoDraft, reference: MimoReference): void {
+	openSetup(draft: MimoDraft, reference: MimoReference, controls?: string[]): void {
 		this.setup = draft;
+		this.openedReference = reference;
+		this.openedFor = controls ?? this.tie;
+		this.readingReference = false;
+		this.openedId = shelve(this.shelf, SETUP_KEY, reference);
+	}
+
+	/** The held reference as the dry run drew it, on the run's lines; none until one has. */
+	get heldViews(): SpectrumView[] {
+		return this.setup.reference.method === 'field' && this.drawn && this.drawn.of === this.openedReference ? this.drawn.views : [];
+	}
+
+	/** A reloaded screen has the reference its draft held, for the controls it was given for. */
+	private async readBack(mark: HeldMark): Promise<void> {
+		this.openedId = mark.id;
+		this.openedFor = mark.controls;
+		this.readingReference = true;
+		const reference = await takeDown(this.shelf, SETUP_KEY, mark);
+		// a setup opened meanwhile brought its own
+		if (this.openedId !== mark.id || !this.readingReference) return;
+		this.readingReference = false;
 		this.openedReference = reference;
 	}
 
-	readonly wire = $derived<MimoSetup | null>(
-		toWireSetup(this.setup, { rows: this.rows, space: this.space, reference: this.reference, law: this.law })
-	);
+	/** The controls the held reference is not for any more, and the ones the draft has; null while it is for them. */
+	get untied(): { was: string[]; now: string[] } | null {
+		return this.setup.reference.method === 'field' && this.openedReference && !sameTie(this.openedFor, this.tie) ? { was: this.openedFor, now: this.tie } : null;
+	}
+
+	/** The operator has seen where each row of the held reference would go: it is for the draft's controls from here on. */
+	keepReference(): boolean {
+		const u = this.untied;
+		if (!u || this.locked || u.was.length !== u.now.length) return false;
+		this.openedFor = u.now;
+		return true;
+	}
+
+	readonly wire = $derived.by((): MimoSetup | null => {
+		const setup = toWireSetup(this.setup, { rows: this.rows, space: this.space, reference: this.reference, law: this.law });
+		return setup && headed(setup, this.acq.origins.mimo_random);
+	});
 	readonly key = $derived(this.wire ? canonical(this.wire) : '');
 
 	readonly local = $derived.by((): FieldErrors => {
@@ -373,9 +432,12 @@ export class MimoState {
 	/** Findings by key: the editor's own, the dry run's, and the reference request's. */
 	get fieldErrors(): FieldErrors {
 		const fromCheck = this.check && this.checkedKey === this.key ? byKey(this.checkErrors, this.wire) : {};
+		// a field left blank is one error: the service says the same of it again
+		for (const key of Object.keys(fromCheck)) if (this.local[key]?.includes(NUMBER)) delete fromCheck[key];
 		const fromRef = this.ref && this.refKey === this.refInputKey ? byKey(this.ref.errors, null) : {};
 		const fromRigid = this.setup.reference.method === 'rigid' && this.rigid && !this.rigid.ok ? byKey(this.rigid.errors, null) : {};
-		return mergeErrors(mergeErrors(this.local, fromCheck), mergeErrors(fromRef, fromRigid));
+		const held: FieldErrors = this.untied ? { reference: [untiedWords(this.untied.was, this.untied.now)] } : {};
+		return mergeErrors(mergeErrors(mergeErrors(this.local, held), fromCheck), mergeErrors(fromRef, fromRigid));
 	}
 
 	get fieldWarnings(): FieldErrors {
@@ -408,9 +470,12 @@ export class MimoState {
 
 	/** Why Apply and Start wait, in words, or null. */
 	get pending(): string | null {
+		if (this.untied) return untiedWords(this.untied.was, this.untied.now);
 		if (!this.reference) {
 			if (this.refBusy) return 'The reference is being built.';
+			if (this.setup.reference.method === 'field' && this.openedId) return this.readingReference ? READING_REFERENCE : LOST_REFERENCE;
 			if (this.setup.reference.method === 'field') return 'Import the reference built from field data first.';
+			if (this.setup.reference.method === 'import' && this.ref?.reference) return 'Import the reference again: the file, the lines or the controls changed since it was read.';
 			return 'The setup needs its reference first.';
 		}
 		return null;
@@ -475,7 +540,7 @@ export class MimoState {
 			'start a new run',
 			this.pending ?? errorWords ?? (status === 'changed' ? 'The setup changed; apply it to start a new run from it.' : status === 'unread' ? 'The run had another setup than this screen shows; apply this one to start a new run from it.' : null)
 		);
-		return { apply, arm: hidden, override: hidden, start, proceed, level: hidden, mode: hidden, stop, abort, reset };
+		return holdForLimits({ apply, arm: hidden, override: hidden, start, proceed, level: hidden, mode: hidden, stop, abort, reset }, this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -668,17 +733,19 @@ export class MimoState {
 		return $effect.root(() => {
 			$effect(() => {
 				const snapshot = $state.snapshot(this.setup);
-				untrack(() => write(this.localStore, SETUP_KEY, JSON.stringify(snapshot, nanOut)));
+				const mark = this.openedId ? { [MARK]: { id: this.openedId, controls: this.openedFor } } : {};
+				untrack(() => write(this.localStore, SETUP_KEY, JSON.stringify({ ...snapshot, ...mark }, nanOut)));
 			});
 			this.model.watch();
 			$effect(() => {
 				// Every drive and control row has its settings; matrices follow the channels.
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.role, r.enabled, r.index]);
+				const held = this.acq.draftsHeld;
 				// The grids also follow the degrees of freedom named and the virtual drives.
 				void [this.setup.space.dofs.length, this.setup.space.kind, this.setup.space.driveOn];
 				untrack(() => {
-					if (this.locked) return;
+					if (this.locked || held) return;
 					ensureSettings(rows, this.setup);
 					const t = testChannels(rows, this.setup);
 					shapeSpace(this.setup, t.controls.length, t.drives.length);
@@ -903,11 +970,13 @@ export class MimoState {
 		const setup = this.wire;
 		if (!this.connected || !setup) return null;
 		const key = this.key;
+		const of = this.setup.reference.method === 'field' ? this.openedReference : null;
 		const seq = ++this.checkSeq;
 		this.checking = true;
 		try {
-			const res = await this.control.request<{ validation: MimoValidation }>('mimo_random.setup', { setup, dry_run: true });
+			const res = await this.control.request<MimoSetupDryRunResult>('mimo_random.setup', { setup, dry_run: true });
 			if (seq === this.checkSeq) {
+				this.drawn = of && { of, views: res.reference?.views ?? [] };
 				this.check = res.validation;
 				this.checkedKey = key;
 			}

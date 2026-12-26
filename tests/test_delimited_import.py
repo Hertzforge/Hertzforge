@@ -282,14 +282,14 @@ def test_a_missing_sample_is_kept_as_nan_and_named(tmp_path):
     assert not np.isnan(history.ordinate[0]).any()
     [note] = [n for n in notes if 'missing sample' in n]
     assert note == ('run.csv: Force has 3 missing samples of 16 (the first at '
-                    'sample 6, 0.000976562 s), kept as NaN')
+                    'sample 6, 0.000976562 s), kept as missing')
     one = list(lines)
     clean = _text(_csv(tmp_path, samples=16, name='one.csv')[0]).splitlines()
     one[6], one[9] = clean[6], clean[9]
     _history, notes = _read(_write(tmp_path, '\n'.join(one), name='one.csv'))
     assert [n for n in notes if 'missing sample' in n] == [
         ('one.csv: Force has 1 missing sample of 16 (the first at sample 11, '
-         '0.00195312 s), kept as NaN')]
+         '0.00195312 s), kept as missing')]
     with pytest.raises(ValueError, match='line 7: Force has a missing sample'):
         read_delimited(path, missing='refuse')
 
@@ -516,7 +516,7 @@ def test_channel_health_by_hand():
     assert found[3].dead and found[3].missing == 1
     assert found[3].describe('C', [0.0, 0.5, 1.0, 1.5], 'g') == (
         'C has 1 missing sample of 4 (the first at sample 2, 0.5 s), kept as '
-        'NaN; C is constant at 2 g over every present sample: a dead or '
+        'missing; C is constant at 2 g over every present sample: a dead or '
         'unconnected channel')
     assert channel_health(np.array([[5.0]])) == [], 'one sample cannot vary'
     assert channel_health(np.array([[5.0, 5.0]]))[0].dead, 'two can'

@@ -281,6 +281,9 @@ pub struct FinderConfig {
     pub series: Vec<SeriesReference>,
     /// The ceiling: this share of the highest response of the series, in amplitude.
     pub ceiling_share: f64,
+    /// The ceiling a person typed for this article and this run, as the same share: nothing
+    /// is planned, asked for or played above it. `None` where no person has to type one.
+    pub typed_share: Option<f64>,
     /// The levels, dB under the ceiling, rising, the last 0 or under.
     pub ladder_db: Vec<f64>,
     pub burst: BurstSettings,
@@ -322,6 +325,7 @@ impl FinderConfig {
             drives,
             series,
             ceiling_share: DEFAULT_CEILING_SHARE,
+            typed_share: None,
             ladder_db: DEFAULT_LADDER_DB.to_vec(),
             burst: BurstSettings {
                 law: BurstLaw::Series(default_mimo_choice()),
@@ -523,6 +527,11 @@ impl FinderConfig {
         need(
             self.ceiling_share > 0.0 && self.ceiling_share <= 1.0,
             "the ceiling is a share of the highest response asked for, above 0 and at most 1",
+        )?;
+        need(
+            self.typed_share
+                .is_none_or(|t| finite(t) && self.ceiling_share <= t),
+            "the ceiling of the plan is over the one a person typed for the article",
         )?;
         // Exposure is a power over the ceiling's; so near zero it can not be worked out, and
         // a budget that is not a number holds nothing back.

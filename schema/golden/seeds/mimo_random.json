@@ -1,11 +1,11 @@
 {
  "config": {
-  "title": "Seeded MIMO Random",
+  "title": "Field Reference, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "the golden run folder",
   "specification": {
-   "document": "Example procedure",
+   "document": "Field Reference, not issued",
    "clause": "4.1"
   },
   "channels": {
@@ -1057,6 +1057,14 @@
      3.0,
      3.0
     ]
+   },
+   {
+    "path": "title",
+    "value": "Field Reference, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Field Reference, not issued"
    }
   ],
   "protective": [
@@ -1096,13 +1104,322 @@
   "imports": [],
   "notes": [
    "the reference's channels, in order: 1, 2, 3, 4",
-   "the specification's lines are 0.5 Hz apart up to 166 Hz, which no frame of a power of two points gives: the sample rate and the frame are left as they were, and the test runs only when its lines are the specification's"
+   "the specification's lines are 0.5 Hz apart up to 166 Hz, which no frame of a power of two points gives: the sample rate and the frame are left as they were, and the module reads the reference at its own lines. The seed can put it on lines the module runs instead, and says what that changes"
   ],
   "origin": {
    "kind": "seed",
    "object": "Field Reference",
    "checksum": "ffa1176a4ddcf83e2202a0429d303b1de2e4c127c628d5dee99c2439ceb2457f",
-   "fills": "the reference"
+   "fills": "the reference",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Field Reference\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "channels.controls.*.abort_db",
+    "channels.controls.*.alarm_db",
+    "channels.controls.*.channel",
+    "estimation.fs_hz",
+    "estimation.n_pts",
+    "notes",
+    "reference.freqs_hz",
+    "reference.im",
+    "reference.kind",
+    "reference.n",
+    "reference.path",
+    "reference.re",
+    "reference.sha256",
+    "schedule.full_level_s",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "article",
+    "backend.kind",
+    "channels.article_mass_lb",
+    "channels.drives.*.channel",
+    "channels.drives.*.moving_mass_lb",
+    "channels.drives.*.shaker",
+    "control.frf",
+    "control.frf_blend",
+    "control.level_ramp_s",
+    "control.soft_start_db",
+    "estimation.frames_per_loop",
+    "estimation.memory_loops",
+    "estimation.overlap",
+    "estimation.window",
+    "identification.frames",
+    "law.id",
+    "law.params",
+    "operator",
+    "record.streams",
+    "schedule.levels.*.db",
+    "schedule.levels.*.dwell_s",
+    "schedule.mode",
+    "space.dof_bands.*.alarm_db",
+    "space.dofs",
+    "space.drive_transform.cols",
+    "space.drive_transform.rows",
+    "space.drive_transform.values",
+    "space.kind",
+    "space.response_transform.cols",
+    "space.response_transform.rows",
+    "space.response_transform.values",
+    "specification.clause"
+   ],
+   "never": [
+    "channels.drives.*.abort_vrms",
+    "channels.drives.*.ceiling_vrms",
+    "channels.drives.*.peak_v",
+    "channels.limits.*.abort_margin_db",
+    "channels.limits.*.ceiling",
+    "channels.limits.*.channel",
+    "channels.reference_limits.abort_margin_db",
+    "channels.reference_limits.sha256",
+    "channels.virtual_limits.*.abort_margin_db",
+    "channels.virtual_limits.*.ceiling",
+    "channels.virtual_limits.*.label",
+    "channels.virtual_limits.*.unit",
+    "channels.virtual_limits.*.weights",
+    "channels.virtual_limits.*.weights_im",
+    "control.abort_bands_per_octave",
+    "control.abort_on",
+    "control.cap_down_db",
+    "control.cap_up_db",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_lines_out",
+    "control.max_lines_out_percent",
+    "control.max_loops_out",
+    "control.shutdown_ramp_s",
+    "identification.coherence_floor",
+    "identification.condition_limit",
+    "identification.level_db",
+    "identification.noise_frames",
+    "identification.review",
+    "identification.start_vrms",
+    "space.dof_bands.*.abort_db"
+   ]
+  },
+  "controls": [
+   "1",
+   "2",
+   "3",
+   "4"
+  ],
+  "channel_table": {
+   "rows": [
+    {
+     "index": 1,
+     "description": "1",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     }
+    },
+    {
+     "index": 2,
+     "description": "2",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     }
+    },
+    {
+     "index": 3,
+     "description": "3",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     }
+    },
+    {
+     "index": 4,
+     "description": "4",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     }
+    }
+   ],
+   "controls": [
+    {
+     "control": "1",
+     "channel": 1,
+     "matched": null
+    },
+    {
+     "control": "2",
+     "channel": 2,
+     "matched": null
+    },
+    {
+     "control": "3",
+     "channel": 3,
+     "matched": null
+    },
+    {
+     "control": "4",
+     "channel": 4,
+     "matched": null
+    }
+   ],
+   "unmatched": [
+    {
+     "control": "1",
+     "channel": 1,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 1, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 1 as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "2",
+     "channel": 2,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 2, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 2 as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "3",
+     "channel": 3,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 3, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 3 as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "4",
+     "channel": 4,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 4, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 4 as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    }
+   ],
+   "turned_monitor": [],
+   "compared": false,
+   "summary": "0 of 4 controls matched to the station's inputs; 4 on new rows with no input yet"
+  },
+  "stopped": [],
+  "mapping": [
+   {
+    "number": 1,
+    "control": "1",
+    "channel": 1,
+    "matched": null,
+    "name": "1",
+    "puts": [
+     "row and column 1 of the reference matrix, 2.154 g rms",
+     "alarm band 3 dB below, 3 dB above",
+     "abort band 6 dB below, 6 dB above, which you type"
+    ]
+   },
+   {
+    "number": 2,
+    "control": "2",
+    "channel": 2,
+    "matched": null,
+    "name": "2",
+    "puts": [
+     "row and column 2 of the reference matrix, 2.158 g rms",
+     "alarm band 3 dB below, 3 dB above",
+     "abort band 6 dB below, 6 dB above, which you type"
+    ]
+   },
+   {
+    "number": 3,
+    "control": "3",
+    "channel": 3,
+    "matched": null,
+    "name": "3",
+    "puts": [
+     "row and column 3 of the reference matrix, 1.498 g rms",
+     "alarm band 3 dB below, 3 dB above",
+     "abort band 6 dB below, 6 dB above, which you type"
+    ]
+   },
+   {
+    "number": 4,
+    "control": "4",
+    "channel": 4,
+    "matched": null,
+    "name": "4",
+    "puts": [
+     "row and column 4 of the reference matrix, 0.5418 g rms",
+     "alarm band 3 dB below, 3 dB above",
+     "abort band 6 dB below, 6 dB above, which you type"
+    ]
+   }
+  ],
+  "lines": {
+   "as_specified": false,
+   "offer": {
+    "fs_hz": 512.0,
+    "n_pts": 1024,
+    "df_hz": 0.5,
+    "band_hz": [
+     160.0,
+     166.0
+    ],
+    "band_before_hz": [
+     160.0,
+     166.0
+    ],
+    "largest_change_db": 0.0,
+    "at_hz": 160.0,
+    "channel": "1",
+    "largest_coherence_change": 0.0,
+    "words": "put on the module's lines by interpolation: 0.5 Hz apart, frames of 1024 points at 512 Hz, from 160 to 166 Hz; no level and no coherence changed"
+   }
   }
  }
 }

@@ -96,11 +96,14 @@ frequency and impulse responses of the same Butterworth modes the band
 is integrated with, at the corner a given drive frequency has, since a
 proportional band has a different corner at every instant.
 
-One channel's span of the tone is held in memory at a time, with its
-phase, the demodulated record, the filter's output and one mode's
-working arrays, about a hundred bytes a sample. The extraction streams
-its record in chunks and this module does not, so a recording of tens
-of millions of samples per channel is better read with the extraction.
+A reading of the filter's own output takes the record a block at a time
+and carries the modes' states from one to the next, so what it holds does
+not grow with the record. Behind a peak, RMS or mean detector, and in
+`track_waveform`, one channel's span of the tone is held in memory at a
+time, with its phase, the demodulated record, the filter's output and one
+mode's working arrays, about a hundred bytes a sample; a recording of tens
+of millions of samples per channel is then better read with the
+extraction.
 
 References
 ----------
@@ -131,6 +134,7 @@ from typing import Any
 import numpy as np
 
 from .data import _even_steps
+from .progress import Ticker
 from .sine import (
     SineLevel,
     SineSweepSpecification,
@@ -204,6 +208,13 @@ DECAY_LIMIT = 600.0
 #: how many readings a tone's span is read at, evenly spaced in time
 #: — log-spaced in frequency on a log sweep, linear on a linear one
 LINES = 400
+
+#: how many samples of a record the filter's own output is read from at a
+#: time, so that what a reading holds does not grow with the record
+BLOCK = 1 << 18
+#: the most of a line's filter weight that may stand on samples left out
+#: before the line is left out too: this project's own
+MOST_LEFT_OUT = 0.02
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -445,9 +456,20 @@ def _modes(order: int) -> tuple[np.ndarray, np.ndarray]:
     return poles, residues
 
 
+def _started(corner: float, order: int, settled: complex, image: complex,
+             image_hz: float) -> list[complex]:
+    """The state of each mode at the first sample, settled on the opening
+    (`_band_passed`); `corner` is the corner there, Hz."""
+    w = 2.0 * np.pi * corner                           # rad/s
+    return [-(residue / pole) * settled
+            + w * residue * image / (2j * np.pi * image_hz - w * pole)
+            for pole, residue in zip(*_modes(order), strict=True)]
+
+
 def _band_passed(demodulated: np.ndarray, corners: np.ndarray,
-                 rate: float, order: int, settled: complex,
-                 image: complex = 0j, image_hz: float = 0.0) -> np.ndarray:
+                 rate: float, order: int, settled: complex = 0j,
+                 image: complex = 0j, image_hz: float = 0.0,
+                 states: list[complex] | None = None) -> np.ndarray:
     """The demodulated record through a causal Butterworth low-pass
     whose corner is `corners`, Hz, at each sample: the tracking band's
     output, as a complex amplitude at every sample.
@@ -467,17 +489,20 @@ def _band_passed(demodulated: np.ndarray, corners: np.ndarray,
     modes' image responses, which cancel in their sum when settled,
     were missing one by one and decayed at different rates: 1 % at the
     first line of a fast sweep read at 50 % (2026-10-05).
+
+    `states` (`_started`), when given, holds each mode's state before the
+    first sample in place of that start and is left at the state after the
+    last, so a record handed over in blocks reads as it does whole.
     """
     poles, residues = _modes(order)
     radians = 2.0 * np.pi * np.asarray(corners, dtype=float) / rate
     out = np.zeros(len(demodulated), dtype=complex)
-    for pole, residue in zip(poles, residues):
+    if states is None:
+        states = _started(float(corners[0]), order, settled, image, image_hz)
+    for mode, (pole, residue) in enumerate(zip(poles, residues, strict=True)):
         log_step = radians * pole                 # log of each sample's a
         drive = (residue / pole) * np.expm1(log_step) * demodulated
-        w = radians[0] * rate                          # rad/s
-        state = (-(residue / pole) * settled
-                 + w * residue * image
-                 / (2j * np.pi * image_hz - w * pole))
+        state = states[mode]
         decay = np.cumsum(-log_step.real)
         cuts = np.searchsorted(decay, np.arange(DECAY_LIMIT, decay[-1],
                                                 DECAY_LIMIT))
@@ -488,6 +513,7 @@ def _band_passed(demodulated: np.ndarray, corners: np.ndarray,
                 state + np.cumsum(np.exp(-grown) * drive[lo:hi]))
             out[lo:hi] += piece
             state = piece[-1]
+        states[mode] = complex(state)
     return out
 
 
@@ -589,12 +615,10 @@ def _tone_at(history: Any, specification: SineSweepSpecification,
     return chosen, float(onset)
 
 
-def _laid(history: Any, chosen: Any, onset: float,
-          dt: float) -> tuple[int, int, np.ndarray, np.ndarray]:
-    """The span of the tone the recording holds, on the recording's
-    samples: (first, last, drive frequency, phase), the law evaluated at
-    each sample's own time from the sweep's start, so no grid is laid
-    and then interpolated."""
+def _held(history: Any, chosen: Any, onset: float,
+          dt: float) -> tuple[int, int, int]:
+    """(start, first, last): the sample the tone's sweep begins at, and
+    the span of it the recording holds."""
     start = round(onset / dt)
     length = history.ordinate.shape[1]
     total = int(np.floor(chosen.duration() / dt)) + 1
@@ -602,6 +626,16 @@ def _laid(history: Any, chosen: Any, onset: float,
     if last - first < 2:
         raise ValueError(f'{chosen.name}: the recording holds none of the '
                          'tone')
+    return start, first, last
+
+
+def _laid(history: Any, chosen: Any, onset: float,
+          dt: float) -> tuple[int, int, np.ndarray, np.ndarray]:
+    """The span of the tone the recording holds, on the recording's
+    samples: (first, last, drive frequency, phase), the law evaluated at
+    each sample's own time from the sweep's start, so no grid is laid
+    and then interpolated."""
+    start, first, last = _held(history, chosen, onset, dt)
     seconds = (np.arange(first, last) - start) * dt
     return first, last, chosen.frequency_at(seconds), chosen.phase_at(seconds)
 
@@ -629,9 +663,9 @@ class _Demodulated:
         corners = np.minimum(setting.bandwidth(frequency) / 2.0, rate)
         # the factor two: a real tone's demodulated amplitude is half
         # its peak, the other half being the image
-        return 2.0 * _band_passed(self.record, corners, rate, setting.order,
-                                  self.settled, self.image,
-                                  -2.0 * float(frequency[0]))
+        return 2.0 * _band_passed(
+            self.record, corners, rate, setting.order, self.settled,
+            self.image, -2.0 * float(frequency[0]))
 
     def waveform(self, amplitude: np.ndarray) -> np.ndarray:
         """The band's output moved back up to the drive: the record as
@@ -643,7 +677,8 @@ def track_sine(history: Any, specification: SineSweepSpecification,
                settings: SineTracking | Sequence[SineTracking], *,
                tone: str | None = None, onset: float | None = None,
                channels: Sequence[str] | None = None,
-               lines: int = LINES) -> list[SineLevel]:
+               lines: int = LINES, skip_gaps: bool = False,
+               ticker: Ticker | None = None) -> list[SineLevel]:
     """Read one tone through a tracking filter and detector, one level
     per setting.
 
@@ -656,6 +691,9 @@ def track_sine(history: Any, specification: SineSweepSpecification,
     of them, evenly spaced from the first instant at which every
     detector has a whole span behind it to the end of the tone's span,
     so the levels overlay line for line.
+
+    When every setting reads the filter's own output, the record is read
+    `BLOCK` samples at a time and what is held does not grow with it.
 
     Raises ValueError when no setting is given, when the recording is not
     evenly sampled, when a channel to be read is not in it, or when it holds
@@ -680,6 +718,12 @@ def track_sine(history: Any, specification: SineSweepSpecification,
         default. Any channel of the recording may be named.
     lines : int, default `LINES`
         How many readings along the sweep, at most.
+    skip_gaps : bool, default False
+        Read samples that are not numbers as nothing, and leave out (NaN)
+        each line with more than `MOST_LEFT_OUT` of the filter's weight on
+        them. For the filter's own output only.
+    ticker : core.progress.Ticker, optional
+        Told of each block read; what it raises stops the reading.
 
     Returns
     -------
@@ -702,6 +746,15 @@ def track_sine(history: Any, specification: SineSweepSpecification,
     rate = 1.0 / dt
     rows = _rows(history, specification, channels)
     chosen, onset = _tone_at(history, specification, rows, tone, onset, dt)
+    if all(setting.detector == 'filtered' for setting in settings):
+        first, reads, frequency_read, readings = _filtered_in_blocks(
+            history, chosen, onset, dt, rows, settings, lines, skip_gaps,
+            ticker)
+        return _levels(history, chosen, onset, rows, settings,
+                       frequency_read, (first + reads) * dt, readings)
+    if skip_gaps:
+        raise ValueError('only the output of a filter is read past samples '
+                         'that are not numbers')
     first, last, frequency, phase = _laid(history, chosen, onset, dt)
     # phase runs forward whichever way the frequency sweeps, so the
     # detectors find their spans by searching it
@@ -713,7 +766,6 @@ def track_sine(history: Any, specification: SineSweepSpecification,
                          f'{widest:g} cycles of the tone; nothing to read')
     reads = np.unique(np.linspace(begin, len(phase) - 1,
                                   int(lines)).astype(np.int64))
-    order = np.argsort(frequency[reads], kind='stable')
 
     readings = np.zeros((len(settings), len(rows), len(reads)))
     for c, row in enumerate(rows):
@@ -728,25 +780,240 @@ def track_sine(history: Any, specification: SineSweepSpecification,
                                          setting.cycles)
                 continue
             amplitude = demodulated.through(setting, frequency, rate)
+            if ticker is not None:
+                ticker.busy()
             if setting.detector == 'filtered':
                 readings[k, c] = np.abs(amplitude[reads])
             else:
                 passed = demodulated.waveform(amplitude)
                 readings[k, c] = _detect(passed, phase, reads,
                                          setting.detector, setting.cycles)
+    return _levels(history, chosen, onset, rows, settings, frequency[reads],
+                   (first + reads) * dt, readings)
 
+
+def _levels(history: Any, chosen: Any, onset: float, rows: list[int],
+            settings: list[SineTracking], frequency: np.ndarray,
+            stamped: np.ndarray, readings: np.ndarray) -> list[SineLevel]:
+    """The readings, settings x channels x lines, as one level a setting,
+    ascending in frequency."""
+    order = np.argsort(frequency, kind='stable')
     dims = [history.ordinate_dim[row] for row in rows]
     units = [history.ordinate_unit[row] for row in rows]
     dofs = [history.response_dof[row] for row in rows]
-    stamped = (first + reads) * dt
     return [SineLevel(
-        abscissa=frequency[reads][order],
+        abscissa=frequency[order],
         ordinate=readings[k][:, order],
         response_dof=dofs, ordinate_dim=dims, ordinate_unit=units,
         comment=[f'{chosen.name} at {dof}, {setting.describe()}'
                  for dof in dofs],
         tone=chosen.name, onset=onset, seconds=stamped[order])
         for k, setting in enumerate(settings)]
+
+
+def _filtered_in_blocks(history: Any, chosen: Any, onset: float, dt: float,
+                        rows: list[int], settings: list[SineTracking],
+                        lines: int, skip_gaps: bool, ticker: Ticker | None
+                        ) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
+    """The filter's own output at the instants `track_sine` reads, the
+    record taken `BLOCK` samples at a time: (first sample of the span, the
+    samples read counted from it, the drive's frequency there, readings)."""
+    start, first, last = _held(history, chosen, onset, dt)
+    rate = 1.0 / dt
+
+    def seconds(lo: int, hi: int) -> np.ndarray:
+        return (np.arange(first + lo, first + hi) - start) * dt
+
+    count = last - first
+    # the first cycle, which the filter starts settled on
+    opening, phase = 0, np.zeros(0)
+    base = float(chosen.phase_at(seconds(0, 1))[0])
+    for past in range(0, count, BLOCK):
+        phase = chosen.phase_at(seconds(past, min(past + BLOCK, count)))
+        opening = past + int(np.searchsorted(phase, base + 2.0 * np.pi))
+        if opening < past + len(phase):
+            break
+    if opening >= count - 1:
+        raise ValueError(f'{chosen.name}: the recording holds less than '
+                         '1 cycles of the tone; nothing to read')
+    reads = np.unique(np.linspace(opening, count - 1,
+                                  int(lines)).astype(np.int64))
+    at = chosen.frequency_at((first + reads - start) * dt)
+    readings = np.zeros((len(settings), len(rows), len(reads)))
+    opening = max(opening, 2)
+    if ticker is not None:
+        ticker.add(len(rows) * len(range(0, count, BLOCK)))
+    for c, row in enumerate(rows):
+        states: list[list[complex]] = []
+        gaps: list[np.ndarray] = []
+        head = chosen.phase_at(seconds(0, opening))
+        x, missing = _samples(history, row, first, first + opening, skip_gaps)
+        # a start fitted on less than the cycle is not settled: the whole of
+        # it counts as left out
+        settles = 0 if missing is None else opening
+        settled, image = _opening(x * np.exp(-1j * head), head)
+        drive = float(chosen.frequency_at(seconds(0, 1))[0])
+        for setting in settings:
+            corner = min(float(setting.bandwidth(drive)) / 2.0, rate)
+            states.append(_started(corner, setting.order, settled, image,
+                                   -2.0 * drive))
+        for lo in range(0, count, BLOCK):
+            hi = min(lo + BLOCK, count)
+            clock = seconds(lo, hi)
+            x, missing = _samples(history, row, first + lo, first + hi,
+                                  skip_gaps)
+            if missing is not None:
+                gaps.append(lo + missing)
+            record = x * np.exp(-1j * chosen.phase_at(clock))
+            frequency = chosen.frequency_at(clock)
+            a, b = np.searchsorted(reads, (lo, hi))
+            for k, setting in enumerate(settings):
+                corners = np.minimum(setting.bandwidth(frequency) / 2.0, rate)
+                amplitude = _band_passed(record, corners, rate, setting.order,
+                                         states=states[k])
+                readings[k, c, a:b] = 2.0 * np.abs(amplitude[reads[a:b] - lo])
+            if ticker is not None:
+                ticker.tick()
+        if gaps:
+            runs = np.maximum(np.concatenate(gaps), settles)
+            runs = np.r_[np.array([[0, settles]]), runs]
+            for k, setting in enumerate(settings):
+                readings[k, c, _on_gaps(setting, at, reads, runs, dt)] = np.nan
+    return first, reads, at, readings
+
+
+def _samples(history: Any, row: int, first: int, last: int, skip_gaps: bool
+             ) -> tuple[np.ndarray, np.ndarray | None]:
+    """One block of a record, and with `skip_gaps` the runs of samples in it
+    that are not numbers, (first, past) counted from its start, which are
+    zeros in the block; None for none."""
+    x = np.real(np.asarray(history.ordinate[row, first:last], dtype=float))
+    if not skip_gaps:
+        return x, None
+    lost = ~np.isfinite(x)
+    if not lost.any():
+        return x, None
+    edges = np.flatnonzero(np.diff(np.r_[False, lost, False].astype(np.int8)))
+    return np.where(lost, 0.0, x), edges.reshape(-1, 2)
+
+
+def _on_gaps(setting: SineTracking, frequency: np.ndarray, reads: np.ndarray,
+             runs: np.ndarray, dt: float) -> np.ndarray:
+    """Which of `reads` have more than `MOST_LEFT_OUT` of the filter's weight
+    on the runs left out, at the most: the time they take within the filter's
+    memory times the largest weight it gives."""
+    # in units of one over the bandwidth: the weight, and how long after a
+    # sample the filter has let go of it
+    unit = SineTracking(fixed=1.0, order=setting.order)
+    lags = np.linspace(0.0, 40.0, 40001)
+    weight = unit.weighting(1.0, lags)
+    left = np.abs(np.cumsum(weight[::-1])[::-1]) * lags[1]
+    memory = float(lags[np.flatnonzero(left > MOST_LEFT_OUT)[-1]])
+    width = setting.bandwidth(frequency)
+    edges = np.r_[0.0, runs.ravel() * dt]
+    held = np.r_[0.0, np.cumsum(np.tile([0.0, 1.0], len(runs)) * np.diff(edges))]
+    until = (reads + 1) * dt
+    lost = np.interp(until, edges, held) - np.interp(until - memory / width,
+                                                     edges, held)
+    return lost * width * float(np.max(np.abs(weight))) > MOST_LEFT_OUT
+
+
+#: the samples of a sweep, and the starts, compared at a time
+SEARCH = 1 << 20
+#: another start is of another sweep when it explains this share of the power
+#: in its stretch that the one read explains in its own, and this much at the
+#: least: this project's own
+OTHER_SWEEP = (0.25, 0.1)
+
+
+@dataclass(frozen=True)
+class SweepStart:
+    """Where a sweep may begin in a record: seconds from its first sample,
+    and the share of the power in the stretch after it that the sweep at one
+    level explains."""
+
+    onset: float
+    explained: float
+
+
+def sweep_starts(record: np.ndarray, dt: float, tone: Any, *,
+                 past_ends: bool = False,
+                 ticker: Ticker | None = None) -> list[SweepStart]:
+    """Where in one record `tone`'s sweep may begin, the best first, no two
+    within half a sweep of each other.
+
+    The matched filter of `core.sine.find_environment`, for one record: the
+    power of its correlation with the tone's cosine and sine at every start.
+    It is taken `SEARCH` samples of the sweep and of the starts at a time, so
+    what it holds does not grow with the record. Samples that are not numbers
+    count as nothing. A record shorter than the sweep is searched for the part
+    of the sweep half as long as the record.
+
+    Parameters
+    ----------
+    record : ndarray
+        One record, evenly sampled.
+    dt : float
+        The sample interval, seconds.
+    tone : core.sine.SineTone
+        The sweep.
+    past_ends : bool, default False
+        Whether a sweep may have up to half of it outside the record.
+    ticker : core.progress.Ticker, optional
+        Told of each piece compared.
+    """
+    from scipy.fft import irfft, next_fast_len, rfft
+
+    record = np.asarray(record)
+    length, span = len(record), int(np.floor(tone.duration() / dt)) + 1
+    if length < span:
+        span = length // 2
+        if span < 1.0 / dt:
+            raise ValueError(f'{tone.name}: the recording ({length * dt:.2f} s) '
+                             'holds less than a second of the tone; nothing to '
+                             'align')
+    out = span // 2 if past_ends else 0
+    starts = range(-out, length - span + out + 1, SEARCH)
+    pieces = range(0, span, SEARCH)
+    if ticker is not None:
+        ticker.add(len(starts) * len(pieces))
+
+    def held(first: int, last: int) -> np.ndarray:
+        x = np.zeros(last - first)
+        a, b = max(first, 0), min(last, length)
+        if b > a:
+            x[a - first:b - first] = np.real(record[a:b])
+        x[~np.isfinite(x)] = 0.0
+        return x
+
+    bucket = max(span // 16, 1)
+    best: list[tuple[float, int]] = []
+    for begin in starts:
+        many = min(SEARCH, length - span + out + 1 - begin)
+        cosine, sine = np.zeros(many), np.zeros(many)
+        for at in pieces:
+            size = min(SEARCH, span - at)
+            argument = tone.phase_at(np.arange(at, at + size) * dt)
+            n = next_fast_len(size + many - 1, real=True)
+            across = rfft(held(begin + at, begin + at + size + many - 1), n)
+            cosine += irfft(across * np.conj(rfft(np.cos(argument), n)), n)[:many]
+            sine += irfft(across * np.conj(rfft(np.sin(argument), n)), n)[:many]
+            if ticker is not None:
+                ticker.tick()
+        power = cosine ** 2 + sine ** 2
+        for lo in range(0, many, bucket):
+            k = lo + int(np.argmax(power[lo:lo + bucket]))
+            best.append((float(power[k]), begin + k))
+    found: list[SweepStart] = []
+    taken: list[int] = []
+    for power, start in sorted(best, key=lambda each: (-each[0], each[1])):
+        if all(abs(start - other) >= span / 2 for other in taken):
+            energy = sum(float(np.sum(held(at, min(at + BLOCK, start + span)) ** 2))
+                         for at in range(start, start + span, BLOCK))
+            taken.append(start)
+            found.append(SweepStart(start * dt, min(
+                2.0 * power / span / energy, 1.0) if energy > 0.0 else 0.0))
+    return found
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

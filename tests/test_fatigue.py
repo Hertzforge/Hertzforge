@@ -414,6 +414,26 @@ def test_a_record_starting_late_reads_the_same():
     assert np.allclose(one.ers, two.ers, rtol=1e-9, atol=0.0)
 
 
+def test_a_caller_that_names_no_level_of_rest_reads_what_it_always_did():
+    """Pinned numbers: tones with a bump on them, on an offset. A level of rest named is what is
+    taken off instead of the mean."""
+    t = np.arange(8000) / 2000.0
+    values = (5.0 + 10.0 * np.sin(2.0 * np.pi * 40.0 * t) + 4.0 * np.sin(2.0 * np.pi * 73.0 * t + 1.0)
+              + 30.0 * np.exp(-((t - 1.0) / 0.01) ** 2))
+
+    def read(values, **more):
+        return history_spectra(TimeHistory(t, values[None], response_dof=['1Z+'],
+                                           ordinate_dim=['acceleration']),
+                               b=5.0, q=10.0, frequencies=[30.0, 60.0], **more)
+    plain = read(values)
+    assert plain.fds == pytest.approx([213196543.85136926, 795994793.095012], rel=1e-9)
+    assert plain.ers == pytest.approx([39.65568841141008, 49.43153188584176], rel=1e-9)
+    assert read(values, rest=values.mean()).fds == pytest.approx(plain.fds, rel=1e-9)
+    assert read(values, rest=5.0).ers == pytest.approx(read(values - 5.0, rest=0.0).ers, rel=1e-9)
+    with pytest.raises(ValueError, match='rests at is a finite number'):
+        read(values, rest=float('nan'))
+
+
 def test_a_record_is_leveled_first_and_scaled_by_a_duration():
     """An offset moves neither the FDS nor the ERS; a stated duration
     scales the FDS in proportion and leaves the ERS the record's."""
@@ -612,6 +632,27 @@ def test_a_test_is_its_field_raised_and_shortened():
     assert hard.covers and hard.ers_covers
     assert hard.over_cap.size == hard.frequency.size
     assert 'covers' in hard.describe() and 'over the cap' in hard.describe()
+
+
+def test_the_governing_frequency_of_a_test_with_the_fields_shape_is_the_first(monkeypatch):
+    """A test with the field's shape has one damage ratio at every natural frequency, to the last
+    bit or two: which frequency holds the least of them differs from one platform's math library
+    to another's (239.7 Hz on one, 320 Hz on another, for one case). The first is named."""
+    field = psd_spectra(_flat(20.0, 2000.0), b=4.0, duration=60.0)
+    pair = equivalence(field, psd_spectra(_flat(20.0, 2000.0, level=2 * LEVEL), b=4.0,
+                                          duration=60.0))
+    ratio = pair.damage_ratio
+    assert np.ptp(ratio) < 1e-9 * ratio.min()
+    assert pair.governs == pair.frequency[0]
+    # and with the last bit of one ratio lower, wherever it falls
+    low = np.nextafter(ratio, 0.0)
+    for at in (5, ratio.size // 2, ratio.size - 1):
+        nudged = np.where(np.arange(ratio.size) == at, low, ratio)
+        monkeypatch.setattr(type(pair), 'damage_ratio',
+                            property(lambda _self, nudged=nudged: nudged))
+        assert pair.governs == pair.frequency[0], at
+        # and the trade it names is the one at that frequency
+        assert pair.compression().asd_factor == pair.exaggeration[0]
 
 
 def test_the_governing_frequency_is_where_the_test_is_thinnest():
@@ -837,7 +878,7 @@ def test_the_notes_say_where_and_how_much():
     history = _synth(4.0, 2000.0, 10.0, 80.0)
     counted = history_spectra(history, b=4.0, frequencies=[24.0, 25.0,
                                                            100.0])
-    assert ('1 resonator(s) below 25 Hz complete fewer than 100 cycles'
+    assert ('1 resonator below 25 Hz completes fewer than 100 cycles'
             in ' '.join(counted.notes))
     assert ('the top resonator, 100 Hz, reads its input 0.82 % low at '
             'resonance and its peaks up to 1.23 % low between samples'

@@ -12,7 +12,7 @@
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LadderMode, LogEntry, RunRecordRef, StationClass } from '$lib/protocol/types';
-import type { LawEntry, LawsListResult, MimoReferenceResult } from '$lib/protocol/mimo';
+import type { LawEntry, LawsListResult, MimoReference, MimoReferenceResult } from '$lib/protocol/mimo';
 import {
 	MIMO_MIXED_LAW_WORLDS,
 	MIMO_MIXED_TOPICS,
@@ -28,12 +28,13 @@ import {
 	type MimoMixedReportItem,
 	type MimoMixedState
 } from '$lib/protocol/mimoMixed';
-import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
+import { holdForLimits, type ActionId, type ActionState, type RunHead, type SetupStatus } from '../actions';
 import { lawParamErrors, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
+import { sameTie, tieOf, untiedWords } from '../controlTie';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import {
@@ -56,6 +57,8 @@ import {
 import { actionable } from '../table';
 import { mmixBarActions, mmixIsLive, mmixModuleVerbs, mmixPartToggle, mmixPrimary, type MmixVerbContext, type MmixVerbId } from './mmixVerbs';
 import { MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, MMIX_STATE_WORDS, mmixRefusalFacts } from './mmixWords';
+import { headed } from '../setupFiles/setupFile';
+import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_mixed.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_mixed.held.v1';
@@ -97,7 +100,9 @@ export function saveMmixSetup(d: MmixDraft): string {
 export function loadMmixSetup(raw: string | null): MmixDraft {
 	if (!raw) return defaultMmixSetup();
 	try {
-		return mergeMmixSetup(JSON.parse(raw, nanIn) as Partial<MmixDraft>);
+		const saved = JSON.parse(raw, nanIn) as Partial<MmixDraft> & { [MARK]?: unknown };
+		delete saved[MARK];
+		return mergeMmixSetup(saved);
 	} catch {
 		return defaultMmixSetup();
 	}
@@ -105,6 +110,8 @@ export function loadMmixSetup(raw: string | null): MmixDraft {
 
 export interface MmixOptions {
 	local?: Storage | null;
+	/** Where a reference that came with a setup is kept across a reload. */
+	shelf?: ReferenceShelf | null;
 	checkDelayMs?: number;
 	/** A display window observes: it keeps no draft and checks nothing. */
 	drafts?: boolean;
@@ -139,6 +146,15 @@ export class MimoMixedStore {
 	checking = $state(false);
 	/** The floor's reference as the service built or read it, and the draft it was built from. */
 	ref = $state.raw<MimoReferenceResult | null>(null);
+	/** The reference of the setup opened or the seed taken, held as it was given (`openSetup`). */
+	openedReference = $state.raw<MimoReference | null>(null);
+	/** The DOFs of the controls it was given for, in its order. */
+	private openedFor = $state.raw<string[]>([]);
+	/** Which one it is on the shelf, kept with the draft so that a reload finds it again; null when none came. */
+	private openedId = $state.raw<string | null>(null);
+	/** It is being read back after a reload. */
+	readingReference = $state(false);
+	private readonly shelf: ReferenceShelf | null;
 	refKey = $state('');
 	refBusy = $state(false);
 	floorLaws = $state.raw<LawEntry[] | null>(null);
@@ -165,7 +181,11 @@ export class MimoMixedStore {
 		this.localStore = options.local === undefined ? storageOf() : options.local;
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
-		this.setup = loadMmixSetup(read(this.localStore, SETUP_KEY));
+		this.shelf = options.shelf === undefined ? (this.localStore ? browserShelf() : null) : options.shelf;
+		const kept = read(this.localStore, SETUP_KEY);
+		this.setup = loadMmixSetup(kept);
+		const mark = markIn(kept, MARK);
+		if (mark) void this.readBack(mark);
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {
@@ -245,14 +265,54 @@ export class MimoMixedStore {
 		return this.toneLaws?.find((l) => l.id === this.setup.laws.tones.id) ?? null;
 	}
 
-	readonly refParamsKey = $derived(this.setup.reference.method === 'breakpoints' ? canonical(breakpointParamsOf(this.setup, this.controlLabels)) : `import:${this.setup.reference.importPath.trim()}`);
+	/** The draft's controls by their DOFs, in order: what a reference is held for. */
+	readonly tie = $derived(tieOf(this.setup.controls.map((c) => c.channel), this.rows));
+	readonly refParamsKey = $derived(this.setup.reference.method === 'breakpoints' ? canonical(breakpointParamsOf(this.setup, this.controlLabels)) : this.setup.reference.method === 'opened' ? 'opened' : canonical({ import: this.setup.reference.importPath.trim(), controls: this.tie }));
 
-	/** The reference the configuration carries: the service's, while it is of the draft as it stands. */
-	get reference() {
+	/** The reference the configuration carries: the service's, while it is of the draft as it stands, or the one held. */
+	get reference(): MimoReference | null {
+		if (this.setup.reference.method === 'opened') return this.untied ? null : this.openedReference;
 		return this.ref?.ok && this.refKey === this.refParamsKey ? this.ref.reference : null;
 	}
 
-	readonly wire = $derived<MimoMixedConfig>(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }));
+	/** The controls the held reference is not for any more, and the ones the draft has; null while it is for them. */
+	get untied(): { was: string[]; now: string[] } | null {
+		return this.setup.reference.method === 'opened' && this.openedReference && !sameTie(this.openedFor, this.tie) ? { was: this.openedFor, now: this.tie } : null;
+	}
+
+	/** The operator has seen where each row of the held reference would go: it is for the draft's controls from here on. */
+	keepReference(): boolean {
+		const u = this.untied;
+		if (!u || this.locked || u.was.length !== u.now.length) return false;
+		this.openedFor = u.now;
+		return true;
+	}
+
+	/**
+	 * The draft takes a setup opened or seeded, and its reference with it, which is for the controls
+	 * `controls` names (the draft's own where nothing else is said). Nothing is sent, applied or armed.
+	 */
+	openSetup(draft: MmixDraft, reference: MimoReference | null, controls?: string[]): void {
+		this.setup = draft;
+		this.openedReference = reference;
+		this.openedFor = controls ?? this.tie;
+		this.readingReference = false;
+		this.openedId = reference && shelve(this.shelf, SETUP_KEY, reference);
+	}
+
+	/** A reloaded screen has the reference its draft held, for the controls it was given for. */
+	private async readBack(mark: HeldMark): Promise<void> {
+		this.openedId = mark.id;
+		this.openedFor = mark.controls;
+		this.readingReference = true;
+		const reference = await takeDown(this.shelf, SETUP_KEY, mark);
+		// a setup opened meanwhile brought its own
+		if (this.openedId !== mark.id || !this.readingReference) return;
+		this.readingReference = false;
+		this.openedReference = reference;
+	}
+
+	readonly wire = $derived.by((): MimoMixedConfig => headed(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }), this.acq.origins.mimo_mixed));
 	/**
 	 * The simulator's structure the station names (Configure), null on NI or when it is sized to the
 	 * table. The service plays it and checks it at configure and arm, so it is part of what is applied.
@@ -271,6 +331,8 @@ export class MimoMixedStore {
 
 	/** The reference's own refusals, while it is the draft's. */
 	get referenceErrors(): FieldErrors {
+		if (this.untied) return { reference: [untiedWords(this.untied.was, this.untied.now)] };
+		if (this.setup.reference.method === 'opened') return this.openedReference ? {} : { reference: [this.readingReference ? READING_REFERENCE : LOST_REFERENCE] };
 		if (!this.ref || this.refKey !== this.refParamsKey || this.ref.ok) return {};
 		return { reference: this.ref.errors.map((e) => e.message) };
 	}
@@ -324,6 +386,9 @@ export class MimoMixedStore {
 
 	get pending(): string | null {
 		if (!this.floorLaws || !this.toneLaws) return 'The law catalogs have not been read yet.';
+		if (this.untied) return untiedWords(this.untied.was, this.untied.now);
+		if (!this.reference && !this.refBusy && this.setup.reference.method === 'import' && this.ref?.ok) return 'Import the reference again: the file or the controls changed since it was read.';
+		if (this.setup.reference.method === 'opened' && !this.reference) return this.readingReference ? READING_REFERENCE : LOST_REFERENCE;
 		if (!this.reference) return this.refBusy ? 'The floor\'s reference is being built.' : 'The floor\'s reference has not been built yet.';
 		return null;
 	}
@@ -377,7 +442,7 @@ export class MimoMixedStore {
 	}
 
 	get actions(): Record<ActionId, ActionState> {
-		return mmixBarActions(this.verbContext);
+		return holdForLimits(mmixBarActions(this.verbContext), this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -503,14 +568,16 @@ export class MimoMixedStore {
 	watch(): () => void {
 		return $effect.root(() => {
 			$effect(() => {
-				const text = saveMmixSetup($state.snapshot(this.setup) as MmixDraft);
+				const mark = this.openedId ? { [MARK]: { id: this.openedId, controls: this.openedFor } } : {};
+				const text = saveMmixSetup({ ...($state.snapshot(this.setup) as MmixDraft), ...mark });
 				untrack(() => write(this.localStore, SETUP_KEY, text));
 			});
 			$effect(() => {
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.enabled, r.role, r.index]);
+				const held = this.acq.draftsHeld;
 				untrack(() => {
-					if (this.drafts && !this.locked) fitChannels(this.setup, rows);
+					if (this.drafts && !this.locked && !held) fitChannels(this.setup, rows);
 				});
 			});
 			recheckOnChange(this, this.drafts, () => this.refParamsKey !== this.refKey);

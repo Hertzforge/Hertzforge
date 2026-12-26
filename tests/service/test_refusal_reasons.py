@@ -51,6 +51,10 @@ WORKED_OUT = {
         ('hertzforge-article-model/src/adapt.rs', "pub fn name(&self) -> &'static str {", '\n    }\n')],
     ('stored_model.rs', 'r.name'): HELD,
     ('stored_model/seat.rs', 'r.name'): HELD,
+    ('server_mimo_twr.rs', 'named'): [
+        ('sds-control/src/server_mimo_twr.rs', 'return vec![(', ','),
+        ('sds-control/src/server_mimo_twr.rs', 'reasons.push((', ','),
+        ('sds-control/src/server_mimo_twr.rs', 'let named = ', ';')],
     ('mimo_twr/reference.rs', 'e.rule.as_str()'): [
         ('hertzforge-mimo-twr/src/reference.rs', 'impl ReferenceRule {', '\n}\n')],
     ('mimo_mixed/run.rs', 'name'): [

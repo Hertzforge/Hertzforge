@@ -286,6 +286,27 @@ export function configKey(config: RandomConfig): string {
 	return canonical(config);
 }
 
+/**
+ * Whether two setups' keys say the same setup. The control service's JSON reader can land one last
+ * binary digit off a number written to all its digits, so a setup it reads back is not text for
+ * text the one it was sent; numbers this near are the same number.
+ */
+export function sameKey(a: string, b: string): boolean {
+	if (a === b) return true;
+	const same = (x: unknown, y: unknown): boolean => {
+		if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y));
+		if (x === null || y === null || typeof x !== 'object' || typeof y !== 'object') return x === y;
+		if (Array.isArray(x) !== Array.isArray(y)) return false;
+		const [p, q] = [Object.keys(x), Object.keys(y)];
+		return p.length === q.length && p.every((k) => k in y && same((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]));
+	};
+	try {
+		return same(JSON.parse(a), JSON.parse(b));
+	} catch {
+		return false;
+	}
+}
+
 /** A draft from a configuration, for loading one back into the editor. */
 export function fromConfig(config: RandomConfig): SetupDraft {
 	const base = defaultSetup();

@@ -1,0 +1,100 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "specify.seed_as_issued",
+ "version": 1,
+ "title": "Module seed as issued",
+ "summary": "Whether what an issued specification fills of a module's setup is what was issued: the specification and its derivation are unchanged since, no later revision stands, and the levels read back the same where the module's setup reads back as a specification. With a setup saved in the project named, every value the seed fills is compared with it.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "project_file",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "specification": "",
+  "module": "random",
+  "setup": "",
+  "channel": "",
+  "record": 1,
+  "units": "",
+  "tones": ""
+ },
+ "neutral": [
+  "specification",
+  "module",
+  "setup",
+  "channel",
+  "record",
+  "units",
+  "tones"
+ ],
+ "operations": [
+  {
+   "op": "seed_as_issued",
+   "params": {
+    "specification": "$specification",
+    "module": "$module",
+    "setup": "$setup",
+    "channel": "$channel",
+    "record": "$record",
+    "units": "$units",
+    "tones": "$tones"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "issued",
+   "measure": "issued",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "seed"
+   ],
+   "text": "A service life lists the specification as issued."
+  },
+  {
+   "id": "as_issued",
+   "measure": "as_issued",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "seed"
+   ],
+   "text": "The specification and its derivation are as they were issued."
+  },
+  {
+   "id": "latest",
+   "measure": "latest",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "seed"
+   ],
+   "text": "No later revision of it was issued."
+  },
+  {
+   "id": "level",
+   "measure": "level_db",
+   "test": "at_most",
+   "limit": 0.001,
+   "applies_to": [
+    "seed"
+   ],
+   "text": "The levels the module reads are the specification's, within 0.001 dB.",
+   "optional": true
+  },
+  {
+   "id": "setting",
+   "measure": "as_seeded",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "setting"
+   ],
+   "text": "The saved setup holds the value the seed fills."
+  }
+ ]
+}

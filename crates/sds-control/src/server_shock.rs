@@ -96,13 +96,15 @@ impl Service {
         MethodError,
     > {
         let w = config::parse(config)?;
-        let (tbl, table_report) = {
+        let (tbl, table_report, hardware) = {
             let inner = self.inner.lock().await;
             (
                 inner.table.table.clone(),
                 table::validate(&inner.table.table, &inner.ctx()),
+                inner.stations.class().is_hardware(),
             )
         };
+        let sim_speed = self.sim_speed();
         let timeout_s = self.opts.timeout.as_secs_f64();
         let id = w.law.id.clone();
         let (w, report, derived, facts) = self
@@ -113,7 +115,11 @@ impl Service {
                     law: &lookup,
                     timeout_s,
                 };
-                let (report, derived) = w.check(&ctx);
+                let (mut report, derived) = w.check(&ctx);
+                if let Some(d) = &derived {
+                    let slow = w.spacing_warnings(d.grid.record_len, hardware, sim_speed);
+                    report.warnings.extend(slow);
+                }
                 let facts = law_facts(cat, &id);
                 Ok((w, report, derived, facts))
             })

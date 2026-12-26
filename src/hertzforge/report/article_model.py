@@ -90,7 +90,7 @@ def build(block: Mapping[str, Any], objects: Mapping[str, Any],
                          f'{_sentence(str(refusal))}'))
     else:
         out += (_checks(said) if said['checks'] else
-                [_text('**Checks:** this model has not been checked.')])
+                [_text('**Checks:** this copy of the model has not been checked.')])
     return out
 
 
@@ -172,15 +172,15 @@ def _identity(model: ReadModel, caption: str) -> dict[str, Any]:
         ('Band', f'{x[0]:.5g} to {x[-1]:.5g} Hz, a line every {df:.4g} Hz'),
         ('Levels Against', model.header['level_reference']['description']),
         ('Levels', _count(len(model.levels), 'level')),
-        ('Time Driven', f'{"at least " * cost["lower_bound"]}{cost["total_s"]:.1f} s'),
+        ('Time Driven', reading.time_words(cost['total_s'], cost['lower_bound'])),
         ('Content Hash', model.content_hash)]
     return {'kind': 'table', 'caption': caption, 'headers': ['Item', 'Value'],
             'rows': [[item, str(value or 'Not stated')] for item, value in rows]}
 
 
 def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
-    """How the climb went, when there is more to say than that it completed,
-    and how the article read at its end and in each survey since."""
+    """How the climb went, when there is more to say than that it completed, the
+    ceiling a person typed for it, what its levels do not certify, and how the article read at its end and in each survey since."""
     from ..core import article_model_reading as reading
 
     said = reading.climb(model, later)
@@ -198,8 +198,8 @@ def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[di
         lines.append(_survey('At the end of the run', said['closing']))
     lines += [_survey(f'Surveyed again {row["when"]}{" by " * bool(row["by"])}{row["by"]}', row)
               for row in said['again']]
-    if not lines:
-        return []
+    lines += [said['typed_words']] if said['typed_words'] else []
+    lines.append(said['means'])
     return [_text('**How the climb went:**\n\n' + '\n'.join(f'- {line.strip()}' for line in lines))]
 
 
@@ -277,8 +277,15 @@ def _figure(model: ReadModel, levels: Sequence[Mapping[str, Any]], caption: str,
             'xlabel': 'Frequency (Hz)', 'ylabel': ylabel, 'curves': curves, 'caption': caption}
 
 
+# A model has no error for a damping, so no difference of two is called a change.
+DAMPING_AS_READ = ('Damping is as read at each level. How finely it is read is not worked out, so a '
+                   'difference between levels is not stated as a change.')
+
+
 def _resonances(tracks: Mapping[str, Any]) -> dict[str, Any]:
     """Each resonance at each level, with its change from the level before."""
+    from ..core import article_model_reading as reading
+
     rows = []
     for track in tracks['tracks']:
         for i, point in enumerate(track['points']):
@@ -288,19 +295,24 @@ def _resonances(tracks: Mapping[str, Any]) -> dict[str, Any]:
                 'Not stated' if reached is None else f'{reached:+.1f}',
                 f'{point["f_hz"]:.5g}',
                 'First' if change is None else
+                'None told' if change['changed'] is False else
                 f'{change["f_hz"]:+.2f} Hz ({change["f_percent"]:+.2f}%)',
-                f'{100 * point["damping_ratio"]:.2f}',
-                'First' if change is None else f'{100 * change["damping_ratio"]:+.2f}'])
+                '' if change is None else
+                'Not stated' if change['told_percent'] is None else
+                f'{change["told_percent"]:.2g}%',
+                f'{100 * point["damping_ratio"]:.2f}'])
         rows += [['', str(row['level']),
                   'Not stated' if row['reached_db'] is None else f'{row["reached_db"]:+.1f}',
                   'Not found at this level', '', '', '']
                  for row in tracks['levels'] if row['level'] in track['missing']]
     without = [f'level {row["level"]}' for row in tracks['levels'] if row['state'] == 'not_made']
     return {'kind': 'table',
-            'caption': 'Resonances against level, each change from the level before'
-                       + (f'. No resonance table at {", ".join(without)}' if without else ''),
+            'caption': 'Resonances against level, each change from the level before.'
+                       + (f' {whole}' if (whole := reading.whole_words(tracks)) else '')
+                       + f' {DAMPING_AS_READ}'
+                       + (f' No resonance table at {", ".join(without)}' if without else ''),
             'headers': ['Resonance', 'Level', 'Reached (dB)', 'Frequency (Hz)', 'Change',
-                        'Damping (%)', 'Damping Change (Percentage Points)'], 'rows': rows}
+                        'Smallest Change Told', 'Damping (%)'], 'rows': rows}
 
 
 def _checks(said: Mapping[str, Any]) -> list[dict[str, Any]]:

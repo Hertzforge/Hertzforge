@@ -35,6 +35,8 @@ export const KIND_COLORS: Record<string, string> = {
 	predictions: '#c9822b',
 	article_model: '#0f9b8e',
 	run_log_extract: '#d2c14e',
+	environment: '#4bb3fd',
+	derivation_record: '#d2c14e',
 	project: '#6e7681'
 };
 
@@ -93,6 +95,8 @@ export const KIND_ORDER = [
 	'matched_modes',
 	'predictions',
 	'run_log_extract',
+	'environment',
+	'derivation_record',
 	'article_model',
 	'report'
 ];
@@ -295,6 +299,10 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 		line([20, 50], [20, 58], c, 4) +
 		line([44, 50], [44, 58], c, 4),
 	run_log_extract: (c) => OBJECT_DRAW.report(c),
+	// a life: its events one after another along a line
+	environment: (c) => line([6, 50], [58, 50], c, 4) + rect(9, 30, 12, 20, c, 4, 90 / 255) + rect(26, 12, 12, 38, c, 4, 1) + rect(43, 24, 12, 26, c, 4, 90 / 255),
+	// a derivation: its steps in order, down to the one that made the specification
+	derivation_record: (c) => line([16, 14], [16, 50], c, 4) + [14, 32].map((y) => dot([16, y], 6, c)).join('') + rect(9, 43, 14, 14, c, 0, 1) + [14, 32, 50].map((y) => line([30, y], [56, y], c, 5)).join(''),
 	project: (c) => rect(12, 40, 40, 14, c, 4, 1, 3) + rect(12, 28, 40, 14, c, 4, 90 / 255, 3) + rect(12, 16, 40, 14, c, 4, 90 / 255, 3)
 };
 

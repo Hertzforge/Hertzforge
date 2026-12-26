@@ -482,6 +482,51 @@ async fn arming_on_the_simulator_opens_the_station_and_a_stop_from_armed_ends_at
     );
 }
 
+/// Start plays the run Arm armed, and stays refused while that run plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_after_an_arm_starts_the_armed_run_once() {
+    let addr = serve(service()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    c.ok("mixed.configure", json!({"config": config()})).await;
+    let armed = c.ok("mixed.arm", json!({})).await;
+    assert_eq!(armed["state"], "armed", "{armed}");
+    let s = c.ok("mixed.start", json!({})).await;
+    assert_eq!(s["state"], "running", "{s}");
+    assert_eq!(s["run_id"], armed["run_id"], "{s}");
+    let e = c.refused("mixed.start", json!({})).await;
+    assert_eq!(e["reason"], "run_active", "{e}");
+    assert_eq!(e["detail"]["run_id"], armed["run_id"], "{e}");
+    c.ok("mixed.abort", json!({})).await;
+}
+
+/// A live run of another module refuses Start, and none can go live beside an armed
+/// Mixed Mode run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_is_refused_while_another_modules_run_is_live() {
+    let addr = serve(service()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schema/golden/request_random_configure.json");
+    let mut random: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    // its response limits name rows this table has not
+    random["params"]["config"]["limits"] = json!([]);
+    let r = c.ok("random.configure", random["params"].clone()).await;
+    c.ok("mixed.configure", json!({"config": config()})).await;
+    c.ok("random.arm", json!({})).await;
+    let e = c.refused("mixed.start", json!({})).await;
+    assert_eq!(e["reason"], "run_active", "{e}");
+    assert_eq!(e["detail"]["run_id"], r["state"]["run_id"], "{e}");
+    c.ok("random.stop", json!({})).await;
+    c.ok("random.reset", json!({})).await;
+    let armed = c.ok("mixed.arm", json!({})).await;
+    let e = c.refused("random.arm", json!({})).await;
+    assert_eq!(e["reason"], "run_active", "{e}");
+    assert_eq!(e["detail"]["run_id"], armed["run_id"], "{e}");
+    c.ok("mixed.stop", json!({})).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_armed_run_starts() {
     let addr = serve(service()).await;

@@ -282,13 +282,14 @@ pub fn end_of_trip(t: &TripRecord, predicted_db: f64, table: &ChannelTable) -> E
             ..
         } => aborted(
             format!(
-                "Pulse {} left the abort band at {} in {abort_bands} band{}; the worst was {} Hz, \
-                 {} dB off the target.",
+                "Pulse {} left the abort band at {} in {abort_bands} band{}; the furthest out was \
+                 {} Hz, {} dB {} the target.",
                 p + 1,
                 level_words(at),
                 if *abort_bands == 1 { "" } else { "s" },
                 sig3(*worst_band_freq_hz),
-                num(config::round(*worst_err_db, 2))
+                num(config::round(worst_err_db.abs(), 2)),
+                if *worst_err_db < 0.0 { "under" } else { "over" }
             ),
             trip(
                 TripFacts::Envelope {

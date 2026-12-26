@@ -601,6 +601,7 @@ fn stated(case: &Case) -> Stated {
         },
         parent_model: None,
         simulated_structure: None,
+        typed: None,
     }
 }
 
@@ -811,6 +812,7 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
             BurstOutcome::Cut { stage_db, from, .. } => ("cut", *stage_db, format!("{from:?}")),
             BurstOutcome::Refused(_) => ("refused", 0.0, String::new()),
             BurstOutcome::Overloaded(_) => ("overloaded", 0.0, String::new()),
+            BurstOutcome::Lowered { stage_db } => ("lowered", *stage_db, String::new()),
             BurstOutcome::Stopped => ("stopped", 0.0, String::new()),
         };
         counts[0] += usize::from(outcome == "held");

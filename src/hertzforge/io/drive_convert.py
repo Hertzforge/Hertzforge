@@ -85,6 +85,10 @@ from typing import Any
 
 import numpy as np
 
+from .apart import open_hdf5
+from .atomic import asked_first
+from .refusals import read_json, reading, words
+
 #: the file names inside a drive folder
 BINARY_FILE = 'drive.bin'
 SIDECAR_FILE = 'drive.json'
@@ -408,7 +412,7 @@ def _open_h5(source: _Source, path: str, stack: contextlib.ExitStack, *,
              matlab: bool) -> None:
     import h5py
 
-    f = stack.enter_context(h5py.File(path, 'r'))
+    f = stack.enter_context(open_hdf5(path))
     entries = []
 
     def visit(name: str, item: Any) -> None:
@@ -434,9 +438,8 @@ def _open_mat(source: _Source, path: str, stack: contextlib.ExitStack) -> None:
         source.format = 'mat73'
         _open_h5(source, path, stack, matlab=True)
         return
-    from scipy.io import loadmat
-
     from . import matlab
+    from .mat5 import loadmat
 
     source.format = 'mat5'
     raw = {k: v for k, v in loadmat(path).items() if not k.startswith('__')}
@@ -475,7 +478,7 @@ def _open_npz(source: _Source, path: str, stack: contextlib.ExitStack) -> None:
     try:
         entries = [(name, np.asarray(npz[name]), False, None) for name in npz.files]
     except ValueError as error:
-        raise DriveFileError(str(error)) from None
+        raise DriveFileError(f'{path}: {words(error)}') from None
     _variables(source, entries, 'array')
 
 
@@ -716,26 +719,39 @@ def _opened(source: str | os.PathLike | Mapping[str, Any],
                 f'{os.path.basename(path)}: a drive is read from '
                 f'{", ".join(sorted(SUFFIXES))}; {suffix or "no suffix"} is not one')
         opened = _Source(path, form)
-        if form == 'delimited':
-            _open_delimited(opened, path)
-        elif form == 'mat':
-            _open_mat(opened, path, stack)
-        elif form == 'npy':
-            _open_npy(opened, path)
-        elif form == 'npz':
-            _open_npz(opened, path, stack)
-        elif form == 'hdf5':
-            _open_h5(opened, path, stack, matlab=False)
-        elif form == 'hforge':
-            _open_hforge(opened, path)
-        elif form == 'unv':
-            _open_unv(opened, path)
-        elif form == 'xlsx':
-            _open_xlsx(opened, path)
-        else:
-            _open_wav(opened, path)
+        with reading(path, 'a drive', DriveFileError):
+            if form == 'delimited':
+                _open_delimited(opened, path)
+            elif form == 'mat':
+                _open_mat(opened, path, stack)
+            elif form == 'npy':
+                _open_npy(opened, path)
+            elif form == 'npz':
+                _open_npz(opened, path, stack)
+            elif form == 'hdf5':
+                _open_h5(opened, path, stack, matlab=False)
+            elif form == 'hforge':
+                _open_hforge(opened, path)
+            elif form == 'unv':
+                _open_unv(opened, path)
+            elif form == 'xlsx':
+                _open_xlsx(opened, path)
+            else:
+                _open_wav(opened, path)
+        for held in opened.held:
+            held.fetch = _in_words(held.fetch, path)
         _unique_names(opened)
         yield opened
+
+
+def _in_words(fetch: Callable[[int, int], np.ndarray], path: str,
+              ) -> Callable[[int, int], np.ndarray]:
+    """`fetch`, whose samples are read after the file was opened, with a
+    failure refused as one in opening it is."""
+    def fetched(start: int, stop: int) -> np.ndarray:
+        with reading(path, 'a drive', DriveFileError):
+            return fetch(start, stop)
+    return fetched
 
 
 def _unique_names(source: _Source) -> None:
@@ -843,6 +859,7 @@ def _write_folder(folder: str, chunks: Iterator[np.ndarray], samples: int,
             written += data.shape[0]
     if written != samples:
         raise DriveFileError(f'{written} samples were written of {samples}')
+    asked_first(folder)
     os.replace(binary + '.partial', binary)
     sidecar = {
         'format': FORMAT,
@@ -1107,8 +1124,7 @@ def _sidecar(folder: str) -> dict[str, Any]:
     if not os.path.isfile(side):
         raise DriveFileError(f'{folder}: no {SIDECAR_FILE}; it is not a drive folder, or its '
                              'writing did not finish')
-    with open(side, encoding='utf-8') as f:
-        sidecar = json.load(f)
+    sidecar = read_json(side, side, DriveFileError)
     if sidecar.get('format') != FORMAT or sidecar.get('version') != FORMAT_VERSION:
         raise DriveFileError(f'{folder}: not a version {FORMAT_VERSION} {FORMAT} folder')
     return sidecar
@@ -1135,6 +1151,11 @@ def read(folder: str | os.PathLike) -> DriveFile:
         When a check fails, saying which.
     """
     folder = os.path.abspath(os.fspath(folder))
+    with reading(folder, 'a drive folder', DriveFileError):
+        return _read(folder)
+
+
+def _read(folder: str) -> DriveFile:
     sidecar = _sidecar(folder)
     names = [str(c['name']) for c in sidecar['channels']]
     samples, width = int(sidecar['samples']), len(names)
@@ -1172,6 +1193,21 @@ def _ends(x: np.ndarray, dt: float) -> dict[str, float]:
             'velocity_end': float(v[-1]), 'velocity_peak': float(np.max(np.abs(v))),
             'displacement_end': float(d[-1]),
             'displacement_peak': float(np.max(np.abs(d)))}
+
+
+#: the control service's check of a drive's ends: the first and last sample, and the end of its
+#: velocity and of its displacement, each within this fraction of its own largest magnitude
+DRIVE_AT_REST = {'': 0.005, 'velocity_': 0.01, 'displacement_': 0.01}
+
+
+def drive_at_rest(x: np.ndarray, rate_hz: float) -> bool:
+    """Whether the control service takes a drive's ends as at rest: its
+    samples, and the velocity and displacement it has taken as an
+    acceleration (`DRIVE_AT_REST`)."""
+    said = _ends(np.asarray(x, dtype=np.float64), 1.0 / rate_hz)
+    return all(abs(said[end]) <= share * said[f'{kind}peak']
+               for kind, share in DRIVE_AT_REST.items()
+               for end in ((f'{kind}end',) if kind else ('start', 'end')))
 
 
 def _rms(x: np.ndarray) -> float:
@@ -1553,7 +1589,8 @@ def put_at_rest(x: np.ndarray, dt: float, taper: int = 0) -> tuple[np.ndarray, f
     return _fix(x, dt, taper, shapes, matrix)
 
 
-def _at_rest(x: np.ndarray) -> bool:
+def ends_at_rest(x: np.ndarray) -> bool:
+    """Whether a column of a set starts and ends within `ENDS_AT_REST` of its peak."""
     peak = float(np.max(np.abs(x)))
     return peak == 0.0 or (abs(float(x[0])) <= ENDS_AT_REST * peak
                            and abs(float(x[-1])) <= ENDS_AT_REST * peak)
@@ -1770,7 +1807,7 @@ def convert_reference(sources: Any, columns: Sequence[Any], *,
             a = b = 0.0
             if fix_ends and np.any(x):
                 x, a, b = put_at_rest(x, dt, taper)
-            if not fix_ends and not _at_rest(x):
+            if not fix_ends and not ends_at_rest(x):
                 raise DriveFileError(
                     f'{col.name}: its first or last value is over {ENDS_AT_REST:g} of its peak, '
                     'so its ends are not at rest; fix the ends, or keep a segment that '
@@ -1831,6 +1868,7 @@ def _write_reference(folder: str, data: np.ndarray, rate: float,
         f.write(raw)
     digest.update(REFERENCE_MAGIC)
     digest.update(raw)
+    asked_first(folder)
     os.replace(binary + '.partial', binary)
     sidecar = {
         'format': REFERENCE_FORMAT,
@@ -1875,12 +1913,16 @@ def read_reference(folder: str | os.PathLike) -> ReferenceSet:
         When a check fails, saying which.
     """
     folder = os.path.abspath(os.fspath(folder))
+    with reading(folder, 'a reference set', DriveFileError):
+        return _read_reference(folder)
+
+
+def _read_reference(folder: str) -> ReferenceSet:
     side = os.path.join(folder, REFERENCE_SIDECAR_FILE)
     if not os.path.isfile(side):
         raise DriveFileError(f'{folder}: no {REFERENCE_SIDECAR_FILE}; it is not a reference '
                              'set, or its writing did not finish')
-    with open(side, encoding='utf-8') as f:
-        sidecar = json.load(f)
+    sidecar = read_json(side, side, DriveFileError)
     if (sidecar.get('format') != REFERENCE_FORMAT
             or sidecar.get('version') != REFERENCE_FORMAT_VERSION):
         raise DriveFileError(f'{folder}: not a version {REFERENCE_FORMAT_VERSION} '
@@ -1906,6 +1948,6 @@ def read_reference(folder: str | os.PathLike) -> ReferenceSet:
         frame, column = (int(v[0]) for v in np.nonzero(~np.isfinite(values)))
         raise DriveFileError(f'{names[column]}: frame {frame + 1} is not a finite number')
     for c, name in enumerate(names):
-        if not _at_rest(values[:, c]):
+        if not ends_at_rest(values[:, c]):
             raise DriveFileError(f'{name}: its ends are not at rest')
     return ReferenceSet(folder, values, float(sidecar['rate_hz']), names, units, sidecar)

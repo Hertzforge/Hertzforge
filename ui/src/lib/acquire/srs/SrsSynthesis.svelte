@@ -6,7 +6,9 @@
 	 * control service draws the synthesized pulse at full level with its velocity and displacement,
 	 * and says what the fit reached: a computation, never a measurement.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { bothSides } from '../plots/present';
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
@@ -168,16 +170,16 @@
 				</div>
 				<div><dt>Pulse length</dt><dd class="num">{formatNumber(facts.synthesis.duration_s * 1000, 4)} ms</dd></div>
 				<div><dt>Peak</dt><dd class="num">{formatNumber(facts.reference.peak_g, 4)} g</dd></div>
-				<div><dt>Peak velocity</dt><dd class="num">{formatNumber(facts.reference.velocity_pk_ips, 4)} in/s</dd></div>
-				<div><dt>Displacement, peak to peak</dt><dd class="num">{formatNumber(facts.reference.displacement_pk_pk_in, 4)} in</dd></div>
-				<div><dt>Left at the end</dt><dd class="num">{formatNumber(facts.reference.residual_velocity_ips, 3)} in/s, {formatNumber(facts.reference.residual_disp_in, 3)} in</dd></div>
+				<div><dt>Peak velocity</dt><dd class="num">{readOut(facts.reference.velocity_pk_ips, 'in/s')}</dd></div>
+				<div><dt>Displacement, peak to peak</dt><dd class="num">{readOut(facts.reference.displacement_pk_pk_in, 'in')}</dd></div>
+				<div><dt>Left at the end</dt><dd class="num">{readOut(facts.reference.residual_velocity_ips, 'in/s', 3)}, {readOut(facts.reference.residual_disp_in, 'in', 3)}</dd></div>
 			</dl>
 			{#if !facts.synthesis.converged}
 				<p class="aq-notice warn aq-small" role="alert" data-testid="srs-synthesis-note">The offline fit did not reach the target in every band. The test may still run; the control law refines from here.</p>
 			{/if}
 			<div class="plots">
 				{#each views as v, i (i)}
-					<div class="plot" data-testid="srs-synthesis-view-{i}"><ViewRenderer view={v} minHeight={i === 0 ? 200 : 140} /></div>
+					<div class="plot" data-testid="srs-synthesis-view-{i}"><ViewRenderer view={v} minHeight={i === 0 ? 200 : 140} lowLine={bothSides(v)} /></div>
 				{/each}
 			</div>
 		{:else if srs.previewBusy}

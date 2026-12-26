@@ -116,7 +116,7 @@ try {
 	const frames = events.filter((m) => m.topic === 'mimo_shock.pulse');
 	check('one pulse frame per row', frames.length === rows.length, [frames.length, rows.length]);
 	const titles = frames.at(-1)?.data.views.map((v) => v.title) ?? [];
-	check('a pulse frame names its views per control', titles.includes('Pulse 1') && titles.includes('Drives'), titles);
+	check('a pulse frame names its views per control', titles.includes('Control, channel 1') && titles.includes('Drives'), titles);
 } catch (e) {
 	console.error('ERROR', e);
 	process.exit(2);

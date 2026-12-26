@@ -113,6 +113,7 @@ from typing import Any
 
 import numpy as np
 
+from .data import autospectrum
 from .sine import DWELL_SPAN, LINEAR, LOG, SineSweepSpecification, SineTone
 
 #: the tolerance on a tone's level, percent of its amplitude either way:
@@ -642,7 +643,7 @@ class MixedSpecification:
                 raise ValueError('the width left out is zero or more Hz')
             floor.tone_exclusion = float(exclusion)
         self.floor: Any = floor
-        channels = [str(dof) for dof in floor.response_dof]
+        channels = self.channels
         if tones is not None and not isinstance(tones,
                                                 SineSweepSpecification):
             rows = list(tones)
@@ -674,19 +675,25 @@ class MixedSpecification:
 
     @property
     def channels(self) -> list[str]:
-        """The control channels, the floor's records."""
-        return [str(dof) for dof in self.floor.response_dof]
+        """The control channels: the floor's records, without the cross
+        terms of a floor that is a matrix."""
+        return [str(self.floor.response_dof[k]) for k in self._levels()]
+
+    def _levels(self) -> list[int]:
+        """The floor's records that are a channel's level."""
+        count = len(self.floor.response_dof)
+        return [k for k in range(count) if autospectrum(self.floor, k)] or list(range(count))
 
     def record(self, channel: str | None = None) -> int:
         """The floor's record for `channel` (its first by default);
         ValueError for a channel it is not written at."""
         if channel is None:
-            return 0
+            return self._levels()[0]
         channels = self.channels
         if str(channel) not in channels:
             raise ValueError(f'the floor is not written at {channel}; it is '
                              f'written at {channels}')
-        return channels.index(str(channel))
+        return self._levels()[channels.index(str(channel))]
 
     def column(self, channel: str | None = None) -> int | None:
         """The tones' amplitude column for `channel` (the floor's first
@@ -694,7 +701,7 @@ class MixedSpecification:
         controlled there."""
         if self.tones is None:
             return None
-        dof = self.channels[self.record(channel)]
+        dof = str(self.floor.response_dof[self.record(channel)])
         names = [str(d) for d in self.tones.response_dof]
         return names.index(dof) if dof in names else None
 

@@ -4,19 +4,26 @@
  * is lost on the way back.
  */
 
+import { TestFrom } from '$lib/acquire/setupFiles/testFrom.svelte';
+import type { SetupModule } from '$lib/acquire/setupFiles/setupFile';
+import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
-import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
+import { StationPerson } from './station.svelte';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, clickRecords, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
 import { RunFiles } from './runFiles.svelte';
 import { MimoState } from '$lib/acquire/mimo/mimoStore.svelte';
+import { notesOf } from '$lib/project/importNotes';
 import { MimoViewsState } from '$lib/acquire/mimo/views/mimoViews.svelte';
 import { ShockStore } from '$lib/acquire/shock/shockStore.svelte';
 import { ShockViewsState } from '$lib/acquire/shock/shockViews.svelte';
@@ -79,13 +86,19 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
-import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
+import { asSentence, refusedFields } from '$lib/forms/told';
+import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
 import { readConfig, type ShellConfig } from './config';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { askMatrix } from '$lib/viz/askMatrix';
+import type { SpecMatrix } from '$lib/viz/specMatrix';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
+import { SpecifyState } from './specify.svelte';
+import { asksCount, COUNT_WORDS, withBlanks } from './specifyForm';
+import { keepSpecifyShown, specifyShown } from './specifySetting';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -120,10 +133,14 @@ class AnalyzeState {
 	opId = $state<string | null>(null);
 	/** Form values per operation id, kept while the project stays open. */
 	values = $state<Record<string, ParamValues>>({});
+	/** Why each suggested value is what it is, by operation and field, held with the value it was given for. */
+	private suggested = $state.raw<Record<string, Record<string, { value: unknown; reason: string }>>>({});
 	triedRun = $state(false);
 	running = $state(false);
 	/** How far the running operation has got (`op.progress`): a total of -1 is a stage that cannot count itself. */
 	opProgress = $state<{ done: number; total: number } | null>(null);
+	/** The request a Suggest waits for, which reports how far it has got under that name; null with none in work. */
+	suggestAsked = $state<string | null>(null);
 	/** Cancel was asked of the running operation, which stops at its next report. */
 	cancelling = $state(false);
 	runError = $state<string | null>(null);
@@ -145,8 +162,13 @@ class AnalyzeState {
 	pair = $state<{ row: number; column: number } | null>(null);
 	picks = $state<{ row: number; column: number }[]>([]);
 	showError = $state<string | null>(null);
+	/** The selection read as the matrix of its channels, where the service says it opens as one (`offers.opens_as`). */
+	matrix = $state.raw<{ name: string; held: SpecMatrix } | null>(null);
+	matrixRead = $state.raw<'reading' | 'failed' | null>(null);
+	/** The matrix is what is drawn, until 3D or 2D is asked for; every selection opens on it again. */
+	asMatrix = $state(true);
 	/** A reading run on the selection, drawn in place of what the selection shows until Back. */
-	reading = $state.raw<{ title: string; views: View[] } | null>(null);
+	reading = $state.raw<{ title: string; views: View[]; /** The object it was run on. */ of?: string } | null>(null);
 	/** What the selection can take, as the service last answered; null while nothing is selected. */
 	actions = $state.raw<Actions | null>(null);
 	/** Why the service could not say what the selection can take, so the table says so and does not wait. */
@@ -171,7 +193,7 @@ class AnalyzeState {
 	constructor(private readonly app: AppState) {
 		app.analysis.on('op.progress', (data) => {
 			const d = data as unknown as { op: string; done: number; total: number };
-			if (this.running && d.op === this.opId) this.opProgress = { done: d.done, total: d.total };
+			if ((this.running && d.op === this.opId) || (this.suggestAsked !== null && d.op === this.suggestAsked)) this.opProgress = { done: d.done, total: d.total };
 		});
 	}
 
@@ -190,10 +212,15 @@ class AnalyzeState {
 		return this.app.project.summary !== null;
 	}
 
+	/** The service's descriptors say which numbers may be left blank. */
+	private get saysBlank(): boolean {
+		return !!this.app.catalog?.operations.some((o) => o.params.some((p) => p.blank_ok));
+	}
+
 	/** An operation's params as the form shows them: object params list the project's objects. */
 	paramsOf(op: OperationDescriptor): ParamDescriptor[] {
-		let params = withObjects(op.params, this.app.project.summary?.objects ?? []);
-		if (op.params.some((p) => p.quantity) && !this.undefinedGeometry(op)) params = withDisplayQuantities(params, this.app.units.quantities);
+		let params = withObjects(withBlanks(op.id, op.params, this.saysBlank), this.app.project.summary?.objects ?? []);
+		if (op.params.some((p) => p.quantity)) params = withDisplayQuantities(params, this.app.units.quantities);
 		const length = this.app.units.length;
 		if (!length || !op.params.some((p) => p.length)) return params;
 		return withDisplayLengths(params, this.undefinedGeometry(op) ? null : length.unit);
@@ -226,8 +253,9 @@ class AnalyzeState {
 	unitsChanged(ratio: number | null, ratios: Record<string, number>): void {
 		const next = { ...this.values };
 		for (const op of this.app.catalog?.operations ?? []) {
-			if (!next[op.id] || this.undefinedGeometry(op)) continue;
-			if (ratio !== null && op.params.some((p) => p.length)) {
+			if (!next[op.id]) continue;
+			// a geometry with no units has lengths of its own, and nothing else
+			if (ratio !== null && !this.undefinedGeometry(op) && op.params.some((p) => p.length)) {
 				// a field that is an angle for what the form holds keeps its number, in a closed form too
 				next[op.id] = rescaled(withFieldWords(op.params, this.fieldsOf[op.id], next[op.id]), next[op.id], ratio);
 			}
@@ -292,10 +320,48 @@ class AnalyzeState {
 		return (this.opId && this.values[this.opId]) || {};
 	}
 
+	/** Under each field of the form: why its value was suggested, until the value is changed. */
+	get notes(): Record<string, { lead: string; text: string }> {
+		const out: Record<string, { lead: string; text: string }> = {};
+		for (const [name, each] of Object.entries(this.suggested[this.opId ?? ''] ?? {})) if (this.currentValues[name] === each.value && each.reason) out[name] = { lead: 'Suggested.', text: each.reason };
+		return out;
+	}
+
+	/** The last run refused: the form as it was, and what the refusal names. */
+	private refusedRun = $state.raw<{ of: string; words: string; detail?: Record<string, unknown> } | null>(null);
+	private asRun(): string {
+		return JSON.stringify([this.opId, this.currentValues]);
+	}
+
+	/** What the service refused of the form as it stands, at the fields it named. */
+	get refusals(): Record<string, string> {
+		const last = this.refusedRun;
+		return last && this.runError === last.words && last.of === this.asRun() ? refusedFields(last.detail, this.formParams, asSentence(last.words)) : {};
+	}
+
 	get errors(): Record<string, string> {
 		const op = this.op;
 		if (!op) return {};
-		return validateAll(this.paramsOf(op), this.currentValues);
+		return { ...this.problems, ...validateAll(this.paramsOf(op), this.currentValues) };
+	}
+
+	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	get waiting(): string | null {
+		return waitsFor(this.formParams, this.currentValues);
+	}
+
+	/** What was pressed last was Apply, and not Preview, which takes a count left blank. */
+	private keeping = $state(false);
+
+	/** What stops Apply and not Preview: how many breakpoints is a person's to say, having seen what each count costs. */
+	get problems(): Record<string, string> {
+		if (!this.triedRun || !this.keeping) return {};
+		return Object.fromEntries(this.params.filter((p) => asksCount(p) && holdsNothing(this.currentValues[p.name])).map((p) => [p.name, COUNT_WORDS]));
+	}
+
+	/** The values as they are sent: a number left blank is not, and a field out of sight holds a value it can take. */
+	private sent(op: OperationDescriptor, values: ParamValues): ParamValues {
+		return withUnitsSent(this.paramsOf(op), Object.fromEntries(Object.entries(sendable(this.paramsOf(op), values)).filter(([, value]) => !holdsNothing(value))));
 	}
 
 	/** A project was opened: its tools take its objects. */
@@ -357,6 +423,9 @@ class AnalyzeState {
 			this.pair = null;
 			this.picks = [];
 			this.shapeView = null;
+			this.asMatrix = true;
+			this.matrix = null;
+			this.matrixRead = null;
 			// each selection opens as it is: Projection is asked for again, not carried over
 			if (this.prefs.projection) this.prefs = { ...this.prefs, projection: false };
 			// a scale typed for one set's stress is not another's
@@ -404,6 +473,7 @@ class AnalyzeState {
 			);
 			if (seq !== this.showSeq) return;
 			this.shown = res;
+			void this.readMatrix(seq);
 			this.elementSeq++;
 			this.elementColors = null;
 			// another color chosen while this was on its way
@@ -867,6 +937,33 @@ class AnalyzeState {
 		}
 	}
 
+	/** Read the selection as the matrix the service says it opens as; one that cannot be is drawn as its records. */
+	private async readMatrix(seq: number): Promise<void> {
+		const name = this.app.project.selection.objects[0];
+		if (this.shown?.offers?.opens_as !== 'matrix_grid') {
+			this.matrix = null;
+			this.matrixRead = null;
+			return;
+		}
+		if (this.matrix?.name !== name) this.matrixRead = 'reading';
+		try {
+			const held = await askMatrix((method, params) => this.app.analysis.request(method, params), name);
+			if (seq !== this.showSeq) return;
+			this.matrix = held && { name, held };
+			this.matrixRead = held ? null : 'failed';
+		} catch {
+			if (seq !== this.showSeq) return;
+			this.matrix = null;
+			this.matrixRead = 'failed';
+		}
+	}
+
+	/** How a selection is drawn: its matrix, its records in depth, or flat. */
+	drawAs(form: 'matrix' | '3d' | 'flat'): void {
+		this.asMatrix = form === 'matrix';
+		if (form !== 'matrix' && this.prefs.flat !== (form === 'flat')) this.setPref('flat', form === 'flat');
+	}
+
 	/** One of the bar's choices changed: kept, and the selection read again. */
 	setPref<K extends keyof ShowPrefs>(key: K, value: ShowPrefs[K]): void {
 		// moving the force is the same question asked of another point: the line shown is kept,
@@ -1023,7 +1120,7 @@ class AnalyzeState {
 		const defaults = defaultValues(this.paramsOf(op));
 		const filled = this.formRow?.fill ?? {};
 		// a filled field changed is typed into, as any other: Project's direction turned the way that cannot be made says why
-		return this.formParams.every((p) => (p.name in filled ? String(values[p.name]) === filled[p.name] : values[p.name] === defaults[p.name]));
+		return this.formParams.every((p) => (p.name in filled ? String(values[p.name]) === filled[p.name] : Object.is(values[p.name], defaults[p.name])));
 	}
 
 	/** A form that previews, typed into: once the typing rests, what it would do is drawn, on a copy. */
@@ -1038,13 +1135,15 @@ class AnalyzeState {
 		const key = `${op.id}\u0000${JSON.stringify(values)}`;
 		if (key === this.previewKey) return;
 		this.previewKey = key;
+		const params = this.sent(op, values);
+		if (op.commits) params[op.commits] = false;
 		this.stopPreview();
 		const seq = this.previewSeq;
 		this.previewTimer = setTimeout(async () => {
 			try {
-				const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params: sendable(this.paramsOf(op), values), preview: true });
+				const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params, preview: true });
 				if (seq !== this.previewSeq || this.opId !== op.id) return;
-				this.reading = { title: `${this.formTitle}, preview`, views: res.views };
+				this.reading = { title: `${this.formTitle}, preview`, views: res.views, of: this.ranOn(op, params) };
 				this.previewDrawn = this.reading;
 				this.readingId = op.id;
 				this.runError = null;
@@ -1064,7 +1163,7 @@ class AnalyzeState {
 		try {
 			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } });
 			if (res.project) this.app.project.apply(res.project);
-			this.reading = { title, views: res.views };
+			this.reading = { title, views: res.views, of: this.reading?.of };
 			// a form that applies as it goes holds what the gimbal left
 			if (this.formRow?.live) void this.loadActions();
 			this.holdPicked(pick.op, res.views);
@@ -1162,13 +1261,14 @@ class AnalyzeState {
 	 * Apply the form. An operation that `commits` is sent its go-ahead param: false for Preview,
 	 * which only shows what it would do, true for Apply, which does it.
 	 */
-	async run(preview = false): Promise<void> {
+	async run(preview = false, replace = false): Promise<void> {
 		const op = this.op;
 		if (!op || !this.onProject || this.running) return;
 		if (preview && !op.commits) return;
 		this.triedRun = true;
+		this.keeping = !preview;
 		if (Object.keys(this.errors).length) return;
-		const params = { ...sendable(this.paramsOf(op), this.currentValues) };
+		const params = this.sent(op, this.currentValues);
 		if (op.commits) params[op.commits] = !preview;
 		this.running = true;
 		this.opProgress = null;
@@ -1176,9 +1276,12 @@ class AnalyzeState {
 		this.runError = null;
 		// what is typed now is run, so its preview must not land on top of the answer
 		this.stopPreview();
+		let again = false;
 		try {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params });
+			// a step of the derivation done before is replaced only once the person says so
+			const asksReplace = !!params.derivation && !preview && !replace;
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params, ...(asksReplace ? { ask_replace: true } : {}) });
 			// a setting stored from the history's own plot leaves the plot as it is: only its regions are drawn again
 			const stores = op.id in ON_PLOT && (op.commits ? preview : !preview);
 			const sameplot = stores && !!this.shown && this.app.project.selection.objects.length === 1 && params.source === this.app.project.selection.objects[0];
@@ -1189,6 +1292,8 @@ class AnalyzeState {
 			const selected = this.app.project.selection.objects;
 			const onPlot = selected.length === 1 && params.source === selected[0] && !!this.shown;
 			if (added.length) {
+				// the object takes the view, so what was said of the file read is kept with the files' notes
+				if (op.id.startsWith('project.import_')) this.app.project.noted({ notes: notesOf(res.views, added[0]) });
 				const order = (res.project?.objects ?? []).map((o) => o.name);
 				// the form closes first: what selecting the result shows is not drawn with a form's span on it
 				this.closeForm();
@@ -1204,7 +1309,7 @@ class AnalyzeState {
 				this.openForm();
 				this.followSource();
 			} else if (res.views.length) {
-				this.reading = { title: preview ? `${this.formTitle}, preview` : this.formTitle, views: res.views };
+				this.reading = { title: preview ? `${this.formTitle}, preview` : this.formTitle, views: res.views, of: this.ranOn(op, params) };
 				this.readingId = op.id;
 			} else {
 				this.closeForm();
@@ -1212,16 +1317,24 @@ class AnalyzeState {
 			this.triedRun = false;
 		} catch (err) {
 			this.runError = message(err);
+			this.refusedRun = { of: this.asRun(), words: this.runError, detail: err instanceof RequestError ? err.detail : undefined };
+			again = err instanceof RequestError && (err.reason as string) === 'replaces_step' && (await askFirst(err.message, 'Run It Again'));
 		} finally {
 			this.running = false;
 			this.opProgress = null;
 			this.cancelling = false;
 		}
+		if (again) await this.run(preview, true);
+	}
+
+	/** The object an operation was run on: the first its form names, whatever the tree has picked. */
+	private ranOn(op: OperationDescriptor, params: ParamValues): string {
+		return String(op.params.filter((p) => p.options_from?.startsWith('objects:')).map((p) => params[p.name]).find((name) => typeof name === 'string' && name) ?? '');
 	}
 
 	/** Stop the running operation at its next report of progress (`op.cancel`). */
 	async cancel(): Promise<void> {
-		if (!this.running || this.cancelling) return;
+		if (!(this.running || this.suggestAsked) || this.cancelling) return;
 		this.cancelling = true;
 		try {
 			await this.app.analysis.request('op.cancel', {});
@@ -1232,15 +1345,24 @@ class AnalyzeState {
 	}
 
 	/** A field's value asked for by its request (`suggest`), with the form's values; null, and the reason said, when refused. */
-	async suggest(p: ParamDescriptor): Promise<number | null> {
-		if (!p.suggest) return null;
+	async suggest(p: ParamDescriptor): Promise<number | string | null> {
+		const opId = this.opId;
+		if (!p.suggest || !opId) return null;
+		this.suggestAsked = p.suggest;
 		try {
-			const res = await this.app.analysis.request<{ value: number }>(p.suggest, { ...this.currentValues });
+			const res = await this.app.analysis.request<{ value: number | string; suggested?: number | string | null; reason?: string }>(p.suggest, { ...this.currentValues });
+			// another form was opened while it was worked out
+			if (this.opId !== opId) return null;
+			this.suggested = { ...this.suggested, [opId]: { ...this.suggested[opId], [p.name]: { value: res.suggested === null ? this.currentValues[p.name] : res.value, reason: res.reason ?? '' } } };
 			this.runError = null;
-			return res.value;
+			// nothing to suggest: the reason is shown, and what the field holds stays
+			return res.suggested === null ? null : res.value;
 		} catch (err) {
 			this.runError = message(err);
 			return null;
+		} finally {
+			this.suggestAsked = null;
+			if (!this.running) [this.opProgress, this.cancelling] = [null, false];
 		}
 	}
 
@@ -1288,7 +1410,7 @@ class AnalyzeState {
 				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } }
 			);
 			if (res.project) this.app.project.apply(res.project);
-			this.reading = { title, views: res.views };
+			this.reading = { title, views: res.views, of: this.reading?.of };
 			if (previewed) this.previewDrawn = this.reading;
 			const geometry = edit.params.geometry;
 			if (typeof geometry === 'string') void this.app.project.loadChildren(geometry);
@@ -1328,7 +1450,7 @@ class AnalyzeState {
 			if (this.reading !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
-			this.reading = { title: was.title, views: was.views.map((v) => (v.view === 'table' ? v : (others[k++] ?? v))) };
+			this.reading = { ...was, views: was.views.map((v) => (v.view === 'table' ? v : (others[k++] ?? v))) };
 			this.holdPicked(select.op, res.views);
 		} catch (err) {
 			this.runError = message(err);
@@ -1727,15 +1849,40 @@ export class ReportState {
 		return got;
 	}
 
-	async generate(template: string): Promise<void> {
+	/** Why the report asked for last was not made: said by the button and on the stage, in place of the report shown before. */
+	refused = $state<string | null>(null);
+
+	/** The run chosen to report since the report shown was made, by its label: that report is off the stage until one is made or shown again. */
+	awaited = $state<string | null>(null);
+
+	/**
+	 * The report shown is left. Another run is chosen to report, called `label` (null: none is): it is
+	 * of the run before. With nothing given, another project is open: nothing of the last one's stays.
+	 */
+	leave(label?: string | null): void {
+		if (label === undefined) {
+			[this.name, this.editor, this.page, this.held, this.printing, this.issuing, this.issued, this.awaited] = [null, null, null, null, null, null, null, null];
+			[this.error, this.refused, this.exported, this.exportedNote, this.printedNote, this.issuedFiles] = [null, null, null, '', '', []];
+			return;
+		}
+		this.awaited = this.name ? label : null;
+		if (this.awaited) this.refused = null;
+	}
+
+	/** A report from a starter template; `specification` for one that is of one specification, `run` for one of the project's runs. */
+	async generate(template: string, specification?: string, run?: string): Promise<void> {
+		this.refused = null;
+		let made = false;
 		await this.act('Generating the report', async () => {
 			const res = await this.app.analysis.request<{ name: string; project: ProjectSummary }>(
 				'report.generate',
-				{ template }
+				{ template, ...(specification ? { specification } : {}), ...(run ? { run } : {}) }
 			);
+			made = true;
 			this.app.project.apply(res.project);
 			await this.load(res.name);
 		});
+		if (!made) this.refused = this.error;
 	}
 
 	/** A test series' report, made from its folder `path` into the project; why it was not, or null. */
@@ -1785,10 +1932,19 @@ export class ReportState {
 
 	/** The page being printed, in a frame of its own that asks for the print dialog. */
 	printing = $state<string | null>(null);
+	/** What the service says of the page printed last: a file it names that a print does not write, a specification superseded. */
+	printedNote = $state('');
 	/** An issue under way: the page that says issued is printed; the PDF is named next, which issues it. */
 	issuing = $state<string | null>(null);
 	/** The last issue recorded. */
 	issued = $state<Record<string, string> | null>(null);
+	/** The files the last issue wrote beside the PDF: the points of a specification with more than a report prints. */
+	issuedFiles = $state<string[]>([]);
+	/** Those files by name, in words; '' for none. An export's note says it of its own. */
+	get issuedBeside(): string {
+		const names = this.issuedFiles.map((path) => path.split(/[\\/]/).pop());
+		return names.length ? `Its points are in ${names.join(' and ')}, beside the PDF.` : '';
+	}
 
 	/**
 	 * Whether Print is offered: in a browser, which prints the page in place and saves it as a PDF
@@ -1805,12 +1961,12 @@ export class ReportState {
 		if (!name || !this.canPrint) return;
 		this.held = null;
 		await this.act('Preparing the page to print', async () => {
-			const res = await this.app.analysis.request<{ html: string | null; owed: string[]; index: { name: string; status: string }[] }>(
+			const res = await this.app.analysis.request<{ html: string | null; owed: string[]; index: { name: string; status: string }[]; note?: string }>(
 				'report.print',
 				{ name, ...(anyway ? { anyway } : {}) }
 			);
 			if (res.html === null) this.held = { act: 'print', owed: res.owed, index: res.index };
-			else this.printing = res.html;
+			else [this.printing, this.printedNote] = [res.html, res.note ?? ''];
 		});
 	}
 
@@ -1821,7 +1977,7 @@ export class ReportState {
 		this.held = null;
 		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Canceling the issue' }[step];
 		await this.act(doing, async () => {
-			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
+			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; files?: string[]; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',
 				{ name, step, ...(path ? { path } : {}), ...(anyway ? { anyway } : {}), ...(step === 'begin' && printsInBrowser() ? { browser: true } : {}) }
 			);
@@ -1834,7 +1990,7 @@ export class ReportState {
 				this.printing = res.opened ? null : (res.html ?? null);
 			} else {
 				this.issuing = null;
-				if (res.entry) this.issued = res.entry;
+				if (res.entry) [this.issued, this.issuedFiles] = [res.entry, res.files ?? []];
 				await this.load(name);
 			}
 		});
@@ -1869,12 +2025,15 @@ export class ReportState {
 	}
 
 	private async load(name: string): Promise<void> {
+		this.refused = null;
+		this.awaited = null;
 		const keep = this.name === name ? (this.editor?.selected ?? null) : null;
 		const res = await this.request('report.editor', { name, selected: keep });
 		this.name = name;
 		this.editor = res;
 		await this.draw(name);
 		this.exported = null;
+		this.printedNote = '';
 	}
 
 	/** The report `name` as the shell's own page draws it, in this connection's units. */
@@ -1942,6 +2101,7 @@ export class UnitsState {
 			this.name = set.name;
 			this.length = set.length ?? null;
 			this.quantities = set.quantities ?? {};
+			setEntryUnits(this.quantities);
 		} catch {
 			// an older service without units: its own SI stands
 		}
@@ -1955,9 +2115,11 @@ export class UnitsState {
 		const beforeQuantities = this.quantities;
 		this.length = res.length ?? null;
 		this.quantities = res.quantities ?? {};
+		setEntryUnits(this.quantities);
 		const ratios: Record<string, number> = {};
 		for (const [q, now] of Object.entries(this.quantities)) if (beforeQuantities[q]) ratios[q] = beforeQuantities[q].to_si / now.to_si;
 		this.app.analyze.unitsChanged(before && this.length ? before.to_si / this.length.to_si : null, ratios);
+		this.app.specify.unitsChanged(before && this.length ? before.to_si / this.length.to_si : null, ratios);
 		try {
 			localStorage.setItem(UNITS_KEY, res.name);
 		} catch {
@@ -2021,8 +2183,30 @@ const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surface
 /** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
 export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
+/** The work a service kept from a session that ended without a save (`project.recovery`). */
+export interface Recovery {
+	id: string;
+	title: string;
+	/** The project file it was opened from or saved to; blank for none. */
+	file: string;
+	/** When the copy was written, as the service writes a time: "2026-03-04 12:02 UTC". */
+	at: string;
+	/** The agent whose changes it holds; blank for a person's work. */
+	agent?: string;
+	/** The person whose work it is, where they gave a name. */
+	by?: string;
+	/** The step done last in it; blank for none. */
+	last_step?: string;
+	/** When its file was saved after the copy was kept; blank where it was not. */
+	saved_since?: string;
+	/** The whole of it in a sentence. */
+	said: string;
+}
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
+	/** How many times another project took the place of the one open: two may name everything alike. */
+	replaced = 0;
 	/** What is being done, in words ("Importing modal.nc4"), or null. */
 	busy = $state<string | null>(null);
 	progress = $state.raw<ProjectProgress | null>(null);
@@ -2049,9 +2233,29 @@ export class ProjectState {
 	asking = $state<'open' | 'import' | 'save' | null>(null);
 	/** What an import asks before it reads a file (`project.import`'s `ask`), and the file it is about; the project panel shows it. */
 	question = $state.raw<{ ask: ImportQuestion; file: string } | null>(null);
-	private answered: ((value: number | null) => void) | null = null;
+	/** What the service said of the files brought in, a sentence each. */
+	importNotes = $state.raw<string[]>([]);
+	/** The objects the last import brought in, by name. */
+	cameIn = $state.raw<string[]>([]);
+	/** Where a new name typed in the tree was refused: what was being renamed, and why, said beside its field. */
+	renameError = $state<string | null>(null);
+	/** The projects opened or saved lately, newest first. */
+	recent = $state.raw<Recent[]>(recentProjects());
+	/** The project the service held before the connection broke and does not hold now. */
+	lost = $state.raw<{ title: string; file: string | null; unsaved: boolean } | null>(null);
+	/** The project came back whole after the connection broke. */
+	kept = $state<string | null>(null);
+	/** The agent whose unsaved changes were restored and are open, until they are saved or something else is opened. */
+	fromAgent = $state<string | null>(null);
+	/** Work the service kept from sessions that ended without a save, the latest first. */
+	recovery = $state.raw<Recovery[]>([]);
+	/** The copies a person put off answering, by id, until the page is opened again. */
+	putOff = $state.raw<string[]>([]);
+	/** A save refused because the file changed under the project, or (`without`) because its format does not hold all the project does: its ways on. */
+	changedFile = $state.raw<{ path: string; words: string; without?: boolean } | null>(null);
+	private answered: ((value: number | string | null) => void) | null = null;
 	/** The analysis service said it shows no file dialogs (`files.choose`): the top bar asks for a path. */
-	private noDialogs = false;
+	private noDialogs = $state(false);
 	/** The last record clicked in each object's grid, where a Shift extension starts. */
 	private anchorRecord: Record<string, number> = {};
 	private childSeq = 0;
@@ -2212,6 +2416,19 @@ export class ProjectState {
 		}
 	}
 
+	/** Import files chosen in the browser, by their contents, under their own names; stops at the first refusal. */
+	async importFiles(files: File[]): Promise<boolean> {
+		return !(await this.eachOf(files, (file) => file.name, (file) => this.received(file, 'Importing', 'project.import'))).length;
+	}
+
+	/** Bring in each of several: one that is refused does not stop the rest, and at the end each refused is named with why. The refused are returned. */
+	private async eachOf<T>(all: T[], name: (each: T) => string, bring: (each: T) => Promise<boolean>): Promise<T[]> {
+		const refused: { each: T; why: string }[] = [];
+		for (const each of all) if (!(await bring(each))) refused.push({ each, why: this.error ?? '' });
+		if (all.length > 1 && refused.length) this.error = refused.map(({ each, why }) => (why.includes(name(each)) ? why : `${name(each)}: ${why}`)).join('\n');
+		return refused.map(({ each }) => each);
+	}
+
 	/** One dropped file sent by its contents, then opened or imported by its upload. */
 	private async received(file: File, doing: string, method: string): Promise<boolean> {
 		this.busy = `Sending ${file.name}`;
@@ -2235,17 +2452,21 @@ export class ProjectState {
 		return method === 'project.import' ? this.imported(what, file.name, { upload }) : this.call(what, method, { upload });
 	}
 
-	/** Import each path into the open project, a project file's objects among them. */
-	async importPaths(paths: string[]): Promise<void> {
-		for (const path of paths) {
-			if (!(await this.importFile(path))) return;
-		}
+	/** Import each path into the open project, a project file's objects among them; the paths refused are returned. */
+	async importPaths(paths: string[]): Promise<string[]> {
+		return this.eachOf(paths, baseName, (path) => this.importFile(path));
 	}
 
 	/** Open a project file in place of the project; false when the person keeps working instead. */
 	async open(path: string): Promise<boolean> {
 		if (this.summary?.modified && !(await askToReplace(this.summary.title, baseName(path)))) return false;
-		return this.call(`Opening ${baseName(path)}`, 'project.open', { path });
+		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
+		if (ok) {
+			this.lost = null;
+			this.remember();
+			await this.inItsUnits();
+		}
+		return ok;
 	}
 
 	/**
@@ -2264,7 +2485,8 @@ export class ProjectState {
 				this.apply(res.project);
 				added = res.project.objects.map((o) => o.name);
 			} else {
-				const res = await this.app.analysis.request<{ added: string[]; project: ProjectSummary }>('project.import', { path });
+				const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
+				this.noted(res);
 				this.apply(res.project);
 				added = res.added;
 			}
@@ -2287,6 +2509,7 @@ export class ProjectState {
 	 * still come in; false only for a refusal, which is shown.
 	 */
 	private async imported(doing: string, file: string, params: Record<string, unknown>): Promise<boolean> {
+		const before = new Set(this.summary?.objects.map((each) => each.name) ?? []);
 		let res = await this.send<ImportAnswer>(doing, 'project.import', params);
 		while (res?.ask) {
 			const answer = await this.ask(res.ask, file);
@@ -2294,11 +2517,21 @@ export class ProjectState {
 			params = { ...params, [res.ask.param]: answer };
 			res = await this.send<ImportAnswer>(doing, 'project.import', params);
 		}
+		if (res) {
+			this.noted(res);
+			const came = (this.summary?.objects ?? []).filter((each) => !before.has(each.name)).map((each) => each.name);
+			if (came.length) this.cameIn = came;
+		}
 		return res !== null;
 	}
 
+	/** Keep what an import says of its file, under what those before it said. */
+	noted(res: { notes?: string[] }): void {
+		if (res.notes?.length) this.importNotes = [...this.importNotes.filter((note) => !res.notes!.includes(note)), ...res.notes];
+	}
+
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
-	private ask(ask: ImportQuestion, file: string): Promise<number | null> {
+	private ask(ask: ImportQuestion, file: string): Promise<number | string | null> {
 		this.answered?.(null);
 		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
 		// the path typed has been taken; its box would cover the question
@@ -2308,15 +2541,69 @@ export class ProjectState {
 	}
 
 	/** The import's question answered: the number typed, or null for Cancel. */
-	answer(value: number | null): void {
+	answer(value: number | string | null): void {
 		const resolve = this.answered;
 		this.answered = null;
 		this.question = null;
 		resolve?.(value);
 	}
 
-	save(path?: string): Promise<boolean> {
-		return this.call('Saving', 'project.save', path ? { path } : {}, false);
+	/** Save to the project's file, or to `path`; `over` a file another window changed since, or `without` what its format does not hold, once the person says so. */
+	async save(path?: string, over = false, without = false): Promise<boolean> {
+		this.changedFile = null;
+		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}) }, false);
+		if (ok) this.remember(this.app.units.name ?? undefined);
+		else if (this.refusal && ['file_changed', 'format_leaves_out'].includes(String(this.refusal.reason))) {
+			this.changedFile = { path: String(this.refusal.detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(String(this.refusal.reason) === 'format_leaves_out' ? { without: true } : {}) };
+			this.error = null;
+		}
+		return ok;
+	}
+
+	/** The open project's file goes to the head of the recent ones. */
+	private remember(units?: string): void {
+		const s = this.summary;
+		if (s?.file) this.recent = rememberProject(s.file, s.title, undefined, units);
+	}
+
+	/** Show a project opened in the units it was saved in, and say so where that changes them. */
+	private async inItsUnits(): Promise<void> {
+		const { units } = this.app;
+		const wanted = this.summary?.file ? savedUnits(this.summary.file, this.summary.units) : null;
+		if (!wanted || wanted === units.name || !units.systems.includes(wanted)) return;
+		try {
+			await units.choose(wanted);
+			this.noted({ notes: [`Shown in ${wanted}, the units this project was saved in.`] });
+		} catch {
+			// the project is open all the same, in the units shown
+		}
+	}
+
+	forget(path: string): void {
+		this.recent = forgetProject(path);
+	}
+
+	/** Take back a copy the service kept, in place of the project. */
+	async restore(id: string): Promise<boolean> {
+		if (!(await this.mayDiscard())) return false;
+		const agent = this.recovery.find((copy) => copy.id === id)?.agent || null;
+		const ok = await this.call('Restoring the work', 'project.recover', { id, action: 'restore' });
+		if (ok) {
+			this.fromAgent = agent;
+			this.recovery = this.recovery.filter((copy) => copy.id !== id);
+			this.lost = null;
+		}
+		return ok;
+	}
+
+	/** Let a copy go for good. */
+	async discardRecovery(id: string): Promise<void> {
+		try {
+			await this.app.analysis.request('project.recover', { id, action: 'discard' });
+			this.recovery = this.recovery.filter((copy) => copy.id !== id);
+		} catch (err) {
+			this.error = message(err);
+		}
 	}
 
 	/** An empty project in place of this one, after asking when this one has unsaved changes. */
@@ -2340,14 +2627,17 @@ export class ProjectState {
 		const had = this.summary;
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
+			void this.readRecovery();
 			if (res.project && this.summary === had) {
 				this.apply(res.project);
+				if (had) this.kept = res.project.title;
 				return;
 			}
 		} catch {
 			// the first open or import says what is wrong
 		}
 		if (had && this.summary === had) {
+			this.lost = { title: had.title, file: had.file, unsaved: had.modified };
 			this.selection = EMPTY;
 			this.summary = null;
 			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
@@ -2358,6 +2648,15 @@ export class ProjectState {
 			if (!this.summary) this.apply(res.project);
 		} catch {
 			// the first open or import says what is wrong
+		}
+	}
+
+	private async readRecovery(): Promise<void> {
+		try {
+			this.recovery = (await this.app.analysis.request<{ copies?: Recovery[] }>('project.recovery', {})).copies ?? [];
+		} catch {
+			// a service that keeps no copies has none to offer
+			this.recovery = [];
 		}
 	}
 
@@ -2382,6 +2681,9 @@ export class ProjectState {
 
 	async rename(name: string, to: string): Promise<boolean> {
 		const ok = await this.call(`Renaming ${name}`, 'project.rename', { name, to }, false);
+		// said beside the name's field, which stays open with what was typed
+		this.renameError = ok ? null : this.error;
+		if (!ok) this.error = null;
 		if (ok) {
 			this.selection = renamed(this.selection, name, to);
 			if (this.expanded.has(name)) {
@@ -2404,7 +2706,7 @@ export class ProjectState {
 	 * which never gives the shell a file's path, the analysis service shows the system's dialog on its
 	 * own machine (`hertzforge` with no command), and where it shows none the top bar asks for a path.
 	 */
-	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as'): Promise<void> {
+	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as', browse = false): Promise<void> {
 		if (what === 'new') {
 			await this.newProject();
 			return;
@@ -2414,6 +2716,12 @@ export class ProjectState {
 			return;
 		}
 		const asked = what === 'save-as' ? 'save' : what;
+		// the projects opened lately come first, in the top bar's box, with the system's dialog behind Browse
+		if (asked === 'open' && !browse && this.recent.length && !hasFileMenu()) {
+			this.error = null;
+			this.asking = this.asking === 'open' ? null : 'open';
+			return;
+		}
 		if (hasNativeFiles()) {
 			if (asked === 'save') {
 				const path = await chooseSavePath(this.summary?.title ?? 'Project');
@@ -2433,7 +2741,13 @@ export class ProjectState {
 			else await (asked === 'import' ? this.importPaths(chosen) : this.openPaths(chosen));
 			return;
 		}
+		this.error = null;
 		this.asking = this.asking === asked ? null : asked;
+	}
+
+	/** Whether Open has a dialog to browse with beside a typed path. */
+	get canBrowse(): boolean {
+		return hasNativeFiles() || !this.noDialogs;
 	}
 
 	/**
@@ -2721,13 +3035,28 @@ export class ProjectState {
 			return ok;
 		}
 		if (Object.keys(parts).length) return this.deleteParts(parts);
-		if (!names.length) return false;
+		if (!names.length || !(await this.mayDelete(names))) return false;
 		return this.remove(names);
+	}
+
+	/** Whether to delete `names`: asked, with what rests on them, when anything does. */
+	private async mayDelete(names: string[], what?: string): Promise<boolean> {
+		let rests = restsInSummary(this.summary, names);
+		let unsure = false;
+		try {
+			rests = saidToRest(await this.app.analysis.request<RestsOn>('project.rests_on', { names }));
+		} catch {
+			// a service that cannot say: what the summary holds, and a question where there is a derivation
+			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
+		}
+		const question = deletionQuestion(names, rests, unsure, what);
+		return question === null || askFirst(question, 'Delete');
 	}
 
 	/** Delete sub-items by index: records, modes, channels or photos (`project.delete_parts`). */
 	async deleteParts(parts: Record<string, number[]>): Promise<boolean> {
 		const what = Object.entries(parts).map(([name, picks]) => `${picks.length} of ${name}`).join(', ');
+		if (!(await this.mayDelete(Object.keys(parts), what))) return false;
 		const ok = await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false);
 		if (ok) {
 			const records = { ...this.selection.records };
@@ -2766,7 +3095,7 @@ export class ProjectState {
 		this.busy = doing;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<{ project?: ProjectSummary }>('op.run', { op, params });
+			const res = await this.knowingly((more) => this.app.analysis.request<{ project?: ProjectSummary }>('op.run', { op, params, ...more }));
 			if (res.project) this.apply(res.project);
 			return true;
 		} catch (err) {
@@ -2798,8 +3127,24 @@ export class ProjectState {
 		return ok;
 	}
 
+	/** The last refusal, for what it says besides its words. */
+	private refusal: RequestError | null = null;
+
 	private async call(doing: string, method: string, params: Record<string, unknown>, show = true): Promise<boolean> {
 		return (await this.send(doing, method, params, show)) !== null;
+	}
+
+	/**
+	 * Send a change that may leave a signature not standing: the service refuses it and says which,
+	 * and it is sent again as meant once the person says so.
+	 */
+	async knowingly<T>(send: (more: Record<string, unknown>) => Promise<T>): Promise<T> {
+		try {
+			return await send({});
+		} catch (err) {
+			if (!(err instanceof RequestError) || ![err.code, err.reason].includes('voids_signature') || !(await askFirst(err.message, 'Go On'))) throw err;
+			return send({ void_signatures: true });
+		}
 	}
 
 	/** `call`, with the answer: null when it was refused, the refusal shown. */
@@ -2807,8 +3152,17 @@ export class ProjectState {
 		this.busy = doing;
 		this.progress = null;
 		this.error = null;
+		this.refusal = null;
 		try {
-			const res = await this.app.analysis.request<T>(method, params);
+			const res = await this.knowingly((more) => this.app.analysis.request<T>(method, { ...params, ...more }));
+			if (method === 'project.open') {
+				const left = (res as { recovery?: Recovery[] }).recovery ?? [];
+				this.recovery = [...left, ...this.recovery.filter((copy) => !left.some((each) => each.id === copy.id))];
+			}
+			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.cameIn = []), this.app.report.leave());
+			if (method === 'project.open' || method === 'project.new' || method === 'project.save') this.fromAgent = null;
+			// an import's own notes are kept once its questions are answered
+			if (method !== 'project.import') this.noted(res as { notes?: string[] });
 			this.apply(res.project);
 			if (show) {
 				// any other workspace goes to the analysis
@@ -2818,6 +3172,7 @@ export class ProjectState {
 			return res;
 		} catch (err) {
 			this.error = message(err);
+			if (err instanceof RequestError) this.refusal = err;
 			return null;
 		} finally {
 			this.busy = null;
@@ -2884,6 +3239,8 @@ export class AppState {
 	readonly control: ServiceClient;
 
 	workspace = $state<Workspace>('signals');
+	/** The Specify workspace is in the rail (`showSpecify`). */
+	specifyShown = $state(specifyShown());
 	/** The last workspace shown other than Report: the template Generate Report starts from. */
 	lastModule = $state<Workspace | null>(null);
 	paletteOpen = $state(false);
@@ -2892,9 +3249,13 @@ export class AppState {
 
 	readonly analyze: AnalyzeState;
 	readonly project: ProjectState;
+	/** The Specify workspace: the service life, its stages and their forms. */
+	readonly specify: SpecifyState;
 	readonly fit: FitState;
 	readonly report: ReportState;
 	readonly units: UnitsState;
+	/** Who is at the station. */
+	readonly person: StationPerson;
 	/** The run log the keeper writes while a test runs, beside any workspace. */
 	readonly runLog: RunLogState;
 	/** The session as Python, along the bottom of every workspace. */
@@ -2938,6 +3299,8 @@ export class AppState {
 	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
 	readonly tests: TestTypeView;
+	/** From a specification in the project to the test it is for. */
+	readonly testFrom: TestFrom;
 	/** The Random run's display: its pages and plots, and the data this window asks for. */
 	readonly display: DisplayState;
 	/** The MIMO Random run's views: its pages and this window's subscription. */
@@ -3019,9 +3382,11 @@ export class AppState {
 		});
 		this.analyze = new AnalyzeState(this);
 		this.project = new ProjectState(this);
+		this.specify = new SpecifyState(this);
 		this.fit = new FitState(this);
 		this.report = new ReportState(this);
 		this.units = new UnitsState(this);
+		this.person = new StationPerson((method, params) => this.analysis.request(method, params));
 		this.runLog = new RunLogState(this.analysis);
 		this.console = new ConsoleState(this);
 		this.sim = new SimState(this);
@@ -3078,6 +3443,7 @@ export class AppState {
 		this.calibrateSensor = new SensorCalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
 		this.tests = new TestTypeView(() => this.liveTest);
+		this.testFrom = new TestFrom(this);
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),
@@ -3116,7 +3482,7 @@ export class AppState {
 			setupTitle: () => this.mimoSine.status?.title ?? (config.popout ? null : this.mimoSine.setup.title),
 			showing: () => mimoSinePopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_sine' && this.mimoSine.step === 'run'),
 			page: mimoSinePopout ? config.page : null
-		}, () => (this.mimoSine.status ? this.mimoSine.status.run_id : undefined));
+		}, () => (this.mimoSine.status ? this.mimoSine.status.run_id : undefined), () => this.mimoSine.names);
 		const mimoMixedPopout = config.popout && config.popoutTest === 'mimo_mixed';
 		this.mimoMixedViews = new MmixViewsState(this.control, {
 			setupTitle: () => this.mimoMixed.status?.title ?? (config.popout ? null : this.mimoMixed.setup.title),
@@ -3413,7 +3779,8 @@ export class AppState {
 			});
 			$effect(() => {
 				const ws = this.workspace;
-				if (location.hash !== `#${ws}`) history.replaceState(null, '', `#${ws}`);
+				// in place of the address there: the router keeps the history's own state, and warns of one written past it
+				if (location.hash !== `#${ws}`) location.replace(`#${ws}`);
 			});
 		});
 
@@ -3454,14 +3821,36 @@ export class AppState {
 
 	/** The rail's workspaces: without a control service, the analysis and the report alone. */
 	get workspaces(): WorkspaceInfo[] {
-		return shownWorkspaces(this.config.control);
+		return shownWorkspaces(this.config.control, this.specifyShown);
+	}
+
+	/** The workspace on show, for its name: Specify's own, which `workspaceInfo` gives as Analysis. */
+	get info(): WorkspaceInfo {
+		return this.workspace === 'specify' ? SPECIFY : workspaceInfo(this.workspace);
+	}
+
+	/** Show the Specify workspace in the rail or take it out, and keep the choice; taken out while it is open, Analysis opens. */
+	showSpecify(on: boolean): void {
+		this.specifyShown = on;
+		keepSpecifyShown(on);
+		if (!on && this.workspace === 'specify') this.workspace = ANALYSIS;
 	}
 
 	go(workspace: Workspace): void {
 		if (!canOpen(workspace, this.config.control)) workspace = ANALYSIS;
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
-		this.workspace = moduleOf(workspace);
+		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();
+	}
+
+	/** Go to the setup step of a test whose screen may stand on its last run. */
+	toSetup(module: SetupModule): void {
+		if (module === 'random') {
+			this.acquire.tab = 'test';
+			return;
+		}
+		const store = { classical_shock: this.shock, mimo_random: this.mimo, sine: this.sine, mixed: this.mixed, srs: this.srs, twr: this.twr, mimo_sine: this.mimoSine, mimo_shock: this.mimoShock, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr, playback: this.playback, explorer: this.explorer, recorder: this.recorder, modal_test: this.modalTest, model_finder: this.modelFinder }[module];
+		store.step = 'setup';
 	}
 
 	/** A test type's screen in Acquire & Control, if it can be chosen now. */

@@ -148,8 +148,9 @@ def test_a_finding_is_entered_changed_and_removed(project, validate):
                    cause='a loose bolt')
     assert register(table)['A-1']['Cause'] == 'a loose bolt'
     assert register(table)['A-1']['Fact'] == 'a rattle at 300 Hz'
-    (table,) = run(project, 'project.report_finding', report='Report', number='A-1',
-                   remove=True)
+    table, said = run(project, 'project.report_finding', report='Report', number='A-1',
+                      remove=True)
+    assert said['rows'][0]['value'].startswith('Anomaly A-1 removed at the station, not named, ')
     assert table['rows'] == []
 
 
@@ -444,7 +445,7 @@ def test_a_report_saved_as_a_template_generates_again(project, tmp_path, validat
     made = rows(reading)['Report']['value']
     assert project[made].features == ['skeleton_sections']
     assert rows(reading)['Blocks']['value'] == project['Report'].num_blocks
-    with pytest.raises(ProtocolError, match='No such file'):
+    with pytest.raises(ProtocolError, match='There is no folder .*missing'):
         run(project, 'project.export_report_template', report='Report',
             path=str(tmp_path / 'missing' / 'random'))
     with pytest.raises(ProtocolError, match='unknown template'):

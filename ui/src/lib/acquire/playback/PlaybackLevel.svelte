@@ -6,6 +6,7 @@
 	 * control service: they are shown here as the table holds them and edited in the table, never
 	 * here. Every number is judged by the control service in its dry run.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { playbackRows } from './playbackSetup';
 	import type { PlaybackStore } from './playbackStore.svelte';
@@ -27,8 +28,8 @@
 		const a = r.abort ?? { accel_g: null, velocity_ips: null, displacement_mil: null };
 		const out: string[] = [];
 		if (a.accel_g !== null && a.accel_g !== undefined) out.push(`${formatNumber(a.accel_g, 4)} g`);
-		if (a.velocity_ips !== null && a.velocity_ips !== undefined) out.push(`${formatNumber(a.velocity_ips, 4)} in/s`);
-		if (a.displacement_mil !== null && a.displacement_mil !== undefined) out.push(`${formatNumber(a.displacement_mil, 4)} mil`);
+		if (a.velocity_ips !== null && a.velocity_ips !== undefined) out.push(`${readOut(a.velocity_ips, 'in/s')}`);
+		if (a.displacement_mil !== null && a.displacement_mil !== undefined) out.push(`${readOut(a.displacement_mil, 'mil')}`);
 		return out.length ? out.join(', ') : 'None';
 	};
 </script>

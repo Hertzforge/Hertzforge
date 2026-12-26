@@ -33,6 +33,7 @@ fn service(closed: bool, range: f64) -> (Svc, u32) {
     if closed {
         let mut control = ClassicalControl::new(FS, 2.0, 4.0);
         control.sysid.duration_s = 2.0;
+        control.sysid.nfft = 2048;
         control.review_hold = false;
         cfg.control = Some(control);
         cfg.schedule.advance = LadderAdvance::OnPass;

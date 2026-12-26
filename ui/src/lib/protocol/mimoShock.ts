@@ -263,6 +263,8 @@ export interface MimoShockReachable {
 
 export interface MimoShockReview {
 	controls: MimoShockReachable[];
+	/** Each drive's predicted peak for full level by the identification, volts, beside what holds it; absent from a service that does not predict it. */
+	drives?: { channel: number; full_vpk: number; ceiling_vpk: number; abort_vpk: number }[];
 	hold: { reason: 'unreachable_target'; message: string } | null;
 	acknowledged: string | null;
 }

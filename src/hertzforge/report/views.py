@@ -36,12 +36,18 @@ from typing import Any
 
 import numpy as np
 
+from ..core.limit_words import pair_word
 from ..service import views as v
 
 #: a label written "name [unit]", the page's way
 _LABELED = re.compile(r'^(?P<name>.*?)\s*\[(?P<unit>[^\]]*)\]\s*$')
 #: a zone's severity as the role its lines are drawn in
 _ZONE_ROLES = {'warning': 'tolerance', 'abort': 'abort'}
+#: and the dash each role's limits are drawn in, so that a page printed in gray tells them apart
+_ROLE_DASHES = {'tolerance': 'dashed', 'abort': 'dotted'}
+#: the patterns limits are told apart by, by the name a block gives them, in pixels on and off: the
+#: page (`LIMIT_DASH` in `report.page`) and the shell (`NAMED_DASHES`) draw the same ones
+DASHES = {'dashed': (8.0, 5.0), 'dotted': (2.0, 3.0), 'dash-dot': (9.0, 3.0, 2.0, 3.0)}
 #: a compliance readout's state as a reading's status
 _READOUT_STATUS = {'in': 'pass', 'over': 'fail', 'under': 'fail'}
 
@@ -73,11 +79,42 @@ def _curve(name: str, role: str, x: np.ndarray, y: np.ndarray, edges: np.ndarray
     return v.series(name, role, x, y, follows=follows)
 
 
-def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
+def _dashed(name: str) -> dict[str, Any]:
+    """A series' own line pattern, as a view states one."""
+    return {'dash': list(DASHES[name]), 'dash_name': name}
+
+
+def _limit_line(line: Mapping[str, Any], x: np.ndarray, edges: np.ndarray | None,
+                log: bool) -> dict[str, Any]:
+    """A limit a block draws as a line of its own (`report.LIMIT_LINES`)."""
+    return {**_curve(line['label'], line['role'], x, _values(line['y'], log), edges),
+            **_dashed(line['dash'])}
+
+
+def _zone_limits(zone: Mapping[str, Any], target: Any) -> dict[str, str]:
+    """The limits a zone lies between, each by its name with the zone's edge that is that limit.
+    A zone's lower edge is no lower limit: the abort zone over the target starts at the upper
+    abort limit, and the warning zone there runs from the upper warning limit to it."""
+    sides = [side for side in ('lower', 'upper') if zone.get(side) is not None]
+    severity = str(zone.get('severity', 'limit'))
+    if severity == 'abort' and len(sides) == 1:
+        return {f"abort {'upper' if sides == ['lower'] else 'lower'}": sides[0]}
+    if severity == 'warning' and len(sides) == 2:
+        lower, level = _values(zone['lower'], False), _values(target, False)
+        there = np.isfinite(lower) & np.isfinite(level)
+        if np.all(lower[there] >= level[there]):
+            return {'warning upper': 'lower', 'abort upper': 'upper'}
+        return {'abort lower': 'lower', 'warning lower': 'upper'}
+    return {f'{severity} {side}': side for side in sides}
+
+
+def _plot(built: Mapping[str, Any], title: str,
+          first_form: bool = False) -> dict[str, Any] | None:
     """A plot block as one `spectrum`. Several channels are its groups, shown one at a
     time with their limits as lines; one channel alone has its zones shaded (`bands`,
     `key`), its lines outside abort marked (`regions`), its numbers (`readouts`) and
-    the band it opens on (`x_home`)."""
+    the band it opens on (`x_home`). `first_form` names each edge of a zone as it was named
+    when an issue's hash was of the drawing (`report.first_form`)."""
     logx, logy = bool(built.get('logx')), bool(built.get('logy'))
     x = _values(built.get('x') or [], logx)
     block_edges = (_values(built['edges'], logx)
@@ -114,21 +151,35 @@ def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
                 series.append(_curve(str(response.get('label') or 'measured'), 'measured', x,
                                      _values(response['y'], logy), block_edges))
             limits_from = len(series)
+            own = channel.get('lines') or []
+            if own and len(channels) > 1:
+                # the limits as the block names them, each with its dash
+                series += [_limit_line(each, tx, tedges, logy) for each in own]
+            drawn: set[str] = set()
             for zone in channel.get('zones') or []:
-                role = _ZONE_ROLES.get(zone.get('severity'), 'tolerance')
-                sides: dict[str, Any] = {'lower': None, 'upper': None}
-                for side in ('lower', 'upper'):
-                    if zone.get(side) is not None:
-                        sides[side] = _values(zone[side], logy)
-                        series.append(_curve(f"{zone.get('severity', 'limit')} {side}", role,
-                                             tx, sides[side], tedges))
+                if first_form:
+                    severity = zone.get('severity')
+                    series += [_curve(f"{zone.get('severity', 'limit')} {side}",
+                                      _ZONE_ROLES.get(severity, 'tolerance'), tx,
+                                      _values(zone[side], logy), tedges)
+                               for side in ('lower', 'upper') if zone.get(side) is not None]
+                for limit, side in ({} if own or first_form else
+                                    _zone_limits(zone, channel['y'])).items():
+                    # two zones meet at a limit, which is one line
+                    if limit in drawn:
+                        continue
+                    drawn.add(limit)
+                    pair, _space, where = limit.partition(' ')
+                    role = _ZONE_ROLES.get(pair, 'tolerance')
+                    series.append({**_curve(f'{pair_word(pair)} {where}', role, tx, _values(zone[side], logy), tedges),
+                                   **_dashed(_ROLE_DASHES[role])})
+                sides = {side: None if zone.get(side) is None else _listed(
+                    _values(zone[side], logy)) for side in ('lower', 'upper')}
                 # the zone shaded between its two edges, or from its one edge to the
                 # plot's: above the upper abort, below the lower
                 kind = ('warning' if zone.get('severity') == 'warning'
                         else 'over' if sides['upper'] is None else 'under')
-                bands.append({'kind': kind, 'x': _listed(tx),
-                              'lower': None if sides['lower'] is None else _listed(sides['lower']),
-                              'upper': None if sides['upper'] is None else _listed(sides['upper'])})
+                bands.append({'kind': kind, 'x': _listed(tx), **sides})
             # the lines outside an abort limit, each across its own bin
             for key in ('over', 'under'):
                 regions += _runs(channel.get(key), x, block_edges, key)
@@ -140,7 +191,8 @@ def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
             if readouts:
                 group['readouts'] = readouts
             groups.append(group)
-            lone = {'bands': bands, 'readouts': readouts, 'limits_from': limits_from,
+            lone = {'bands': bands, 'lines': [_limit_line(each, tx, tedges, logy) for each in own],
+                    'readouts': readouts, 'limits_from': limits_from,
                     'limits_to': len(series), 'key': channel.get('key') or []}
     else:
         colors: dict[Any, int] = {}
@@ -148,12 +200,17 @@ def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
             dashed = bool(curve.get('dash'))
             color = curve.get('color')
             follows = colors.get(color) if dashed and color is not None else None
-            role = ('reference' if curve.get('gray') or (dashed and follows is None)
-                    else 'measured')
+            role = curve.get('role') or (
+                'reference' if curve.get('gray') or (dashed and follows is None) else 'measured')
+            if curve.get('role'):
+                # what the line is, is its own to say: no line follows another
+                follows, dashed = None, True
             if not dashed and color is not None and color not in colors:
                 colors[color] = len(series)
             series.append(_curve(str(curve.get('label') or ''), role, own_x(curve),
                                  _values(curve['y'], logy), own_edges(curve), follows))
+            if curve.get('dash') in DASHES:
+                series[-1].update(_dashed(curve['dash']))
             if curve.get('pattern') is not None:
                 # one of several alike, told apart by its own line style
                 series[-1].update(dash=[float(run) for run in curve['pattern']],
@@ -178,11 +235,17 @@ def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
         # too, which is how the page has always drawn a channel against its requirement
         del view['series'][lone['limits_from']:lone['limits_to']]
         view['bands'] = lone['bands']
+    # and a limit that bounds no zone, a tolerance with no abort beside it, has its line
+    view['series'] += lone.get('lines') or []
+    # and what a block lays over its channel, a narrowband over its floor
+    view['series'] += [_curve(str(curve['label']), curve['role'], own_x(curve),
+                              _values(curve['y'], logy), None)
+                       for curve in curves if channels and curve.get('laid')]
     if lone.get('key'):
         view['key'] = [[str(code), str(label)] for code, label in lone['key']]
     if lone.get('readouts'):
         view['readouts'] = lone['readouts']
-    home = built.get('home_x')
+    home = built.get('home_x') or built.get('xrange')
     if home and len(home) == 2 and all(value is not None for value in home):
         low, high = (float(value) for value in _values(home, logx))
         if high > low:
@@ -324,11 +387,12 @@ def _map(built: Mapping[str, Any], title: str) -> dict[str, Any]:
 
 
 def _mac(built: Mapping[str, Any], title: str) -> dict[str, Any]:
-    """A MAC as a `matrix`, pinned 0 to 1."""
-    return v.matrix(title, {'label': 'Mode', 'ticks': [str(t) for t in built['rows']]},
-                    {'label': 'Mode', 'ticks': [str(t) for t in built['columns']]},
+    """A MAC, or what the block says it is a map `of`, as a `matrix`, pinned 0 to 1."""
+    axis = str(built.get('axis') or 'Mode')
+    return v.matrix(title, {'label': axis, 'ticks': [str(t) for t in built['rows']]},
+                    {'label': axis, 'ticks': [str(t) for t in built['columns']]},
                     _values([c for row in built['matrix'] for c in row], False),
-                    'MAC', (0.0, 1.0))
+                    str(built.get('of') or 'MAC'), (0.0, 1.0))
 
 
 def _verdict(built: Mapping[str, Any], title: str) -> dict[str, Any]:
@@ -357,7 +421,21 @@ def _image(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
     return v.image(title, fmt, base64.b64decode(encoded))
 
 
-def _grid(built: Mapping[str, Any], title: str
+def _labeled(view: dict[str, Any]) -> None:
+    """Open a small plot on frequencies its axis has a number at, where its own band has none in
+    it: a band from 1250 to 1575 Hz had a plot with nothing to read it by."""
+    from .derivation_figures import labeled_from
+
+    held = np.concatenate([np.asarray(each['x'], float) for each in view.get('series') or ()]
+                          or [np.zeros(0)])
+    held = held[held > 0.0]
+    if view['x'].get('scale') == 'log' and len(held):
+        low, high = float(np.min(held)), float(np.max(held))
+        if labeled_from(low, up=True) > labeled_from(high, up=False):
+            view['x_home'] = [labeled_from(low, up=False), labeled_from(high, up=True)]
+
+
+def _grid(built: Mapping[str, Any], title: str, first_form: bool = False
           ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     """A grid of channel figures as the page lays it out: a `spectrum` a figure, and the
     layout that places them, a row a node and a column a direction (`report.channel_grid`).
@@ -373,9 +451,11 @@ def _grid(built: Mapping[str, Any], title: str
             placed: list[dict[str, Any]] = []
             for figure in cell:
                 caption = str(figure.get('caption', ''))
-                view = _plot(figure, caption or title)
+                view = _plot(figure, caption or title, first_form)
                 if view is None:
                     continue
+                if built.get('panels'):
+                    _labeled(view)
                 entry: dict[str, Any] = {'view': len(views), 'caption': caption}
                 if figure.get('note'):
                     entry['note'] = str(figure['note'])
@@ -388,6 +468,13 @@ def _grid(built: Mapping[str, Any], title: str
         rows.append({'label': str(row.get('label', '')), 'cells': cells})
     if not views:
         return None
+    if built.get('panels') and len({view['y'].get('unit') for view in views}) > 1:
+        # the line under them names one unit, the first one's: with several, each plot says its own
+        for row in rows:
+            for entry in (entry for placed in row['cells'] for entry in placed):
+                view = views[entry['view']]
+                if view['y'].get('unit'):
+                    view['title'] = entry['caption'] = f'{entry["caption"]} ({view["y"]["unit"]})'
     return views, {'columns': [str(column) for column in built.get('columns') or []],
                    'rows': rows}
 
@@ -461,15 +548,16 @@ def _stage(block: Mapping[str, Any], built: Mapping[str, Any], title: str,
 
 def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None,
                 objects: Mapping[str, Any] | None = None,
-                length_unit: str = '', object_groups: Any = None) -> list[dict[str, Any]]:
+                length_unit: str = '', object_groups: Any = None,
+                first_form: bool = False) -> list[dict[str, Any]]:
     """The views one built block draws as (none for text or an unbound
     slot). `block` and `objects` are the block as the report holds it and
     the project's objects, which only a stage needs; `length_unit` is the
-    unit a scene's coordinates are in."""
+    unit a scene's coordinates are in; `first_form` is `_plot`'s."""
     kind = built.get('kind')
     title = str(built.get('label') or '')
     if kind == 'plot':
-        made = _plot(built, title)
+        made = _plot(built, title, first_form)
     elif kind == 'scene':
         made = _scene(built, title, length_unit)
     elif kind == 'table':
@@ -487,7 +575,7 @@ def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None
         made = _image(built, title)
     elif kind == 'grid':
         # the plots alone: `page_blocks` asks `_grid` itself, for the layout with them
-        laid = _grid(built, title)
+        laid = _grid(built, title, first_form)
         return [] if laid is None else laid[0]
     elif kind == 'stage':
         return _stage(block or {}, built, title, objects or {}, object_groups)
@@ -498,7 +586,9 @@ def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None
 
 def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None,
                 object_groups: Any = None,
-                labels: list[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
+                labels: list[tuple[str, str]] | None = None,
+                first_form: bool = False,
+                issued_index: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """The report as the shell's page draws it: each drawn block its
     `kind` ('text' with its `html`, 'figure' with its `views`, or
     'unbound' with what it was), its number (`label`), `caption`, `note`
@@ -506,13 +596,14 @@ def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None
     reaches the block whichever of its figures was clicked. `labels`,
     when given, is filled as `render_html` fills it: (label, caption) for
     every numbered figure and table, what the editor's Reference menu
-    offers."""
+    offers. `first_form` draws it for the hash of an earlier issue
+    (`report.first_form`), and `issued_index` is `_report_payload`'s."""
     from ..units import DEFAULT_SYSTEM
     from . import _report_payload
 
     us = unit_system or DEFAULT_SYSTEM
     payload = _report_payload(report, objects, us, edit=True, object_groups=object_groups,
-                              labels=labels)
+                              labels=labels, issued_index=issued_index)
     length = us.label_text('length')
     out = []
     staged: set[int] = set()
@@ -537,19 +628,27 @@ def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None
                 # when it was checked rather than what the report holds
                 # (`report.identity.STAMP`): out of the issued content's hash
                 entry['stamp'] = True
+            if built.get('unrecorded'):
+                # who is not on record for something (`report.identity.UNRECORDED`)
+                entry['unrecorded'] = True
         elif kind == 'unbound':
             entry.update(kind='unbound', was=str(built.get('was', 'block')),
                          empty=bool(built.get('empty')))
         else:
             if kind == 'grid':
                 # its plots and where each goes, a row a node and a column a direction
-                laid = _grid(built, str(built.get('label') or ''))
+                laid = _grid(built, str(built.get('label') or ''), first_form)
                 views = [] if laid is None else laid[0]
                 if laid is not None:
                     entry['grid'] = laid[1]
+                if built.get('panels'):
+                    entry['panels'] = built['panels']
             else:
-                views = block_views(built, source_block, objects, length, object_groups)
+                views = block_views(built, source_block, objects, length, object_groups,
+                                    first_form)
             entry.update(kind='figure' if views else 'unbound', views=views)
+            if built.get('short'):
+                entry['short'] = True
             if not views:
                 entry['was'] = str(kind)
         out.append(entry)
@@ -560,8 +659,11 @@ def page_style(report: Any, objects: Mapping[str, Any]) -> str:
     """The stylesheet a report's page adds, as its own page adds it: with
     the report identity on, the printed page's margins (the laboratory, the
     report's number and revision, its title and page n of N); with the flash
-    report on and a run log held, the log's tight setting. Empty otherwise."""
+    report on and a run log held, the log's tight setting; with a marking, or
+    a derivation in it, what stands on every printed page
+    (`standing.margin_css`). Empty otherwise."""
     from .features import enabled
+    from .standing import margin_css
 
     active = enabled(report)
     css = ''
@@ -575,4 +677,4 @@ def page_style(report: Any, objects: Mapping[str, Any]) -> str:
 
         if held(objects or {}):
             css += LOG_CSS
-    return css
+    return css + margin_css(report)

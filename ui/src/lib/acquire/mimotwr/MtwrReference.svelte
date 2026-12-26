@@ -4,14 +4,14 @@
 	 * converter's reference mode writes it in engineering units) and imported here by its path: the
 	 * control service reads and checks it, and keeps it by its digest. The screen shows its rate, its
 	 * length and each column's unit, peak and rms; each column goes to a control, a monitor or
-	 * nothing, offered by name first and then in order. The run's rate is the set's. The conditioning
+	 * nothing, offered by name and never by its place in the set. The run's rate is the set's. The conditioning
 	 * the service applies before the first play: the mean removed, an optional high-pass, the ends
 	 * fixed at rest, and the quiet lead-in and lead-out around the record.
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import { assignColumn } from './mtwrSetup';
+	import { assignColumn, feeds, rowPlace } from './mtwrSetup';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 
 	interface Props {
@@ -29,8 +29,10 @@
 
 	const name = (i: number) => {
 		const r = mt.rows.find((x) => x.index === i);
-		return r?.description ? `${i}, ${r.description}` : String(i);
+		const place = rowPlace(r);
+		return [String(i), r?.description, place && place !== r?.description?.trim() ? `at ${place}` : ''].filter(Boolean).join(', ');
 	};
+	const fed = $derived(feeds(d, mt.rows));
 	const targets = $derived([...d.controls.map((c) => ({ channel: c.channel, words: `Control ${name(c.channel)}` })), ...d.inputs.filter((x) => x.role === 'monitor').map((x) => ({ channel: x.channel, words: `Monitor ${name(x.channel)}` }))]);
 	const seconds = $derived(set ? set.frames / set.rate_hz : null);
 
@@ -91,6 +93,20 @@
 					</tbody>
 				</table>
 				<Findings items={list('reference.columns')} />
+			</div>
+			<div class="aq-group">
+				<h3>What Feeds Each Control</h3>
+				<table class="aq-table" data-testid="mtwr-feeds">
+					<thead><tr><th>Control</th><th>Column</th></tr></thead>
+					<tbody>
+						{#each fed as f (f.channel)}
+							<tr data-testid="mtwr-feed-{f.channel}">
+								<td>{name(f.channel)}</td>
+								<td>{f.column ?? 'No column'}{#if f.differs}<strong>. Check: this column is named for another place than this control.</strong>{/if}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
 			</div>
 		{:else if d.reference.sha256}
 			<p class="aq-small" data-testid="mtwr-ref-unknown">This setup names a reference set (digest {d.reference.sha256.slice(0, 12)}) that was not imported on this screen. Import it again to see its columns.</p>

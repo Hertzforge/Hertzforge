@@ -37,7 +37,7 @@ The runner takes one JSON object, `hertzforge-series-run/1`:
 | Member | Content |
 |---|---|
 | `name` | The series' name |
-| `series` | The test series as the Specify workspace writes it (`hertzforge-test-series/1`), whole |
+| `series` | The test series, whole, in the form `hertzforge-test-series/1`; the Specify workspace now writes `hertzforge-test-series/2` |
 | `policy` | The tailoring policy (`hertzforge-tailoring-policy/2`), whole |
 | `source` | `SIM` |
 | `design`, `unit` | The article's design and the unit's serial number |
@@ -260,8 +260,8 @@ parameters, as a sequence does. No article has a test that nobody could count. W
 the reason (`to_sign.would_stop`), and the signature is refused `would_stop` until it is put right: in the
 setup, and the series built and loaded again, or in the channel table, which is judged again as it is
 edited; while there is something, the service looks again every 5 seconds, so a hold answered or an analysis
-service that is back clears it. A hold is answered on the MIMO Random screen: load the model there, start,
-and acknowledge the check with your name. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
+service that is back clears it. A hold is answered on the MIMO Random screen: load the model there in the
+mode Step, start, and acknowledge the check with your name; a run in Compare plays no check and leaves the hold open. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
 a gauge the model does not know is judged at the second signature, when the choice is made.
 
 What only a measurement can tell is said on the sheet (`later`): whether the article still answers as its
@@ -338,7 +338,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 
 | Rule | Step | When | What the runner does | A person may |
 |---|---|---|---|---|
-| `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model | |
+| `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model. How the closing check of a stored model read is recorded, and said when it was not Current, here and on the sheet a person reads before they sign; it stops nothing, since each test has its own check before it | |
 | `model_other_unit` | model | The same, but the model is of another unit of the design, or a unit is not stated | Uses the model. No test starts at level | |
 | `model_closing` | model | Model Finder finished and its closing check is not Current, or there is none | Stops | `end`, `again`, `go_on` |
 | `model_abrupt` | model | A step of the climb was abrupt | Stops | `end`, `again` |

@@ -48,6 +48,7 @@ fn config(ceiling: f64, abort: f64) -> ClassicalTestConfig {
     let mut cfg = ClassicalTestConfig::new(spec());
     let mut control = ClassicalControl::new(FS, ceiling, abort);
     control.sysid.duration_s = 2.0;
+    control.sysid.nfft = 2048;
     control.review_hold = false;
     cfg.control = Some(control);
     cfg.schedule = ShockLevelSchedule {

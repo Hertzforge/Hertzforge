@@ -212,6 +212,10 @@ def main(argv: list[str] | None = None) -> int:
     figure.add_argument("--max-points", type=int,
                         help="the most points a curve keeps, every peak and dip kept")
     figure.add_argument("--caption", default="", help="a line written under the plot")
+    figure.add_argument("--allow-stale", action="store_true",
+                        help="draw data or a specification that rests on what its derivation has "
+                             "made again since, with a line under the plot and in the picture's "
+                             "data that says so; refused otherwise")
     figure.add_argument("--size", default="1000x600",
                         help="WIDTHxHEIGHT in CSS pixels (default 1000x600)")
     figure.add_argument("--scale", type=float, default=2.0,
@@ -385,10 +389,12 @@ def _open_app() -> int:
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     port = APP_PORT if _free(APP_PORT) else 0
     try:
-        asyncio.run(_serve("127.0.0.1", port, ready=lambda host, bound: _announce(
+        stopped = asyncio.run(_serve("127.0.0.1", port, ready=lambda host, bound: _announce(
             _app_url(host, bound), webbrowser.open), quit_when_closed=CLOSED_S,
             dialogs=True))
     except KeyboardInterrupt:
+        return 0
+    if stopped:
         return 0
     print("The browser tab was closed; Hertzforge stopped.", flush=True)
     return 0
@@ -396,7 +402,8 @@ def _open_app() -> int:
 
 def _figure(args: argparse.Namespace) -> int:
     """`hertzforge figure`: the project opened and the plot drawn in headless Chrome."""
-    from hertzforge.figure import FigureError, save_figure
+    from hertzforge.core.made_from import NOT_CURRENT, is_refused, refuse_stale_use
+    from hertzforge.figure import FigureError, noted, save_figure
     from hertzforge.project import Project
 
     try:
@@ -414,13 +421,23 @@ def _figure(args: argparse.Namespace) -> int:
         print(f"hertzforge figure: the project has no object named {missing[0]!r}")
         return 1
     try:
+        stale = is_refused(refuse_stale_use, project,
+                           [n for n in (args.data, args.specification) if n is not None],
+                           allow_stale=args.allow_stale)
+    except ValueError as error:
+        print(f"hertzforge figure: {str(error).replace('give allow_stale=True', 'add --allow-stale')}")
+        return 1
+    try:
         out = save_figure(
             args.output, project[args.data],
             specification=project[args.specification] if args.specification else None,
-            channel=args.channel, mode=args.mode, name=args.data, caption=args.caption,
+            channel=args.channel, mode=args.mode, name=args.data,
+            caption=". ".join(filter(None, (NOT_CURRENT if stale else "", args.caption))),
             theme=args.theme, channels=args.channels, max_points=args.max_points,
             component=args.component, width=width, height=height, scale=args.scale,
             grid=args.grid)
+        if stale:
+            noted(out, NOT_CURRENT)
     except FigureError as error:
         print(f"hertzforge figure: {error}")
         return 1
@@ -536,7 +553,7 @@ def _record(args: argparse.Namespace) -> int:
 
     try:
         out = record(project, recording, args.output, progress=said)
-    except RecordError as error:
+    except (RecordError, ValueError) as error:
         print(f"\nhertzforge record: {error}")
         return 1
     print(f"\nwrote {out}")

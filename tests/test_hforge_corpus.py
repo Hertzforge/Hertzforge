@@ -417,13 +417,13 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
                                rtol=1e-9)
 
 
-def test_schema10_holds_an_element_stress_and_a_comparison_of_two():
-    """The schema 10 file is the schema 8 project plus the rms stress of its brick, the same at
+def test_schema11_holds_an_element_stress_and_a_comparison_of_two():
+    """The schema 11 file is the schema 8 project plus the rms stress of its brick, the same at
     half the level from a simulated run on a model numbered otherwise, and the one over the
     other."""
-    held = native.load(os.path.join(CORPUS, 'schema10.hforge'))
+    held = native.load(os.path.join(CORPUS, 'schema11.hforge'))
     older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
-    with h5py.File(os.path.join(CORPUS, 'schema10.hforge')) as f:
+    with h5py.File(os.path.join(CORPUS, 'schema11.hforge')) as f:
         assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA
     assert list(held)[:len(older)] == list(older)
     test, field = held['Brick RMS Stress'], held['Field RMS Stress']
@@ -436,6 +436,34 @@ def test_schema10_holds_an_element_stress_and_a_comparison_of_two():
     np.testing.assert_array_equal(ratio.xyz, test.xyz)
     assert (ratio.tolerance_db, ratio.within, ratio.judged) == (3.0, 0.0, len(test.element))
     assert ratio.error_db == pytest.approx(6.0206, abs=1e-4) and ratio.source == 'SIM'
+
+
+def test_schema9_holds_a_service_life_and_its_derivation():
+    """The schema 9 file is the schema 8 project plus a service life of one
+    event, and a specification issued from it with its record. The hashes
+    kept then are still those of the objects read now: a save that writes
+    more of an object would change them."""
+    from hertzforge.core.environment import UNCHANGED
+
+    held = native.load(os.path.join(CORPUS, 'schema9.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema9.hforge')) as f:
+        # saved by the build that first had these kinds, before the article model had schema 9
+        assert f.attrs[native.STAMP] == 9 < native.ENVIRONMENT_SCHEMA
+    assert len(held) == len(older) + 5
+    life, record = held['Environment'], held['Cruise Derivation']
+    (event,) = life.events
+    assert (event['duration_s'], event['occurrences'], event['location']) == (60.0, 10, 'Bay 1')
+    assert [(s['object'], s['label'], s['weight'], s['uncertainty_db'])
+            for s in event['sources']] == [('Flight 1', 'HARDWARE', 1.0, 0.0),
+                                           ('Model 1', 'SIM', 0.5, 1.5)]
+    assert set(life.source_states(held).values()) == {UNCHANGED}
+    assert record.intact and record.revision == 'A' and record.acceptances[0]['by'] == 'A. Person'
+    assert record.steps[0]['chosen']['margin_db'] == {
+        'by': 'agent', 'name': 'helper', 'approved_by': 'A. Person'}
+    (issued,) = life.specifications
+    assert issued['revisions'][0]['record_sha256'] == record.seal
+    assert held[issued['name']].source == 'SIM'
 
 
 def test_schema7_holds_a_time_comparison():

@@ -47,6 +47,7 @@ from typing import Any
 import numpy as np
 
 from .channel_records import history_of, say, table_of
+from .refusals import words
 
 BLOCK = 512
 KEY, VALUE = 32, 96
@@ -127,11 +128,12 @@ def header(path: str | os.PathLike) -> dict[str, str]:
         try:
             blocks = _Header(dict(_records(first))).positive('NUM_HEADER_BLOCKS')
         except ValueError as error:
-            raise ValueError(f'{base}: {error}') from None
+            raise ValueError(f'{base}: {words(error)}') from None
+        held = os.path.getsize(path)
+        if held < BLOCK * blocks:
+            raise ValueError(f'{base} ends inside its header: {blocks} blocks of 512 bytes '
+                             f'are stated and it holds {held} bytes')
         raw = first + f.read(BLOCK * (blocks - 1))
-    if len(raw) < BLOCK * blocks:
-        raise ValueError(f'{base} ends inside its header: {blocks} blocks of 512 bytes '
-                         f'are stated and it holds {len(raw)} bytes')
     out: dict[str, str] = {}
     for key, value in _records(raw):
         if key:

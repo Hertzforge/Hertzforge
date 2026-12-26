@@ -37,6 +37,9 @@ def save(model: StateSpaceModel, path: str | os.PathLike) -> None:
     -------
     None
     """
+    from .atomic import asked_first
+
+    asked_first(path)
     np.savez(path, A=model.A, B=model.B, C=model.C, D=model.D,
              channel_dof=np.array(model.channel_dof, dtype=str),
              input_dof=np.array(model.input_dof, dtype=str),

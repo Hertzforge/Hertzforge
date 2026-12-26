@@ -7,6 +7,9 @@ With `--watch-stdin` it serves until its standard input reaches its end:
 a parent that starts the service (the desktop app) closes the pipe to stop
 it, and the pipe closes by itself if the parent dies, so the service never
 outlives it.
+
+Ctrl-C and SIGTERM stop it as that does: the recovery copies of what was
+changed are finished first. A second one stops it at once.
 """
 
 import argparse
@@ -14,9 +17,10 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 
@@ -82,16 +86,40 @@ async def _closed_for(service: Any, seconds: float, poll: float = 0.25) -> None:
             return
 
 
+@contextlib.contextmanager
+def _signalled(stop: Callable[[], None]) -> Iterator[None]:
+    """Have the first Ctrl-C or SIGTERM ask the loop to `stop()`, and the next one end the process
+    where it is: the recovery copies it is still writing would hold it for as long as they take.
+    A thread other than the main one takes no signals, and is stopped by its caller."""
+    loop, asked = asyncio.get_running_loop(), []
+
+    def told(number: int, _frame: Any) -> None:
+        if asked:
+            os._exit(128 + number)
+        asked.append(number)
+        loop.call_soon_threadsafe(stop)
+
+    before = {}
+    with contextlib.suppress(ValueError):
+        for number in (signal.SIGINT, signal.SIGTERM):
+            before[number] = signal.signal(number, told)
+    try:
+        yield
+    finally:
+        for number, held in before.items():
+            signal.signal(number, held)
+
+
 async def _serve(host: str, port: int, *, watch_stdin: bool = False,
                  ready: Callable[[str, int], None] | None = None,
-                 quit_when_closed: float | None = None, dialogs: bool = False) -> None:
+                 quit_when_closed: float | None = None, dialogs: bool = False) -> bool:
     """Serve on `host`:`port` until cancelled, until standard input
     closes with `watch_stdin`, or, with `quit_when_closed`, once no client
     has been connected for that many seconds after one was (`_closed_for`).
     The shell's built pages are served beside the protocol when the package
     carries them. `ready` is called with the bound address once the port is
     open. With `dialogs`, `files.choose` shows the system's file dialogs on this
-    machine, for a browser on it."""
+    machine, for a browser on it. Returns whether a signal ended it (`_signalled`)."""
     from .server import SWITCH_INTERVAL, Service, preload, shell_folder, start
 
     # Process-wide setup, done here and not in start(), so a caller that
@@ -114,39 +142,50 @@ async def _serve(host: str, port: int, *, watch_stdin: bool = False,
     # listener above is the same with the seat on or off
     from .agent_listener import for_service
     seat = asyncio.ensure_future(for_service(service).watch())
-    try:
-        serving = asyncio.ensure_future(server.serve_forever())
-        if quit_when_closed is not None:
-            closed = asyncio.ensure_future(_closed_for(service, quit_when_closed))
-            closed.add_done_callback(lambda _: serving.cancel())
+    serving = asyncio.ensure_future(server.serve_forever())
+    # what ends it besides its caller: a signal, the browser's tab or the parent's pipe
+    closed = (asyncio.ensure_future(_closed_for(service, quit_when_closed))
+              if quit_when_closed is not None else
+              _stdin_closed(asyncio.get_running_loop()) if watch_stdin else None)
+    if closed is not None:
+        closed.add_done_callback(lambda _: serving.cancel())
+    ended = []
+
+    def stop() -> None:
+        ended.append(True)
+        # said when the signal comes, not once the clients have gone: that can take as long as
+        # a recovery copy does, and a person who is told nothing does not know to stop it again
+        with contextlib.suppress(OSError):               # its end of a pipe may have gone
+            print('hertzforge analysis service: stopping; stop it again to end it at once',
+                  file=sys.stderr, flush=True)
+        serving.cancel()
+
+    with _signalled(stop):
+        try:
             try:
                 await serving
             except asyncio.CancelledError:
-                if not closed.done():
+                if not ended and (closed is None or not closed.done()):
                     raise
             finally:
-                closed.cancel()
-        elif watch_stdin:
-            closed = _stdin_closed(asyncio.get_running_loop())
-            closed.add_done_callback(lambda _: serving.cancel())
-            try:
-                await serving
-            except asyncio.CancelledError:
-                if not closed.done():
-                    raise
+                if closed is not None:
+                    closed.cancel()
             # the parent may have gone, and its end of a pipe with it
             with contextlib.suppress(OSError):
-                print('hertzforge analysis service: standard input closed; stopping',
-                      file=sys.stderr, flush=True)
-        else:
-            await serving
-    finally:
-        seat.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await seat
-        server.close()
-        await server.wait_closed()
-        service.close()
+                if not ended and watch_stdin and quit_when_closed is None:
+                    print('hertzforge analysis service: standard input closed; stopping',
+                          file=sys.stderr, flush=True)
+        finally:
+            seat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await seat
+            # before the clients are waited for, and again for what they asked meanwhile
+            await service.copies_written()
+            server.close()
+            await server.wait_closed()
+            await service.copies_written()
+            service.close()
+    return bool(ended)
 
 
 if __name__ == '__main__':

@@ -14,7 +14,7 @@ import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { MimoTwrStore, widenedGateMin } from './mtwrStore.svelte';
 import { endWords, gateWords } from './mtwrWords';
-import { fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
+import { assignColumn, fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
 
 const until = async (cond: () => boolean, ms = 10000) => {
 	const t0 = Date.now();
@@ -50,6 +50,8 @@ async function screen(options: ControlServerOptions = {}, controls = 2, drives =
 async function withReference(mt: MimoTwrStore, name = 'road_4096hz_4col') {
 	expect(await mt.importReference(`/data/${name}`)).toBe(true);
 	expect(mt.setup.fs_hz).toBe(4096);
+	// the set's columns are named for no channel here: each is given by hand
+	mt.setup.controls.forEach((c, k) => assignColumn(mt.setup, mt.setup.reference.columns[k].column, c.channel));
 }
 
 async function apply(mt: MimoTwrStore) {
@@ -60,6 +62,27 @@ async function apply(mt: MimoTwrStore) {
 }
 
 describe('the MIMO TWR store', () => {
+	it('lists what the service says holds Start, each with what to do, and not again among the warnings', async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		await apply(mt);
+		// the mock service sends no list: the shell reads the station itself
+		expect(mt.startWaits).toEqual(['Choose the simulated structure MIMO TWR is played on, under Configure.']);
+		const rate = `The simulator's structure "a" plays at 8192 Hz; the run asks 4096 Hz.`;
+		const rows = `The simulator's structure "a" has 4 responses and 4 drives; the table has 3 enabled inputs and 2 drives. Enable that many rows.`;
+		const waits = [rows, rate].map((message) => ({ reason: 'arm_refused', message }));
+		mt.check = { ...mt.check!, start_waits: waits, warnings: waits.map((w) => ({ ...w, field: 'station.simulator' })) } as unknown as typeof mt.check;
+		const fix = 'Choose another structure under Configure, or change the setup to fit this one.';
+		// every structure plays at the one rate, so another would not do: the reference is what changes
+		const how = "The rate is the reference's own: take a reference at 8192 Hz under Reference & Conditioning.";
+		expect(mt.startWaits).toEqual([`${rows} ${fix}`, `${rate} ${how}`]);
+		expect(mt.fieldWarnings).toEqual({});
+		expect(mt.actions.start).toEqual({ visible: true, enabled: false, reason: '2 things hold Start, each listed with what to do.' });
+		// a check of another table or station is not believed: the shell's own reading stands until the next
+		mt.checkedKey = '';
+		expect(mt.startWaits).toEqual(['Choose the simulated structure MIMO TWR is played on, under Configure.']);
+	});
+
 	it("lists the twr_mimo world's laws, and refuses one for the setup's shape in plain words", async () => {
 		const { mt } = await screen({}, 2, 4);
 		expect(mt.laws?.map((l) => l.id)).toEqual(['matrix', 'gradient', 'paired']);
@@ -73,9 +96,11 @@ describe('the MIMO TWR store', () => {
 	it("imports a reference set, offers its columns, and says why a set is refused", async () => {
 		const { mt } = await screen();
 		expect(mt.fieldErrors['reference.sha256']).toEqual(['Import the reference set.']);
-		await withReference(mt);
+		expect(await mt.importReference('/data/road_4096hz_4col')).toBe(true);
 		expect(mt.reference?.columns.length).toBe(4);
-		expect(mt.setup.reference.columns.filter((c) => c.channel !== null).map((c) => c.channel)).toEqual([1, 2]);
+		// no column is named for a channel, so none is given one by its place
+		expect(mt.setup.reference.columns.map((c) => c.channel)).toEqual([null, null, null, null]);
+		expect(mt.fieldErrors['reference.columns']?.[0]).toMatch(/no reference column/);
 		expect(await mt.importReference('/data/road_nonfinite')).toBe(false);
 		expect(mt.refusal?.message).toBe('Column rear_z holds a value that is not a finite number at frame 1204.');
 		expect(await mt.importReference('relative/path')).toBe(false);
@@ -281,6 +306,7 @@ describe('the MIMO TWR store', () => {
 		// a law file that takes records of at most 65536 frames, on a set whose record is longer
 		expect(await mt.importLaw('/laws/unsegmented_twr_mimo')).toBe(true);
 		expect(await mt.importReference('/data/road_8192hz_4col')).toBe(true);
+		mt.setup.controls.forEach((c, k) => assignColumn(mt.setup, mt.setup.reference.columns[k].column, c.channel));
 		await mt.checkSetup();
 		expect(mt.fieldErrors['law.id']?.[0]).toMatch(/takes records of at most 65536 frames; this record is 131072/);
 		expect(mt.fieldErrors['law.id']?.length).toBe(1);
@@ -310,7 +336,7 @@ describe('the MIMO TWR store', () => {
 		const { mt } = await screen();
 		await withReference(mt);
 		// The service's check carries the table's warnings; a drive row's is advisory, shown as a note.
-		const note = { reason: 'drive_channel_present', message: 'channel 3 is a drive output (sensitivity/range are advisory)', channel: 3 };
+		const note = { reason: 'drive_channel_present', message: 'channel 3 is a drive output; a hardware station checks Range x Sensitivity at arming', channel: 3 };
 		mt.check = { errors: [], warnings: [note], derived: null, views: [] } as unknown as typeof mt.check;
 		mt.checkedKey = mt.key;
 		expect(mt.counts.channels.warnings).toBe(0);

@@ -13,7 +13,8 @@ import type { ChannelRow, ChannelTable, RestoredTable } from '$lib/protocol/type
 import type { TableFileClient } from '$lib/tables/tableFiles';
 import { defaultSetup } from './setup';
 import { AcquireState } from './store.svelte';
-import { applyRows, restoredWords, sourceWords, whatChanges } from './tableHome';
+import { newRow } from './table';
+import { applyRows, BEFORE_SEED, restoredWords, reviewRows, sourceWords, whatChanges } from './tableHome';
 
 const until = async (cond: () => boolean, ms = 8000) => {
 	const t0 = Date.now();
@@ -85,7 +86,10 @@ describe('the restored state in words', () => {
 	it('names the source and the time, and says no run arms on it', () => {
 		const words = restoredWords(r);
 		expect(words).toContain('the project table "Bracket table"');
-		expect(words).toContain('2026-11-09 16:00:00 UTC');
+		expect(words, 'the time of this computer, as every other time on the screen').toContain(new Date(1794240000250).toLocaleString());
+		expect(words).not.toContain('UTC');
+		expect(restoredWords({ ...r, name: 'Stage Shock Spec' }, true)).toMatch(/^From the specification "Stage Shock Spec", /);
+		expect(restoredWords({ ...r, name: BEFORE_SEED })).toMatch(/^From the channel table the station had before the seed, /);
 		expect(words).toContain('no run arms on it');
 		expect(sourceWords({ source: 'file', name: 'bench.csv' })).toBe('the file "bench.csv"');
 		expect(sourceWords({ source: 'kept', name: 'channel_table.json' })).toContain('kept');
@@ -125,6 +129,28 @@ describe('a restored table cannot arm until it is applied', () => {
 		expect(await acq.applyRestored()).toBe(true);
 		expect(acq.restored).toBeNull();
 		expect(await acq.arm()).toBe(true);
+	});
+
+	it("a seed's table waits for the review across a reload, though it is the table last applied", async () => {
+		const kept = new Map<string, string>();
+		const local = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } as unknown as Storage;
+		vi.stubGlobal('localStorage', local);
+		const { client, acq } = await controller();
+		const again = () => new AcquireState(client, { name: 'Shell', session: null, local, checkDelayMs: 0 });
+		const rows = acq.server!.channels;
+		kept.set('hertzforge.lastAppliedTable', JSON.stringify(rows));
+		const first = again();
+		await first.sync();
+		first.session = acq.session;
+		expect(await first.applySeededTable(rows, 'Floor')).toBe(true);
+		const loaded = again();
+		await loaded.sync();
+		expect(loaded.restored).not.toBeNull();
+		expect(loaded.restoredIsLastApplied).toBe(false);
+		// the operator's own review ends it, for a later restart too
+		expect(await loaded.applyRestored()).toBe(true);
+		expect(kept.has('hertzforge.acquire.seedTable.v1')).toBe(false);
+		vi.unstubAllGlobals();
 	});
 
 	it('the table last applied on this computer is applied again by itself; any other waits for the review', async () => {
@@ -232,5 +258,17 @@ describe('the project is the table home', () => {
 		expect(await acq.sendToProject()).toBe(true);
 		expect(home.put[0]).toMatchObject({ name: 'Channel Table' });
 		expect(home.put[0].replace).toBeUndefined();
+	});
+});
+
+describe('the rows of a table to review', () => {
+	it('come with the new and the changed apart from what is as last applied', () => {
+		const last = [1, 2, 3].map((i) => newRow(i, 'control'));
+		const now = [last[0], { ...last[1], sensitivity_mv_per_eu: 250 }, last[2], newRow(4, 'control')];
+		const { changed, same } = reviewRows(now, last);
+		expect(changed.map((r) => [r.channel, r.mark])).toEqual([[2, 'Changed'], [4, 'New']]);
+		expect(same.map((r) => r.channel)).toEqual([1, 3]);
+		// with nothing applied before, none can be called unchanged
+		expect(reviewRows(now, null)).toMatchObject({ same: [], changed: [{ channel: 1 }, { channel: 2 }, { channel: 3 }, { channel: 4 }] });
 	});
 });

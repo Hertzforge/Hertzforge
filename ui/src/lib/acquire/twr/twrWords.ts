@@ -129,7 +129,7 @@ export function twrLevelStatus(s: TwrRunNow | null, excitation: 'random' | 'log_
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the reference's kinematics are over a feasibility ceiling", tone: 'warn' };
 		case 'armed':

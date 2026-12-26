@@ -356,6 +356,24 @@ pub(super) fn cfg_c() -> SrsTestConfig {
 }
 
 #[test]
+fn an_abort_names_the_band_that_left_it_and_not_the_furthest_inside() {
+    // The first band is 3.8 dB high inside +6, the second 3.0 dB low outside -2.9.
+    let envelope = crate::service::SrsEnvelope::uniform(3, (1.5, 3.0), (2.9, 6.0));
+    let gain = |db: f64| 10f64.powf(db / 20.0);
+    let measured = [0.25 * gain(3.8), 0.25 * gain(-3.0), 0.25 * gain(-2.95)];
+    let check = envelope.check(&[1.0; 3], &measured, 0.25);
+    assert_eq!(
+        (check.worst_band, &check.abort_bands),
+        (Some(0), &vec![1, 2])
+    );
+    let (band, err) = envelope
+        .furthest_out(&check, &[1.0; 3], &measured, 0.25)
+        .unwrap();
+    assert_eq!(band, 1);
+    assert!((err + 3.0).abs() < 1e-9);
+}
+
+#[test]
 fn c_envelope_abort_trips_on_gross_over_level() {
     // No system ID (unity-plant seed) + a high-gain plant (feedthrough 20x): the
     // FIRST -12 dB pulse lands far above the target, breaching the abort

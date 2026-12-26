@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
 from hertzforge.drawing.theme import VIRIDIS
 
 from . import views as v
@@ -219,7 +220,7 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
                       _number(row['trac']), _number(row['strac']),
                       _number(row['correlation']), _number(row['rms_ratio']),
                       row['reason']])
-    table = v.table(f'{title}: scores, {data.start:g} s to {data.stop:g} s',
+    table = v.table(f'{title}: scores, {low_to_high(data.start, data.stop, ' s'):g} s',
                     ['Station', 'DOF', 'Quantity', 'TRAC', 'sTRAC', 'Correlation', 'RMS ratio',
                      'Note'], cells)
     if select is not None:
@@ -227,7 +228,7 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
         if len(stations) == 1:
             table['select']['current'] = str(stations[0] + 1)
     scored = [row for row in rows if row['trac'] is not None]
-    summary = [v.row('Window', f'{data.start:g} s to {data.stop:g} s', None, 'info'),
+    summary = [v.row('Window', f'{low_to_high(data.start, data.stop, ' s'):g} s', None, 'info'),
                v.row('Samples in the window', float(rows[0]['samples']), '', 'info'),
                v.row('Stations scored', f'{len(scored)} of {count}', None,
                      'info' if len(scored) == count else 'warn')]
@@ -413,6 +414,17 @@ def time_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
     return scores_reading(project, name, params, 'project.time_comparison', base)
 
 
+def _with_histories(project: Any, name: str) -> Any:
+    """A saved comparison whose histories are in the project, which its pairs are records of."""
+    data = project[name]
+    gone = [each for each in dict.fromkeys(n for a, _i, b, _j in data.pairs for n in (a, b))
+            if each not in project]
+    if gone:
+        raise refused(f'{name} compares records of {", ".join(gone)}, which the project no longer '
+                      'has: import them again under those names, or make the comparison again')
+    return data
+
+
 def _record_labels(project: Any, names: list[str]) -> dict[str, tuple[str, int]]:
     """Each response record of `names` by the text a pair's cell shows: its
     DOF and its history, and its record number where one history holds two
@@ -437,7 +449,7 @@ def pairs_table(project: Any, name: str) -> dict:
     station, its first record and its second, each chosen from the
     response records of its side's histories; rows are removed with
     Delete."""
-    data = project[name]
+    data = _with_histories(project, name)
     firsts = list(dict.fromkeys(a for a, _i, _b, _j in data.pairs))
     seconds = list(dict.fromkeys(b for _a, _i, b, _j in data.pairs))
     first_labels, second_labels = _record_labels(project, firsts), _record_labels(project, seconds)
@@ -467,7 +479,7 @@ def set_time_comparison_pair(project: Any, params: dict[str, Any]) -> list[dict]
     anew (`Project.set_time_comparison_pairs`); a record another pair
     holds changes places with this pair's."""
     name = params['source']
-    data = project[name]
+    data = _with_histories(project, name)
     k = params['row'] - 1
     if not 0 <= k < len(data.pairs):
         raise refused(f'{name} has no pair {params["row"]}')
@@ -499,7 +511,7 @@ def remove_time_comparison_pairs(project: Any, params: dict[str, Any]) -> list[d
     from .parsing import parse_picks
 
     name = params['source']
-    data = project[name]
+    data = _with_histories(project, name)
     with core_refusals():
         gone = set(parse_picks(params['ids'], len(data.pairs), 'pair'))
     kept = [pair for k, pair in enumerate(data.pairs) if k not in gone]

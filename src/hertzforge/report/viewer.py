@@ -35,14 +35,24 @@ def viewer_html(report: Any, objects: Mapping[str, Any], unit_system: Any = None
     `light` or `dark` theme (the reader's own when None), for the reader
     to switch."""
     from ..service import frames
+    from . import identity
     from .views import page_blocks, page_style
 
     if theme is not None and theme not in THEMES:
         raise ValueError(f'theme is light or dark, not {theme!r}')
+    first, listed = None, None
+    if identity.needs_first_form(report):
+        from .first_index import as_issued
+
+        # issued when a record's hash was of the drawing: what `identity.guard` compares
+        first, listed = as_issued(report, objects, unit_system, object_groups)
     result = {'name': str(report.title), 'title': str(report.title),
               'marking': str(report.marking), 'css': page_style(report, objects),
               'blocks': page_blocks(report, objects, unit_system,
-                                    object_groups=object_groups)}
+                                    object_groups=object_groups, issued_index=listed),
+              'stated': identity.stated(report)}
+    if first is not None:
+        result['first_form'] = first
     frame = frames.pack({'type': 'response', 'id': 0, 'result': result})
     data = frame.encode('utf-8') if isinstance(frame, str) else frame
     page = viewer_page()
@@ -57,7 +67,7 @@ def viewer_html(report: Any, objects: Mapping[str, Any], unit_system: Any = None
 
 def read_viewer(page: str) -> dict[str, Any]:
     """The report a page from `viewer_html` holds: `{'name', 'title',
-    'marking', 'blocks'}`, its views' arrays as numpy arrays. A page with
+    'marking', 'blocks', 'stated'}`, its views' arrays as numpy arrays. A page with
     no report raises ValueError."""
     from ..service import frames
 

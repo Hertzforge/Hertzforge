@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import itertools
+import math
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -171,26 +172,61 @@ def resonance_tracks(model: ArticleModel) -> dict[str, Any]:
     levels.sort(key=lambda row: (row['reached_db'] is None, row['reached_db'] or 0.0,
                                  row['level']))
     points: dict[int, list[dict[str, Any]]] = {}
+    first: dict[int, Mapping[str, Any]] = {}
+    read: dict[int, Mapping[str, Any]] = {}
     for row in levels:
         for found in model.levels[row['level']].get('resonances', ()):
-            held = points.setdefault(int(found['mode']), [])
+            mode = int(found['mode'])
+            held = points.setdefault(mode, [])
             held.append({'level': row['level'], 'reached_db': row['reached_db'],
                          'f_hz': found['f_hz'], 'damping_ratio': found['damping_ratio'],
-                         'change': _change(held[-1], found) if held else None})
+                         'change': _change(read[mode], found) if held else None})
+            first.setdefault(mode, found)
+            read[mode] = found
     searched = [row['level'] for row in levels if row['state'] != 'not_made']
     tracks = [{'mode': mode, 'points': held,
                'missing': [i for i in searched if i not in {p['level'] for p in held}],
-               'whole': _change(held[0], held[-1]) if len(held) > 1 else None}
+               'whole': _change(first[mode], read[mode]) if len(held) > 1 else None}
               for mode, held in points.items()]
     tracks.sort(key=lambda track: (track['points'][0]['f_hz'], track['mode']))
     return {'made': any(row['state'] != 'not_made' for row in levels), 'levels': levels,
             'tracks': tracks}
 
 
-def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, float]:
-    return {'f_hz': now['f_hz'] - before['f_hz'],
+#: A change of frequency is told when it is at least this many times the root sum square of
+#: the two standard errors. `TOLD_ERRORS` in the article model crate's `check.rs` is the same
+#: number, and gives the measurements it comes from.
+TOLD_ERRORS = 4.0
+
+
+def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, Any]:
+    """The change between two readings of a resonance, the smallest they can tell, and whether
+    it is told. The last two are None when a reading does not give its error."""
+    change = now['f_hz'] - before['f_hz']
+    told_from = None
+    if 'f_error_hz' in before and 'f_error_hz' in now:
+        told_from = TOLD_ERRORS * math.hypot(before['f_error_hz'], now['f_error_hz'])
+    return {'f_hz': change,
             'f_percent': 100.0 * (now['f_hz'] / before['f_hz'] - 1.0),
+            'told_percent': None if told_from is None else 100.0 * told_from / before['f_hz'],
+            'changed': None if told_from is None else abs(change) >= told_from,
             'damping_ratio': now['damping_ratio'] - before['damping_ratio']}
+
+
+def whole_words(tracks: Mapping[str, Any]) -> str:
+    """How far each resonance changed from the first level it was found at to the last, in a
+    sentence. A change no larger than the readings can tell is named as none."""
+    said = []
+    for track in tracks['tracks']:
+        change = track['whole']
+        if change is None:
+            continue
+        name = f'resonance {track["mode"]}'
+        if change['changed'] is False:
+            said.append(f'{name} no change told, from {change["told_percent"]:.2g}%')
+        else:
+            said.append(f'{name} {change["f_percent"]:+.2f}%')
+    return f'From the first level to the last: {", ".join(said)}.' if said else ''
 
 
 # --- what the measurement cost ----------------------------------------------------
@@ -263,6 +299,12 @@ ENDED = {'completed': 'Every level it could reach was measured.',
 #: service's `model_finder::run::LEFT_OUT`)
 LEFT_OUT = 'Not finished, left out: '
 
+#: what a climb's levels are worth to whoever uses the model
+MEANS = ('Model Finder reports what it played; it does not certify any level as safe for another '
+         'signal. On an article with two states at one drive level no protection can bound how far '
+         'or how long a response goes over its limit: the ceiling a person types bounds only what '
+         'the climb itself plays.')
+
 #: what an abrupt change means for whoever uses the model
 ABRUPT = ('The response jumped between levels here. Do not rely on the model between this level '
           'and the one below it, or above it, until what changed is known.')
@@ -317,8 +359,9 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
         how the closing survey read when the model was stored (`state`,
         `label`, `mark` and `message`; None when the model does not say); and
         `again`, each later survey's `when`, `by`, `label`, `mark` and
-        `message`. None for
-        a model no climb made.
+        `message`; `typed_words`, the ceiling a person typed for the article
+        and the highest level played (None when nobody typed one); and
+        `means`, what the climb does not say. None for a model no climb made.
     """
     held = model.header.get('climb')
     if held is None:
@@ -336,7 +379,21 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
             'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None, 'left_out': left_out,
             'notes': [note for note in notes if not note.startswith(LEFT_OUT)], 'closing': _closing(model, held.get('closing_state')),
             'again': [_again(survey, model.header['provenance']['measured'].get('utc_offset_s'))
-                      for survey in later]}
+                      for survey in later],
+            'typed_words': _typed(held.get('typed_ceiling')), 'means': MEANS}
+
+
+def _typed(held: Mapping[str, Any] | None) -> str | None:
+    """The ceilings a person typed, in order, and the highest level the climb
+    played, in percent of the highest test's response."""
+    if held is None:
+        return None
+    first, *lowered = held['typed']
+    words = f'Ceiling typed by {first["by"]}: {100 * first["share"]:.4g}% of the highest test'
+    words += ''.join(f', lowered to {100 * entry["share"]:.4g}% by {entry["by"]}' for entry in lowered)
+    top = held.get('highest_share')
+    return words + ('. No level was played.' if top is None
+                    else f'. Highest level played: {100 * top:.3g}%.')
 
 
 def _closing(model: ArticleModel, state: str | None) -> dict[str, str] | None:
@@ -436,6 +493,37 @@ def timeline(ledger: Mapping[str, Any]) -> dict[str, Any]:
             'own': None if last is None else last['seq'], 'checks': checks, 'used': used}
 
 
+def copies(ledger: Mapping[str, Any],
+           others: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The checks other copies of a model have and this one has not.
+
+    Each copy of a model has a ledger of its own, and a series checks its own
+    copy, so this one's ledger says nothing of those checks.
+
+    Parameters
+    ----------
+    ledger : mapping
+        The ledger of the copy that is read.
+    others : mapping
+        The ledger of each other copy, by the copy's folder.
+
+    Returns
+    -------
+    list of dict
+        For each copy with a check this one has not, the latest checked first:
+        `folder`, `checks`, how many those are, and the last one's `when`,
+        `verdict_words`, `setup` and `setup_words`.
+    """
+    here = ledger['entries']
+    found = [(folder, [entry for entry in other['entries'] if entry not in here])
+             for folder, other in others.items()]
+    found = sorted((f for f in found if f[1]), key=lambda f: (-f[1][-1]['time']['unix'], f[0]))
+    return [{'folder': folder, 'checks': len(entries), 'when': moment(entries[-1]['time']),
+             'verdict_words': _words(VERDICTS, entries[-1]['verdict']),
+             'setup': entries[-1]['setup'], 'setup_words': _words(SETUPS, entries[-1]['setup'])}
+            for folder, entries in found]
+
+
 def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
     action = entry['action']
     out = {'seq': entry['seq'], 'time': entry['time'], 'when': moment(entry['time']),
@@ -456,6 +544,30 @@ def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
                           'current_below': entry['gates']['current_below'],
                           'changed_above': entry['gates']['changed_above']}
     return out
+
+
+def time_words(seconds: float, lower_bound: bool = False) -> str:
+    """A time driven as the model's page writes it: seconds under two minutes,
+    then minutes and seconds.
+
+    Parameters
+    ----------
+    seconds : float
+        The time.
+    lower_bound : bool
+        The time is known only to be at least this.
+
+    Returns
+    -------
+    str
+        The words.
+    """
+    if seconds < 120.0:
+        words = f'{round(seconds, 1):g} s'
+    else:
+        whole = int(seconds + 0.5)
+        words = f'{whole // 60} min {whole % 60} s'
+    return f'at least {words}' if lower_bound else words
 
 
 def _percent(share: float) -> str:

@@ -1,21 +1,116 @@
 {
-  "run_uid": "20261114-213512-d572fd8c",
+  "run_uid": "20261225-233957-4c456ae1",
   "end": {
     "outcome": "completed",
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
-    "at_s": 6.25,
+    "at_s": 7,
     "level_db": 0,
-    "ramp_s": 0.688,
+    "ramp_s": 0.75,
     "trip": null
   },
-  "at_unix": 1794692112.610579,
-  "station_frames": 36096,
+  "at_unix": 1798241997.354437,
+  "station_frames": 57856,
   "summary": {
-    "elapsed_s": 6.25,
-    "t_s": 6.25,
+    "elapsed_s": 7.0,
+    "t_s": 7.0,
     "level_records": 1,
     "trace_records": 1,
-    "spectra_records": 2
+    "spectra_records": 3
+  },
+  "outcome": {
+    "module": "mixed",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
+    "duration_s": 7,
+    "full_level_s": 0.75,
+    "all_within": true,
+    "judged_on": "the floor on the spectra kept at full level, record 1 of control_psd; the tones and bands at every chunk at full level",
+    "judged": [
+      {
+        "index": null,
+        "label": "floor",
+        "role": "control",
+        "basis": "lines",
+        "judged": 12,
+        "within": 12,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 128,
+            "error_db": 0.81,
+            "within": true
+          },
+          {
+            "hz": 304,
+            "error_db": 0.49,
+            "within": true
+          },
+          {
+            "hz": 496,
+            "error_db": 0.39,
+            "within": true
+          },
+          {
+            "hz": 240,
+            "error_db": -0.37,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": 0.35,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": null,
+        "label": "band1",
+        "role": "band",
+        "basis": "points",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "worst": [
+          {
+            "hz": 413.369,
+            "error_db": 0.42,
+            "within": true
+          },
+          {
+            "hz": 393.35,
+            "error_db": -0.34,
+            "within": true
+          },
+          {
+            "hz": 417.373,
+            "error_db": 0.19,
+            "within": true
+          },
+          {
+            "hz": 407.363,
+            "error_db": 0.08,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "control_psd",
+        "residual_psd",
+        "drive_psd"
+      ],
+      "record": 1,
+      "why": "full_level"
+    },
+    "detail": null
   },
   "streams": {}
 }

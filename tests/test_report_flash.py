@@ -14,9 +14,12 @@ the page unchanged without one.
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import os
+import re
+import time
 
 import numpy as np
 import pytest
@@ -28,6 +31,7 @@ import hertzforge
 from hertzforge.core import run_log_model as model
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import Report
+from hertzforge.record import RecordError, _Chrome, find_chrome
 from hertzforge.report import features as rf
 from hertzforge.report import flash as fl
 from hertzforge.report import identity as ri
@@ -300,6 +304,7 @@ def test_the_typed_parts_are_drawn_as_typed_and_opinions_as_opinions():
     assert texts[5].endswith(
         '<p class="flash-opinion"><em>Opinion, by analyst:</em> The Z peak '
         'looks like the bracket.</p>')
+    assert 'Not recorded: who entered &quot;Condition on release&quot;' in texts.pop(6)
     assert 'within 30 days' in texts[6] and 'Full data review' in texts[6]
     assert fl.held(project[name])['opinions'] == [
         {'by': 'analyst', 'text': 'The Z peak looks like the bracket.'}]
@@ -427,6 +432,8 @@ def test_what_the_log_adds_and_what_the_page_already_says_is_not_repeated(
     project, name, held, _path = _flash_with_log(tmp_path)
     extract = project[held]
     texts = _texts(project, name)
+    # a script wrote the log, so who entered its opinion is said to be unrecorded
+    assert 'Not recorded: who entered the logged opinion #8.' in texts.pop(-2)
     assert len(texts) == 8
     assert texts[-2].startswith(f'<h2 class="flash">{fl.FROM_LOG}</h2>')
     assert texts[-1].startswith('<h2 class="flash">What Happens Next</h2>')
@@ -581,3 +588,43 @@ def _typical_day(path):
         model.append(log, 'opinion_given', author='AB', test=1,
                      fields={'to': 'EF',
                              'opinion': 'The Z peak looks like the bracket.'})
+
+
+@pytest.mark.parametrize('logged', [False, True])
+@pytest.mark.parametrize('by', [
+    None, 'person', {'by': 'agent', 'name': 'analysis-helper', 'level': 'plan'}])
+def test_the_page_prints_on_one_sheet_with_who_did_what(by, logged, tmp_path):
+    """Every part typed and two people named, by a person, by an agent, and
+    in a file from before who did it was kept; as it is exported, and as the
+    page the report is drawn on by itself prints."""
+    try:
+        chrome = find_chrome()
+    except RecordError as error:
+        pytest.skip(str(error))
+    project, name = _flash_with_log(tmp_path)[:2] if logged else _project()
+    project.report_identity(name, **COMPLETE, by=by)
+    project.report_section(name, 'deviations', none=True)
+    project.report_flash(name, **TYPED, by=by)
+    said = ' '.join(_texts(project, name))
+    assert said.count('>Named ') == (0 if by is None else 2)
+    assert ('Not recorded: who entered' in said) == (by is None or logged)
+
+    def sheets(pdf):
+        return len(re.findall(rb'/Type\s*/Page\b(?!s)', pdf))
+
+    with open(project.export_report_pdf(name, str(tmp_path / 'o.pdf')), 'rb') as file:
+        assert sheets(file.read()) == 1, 'as it is exported'
+    (tmp_path / 'page.html').write_text(_render(project, name), encoding='utf-8')
+    browser = _Chrome(chrome, 1000, 1000)
+    try:
+        browser.call('Page.enable')
+        browser.call('Page.navigate', {'url': (tmp_path / 'page.html').as_uri()})
+        deadline = time.monotonic() + 30
+        while not browser.evaluate("document.readyState === 'complete'"
+                                   " && document.body.innerText.includes('End of report.')"):
+            assert time.monotonic() < deadline, 'the page did not draw'
+            time.sleep(0.05)
+        printed = browser.call('Page.printToPDF', {'preferCSSPageSize': True})
+    finally:
+        browser.close()
+    assert sheets(base64.b64decode(printed['data'])) == 1, 'as the page itself prints'

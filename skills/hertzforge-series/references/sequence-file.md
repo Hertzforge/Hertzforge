@@ -45,7 +45,8 @@ as it is; change the file only if the person asks.
 - A confirm step: `no_confirm_provider`, `unknown_confirmation`, `confirm_unpinned`,
   `no_run_to_confirm`, `confirm_folder_outside`, `confirm_criteria_unused`,
   `confirm_provider_unreachable`, `confirmation_unavailable`, `confirm_digest_mismatch`,
-  `confirm_parameter_unknown`.
+  `confirm_parameter_unknown`, `station_folder` (a folder in what a person keeps
+  at the station: use another).
 
 ## When the Series Stops on Its Own
 

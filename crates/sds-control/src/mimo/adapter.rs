@@ -807,6 +807,12 @@ impl Backend for RunStation {
         self.zeroed = true;
         self.inner.emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
+    fn output_step_v(&self) -> Option<f64> {
+        self.inner.output_step_v()
+    }
 }
 
 fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
@@ -3266,13 +3272,13 @@ impl Actor {
         let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_mut()) else {
             return;
         };
+        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         let events = svc.log().events();
         for e in events.iter().skip(k.events_sent) {
-            let (kind, text, data) = mrec::event_entry(e);
+            let (kind, text, data) = mrec::event_entry(e, &names.labels);
             self.shared.record_entry(kind, text, Some(data));
         }
         k.events_sent = events.len();
-        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         if !k.ident_sent {
             if let Some(set) = svc.identification() {
                 k.ident_sent = true;
@@ -4368,6 +4374,14 @@ impl Actor {
         let trip = svc.trip().cloned();
         let request = lock(&self.shared.end_request).clone();
         let level = svc.level_db();
+        // The controls still held, as the setup's channels are called.
+        let labels: Vec<String> = {
+            let all = self.setup.controlled_labels();
+            match self.kept.as_deref() {
+                Some(kept) => kept.iter().filter_map(|&i| all.get(i).cloned()).collect(),
+                None => all,
+            }
+        };
         let (outcome, message, trip_json, level_db) = match (&trip, &request) {
             (Some(t), _) if matches!(t.kind, MimoTripKind::LawFault { .. }) => (
                 "law_fault",
@@ -4398,7 +4412,7 @@ impl Actor {
                 ),
                 k => (
                     "aborted",
-                    k.words(),
+                    k.words_with(&labels),
                     Some(trip_json(t, &self.setup)),
                     Some(t.at_level_db).filter(|x| x.is_finite()),
                 ),
@@ -4626,7 +4640,7 @@ fn report_record(r: &MimoReport) -> Value {
 }
 
 /// A trip as the protocol's `trip` object.
-fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
+pub(crate) fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
     let at_level_db = if t.at_level_db.is_finite() {
         t.at_level_db
     } else {
@@ -4798,6 +4812,12 @@ mod tests {
         fn reserve_frames(&self) -> usize {
             410
         }
+        fn output_step_v(&self) -> Option<f64> {
+            Some(0.25)
+        }
+        fn take_stop_drive(&mut self) -> Vec<f32> {
+            vec![0.5]
+        }
         fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
             Ok(InputRead::NoDataYet)
         }
@@ -4815,9 +4835,11 @@ mod tests {
 
     /// What a run puts around its station says what the station does. One that forgets
     /// `pause` stops the output between two plays, and the next is heard at another delay;
-    /// one that forgets `reserve_frames` has the drive held twice.
+    /// one that forgets `reserve_frames` has the drive held twice. One that forgets
+    /// `take_stop_drive` or `output_step_v` leaves the station's own stop ramp, or how
+    /// finely its output is set, out of what the run knows.
     ///
-    /// RED-MUTATION: take either from any of them, and this reds with its name.
+    /// RED-MUTATION: take one of them from any of them, and this reds with its name.
     #[test]
     fn every_wrapper_passes_on_a_pause_and_the_reserve() {
         use crate::pulse::observe::{Observed, Watch};
@@ -4870,6 +4892,10 @@ mod tests {
         for (name, mut b) in all {
             assert_eq!(b.reserve_frames(), 410, "{name}");
             assert_eq!(b.held_ahead(512), 16_384 + 512 + 410, "{name}");
+            assert_eq!(b.output_step_v(), Some(0.25), "{name}");
+            // The recording has it in its own record, and hands on nothing to record twice.
+            let ramp: &[f32] = if name == "Recording" { &[] } else { &[0.5] };
+            assert_eq!(b.take_stop_drive(), ramp, "{name}");
             assert!(b.pause().unwrap(), "{name}");
             assert_eq!(stops.load(Ordering::Relaxed), 0, "{name}");
             // The end of a run may well stop its station, and that is not the pause's.

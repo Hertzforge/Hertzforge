@@ -102,7 +102,7 @@ async function screen(answers: Record<string, () => unknown> = {}) {
 	acq.baseRows = JSON.parse(JSON.stringify(acq.rows)) as ChannelRow[];
 	ensureSettings(acq.rows, mimo.setup);
 	mimo.setup.reference.method = 'field';
-	mimo.openedReference = { kind: 'file', path: '/data/ref', sha256: 'd'.repeat(64) };
+	mimo.openSetup(mimo.setup, { kind: 'file', path: '/data/ref', sha256: 'd'.repeat(64) });
 	mimo.held = { runId: 'm-0003', key: mimo.key };
 	mimo.status = status({});
 	const on = (s: Partial<MimoStatus>) => (mimo as unknown as { onStatus(s: MimoStatus): void }).onStatus({ ...mimo.status!, ...s });
@@ -185,6 +185,8 @@ describe('Start at Level', () => {
 		expect(why(PREVIEW)).toContain('Nobody declared the setup untouched');
 		expect(why(vouched())).toBeNull();
 		expect(why({ ...vouched(), comparison: null })).toMatch(/with the setup applied first/);
+		const unnamed = "Name the article's design.";
+		expect(startAtLevelWhy({ said: null, key: 'k', manual: false, refused: null, unnamed })).toBe(`${unnamed} Then preview the model again.`);
 		const refusal = { reason: 'model_incomplete_lines', message: 'The model does not know 3 lines.' };
 		expect(why({ ...vouched(), modes: { ...PREVIEW.modes, start_at_level: { allowed: false, refusal } } })).toBe(refusal.message);
 		// The last run ended: the setup is applied again before the load, which is judged then.
@@ -198,6 +200,16 @@ describe('a preview', () => {
 		d.identity.serial = 'SN 1';
 		expect(previewParams(d, null, [])).toEqual({ path: PATH, level: { overall_db: -6 }, identity: { unit: { serial: 'SN 1' } } });
 		expect(previewParams(d, ' Not moved ', []).untouched).toEqual({ reason: 'Not moved' });
+	});
+
+	it('of an article nobody named asks for its design and not for a setup that is applied', async () => {
+		const { mimo } = await screen({ 'mimo_random.model.preview': () => ({ preview: { ...PREVIEW, comparison: null } }) });
+		mimo.model.setPath(PATH);
+		mimo.model.draft.identity.design = '';
+		await mimo.model.preview();
+		expect(mimo.model.startAtLevelWhy).toMatch(/^Name the article's design.*Then preview the model again\.$/);
+		mimo.model.draft.identity.design = 'Bracket';
+		expect(mimo.model.startAtLevelWhy).toMatch(/^Preview the model/);
 	});
 
 	it('gives the load the hash of the model seen, and loads nothing itself', async () => {
@@ -314,6 +326,19 @@ describe('the store with a stored model', () => {
 		expect(sent.at(-1)!.params.untouched).toEqual({ reason: 'Nothing was moved' });
 		expect(mimo.model.startAtLevelWhy).toBeNull();
 		mimo.model.draft.mode = 'start_at_level';
+		expect(mimo.model.loadWhy).toBeNull();
+	});
+
+	it('says before the load what the preview says a load in Compare is refused with', async () => {
+		const no = { allowed: false, refusal: { reason: 'model_resolution', message: 'The lines are too far apart.' } };
+		const { mimo, sent } = await screen({ 'mimo_random.model.preview': () => ({ preview: { ...vouched(), modes: { ...PREVIEW.modes, compare: no } } }) });
+		fill(mimo);
+		await mimo.model.preview();
+		mimo.model.draft.mode = 'compare';
+		expect(mimo.model.loadWhy).toBe('The lines are too far apart.');
+		expect(await mimo.model.load()).toBe(false);
+		expect(sent.filter((x) => x.method.endsWith('model.load'))).toEqual([]);
+		mimo.model.draft.mode = 'step';
 		expect(mimo.model.loadWhy).toBeNull();
 	});
 
@@ -531,7 +556,7 @@ describe('the words of a stored model', () => {
 		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
 		expect(levelsWords(PREVIEW)).toBe("The one level stored, -20.1 dB from the model's own reference");
 		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe("-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the model's own reference");
-		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.62% off in the band at 500 Hz on channel 1, serial SN 1');
+		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.6% off in the band at 500 Hz on channel 1, serial SN 1');
 		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null, decided: null })).toBe('serial number not stated');
 	});
 

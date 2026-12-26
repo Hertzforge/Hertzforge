@@ -230,7 +230,12 @@ def test_an_envelope_limit_is_the_largest_record(random_project, validate):
 
 def test_a_tolerance_limit_of_one_record_needs_a_stated_deviation(random_project):
     with pytest.raises(ProtocolError, match='standard deviation'):
-        run(random_project, 'project.field_limit', source='Time History PSDs', records='1')
+        run(random_project, 'project.field_limit', source='Time History PSDs', records='1',
+            statistic='tolerance')
+    # with none chosen, the one record's own levels
+    _view, reading = run(random_project, 'project.field_limit', source='Time History PSDs',
+                         records='1')
+    assert 'One record has no scatter' in str(reading)
     _view, reading = run(random_project, 'project.field_limit', source='Time History PSDs',
                          records='1', sigma_db=3.0)
     assert rows(reading)['Scatter (median)']['value'] == '3 dB stated'
@@ -361,19 +366,19 @@ def test_a_drive_point_measured_opposite_its_force_is_a_drive_point():
 def test_a_negative_drive_point_is_said_where_the_drive_points_are_drawn(validate):
     from hertzforge.service.show import show
     state, _ = projects.import_file(None, {'path': str(PLATE / 'frfs.unv')})
-    project, frf = state.project, state.project['FRF']
+    project, frf = state.project, state.project['frfs']
     drives = [i for i in range(frf.num_records) if frf.response_dof[i] == frf.reference_dof[i]]
-    (_view, sign) = run(project, 'project.drive_points', data='FRF')
+    (_view, sign) = run(project, 'project.drive_points', data='frfs')
     assert {row['status'] for row in sign['rows']} == {'pass'}
-    assert 'egative' not in show(project, ['FRF'], {'FRF': drives}, None)['note']
+    assert 'egative' not in show(project, ['frfs'], {'frfs': drives}, None)['note']
     turned = next(i for i in drives if frf.reference_dof[i] == '110Z+')
     frf.ordinate[turned] = -frf.ordinate[turned]
-    view, sign = run(project, 'project.drive_points', data='FRF')
+    view, sign = run(project, 'project.drive_points', data='frfs')
     wire_views([view, sign], validate)
     warned = [row for row in sign['rows'] if row['status'] == 'warn']
     assert [row['label'] for row in warned] == ['110Z+/110Z+', 'Note']
     for prefs in ({'flat': True}, {'flat': False}):
-        note = show(project, ['FRF'], {'FRF': drives}, None, prefs)['note']
+        note = show(project, ['frfs'], {'frfs': drives}, None, prefs)['note']
         assert note.startswith('Negative drive point 110Z+/110Z+ ('), note
 
 

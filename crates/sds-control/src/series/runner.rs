@@ -168,7 +168,7 @@ pub struct ModelReport {
     pub source: Source,
     pub design: String,
     pub unit: Option<String>,
-    /// Model Finder's closing check; none for a stored model.
+    /// How Model Finder's closing check read. Of a stored model it is said and stops nothing.
     pub closing: Option<Verdict>,
     pub highest_db: Option<f64>,
 }
@@ -1194,6 +1194,12 @@ impl Runner {
         let own = m.unit.as_deref() == Some(self.given.unit.as_str());
         let closing = (!stored && m.closing != Some(Verdict::Current)).then_some(m.closing);
         let hash = m.content_hash.clone();
+        let read = match m.closing {
+            Some(v) if stored && v != Verdict::Current => {
+                format!(", whose own closing check read {}", words(v))
+            }
+            _ => String::new(),
+        };
         self.m.model = Some(m);
         self.m.last_entry = 0;
         match closing {
@@ -1202,11 +1208,11 @@ impl Runner {
                 Rule::ModelClosing,
                 format!("Model Finder's closing check read {}.", words(v)),
             ),
-            None if own => Does::Goes(Rule::ModelCurrent, format!("uses model {hash}")),
+            None if own => Does::Goes(Rule::ModelCurrent, format!("uses model {hash}{read}")),
             None => Does::Goes(
                 Rule::ModelOtherUnit,
                 format!(
-                    "uses model {hash} of another unit; every test climbs its own start-up levels"
+                    "uses model {hash} of another unit{read}; every test climbs its own start-up levels"
                 ),
             ),
         }
@@ -2378,7 +2384,7 @@ fn not_offered(choice: Choice, stop: &Stop) -> Refused {
     )
 }
 
-fn words(v: Verdict) -> &'static str {
+pub fn words(v: Verdict) -> &'static str {
     match v {
         Verdict::Current => "Current",
         Verdict::Drifted => "Drifted",

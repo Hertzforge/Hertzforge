@@ -36,15 +36,17 @@ import {
 import type { ChannelRow, ReportItem, RunRecordRef, StationClass } from '$lib/protocol/types';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
+import { modelName } from '../model/model';
+import { recentModels } from '../model/storedModel.svelte';
 import { recheckOnChange } from '../recheck.svelte';
 import { regresses } from '../runOrder';
 import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
-import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
-import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
+import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fitLines, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
+import { finderActions, finderIsLive, finderPrimary, type FinderVerbContext, lowerCeilingAction, releaseAction, settingAction, surveyAgainAction } from './finderVerbs';
 import { findingWords } from './finderSetup';
-import { chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
+import { ceilingInForce, chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -315,6 +317,11 @@ export class ModelFinderStore {
 		return settingAction(this.verbContext);
 	}
 
+	/** Whether the typed ceiling can be lowered in the run now, and why not. */
+	get lowering(): ActionState {
+		return lowerCeilingAction(this.verbContext);
+	}
+
 	// ---- what the run's plots show ----------------------------------------------------------
 
 	get gauges(): FinderGauge[] {
@@ -453,6 +460,10 @@ export class ModelFinderStore {
 				untrack(() => (this.#refusal = null));
 			});
 			$effect(() => {
+				const drives = finderChannels(this.rows, this.setup).drives.length;
+				untrack(() => fitLines(this.setup, drives));
+			});
+			$effect(() => {
 				const d = $state.snapshot(this.setup);
 				untrack(() => this.write(SETUP_KEY, d));
 			});
@@ -513,6 +524,8 @@ export class ModelFinderStore {
 		if (!again && regresses(was, s)) return;
 		this.status = s;
 		const id = s.run_id;
+		// The model a run stored is there to be chosen on every test type's screen.
+		if (this.drafts && isFinderRun(s) && s.model) recentModels(this.localStore).meet({ path: s.model.folder, name: modelName(s.model) });
 		this.countFrom(isFinderRun(s) ? s : null, was);
 		if (was?.run_id !== id) {
 			this.frf = null;
@@ -829,10 +842,17 @@ export class ModelFinderStore {
 		return this.change('Change the Protection', 'model_finder.set_protection', { protection, on, reason: reason.trim() });
 	}
 
-	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. */
-	async setCeiling(ceiling_percent: number, reason: string): Promise<boolean> {
+	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. With their typed name it is the ceiling for this article. */
+	async setCeiling(ceiling_percent: number, reason: string, operator?: string): Promise<boolean> {
+		if (operator !== undefined && !operator.trim()) return false;
 		if (!this.setting.enabled || !reason.trim() || !Number.isFinite(ceiling_percent)) return false;
-		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim() });
+		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim(), ...(operator !== undefined && { operator: operator.trim() }) });
+	}
+
+	/** Lower the ceiling a person typed while the run is live. The service refuses a higher one. */
+	async lowerCeiling(ceiling_percent: number, reason: string, operator: string): Promise<boolean> {
+		if (!this.lowering.enabled || !reason.trim() || !operator.trim() || !(ceiling_percent > 0 && !!this.now && ceiling_percent < ceilingInForce(this.now.ceiling))) return false;
+		return this.change('Lower the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim(), operator: operator.trim() });
 	}
 
 	private async change(words: string, method: string, params: Record<string, unknown>): Promise<boolean> {

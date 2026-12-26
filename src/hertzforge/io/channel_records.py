@@ -157,14 +157,12 @@ def same_unit(a: str, b: str) -> bool:
 
 
 def declare(history: Any, labels: Sequence[str], settled: Settled,
-            name: str) -> list[str]:
+            name: str, gaps: Sequence[tuple[int, int]] | None = None) -> list[str]:
     """Declare each channel's unit on `history`, and say what a person
     should know: the units that could not be declared, the missing samples
-    and the dead channels. Refused when a file's unit contradicts the
-    quantity the caller claimed."""
-    from ..core.channel_health import channel_health
-    from ..units import from_si
-
+    and the dead channels. `gaps`, each (first, stop), are samples missing of
+    every channel that the reader has spoken of. Refused when a file's unit
+    contradicts the quantity the caller claimed."""
     notes = []
     for k, unit, reason in declare_stated_units(history, settled.units,
                                                 settled.quantity):
@@ -176,14 +174,54 @@ def declare(history: Any, labels: Sequence[str], settled: Settled,
                              f'which {reason}')
         notes.append(f'{labels[k]}: the unit {unit!r} in the header {reason}; '
                      'left undeclared, holding the file\'s numbers')
+    return notes + health_notes(history, labels, gaps)
+
+
+def health_notes(history: Any, labels: Sequence[str],
+                 gaps: Sequence[tuple[int, int]] | None = None) -> list[str]:
+    """What to say of the samples a file holds: each channel's missing and
+    infinite samples, how many and where the first is, and a dead channel.
+    The two are told apart, since a missing sample was never written and an
+    infinite one was. Channels that miss as many from the same sample on are
+    named together, and those of `gaps` are not counted again."""
+    from ..core.channel_health import channel_health
+    from ..units import from_si
+
+    notes: list[str] = []
+    spoken = np.zeros(len(history.abscissa), dtype=bool)
+    for first, stop in gaps or ():
+        spoken[first:stop] = True
+    alike: dict[tuple[int, int], list[str]] = {}
     for finding in channel_health(history):
-        unit = history.ordinate_unit[finding.record]
+        label, unit = labels[finding.record], history.ordinate_unit[finding.record]
         if finding.dead and unit:
             # the dead value as the file wrote it, not in SI
             finding = replace(finding, constant=float(
                 from_si(finding.constant, unit)))
-        notes.append(finding.describe(labels[finding.record], history.abscissa,
-                                      unit))
+        row = np.asarray(history.ordinate[finding.record])
+        absent = np.flatnonzero(np.isnan(row) & ~spoken)
+        endless = np.flatnonzero(np.isinf(row))
+        held = finding.samples - int(spoken.sum())
+        finding = replace(finding, missing=len(absent),
+                          samples=held if len(absent) == held else finding.samples,
+                          first_missing=int(absent[0]) if len(absent) else None)
+        if len(endless):
+            first = int(endless[0])
+            notes.append(f'{label} has {len(endless)} infinite sample'
+                         f'{"s" * (len(endless) != 1)} of {finding.samples} (the first at '
+                         f'sample {first + 1}, {float(history.abscissa[first]):g} s), kept as '
+                         'infinite')
+        if finding.missing and not finding.dead and not finding.empty:
+            alike.setdefault((finding.missing, finding.first_missing), []).append(label)
+            if len(alike[finding.missing, finding.first_missing]) > 1:
+                continue
+        if finding.missing or finding.dead:
+            notes.append(finding.describe(label, history.abscissa, unit))
+    for together in alike.values():
+        if len(together) > 1:
+            k = next(k for k, note in enumerate(notes) if note.startswith(f'{together[0]} has '))
+            everyone = ', '.join(together[:-1]) + f' and {together[-1]}'
+            notes[k] = f'{everyone} each have {notes[k][len(together[0]) + 5:]}'
     return notes
 
 
@@ -228,6 +266,16 @@ def agreed_rate(step: float, stated: float, what: str, slack: float = 0.0) -> No
                          'is wrong')
 
 
+def plain_rate(rate: float, span: float, reach: float) -> float | None:
+    """The whole number of samples per second that times stored to within
+    `reach` seconds plainly mean over a record `span` seconds long: 2048 for
+    2047.99999992807. None where the rate is whole already, or the nearest
+    whole one is further off than the rounding explains."""
+    whole = round(rate)
+    off = abs(rate - whole) / rate if whole > 0 else 1.0
+    return float(whole) if 0.0 < off <= 1e-6 and off * span <= reach else None
+
+
 def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
           reach: np.ndarray | float = 0.0) -> tuple[np.ndarray, list[str]]:
     """(abscissa, notes) for a time vector in seconds.
@@ -249,7 +297,13 @@ def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
     if stated_rate is not None:
         agreed_rate(float(np.median(steps)), stated_rate, what, slack)
     if np.allclose(steps, steps[0], rtol=1e-6, atol=0.0):
-        return time, []
+        span = float(time[-1] - time[0])
+        whole = plain_rate((time.size - 1) / span, span, slack) if stated_rate is None else None
+        if whole is None:
+            return time, []
+        return time[0] + np.arange(time.size) / whole, [
+            (f'{what} was rounded when it was stored, and its times mean {whole:g} samples per '
+            'second')]
     if slack > 0 and not gapped(time):
         # the least-squares step, not first to last: those two are rounded
         # like the rest
@@ -284,9 +338,11 @@ def positive_rate(rate: Any, what: str = 'sample_rate') -> float:
 def history_of(abscissa: np.ndarray, values: np.ndarray, *, channels: Sequence[str],
                name: str, names: Sequence[str] | None = None, units: Any = None,
                quantities: Any = None, file_units: Sequence[str | None] | None = None,
-               comments: Sequence[str]) -> tuple[Any, list[str], Settled, list[str]]:
+               comments: Sequence[str], scaled: Sequence[int] = ()
+               ) -> tuple[Any, list[str], Settled, list[str]]:
     """(history, labels, units settled, notes): the channels' samples as a
-    `TimeHistory`, one record a channel, with its units declared."""
+    `TimeHistory`, one record a channel, with its units declared. `scaled` are the channels
+    whose values are the file's times a scale given."""
     from ..core.data import TimeHistory
     from ..core.validate import dof_or_name
 
@@ -303,9 +359,12 @@ def history_of(abscissa: np.ndarray, values: np.ndarray, *, channels: Sequence[s
     bare = [label for label, unit, tag in zip(labels, settled.units, settled.quantity,
                                               strict=True) if not unit and not tag]
     if bare:
+        times = [labels[k] for k in scaled if labels[k] in bare]
+        holding = ("the file's numbers" if not times else
+                   "the file's numbers times the scale given" if len(times) == len(bare) else
+                   f"the file's numbers, those of {', '.join(times[:8])} times the scale given")
         notes.append(f'no unit is stated for {", ".join(bare[:8])}'
-                     f'{", …" if len(bare) > 8 else ""}; left undeclared, holding '
-                     "the file's numbers")
+                     f'{", …" if len(bare) > 8 else ""}; left undeclared, holding {holding}')
     return history, labels, settled, notes
 
 

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core.data import TimeHistory
-from hertzforge.core.sine import LOG, SineSweepSpecification, SineTone
+from hertzforge.core.sine import LOG, SineSweepSpecification, SineTone, find_environment
 from hertzforge.core.sine_tracking import (
     SineTracking,
     track_sine,
@@ -457,3 +457,75 @@ def test_rms_and_mean_are_exact_with_few_samples_a_cycle():
     assert error[0] < 5e-4 and error[2] < 5e-4, f'rms {error[0]}, {error[2]}'
     assert error[1] < 1.5e-3 and error[3] < 1.5e-3, f'mean {error[1]}, {error[3]}'
     assert error[4] > 0.05, 'the peak still reads the samples, low up here'
+
+
+def test_a_record_read_in_blocks_reads_as_it_does_whole(monkeypatch):
+    from hertzforge.core import sine_tracking as st
+
+    fs, seconds = 2048.0, 20.0
+    spec = sn_sweep(10.0, 200.0, seconds)
+    t = np.arange(int(fs * (seconds + 2.0))) / fs
+    x = 3.0 * np.cos(spec.tones[0].phase_at(t - 1.0)) + 0.1 * np.sin(300.0 * t)
+    history = TimeHistory(t, [x], response_dof=['1Z+'], ordinate_dim='acceleration')
+    setting = SineTracking(proportional=0.3)
+    whole, = track_sine(history, spec, setting, onset=1.0)
+    direct = np.abs(st.track_waveform(history, spec, setting, onset=1.0).level)
+    at = np.round((whole.seconds - 1.0) * fs).astype(int)
+    assert np.abs(whole.ordinate[0]) == pytest.approx(direct[at], rel=1e-10)
+    monkeypatch.setattr(st, 'BLOCK', 1000)
+    blocks, = track_sine(history, spec, setting, onset=1.0)
+    assert np.abs(blocks.ordinate) == pytest.approx(np.abs(whole.ordinate), rel=1e-10)
+    # the search for the start, in pieces as whole, is that of the joint matched filter
+    found = find_environment([x], 1.0 / fs, spec.tones)
+    assert st.sweep_starts(x, 1.0 / fs, spec.tones[0])[0].onset == pytest.approx(found)
+    monkeypatch.setattr(st, 'SEARCH', 3000)
+    best = st.sweep_starts(x, 1.0 / fs, spec.tones[0])[0]
+    assert best.onset == pytest.approx(found) and best.explained > 0.99
+
+
+def sn_sweep(low, high, seconds):
+    from hertzforge.core import sine_environment as sn
+
+    return sn.sweep(sn.Profile(np.array([low, high]), np.ones(2)), ['1Z+'],
+                    60.0 * np.log2(high / low) / seconds)
+
+
+def test_what_tracking_holds_does_not_grow_with_the_record(monkeypatch):
+    import tracemalloc
+
+    from hertzforge.core import sine_tracking as st
+
+    monkeypatch.setattr(st, 'BLOCK', 1 << 12)
+    monkeypatch.setattr(st, 'SEARCH', 1 << 13)
+    fs, peaks = 2048.0, []
+    for seconds in (40.0, 320.0):
+        spec = sn_sweep(10.0, 200.0, seconds)
+        t = np.arange(int(fs * (seconds + 1.0))) / fs
+        history = TimeHistory(t, [np.cos(spec.tones[0].phase_at(t - 0.5))],
+                              response_dof=['1Z+'], ordinate_dim='acceleration')
+        track_sine(history, spec, SineTracking(proportional=0.5), onset=0.5)   # imports
+        tracemalloc.start()
+        start = st.sweep_starts(history.ordinate[0], 1.0 / fs, spec.tones[0])[0].onset
+        track_sine(history, spec, SineTracking(proportional=0.5), onset=start, skip_gaps=True)
+        peaks.append(tracemalloc.get_traced_memory()[1])
+        tracemalloc.stop()
+    # a time of the longer record alone is 5 MB
+    assert peaks[1] < 1.5 * peaks[0] + 2e5
+
+
+def test_lines_on_samples_left_out_are_left_out_and_the_others_are_right():
+    fs, seconds = 2048.0, 30.0
+    spec = sn_sweep(10.0, 200.0, seconds)
+    t = np.arange(int(fs * (seconds + 2.0))) / fs
+    x = 5.0 * np.cos(spec.tones[0].phase_at(t - 1.0))
+    setting = SineTracking(proportional=0.5)
+    for first, last in ((12.0, 12.5), (1.0, 1.02), (20.0, 20.0004)):
+        lost = x.copy()
+        lost[(t >= first) & (t < last)] = np.nan
+        level, = track_sine(TimeHistory(t, [lost], response_dof=['1Z+'],
+                                        ordinate_dim='acceleration'), spec, setting, onset=1.0,
+                            skip_gaps=True)
+        a = np.abs(level.ordinate[0])
+        gone = np.isnan(a)
+        assert np.max(np.abs(a[~gone] / 5.0 - 1.0)) < 0.03
+        assert gone.any() == (last - first > 0.01) and gone.mean() < 0.25

@@ -7,7 +7,8 @@
 	 * and applies it. Shown in the channel table and beside every test's Arm.
 	 */
 	import type { AcquireState } from './store.svelte';
-	import { applyRows, restoredWords } from './tableHome';
+	import { counted } from '$lib/viz/format';
+	import { reviewRows, restoredWords, type ApplyRow } from './tableHome';
 
 	interface Props {
 		acq: AcquireState;
@@ -17,7 +18,9 @@
 	let { acq, compact = false }: Props = $props();
 
 	const restored = $derived(acq.restored);
-	const rows = $derived(acq.server ? applyRows(acq.server.channels) : []);
+	const review = $derived(reviewRows(acq.server?.channels ?? [], acq.lastApplied));
+	/** What a run would arm with that it did not before, said ahead of the rest. */
+	const said = $derived(!review.same.length ? '' : review.changed.length ? `${counted(review.changed.length, 'channel')} new or changed since the table last applied here:` : 'Every channel is as in the table last applied here.');
 	const applyWhy = $derived(
 		!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to apply the table.' : acq.locked ? 'The table is locked while a run is live.' : null
 	);
@@ -28,6 +31,42 @@
 	}
 </script>
 
+{#snippet blocks(rows: (ApplyRow & { mark?: string })[], id: string)}
+	<ul class="review-list" data-testid={id} aria-label="Channels a run would arm with">
+		{#each rows as r (r.channel)}
+			<li data-testid="restored-row" class:off={!r.enabled}>
+				<span class="ch num">{r.channel}</span>
+				<span class="what"><strong>{r.description || `Channel ${r.channel}`}</strong>{r.enabled ? '' : ' (off)'}{r.mark ? `, ${r.mark.toLowerCase()}` : ''}<br /><span class="aq-small">{r.role}, {r.unit}, {r.sensitivity}, {r.range}, {r.polarity}{r.abort && r.abort !== 'none' ? `, aborts: ${r.abort}` : ''}</span></span>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet table(rows: (ApplyRow & { mark?: string })[], id: string)}
+	{#if rows.length}
+		<table class="aq-table" data-testid={id}>
+			<thead>
+				<tr><th>Channel</th><th>On</th><th>Description</th><th>Role</th><th>Unit</th><th>Sensitivity</th><th>Range</th><th>Polarity</th><th>Abort Limits</th></tr>
+			</thead>
+			<tbody>
+				{#each rows as r (r.channel)}
+					<tr data-testid="restored-row">
+						<td class="num">{r.channel}{r.mark ? `, ${r.mark.toLowerCase()}` : ''}</td>
+						<td>{r.enabled ? 'On' : 'Off'}</td>
+						<td>{r.description}</td>
+						<td>{r.role}</td>
+						<td>{r.unit}</td>
+						<td class="num">{r.sensitivity}</td>
+						<td class="num">{r.range}</td>
+						<td>{r.polarity}</td>
+						<td>{r.abort}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{/if}
+{/snippet}
+
 {#if restored}
 	<div class="aq-notice warn restored" class:compact role="status" data-testid={compact ? 'arm-table-restored' : 'table-restored'} data-source={restored.source}>
 		<div class="grow">
@@ -36,43 +75,30 @@
 					<svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1l5 9.5H1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M6 4.6v2.8M6 8.9v.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
 				</span>
 				<strong data-testid="restored-label">Channel Table Not Applied</strong>
-				<span data-testid="restored-words">{restoredWords(restored)}</span>
+				<span data-testid="restored-words">{restoredWords(restored, acq.tableIsSeeds)}</span>
 			</p>
 			{#if reviewing && compact}
 				<!-- Beside Arm the panel is narrow: one block a row, every field in words, not a nine-column table
 				     squeezed to unreadable (bench, 2026-12-12). -->
-				<ul class="review-list" data-testid="restored-review" aria-label="Revision {acq.server?.revision}: every row a run would arm with">
-					{#each rows as r (r.channel)}
-						<li data-testid="restored-row" class:off={!r.enabled}>
-							<span class="ch num">{r.channel}</span>
-							<span class="what"><strong>{r.description || `Channel ${r.channel}`}</strong>{r.enabled ? '' : ' (off)'}<br /><span class="aq-small">{r.role}, {r.unit}, {r.sensitivity}, {r.range}, {r.polarity}{r.abort && r.abort !== 'none' ? `, aborts: ${r.abort}` : ''}</span></span>
-						</li>
-					{/each}
-				</ul>
+				{#if said}<p class="aq-small" data-testid="restored-count">{said}</p>{/if}
+				{@render blocks(review.changed, 'restored-review')}
+				{#if review.same.length}
+					<details data-testid="restored-same">
+						<summary>{counted(review.same.length, 'channel')} as last applied</summary>
+						{@render blocks(review.same, 'restored-review-same')}
+					</details>
+				{/if}
 				{#if applyWhy}<p class="aq-small" data-testid="restored-apply-why">{applyWhy}</p>{/if}
 			{:else if reviewing}
+				<p class="aq-small">Revision {acq.server?.revision}: every row a run would arm with. {said}</p>
 				<div class="aq-scroll review">
-					<table class="aq-table" data-testid="restored-review">
-						<caption class="aq-small">Revision {acq.server?.revision}: every row a run would arm with.</caption>
-						<thead>
-							<tr><th>Channel</th><th>On</th><th>Description</th><th>Role</th><th>Unit</th><th>Sensitivity</th><th>Range</th><th>Polarity</th><th>Abort Limits</th></tr>
-						</thead>
-						<tbody>
-							{#each rows as r (r.channel)}
-								<tr data-testid="restored-row">
-									<td class="num">{r.channel}</td>
-									<td>{r.enabled ? 'On' : 'Off'}</td>
-									<td>{r.description}</td>
-									<td>{r.role}</td>
-									<td>{r.unit}</td>
-									<td class="num">{r.sensitivity}</td>
-									<td class="num">{r.range}</td>
-									<td>{r.polarity}</td>
-									<td>{r.abort}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+					{@render table(review.changed, 'restored-review')}
+					{#if review.same.length}
+						<details data-testid="restored-same">
+							<summary>{counted(review.same.length, 'channel')} as last applied</summary>
+							{@render table(review.same, 'restored-review-same')}
+						</details>
+					{/if}
 				</div>
 				{#if applyWhy}<p class="aq-small" data-testid="restored-apply-why">{applyWhy}</p>{/if}
 			{/if}
@@ -101,8 +127,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		max-height: 320px;
-		overflow-y: auto;
 	}
 	.review-list li {
 		display: flex;
@@ -133,7 +157,6 @@
 	}
 	.review {
 		margin-top: 8px;
-		max-height: 260px;
 	}
 	.compact {
 		margin: 4px 0 0;

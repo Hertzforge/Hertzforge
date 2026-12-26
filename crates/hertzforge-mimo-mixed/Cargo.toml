@@ -87,3 +87,7 @@ required-features = ["service"]
 [[test]]
 name = "mimo_mixed_safety"
 required-features = ["service"]
+
+[[test]]
+name = "mimo_mixed_operator"
+required-features = ["service"]

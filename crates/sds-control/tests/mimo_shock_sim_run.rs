@@ -219,7 +219,13 @@ async fn mimo_shock_classical_on_the_linear_plant_completes_with_three_full_leve
             .collect();
         assert_eq!(
             titles,
-            ["Pulse 1", "Pulse 2", "Pulse 3", "Pulse 4", "Drives"]
+            [
+                "Control, channel 1",
+                "Control, channel 2",
+                "Control, channel 3",
+                "Control, channel 4",
+                "Drives"
+            ]
         );
     }
     let passed = rows.iter().filter(|r| r["passed"] == true).count();

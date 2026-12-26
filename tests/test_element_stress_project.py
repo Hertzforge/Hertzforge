@@ -175,7 +175,7 @@ def test_both_are_saved_and_opened_whole(project, tmp_path):
     assert np.isnan(project[ratio].ratio_db[0]) and project[ratio].source == 'SIM'
     path = project.save(tmp_path / 'bar.hforge')
     with h5py.File(path) as f:
-        assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA == 10
+        assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA == 11
     again = hz.Project.open(path)
     for name in (stress, 'Quiet', ratio):
         assert again[name] == project[name] and again[name].source == project[name].source
@@ -198,24 +198,37 @@ def test_a_build_that_knows_only_article_models_refuses_a_stress(project, tmp_pa
     # an article model is schema 9, and a build that reads up to it holds no stress
     assert native.schema_for({'article_model', 'geometry'}) == 9
     for kind in ('element_stress', 'stress_comparison'):
-        assert native.schema_for({'article_model', kind}) == 10
+        assert native.schema_for({'article_model', kind}) == 11
     project.compute_element_stress(SET, FORCES)
     path = project.save(tmp_path / 'bar.hforge')
     monkeypatch.setattr(native, 'SCHEMA_VERSION', native.ARTICLE_MODEL_SCHEMA)
-    with pytest.raises(ValueError, match=r'newer Hertzforge \(schema 10; this build reads up to 9\)'):
+    with pytest.raises(ValueError, match=r'newer Hertzforge \(schema 11; this build reads up to 9\)'):
         hz.Project.open(path)
 
 
 def test_simulated_data_stays_labeled(project):
-    measured = project.compute_element_stress(SET, FORCES, name='Measured')
-    project[FORCES].source = 'SIM'
-    stress = project.compute_element_stress(SET, FORCES)
-    assert project[stress].source == 'SIM'
-    assert project[measured].source is None
+    made = {}
+    # modes solved on a model are simulated, whatever the forces were
+    for shapes, forces, label in (('SIM', 'HARDWARE', 'SIM'), ('HARDWARE', 'SIM', 'SIM'),
+                                  ('HARDWARE', 'HARDWARE', 'HARDWARE'),
+                                  ('HARDWARE', None, None), (None, 'HARDWARE', None)):
+        project[SET].source, project[FORCES].source = shapes, forces
+        # what the preview draws says what the stored one does
+        assert project.read_element_stress(SET, FORCES).source == label
+        made[label] = project.compute_element_stress(SET, FORCES)
+        assert project[made[label]].source == label
     # by either of the two: a measured test over a simulated field is no hardware result
-    for pair, source in (((stress, measured), 'SIM'), ((measured, stress), 'SIM'),
-                         ((measured, measured), None)):
-        assert project[project.compare_element_stresses(*pair)].source == source
+    for test, field, label in (('SIM', 'HARDWARE', 'SIM'), ('HARDWARE', 'SIM', 'SIM'),
+                               ('HARDWARE', 'HARDWARE', 'HARDWARE'), ('HARDWARE', None, None)):
+        pair = made[test], made[field]
+        assert est.compare(*(project[each] for each in pair)).source == label
+        assert project.read_stress_comparison(*pair).source == label
+        assert project[project.compare_element_stresses(*pair)].source == label
+
+
+def test_modes_solved_on_a_model_give_a_simulated_stress(project):
+    project[FORCES].source = 'HARDWARE'
+    assert project[project.compute_element_stress(SET, FORCES)].source == 'SIM'
 
 
 def test_a_field_from_another_project_is_compared(project, tmp_path):

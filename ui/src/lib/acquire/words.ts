@@ -5,6 +5,7 @@
  * `message`). Display only: nothing here computes a number.
  */
 
+import { readOut } from './entryUnits.svelte';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type {
 	Alarm,
@@ -21,7 +22,7 @@ import type {
 	Trip,
 	StationClass
 } from '$lib/protocol/types';
-import { formatNumber } from '$lib/viz/format';
+import { formatNumber, counted } from '$lib/viz/format';
 
 /** A signed dB value: "+3.0 dB", "-12.0 dB". */
 export function db(v: number | null | undefined, digits = 1): string {
@@ -166,8 +167,8 @@ export function tripFacts(trip: Trip): { label: string; value: string }[] {
 			return [
 				{ label: 'Axis', value: AXIS_WORDS[trip.axis] ?? trip.axis },
 				{ label: 'Channel', value: String(trip.channel) },
-				{ label: 'Value', value: `${formatNumber(trip.value, 4)} ${AXIS_UNITS[trip.axis] ?? ''}`.trim() },
-				{ label: 'Limit', value: `${formatNumber(trip.limit, 4)} ${AXIS_UNITS[trip.axis] ?? ''}`.trim() },
+				{ label: 'Value', value: readOut(trip.value, AXIS_UNITS[trip.axis] ?? '').trim() },
+				{ label: 'Limit', value: readOut(trip.limit, AXIS_UNITS[trip.axis] ?? '').trim() },
 				...common
 			];
 		case 'drive_vrms':
@@ -216,7 +217,7 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the profile exceeds the shaker's ratings", tone: 'warn' };
 		case 'armed':
@@ -288,6 +289,9 @@ export function recordProblem(record: { problem: string | null } | null | undefi
 // Refusals
 
 const REFUSAL_TITLES: Record<RefusalReason, string> = {
+	format_leaves_out: 'Not All Would Be Saved',
+	file_changed: 'The File Changed',
+	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',
 	not_controller: 'This Screen Is Observing',
 	controller_held: 'Another Screen Has Control',
@@ -431,6 +435,7 @@ export function refusalTitle(reason: string | null | undefined, code?: string): 
 	}
 }
 
+const some = (v: unknown, noun: string): string => (typeof v === 'number' ? counted(v, noun) : `- ${noun}s`);
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : String(v));
 
 /** What a person does when the service's register of holds cannot be written. */
@@ -475,7 +480,7 @@ export function refusalFacts(reason: string | null | undefined, detail: Record<s
 			if (has('families')) out.push(`Clock families: ${list(detail.families)}`);
 			break;
 		case 'not_enough_channels':
-			out.push(`Needed ${String(detail.want_inputs ?? '-')} inputs and ${String(detail.want_outputs ?? '-')} outputs; the devices have ${String(detail.have_inputs ?? '-')} and ${String(detail.have_outputs ?? '-')}`);
+			out.push(`Needed ${some(detail.want_inputs, 'input')} and ${some(detail.want_outputs, 'output')}; the devices have ${String(detail.have_inputs ?? '-')} and ${String(detail.have_outputs ?? '-')}`);
 			break;
 		case 'stale_revision':
 			if (has('current')) out.push(`The service holds revision ${String(detail.current)}; these edits started from revision ${String(detail.provided ?? '-')}`);
@@ -538,6 +543,12 @@ export interface Refusal {
 	detail: Record<string, unknown> | undefined;
 }
 
+/** A request that was not answered in time, without the request's own name: the operator needs to know it may still be under way. */
+function noAnswerWords(message: string): string {
+	const s = /within (\d+) s/.exec(message)?.[1];
+	return `The service did not answer${s ? ` within ${s} s` : ' in time'}. It may still be at work on it: look at the state shown before you try again.`;
+}
+
 export function toRefusal(verb: string, err: unknown): Refusal {
 	if (err instanceof RequestError) {
 		// A drive-ceiling refusal that names the ceiling (TWR's) is over the ceiling, not an abort.
@@ -547,7 +558,7 @@ export function toRefusal(verb: string, err: unknown): Refusal {
 			reason: err.reason ?? null,
 			code: err.code,
 			title: ceiling ? 'Over the Drive Ceiling' : refusalTitle(err.reason, err.code),
-			message: err.message,
+			message: err.code === 'timeout' ? noAnswerWords(err.message) : err.message,
 			facts: refusalFacts(err.reason, err.detail),
 			detail: err.detail
 		};

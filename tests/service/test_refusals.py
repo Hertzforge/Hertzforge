@@ -42,10 +42,10 @@ def test_a_value_error_is_refused_in_its_own_words():
 
 @pytest.mark.parametrize('error, words', [
     (FileNotFoundError(2, 'No such file or directory', '/x/report.md'),
-     'No such file or directory: /x/report.md'),
+     'There is no folder /x: make it first, or choose another (No such file or directory)'),
     (PermissionError(13, 'Permission denied', '/x'), 'Permission denied: /x'),
     (FileNotFoundError('no run log at /x/a.hflog'), 'no run log at /x/a.hflog')])
-def test_a_file_that_cannot_be_read_or_written_is_refused_in_the_systems_words(error, words):
+def test_a_file_that_cannot_be_read_or_written_is_refused_in_words(error, words):
     with pytest.raises(ProtocolError) as caught, core_refusals():
         raise error
     assert (caught.value.code, caught.value.message) == ('refused', words)

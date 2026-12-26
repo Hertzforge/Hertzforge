@@ -44,6 +44,14 @@ caller accepts a regularized fit and states its weight, when
 with lambda the weight times the largest squared singular value of
 Phi_field in that band.
 
+**What a mapped matrix is worth.** T is the same at every frame, so
+the matrix mapped from an average of n frames is the average of n mapped
+frames: it has the field's averages, and two targets with nothing in
+common read a coherence over `reference_matrix.coherence_threshold` as
+often as two gauges would. That count is of the field's scatter alone.
+The model's own error is not in it, does not fall with more averages,
+and is what the check below reads.
+
 The check is made every time. Each measurement point is left out in turn,
 every channel at it, predicted from the other points and compared with
 what it measured. The question is how well the model reads a point with
@@ -66,6 +74,51 @@ accepts by name one checked in part. Above
 that, `splice_zone_level` puts the caller's zone level at each point,
 with no coherence between them, and labels every line with where it came
 from.
+
+The check cannot see one thing. Two modes nearly alike at every gauge are
+nearly alike at the gauge left out too, and a mode all but still at every
+gauge is still there too, so it passes whatever share the fit gives them,
+and a target where they show can be far off. What a gauge's error becomes
+at a target is read from T. With x the gauges' motion and d their errors
+the target is off by T d, and T_t the row of T for target t,
+
+    |T_t d| <= |T_t| |d|  at that target,    |T d| <= |T|_2 |d|  over all,
+
+for any errors at all, with |T|_2 the largest singular value. Where the
+gauges' errors have one rms and are uncorrelated with one another, the rms
+error at t is |T_t| times that rms, exactly. T is unchanged when a mode is
+scaled by one number at gauges and targets, which divides its row of
+pinv(Phi_field) and multiplies its column of Phi_target, and so are these
+gains (`BandFit.target_gain`, `BandFit.gain`). A band is listed as
+`Expansion.poorly_conditioned` when at some target
+
+    |T_t| x gauge error > 10^(allowed_db / 20) - 1,
+
+the gauge error being stated as a share of the gauges' rms motion. That
+takes the errors as uncorrelated and of one rms, and the target as moving as
+much as the gauges do. It assumes one kind of motion: |T_t| is a pure number
+only where target t is of the kind the gauges are. A rotation among
+translational gauges has a gain in radians per length, which changes with the
+model's unit of length, and the same is so of a stress. `expand` is told which
+targets are of the gauges' kind, and the others are not judged by this look
+(`Expansion.not_judged`): neither listed nor passed. It compares one standard deviation, so it is not a
+bound on the decibels: a target that moves less than the gauges is off by
+more. A regularized fit is listed always, since what it holds back is an
+error T does not show.
+
+The gauge error's default, `GAUGE_ERROR`, is this project's own size, 5
+percent, not a published one. It lies between the 3 and the 10 percent it was
+swept against, on ten triaxial gauges, four modes and six targets, counting
+the cases the check passed. At 3 dB allowed, two modes more and more alike
+and 3 percent gain error, it missed none of 140 cases with a target over
+3 dB off and listed 130 of the 419 others. At 1 dB allowed it missed none of
+231 over 1 dB and listed 141 of 320. With 10 percent gain error, twice what
+it assumes, it missed 18 of 233 at 3 dB; and with one mode 50 times weaker
+at the gauges than at the targets, 15 of 349, listing 160 of the 174 others.
+It errs toward looking. Nothing is refused for it.
+
+The condition number of the band's shapes at the gauges is kept beside it.
+It changes with the scaling of the modes and settles nothing.
 
 The lab preview
 ---------------
@@ -107,9 +160,8 @@ The derivation methods and the comparison of them are the first two;
 the expansion band by band is the third; the mean square von Mises
 stress is the last.
 
-1. Jacobs, L., Ross, M., Tipton, G., Nelson, G., Cross, K., Hunter, N.,
-   & Harvie, J. (2016). "6-DOF Shaker Test Input Derivation from Field
-   Test." The scaled solve and the iteration that keeps the field
+1. Ross, Jacobs, Tipton, Nelson, Cross, Hunter, & Harvie. "6-DOF Shaker
+   Test Input Derivation from Field Test." *IMAC XXXV*. The scaled solve and the iteration that keeps the field
    autospectra and takes the cross terms from the prediction.
 2. Nelson, G. (2017). "A Systematic Evaluation of Test Specification
    Derivation Methods for Multi-Axis Vibration Testing." The comparison
@@ -124,15 +176,19 @@ stress is the last.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .decibels import db_ratio
 from .drive_prediction import TIKHONOV, inverse_from_svd, regularized_inverse, through
+from .progress import Ticker
+from .ranges import hertz
 from .stress_scalars import mean_square_von_mises
+from .wording import Needs, agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .matrix_checks import Realizability
@@ -151,9 +207,14 @@ METHODS = ('pseudo_inverse', 'scaled', 'tikhonov', 'iterative_tikhonov')
 #: the passes of the iterative method, the count of the published comparison
 ITERATIONS = 10
 
+#: the rms error assumed of a gauge, as a share of the gauges' motion, when
+#: none is stated: this project's own (see the module's text)
+GAUGE_ERROR = 0.05
+
 #: the autospectrum tolerance a gauge is counted against, dB, and the
-#: tolerance on its overall level, percent: the published tolerances of
-#: multi-exciter testing
+#: tolerance on its overall level, percent: those of MIL-STD-810H with
+#: Change 1 (2022), Method 527.2, Annex E, 5.2, which allows 6 dB over
+#: 500 Hz. The 3 dB is held at every frequency here, this project's own
 TOLERANCE_DB = 3.0
 TOLERANCE_PERCENT = 15.0
 
@@ -206,15 +267,15 @@ def _places(points: Any, names: Sequence[str], leave_out: str) -> tuple[str, ...
     if points is not None:
         said = tuple(str(p) for p in points)
         if len(said) != len(names):
-            raise ValueError(f'{len(said)} points for {len(names)} gauges')
+            raise ValueError(f'{count_of(len(said), "point")} for {count_of(len(names), "gauge")}')
         return said
     if leave_out == 'channel':
         return tuple(names)
     nodes = [parse_dof(name)[0] for name in names]
     if None in nodes:
         raise ValueError(f'nothing says which point {names[nodes.index(None)]!r} is at, so a '
-                         'point cannot be left out whole: give the point of each gauge '
-                         '(`points`), or label the gauges by DOF, such as 12X+')
+                         'point cannot be left out whole: give the point of each gauge, '
+                         'or label the gauges by DOF, such as 12X+')
     return tuple(str(node) for node in nodes)
 
 
@@ -237,7 +298,7 @@ def _matrix(frequency: np.ndarray, density: Any, names: Sequence[str], what: str
     if len(bad):
         line, a, b = bad[0]
         raise ValueError(f'{what} is not a number at {names[a]} against {names[b]}, '
-                         f'{frequency[used][line]:g} Hz')
+                         f'{hertz(frequency[used][line])}')
     level = np.real(np.einsum('lii->li', s[used]))
     dead = [names[k] for k in np.flatnonzero(~(level > 0).any(axis=0))]
     if dead:
@@ -246,8 +307,9 @@ def _matrix(frequency: np.ndarray, density: Any, names: Sequence[str], what: str
     reading = judge_lines(frequency[used], s[used], names)
     if reading.failing.any():
         first = frequency[used][np.flatnonzero(reading.failing)[0]]
-        raise ValueError(f'{what} is not realizable at {int(reading.failing.sum())} lines, '
-                         f'the first at {first:g} Hz: no signals have it. Repair it first '
+        raise ValueError(f'{what} is not realizable at '
+                         f'{count_of(int(reading.failing.sum()), "line")}, '
+                         f'the first at {hertz(first)}: no signals have it. Repair it first '
                          '(matrix_checks.made_realizable)')
     return s
 
@@ -255,7 +317,8 @@ def _matrix(frequency: np.ndarray, density: Any, names: Sequence[str], what: str
 def _phi(shapes: Any, modes: int, what: str) -> np.ndarray:
     phi = np.asarray(shapes)
     if phi.ndim != 2 or not phi.shape[0] or phi.shape[1] != modes:
-        raise ValueError(f'the {what} shapes are {phi.shape}, not (DOFs, {modes} modes)')
+        raise ValueError(f'the {what} shapes are {phi.shape}, not (DOFs, '
+                         f'{count_of(modes, "mode")})')
     bad = np.flatnonzero(~np.isfinite(phi).all(axis=1))
     if len(bad):
         raise ValueError(f'the {what} shapes have no value at row {bad[0] + 1}: the set may '
@@ -273,10 +336,10 @@ def _modes(frequency: Any) -> np.ndarray:
 def _bands(bands: Any) -> list[tuple[float, float]]:
     read = [(float(low), float(high)) for low, high in bands]
     if not read:
-        raise ValueError('no band was given')
+        raise Needs('no band was given', 'bands')
     for low, high in read:
         if not (np.isfinite([low, high]).all() and 0 <= low < high):
-            raise ValueError(f'{low:g} to {high:g} Hz is not a band')
+            raise ValueError(f'{hertz(low, high)} is not a band')
     for (_, before), (after, _) in pairwise(read):
         if after < before:
             raise ValueError('the bands have to rise without overlapping')
@@ -367,7 +430,8 @@ class ModeRule:
     def describe(self) -> str:
         """The rule in words."""
         words = (f'modes within a factor of {self.factor:g} of the band'
-                 if self.factor is not None else f'the {int(self.nearest)} modes nearest the band')
+                 if self.factor is not None else f'the {count_of(int(self.nearest), "mode")} '
+                                                 f'nearest the band')
         return words + (', and the rigid-body modes' if self.rigid else ', no rigid-body modes')
 
 
@@ -375,7 +439,10 @@ class ModeRule:
 class BandFit:
     """How one band was fitted: its edges in Hz, the `modes` used (indices)
     and the `condition` number of their shapes at the gauges, infinite when
-    the gauges cannot tell them apart. `weight` is the Tikhonov weight
+    the gauges cannot tell them apart. The condition number depends on how
+    the modes are scaled. `gain` and `target_gain` do not: the most the
+    gauges' error can grow by over the targets together, and at each target
+    (see the module's text); None in a refused band. `weight` is the Tikhonov weight
     where a regularized fit was used and None where it was not. `refused`
     says why the band has no fit, and is None when it has one."""
 
@@ -386,6 +453,8 @@ class BandFit:
     condition: float
     weight: float | None
     refused: str | None
+    gain: float | None = None
+    target_gain: tuple[float, ...] | None = None
 
 
 def _fit(phi: np.ndarray, weight: float | None) -> tuple[np.ndarray | None, float,
@@ -405,10 +474,19 @@ def _fit(phi: np.ndarray, weight: float | None) -> tuple[np.ndarray | None, floa
     if rank and weight is not None:
         inverse, _kept = regularized_inverse(phi[None], method='tikhonov', weight=weight)
         return inverse[0], condition, weight, None
-    short = (f'{gauges} gauges for {modes} modes' if gauges < modes else
-             f'the {gauges} gauges cannot tell the {modes} modes apart')
+    short = (f'{count_of(gauges, "gauge")} for {count_of(modes, "mode")}' if gauges < modes else
+             f'the {count_of(gauges, "gauge")} cannot tell the {count_of(modes, "mode")} apart')
     return None, condition, None, (f'{short}: the fit has no one answer. Use fewer modes or '
                                    'more gauges, or accept a regularized fit by its weight')
+
+
+def gain_allowed(allowed_db: float, gauge_error: float = GAUGE_ERROR) -> float:
+    """The gain from the gauges to a target above which a band needs a look,
+    where a target may be `allowed_db` off and a gauge is off by the share
+    `gauge_error` (see the module's text)."""
+    if not (np.isfinite(gauge_error) and gauge_error > 0):
+        raise ValueError(f'the gauge error is a share above zero, not {gauge_error:g}')
+    return float((db_ratio(allowed_db, 20.0, 'the error allowed') - 1.0) / gauge_error)
 
 
 # ---- the expansion and its check ------------------------------------------------
@@ -457,6 +535,20 @@ class LeaveOneOut:
     unchecked: tuple[tuple[str, ...], ...]
     unchecked_share: np.ndarray
     accepted: tuple[tuple[float, float], ...]
+
+    @property
+    def worst(self) -> tuple[tuple[str, float, float] | None, ...]:
+        """By band, the gauge of the largest `band_db`, that error and how
+        far it is over `allowed_db`, in dB, below zero where it is within;
+        None for a band with no gauge judged."""
+        out = []
+        for errors in self.band_db:
+            if np.isnan(errors).all():
+                out.append(None)
+                continue
+            k = int(np.nanargmax(errors))
+            out.append((self.gauges[k], float(errors[k]), float(errors[k]) - self.allowed_db))
+        return tuple(out)
 
 
 def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequency: Any,
@@ -527,7 +619,7 @@ def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statisti
     accepted = tuple((float(low), float(high)) for low, high in accept_in_part)
     for low, high in accepted:
         if (low, high) not in bands:
-            raise ValueError(f'{low:g} to {high:g} Hz is not one of the bands, so it cannot be '
+            raise ValueError(f'{hertz(low, high)} is not one of the bands, so it cannot be '
                              'accepted')
     count = len(phi)
     at = np.array(places)
@@ -562,7 +654,7 @@ def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statisti
         # a rounding short of the share asked is not short of it
         short = np.flatnonzero(share < least_lines - 1e-12)
         unchecked.append(tuple(names[g] for g in short))
-        band = f'{low:g} to {high:g} Hz'
+        band = hertz(low, high)
         if not share.any():
             status.append(UNCHECKED)
             said.append(f'{band} was not checked: no gauge there could be predicted from the '
@@ -570,12 +662,14 @@ def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statisti
         elif len(over):
             status.append(FAIL)
             worst = int(np.nanargmax(errors))
-            said.append(f'{band} fails: {len(over)} of {count} gauges are over the '
+            said.append(f'{band} fails: {len(over)} of {count_of(count, "gauge")} '
+                        f'{agreeing(len(over), "are")} over the '
                         f'{allowed_db:g} dB allowed, the worst {names[worst]} by an rms error of '
-                        f'{errors[worst]:.3g} dB')
+                        f'{errors[worst]:.2f} dB')
         elif len(short):
             status.append(IN_PART)
-            said.append(f'{band} was {IN_PART}: {len(short)} of {count} gauges could not be '
+            said.append(f'{band} was {IN_PART}: {len(short)} of {count_of(count, "gauge")} could '
+                        f'not be '
                         f'judged on {100 * least_lines:.3g} percent of its lines ('
                         + ', '.join(f'{names[g]}' + (f' on {100 * share[g]:.3g} percent'
                                                      if share[g] else '') for g in short) + ')')
@@ -617,6 +711,22 @@ class Expansion:
     bands: tuple[BandFit, ...]
     check: LeaveOneOut
     notes: tuple[str, ...]
+    gauge_error: float = GAUGE_ERROR
+    not_judged: tuple[str, ...] = ()
+
+    def judged_gains(self, fit: BandFit) -> dict[str, float]:
+        """The gain at each target of the gauges' kind, by its name."""
+        return {target: gain for target, gain in zip(self.targets, fit.target_gain or ())
+                if target not in self.not_judged}
+
+    @property
+    def poorly_conditioned(self) -> tuple[BandFit, ...]:
+        """The bands fitted where the gauges' error grows at a target to more
+        than the error allowed (`gain_allowed`), and those regularized. A
+        target in `not_judged` lists no band."""
+        most = gain_allowed(self.check.allowed_db, self.gauge_error)
+        return tuple(fit for fit in self.bands if not fit.refused
+                     and (fit.weight is not None or max(self.judged_gains(fit).values(), default=0.0) > most))
 
 
 def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
@@ -624,7 +734,8 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
            regularize: float | None = None, statistic: str = 'rms',
            gauges: Any = None, targets: Any = None, points: Any = None,
            leave_out: str = 'point', least_lines: float = 1.0,
-           accept_in_part: Any = ()) -> Expansion:
+           accept_in_part: Any = (), gauge_error: float = GAUGE_ERROR,
+           same_kind: Any = None) -> Expansion:
     """Expand a field spectral density matrix to points not measured, band
     by band through the modes, with the leave-one-out check made beside it.
 
@@ -651,6 +762,12 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
         gauges do resolve is never regularized.
     statistic, points, leave_out, least_lines, accept_in_part
         As `leave_one_out` takes them.
+    gauge_error : float, default `GAUGE_ERROR`
+        The rms error of a gauge, as a share of the gauges' motion, that
+        the look at each band's gain assumes.
+    same_kind : sequence of bool, optional
+        Whether each target is the kind of motion the gauges are; every one
+        when omitted. The look at the gains leaves out one that is not.
     gauges, targets : sequence of str, optional
         Labels.
 
@@ -665,6 +782,7 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
         that is dead or not a number, a matrix no signals have, shapes with
         no value at a DOF.
     """
+    most = gain_allowed(allowed_db, gauge_error)
     f, edges = _axis(frequency), _bands(bands)
     where = _band_lines(f, edges)
     modes = _modes(mode_frequency)
@@ -673,6 +791,9 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
     gauges = _names(gauges, len(field), 'gauge')
     targets = _names(targets, len(target), 'target')
     places = _places(points, gauges, leave_out)
+    alike = np.ones(len(target), dtype=bool) if same_kind is None else np.asarray(same_kind, bool)
+    if alike.shape != (len(target),):
+        raise ValueError(f'same_kind says {alike.size} targets of {len(target)}')
     weight = _weight(regularize)
     used = np.zeros(len(f), dtype=bool)
     used[np.concatenate(where)] = True
@@ -685,28 +806,51 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
         inverse, condition, taken, refused = _fit(field[:, picked], weight)
         if refused is None and not len(lines):
             refused = 'the frequency axis has no line in this band'
+        gains: tuple[Any, ...] = (None, None)
         if refused is None:
             matrix = target[:, picked] @ inverse
             out[lines] = through(np.broadcast_to(matrix, (len(lines), *matrix.shape)), s[lines])
+            # over all only among targets of one kind, since the rest are in other units
+            gains = (float(np.linalg.norm(matrix[alike], 2)) if alike.any() else None,
+                     tuple(np.linalg.norm(matrix, axis=1).tolist()))
         fits.append(BandFit(low, high, tuple(int(k) for k in picked), len(field), condition,
-                            taken, refused))
+                            taken, refused, *gains))
     if all(fit.refused for fit in fits):
         raise ValueError('every band is refused; the first, '
-                         f'{fits[0].low:g} to {fits[0].high:g} Hz: {fits[0].refused}')
-    notes = [f'{fit.low:g} to {fit.high:g} Hz refused: {fit.refused}' for fit in fits
+                         f'{hertz(fits[0].low, fits[0].high)}: {fits[0].refused}')
+    notes = [f'{hertz(fit.low, fit.high)} refused: {fit.refused}' for fit in fits
              if fit.refused]
-    notes += [f'{fit.low:g} to {fit.high:g} Hz: a regularized fit, Tikhonov weight '
+    notes += [f'{hertz(fit.low, fit.high)}: a regularized fit, Tikhonov weight '
               f'{fit.weight:g}' for fit in fits if fit.weight is not None]
+    for fit in fits:
+        if fit.refused or fit.target_gain is None:
+            continue
+        if not alike.any():
+            continue
+        worst = int(np.argmax(np.where(alike, fit.target_gain, -1.0)))
+        notes.append(
+            f'{hertz(fit.low, fit.high)}: an error at the gauges is '
+            f'{fit.target_gain[worst]:.3g} '
+            f'times as large at {targets[worst]}, the most of any target'
+            + ('' if alike.all() else ' of the gauges\' kind')
+            + ('' if fit.target_gain[worst] <= most else
+               f', over the {most:.3g} that needs a look with {100 * gauge_error:g} percent of error '
+               f'at a gauge and {allowed_db:g} dB allowed: that target can be far off, and leaving '
+               'gauges out cannot see it')
+            + f'; the condition number of the fit is {fit.condition:.3g}, which depends on how the '
+              'modes are scaled')
     check = _left_out(f, s, field, modes, edges, where, rule, allowed_db, weight, statistic,
                       gauges, places, leave_out, least_lines, accept_in_part)
     notes.append(LEAVE_OUT[leave_out])
-    notes += [f'{low:g} to {high:g} Hz: {100 * share:.3g} percent of the gauges could not be '
+    notes += [f'{hertz(low, high)}: {100 * share:.3g} percent of the gauges '
+              'could not be '
               f'checked ({", ".join(short)})'
               for (low, high), share, short in zip(edges, check.unchecked_share, check.unchecked)
               if short]
-    notes.append(f'the model is good to {check.limit:g} Hz: {check.reason}')
+    notes.append(f'the model is good to {hertz(check.limit)}: {check.reason}')
     return Expansion(f, out, gauges, targets, rule, tuple(fits), check,
-                     (*notes, *CAUTIONS))
+                     (*notes, *CAUTIONS), float(gauge_error),
+                     tuple(name for name, same in zip(targets, alike) if not same))
 
 
 @dataclass(frozen=True)
@@ -777,10 +921,11 @@ def splice_zone_level(expansion: Expansion, zone_level: Any, *,
     if len(last) and last[-1] + 1 < len(f) and zoned[last[-1] + 1]:
         k = last[-1]
         step = _decibels(zone[k + 1], np.real(out[k, at, at]))
-    notes = [(f'{int(model.sum())} lines from the model, {int(zoned.sum())} from the zone level '
+    notes = [(f'{count_of(int(model.sum()), "line")} from the model, {int(zoned.sum())} from the '
+              f'zone level '
               f'with zero coherence, {int((source == NOTHING).sum())} with neither')]
     if limit > good_to:
-        notes.append(f'the model is used to {limit:g} Hz, past the {good_to:g} Hz its check '
+        notes.append(f'the model is used to {hertz(limit)}, past the {hertz(good_to)} its check '
                      'supports')
     return Spliced(f, out, source, expansion.targets, limit, step, (*notes, *CAUTIONS))
 
@@ -867,8 +1012,9 @@ def _candidate_blocks(shapes: Any, modes: int) -> np.ndarray:
     phi = np.asarray(shapes, dtype=float)
     blocks = phi[:, None, :] if phi.ndim == 2 else phi
     if blocks.ndim != 3 or blocks.shape[1] not in (1, 3) or blocks.shape[2] != modes:
-        raise ValueError(f'the candidate shapes are {phi.shape}, not (points, {modes} modes) '
-                         f'or (points, 3, {modes} modes)')
+        raise ValueError(f'the candidate shapes are {phi.shape}, not (points, '
+                         f'{count_of(modes, "mode")}) '
+                         f'or (points, 3, {count_of(modes, "mode")})')
     return blocks
 
 
@@ -877,7 +1023,8 @@ def _allowed(blocks: np.ndarray, allowed: Any) -> np.ndarray:
     if allowed is not None:
         allowed = np.asarray(allowed, dtype=bool)
         if allowed.shape != keep.shape:
-            raise ValueError(f'{allowed.size} flags for {keep.size} candidate points')
+            raise ValueError(f'{count_of(allowed.size, "flag")} for '
+                             f'{count_of(keep.size, "candidate point")}')
         keep = keep & allowed
     return keep
 
@@ -950,7 +1097,7 @@ def random_points(shapes: Any, count: int, mode_frequency: Any, bands: Any,
     pool = np.flatnonzero(_allowed(blocks, allowed))
     each, union = _wanted(modes, bands, rule)
     if not 0 < int(count) <= len(pool):
-        raise ValueError(f'{count} points from {len(pool)} candidates')
+        raise ValueError(f'{count_of(count, "point")} from {count_of(len(pool), "candidate")}')
     points = np.sort(np.random.default_rng(seed).choice(pool, int(count), replace=False))
     return _choice(blocks, points, each, union, union)
 
@@ -1050,7 +1197,7 @@ def _autospectra(density: Any, lines: int, what: str) -> tuple[np.ndarray, np.nd
     if s.ndim == 2 and s.shape[0] == lines:
         return np.real(s), None
     raise ValueError(f'{what} is {s.shape}, not (lines, gauges, gauges) or (lines, gauges) '
-                     f'on {lines} lines')
+                     f'on {count_of(lines, "line")}')
 
 
 def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = None,
@@ -1104,7 +1251,7 @@ def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = N
     enough = share >= least_lines - 1e-12
     notes = [f'{name} was not judged: no line has a level wanted there and one predicted'
              for name, empty in zip(names, none) if empty]
-    notes += [f'{names[k]} was judged on {count[k]} of {len(f)} lines, fewer than asked, and '
+    notes += [f'{names[k]} was judged on {count[k]} of {count_of(len(f), "line")}, fewer than asked, and '
               'does not count as within the tolerances'
               for k in np.flatnonzero(~none & ~enough)]
     return ErrorReport(
@@ -1279,10 +1426,10 @@ def estimate_drives(plant: Any, target: Any, method: str, *, weight: float = TIK
     h = np.asarray(plant, dtype=np.complex128)
     s = np.asarray(target, dtype=np.complex128)
     if h.ndim != 3 or not all(h.shape) or s.shape != (len(h), h.shape[1], h.shape[1]):
-        raise ValueError(f'the plant is {h.shape} and the target {s.shape}, not (lines, '
+        raise ValueError(f'the lab FRFs are {h.shape} and the target {s.shape}, not (lines, '
                          'controls, drives) and (lines, controls, controls)')
     if not (np.isfinite(h).all() and np.isfinite(s).all()):
-        raise ValueError('the plant or the target holds a value that is not a number')
+        raise ValueError('the lab FRFs or the target hold a value that is not a number')
     if method == 'pseudo_inverse':
         return through(np.linalg.pinv(h), s)
     level = _root_levels(s)
@@ -1316,7 +1463,24 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
                      tolerance_db: float = TOLERANCE_DB,
                      tolerance_percent: float = TOLERANCE_PERCENT,
                      least_lines: float = 1.0) -> LabPreview:
-    """Estimate the drives for a target and predict every gauge.
+    """Estimate the drives for a target and predict every gauge, by one method;
+    `preview_lab_tests` takes several and its arguments are these."""
+    return preview_lab_tests(
+        frequency, plant, target, controls, (method,), weight=weight, iterations=iterations,
+        field=field, gauges=gauges, drives=drives, tolerance_db=tolerance_db,
+        tolerance_percent=tolerance_percent, least_lines=least_lines)[0]
+
+
+def preview_lab_tests(frequency: Any, plant: Any, target: Any, controls: Sequence[int],
+                      methods: Sequence[str], *, weight: float = TIKHONOV,
+                      iterations: int = ITERATIONS, field: Any = None, gauges: Any = None,
+                      drives: Any = None, tolerance_db: float = TOLERANCE_DB,
+                      tolerance_percent: float = TOLERANCE_PERCENT, least_lines: float = 1.0,
+                      progress: Callable[[int, int], None] | None = None) -> list[LabPreview]:
+    """Estimate the drives for a target and predict every gauge, by each method.
+
+    What does not depend on the method, the checks of the plant and the target
+    and the plant's condition, is done once.
 
     Parameters
     ----------
@@ -1330,8 +1494,8 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
         the order of `controls`.
     controls : sequence of int
         Which rows of the plant are the controls.
-    method, weight, iterations
-        As `estimate_drives` takes them.
+    methods, weight, iterations
+        As `estimate_drives` takes them, each of `methods` in turn.
     field : array_like, optional
         What every gauge should read, (lines, gauges, gauges) or (lines,
         gauges), to judge the gauges that are not controls. Not a number at
@@ -1340,6 +1504,9 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
         Labels.
     tolerance_db, tolerance_percent, least_lines : float
         As `error_report` takes them.
+    progress : callable, optional
+        Told ``(done, total)`` as the methods finish; what it raises stops
+        the prediction.
 
     Raises
     ------
@@ -1355,22 +1522,20 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
     h = np.asarray(plant, dtype=np.complex128)
     if h.ndim != 3 or h.shape[0] != len(f) or not all(h.shape):
         raise ValueError(f'the plant is {h.shape}, not (lines, gauges, drives) on '
-                         f'{len(f)} lines')
+                         f'{count_of(len(f), "line")}')
     gauges = _names(gauges, h.shape[1], 'gauge')
     drives = _names(drives, h.shape[2], 'drive')
     bad = np.argwhere(~np.isfinite(h))
     if len(bad):
         line, row, column = bad[0]
         raise ValueError(f'the plant is not a number at {gauges[row]} over {drives[column]}, '
-                         f'{f[line]:g} Hz')
+                         f'{hertz(f[line])}')
     at = [int(c) for c in controls]
     if not at or len(set(at)) != len(at) or min(at) < 0 or max(at) >= len(gauges):
         raise ValueError(f'the controls {at} are not different rows of a plant of '
-                         f'{len(gauges)} gauges')
+                         f'{count_of(len(gauges), "gauge")}')
     names = [gauges[c] for c in at]
     s = _matrix(f, target, names, 'the target')
-    drive = estimate_drives(h[:, at], s, method, weight=weight, iterations=iterations)
-    response = through(h, drive)
     others = [k for k in range(len(gauges)) if k not in set(at)]
     rows = np.array(at)
     sigma = np.linalg.svd(h[:, at], compute_uv=False)
@@ -1378,34 +1543,48 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
         condition = np.where(sigma[:, 0] > 0, sigma[:, 0] / sigma[:, -1], np.nan)
     limits = {'tolerance_db': tolerance_db, 'tolerance_percent': tolerance_percent,
               'least_lines': least_lines}
-    gauge_error = None
+    held = None
     if field is not None:
         wanted, _full = _autospectra(field, len(f), 'the field')
         if wanted.shape[1] != len(gauges):
-            raise ValueError(f'the field has {wanted.shape[1]} gauges and the plant '
+            raise ValueError(f'the field has {count_of(wanted.shape[1], "gauge")} and the plant '
                              f'{len(gauges)}')
         if others:
             pick = np.ix_(np.arange(len(f)), others, others)
             held = np.asarray(field)[pick] if _full is not None else wanted[:, others]
-            gauge_error = error_report(f, response[pick], held,
-                                       gauges=[gauges[k] for k in others], **limits)
-    reading = judge_lines(f, drive, drives)
-    parameters: dict[str, float] = {}
-    if method in ('tikhonov', 'iterative_tikhonov'):
-        parameters['weight'] = float(weight)
-    notes = ['predicted open loop from the plant given, not measured']
-    if method == 'iterative_tikhonov':
-        parameters['iterations'] = int(iterations)
-        notes.append('only the target\'s autospectra were used: the coherence and phase are '
-                     'what the plant and these drives make')
-    if len(at) > h.shape[2]:
-        notes.append(f'{len(at)} controls for {h.shape[2]} drives: the drives cannot meet '
-                     'every target')
-    if reading.failing.any():
-        notes.append(f'the drives are not realizable at {int(reading.failing.sum())} lines')
-    return LabPreview(
-        f, method, parameters, drives, gauges, tuple(at), tuple(others), drive,
-        np.array([rms(f, np.real(drive[:, k, k])) for k in range(len(drives))]), reading,
-        response, condition,
-        error_report(f, response[:, rows[:, None], rows], s, gauges=names, **limits),
-        gauge_error, (*notes, *CAUTIONS))
+
+    def by(method: str) -> LabPreview:
+        drive = estimate_drives(h[:, at], s, method, weight=weight, iterations=iterations)
+        response = through(h, drive)
+        gauge_error = None if held is None else error_report(
+            f, response[pick], held, gauges=[gauges[k] for k in others], **limits)
+        reading = judge_lines(f, drive, drives)
+        parameters: dict[str, float] = {}
+        if method in ('tikhonov', 'iterative_tikhonov'):
+            parameters['weight'] = float(weight)
+        notes = ['predicted open loop from the lab FRFs given, not measured']
+        if method == 'iterative_tikhonov':
+            parameters['iterations'] = int(iterations)
+            notes.append('only the target\'s autospectra were used: the coherence and phase are '
+                         'what the lab FRFs and these drives make')
+        if len(at) > h.shape[2]:
+            notes.append(f'{count_of(len(at), "control")} for {count_of(h.shape[2], "drive")}: '
+                         'the drives cannot meet '
+                         'every target')
+        if reading.failing.any():
+            notes.append(f'the drives are not realizable at '
+                         f'{count_of(int(reading.failing.sum()), "line")}')
+        return LabPreview(
+            f, method, parameters, drives, gauges, tuple(at), tuple(others), drive,
+            np.array([rms(f, np.real(drive[:, k, k])) for k in range(len(drives))]), reading,
+            response, condition,
+            error_report(f, response[:, rows[:, None], rows], s, gauges=names, **limits),
+            gauge_error, (*notes, *CAUTIONS))
+
+    ticker = Ticker(progress)
+    ticker.add(len(methods))
+    out = []
+    for method in methods:
+        out.append(by(method))
+        ticker.tick()
+    return out

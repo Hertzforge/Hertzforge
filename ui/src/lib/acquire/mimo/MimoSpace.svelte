@@ -6,6 +6,7 @@
 	 * from a spreadsheet and CSV import, and read back with the service's rank and condition. A
 	 * rigid-body or imported reference brings its own transformation, shown read-only.
 	 */
+	import { counted } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { dofBandsOf, ensureDofBands, rowName, type MatrixDraft } from './mimoSetup';
@@ -162,7 +163,7 @@
 				rowLabels={drives}
 				colLabels={virtualDrives}
 				check={check?.drive ?? null}
-				needs={{ rank: Math.min(drives.length, d.space.drive.cols), words: `${drives.length} drives by ${d.space.drive.cols} virtual drives` }}
+				needs={{ rank: Math.min(drives.length, d.space.drive.cols), words: `${counted(drives.length, 'drive')} by ${counted(d.space.drive.cols, 'virtual drive')}` }}
 				errors={at('space.drive_transform')}
 				warnings={W['space.drive_transform'] ?? []}
 				readonly={s.from === 'import'}

@@ -164,7 +164,7 @@ export function defaultShockSetup(): ShockDraft {
 			max_pulses_per_level: 5
 		},
 		spacing: { cooling_s: 1, settling_s: 0.5, compute_s: 0.25 },
-		identification: { drive_vrms: 0.05, duration_s: 4, nfft: 2048, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
+		identification: { drive_vrms: 0.05, duration_s: 4, nfft: 8192, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
 		law: { id: DEFAULT_CLASSICAL_LAW, params: {} },
 		control: {
 			band_hz: [5, 5000],

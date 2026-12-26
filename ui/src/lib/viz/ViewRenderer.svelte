@@ -4,13 +4,16 @@
 	 * charts. Unknown kinds render a short note instead of failing the page.
 	 */
 	import type { ParamValues } from '$lib/forms/params';
-	import type { ElementColors, ElementMax, Region, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
+	import type { ElementColors, ElementMax, Region, Series, SpectrumView, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
+	import { apartLook, type SourceMark } from './apartLook';
 	import BarsPane from './BarsPane.svelte';
 	import CoherenceMapPane from './CoherenceMapPane.svelte';
 	import ImagePane from './ImagePane.svelte';
 	import MatrixPane from './MatrixPane.svelte';
+	import PairPane from './PairPane.svelte';
+	import { pairsOf } from './pairs';
 	import ReadingPane from './ReadingPane.svelte';
-	import { limitLook } from './runLook';
+	import { limitLook, marksApart, overRunLook } from './runLook';
 	import ScatterPane from './ScatterPane.svelte';
 	import SpectrumPane from './SpectrumPane.svelte';
 	import TablePane from './TablePane.svelte';
@@ -68,6 +71,10 @@
 		ongizmo?: (act: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>) => void;
 		/** A table drawn whole, as a page shows it: every row, no scrolling, each row one line of text. */
 		whole?: boolean;
+		/** A table or a reading a person signs: every word shown, wrapped or stacked, with nothing shortened and nothing to scroll to. */
+		uncut?: boolean;
+		/** A table whose every cell is shown whole in the width there is (`TablePane`). */
+		fit?: boolean;
 		/** A spectrum's frequency line, dragged or clicked to a new place: the line a stage beside it is drawn at. */
 		line?: number | null;
 		online?: (x: number) => void;
@@ -75,9 +82,13 @@
 		chosenColors?: ElementColors | null;
 		onelementcolor?: (choice: string) => void;
 		onelementmax?: (max: ElementMax) => void;
+		/** A spectrum's legend: under the plot when omitted, or none where one legend serves several plots. */
+		legend?: 'outside' | 'off';
+		/** A spectrum whose every curve is told apart without its color: what the source a curve is of is, or null (`apartLook.ts`). */
+		sourceOf?: (series: Series, view: SpectrumView) => SourceMark | null;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online, chosenColors = null, onelementcolor, onelementmax }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, uncut = false, fit = false, line = null, online, chosenColors = null, onelementcolor, onelementmax, legend = 'outside', sourceOf }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -86,13 +97,19 @@
 </script>
 
 {#if view.view === 'spectrum'}
-	{@const looked = limitLook(view)}
-	<SpectrumPane view={looked.view} styles={looked.styles} {live} {showTitle} {minHeight} {lowLine} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
+	<!-- told apart without color, a limit stays a line under its name: a shaded zone has none -->
+	{@const looked = sourceOf ? { view, styles: [] } : marksApart(limitLook(view))}
+	{@const apart = sourceOf ? apartLook(looked.view, sourceOf) : null}
+	{#if pairsOf(view)}
+	<PairPane {view} styles={(apart ?? apartLook(view, () => null)).styles} {showTitle} {scope} {scaleOf} />
+	{:else}
+	<SpectrumPane view={apart?.view ?? looked.view} styles={apart ? overRunLook(apart.view.series.map((_, i) => looked.styles[i]), apart.styles) : looked.styles} {live} {showTitle} {minHeight} {lowLine} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions} {legend} named={fit}
 		marker={online ? line : null}
 		onMarkerDrag={online ? (x, _fraction, moved) => { if (moved.x) online(x); } : undefined}
 		onPick={online} />
+	{/if}
 {:else if view.view === 'reading'}
-	<ReadingPane {view} {layout} {showTitle} />
+	<ReadingPane {view} {layout} {showTitle} {uncut} />
 {:else if view.view === 'shape3d'}
 	{#await shape3d()}
 		<div class="loading">Loading the 3-D view.</div>
@@ -124,7 +141,7 @@
 {:else if view.view === 'matrix'}
 	<MatrixPane {view} {showTitle} {selected} {picks} {onselect} />
 {:else if view.view === 'table'}
-	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} {onrows} {onrowpick} {whole} />
+	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} {onrows} {onrowpick} {whole} {uncut} {fit} />
 {:else if view.view === 'image'}
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}

@@ -8,12 +8,13 @@
 use crate::config::FinderConfig;
 use crate::inside::{Excess, Guard, Inside, Known, Watched, DOWN_DB, DOWN_S};
 use crate::live::StoppedAt;
+use crate::typed::ROUNDING_DB;
 use crate::watch::WorstLine;
 use crate::words;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::config::EstimationWindow;
-use hertzforge_mimo_random::estimate::{whitened_lag, Estimate, SdmEstimator};
+use hertzforge_mimo_random::estimate::{long_whitened_lag, whitened_lag, Estimate, SdmEstimator};
 use hertzforge_mimo_random::pool;
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::engine::{
@@ -23,7 +24,7 @@ use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_sdm::HermitianStack;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The most frames the lag search looks back.
+/// The most frames the lag search looks back, past what the station holds itself.
 const MAX_LAG_FRAMES: usize = 4096;
 /// The record it is found on: a delay is told from a lead up to half of it, so it is
 /// this long however short the run's frames are.
@@ -48,6 +49,12 @@ pub enum Trip {
     },
     /// The host asked for it.
     Host(String),
+    /// A drive for a level over the ceiling a person typed came as far as the output and was
+    /// not played. Both against the highest reference, dB.
+    OverCeiling {
+        asked_db: f64,
+        ceiling_db: f64,
+    },
 }
 
 /// One frame length, played and measured.
@@ -60,6 +67,8 @@ pub(crate) struct Chunk {
     pub mean_square: Vec<f64>,
     /// Seconds of drive, with what fed the output before it.
     pub seconds: f64,
+    /// Seconds of that which fed the output between the chunk before and this one.
+    pub fed_s: f64,
     /// Channels whose input was overloaded.
     pub overloads: Vec<u32>,
     /// What the watch inside the frame length cut the drives on, now or before.
@@ -68,9 +77,10 @@ pub(crate) struct Chunk {
 
 /// What a trip left of the frame length it met.
 pub(crate) struct CutShort {
-    /// Seconds of drive up to the trip, with what fed the output before it.
+    /// Seconds of drive up to the trip, with what fed the output before it and what the
+    /// station played as it stopped.
     pub seconds: f64,
-    /// Each gauge's mean square over them.
+    /// Each gauge's mean square over them; none when nothing was heard.
     pub mean_square: Vec<f64>,
 }
 
@@ -101,6 +111,18 @@ pub(crate) struct Player {
     overlap: Option<(Signals, Signals)>,
     /// The watch inside a frame length, when the run has one.
     inside: Option<Arc<Mutex<Inside>>>,
+    /// The ceiling a person typed, against the highest reference, dB; infinite without one.
+    top_db: f64,
+    /// Frames of drive told in the chunks since the output last started from cold.
+    told: u64,
+    /// Halted, and nothing played since.
+    halted: bool,
+    /// Drive a station that holds much of it plays before what is written next, frames. 0 on
+    /// every other one.
+    held: usize,
+    /// Whether the station plays out what it holds when it is stopped: every one but the
+    /// simulator.
+    plays_out: bool,
 }
 
 /// One record per channel.
@@ -143,6 +165,7 @@ impl Player {
         lc.overlap = 0.5;
         let df = lc.df();
         let mut plant = PlantLoop::open_outputs(backend, station, &mut lc, table.clone())?;
+        let held_ahead = plant.held_ahead();
         if (lc.df() - df).abs() > 1e-9 * df {
             return Err(format!(
                 "the station runs at {} Hz and the references are built on another rate; set the \
@@ -217,6 +240,11 @@ impl Player {
             cut_short: None,
             overlap: None,
             inside,
+            top_db: f64::INFINITY,
+            told: 0,
+            halted: false,
+            held: held_ahead,
+            plays_out: station.is_hardware(),
             plant,
             lc,
             band,
@@ -238,6 +266,12 @@ impl Player {
         self.need_lag = true;
     }
 
+    /// A station that holds the drive itself starts its outputs apart from its inputs, by
+    /// another few milliseconds at each start: there the delay is found again.
+    pub fn find_lag_of_start(&mut self) {
+        self.need_lag |= self.held > 0;
+    }
+
     /// Whether the delay is still being found.
     pub fn finding_lag(&self) -> bool {
         self.need_lag
@@ -246,7 +280,7 @@ impl Player {
     /// Frame lengths until a change of drive has reached the gauges and settled.
     pub fn settle_chunks(&self) -> usize {
         // Until it is found: the block the station holds, and as much for the article.
-        let found = if self.need_lag { 0 } else { self.lag };
+        let found = if self.need_lag { self.held } else { self.lag };
         let delay = found.max(2 * self.lc.block_frames);
         (2 * delay).div_ceil(self.lc.nfft).max(1)
     }
@@ -267,15 +301,38 @@ impl Player {
         self.stopped.get_or_insert(StoppedAt { samples: of, of });
     }
 
-    /// Bring the drives to zero now. What was heard stays.
-    pub fn halt(&mut self) {
-        self.plant.suspend();
+    /// No drive for a level over `top_db` is played from here on.
+    pub fn set_top(&mut self, top_db: f64) {
+        self.top_db = top_db;
+    }
+
+    /// Whether the station plays out what it holds when it is stopped.
+    pub fn plays_out(&self) -> bool {
+        self.plays_out
+    }
+
+    /// Bring the drives to zero now. What was heard stays. Seconds the output played beyond
+    /// what the chunks told: a station plays out the drive it holds and ramps down on its own,
+    /// and never plays what the loop still held for it, which can make this less than zero.
+    /// The simulator does neither, and is counted by what it was given.
+    pub fn halt(&mut self) -> f64 {
+        self.halted = true;
+        let told = std::mem::take(&mut self.told);
+        let played = self.plant.suspend_played();
+        match self.plays_out {
+            true => (played as f64 - told as f64) / self.lc.fs_hz,
+            false => 0.0,
+        }
     }
 
     /// Bring the drives to zero and stop the station's outputs. The next chunk starts
     /// a new signal, from zero, with its own seed.
     pub fn stop(&mut self, next_seed: u64) {
-        self.plant.suspend();
+        // Once: a station stopped a second time starts its next signal another way.
+        if !std::mem::take(&mut self.halted) {
+            self.halt();
+            self.halted = false;
+        }
         self.ramp.set(0.0);
         if let Some(watch) = &self.inside {
             held(watch).clear();
@@ -291,8 +348,8 @@ impl Player {
     /// outputs are still to be stopped after it.
     pub fn fall(&mut self, factor: &DriveFactor) -> Result<Chunk, Trip> {
         self.guard(None, Known::default());
-        self.ramp.ramp_to(-DOWN_DB, DOWN_DB / DOWN_S);
-        let fell = self.play(factor);
+        // Down from where it is: no ceiling keeps the drives from coming down.
+        let fell = self.play_chunk(factor, f64::NEG_INFINITY, true);
         if fell.is_err() {
             self.ramp.set(0.0);
         }
@@ -344,8 +401,35 @@ impl Player {
         factor(g, self.band)
     }
 
-    /// Play one frame length of the drive `factor` stands for.
-    pub fn play(&mut self, factor: &DriveFactor) -> Result<Chunk, Trip> {
+    /// Play one frame length of the drive `factor` stands for. It drives the article to
+    /// `level_db` against the highest reference. This is the last place before the output, so
+    /// the ceiling a person typed is looked at here whatever the plan made of it.
+    pub fn play(&mut self, factor: &DriveFactor, level_db: f64) -> Result<Chunk, Trip> {
+        self.play_chunk(factor, level_db, false)
+    }
+
+    /// [`Self::play`], the drives falling from the chunk's first frame when `down`: what fed
+    /// the output before it was still at its level.
+    fn play_chunk(
+        &mut self,
+        factor: &DriveFactor,
+        level_db: f64,
+        down: bool,
+    ) -> Result<Chunk, Trip> {
+        self.halted = false;
+        // One that is not a number is refused as well.
+        let under = level_db <= self.top_db + ROUNDING_DB;
+        if self.top_db.is_finite() && !under {
+            let beyond = self.halt();
+            self.cut_short = (beyond != 0.0).then_some(CutShort {
+                seconds: beyond,
+                mean_square: Vec::new(),
+            });
+            return Err(Trip::OverCeiling {
+                asked_db: level_db,
+                ceiling_db: self.top_db,
+            });
+        }
         let n = self.peaks.len();
         let lead = self.plant.cold_leadin_frames();
         let fill = self.plant.gap_fill_frames(self.synth.hop());
@@ -372,6 +456,9 @@ impl Player {
             // The output played on between the two chunks, so they do not join.
             self.overlap = None;
         }
+        if down {
+            self.ramp.ramp_to(-DOWN_DB, DOWN_DB / DOWN_S);
+        }
         let frames = record.len() / n;
         let mut streams: Vec<Vec<f64>> = Vec::with_capacity(n);
         for k in 0..n {
@@ -395,17 +482,19 @@ impl Player {
         let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
         let played = (seg.interleaved.len() / seg.n_ch.max(1)).min(frames);
         let fs_hz = self.lc.fs_hz;
-        let cut_short = |heard: usize| CutShort {
-            seconds: (driven - frames + heard) as f64 / fs_hz,
+        self.told += (driven - frames + played) as u64;
+        // `beyond` is what the station played on its own after it.
+        let cut_short = |heard: usize, beyond: f64| CutShort {
+            seconds: (driven - frames + heard) as f64 / fs_hz + beyond,
             mean_square: responses.iter().map(|r| mean_square(r)).collect(),
         };
         if let Err(trip) = self.protect(before.as_deref(), &seg) {
-            self.plant.suspend();
+            let beyond = self.halt();
             self.stopped = Some(StoppedAt {
                 samples: played,
                 of: frames,
             });
-            self.cut_short = Some(cut_short(played));
+            self.cut_short = Some(cut_short(played, beyond));
             return Err(trip);
         }
         for (k, h) in self.heard.iter_mut().enumerate() {
@@ -419,35 +508,50 @@ impl Player {
         if self.need_lag {
             let have = self.heard[0].len().min(streams[0].len());
             let few: Vec<&[f64]> = self.heard.iter().map(|h| &h[h.len() - have..]).collect();
-            let most = MAX_LAG_FRAMES.min(have / 2);
-            self.lag = whitened_lag(&few, &streams[0], self.band, self.lc.nfft, most);
-            self.need_lag = have < LAG_WINDOW;
+            let (band, nfft) = (self.band, self.lc.nfft);
+            self.lag = match self.held {
+                0 => whitened_lag(&few, &streams[0], band, nfft, MAX_LAG_FRAMES.min(have / 2)),
+                held => long_whitened_lag(&few, &streams[0], band, nfft, held + MAX_LAG_FRAMES),
+            };
+            // The longest delay is read only with the whole of the drive behind the record.
+            let reach = match self.held {
+                0 => 0,
+                held => LAG_WINDOW + MAX_LAG_FRAMES + held,
+            };
+            self.need_lag = have < LAG_WINDOW || streams[0].len() < reach;
         }
         let drives = aligned(&streams, frames, self.lag);
-        for (d, (channel, limit_v)) in drives.iter().zip(&self.aborts) {
-            let rms_v = (d.iter().map(|x| x * x).sum::<f64>() / frames as f64).sqrt();
-            if rms_v >= *limit_v {
-                self.plant.suspend();
-                self.stopped = Some(StoppedAt {
-                    samples: frames,
-                    of: frames,
-                });
-                self.cut_short = Some(cut_short(frames));
-                return Err(Trip::DriveRms {
-                    channel: *channel,
+        let over = drives
+            .iter()
+            .zip(&self.aborts)
+            .find_map(|(d, &(channel, limit_v))| {
+                let rms_v = (d.iter().map(|x| x * x).sum::<f64>() / frames as f64).sqrt();
+                (rms_v >= limit_v).then_some(Trip::DriveRms {
+                    channel,
                     rms_v,
-                    limit_v: *limit_v,
-                });
-            }
+                    limit_v,
+                })
+            });
+        if let Some(trip) = over {
+            let beyond = self.halt();
+            self.stopped = Some(StoppedAt {
+                samples: frames,
+                of: frames,
+            });
+            self.cut_short = Some(cut_short(frames, beyond));
+            return Err(trip);
         }
         for s in &mut streams {
-            let cut = s.len().saturating_sub(LAG_WINDOW + MAX_LAG_FRAMES);
+            let cut = s
+                .len()
+                .saturating_sub(LAG_WINDOW + MAX_LAG_FRAMES + self.held);
             s.drain(..cut);
         }
         self.drive_tail = streams;
         Ok(Chunk {
             mean_square: responses.iter().map(|r| mean_square(r)).collect(),
             seconds: driven as f64 / self.lc.fs_hz,
+            fed_s: (fed.len() / n) as f64 / self.lc.fs_hz,
             overloads: self.overloaded(&seg),
             excess: self.excess(),
             responses,

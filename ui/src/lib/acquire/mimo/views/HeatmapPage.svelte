@@ -11,6 +11,7 @@
 	import { summaries } from '$lib/viz/heatmap';
 	import type { RowBand } from '$lib/viz/scales';
 	import type { MimoViewsState } from './mimoViews.svelte';
+	import { errorOfRows } from './words';
 	import { coherenceModeOffered, heatmapSettings, plotId } from './pages';
 
 	interface Props {
@@ -23,6 +24,8 @@
 	const offered = $derived(coherenceModeOffered(views.quantities));
 	const mode = $derived(s.mode === 'coherence' && offered ? 'coherence' : 'error');
 	const view = $derived((views.plotData(plotId(page, 'heat'))?.views[0] as HeatmapView | undefined) ?? null);
+	/** The rms column is the service's own figure, as on the level card. */
+	const rms = $derived(view && mode === 'error' ? errorOfRows(view.rows.ticks, views.status) : []);
 	const worstCount = $derived(view ? countBeyond(view) : null);
 
 	function countBeyond(v: HeatmapView): { alarm: number; abort: number } {
@@ -67,7 +70,7 @@
 		{/if}
 	</div>
 	<div class="body" bind:this={box}>
-		<Heatmap {view} {mode} order={s.order} onopen={openRow} empty={views.labels.length ? 'Waiting for the first loop.' : 'Waiting for the run.'} />
+		<Heatmap {view} {mode} order={s.order} {rms} onopen={openRow} empty={views.labels.length ? 'Waiting for the first loop.' : 'Waiting for the run.'} />
 	</div>
 </div>
 

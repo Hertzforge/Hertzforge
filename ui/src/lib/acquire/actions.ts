@@ -52,7 +52,7 @@ export interface RunContext {
 }
 
 /** Why a run waits on a restored channel table: said before Arm or Start, not after the click. */
-export const TABLE_RESTORED_WAIT = 'Review and apply the channel table first: the service restored it after a restart and runs nothing on it until it is applied.';
+export const TABLE_RESTORED_WAIT = 'Review and apply the channel table first: the service holds it restored, and runs nothing on it until it is applied.';
 
 export const LIVE_STATES: RandomRunState[] = ['armed', 'running', 'review', 'stopping'];
 export const DRIVING_PHASES: RandomPhase[] = ['engaged', 'full_level'];
@@ -202,4 +202,14 @@ export interface NoticesHost {
 	syncError: string | null;
 	dismissRefusal(): void;
 	dismissNote(): void;
+}
+
+/**
+ * A several-shaker screen's verbs with Arm and Start held while a control a seed put in the channel
+ * table has no abort limits (`AcquireState.limitsWait`): the control service arms such a row.
+ */
+export function holdForLimits(actions: Record<ActionId, ActionState>, wait: string | null): Record<ActionId, ActionState> {
+	if (!wait) return actions;
+	const held = (a: ActionState): ActionState => (a.visible && a.enabled ? { visible: true, enabled: false, reason: wait } : a);
+	return { ...actions, arm: held(actions.arm), start: held(actions.start) };
 }

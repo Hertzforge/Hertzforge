@@ -21,12 +21,13 @@ from __future__ import annotations
 import os
 import struct
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
 from .channel_records import history_of, per_channel, say, table_of
+from .refusals import words
 
 SUFFIXES = ('.wav', '.wave')
 _MAGIC = (b'RIFF', b'RIFX', b'RF64')
@@ -40,6 +41,21 @@ def sniff(path: str | os.PathLike) -> bool:
     except OSError:
         return False
     return head[:4] in _MAGIC and head[8:12] == b'WAVE'
+
+
+def full_scale_of(scale: Any = None, units: Any = None) -> str:
+    """What `load`'s `scale` and `units` say 1.0 reads, in words: '50 g' for every channel, or one
+    each, '50 g, 10 V'. '' where no scale is given, or one for some channels only."""
+    if scale is None or isinstance(scale, Mapping) or isinstance(units, Mapping):
+        return ''
+    each = isinstance(scale, Sequence | np.ndarray)
+    alone = not each and (units is None or isinstance(units, str))
+    sizes = list(scale) if each else [scale] * (1 if alone else len(units))
+    of = [units] * len(sizes) if units is None or isinstance(units, str) else list(units)
+    if len(of) != len(sizes) or None in sizes:
+        return ''
+    return ', '.join(f'{float(size):.15g} {unit or ""}'.rstrip()
+                     for size, unit in zip(sizes, of, strict=True))
 
 
 def _check_length(path: str, base: str) -> None:
@@ -106,7 +122,7 @@ def load(path: str | os.PathLike, scale: float | Sequence[float] | None = None,
             warnings.simplefilter('ignore', wavfile.WavFileWarning)
             rate, data = wavfile.read(path)
     except Exception as error:  # noqa: BLE001 - scipy's refusals vary by fault
-        raise ValueError(f'{base} is not a WAV this reads: {error}') from None
+        raise ValueError(f'{base} is not a WAV this reads: {words(error)}') from None
     if not rate > 0:
         raise ValueError(f'{base} states a sample rate of {rate}')
     data = data.reshape(len(data), -1)
@@ -141,7 +157,8 @@ def load(path: str | os.PathLike, scale: float | Sequence[float] | None = None,
                 for k, factor in enumerate(scales)]
     history, _labels, settled, notes = history_of(
         np.arange(len(data)) / float(rate), values, channels=channels, name=base,
-        names=names, units=units, quantities=quantities, comments=comments)
+        names=names, units=units, quantities=quantities, comments=comments,
+        scaled=[k for k, factor in enumerate(scales) if factor is not None])
     if None in scales:
         notes.insert(0, 'no scale is stated, so the values are '
                      + ('fractions of full scale' if integer else 'as the file stores them'))

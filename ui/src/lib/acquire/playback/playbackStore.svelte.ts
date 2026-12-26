@@ -47,6 +47,7 @@ import { toRefusal, type Refusal } from '../words';
 import { defaultPlaybackSetup, fitMap, fromPlaybackConfig, localErrors, mergePlaybackSetup, PLAYBACK_SECTIONS, playbackByKey, playbackRows, playbackSectionOf, toPlaybackConfig, type PlaybackDraft, type PlaybackSection } from './playbackSetup';
 import { playbackBarActions, playbackIsLive, playbackPrimary, type PlaybackVerbContext } from './playbackVerbs';
 import { PLAYBACK_OUTCOME_WORDS, PLAYBACK_PHASE_WORDS, PLAYBACK_STATE_WORDS } from './playbackWords';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.playback.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -243,7 +244,7 @@ export class PlaybackStore {
 		return this.objectsOf().filter((o) => o.kind === 'time_history');
 	}
 
-	readonly wire = $derived.by((): PlaybackConfig => toPlaybackConfig(this.setup));
+	readonly wire = $derived.by((): PlaybackConfig => headed(toPlaybackConfig(this.setup), this.acq.origins.playback));
 	readonly key = $derived(canonical(this.wire));
 	readonly local = $derived.by((): FieldErrors => localErrors(this.setup));
 
@@ -557,6 +558,11 @@ export class PlaybackStore {
 		const s = this.driveSource;
 		const params: Record<string, unknown> = { ...s.from, selections: [...s.chosen] };
 		if (this.rateNeeded) params.rate_hz = s.rate_hz;
+		return this.convertSeed(params);
+	}
+
+	/** Write the drive file `params` asks for (a seed's, or the chosen signals') and play it. */
+	async convertSeed(params: Record<string, unknown>): Promise<boolean> {
 		const res = await this.file<DriveConvertResult>('Convert', 'drive.convert', params);
 		if (!res) return false;
 		this.converted = res;

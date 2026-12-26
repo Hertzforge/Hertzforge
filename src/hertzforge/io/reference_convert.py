@@ -49,6 +49,10 @@ from typing import Any
 
 import numpy as np
 
+from .apart import open_hdf5
+from .atomic import asked_first
+from .refusals import read_json, reading
+
 #: the file names inside a reference folder
 BINARY_FILE = 'reference.bin'
 SIDECAR_FILE = 'reference.json'
@@ -277,6 +281,7 @@ def write(ref: NativeReference, folder: str | os.PathLike) -> str:
     os.makedirs(folder, exist_ok=True)
     binary = encode(ref)
     side = sidecar(ref, binary)
+    asked_first(folder)
     for name, data in ((BINARY_FILE, binary),
                        (SIDECAR_FILE, json.dumps(side, indent=2).encode('utf-8'))):
         path = os.path.join(folder, name)
@@ -293,8 +298,13 @@ def read(folder: str | os.PathLike) -> NativeReference:
     Raises ValueError when either check fails.
     """
     folder = os.fspath(folder)
-    with open(os.path.join(folder, SIDECAR_FILE), encoding='utf-8') as f:
-        side = json.load(f)['payload']
+    with reading(folder, 'a reference folder'):
+        return _read(folder)
+
+
+def _read(folder: str) -> NativeReference:
+    path = os.path.join(folder, SIDECAR_FILE)
+    side = read_json(path, path)['payload']
     if side.get('format') != FORMAT or side.get('format_version') != FORMAT_VERSION:
         raise ValueError(f'{folder}: not a version {FORMAT_VERSION} {FORMAT} file')
     with open(os.path.join(folder, BINARY_FILE), 'rb') as f:
@@ -497,7 +507,7 @@ def _mat_variables(path: str) -> dict[str, np.ndarray]:
 
     if h5py.is_hdf5(path):
         out = {}
-        with h5py.File(path, 'r') as f:
+        with open_hdf5(path) as f:
             for key in f:
                 # '#refs#' is MATLAB's own; names in a v7.3 file are cell
                 # references, which are not read: pass the labels instead
@@ -513,7 +523,7 @@ def _mat_variables(path: str) -> dict[str, np.ndarray]:
                 # HDF5 holds MATLAB's column-major array with its axes reversed
                 out[key] = np.asarray(values).T
         return out
-    from scipy.io import loadmat
+    from .mat5 import loadmat
 
     return {k: v for k, v in loadmat(path).items() if not k.startswith('__')}
 

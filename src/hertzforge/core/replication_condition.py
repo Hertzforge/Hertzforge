@@ -75,18 +75,12 @@ and ``fix_ends=False``.
 
 References
 ----------
-The steps are standard conditioning, set out in these; the correction
-that puts a record at rest is worked out above. The filters' own
-references are in `core.filters` and those of the ranking measures in
-`core.fatigue` and `core.averaging`.
+The half-cosine taper and the correction that puts a record at rest are
+worked out above. The filters' own references are in `core.filters` and
+those of the ranking measures in `core.fatigue` and `core.averaging`.
 
-1. Boore, D. M., & Bommer, J. J. (2005). "Processing of strong-motion
-   accelerograms: needs, options and consequences." *Soil Dynamics
-   and Earthquake Engineering*. The drift a double integration invents,
-   and what filtering does and does not cure.
-2. Harris, F. J. (1978). "On the Use of Windows for Harmonic Analysis
-   with the Discrete Fourier Transform." *Proceedings of the IEEE*. The
-   tapered cosine window.
+1. NASA-STD-7003A (2011), *Pyroshock Test Criteria*. A record integrated
+   once or twice as the check of its offset and drift.
 """
 
 from __future__ import annotations
@@ -98,7 +92,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .ranges import hertz, lasting
 from .specify_findings import SpecifyFinding
+from .wording import agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory, TransientSpecification
@@ -158,7 +154,8 @@ def _good(history: TimeHistory, valid: ArrayLike | None) -> np.ndarray:
                          'sample')
     if marks.shape not in ((samples,), (count, samples)):
         raise ValueError(f'the validity marks have shape {marks.shape}; the '
-                         f'record has {samples} samples on {count} channels')
+                         f'record has {count_of(samples, "sample")} on '
+                         f'{count_of(count, "channel")}')
     return good & (marks if marks.ndim == 1 else np.all(marks, axis=0))
 
 
@@ -384,7 +381,7 @@ def _distances(history: TimeHistory, segments: Sequence[SegmentSpan],
     else:
         frame = int(frame_length)
     if not 2 <= frame <= shortest:
-        raise ValueError(f'a frame of {frame} samples does not fit the '
+        raise ValueError(f'a frame of {count_of(frame, "sample")} does not fit the '
                          f'shortest candidate, of {shortest}')
     hop = max(frame // 2, 1)
 
@@ -628,7 +625,9 @@ def condition(history: TimeHistory, *,
         bad = np.flatnonzero(inside & ~_good(history, valid))
         if bad.size:
             raise ValueError(
-                f'{bad.size} samples marked bad are inside what is kept, the '
+                f'{count_of(bad.size, "sample")} marked bad {agreeing(bad.size, "are")} inside '
+                f'what is '
+                f'kept, the '
                 f'first at {clock[bad[0]]:g} s; a gap is never bridged')
     steps: list[Step] = []
     now = kept
@@ -651,12 +650,12 @@ def condition(history: TimeHistory, *,
         length = float(taper_s)
         ramp = round(length * rate) if np.isfinite(length) else 0
         if not 1 <= ramp <= samples // 2:
-            raise ValueError(f'a taper of {length:g} s at each end is not '
+            raise ValueError(f'a taper of {lasting(length)} at each end is not '
                              'between one sample and half the record of '
-                             f'{(samples - 1) / rate:g} s')
+                             f'{lasting((samples - 1) / rate)}')
         new = _remade(now, np.real(now.ordinate) * taper(samples, ramp))
         steps.append(_step(
-            'taper', f'a half-cosine taper of {ramp / rate:g} s at each end',
+            'taper', f'a half-cosine taper of {lasting(ramp / rate)} at each end',
             {'taper_s': ramp / rate, 'samples': ramp}, now, new))
         now = new
     if high_pass is not None or low_pass is not None:
@@ -671,7 +670,7 @@ def condition(history: TimeHistory, *,
         new, settings = _at_rate(now, float(resample_to))
         steps.append(_step(
             'resample', f'resampled from {settings["from_hz"]:g} to '
-            f'{settings["to_hz"]:g} Hz ({settings["filter"]})', settings, now, new))
+            f'{hertz(settings["to_hz"])} ({settings["filter"]})', settings, now, new))
         now = new
     if at_rest:
         new, amplitudes, ends = _rested(now)
@@ -703,14 +702,20 @@ def _at_rate(history: TimeHistory, target: float
 
     from ..io.drive_convert import RESAMPLE_WINDOW, describe_resampling, resample_ratio
     from .filters import filtered
+    from .memory import refuse_over
     from .resample import anti_alias_filter, resample
 
     rate = history.sample_rate
     if not (np.isfinite(target) and target > 0.0):
         raise ValueError('a sample rate is a positive number')
+    if target > rate:
+        # said before a sample is made; the rows, their filtered copies and the clock
+        refuse_over(8.0 * 4 * (history.num_records + 1) * len(history.abscissa) * target / rate,
+                    f'The record at {hertz(target)}, up from {hertz(rate)}',
+                    'Use a lower sample rate')
     up, down = resample_ratio(rate, target, 'the record')
     if up == down:
-        raise ValueError(f'the record is at {rate:g} Hz already')
+        raise ValueError(f'the record is at {hertz(rate)} already')
     words = []
     if target < rate:
         guard = anti_alias_filter(target)
@@ -739,6 +744,31 @@ def _accelerations(history: TimeHistory, what: str) -> None:
             raise ValueError(
                 f'{history.record_label(i)} is not an acceleration in declared '
                 f'units, and {what} is worked out by integrating one')
+
+
+def unrested(rows: Any) -> np.ndarray:
+    """Each channel's larger end sample as a share of its peak, where that is over `ENDS_AT_REST`,
+    and 0 where the channel starts and ends at rest."""
+    rows = np.abs(np.real(np.asarray(rows)))
+    peak = np.max(rows, axis=1)
+    off = np.max(rows[:, [0, -1]], axis=1)
+    return np.divide(off, peak, out=np.zeros(len(rows)), where=off > ENDS_AT_REST * peak)
+
+
+def ends_findings(waveform: Any, name: str = '') -> list[SpecifyFinding]:
+    """A finding for a waveform whose ends the replication modules refuse: one for its channels,
+    by the control service's own measure. Empty for one that starts and ends at rest."""
+    shares = unrested(waveform.ordinate)
+    over = [k for k in range(len(shares)) if shares[k] > 0.0]
+    if not over:
+        return []
+    dofs = [str(waveform.response_dof[k]) for k in over]
+    return [SpecifyFinding.of(
+        'ends_not_at_rest', record_name=name, channel_name=', '.join(dofs),
+        measured=float(np.max(shares)), limit=ENDS_AT_REST, measure='of its peak at an end',
+        facts={'channels': dofs, 'shares': [float(shares[k]) for k in over]},
+        effect='Time Waveform Replication and MIMO TWR do not take it as it is: a channel\'s '
+               f'first and last value are within {ENDS_AT_REST:g} of its peak.')]
 
 
 def _rested(history: TimeHistory
@@ -891,7 +921,7 @@ def _limits(limit: float | Sequence[float] | None, count: int,
         values = np.repeat(values, count)
     if values.shape != (count,):
         raise ValueError(f'{values.size} {name} limits were given for '
-                         f'{count} channels')
+                         f'{count_of(count, "channel")}')
     if not np.all(np.isfinite(values) & (values > 0.0)):
         raise ValueError(f'a limit on {name} is a positive number')
     return [float(v) for v in values]
@@ -958,8 +988,9 @@ def common_time_base(histories: Sequence[TimeHistory],
         raise ValueError('give at least one record')
     marks = [None] * len(histories) if valid is None else list(valid)
     if len(marks) != len(histories):
-        raise ValueError(f'{len(marks)} sets of marks were given for '
-                         f'{len(histories)} records')
+        raise ValueError(f'{count_of(len(marks), "set")} of marks {agreeing(len(marks), "were")} '
+                         f'given for '
+                         f'{count_of(len(histories), "record")}')
     first = histories[0]
     rate = first.sample_rate
     begins, ends = [], []
@@ -968,8 +999,8 @@ def common_time_base(histories: Sequence[TimeHistory],
         begin = round(float(at[0]))
         end = begin + len(each.abscissa) - 1
         if abs(each.sample_rate / rate - 1.0) > 1e-3:
-            raise ValueError(f'record {k + 1} is at {each.sample_rate:g} Hz and '
-                             f'the first at {rate:g} Hz; resample them to one '
+            raise ValueError(f'record {k + 1} is at {hertz(each.sample_rate)} and '
+                             f'the first at {hertz(rate)}; resample them to one '
                              'rate first')
         off = max(abs(at[0] - begin), abs(at[1] - end))
         if off > ALIGNED:
@@ -1070,8 +1101,8 @@ def replication_reference(
             longest = max((b - a - 1 for a, b in _runs(good)), default=0)
             raise ValueError(
                 f'no unbroken stretch good on every channel lasts '
-                f'{float(min_duration):g} s; the longest is '
-                f'{max(longest, 0) / together.sample_rate:g} s, and a gap is '
+                f'{lasting(float(min_duration))}; the longest is '
+                f'{lasting(max(longest, 0) / together.sample_rate)}, and a gap is '
                 'never bridged')
         ranking = rank_segments(together, found, measure, valid=good,
                                 damage=damage, frame_length=frame_length)
@@ -1091,9 +1122,9 @@ def replication_reference(
             raise ValueError(f'the segment {cut.start:g} to {cut.stop:g} s '
                              'crosses a gap; a gap is never bridged')
         if chosen.duration < float(min_duration) * (1.0 - 1e-9):
-            raise ValueError(f'the segment lasts {chosen.duration:g} s inside '
+            raise ValueError(f'the segment lasts {lasting(chosen.duration)} inside '
                              'the time the records share, under the '
-                             f'{float(min_duration):g} s asked')
+                             f'{lasting(float(min_duration))} asked')
     ready = condition(together, trim=(chosen.start_s, chosen.end_s),
                       valid=good, **conditioning)
     return ReplicationReference(

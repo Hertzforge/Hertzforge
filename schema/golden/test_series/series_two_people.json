@@ -1,0 +1,188 @@
+{
+ "format": "hertzforge-test-series/2",
+ "title": "Qualification",
+ "notes": "Made up, for the goldens",
+ "environment": "Service Life",
+ "created": "2026-01-05T09:00:00+00:00",
+ "software": "hertzforge golden",
+ "on_drifted": "step",
+ "on_compared": "person",
+ "run_by": "runner",
+ "tests": [
+  {
+   "name": "Cruise Level",
+   "event": "Cruise",
+   "kind": "random",
+   "specification": {
+    "name": "Cruise Level",
+    "object": "Cruise Level",
+    "revision": "A",
+    "sha256": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5"
+   },
+   "derivation": {
+    "name": "Cruise Derivation",
+    "sha256": "ceae9e324edee22eafa65e3ee63c4d5e2acf275edfce572b91d25f0ac794d4b4"
+   },
+   "controls": [
+    "101Z+"
+   ],
+   "axis": "Vertical",
+   "control_law": "",
+   "levels": [
+    {
+     "db": -6.0,
+     "duration_s": 60.0
+    },
+    {
+     "db": 0.0,
+     "duration_s": 600.0
+    }
+   ],
+   "required_s": 600.0,
+   "article_model": null,
+   "pass_conditions": [
+    "No change of shape over 1 dB"
+   ],
+   "source": "SIM",
+   "note": "",
+   "module": "random",
+   "start_mode": "hold at each level",
+   "setup": {
+    "object": "Cruise Level",
+    "sha256": "ed31f7acdb188771251d9dce97995f9f0ca022161bd01908e92575e20849c06a",
+    "content": {
+     "module": "random",
+     "sets": [
+      {
+       "path": "profile.breakpoints",
+       "value": [
+        {
+         "freq_hz": 20.0,
+         "psd_g2_hz": 0.005199105775050238
+        },
+        {
+         "freq_hz": 100.0,
+         "psd_g2_hz": 0.010398211550100477
+        },
+        {
+         "freq_hz": 1000.0,
+         "psd_g2_hz": 0.010398211550100477
+        },
+        {
+         "freq_hz": 2000.0,
+         "psd_g2_hz": 0.002599552887525119
+        }
+       ]
+      },
+      {
+       "path": "title",
+       "value": "Specification 341360111bfb"
+      }
+     ],
+     "protective": [],
+     "imports": [],
+     "origin": {
+      "kind": "seed",
+      "checksum": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
+      "fills": "the profile",
+      "issued": {
+       "revision": "A",
+       "record_sha256": "ceae9e324edee22eafa65e3ee63c4d5e2acf275edfce572b91d25f0ac794d4b4"
+      }
+     }
+    }
+   },
+   "recipes": [
+    {
+     "name": "example.no_change_in_shape",
+     "version": 1,
+     "digest": "abababababababababababababababababababababababababababababababab"
+    }
+   ]
+  }
+ ],
+ "policy": {
+  "name": "Policy",
+  "sha256": "d3ec14ae8209db3f0f3ead01a4b6f3f0db7e61db609931ddd0006d935bbd0ce0"
+ },
+ "envelope": {
+  "policy": "d3ec14ae8209db3f0f3ead01a4b6f3f0db7e61db609931ddd0006d935bbd0ce0",
+  "frequency": [
+   20.0,
+   100.0,
+   1000.0,
+   2000.0
+  ],
+  "left_out": [],
+  "gauges": [
+   {
+    "dof": "101Z+",
+    "role": "control",
+    "unit": "acceleration**2/frequency, SI",
+    "density": [
+     0.5,
+     1.0,
+     1.0,
+     0.25
+    ]
+   }
+  ],
+  "revisions": [
+   {
+    "test": "Cruise Level",
+    "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
+    "derivation": "ceae9e324edee22eafa65e3ee63c4d5e2acf275edfce572b91d25f0ac794d4b4"
+   }
+  ]
+ },
+ "signatures": [
+  {
+   "phase": "before_measuring",
+   "by": "A. Person",
+   "at": "2026-01-05T09:00:00+00:00",
+   "text": "Agreed",
+   "policy": "d3ec14ae8209db3f0f3ead01a4b6f3f0db7e61db609931ddd0006d935bbd0ce0",
+   "envelope": "a84115b762e379781e3352110ece12022e59ee323cc6d0a6c35ae1cec1631482",
+   "terms": {
+    "on_drifted": "step",
+    "on_compared": "person",
+    "run_by": "runner"
+   },
+   "tests": [
+    {
+     "name": "Cruise Level",
+     "said": "ca3997736c73b7437d652ce47032e5779a6b8216701a63cb134a43730530326c",
+     "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
+     "derivation": "ceae9e324edee22eafa65e3ee63c4d5e2acf275edfce572b91d25f0ac794d4b4"
+    }
+   ]
+  },
+  {
+   "phase": "tailored_setups",
+   "by": "B. Person",
+   "at": "2026-01-05T09:00:00+00:00",
+   "text": "Agreed",
+   "policy": "d3ec14ae8209db3f0f3ead01a4b6f3f0db7e61db609931ddd0006d935bbd0ce0",
+   "envelope": "a84115b762e379781e3352110ece12022e59ee323cc6d0a6c35ae1cec1631482",
+   "terms": {
+    "on_drifted": "step",
+    "on_compared": "person",
+    "run_by": "runner"
+   },
+   "tests": [
+    {
+     "name": "Cruise Level",
+     "said": "ca3997736c73b7437d652ce47032e5779a6b8216701a63cb134a43730530326c",
+     "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
+     "derivation": "ceae9e324edee22eafa65e3ee63c4d5e2acf275edfce572b91d25f0ac794d4b4",
+     "controls": [
+      "101Z+"
+     ],
+     "article_model": null,
+     "level": null,
+     "setup": "ed31f7acdb188771251d9dce97995f9f0ca022161bd01908e92575e20849c06a"
+    }
+   ]
+  }
+ ]
+}

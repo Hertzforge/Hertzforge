@@ -9,17 +9,24 @@ page goes through its screens. `docs/model-finder.md` describes the measurement 
 and gives the service's reason. A setup can still be made and checked there. Arm and Start are not
 offered, and the service refuses them.
 
+**Model Finder reports what it played; it does not certify any level as safe for another signal.** Two
+things are limits of it. A jump between two states at one drive level can not be foreseen by any
+protection, and a moderate excess of 5 to 8 dB with several drives can last about 10 seconds before it is
+cut. A ceiling that a person types bounds what the climb itself plays, and neither of those
+(`docs/model-finder.md`).
+
 Without a structure from a project the simulator plays the one that a test on the same channel table
 plays, so a test can start from the model at once. With one drive that is the structure of Random, Mixed
 Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random, for 4 by 4, 12 by 6,
 24 by 24 or 72 by 24, gauges by drives. For any other table the setup says which sizes there are.
 
-These structures answer the same at every level. The two resonances of the one-drive structure are very
-broad, so the frequency read for them can still move by some percent from level to level: that is the
-reading and not the article. To see an article change with level on the simulator, give it a structure
-file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
-and a test that would run on another simulated structure refuses it by name. Random and MIMO Random play
-a structure file; Mixed Mode and TWR do not.
+These structures answer the same at every level, and the page says that no change with level can be
+told. The Station panel gives the resonances of the one-drive structure as near 200 and 550 Hz. Run with
+the first setup, the page lists both at every level, near 205 and 551 Hz, and the smallest change of
+frequency it can tell on them is under one percent. To see an article change with level on the
+simulator, give it a structure file with `softening` from a project (`docs/plant-file.md`). A model
+remembers what it was measured on, and a test that would run on another simulated structure refuses it
+by name. Random and MIMO Random play a structure file; Mixed Mode and TWR do not.
 
 While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
 Ctrl and period aborts it from any of them.
@@ -54,8 +61,43 @@ is watched against a limit once you give it one.
 **Tests.** A reference is a table of breakpoints, one for every control or one each, or a reference
 already made: read from a file, or copied from the MIMO Random setup. From breakpoints the controls
 are independent of each other. A sample rate measures up to its 1/2.56. When a test goes higher the
-screen says what is left out and the rate that keeps it. The service shapes the bursts to the test with the highest response
-and the list says which that is.
+screen says what is left out and the rate that keeps it. The band and the lines the first setup has
+are chosen for the tests that start from the model, each with the values its own screen fills in: 10 to
+2050 Hz, with lines 1 Hz apart on a station of one drive, for Random, Mixed Mode and TWR, and
+0.78 Hz apart on one of several, for MIMO Random. The service shapes the bursts to the test with the
+highest response and the list says which that is.
+
+**A limit for Mixed Mode: a resonance narrower than 3 Hz.** Mixed Mode's own lines are half a hertz apart,
+between those of the filled-in frame. It refuses the model (`model_resolution`) where a resonance
+is narrower than 3 Hz at half power, and says which. That is not rare: the width is twice the damping times the
+frequency, so at 2 percent damping every resonance under 75 Hz is narrower, and at 1 percent every one under
+150 Hz. When you expect one in the test's band, and the model is for Mixed Mode, set the lines by hand before the run: leave the sample rate at 8192 Hz and the test at 10 to 2050 Hz, and give
+**Frame** 16,384 samples. The lines are then 0.5 Hz apart and Mixed Mode reads them as they are. Random and TWR
+take that model too. What it costs, with the levels as they are filled in:
+
+| | 8192 samples | 16,384 samples |
+|---|---|---|
+| Lines | 1 Hz apart | 0.5 Hz apart |
+| Frame | 1 s | 2 s |
+| Each opening survey | 22 s | 44 s |
+| Each burst | 43 s | 86 s |
+| The whole plan, driven | 5 min 36 s | 11 min 12 s |
+| The same if the article is slow to come back | 10 min | 14 min 52 s |
+| The protections look at the limits | Every 1 s | Every 2 s |
+| Between those, they look for a large excess | Every 0.125 s | Every 0.25 s |
+
+The drives still fall in 0.4 s after a cut. So an excess can last about twice as long before the drives come down, and the article is shaken for twice as
+long at each level. If the model is already measured, give Mixed Mode a frame of 8192 samples instead: its lines
+are then the model's own, 1 Hz apart, and its control is that much coarser.
+
+A very sharp structure can stop the opening survey, with either frame: at the survey's level one line of a
+control already stands over its full-level limit. The survey mostly finds that and turns itself down, but
+one high reading in its first steps ends the run. The card then says **Failed: One Line Read Over Its Limit
+in the Opening Survey**, and which gauge read how far "over its full-level limit", at what frequency and at
+what survey level. When a sharp resonance stands there and the gauge is sound, starting again unchanged
+plays the same signal and is likely to stop again. Go back to 8192 samples, which plays another, and give
+Mixed Mode 8192 samples too. Lowering the amplifier's gain is no cure: the survey raises the drive to the
+same response.
 
 ### The Levels Tab
 
@@ -63,6 +105,10 @@ and the list says which that is.
 
 - **Ceiling** is a percent of the highest test, by amplitude. A setup may ask for 75 percent at
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
+- **Ceiling for This Article** is there only on a station that is not armed without one, which no station
+  that may run Model Finder is today. A person types the highest level the climb may play, their name and
+  why. It starts empty in every run, and Arm and Start say what is missing until it is set. A screen that
+  does not hold control can read it and not change it.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
   on any line beyond the step, and the exposure budget. **Gauge Drop**, 3 to 20 dB and usually
   10, is how far a control or a limit gauge may read under its prediction before the run holds: a limit gauge that came
@@ -132,7 +178,15 @@ them, in control or not.
   to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
-- **Resonances** compares each resonance now with the opening survey.
+- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
+  How finely it is read is not worked out, so a difference is not stated as a change.
+
+- **Protections** has the three protections and the ceiling. When a person typed the ceiling for the
+  article, **Lower the Ceiling** is there while the run is live, also at a hold. It asks for the new
+  ceiling, your name and a reason, and it only goes down: a higher one needs a new run. A burst over the
+  new ceiling comes down at the next frame, and no later one passes it. Up to one frame length can still play
+  at the old level, and the fall takes 0.4 s. **Abort** is at once. A ceiling under the level of the
+  surveys stops the run. The last one is shown with who lowered it and why.
 
 ## A Hold
 
@@ -184,7 +238,9 @@ that was passed is named, and whether the burst was cut. **Completed** alone mea
 Any other reading is in the title (**Completed, Not Back Within the Time Allowed**; **Completed, Different at the End**;
 **Completed, Closing Survey Not Judged**), with what to do before the model is used. A run stopped in its closing survey
 says that the survey was started and stopped, or that nothing was playing yet when the stop came. One line
-says how far the resonances moved with level. The highest level is the one reached, with the one asked
+says how far the resonances changed with level, and the smallest change this measurement can tell. A
+smaller difference between two readings is not stated as a change. The table of resonances has both
+for each. The highest level is the one reached, with the one asked
 for beside it when they differ. The card also says whether the closing survey matches the opening one, and where the
 model is stored, with its identity and whole content hash. **Open the Model** adds the model to the
 project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open in Analysis** opens
@@ -216,6 +272,7 @@ Under how the run ended the card says what to do next. A run that ends short of 
 | The gauges did not follow the drives | Check the wiring and the sensitivities, or lower the noise |
 | A limit is too near the noise | Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it |
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
+| One line read over its limit in the opening survey | If the gauge is sound, a sharp resonance there is the likely cause. The same setup plays the same signal again: go back to 8192 samples, or choose another frame. If the survey stood far over the level it looks for, lower the amplifier's gain |
 | A limit gauge does not answer in an opening survey | Check that gauge, its cable and its input. No level was played. A person may turn its limit off, and the run records who |
 | A limit gauge fell far under its prediction in the climb | Check that gauge and its mounting. The model holds the levels measured |
 | A control gauge fell far under its prediction in the climb | Suspect that gauge, its cable or its mounting, not the article. The model holds the levels measured before it fell |

@@ -7,8 +7,8 @@
 import type { Corner } from './paneOptions';
 import type { MarkerShape } from './roles';
 
-/** A marker centred at (x, y), canvas pixels, `r` its half-size in canvas pixels. */
-export function drawMarker(ctx: CanvasRenderingContext2D, shape: MarkerShape, x: number, y: number, r: number): void {
+/** A marker centred at (x, y), canvas pixels, `r` its half-size in canvas pixels; with `filled`, over the context's fill. */
+export function drawMarker(ctx: CanvasRenderingContext2D, shape: MarkerShape, x: number, y: number, r: number, filled = false): void {
 	ctx.beginPath();
 	switch (shape) {
 		case 'circle':
@@ -37,6 +37,7 @@ export function drawMarker(ctx: CanvasRenderingContext2D, shape: MarkerShape, x:
 			ctx.lineTo(x - r, y + r);
 			break;
 	}
+	if (filled && shape !== 'cross') ctx.fill();
 	ctx.stroke();
 }
 

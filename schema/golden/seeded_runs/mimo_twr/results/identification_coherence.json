@@ -1,0 +1,41 @@
+{
+  "name": "identification_coherence",
+  "kind": "coherence",
+  "abscissa": {
+    "kind": "frequency",
+    "unit": "Hz",
+    "start": 0.0,
+    "step": 64.0
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  "description": "each control's multiple coherence over every drive, on the identification's grid",
+  "arrays": [
+    {
+      "name": "values",
+      "dtype": "f8",
+      "shape": [
+        4,
+        65
+      ],
+      "unit": "",
+      "offset": 0
+    },
+    {
+      "name": "trusted",
+      "dtype": "f8",
+      "shape": [
+        4,
+        65
+      ],
+      "unit": "",
+      "offset": 2080
+    }
+  ]
+}

@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import base64
 import os
+import struct
 import tempfile
 import time
+import zlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -174,10 +176,23 @@ def draw(page: str, output: str | os.PathLike, width: int, height: int,
 
 #: the paper a report is printed on, in inches, when its page sets no size: Letter
 PAPER = (8.5, 11.0)
+#: what a figure as tall as a page leaves for its caption, in the page's pixels
+CAPTION_PX = 72
 
 #: how long a report page is given to draw its figures before it is printed, as the report
 #: viewer gives them before its print dialog (`ReportViewer` SETTLE_MS)
 SETTLE_S = 1.2
+
+
+def noted(path: str | os.PathLike, words: str) -> None:
+    """Write `words` in a PNG's own data, as the text chunk 'Comment' that a viewer's properties
+    show, before the picture's."""
+    held = Path(path).read_bytes()
+    chunk = b'iTXt' + b'Comment\0\0\0\0\0' + words.encode('utf-8')
+    # after the signature and the header chunk, which comes first and is of one length
+    at = 8 + 25
+    Path(path).write_bytes(held[:at] + struct.pack('>I', len(chunk) - 4) + chunk
+                           + struct.pack('>I', zlib.crc32(chunk)) + held[at:])
 
 
 def print_pdf(page: str, output: str | os.PathLike) -> Path:
@@ -186,6 +201,7 @@ def print_pdf(page: str, output: str | os.PathLike) -> Path:
     with the page's own margins and running heads, and without the screen's backgrounds, as a
     browser prints by default; its path."""
     from .record import READY_S, _Chrome, find_chrome
+    from .report import contents
     from .report.identity import MARGINS
 
     # the margins the report identity's printed page sets (`report.identity.MARGINS`), on
@@ -224,14 +240,33 @@ def print_pdf(page: str, output: str | os.PathLike) -> Path:
             failed = browser.evaluate("document.querySelector('.error')?.textContent ?? null")
             if failed:
                 raise FigureError(f'the report page could not be drawn: {failed}')
+            # a map of many channels has a height a row, which can be more than a page holds with
+            # its caption: it is drawn as tall as that, on one page
+            room = int((PAPER[1] - 2 * top) * 96) - CAPTION_PX
+            browser.evaluate("document.querySelectorAll('.view').forEach((each) => {"
+                             f" if (parseFloat(each.style.height) > {room})"
+                             f" each.style.height = '{room}px'; }})")
             time.sleep(SETTLE_S)
-            printed = browser.call('Page.printToPDF', {
-                'printBackground': False, 'preferCSSPageSize': True,
-                'paperWidth': PAPER[0], 'paperHeight': PAPER[1], 'marginTop': top,
-                'marginBottom': top, 'marginLeft': side, 'marginRight': side})
+            # a map's scale is a colored background, which paper goes without unless it is told
+            browser.evaluate("document.querySelectorAll('.legend .bar')"
+                             ".forEach((each) => { each.style.printColorAdjust = 'exact'; })")
+
+            def printing() -> bytes:
+                printed = browser.call('Page.printToPDF', {
+                    'printBackground': False, 'preferCSSPageSize': True,
+                    'paperWidth': PAPER[0], 'paperHeight': PAPER[1], 'marginTop': top,
+                    'marginBottom': top, 'marginLeft': side, 'marginRight': side})
+                return base64.b64decode(printed['data'])
+
+            pdf = printing()
+            if browser.evaluate("!!document.querySelector('[data-part]')"):
+                # the page a part begins on is known once the report is printed, so the contents
+                # is filled in from the first printing and the second has it
+                browser.evaluate(contents.filled(contents.pages_of(pdf)))
+                pdf = printing()
         finally:
             browser.close()
-    output.write_bytes(base64.b64decode(printed['data']))
+    output.write_bytes(pdf)
     return output
 
 

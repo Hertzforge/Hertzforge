@@ -260,6 +260,9 @@ pub(crate) fn schema(h: &Header) -> Check {
         || "levels.limit_mask: there is a mask and no limits".into(),
     )?;
     per_gauge("validity.highest.gauges", &h.validity.highest.gauges)?;
+    need(h.format_minor >= 1 || !h.has_errors(), || {
+        "levels.resonances.f_error_hz: minor version 0 has no such member".into()
+    })?;
     h.climb.as_ref().map_or(Ok(()), |c| {
         need(h.format_minor >= 1, || {
             "climb: minor version 0 has no such member".into()
@@ -287,6 +290,22 @@ fn closing_state(c: &Climb, s: &Surveys) -> Check {
     })
 }
 
+/// A climb played no level over the ceiling a person typed for it. The levels are kept to a
+/// thousandth, for the rounding of a share to decibels and back.
+fn under_typed(c: &Climb) -> Check {
+    let Some(t) = &c.typed_ceiling else {
+        return Ok(());
+    };
+    let first = t.typed.first().map_or(0.0, |x| x.share);
+    let most = t.typed.iter().map(|x| x.share).fold(0.0, f64::max);
+    need(c.ceiling_share <= first * 1.001, || {
+        "climb.ceiling_share is over the ceiling that was typed".into()
+    })?;
+    need(t.highest_share.is_none_or(|x| x <= most * 1.002), || {
+        "climb.typed_ceiling.highest_share is over every ceiling that was typed".into()
+    })
+}
+
 /// What the schema asks of a climb.
 fn climb(c: &Climb) -> Check {
     let share = |at: &str, x: f64| {
@@ -303,6 +322,28 @@ fn climb(c: &Climb) -> Check {
     })?;
     if let Some(x) = c.exposure_budget_s {
         positive("climb.exposure_budget_s", x)?;
+    }
+    if let Some(t) = &c.typed_ceiling {
+        let at = "climb.typed_ceiling";
+        for (name, s) in [
+            ("design", Some(&t.design)),
+            ("part_number", t.part_number.as_ref()),
+            ("unit", t.unit.as_ref()),
+        ] {
+            s.map_or(Ok(()), |s| text(&format!("{at}.{name}"), s))?;
+        }
+        hash(&format!("{at}.setup_sha256"), &t.setup_sha256)?;
+        need(!t.typed.is_empty(), || format!("{at}.typed is empty"))?;
+        for (i, x) in t.typed.iter().enumerate() {
+            let at = format!("{at}.typed[{i}]");
+            share(&format!("{at}.share"), x.share)?;
+            text(&format!("{at}.by"), &x.by)?;
+            text(&format!("{at}.seat"), &x.seat)?;
+            text(&format!("{at}.reason"), &x.reason)?;
+        }
+        if let Some(x) = t.highest_share {
+            share(&format!("{at}.highest_share"), x)?;
+        }
     }
     let p = &c.protections;
     not_negative("climb.protections.growth_cap_db", p.growth_cap_db)?;
@@ -620,6 +661,9 @@ fn level(at: &str, l: &Level) -> Check {
         counted(&format!("{at}.mode"), r.mode.into())?;
         positive(&format!("{at}.f_hz"), r.f_hz)?;
         positive(&format!("{at}.damping_ratio"), r.damping_ratio)?;
+        if let Some(e) = r.f_error_hz {
+            not_negative(&format!("{at}.f_error_hz"), e)?;
+        }
         per_gauge(&format!("{at}.peak_response"), &r.peak_response)?;
     }
     if let Some(r) = &l.random {
@@ -853,6 +897,7 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
     h.climb
         .as_ref()
         .map_or(Ok(()), |c| closing_state(c, &h.surveys))?;
+    h.climb.as_ref().map_or(Ok(()), under_typed)?;
     gates_in_order("surveys.gates", &h.surveys.gates)?;
     let timing = h.levels[h.storage.timing_level].random.as_ref();
     need(timing.is_some_and(|r| r.delay.applied_s == 0.0), || {

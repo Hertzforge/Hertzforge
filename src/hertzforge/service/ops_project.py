@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
 from hertzforge.core.rigid import INERTIA_TERMS, MassProperties, rigid_body_shapes
 
 from . import views as v
@@ -23,7 +24,7 @@ from .waterfalls import COMPONENTS, QUANTITY, axes, unit_text, waterfall_view
 
 #: the data objects a waterfall draws, by kind
 DATA_KINDS = ('time_history', 'psd', 'frf', 'coherence', 'multiple_coherence',
-              'spectrum', 'srs', 'specification', 'shock_specification',
+              'spectrum', 'srs', 'sine_level', 'specification', 'shock_specification',
               'transient_specification')
 
 DATA = Param('data', 'Data', 'enum', options_from='objects:' + '|'.join(DATA_KINDS))
@@ -88,7 +89,7 @@ def plot(project: Any, params: dict[str, Any]) -> list[dict]:
         lines.append(_curve(data.record_label(record), 'measured', data, x, y,
                             params['component']))
     if params.get('limits', True) and params['component'] == 'magnitude':
-        lines += _limit_lines(data, arrays['drawn'])
+        lines += _limit_lines(data, arrays['drawn'], project, name)
     left = len(records) - len(arrays['drawn'])
     title = name if not left else f'{name} ({left} of another quantity left out)'
     return [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
@@ -126,11 +127,12 @@ def _curve(name: str, role: Any, data: Any, x: np.ndarray, y: np.ndarray,
     return v.series(name, role, x[kept], y[kept])
 
 
-def _limit_lines(data: Any, records: list[int]) -> list[dict]:
+def _limit_lines(data: Any, records: list[int], project: Any = None, of: str = '') -> list[dict]:
     """The warning and abort limits of the records drawn, for an object that carries
     them (a specification): each drawn the way the specification is, as the object its
     `limit` returns, and named by its record when more than one is drawn. A record with
-    no limit (not a control channel) adds no curve."""
+    no limit (not a control channel) adds no curve. The limits a derivation made with nobody
+    choosing them say so, where the `project` holds the object as `of`."""
     import hertzforge as hz
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
@@ -139,6 +141,9 @@ def _limit_lines(data: Any, records: list[int]) -> list[dict]:
     lines: list[dict] = []
     if not getattr(data, 'limits', None):
         return lines
+    from .ops_specify_check import usual_bands  # it reads this module
+
+    usual = {} if project is None else usual_bands(project, of)
     for key in data.LIMITS:
         limit = data.limit(key)
         if limit is None:
@@ -150,6 +155,8 @@ def _limit_lines(data: Any, records: list[int]) -> list[dict]:
                 continue
             name = (NAMES[key] if len(records) == 1
                     else f'{data.record_label(record)}: {NAMES[key]}')
+            if said := usual.get(key.partition('_')[0]):
+                name = f'{name}, {said}'
             lines.append(_curve(name, ROLES[key], limit, x, y, 'magnitude'))
     return lines
 
@@ -300,11 +307,13 @@ KEEP_DIAGONAL = Param('keep_diagonal', 'Keep the diagonal', 'boolean', default=T
 def detect_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.detect_shocks`: mark the shocks found on a time history
     (`Project.detect_shocks`), which Compute SRS then reads."""
+    from .marked_sources import DETECTED, marking
     from .ops_sine_shock import _editable
 
     source = params['source']
     _editable(project[source])
-    with core_refusals():
+    with core_refusals(), marking(project, source, DETECTED, {
+            'source': source, 'records': params.get('records', '')}):
         count = project.detect_shocks(
             source, records=picked_records(project, source, params.get('records', '')))
     return [v.reading(f'Shocks on {source}', [
@@ -364,7 +373,7 @@ def convert_to_psd(project: Any, params: dict[str, Any]) -> list[dict]:
     lines = len(project[name].abscissa)
     rows = [v.row('Breakpoints' if breakpoints else 'Lines as written', float(f.size), '',
                   'info'),
-            v.row('Range', f'{f[0]:g} to {f[-1]:g} Hz', None, 'info'),
+            v.row('Range', f'{low_to_high(f[0], f[-1]):g} Hz', None, 'info'),
             v.row('Lines', float(lines), '', 'info')]
     if used is not None:
         rows.append(v.row('Spacing', float(used), 'Hz', 'info'))

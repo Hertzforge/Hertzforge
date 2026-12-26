@@ -29,6 +29,8 @@ def merge(project: Any, params: dict[str, Any]) -> list[dict]:
     merge (`core.merge.mergeable`)."""
     from hertzforge.core.merge import mergeable
 
+    from .projects import a_persons_to_remove
+
     names = [params['first'], params['second']]
     names += [n.strip() for n in params['more'].split(';') if n.strip()]
     missing = [n for n in names if n not in project]
@@ -36,6 +38,7 @@ def merge(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'the project has no object named {", ".join(map(repr, missing))}')
     if len(set(names)) < len(names):
         raise refused('each object is named once: merging one with itself is not a merge')
+    a_persons_to_remove(project, names)
     reason = mergeable([project[n] for n in names])
     if reason:
         raise refused(reason)

@@ -322,7 +322,7 @@ const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePor
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
 await station(servicePort, structure('bracket', 420));
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript((draft) => {
 	const key = 'hertzforge.acquire.mimo.setup.v1';
@@ -364,6 +364,7 @@ try {
 	// ---- 2: start from it on the same structure ---------------------------------------------------
 	await identification(a);
 	await tid(a, 'source-model').click();
+	check('beside Proceed to Run it says that the model is not loaded, and not that nothing is missing', /load the stored model/.test(await text(a, 'flow-check')), await text(a, 'flow-check'));
 	await tid(a, 'model-recent').selectOption(MODEL);
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
 	check('a stored model is picked from the recent ones and previewed: its hash, how it was made, no check yet', (await text(a, 'model-hash')) === hash && /Stored from a test, on the simulator/.test(await text(a, 'model-made')) && (await attr(a, 'model-last-verdict', 'data-verdict')) === '', `${await text(a, 'model-made')}; ${await text(a, 'model-last-verdict')}`);

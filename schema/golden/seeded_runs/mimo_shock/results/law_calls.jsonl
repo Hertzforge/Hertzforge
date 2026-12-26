@@ -1,0 +1,2 @@
+{"index":0,"call":"seed","after_pulse":null,"level_db":-6,"used":true,"miss":null,"call_ms":0.032,"values":[{"key":"drive_rms_full_level","value":0.020177959178932812}]}
+{"index":1,"call":"iterate","after_pulse":0,"level_db":0,"used":true,"miss":null,"call_ms":0.075,"values":[{"key":"worst_srs_error_db","value":1.4062938831389438},{"key":"weight","value":0.82},{"key":"drive_rms_full_level","value":0.01927170594934811},{"key":"gain_extent_db","value":1.153160984173933},{"key":"stalled_points","value":0}]}

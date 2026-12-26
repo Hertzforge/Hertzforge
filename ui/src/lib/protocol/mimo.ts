@@ -15,7 +15,8 @@ import type {
 	RunRecordRef,
 	Schedule,
 	StationRef,
-	View
+	View,
+	SpectrumView
 } from './types';
 
 /** Event topics of MIMO Random. */
@@ -252,6 +253,12 @@ export interface MimoValidation {
 export interface MimoSetupResult {
 	state: MimoStatus;
 	validation: MimoValidation;
+}
+
+/** What a dry run answers: the verdict, and the views of a reference the setup holds as its matrices, as the run would take it. */
+export interface MimoSetupDryRunResult {
+	validation: MimoValidation;
+	reference: { views: SpectrumView[] };
 }
 
 export interface MimoValidateResult {
@@ -674,6 +681,8 @@ export interface MimoModelIdentityItem {
 export interface MimoModelRow {
 	channel: number;
 	label: string;
+	/** It states a whole place (a node, a direction, and a gauge its channel type). One that does not matches nothing. */
+	has_place?: boolean;
 }
 
 export type MimoModelVerdict = 'current' | 'drifted' | 'changed' | 'not_judged_setup' | 'not_judged_burst' | 'compared_only';

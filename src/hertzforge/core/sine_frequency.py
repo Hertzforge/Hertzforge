@@ -91,8 +91,10 @@ from typing import Any
 
 import numpy as np
 
+from .ranges import hertz
 from .sine import SineLevelSet, SineSweepSpecification
 from .sine_distortion import _rebuilt, _tone_lines
+from .wording import count_of
 
 #: the share of the specified frequency the tone may stand from it before
 #: a line is flagged: 2 %, an example of what test documents ask for
@@ -245,7 +247,7 @@ class FrequencyCheck:
         greater'."""
         words = f'±{100.0 * self.tolerance:g} %'
         if self.floor > 0.0:
-            words += f' or {self.floor:g} Hz, whichever is greater'
+            words += f' or {hertz(self.floor)}, whichever is greater'
         return words
 
     def describe(self, dof: str | None = None) -> str:
@@ -260,7 +262,7 @@ class FrequencyCheck:
         judged = int(sum(self.judged[r].sum() for r in rows))
         frequency, error, relative = worst
         words = (f'{where}: worst {100.0 * relative:+.3g} % '
-                 f'({error:+.3g} Hz) at {frequency:.4g} Hz, ')
+                 f'({error:+.3g} Hz) at {hertz(frequency)}, ')
         if over:
             words += f'{over} of {judged} lines outside {self.band_words()}'
         else:
@@ -383,11 +385,11 @@ def check_frequency(history: Any, specification: SineSweepSpecification,
               & (strength > 0.0))
     if floor_lines.any():
         n = int(floor_lines.sum())
-        notes.append(f'{n} line{"s" * (n != 1)} under the noise floor, not '
+        notes.append(f'{count_of(n, "line")} under the noise floor, not '
                      'judged')
     if lines.shared.any():
         n = int(lines.shared.sum())
-        notes.append(f'{n} line{"s" * (n != 1)} shared with a tone the levels '
+        notes.append(f'{count_of(n, "line")} shared with a tone the levels '
                      'do not hold, not judged')
     for c in range(len(lines.rows)):
         none = int(toneless[c].sum())

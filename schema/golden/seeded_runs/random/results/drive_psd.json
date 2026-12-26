@@ -14,7 +14,7 @@
   },
   "records": {
     "index": "record",
-    "why": "level (the last loop before a level change) or end (the last loop)",
+    "why": "level (the last loop before a level change), full_level (the last loop at full level, before a controlled stop ramps down), trip (the loop a protection tripped on; after an envelope abort the composite is the estimate the envelope judged) or end (the last loop)",
     "level_db": "the level the loop ran at",
     "loop": "the control loop",
     "frame": "the station frame when it was kept"

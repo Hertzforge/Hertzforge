@@ -92,7 +92,8 @@ class ElementStress(_Held):
             its volume.
         band: The band it was summed over, Hz.
         comment: One line, what it was read from.
-        source: 'SIM' when the response came from a simulated run, else None.
+        source: 'SIM' when the modes or the response are a model's or a simulated run's,
+            'HARDWARE' when both are measured, None when that is not known.
     """
 
     element: np.ndarray
@@ -131,7 +132,8 @@ class StressComparison(_Held):
         within: The share of the judged volume whose ratio is within the tolerance, 0 to 1.
         judged: How many elements were judged.
         unmatched: How many of the test's elements, and of the field's, the other does not hold.
-        source: 'SIM' when the test or the field came from a simulated run, else None.
+        source: 'SIM' when either stress is simulated, 'HARDWARE' when both are measured, None
+            when that is not known.
     """
 
     element: np.ndarray
@@ -479,4 +481,5 @@ def compare(test: ElementStress, field: ElementStress,
         test.element[rows], field.element[partners], test.xyz[rows], volume, got, want, ratio,
         float(tolerance_db), *scores, int(judged.sum()),
         (len(test.element) - len(rows), len(field.element) - len(rows)),
-        test.source or field.source)
+        'SIM' if 'SIM' in (test.source, field.source)
+        else test.source if test.source == field.source else None)

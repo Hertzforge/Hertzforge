@@ -57,14 +57,14 @@ def test_a_geometry_and_a_shape_set_declared_replay():
     state = opened(fixture_path('plate', 'geometry.npz'))
     state, _ = projects.import_file(state, {'path': fixture_path('plate', 'shapes.npy')})
     project = state.project
-    projects.define_units(state, {'name': 'Geometry', 'units': [
+    projects.define_units(state, {'name': 'geometry', 'units': [
         {'side': 'object', 'key': 'length', 'unit': 'in'}]})
-    shapes = next(n for n in project if n != 'Geometry')
+    shapes = next(n for n in project if n != 'geometry')
     projects.define_units(state, {'name': shapes, 'units': [
         {'side': 'object', 'key': 'mass', 'unit': 'slinch'}]})
     back = replayed(project)
-    assert back['Geometry'].length_unit == 'in'
-    assert np.allclose(back['Geometry'].node_xyz, project['Geometry'].node_xyz)
+    assert back['geometry'].length_unit == 'in'
+    assert np.allclose(back['geometry'].node_xyz, project['geometry'].node_xyz)
     assert back[shapes].mass_unit == 'slinch'
 
 
@@ -109,16 +109,16 @@ def geometry_session():
 
 def test_geometry_edits_replay():
     project = geometry_session()
-    run(project, 'project.add_node', geometry='Geometry', x=1.0, y=2.0, z=3.0)
-    run(project, 'project.add_coordinate_system', geometry='Geometry', x=0.5, rz=30.0, name='turned')
-    cs = int(project['Geometry'].cs_id[-1])
-    run(project, 'project.rotate_coordinate_system', geometry='Geometry', cs=cs, axis='x', angle=10.0)
-    run(project, 'project.slide_coordinate_system', geometry='Geometry', cs=cs, axis='y', distance=2.0)
-    run(project, 'project.add_element_group', geometry='Geometry', name='added')
-    run(project, 'project.add_element', geometry='Geometry', family='triangles',
-        nodes=' '.join(str(int(n)) for n in project['Geometry'].node_id[:3]))
-    back = replayed(project)['Geometry']
-    here = project['Geometry']
+    run(project, 'project.add_node', geometry='geometry', x=1.0, y=2.0, z=3.0)
+    run(project, 'project.add_coordinate_system', geometry='geometry', x=0.5, rz=30.0, name='turned')
+    cs = int(project['geometry'].cs_id[-1])
+    run(project, 'project.rotate_coordinate_system', geometry='geometry', cs=cs, axis='x', angle=10.0)
+    run(project, 'project.slide_coordinate_system', geometry='geometry', cs=cs, axis='y', distance=2.0)
+    run(project, 'project.add_element_group', geometry='geometry', name='added')
+    run(project, 'project.add_element', geometry='geometry', family='triangles',
+        nodes=' '.join(str(int(n)) for n in project['geometry'].node_id[:3]))
+    back = replayed(project)['geometry']
+    here = project['geometry']
     assert np.allclose(back.node_xyz, here.node_xyz)
     assert np.array_equal(back.node_id, here.node_id)
     assert np.allclose(back.cs_matrix, here.cs_matrix)
@@ -149,7 +149,7 @@ def test_a_foreign_save_as_keeps_the_script_running(tmp_path, system):
     state = opened(fixture_path('plate', 'geometry.npz'), units={'length_unit': 'mm'})
     project = state.project
     op = OPS['project.save_as']
-    values = op.resolve({'object': 'Geometry', 'format': 'unv', 'path': str(tmp_path / 'g.unv')},
+    values = op.resolve({'object': 'geometry', 'format': 'unv', 'path': str(tmp_path / 'g.unv')},
                         objects={name: projects.kind_of(obj) for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     # the server puts the connection's display system in place of 'display'
@@ -163,14 +163,14 @@ def test_an_exodus_save_as_replays_with_its_geometry(tmp_path):
     state, _ = projects.import_file(state, {'path': fixture_path('plate', 'shapes.npy'),
                                             'units': {'mass_unit': 'slinch'}})
     project = state.project
-    shapes = next(n for n in project if n != 'Geometry')
+    shapes = next(n for n in project if n != 'geometry')
     path = tmp_path / 's.exo'
     op = OPS['project.save_as']
-    values = op.resolve({'object': shapes, 'geometry': 'Geometry', 'format': 'exodus', 'path': str(path), 'units': 'si'},
+    values = op.resolve({'object': shapes, 'geometry': 'geometry', 'format': 'exodus', 'path': str(path), 'units': 'si'},
                         objects={name: projects.kind_of(obj) for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     op.run(project, values)
-    assert "geometry='Geometry'" in project.journal[-1]
+    assert "geometry='geometry'" in project.journal[-1]
     path.unlink()
     replayed(project)
     assert path.exists()

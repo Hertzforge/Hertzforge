@@ -46,8 +46,30 @@ export function scrollFor(count: number, row: number, height: number, rowHeight:
 	return (row * step) / ratio;
 }
 
+/** Rows few enough to be read one under the other. */
+const FEW_ROWS = 6;
+
+/**
+ * Whether a table's rows are stacked, a line for each heading, in place of columns: it holds words,
+ * and has more columns than stand side by side or, drawn, `needs` more than the `width` it has.
+ */
+export function stacks(columns: number, rows: readonly (readonly string[] | undefined)[], width: number, needs: number): boolean {
+	const over = width > 0 && needs > width + 1;
+	if (!over && columns <= 8) return false;
+	if (rows.some((row) => row?.some((cell) => cell.length > 24))) return true;
+	// a few rows of short words: none is long, and a column off the edge is not seen
+	const worded = Array.from({ length: columns }, (_, c) => rows.some((row) => /[A-Za-z]{2}/.test(row?.[c] ?? ''))).filter(Boolean).length;
+	return over && rows.length > 0 && rows.length <= FEW_ROWS && worded * 2 > columns;
+}
+
 export function numeric(cell: string): boolean {
 	return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?([+-](\d+\.?\d*|\.\d+)([eE][+-]?\d+)?j)?( ?%)?$/.test(cell.trim());
+}
+
+/** Whether a cell is one number with its unit, which is not broken across lines. */
+export function amount(cell: string): boolean {
+	const [number, unit, ...rest] = cell.trim().split(' ');
+	return !!unit && !rest.length && numeric(number);
 }
 
 /** A column's heading as it is read, its unit in parentheses as an axis has it: the service writes `Frequency [Hz]`, the form it converts units by. */

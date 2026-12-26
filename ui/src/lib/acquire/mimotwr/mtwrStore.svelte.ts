@@ -15,7 +15,7 @@
 
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, LogEntry, RunRecordRef, StationClass } from '$lib/protocol/types';
+import type { ChannelRow, LogEntry, RunRecordRef, SimStation, StationClass } from '$lib/protocol/types';
 import type { LawsListResult } from '$lib/protocol/mimo';
 import {
 	MIMO_TWR_REFERENCE_IMPORT,
@@ -38,7 +38,7 @@ import {
 	type MimoTwrState,
 	type MimoTwrUnseenHoldChoice
 } from '$lib/protocol/mimoTwr';
-import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
+import { holdForLimits, type ActionId, type ActionState, type RunHead, type SetupStatus } from '../actions';
 import { lawParamErrors, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { actionable } from '../table';
@@ -48,8 +48,11 @@ import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mergeMtwrSetup, mtwrByKey, mtwrSectionOf, MTWR_SECTIONS, toMtwrConfig, useReference, type MtwrDraft, type MtwrSection } from './mtwrSetup';
-import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
+import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, mtwrStartNeeds, mtwrStartWaits, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
 import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS, UNSEEN_CHOICE_WORDS } from './mtwrWords';
+import { headed } from '../setupFiles/setupFile';
+import { modelWords, TWR_STRUCTURE_WORDS } from '../simModels';
+import { seatSize, servedWaits, stationWaits } from './mtwrStation';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_twr.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_twr.held.v1';
@@ -254,8 +257,34 @@ export class MimoTwrStore {
 		return this.offeredLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived<MimoTwrConfig>(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null));
-	readonly key = $derived(canonical({ config: this.wire }));
+	readonly wire = $derived.by((): MimoTwrConfig => headed(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null), this.acq.origins.mimo_twr));
+	/** The simulator's structure the station names (Configure), null on hardware. The service checks it at configure and arm, so another one is a setup to apply again. */
+	get stationModel(): string | null {
+		const sel = this.acq.selected;
+		return sel?.kind === 'sim' ? (sel.simulator?.twr_structure ?? null) : null;
+	}
+
+	/** What the station lacks for this setup, each a sentence: as the service's check of it says, or read here until one stands. */
+	get stationWaits(): string[] {
+		const structures = this.acq.stations?.stations.find((s): s is SimStation => s.kind === 'sim')?.models.twr_structure ?? [];
+		const words = Object.fromEntries(structures.map((m) => [m.name, modelWords(m, TWR_STRUCTURE_WORDS)]));
+		const rows = this.acq.server?.channels ?? [];
+		const seeded = this.acq.origins.mimo_twr?.kind === 'seed';
+		if (this.check?.start_waits && this.checkedKey === this.key) return servedWaits(this.check.start_waits, words, { structures, ...seatSize(rows), fsHz: this.setup.fs_hz, seeded });
+		return stationWaits(this.acq.selected, structures, rows, this.setup.fs_hz, words, seeded);
+	}
+
+	/** All that holds Start beside the setup itself, before the setup is applied too. */
+	get startNeeds(): string[] {
+		return mtwrStartNeeds(this.verbContext);
+	}
+
+	/** All that holds Start of the run the service has. */
+	get startWaits(): string[] {
+		return mtwrStartWaits(this.verbContext);
+	}
+
+	readonly key = $derived(canonical({ config: this.wire, model: this.stationModel }));
 	readonly local = $derived.by((): FieldErrors => mergeErrors(localErrors(this.setup, this.reference), lawParamErrors(this.law, this.setup.law.params)));
 
 	get fieldErrors(): FieldErrors {
@@ -273,8 +302,9 @@ export class MimoTwrStore {
 		return mtwrByKey(d.errors ?? [], this.served?.config ?? null);
 	}
 
+	/** What the check warns of. What the station lacks is in the list of what holds Start. */
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mtwrByKey(actionable(this.check.warnings), this.checkedConfig) : {};
+		return this.check && this.checkedKey === this.key ? mtwrByKey(actionable(this.check.warnings).filter((w) => w.field !== 'station.simulator'), this.checkedConfig) : {};
 	}
 
 	get counts(): Record<MtwrSection, { errors: number; warnings: number }> {
@@ -363,12 +393,15 @@ export class MimoTwrStore {
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
 			pending: this.pending,
-			holdProblem: this.holdResult.problem
+			holdProblem: this.holdResult.problem,
+			tableRestored: !!this.acq.restored,
+			stationWaits: this.stationWaits,
+			limitsWait: this.acq.limitsWait
 		};
 	}
 
 	get actions(): Record<ActionId, ActionState> {
-		return mtwrBarActions(this.verbContext);
+		return holdForLimits(mtwrBarActions(this.verbContext), this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -483,8 +516,9 @@ export class MimoTwrStore {
 			$effect(() => {
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.enabled, r.role, r.index]);
+				const held = this.acq.draftsHeld;
 				untrack(() => {
-					if (this.drafts && !this.locked) fitMtwrChannels(this.setup, rows);
+					if (this.drafts && !this.locked && !held) fitMtwrChannels(this.setup, rows);
 				});
 			});
 			$effect(() => {

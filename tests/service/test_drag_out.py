@@ -45,6 +45,18 @@ def test_objects_drag_out_one_file_each_in_a_folder_of_their_own(state):
     assert os.path.isfile(first[0]) and os.path.isfile(second[0])
 
 
+@pytest.mark.parametrize('name', ['Run.recovery', 'Run.Recovery', 'Run.recovery. '])
+@pytest.mark.parametrize('params', [{'project': True}, {'names': ['Run']}])
+def test_no_file_dragged_out_is_named_as_unsaved_work_is(state, name, params):
+    opened, _own = state
+    opened.project.name = name
+    opened.project.rename('Run', name.strip(' .'))
+    if 'names' in params:
+        params = {'names': [name.strip(' .')]}
+    (path,) = projects.drag_out(opened, params)
+    assert os.path.basename(path).casefold() == 'run-recovery.hforge'
+
+
 @pytest.mark.parametrize('params, words', [
     ({}, 'one of them'),
     ({'project': True, 'names': ['Run']}, 'one of them'),

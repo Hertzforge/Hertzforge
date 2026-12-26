@@ -242,6 +242,13 @@ Analysis module writes, and the validation and repair apply as for any import, s
 from too few averages, or combined from several records in a way that broke its definiteness, is
 caught before the test.
 
+A reference that came with an opened setup or a seed is held for that setup's controls, by their node and
+direction (by name where a row states neither), in order. If the channel table's controls become others, or
+change their order, the reference is not sent. The tab then lists each control it was given for beside the
+one it would go to. Open the setup or take the seed again, or press **Keep It for These Controls**. An
+imported reference is imported again after such a change. The **Reference Preview** of a held
+reference is drawn when the setup is checked, on the run's own lines, for the first two controls.
+
 ## Identification
 
 Identify at the Start of the Run, or Start From a Stored Model (see "Starting From a Stored Model"
@@ -366,7 +373,7 @@ lines while every band is on its reference.
 How much is too much is a percent of the lines (or bands) judged on the control, those with an
 abort line on either side, 10 % by default, or a fixed count. A percent is rounded up and is at
 least 1, so 10 % is 12 of 120 lines, 3 of 25 bands and 1 of 3. The trip's message gives both
-numbers, as in "Control 2 was outside its abort lines on 13 of 120 lines". Fewer than the count
+numbers, as in "103Z+ was outside its abort lines on 13 of 120 lines", the control by its label. Fewer than the count
 are reported in the alarm. The drive's cap divergence check keeps its own count of 10 lines
 whatever is set here.
 
@@ -605,9 +612,17 @@ The controller also ends a run on its own:
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
 | Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
-| Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
+| Drive voltage | A drive's rms beyond its abort level |
 | Kinematic and input overload | As in single-output Random |
 | Law fault | Too many unusable law calls in a row: the run ends in a controlled stop |
+
+No sample is sent to an output over its drive's peak level. Each loop's drive is clipped there when
+it is synthesized, and again on its way out, after the level ramp has scaled it, because a level that
+climbs during a loop raises a drive that was synthesized at the lower one. The second clip acts on the
+loop's own drive, on the drive that keeps the output fed between two loops, and on the drive ahead of
+a start from rest. The run's log says how many samples it held. The clip is not a trip: the run goes
+on. While the level climbs, the rms that is held against the abort level is the one the climb reaches
+by the end of the loop and of the drive fed after it.
 
 The error the divergence judgement reads depends on the law. For a law that controls every line it
 is each control's error line by line. The built-in band-average law sets one level per band and
@@ -758,7 +773,7 @@ stored from a test has none.
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
 | Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
-| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when

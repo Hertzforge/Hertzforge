@@ -10,9 +10,12 @@
 		workspaces: WorkspaceInfo[];
 		current: Workspace;
 		onselect: (ws: Workspace) => void;
+		/** Whether Specify is shown, for the menu at the foot, and what turns it on or off. */
+		specify: boolean;
+		onspecify: (on: boolean) => void;
 	}
 
-	let { workspaces, current, onselect }: Props = $props();
+	let { workspaces, current, onselect, specify, onspecify }: Props = $props();
 	let nav: HTMLElement;
 
 	function onKey(e: KeyboardEvent) {
@@ -42,7 +45,7 @@
 			</button>
 		{/each}
 	</nav>
-	<AppVersion />
+	<AppVersion {specify} {onspecify} />
 </div>
 
 <style>

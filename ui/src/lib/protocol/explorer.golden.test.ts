@@ -127,7 +127,7 @@ describe('Explorer goldens through the shell', () => {
 	it.skipIf(!has('response_explorer_configure.json'))('the Explorer configure result is a configured state with what the service derived', () => {
 		const res = (readJson('response_explorer_configure.json') as ResponseOk<ExplorerConfigureResult>).result;
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
-		expect(explorerLevelStatus(res.state).text).toBe('Set up, ready to start');
+		expect(explorerLevelStatus(res.state).text).toBe('Set up, not started');
 		const d = res.derived;
 		expect(Object.keys(d).sort()).toEqual(['band_hz', 'display', 'grid', 'pipeline_frames', 'pipeline_s', 'rise_s', 'stop_s', 'stop_wait_s', 'survey', 'sweep_max_oct_per_min']);
 		expect(d.grid.actual).toBe(false);

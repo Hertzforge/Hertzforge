@@ -37,6 +37,11 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core import names_said
+from hertzforge.core.ranges import digits, quantities_said
+
+from .descriptors import Resolved
+
 #: the system every view is computed in: nothing to convert
 DEFAULT = 'm-kg-N-s'
 
@@ -122,6 +127,15 @@ def words_system() -> Any:
     return _system(_WORDS.get())
 
 
+def shown() -> dict[str, Any]:
+    """The system the project is displayed in, as data: its name, and the unit a bare number of
+    each quantity a form asks for is read in."""
+    system = words_system()
+    return {'system': _WORDS.get(), 'bare_numbers_in': {
+        each: system.label_text(each)
+        for each in ('acceleration', 'velocity', 'length', 'force', 'mass')}}
+
+
 def words_in(dimension: str) -> tuple[str, float]:
     """(label, scale) for writing a value in SI of `dimension` in a
     sentence: the system's label, and what takes the value into it."""
@@ -129,10 +143,16 @@ def words_in(dimension: str) -> tuple[str, float]:
     return _label(system, dimension) or '', 1.0 / float(system.transform(dimension)[0])
 
 
+_POWER = re.compile(r'\((.+)\)\^([\d.]+)')
+
+
 def _change(unit: str | None, system: Any) -> tuple[float, float, str] | None:
     """(scale, offset, new label) taking a value in SI `unit` into
     `system`, or None when the unit is not one the map knows or does not
-    change."""
+    change. The damage of a fatigue spectrum, '(m/s²)^6', is a level to the power it names."""
+    power = _POWER.fullmatch(unit or '')
+    if power is not None and (of := _change(power[1], system)) is not None and not of[1]:
+        return of[0] ** float(power[2]), 0.0, f'({of[2]})^{power[2]}'
     dimension = dimension_of(unit)
     if dimension is None:
         return None
@@ -149,10 +169,13 @@ def _values(values: Any, change: tuple[float, float, str]) -> Any:
     return ((array - offset) / scale).astype(array.dtype, copy=False)
 
 
-def _axis(axis: dict, system: Any) -> tuple[float, float, str] | None:
-    change = _change(axis.get('unit'), system)
+def _axis(view: dict, key: str, system: Any) -> tuple[float, float, str] | None:
+    """The change of a view's axis, its unit renamed. The view is given an axis of its own: the
+    one it came with may be a module's, drawn with by every plot after this one, or another
+    view's of the same answer, and renamed there its values would be left as they are."""
+    change = _change(view[key].get('unit'), system)
     if change is not None:
-        axis['unit'] = change[2]
+        view[key] = {**view[key], 'unit': change[2]}
     return change
 
 
@@ -222,22 +245,25 @@ def quantities_of(name: str, quantities: set[str]) -> dict[str, dict[str, Any]]:
 
 def typed_lengths(params: Any, values: dict[str, Any], name: str, geometry: Any) -> dict[str, Any]:
     """`values` with each `length` param taken from the system `name` to meters, and each
-    `quantity` param to SI. An undefined geometry's numbers are its own, and pass as they are;
-    with no geometry (None) they are taken as the system's."""
-    if (geometry is not None and not geometry.units_defined) or name == DEFAULT:
+    `quantity` param to SI. An undefined geometry's lengths are its own numbers, and pass as
+    they are, and nothing else is read otherwise for it; with no geometry (None) they are taken
+    as the system's. A `quantity` the request left out is its default, which is in SI."""
+    if name == DEFAULT:
         return values
     system = _system(name)
     scale = float(system.transform('length')[0])
+    own = geometry is not None and not geometry.units_defined
 
     def scaled(found: re.Match) -> str:
         return found.group(1) or repr(float(found.group(2)) * scale)
 
-    out = dict(values)
+    typed = values.given if isinstance(values, Resolved) else set(values)
+    out = values.with_values(values) if isinstance(values, Resolved) else dict(values)
     for param in params:
-        if param.length:
+        if param.length and not own:
             held = out[param.name]
             out[param.name] = _TYPED.sub(scaled, held) if isinstance(held, str) else held * scale
-        elif param.quantity:
+        elif param.quantity and param.name in typed and not isinstance(out[param.name], str):
             out[param.name] = out[param.name] * float(system.transform(param.quantity)[0])
     return out
 
@@ -250,7 +276,12 @@ _SAID_STIFFNESS = re.compile(r'(?<![\w.])(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?
 
 def lengths_in_words(text: str, name: str) -> str:
     """`text` with each length said in meters, and each stiffness in N/m, said in the system
-    `name`, to four figures; a stiffness is said at its full precision, and rounded once here."""
+    `name`, to four figures; a stiffness is said at its full precision, and rounded once here. A
+    name in it stays as it was given (`names_said.kept`)."""
+    return names_said.outside(text, lambda said: _lengths_in_words(said, name))
+
+
+def _lengths_in_words(text: str, name: str) -> str:
     stiffness = quantities_of(name, {'force/length'})['force/length']
     if name != DEFAULT:
         length = length_of(name)
@@ -258,6 +289,118 @@ def lengths_in_words(text: str, name: str) -> str:
             lambda found: f'{float(found.group(1)) / length["to_si"]:.4g} {length["unit"]}', text)
     return _SAID_STIFFNESS.sub(
         lambda found: f'{float(found.group(1)) / stiffness["to_si"]:.4g} {stiffness["unit"]}', text)
+
+
+def quantities_in_words(text: str, name: str) -> str:
+    """`text` with each acceleration, velocity, length, force and mass said in SI said in the
+    system `name`, to four figures, so that a sentence has the unit of the table beside it."""
+    system = _system(name)
+
+    def shown(value: str, unit: str, dimension: str) -> str:
+        label, scale = _label(system, dimension), float(system.transform(dimension)[0])
+        # a number in the unit it is shown in already is left as it was written
+        return f'{value} {unit}' if scale == 1.0 or label is None \
+            else f'{digits(float(value) / scale)} {label}'
+    return quantities_said(text, shown)
+
+
+def as_shown(text: str) -> str:
+    """`quantities_in_words` in the system the running operation's sentences are in."""
+    return quantities_in_words(text, _WORDS.get())
+
+
+def reasons_in(answer: Any, name: str) -> Any:
+    """What a Suggest answers, or several of them, with each `reason` in the system `name`."""
+    if isinstance(answer, dict):
+        return {key: quantities_in_words(each, name) if key == 'reason' and isinstance(each, str)
+                else reasons_in(each, name) for key, each in answer.items()}
+    return [reasons_in(each, name) for each in answer] if isinstance(answer, list) else answer
+
+
+def _words_of(views: list[dict], said: Callable[[str], str]) -> None:
+    """Put the words of readings and tables through `said`, in place."""
+    for view in views:
+        if view.get('view') == 'reading':
+            for row in view['rows']:
+                if isinstance(row['value'], str) and row.get('unit') is None:
+                    row['value'] = said(row['value'])
+        elif view.get('view') == 'table':
+            _words_of([under for under in view.get('nested') or () if under], said)
+            # a value a form opens with again is its own, beside the words that show it
+            kept = {k for k, heading in enumerate(view['columns'])
+                    if 'Param' in view['columns'] and heading != 'Shown'}
+            view['rows'] = [[said(cell) if isinstance(cell, str) and k not in kept else cell
+                             for k, cell in enumerate(row)] for row in view['rows']]
+
+
+#: the columns whose digits past the fourth are read: a time on a record's clock is a place in it,
+#: and a tone, in a table that classes them, is told from the next record's by hundredths of a hertz
+EXACT, EXACT_OF_TONES = re.compile(r'\[s\]$'), re.compile(r'\[(?:s|Hz)\]$')
+_DECIMAL = re.compile(r'-?\d+\.\d+(?:e[+-]?\d+)?')
+
+
+#: the workspaces whose operations say levels in sentences, which their modules write in SI
+SAYS_LEVELS = ('specify', 'shock', 'sine')
+
+
+def levels_in_words(views: list[dict], name: str) -> list[dict]:
+    """The words of an answer in the system `name`, but for a table typed into; the views."""
+    _words_of([view for view in views if not view.get('edit')],
+              lambda text: quantities_in_words(text, name))
+    for view in views:
+        if view.get('view') == 'spectrum' and view.get('title'):
+            view['title'] = quantities_in_words(view['title'], name)
+    return views
+
+
+def said_as_specify_says(views: list[dict], name: str) -> list[dict]:
+    """The words of a Specify answer in the system `name`, whichever module wrote them, and each
+    cell that is a number to four figures (`core.ranges.digits`); the views, for chaining. A
+    column typed into, a value a form opens with again and a column of `EXACT` keep
+    theirs. A column blank in every row is left out."""
+    _words_of([view for view in views if view.get('edit')],
+              lambda text: quantities_in_words(text, name))
+    levels_in_words(views, name)
+    for view in views:
+        if view.get('view') != 'table' or 'Param' in view['columns'] or view.get('edit'):
+            continue
+        exact = EXACT_OF_TONES if 'Class' in view['columns'] else EXACT
+        rounded = [k for k, heading in enumerate(view['columns']) if not exact.search(heading)]
+        for row in view['rows']:
+            for k in rounded:
+                if k < len(row) and isinstance(row[k], str) and _DECIMAL.fullmatch(row[k]) \
+                        and not names_said.is_name(row[k]):
+                    row[k] = digits(float(row[k]))
+    _leave_out_blank_columns(views)
+    return views
+
+
+#: the headings by which a screen finds a table it reads by its columns, and not a person: one
+#: with all of any of these keeps every column it has, blank or not
+READ_BY_HEADING = tuple(map(frozenset, (
+    ('Stage', 'State', 'Operations'), ('Object', 'Of', 'Class', 'Step'),
+    ('Stage', 'Finding', 'Default action'), ('Step', 'Stage', 'Done'),
+    ('Step', 'Parameter', 'Chosen by'), ('Step', 'Fact', 'Shown'), ('Operation', 'Sources'),
+    ('Step', 'Operation', 'Not by itself'), ('Was step', 'What became of it'),
+    ('Param', 'Opens with', 'Said'), ('Source', 'Its name', 'The project\'s name'),
+    ('Stage', 'Finding', 'Superseded by step'), ('Stage', 'Matters', 'Finding', 'What clears it'),
+    ('Specification', 'Event', 'Revision', 'Now'), ('Event', 'Specified as', 'Status', 'Needs'),
+    ('Stage', 'Done', 'Made', 'Because'), ('Stage', 'Finding', 'What clears it', 'Can be accepted'),
+    ('Object', 'Revision', 'Now'), ('Step', 'Result', 'Why'))))
+
+
+def _leave_out_blank_columns(views: list[dict]) -> None:
+    """Take out of each table a person reads the columns with nothing in any row, in place. A table
+    typed into, picked from or marked by its columns' places keeps them."""
+    for view in views:
+        if view.get('view') != 'table' or not view['rows'] \
+                or any(view.get(each) for each in ('edit', 'select', 'marks')) \
+                or any(each <= set(view['columns']) for each in READ_BY_HEADING):
+            continue
+        _leave_out_blank_columns([under for under in view.get('nested') or () if under])
+        kept = [k for k in range(len(view['columns'])) if any(row[k] != '' for row in view['rows'])]
+        view['columns'] = [view['columns'][k] for k in kept]
+        view['rows'] = [[row[k] for k in kept] for row in view['rows']]
 
 
 def say_lengths(views: list[dict], name: str) -> None:
@@ -412,22 +555,26 @@ def convert(views: list[dict], name: str) -> list[dict]:
     for view in views:
         kind = view.get('view')
         if kind == 'spectrum':
-            x = _axis(view['x'], system)
-            y = _axis(view['y'], system)
+            x = _axis(view, 'x', system)
+            y = _axis(view, 'y', system)
             for line in view['series']:
                 if x is not None:
                     line['x'] = _values(line['x'], x)
                     if 'edges' in line:
                         line['edges'] = _values(line['edges'], x)
-                if y is not None:
-                    line['y'] = _values(line['y'], y)
+                # a curve of a view whose curves have no unit in common carries its own
+                own = _change(line['unit'], system) if 'unit' in line else y
+                if own is not None:
+                    line['y'] = _values(line['y'], own)
+                    if 'unit' in line:
+                        line['unit'] = own[2]
             if x is not None:
                 for region in view.get('regions', []):
                     region['x0'] = float(_values(region['x0'], x))
                     region['x1'] = float(_values(region['x1'], x))
         elif kind == 'scatter':
             for axis in ('x', 'y'):
-                change = _axis(view[axis], system)
+                change = _axis(view, axis, system)
                 if change is not None:
                     view[f'{axis}_values'] = _values(view[f'{axis}_values'], change)
         elif kind == 'reading':
@@ -451,8 +598,8 @@ def convert(views: list[dict], name: str) -> list[dict]:
         elif kind == 'shape3d':
             _shape(view, system)
         elif kind == 'waterfall':
-            x = _axis(view['x'], system)
-            z = _axis(view['z'], system)
+            x = _axis(view, 'x', system)
+            z = _axis(view, 'z', system)
             if x is not None:
                 view['x_values'] = _values(view['x_values'], x)
                 view['x_range'] = [float(_values(v, x)) for v in view['x_range']]

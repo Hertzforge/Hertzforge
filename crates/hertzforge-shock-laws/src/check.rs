@@ -43,6 +43,10 @@ pub const CHECK_DRIVE_ABORT_V: f64 = 20.0;
 /// The check runs' identification drive, volts rms: an eighth of the pulse's
 /// peak, the bench's ratio (0.05 V rms for a 0.4 V pulse).
 pub const CHECK_SYSID_DRIVE_VRMS: f64 = 0.125;
+/// The check runs' identification block, points. Its own value, not the
+/// default a test starts from: the check's cases and records are at this block,
+/// and a change to that default must not change what a law is held to.
+pub const CHECK_SYSID_NFFT: usize = 2048;
 
 /// The version of the classical check written into its records. A change to
 /// the plant set or to the rules changes it.
@@ -338,6 +342,7 @@ pub fn classical_check_config(case: ClassicalCheckCase, fs_hz: f64) -> Classical
     let mut control = ClassicalControl::new(fs_hz, CHECK_DRIVE_CEILING_V, CHECK_DRIVE_ABORT_V);
     control.review_hold = false;
     control.sysid.drive_rms = CHECK_SYSID_DRIVE_VRMS;
+    control.sysid.nfft = CHECK_SYSID_NFFT;
     cfg.control = Some(control);
     cfg
 }

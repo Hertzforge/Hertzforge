@@ -3,6 +3,8 @@ client needs for it, and anything unclassed is refused to agents (`agent_levels`
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from hertzforge.recipes.service import RECIPE_METHODS
@@ -77,3 +79,31 @@ def test_a_level_below_the_methods_is_refused_and_one_at_it_is_not():
     agent_levels.admit(agent_levels.PLAN, 'a', 'recipe.run', {})
     with pytest.raises(ProtocolError, match="a person's alone"):
         agent_levels.admit(agent_levels.RUN, 'a', 'runs.delete', {})
+
+
+OBSERVED = sorted(op for op, level in agent_levels.OPERATIONS.items()
+                  if level == agent_levels.OBSERVE)
+
+
+@pytest.mark.parametrize('op', OBSERVED)
+def test_an_observe_operation_runs_at_observe(op):
+    """As the guide's table of levels says, with the seat or without it, since it only reads."""
+    given = {'op': op, 'params': {}}
+    for holds in (True, False, None):
+        agent_levels.admit(agent_levels.OBSERVE, 'a', 'op.run', given, holds)
+    served = next(each for each in OPERATIONS if each.id == op)
+    assert not served.edits
+
+
+def test_every_observe_operation_is_in_the_guide():
+    guide = (Path(__file__).parents[2] / 'docs' / 'specify-agents.md').read_text('utf-8')
+    row = next(line for line in guide.splitlines() if line.startswith('| 0 Observe'))
+    assert OBSERVED and [each.title for each in OPERATIONS
+                         if each.id in OBSERVED and each.title not in row] == []
+
+
+def test_an_operation_over_observe_is_refused_at_observe():
+    for op, level in agent_levels.OPERATIONS.items():
+        if level != agent_levels.OBSERVE:
+            with pytest.raises(ProtocolError):
+                agent_levels.admit(agent_levels.OBSERVE, 'a', 'op.run', {'op': op, 'params': {}})

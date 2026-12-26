@@ -10,7 +10,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { readyNote } from '$lib/acquire/words';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from './setupFlow';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '$lib/acquire/ChannelTable.svelte';
 	import ControlEditor from '$lib/acquire/ControlEditor.svelte';
@@ -70,30 +70,26 @@
 
 	const setupErrors = $derived(tabs.reduce((n, t) => n + t.errors, 0));
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
-	const proceedWhy = $derived.by(() => {
-		if (!acq.isController || acq.isLive) return null;
-		if (acq.pending) return acq.pending;
-		if (setupErrors > 0) return `Fix the ${setupErrors === 1 ? 'error' : `${setupErrors} errors`} in the setup first.`;
-		if (acq.tableErrorCount > 0) return 'Fix the channel table first.';
-		return null;
-	});
-	const flowNote = $derived.by(() => {
-		if (acq.isLive) return { tone: 'info', text: 'The run is live; the setup is locked until it ends.' };
-		if (!acq.isController) return { tone: 'info', text: 'Observing: the setup the service holds is shown.' };
-		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (acq.setupStatus === 'applied' && !acq.model.missing) return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: acq.model.missing ? 'warn' : 'info', text: readyNote(tabs, acq.model.missing) };
-	});
+	const proceedWhy = $derived(proceedHold(acq, tabs, acq, acq.pending ?? (setupErrors === 0 && acq.tableErrorCount > 0 ? 'Fix the channel table first.' : null)));
+	/** Why Run in the header waits: a run the service holds can be looked at whatever this setup lacks. */
+	const runWhy = $derived(runHold(acq, tabs, acq, acq.pending ?? (setupErrors === 0 && acq.tableErrorCount > 0 ? 'Fix the channel table first.' : null)));
+	const flowNote = $derived(flowNoteOf(acq, tabs, acq, proceedWhy, undefined, acq.model.missing));
 	let proceeding = $state(false);
 
 	/** Setup to Run: apply the setup if this screen holds control and it changed, then show the run. */
-	async function proceed() {
-		if (proceedWhy || proceeding) return;
-		if (acq.isController && !acq.isLive && acq.setupStatus !== 'applied' && acq.actions.apply.enabled) {
+	async function proceed(fresh = false) {
+		if ((fresh ? proceedWhy : runWhy) || proceeding) return;
+		if (appliesFirst(acq, fresh)) {
 			proceeding = true;
 			const ok = await acq.apply();
 			proceeding = false;
 			if (!ok) return;
+		}
+		// the footer's Proceed is to the next run, not to the one that ended
+		else if (fresh && opensNew(acq)) {
+			proceeding = true;
+			await acq.reset();
+			proceeding = false;
 		}
 		acq.tab = 'live';
 	}
@@ -163,8 +159,8 @@
 		name="Random"
 		step={running ? 'run' : 'setup'}
 		onsetup={toSetup}
-		onrun={proceed}
-		runWhy={proceedWhy}
+		onrun={() => proceed()}
+		{runWhy}
 		onleave={tests.canLeave ? () => tests.toChooser() : null}
 		onconfigure={() => tests.toConfigure()}
 		{reason}
@@ -172,8 +168,8 @@
 		{abortKeys}
 		bind:heading
 	/>
-	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices"><div class="float"><Notices {acq} /></div></div>
+	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
+	<div class="notices" class:clear={!running}><div class="float"><Notices {acq} /></div></div>
 
 	{#if !running}
 	<div class="tabs" role="tablist" aria-label="Acquire and control sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
@@ -255,7 +251,7 @@
 				Apply Setup
 			</button>
 		{/if}
-		<button class="btn" class:primary={!acq.model.holding} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Show the run: the display pages, the level and the run\'s numbers.'} onclick={proceed}>
+		<button class="btn" class:primary={!acq.model.holding} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Show the run: the display pages, the level and the run\'s numbers.'} onclick={() => proceed(true)}>
 			Proceed to Run
 			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 		</button>
@@ -283,8 +279,8 @@
 		gap: 2px;
 		margin: var(--sp-3) var(--sp-5) 0;
 		border-bottom: 1px solid var(--line-2);
-		overflow-x: auto;
-		scrollbar-width: none;
+		/* a second row before a tab nobody can see */
+		flex-wrap: wrap;
 	}
 
 	.tabs button {
@@ -390,6 +386,8 @@
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
+		/* what a seed's buttons, held to its foot, go down past to stand on its very edge */
+		--foot: var(--sp-6);
 	}
 
 	/* the section stands clear of the setup file bar over it */
@@ -405,6 +403,20 @@
 		position: relative;
 		height: 0;
 		z-index: 40;
+	}
+
+	.notices.clear {
+		height: auto;
+	}
+
+	.notices.clear .float {
+		position: static;
+		margin: 0 auto;
+		transform: none;
+	}
+
+	.notices.clear .float:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
 	}
 
 	.float {

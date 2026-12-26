@@ -75,8 +75,9 @@ jobs:
     # The core suite takes about eight minutes on four workers on a recent
     # Mac; hosted runners take several times that. The job has run from 33 to
     # over 45 minutes on the same code, so the limit leaves room for a slow
-    # runner.
-    timeout-minutes: 60
+    # runner. The Specify tests roughly doubled the suite (about 12,200 tests to
+    # about 25,200), and the limit went from 60 to 100 with them.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +136,11 @@ jobs:
         env:
           SCOPE: ${{ matrix.python-version == '3.14'
                      && '--cov=hertzforge --cov-report=' || '--ignore=tests/service' }}
+          # glibc gives each thread that allocates an arena of its own and keeps what
+          # each was freed. The service's work runs on threads, so a test worker held
+          # 2.3 to 4.6 GB where it holds 1.8 to 2.7 with two arenas, and four of them
+          # ran a 16 GB runner out of memory. No effect off Linux.
+          MALLOC_ARENA_MAX: '2'
         run: python -m pytest tests -q -n auto --durations=20 -m "not slow and not timing" $SCOPE
       - name: Coverage
         if: matrix.python-version == '3.14'
@@ -176,7 +182,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The limit counts the wait for a runner, and macOS runners are few: queue
     # runs sat over half an hour waiting and were cut off with no step run.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 120 || 30 }}
+    # The service tests went from about 2,200 to about 12,800 with the Specify
+    # operations, six times the running time, and the limits went from 120 and 30
+    # to 180 and 60 with them.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 180 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -201,6 +210,10 @@ jobs:
       - name: Fetch the plate test data at the release the core came from
         run: bash scripts/fetch_testdata.sh
       - name: Test
+        env:
+          # as in the package job: two allocator arenas a process, so that four
+          # workers stay inside a hosted runner's 16 GB
+          MALLOC_ARENA_MAX: '2'
         run: python -m pytest tests/service -q -n 4 --dist loadgroup -m "not timing"
       - name: Test the timing tests, one at a time
         # Tests marked `timing` assert a wall-clock bound (event-loop latency),

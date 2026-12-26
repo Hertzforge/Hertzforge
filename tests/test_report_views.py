@@ -21,6 +21,8 @@ import pytest
 from conftest import fixture_path
 
 import hertzforge
+from hertzforge.core.data import Specification
+from hertzforge.core.report import Report
 from hertzforge.report.views import axis_of, block_views, page_blocks
 from hertzforge.service import frames
 
@@ -136,6 +138,48 @@ def test_control_channels_are_groups_with_their_limits_and_readouts():
         'reference', 'measured', 'abort', 'abort', 'tolerance']
     assert [r['status'] for r in a['readouts']] == ['pass', 'fail']
     assert [view['series'][i]['role'] for i in b['series']] == ['reference', 'measured']
+
+
+@pytest.mark.parametrize('lines', [False, True])
+@pytest.mark.parametrize('channels', [1, 2, 4])
+def test_every_limit_goes_by_its_own_name_and_dash(channels, lines):
+    """Whatever the number of channels: the upper abort limit is the one over the target."""
+    names = [f'{k + 1}Z+' for k in range(channels)]
+    level = np.outer(np.arange(1.0, channels + 1), [1.0, 2.0])
+    spec = Specification(
+        [20.0, 2000.0], level, response_dof=names, reference_dof=names,
+        warning_upper=2.0 * level, warning_lower=level / 2.0,
+        abort_upper=4.0 * level, abort_lower=level / 4.0,
+        ordinate_dim='acceleration**2/frequency', ordinate_unit='g**2/Hz')
+    report = Report('One', [{'kind': 'plot', 'source': 'Spec', 'mode': 'curves',
+                             'limit_lines': lines}])
+    (view,) = page_blocks(report, {'Spec': spec})[0]['views']
+    groups = view.get('groups') or [{'series': range(len(view['series']))}]
+    assert len(groups) == channels
+    if channels == 1 and not lines:
+        # one channel alone has its zones shaded instead
+        assert [each['kind'] for each in view['bands']] == ['warning', 'over', 'warning', 'under']
+        return
+    for group in groups:
+        target, *limits = (view['series'][k] for k in group['series'])
+        found = {each['name'].lower().replace(', ', ' ').replace('alarm', 'warning'): each
+                 for each in limits}
+        assert len(found) == len(limits) == 4
+        for name, times, dash in (('warning upper', 2.0, 'dashed'), ('abort upper', 4.0, 'dotted'),
+                                  ('warning lower', 0.5, 'dashed'), ('abort lower', 0.25, 'dotted')):
+            assert np.allclose(found[name]['y'] / target['y'], times, rtol=1e-3), name
+            assert found[name]['dash_name'] == dash
+            assert found[name]['role'] == ('abort' if 'abort' in name else 'tolerance')
+
+
+def test_a_tolerance_with_no_abort_beside_it_is_drawn():
+    spec = Specification([20.0, 2000.0], [[1.0, 1.0]], response_dof=['1Z+'],
+                         reference_dof=['1Z+'], warning_upper=[[2.0, 2.0]],
+                         ordinate_dim='acceleration**2/frequency', ordinate_unit='g**2/Hz')
+    report = Report('One', [{'kind': 'plot', 'source': 'Spec', 'mode': 'curves',
+                             'limit_lines': True}])
+    (view,) = page_blocks(report, {'Spec': spec})[0]['views']
+    assert [each['name'] for each in view['series'][1:]] == ['Alarm, upper']
 
 
 def test_a_synthesized_curve_follows_the_curve_it_models():

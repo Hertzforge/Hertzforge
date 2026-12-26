@@ -237,6 +237,18 @@ export function defaultDrive(): DriveSettings {
 	return { ceiling_vrms: 2, peak_v: 6, abort_vrms: null, shaker_text: '', moving_mass_lb: 0 };
 }
 
+/** What to know of the drives still at this screen's own ceilings, or null when each was set: they are low, and a reference that needs more holds at its prediction. */
+export function ceilingNote(drives: readonly { index: number }[], settings: Record<string, DriveSettings>): string | null {
+	const own = defaultDrive();
+	const left = drives.filter((r) => {
+		const s = settings[String(r.index)];
+		return !s || (s.ceiling_vrms === own.ceiling_vrms && s.peak_v === own.peak_v);
+	});
+	if (!left.length) return null;
+	const which = left.length === drives.length ? (left.length === 1 ? 'The drive is' : 'Every drive is') : `${left.length === 1 ? 'Channel' : 'Channels'} ${left.map((r) => r.index).join(', ')} ${left.length === 1 ? 'is' : 'are'}`;
+	return `${which} at this screen's starting ceiling, ${own.ceiling_vrms} V rms and ${own.peak_v} V peak. If the reference needs more, the run holds at its prediction and drives nothing: set what each amplifier and shaker may take.`;
+}
+
 export function defaultControl(d: MimoDraft): ControlSettings {
 	return { alarm_db: [...d.reference.alarm_db] as BandDb, abort_db: [...d.reference.abort_db] as BandDb };
 }
@@ -717,7 +729,7 @@ export function sectionOf(key: string): MimoSection {
 // ---------------------------------------------------------------------------------------------
 // What the editor can say before anything is sent
 
-const NUMBER = 'Enter a number.';
+export const NUMBER = 'Enter a number.';
 const WHOLE = 'Enter a whole number.';
 
 function add(map: FieldErrors, key: string, message: string) {

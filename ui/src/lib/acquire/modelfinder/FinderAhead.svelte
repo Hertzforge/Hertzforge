@@ -222,37 +222,38 @@
 		stroke-width: 2.4;
 	}
 
+	/* the four tokens that stay furthest apart in both themes, also without red, green or blue */
 	.response_limits {
-		stroke: #d0602a;
+		stroke: var(--series-reference);
 	}
 
 	/* never on .notch: a fill there would hide its hatch */
 	.ground.response_limits {
-		fill: #d0602a;
+		fill: var(--series-reference);
 	}
 
 	.widened_dips {
-		stroke: #3d8fd1;
+		stroke: var(--series-measured);
 	}
 
 	.ground.widened_dips {
-		fill: #3d8fd1;
+		fill: var(--series-measured);
 	}
 
 	.neighbor_bound {
-		stroke: #d98a00;
+		stroke: var(--series-tolerance);
 	}
 
 	.ground.neighbor_bound {
-		fill: #d98a00;
+		fill: var(--series-tolerance);
 	}
 
 	.growth_cap {
-		stroke: #8290a0;
+		stroke: var(--series-run-reference);
 	}
 
 	.ground.growth_cap {
-		fill: #8290a0;
+		fill: var(--series-run-reference);
 	}
 
 	.ground.ground {

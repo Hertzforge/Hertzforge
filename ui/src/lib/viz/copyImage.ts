@@ -93,6 +93,9 @@ export interface Box {
 	bottom: number;
 }
 
+/** What a 3-D stage has over its canvas and a copy of it needs to be read: a shaded span with no words says nothing. */
+export const OVER_STAGE = '.overlay, .note, .legend, .key, .marked';
+
 /** Where a canvas is on the page; one drawn only to be copied is nowhere on it, and stands at its own size. */
 export function shownBox(rect: Box & { width: number; height: number }, size: { width: number; height: number }): Box & { width: number; height: number } {
 	if (rect.width > 0 && rect.height > 0) return rect;
@@ -135,7 +138,7 @@ function marksOver(roots: (Element | null | undefined)[]): (Mark & { box: Box })
 			if (text) {
 				const color = el instanceof SVGElement ? style.fill : style.color;
 				const anchor = el instanceof SVGElement ? 'left' : textStart(style.textAlign);
-				const x = anchor === 'right' ? r.right : anchor === 'center' ? (r.left + r.right) / 2 : r.left;
+				const x = anchor === 'right' ? r.right : anchor === 'center' ? (r.left + r.right) / 2 : r.left + (parseFloat(style.paddingLeft) || 0);
 				const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 				if (!transparent(color)) marks.push({ kind: 'text', x, y: (r.top + r.bottom) / 2, text, font, color, align: anchor, box });
 			}

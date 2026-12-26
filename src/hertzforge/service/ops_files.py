@@ -16,15 +16,18 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
+from . import bring_in, series_hold
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .parsing import parse_optional_picks
-from .projects import kind_of
+from .projects import kind_of, origin_notes
 from .protocol import core_refusals, not_found, refused
 from .waterfalls import unit_text
 
@@ -96,11 +99,15 @@ DELIMITER = Param('delimiter', 'Delimiter', 'enum', default='found', options=(
 DECIMAL = Param('decimal', 'Decimal point', 'enum', default='found', options=(
     Option('found', 'As found'), Option('.', 'Point (0.25)'), Option(',', 'Comma (0,25)')))
 TIME = Param('time_column', 'Time column (blank: as found; none: rows evenly sampled)',
-             'string', default='')
+             'string', default='', suggest='project.time_column')
 RATE = Param('sample_rate', 'Sample rate (0: as found)', 'number', default=0.0, min=0.0,
              step=1.0, unit='Hz')
 COLUMNS = Param('columns', 'Columns to read (names or numbers from 1; blank: all)', 'string',
                 default='')
+UNEVEN = Param('uneven', 'Rows missing from the time column', 'enum', default='missing', options=(
+    Option('missing', 'Keep the Gap as Missing Samples'),
+    Option('keep', 'Keep the File\'s Own Times'),
+    Option('refuse', 'Do Not Read the File')))
 NAMES = Param('names', 'Names, one per column read (blank: the header\'s)', 'string',
               default='')
 UNITS = Param('units', 'Units: one for all, one per column, or column=unit (blank: the '
@@ -143,7 +150,7 @@ def _added(project: Any, added: list[str], notes: list[str]) -> list[dict]:
         records = getattr(obj, 'num_records', None)
         said = kind_of(obj).replace('_', ' ')
         rows.append(v.row(name, f'{said}, {records} records' if records is not None
-                          else said, None, 'pass'))
+                          else said, None, 'info'))
     rows += [v.row('Note', note, None, 'warn') for note in notes]
     return rows
 
@@ -184,14 +191,17 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
     the path lacks it. A format that cannot write the object is refused,
     naming those that can. Shapes and data written to Exodus ride on a
     geometry, and an ESCDF file records `creator` as its creator."""
+    from hertzforge.core.made_from import marked
     from hertzforge.io import exporters
     from hertzforge.io import save as save_object
     from hertzforge.io.escdf_objects import SUFFIXES
-    from hertzforge.io.exporters import units_written
+    from hertzforge.io.exporters import keeps_comments, units_written
     from hertzforge.io.native import hforge_path
+    from hertzforge.report.standing import of_object
 
     name, chosen = params['object'], params['format']
     obj = project[name]
+    stands = of_object(project, name)
     # the records or modes picked under the object are the ones written, every one of an
     # object picked whole
     picked = None
@@ -199,19 +209,21 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
         if not hasattr(obj, 'kept'):
             raise refused(f'{name} is written whole: what is picked under it is not records '
                           'or modes')
-        count = obj.num_shapes if kind_of(obj) == 'shape_set' else obj.num_records
+        count = obj.num_shapes if hasattr(obj, 'num_shapes') else obj.num_records
         picked = parse_optional_picks(params['object_records'], count, 'record')
         obj = obj.kept(picked)
     if not params['path'].strip():
         raise refused('Export needs a path to write to, on the analysis service\'s machine')
     path = os.path.abspath(os.path.expanduser(params['path'].strip()))
     available = exporters(obj)
+    if chosen == NATIVE.value:
+        series_hold.written(project, [name])
     labels = {option.value: option.label for option in FORMAT.options}
     rows = [v.row('Object', f'{name}, a {kind_of(obj).replace("_", " ")}', None, 'info'),
             v.row('Format', labels[chosen], None, 'info')]
     if chosen == NATIVE.value:
         with core_refusals():
-            save_object(obj, path)
+            save_object(marked(obj, stands), path)
         written = hforge_path(path)
         units = 'SI, as stored'
     else:
@@ -247,8 +259,13 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
                            **extras)
         written = path
         units = units_written(chosen, system)
+    if stands:
+        told = chosen == NATIVE.value or keeps_comments(obj, written, chosen)
+        rows.append(v.row('Standing', f'{stands}. ' + (
+            'The file says so in the comment of each record' if told else
+            'A file of this kind has no place to say so: tell whoever it goes to'), None, 'warn'))
     declared = getattr(obj, 'units_defined', True)
-    rows += [v.row('Written', written, None, 'pass'),
+    rows += [v.row('Written', written, None, 'info'),
              v.row('Size', _size(written), 'bytes', 'info'),
              v.row('Units', units if declared else 'undefined, written as they stand',
                    None, 'info' if declared else 'warn')]
@@ -414,7 +431,7 @@ def import_rattlesnake_part(project: Any, params: dict[str, Any]) -> list[dict]:
     chosen = _channels(params['channels'], dofs)
     if chosen is not None:
         options['channels'] = chosen
-    added, notes = _noted(lambda: project.import_file(path, **options))
+    added, notes = _noted(lambda: bring_in.into(project, path, **options))
     kept = len(dofs) if chosen is None else len(rattlesnake._channel_rows(chosen, dofs))
     begin = 0.0 if start is None else float(start)
     end = 'the end' if stop is None else f'{float(stop):.4g} s'
@@ -451,9 +468,9 @@ def truncate_rattlesnake_file(project: Any, params: dict[str, Any]) -> list[dict
                            f'{start!r}, {stop!r})')
     begin = 0.0 if start is None else float(start)
     end = (last - 1) / rate
-    rows = [v.row('Written', target, None, 'pass'),
+    rows = [v.row('Written', target, None, 'info'),
             v.row('Size', _size(target), 'bytes', 'info'),
-            v.row('Span', f'{begin:.4g} to {end:.4g} s of {os.path.basename(path)}, its '
+            v.row('Span', f'{low_to_high(begin, end):.4g} s of {os.path.basename(path)}, its '
                   'clock starting at zero', None, 'info')]
     rows += [v.row(f'Samples kept, {variable}', float(count), '', 'info')
              for variable, count in kept.items()]
@@ -508,6 +525,9 @@ def _text_options(path: str, params: dict[str, Any]) -> tuple[Any, dict[str, Any
         out['time_column'] = False if time.lower() == 'none' else _key(time)
     if params['sample_rate'] > 0 and params['sample_rate'] != (layout.sample_rate or 0.0):
         out['sample_rate'] = float(params['sample_rate'])
+    # the reader's own is to refuse
+    if params['uneven'] != 'refuse':
+        out['uneven'] = params['uneven']
     if params['columns'].strip():
         out['columns'] = [_key(token) for token in _list(params['columns'])]
     if params['names'].strip():
@@ -523,6 +543,32 @@ def _text_options(path: str, params: dict[str, Any]) -> tuple[Any, dict[str, Any
         else:
             out['units'] = [token or None for token in tokens]
     return layout, out
+
+
+def clock_found(params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.time_column`: the column of the text file named that reads as time, and why it is
+    wanted; no value where none does."""
+    from hertzforge.io import delimited
+
+    path = _text(str(params.get('path') or ''))
+    layout, _options = _text_options(path, {
+        **{each.name: each.default for each in (DELIMITER, DECIMAL, TIME, RATE, UNEVEN, COLUMNS,
+                                                NAMES, UNITS)},
+        **{key: params[key] for key in ('delimiter', 'decimal') if params.get(key)}})
+    with core_refusals():
+        name = delimited.clock_of(path, layout)
+    if name is None:
+        return {'value': 'none', 'suggested': None,
+                'reason': 'No column of the file reads as time: rows missing from it cannot be seen'}
+    return {'value': name, 'reason': f'{name} reads as time. With it, rows missing from the file '
+                                     'are kept as missing samples; with none, they cannot be seen'}
+
+
+def _corrections(options: dict[str, Any]) -> list[dict]:
+    """The row of what was given in place of what the reader found; a gap kept is no correction."""
+    given = {key: value for key, value in options.items() if (key, value) != ('uneven', 'missing')}
+    return [v.row('Corrections', ', '.join(f'{key}={value!r}' for key, value in given.items()),
+                  None, 'info')] if given else []
 
 
 def _line(label: str, number: int) -> dict:
@@ -564,10 +610,7 @@ def text_preview(project: Any, params: dict[str, Any]) -> list[dict]:
     rows.append(v.row('Read', f'{count} channel{"s" * (count != 1)} at '
                       f'{history.sample_rate:.6g} samples per second', None, 'pass'))
     rows += [v.row('Note', note, None, 'warn') for note in notes]
-    if options:
-        rows.append(v.row('Corrections', ', '.join(f'{key}={value!r}'
-                                                   for key, value in options.items()),
-                          None, 'info'))
+    rows += _corrections(options)
 
     columns = v.table(f'Columns of {base}', ['Column', 'Name', 'Unit in the file'],
                       [[str(k + 1), name, unit or '']
@@ -605,14 +648,11 @@ def import_text(project: Any, params: dict[str, Any]) -> list[dict]:
     found; the notes the read gives are listed."""
     path = _text(params['path'])
     _layout, options = _text_options(path, params)
-    added, notes = _noted(lambda: project.import_file(path, **options))
+    added, notes = _noted(lambda: bring_in.into(project, path, named_for_file=True, **options))
     rows = [v.row('File', path, None, 'info')]
-    if options:
-        rows.append(v.row('Corrections', ', '.join(f'{key}={value!r}'
-                                                   for key, value in options.items()),
-                          None, 'info'))
+    rows += _corrections(options)
     return [v.reading(f'Imported {os.path.basename(path)}',
-                      rows + _added(project, added, notes))]
+                      rows + _added(project, added, [*notes, *origin_notes(project, added)]))]
 
 
 OPERATIONS = (
@@ -649,12 +689,12 @@ OPERATIONS = (
         id='project.text_preview', title='Preview Delimited Text', workspace='signals', everywhere=True,
         summary='The layout the reader finds in a text file, and the head of the file read '
                 'with the corrections given, as the import would read it.',
-        params=(TEXT, DELIMITER, DECIMAL, TIME, RATE, COLUMNS, NAMES, UNITS),
+        params=(TEXT, DELIMITER, DECIMAL, TIME, RATE, UNEVEN, COLUMNS, NAMES, UNITS),
         outputs=('reading', 'table', 'table', 'spectrum'), run=text_preview),
     Operation(
         id='project.import_text', title='Import Delimited Text', workspace='signals', everywhere=True,
         summary='Import a text file as a time history, with the layout the reader found '
                 'corrected where it is wrong.',
-        params=(TEXT, DELIMITER, DECIMAL, TIME, RATE, COLUMNS, NAMES, UNITS),
+        params=(TEXT, DELIMITER, DECIMAL, TIME, RATE, UNEVEN, COLUMNS, NAMES, UNITS),
         outputs=('reading',), run=import_text),
 )

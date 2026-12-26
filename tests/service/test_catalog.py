@@ -47,7 +47,15 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.expand_modes',
          'project.compare_time_histories', 'project.geometry_from_motion',
          'project.remove_internal_nodes', 'project.octave_bands',
-         'project.compute_element_stress', 'project.compare_element_stresses'), 'keep')
+         'project.compute_element_stress', 'project.compare_element_stresses',
+         'project.combine_sources', 'project.shape_profile',
+         # mission and damage
+         'project.life_damage', 'project.damage_test', 'project.compress_test',
+         'project.damage_test_margin',
+         # every stage by its own rules
+         'project.run_all_stages', 'project.bring_up_to_date',
+         # a count of breakpoints chosen from the list of them
+         'project.derive_specification', 'project.field_limit'), 'keep')
     for op in catalog['operations']:
         named = {param['name']: param for param in op['params']}
         if 'commits' in op:
@@ -104,7 +112,7 @@ def test_workspaces_and_outputs(catalog):
     assert by_id['project.fit_modes']['outputs'] == ['shape3d', 'reading']
     assert by_id['project.fit_modes']['modules'] == ['modal']
     assert by_id['project.waterfall']['workspace'] == 'signals'
-    assert by_id['project.waterfall']['outputs'] == ['waterfall']
+    assert by_id['project.waterfall']['outputs'] == ['waterfall', 'reading']
     assert 'shock' in by_id['project.waterfall']['modules']
     assert by_id['project.mode_shapes']['outputs'] == ['shape3d']
 

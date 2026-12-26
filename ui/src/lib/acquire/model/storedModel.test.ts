@@ -67,6 +67,7 @@ describe('choosing and loading', () => {
 		const { acq, model, sent } = await screen(LOAD);
 		fill(model);
 		expect(acq.actions.start.reason).toBe('Load the stored model first, on the Control & Limits tab.');
+		expect(acq.model.host.places.article).toBe('on the Run Record tab');
 		model.draft.mode = 'step';
 		expect(await model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['random.model.load']);
@@ -240,6 +241,8 @@ describe('the words', () => {
 
 	it('says which refresh a run starts from, and nothing when there is none', () => {
 		expect(refreshWords(undefined)).toBeNull();
+		expect(refreshWords({ used: null, problem: null }, 'step')).toBe('The run starts from the model as it was measured.');
+		expect(refreshWords({ used: null, problem: null }, 'compare')).toBe('The run is compared with the model as it was measured.');
 	});
 
 	it('knows a mode the test type does not offer from one that waits', () => {

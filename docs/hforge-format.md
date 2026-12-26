@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8 or 9   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -39,9 +39,12 @@ is read and no longer written. Schema 7 adds the time comparison (`time_comparis
 and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
 stamped 8. Schema 9 adds the article model (`article_model/`, below), and only
-a file holding one is stamped 9. Schema 10 adds the element stress
-(`element_stress/`, below) and the comparison of two (`stress_comparison/`,
-below), and only a file holding one of them is stamped 10.
+a file holding one is stamped 9. Schema 10 adds the service life (`environment/`,
+below), the record of a derivation from one (`derivation/`, below), the
+tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
+and only a file holding one of them is stamped 10. Schema 11 adds the element
+stress (`element_stress/`, below) and the comparison of two
+(`stress_comparison/`, below), and only a file holding one of them is stamped 11.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -69,8 +72,9 @@ every earlier file starts with the first release that is not an alpha.
 A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
-`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`,
-`article_model/`, `element_shapes/`, `element_stress/`, `stress_comparison/` or
+`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
+`article_model/`, `tailoring_policy/`, `test_series/`, `element_shapes/`, `element_stress/`,
+`stress_comparison/` or
 `scan/`. The loader recognizes the file by
 the group it finds.
 
@@ -100,7 +104,13 @@ root attributes:
                       staleness check compares against. Optional key
                       "source_print", the digest of the source's values
                       when the fingerprint holds settings only; absent,
-                      only the settings are compared
+                      only the settings are compared. Optional key
+                      "others_print", the digest of the values of every
+                      source of a derived specification but the first;
+                      absent, only the first is compared
+    display_units     optional, the name of the unit system the project
+                      was shown in when it was saved; the values are in
+                      SI whatever it says
     projections       optional JSON, how the DOFs of pairs of shape
                       sets on two geometries, or of a shape set and a
                       geometry it is not on, are mapped onto each
@@ -115,6 +125,17 @@ root attributes:
                       measured directions decide. A "method" a file
                       written by an earlier version holds is not read
 
+A project that holds an object made outside a derivation from what a
+derivation made has one dataset at the root (absent otherwise):
+
+    made_from         JSON, one string: {name: [{"name", "sha256",
+                      "derivation"}, ...], ...}, for each such object the
+                      products it was made from, the hash of what each
+                      held and the derivation that made it, by which it
+                      is stale when they are. Optional key "removed",
+                      true where that derivation was taken out of the
+                      project
+
 A project whose data index holds anything also has one dataset at the
 root (absent otherwise):
 
@@ -126,7 +147,9 @@ root (absent otherwise):
                       "objects" (the names read from the file),
                       "indexed", "status" ("matches", "changed" or
                       "not found"), "checked" and "found" (the last
-                      check), and "text" (an attached text file's
+                      check), "read_as" (what full scale was taken
+                      to read, "50 g", of a file of shares of it),
+                      and "text" (an attached text file's
                       contents). A dataset rather than an attribute
                       because an attached file's text can pass the
                       64 KiB an HDF5 attribute holds
@@ -362,7 +385,9 @@ this same attribute, and it is read as a time comparison.
 ## `shapes/`
 
     attrs   mass_unit ('' = undeclared), unscaled (no drive point, so
-            the modal masses are a convention, not a measurement)
+            the modal masses are a convention, not a measurement),
+            source ('SIM' or 'HARDWARE' as in `data/`; absent when not
+            known)
     dsets   frequency, damping, shape_matrix (modes × DOFs, complex
             where a source carried complex modes), modal_mass
             (complex where measured), coordinate, comment, description
@@ -382,7 +407,8 @@ elasticity that makes it stress
 centroid (point 0) or at one of the points of the volume rule its
 stiffness was integrated with (points 1 on).
 
-    attrs   mass_unit and length_unit ('' = undeclared), comment
+    attrs   mass_unit and length_unit ('' = undeclared), comment,
+            source (as in `shapes/`)
     dsets   frequency, damping          one per mode
             element, point              int64, one per stress point
             xyz                         stress points × 3, global, m
@@ -417,8 +443,7 @@ band.
     attributes
       band        float64 (2,), the band summed over, Hz
       comment     one line, what it was read from
-      source      optional, 'SIM' when the response came from a simulated
-                  run
+      source      'SIM' or 'HARDWARE' as in `data/`; absent when not known
     datasets
       element     (elements,) integer, the element ids
       xyz         float64 (elements, 3), each element's centroid
@@ -442,7 +467,8 @@ both hold.
       judged         how many elements the scores cover
       unmatched      integer (2,), how many of the test's elements, and of
                      the field's, the other does not hold
-      source         optional, 'SIM' when either stress has it
+      source         'SIM' when either stress is, 'HARDWARE' when both are;
+                     absent otherwise
     datasets
       element        (matched,) integer, the test's element ids
       field_element  (matched,) integer, the field's
@@ -541,13 +567,15 @@ bands `alarm_below_db`, `alarm_above_db`, `abort_below_db` and
 
 ## `sine_specification/`, `sine_levels/`
 
-    sine_specification/  attrs: ordinate_dim, ordinate_unit, comment
+    sine_specification/  attrs: ordinate_dim, ordinate_unit, comment,
+                         source (as in `shapes/`)
                          dsets: response_dof, tone_order
                          tones/<k>/: attrs name, start_time; dsets
                          frequency, amplitude, phase, segment_type,
                          segment_rate, and any warning or abort limits
                          (the file's own breakpoints, per tone)
-    sine_levels/         attrs: sine_cycles (when set)
+    sine_levels/         attrs: sine_cycles (when set), source (as in
+                         `shapes/`)
                          dsets: tone_order; tones/<k>/ each an
                          ordinary data/ layout (the set only groups
                          them)
@@ -561,6 +589,19 @@ bands `alarm_below_db`, `alarm_above_db`, `abort_below_db` and
                   each [frequency, level, Q, band] with null where not
                   stated); dsets curve_frequency, curve_values (a
                   predicted curve, when there is one)
+
+A report's block for the chronology, and each finding in its findings register,
+may hold `acts`: a list of `{"act", "by", "name", "level", "at", "of"}` saying
+who accepted, discarded or wrote it (`by` is `person` or `agent`; `name`, and
+an agent's `level`, where known), when, and the SHA-256 of the canonical JSON of the
+words as they then stood. `log_discards`, beside the register, holds the
+findings a run log offered that were discarded, each with its `acts`, and
+`finding_removals` who removed a finding. A report's identity may hold acts of the same form:
+`named` (each person authorizing it), `acts` in `amends` and in `flash`, and `edits` (in the report
+editor). A file
+without `acts` was saved before they were kept, or changed by a script that did
+not say: who did it is not recorded, and is not to be read as a person. A `person` without a `name`
+is whoever used the station's own listener, and is written "at the station, not named".
 
 A report's blocks may include one of kind `prediction`, naming the
 predictions (`source`) and the measurement (`measured`) with the level
@@ -594,6 +635,10 @@ them when it is ''.
                       after_in_test, problems (a JSON list of strings)
                       dset log (one UTF-8 string: the snapshot, the
                       run log's own JSON Lines)
+
+A run log's entry may hold `entered_by`, `{"by", "name", "level", "at"}` as in a report's `acts`: who made the entry,
+beside `author`, the initials typed. It is inside the entry's hash. Without it, who entered it is not
+recorded.
 
 One test of a run log (`.hflog`, or an older `.vdlog`), frozen at
 entry `upto`: `log` holds the log's header line and the lines of the
@@ -681,13 +726,138 @@ run folder's `table.json` holds them.
 - `seed`: a part of it filled from an analysis object in the project,
   with the object's `name` as `object`, its SHA-256 as `checksum`, and
   what it filled as `fills`; `also` lists any second object it read
-  (`object` and `checksum`), as a Mixed Mode floor's tones.
+  (`object` and `checksum`), as a Mixed Mode floor's tones;
+  for an issued specification, `issued` names its environment, its
+  revision and its derivation record, and `marks` lists what it carries:
+  simulated data, a model's prediction or an inherited table.
 
 `origin_kind` repeats `origin.kind` so a browser of the file sees it.
 A run record's `setup.config` has the same form, so a setup opened from
 a run and a saved one are read the same way. Opening either fills a
 test's draft only: the draft is checked by the control service as one
 typed in, and nothing is armed by opening it.
+
+## `environment/`
+
+    environment/  attrs: title
+                  dsets (each one UTF-8 string):
+                    events           JSON, a list (below)
+                    specifications   JSON, a list (below)
+                    notes            plain text
+
+A service life: the events an article sees and what was issued from
+them. Each event is `{"name", "kind", "duration_s", "occurrences",
+"location", "sources", "chosen"}`. `kind` is `random`, `random_and_tones`, `shock`
+or `replication`; `duration_s` is one occurrence. Each source is
+`{"object", "class", "label", "inherited", "predicted", "sha256",
+"weight", "uncertainty_db", "unit", "chosen"}`: the object's name in the
+project, its class (`field`, `lab`, `model` or `table`), its
+measured-or-simulated label (null when not known), whether it said when
+it was added that it holds inherited or predicted levels, and the SHA-256
+of its content then. `unit` is the article or vehicle it was measured
+on, absent where that is not stated. `chosen` says who gave each value and when: `{value:
+{"by", "name", "approved_by", "at"}}`, for an event its `kind`,
+`duration_s`, `occurrences` and `location`, for a source its `class`,
+`weight`, `uncertainty_db` and `unit`; `by` is `person`, `agent` or `default`,
+and `name` and `approved_by` are there when there are any. `inherited`,
+`predicted` and `chosen` are absent from an entry written before they
+were kept, and a reader then says they are not known.
+
+Each specification issued is `{"name", "event", "revisions"}`, each
+revision `{"revision", "specification", "sha256", "record",
+"record_sha256", "by", "at"}`, the specification and its derivation
+record by name in the project and by hash. `record_sha256` is the
+record's own `sha256` when it was issued, so a record changed and hashed
+again no longer agrees with its environment.
+
+An object's SHA-256, here and in `derivation/`, is that of everything
+saving it writes, in a fixed order, its name left out: the digest a test
+setup's `origin` keeps.
+
+## `derivation/`
+
+    derivation/  attrs: schema ("hertzforge-derivation/1"), sha256 (only
+                        when issued)
+                 dsets (each one UTF-8 string):
+                   record    canonical JSON: keys sorted, no spaces
+                   aliases   JSON: {name recorded: name now}, for objects
+                             renamed since the record was issued
+
+`record` holds `schema`, `environment`, `event`, `event_held` (the event as
+the environment held it when issued), `revision` (null until issued),
+`supersedes`, `specification`, `issued`, `created`, `software`, `steps`
+and `acceptances`. `issued` has `by` and `at`, who issued it and when, and
+`at_station`, the name the person at the station gave, only where that is
+another than `by`. `supersedes` is `{"specification", "revision",
+"sha256"}` of the record a revision was started from, and, where that
+record was not as issued, also `intact` (false), `found` (its hash as it
+was) and `revised_by`. Each step is `{"stage", "operation",
+"params", "chosen", "reads", "produced", "note", "references", "at",
+"software"}`:
+`chosen` says for every parameter who chose it, `{"by": "person",
+"default" or "agent"}` with a `name` and, for an agent, `approved_by`
+(who approved the value) and `policy` (the signed policy it was made inside, by
+name and hash, which is nobody's approval of it) when there are any. A step may also have `quality`, a list of what the
+records it read were worth to it, each `{"record"}`, an object read, with
+any of `channels`, `share_used` and `share_valid` (0 to 1), `frames`,
+`frames_unmasked`, `equivalent_frames`, `repairs` (each with `kind`,
+`channel` and `samples`), `bands_not_valid` (`{channel: [[low, high],
+...]}`, Hz), `notes` and `findings` (what a check found of the record, each
+with `kind`, `severity`, `blocks`, `look` or `note`, where, how much and what
+is done about it; one that blocks holds an issue until a person accepts it).
+A tailoring's step may say there `controls`, the control set chosen with its
+largest `condition` number; `matched`, the gauges whose response the levels
+were taken from, with the most they moved, `up_db` and `down_db`; and
+`limit_channels`, for a test module to enforce, each `{"dof", "low", "high",
+"unit", "limit", "whose", "owner", "basis", "predicted"}`, with `limit` as
+`[[Hz, density], ...]` in the unit, a straight line between points and null
+where no density is known, and `predicted` the programmed notches it is
+expected to make, each `{"low", "high", "depth_db"}`. A step may also have
+`presets`, the named presets it used, each
+`{"name", "reference", "sets"}`, the reference blank for one with no
+published source. `reads` and `produced` list objects by `name` and
+`sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also
+with `param`, the parameter that names it (several on lines of their own),
+and, for a source of the event, the `class`, `inherited` and `predicted`
+its environment gave then. A read in a role of its own has `role`, in words
+(`laboratory low-level run, used for cross terms only`), and is no source of
+the event. An object renamed in the project since the step ran has `then`,
+the name it had when the step ran, which the comment of what the step made
+may hold; undoing a later step runs this one again under it. A step may have `environment`, `{"event",
+"sources"}`: the SHA-256, each of canonical JSON, of the event's `kind`,
+`duration_s`, `occurrences` and `location`, and of what the event said of
+each source it read, by name, without the name and `chosen`. It may have
+`linked`, the objects it could look up from those it read (a linked
+geometry, channel table or shape set), by `name` and `sha256`. A step
+without either does not say. An acceptance is `{"finding", "by", "text",
+"at"}`, and has `of`, the SHA-256 of what the finding was found in, where the
+finding's words name an object: it holds for that content only. One with `of`
+is taken along to the next revision, where `carried_from` is the revision it was
+given in. The first entry of each name and
+hash also has a `fingerprint`, `{"seed", "weights", "fields"}`, for a comparison within
+a tolerance when the hash differs: per place in the object as it would be
+saved (`path` for a dataset, `path@attribute` for an attribute), numbers as
+`shape` and `dtype` with every one of their `values` up to 32 of them, and
+beyond that `sampled` (the values at places the seed fixes), `not_finite` (a
+count), `min`, `max`, `sum` and `sum_abs` (of magnitudes for complex
+numbers, whose values are `[real, imaginary]`); a text as `text`, or its
+`text_sha256` past 200 characters. A number that is not finite is written as
+text. A longer array of whole numbers also has `values_sha256`, and one of
+real or complex numbers `not_finite_sha256`, where its values are not
+finite, and `projections`, one for each group of its rows: `values`,
+`sizes` and `logs`, four sums each of every value, of its magnitude and of
+its magnitude on a logarithmic scale times weights its position fixes
+(`weights` names how they are drawn, `hertzforge.core.fingerprint` how),
+and `rss` and `log_rss`, the root sum squares they are read against. A
+fingerprint without `projections` is a sample: a comparison that agrees by
+it confirms nothing. Times are ISO 8601, in UTC. A reader does not refuse
+an operation it does not know.
+
+`sha256` is that of `record`'s bytes when it was issued. A record that no
+longer has it opens, and says it was changed. It is a hash and not a
+signature: it shows accidental or casual change, and whoever can write
+the file can write another. It does not prove who issued a record, or that
+the approvals in it were given.
 
 ## `article_model/`
 
@@ -698,7 +868,11 @@ typed in, and nothing is armed by opening it.
                                    `model.bin`
                       ledger       JSON: the ledger of its checks
                       imported_by  optional JSON: who brought it into the
-                                   project
+                                   project, {"by", "name"}
+                      later_surveys
+                                   optional JSON: the surveys taken of the
+                                   article after the climb that made it
+                      brought      optional JSON: how it came by import
 
 A test article's measured response at rising levels, laid out in
 `docs/article-model.md`. Its header, arrays and ledger are kept as they
@@ -706,6 +880,78 @@ were read, so the model's content hash is checked in the project as it is
 in a folder. A model whose hash does not match still loads with the
 project, and is refused wherever it is read. A model never checked has a
 ledger with no entries.
+
+The SHA-256 a derivation or a test series records an object by leaves out the
+ledger, `imported_by`, `later_surveys` and `brought`: none of them changes
+what was measured.
+
+## `tailoring_policy/`
+
+    tailoring_policy/  dsets: held  UTF-8 string, JSON
+
+`{"format": "hertzforge-tailoring-policy/3", "by", "at", "basis",
+"classes"}`: who signed it and when, what it rests on, and what it says of
+each class of tailoring. Each class has a `state`, `not_allowed`,
+`with_person` or `without_person`, and its bounds, frequencies in Hz:
+
+- `feasibility`: `gauges`, those a control set may be chosen from, and
+  `response_share` and `drive_share`, the most of a gauge's limit and of the
+  station's that may be predicted.
+- `notches`: `bands`, each `{"low", "high", "owner", "limit_channel",
+  "deepest_db", "widest_octaves", "basis"}` (`high` null for every frequency
+  above, `limit_channel` null where no gauge enforces the notch, the depth in
+  dB of spectral density and the width between a notch's outer edges);
+  `most`, how many notches, or null; `never`, the bands no notch may reach
+  into, `[[low, high], ...]`.
+- `reference`: `bands`, each `{"low", "high", "coherence": [least, most],
+  "phase_deg": [first, last]}`.
+- `reshape`: `gauges`, those to be matched, and `bands`, each `{"low",
+  "high", "up_db", "down_db"}`. It is never `without_person`.
+
+The form `hertzforge-tailoring-policy/2` has the same members and was hashed
+another way. The older form, `hertzforge-tailoring-policy/1`, has `deepest_db`,
+`widest_octaves`, `most` and `never` for the whole specification in place of
+`classes`. It is read as one band of `notches` at every frequency, owned by
+who signed it, with the other classes at their defaults. Either is written
+again as it was, so its hash holds, and is signed again before a series is
+signed under it. [`series-files.md`](series-files.md) says how the hash is
+made.
+
+## `test_series/`
+
+    test_series/  dsets: held  UTF-8 string, JSON
+
+`{"format": "hertzforge-test-series/2", "title", "notes", "environment",
+"created", "software", "on_drifted", "on_compared", "run_by", "tests"}`.
+[`series-files.md`](series-files.md) gives every member, who writes it and
+which signature covers it. A test series saved on its own as JSON holds the
+same, with each setup whole. `tests` is in the order they are run, each with every one of `name`,
+`event`, `kind`, `specification` (`{"name", "object", "revision", "sha256"}`),
+`derivation` (`{"name", "sha256"}`), `controls`, `axis`, `control_law`,
+`levels` (`[{"db", "duration_s"}, ...]` in order, dB relative to the
+specification and never above 0), `required_s`, `article_model` (null, or
+`{"name", "model_hash", "level"}`), `pass_conditions` (texts), `source`,
+`note`, `module`, `start_mode`, `setup` (null, or `{"object", "sha256"}`) and
+`recipes` (each `{"name", "version", "digest"}`). What nobody has said is blank: a reader does not fill it in.
+
+Five more members are there only when the series has them.
+`earlier_signatures` are those a series of the form `/1` had, which cover
+nothing. `policy` is the
+tailoring policy it is held to, `{"name", "sha256"}`. `signatures` is a list,
+oldest first, each `phase` (`before_measuring` or `tailored_setups`), `by`,
+`at`, `text` and what it covered: `policy` and `envelope` by hash (null for
+none), `terms`, and `tests`, each `name`, `said` (the hash of the event, axis,
+control law, levels, duration, pass conditions, module, start mode, setup and
+recipes), `specification` and `derivation`, and for the tailored setups
+`controls`, `article_model` (the model's hash), `level` and `setup` (the hash
+of the tailored one). A setup with other hashes is not covered. `envelope` is the highest
+reference any revision may have: `policy` (the hash of the one it was raised
+by), `frequency`, `gauges` (each `dof`, `role`, `unit` and `density`, null where
+nothing is asked for), `revisions` (the hashes it was built from) and
+`left_out` (each `test` and `why`). It is read between two frequencies along a
+power law. `chosen` is every change made to the series, oldest first, each
+`operation`, `test` ('' for the series), `at` and `chosen`, `{name: who chose
+it}` as a derivation's step says it.
 
 ## Run Folders and Their Conversion
 

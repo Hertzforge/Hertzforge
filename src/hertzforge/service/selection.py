@@ -156,6 +156,51 @@ def _stressed(project: Any, fill: dict[str, str]) -> list[Read]:
     return found
 
 
+def _ranges_of(param: str) -> Any:
+    """Reads the channel table that states the ranges of a time history, where one is linked with
+    it: with none, the range is the one typed in the form."""
+    def read(project: Any, fill: dict[str, str]) -> list[Read]:
+        found = project.channel_table_for(fill[param])
+        return [Read('channel_table', found[0], fill[param])] if found else []
+
+    return read
+
+
+def _checked_against(project: Any, fill: dict[str, str]) -> list[Read]:
+    """An RMS check with no time history picked reads the one the spectrum was computed from."""
+    if fill.get('history') or project.rms_source(fill['spectrum']) is not None:
+        return []
+    return [Read('time_history', None, fill['spectrum'],
+                 none='It does not say which time history it was computed from: pick that one too')]
+
+
+def _made_with(param: str) -> Any:
+    """Reads the sines a mixed specification was made with, when none are picked beside it."""
+    def read(project: Any, fill: dict[str, str]) -> list[Read]:
+        from hertzforge.core.data import Specification
+        from hertzforge.io.seeds import tones_with
+
+        floor = project[fill[param]]
+        if fill.get('tones') or not isinstance(floor, Specification):
+            return []
+        found = tones_with(project, fill[param])
+        return [Read('sine_sweep_specification', found, fill[param])] if found else []
+
+    return read
+
+
+def _revision_before(project: Any, fill: dict[str, str]) -> list[Read]:
+    """An issued revision with no other picked is compared with the one before it."""
+    if fill.get('before') or project.issued_as(fill['revision']) is None:
+        return []
+    from .ops_specify_revisions import revision_before
+    from .projects import kind_of
+
+    found = revision_before(project, fill['revision'])
+    return [Read(kind_of(project[found or fill['revision']]), found, fill['revision'],
+                 none='It is a first revision: pick the one to compare it with too')]
+
+
 def _computed_from(param: str) -> Any:
     """Reads the time history an object was computed from."""
     def read(project: Any, fill: dict[str, str]) -> list[Read]:
@@ -191,6 +236,14 @@ READS: dict[str, Any] = {
     'project.export_state_space': _at_table('shapes', 'table'),
     'project.expand': _expanded,
     'project.overload': _table_of('history'),
+    'project.rms_check': _checked_against,
+    **dict.fromkeys(('project.propose_shocks', 'project.suggest_shock_settings',
+                     'project.screen_shocks', 'project.reduce_shocks', 'project.limit_shocks',
+                     'project.replicate_shock'), _ranges_of('source')),
+    **dict.fromkeys(('project.check_feasibility', 'project.issue_to_mixed',
+                     'project.issue_to_mimo_mixed'), _made_with('specification')),
+    'project.margin_on_tones': _made_with('floor'),
+    'project.compare_revisions': _revision_before,
     'project.extract_sine': _sweep,
     'project.transmissibility': _computed_from('frf'),
     'project.partial_coherence': _computed_from('coherence'),
