@@ -431,6 +431,19 @@ mod tests {
         assert_eq!(slug(" ?? "), "series");
     }
 
+    #[test]
+    fn a_model_whose_number_never_settles_is_still_offered() {
+        let data = std::env::temp_dir().join(format!("series-models-{}", std::process::id()));
+        let at = data.join("run/model");
+        std::fs::create_dir_all(&at).unwrap();
+        let header = r#"{"content_hash": "sha256:1", "delay": [-2.391738419532595e-9]}"#;
+        std::fs::write(at.join(HEADER_FILE), header).unwrap();
+        let found = models_in(&data);
+        std::fs::remove_dir_all(&data).ok();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["path"], json!("run/model"));
+    }
+
     /// A listing or a file from a machine with the other separator must be read here.
     #[test]
     fn a_folder_is_named_with_forward_slashes_on_every_system() {
