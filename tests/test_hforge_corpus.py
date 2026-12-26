@@ -418,18 +418,19 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
 
 
 def test_schema11_holds_an_element_stress_and_a_comparison_of_two():
-    """The schema 11 file is the schema 8 project plus the rms stress of its brick, the same at
-    half the level from a simulated run on a model numbered otherwise, and the one over the
-    other."""
+    """The schema 11 file is the schema 8 project plus a service life, the rms stress of its
+    brick, the same at half the level from a simulated run on a model numbered otherwise, and
+    the one over the other."""
     held = native.load(os.path.join(CORPUS, 'schema11.hforge'))
     older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
     with h5py.File(os.path.join(CORPUS, 'schema11.hforge')) as f:
         assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA
     assert list(held)[:len(older)] == list(older)
+    assert held['Cruise Derivation'].intact and len(held['Environment'].specifications) == 1
     test, field = held['Brick RMS Stress'], held['Field RMS Stress']
     assert test.band == (20.0, 2000.0) and test.comment == 'two modes that move apart'
     assert (test.source, field.source) == (None, 'SIM')
-    np.testing.assert_allclose(test.rms, 26627158.48178079, rtol=1e-12)
+    np.testing.assert_allclose(test.rms, 22030961.99479604, rtol=1e-12)
     ratio = held['Brick over Field']
     np.testing.assert_allclose(ratio.ratio_db, 20 * np.log10(2.0))
     np.testing.assert_array_equal(ratio.field_element, ratio.element + 100)
