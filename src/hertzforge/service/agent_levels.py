@@ -607,6 +607,8 @@ _ELSE = ('go on with what you may do at your level', 'what you wanted this for, 
 
 
 def instead(what: str) -> str:
+    """What an agent refused `what`, a method or an operation, does next, and what it tells the
+    person."""
     may, tell = INSTEAD.get(what, _ELSE)
     return f'You may {may}. Tell the person: {tell}'
 
