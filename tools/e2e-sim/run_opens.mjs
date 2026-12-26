@@ -201,7 +201,7 @@ const MODULES = {
 	random: {
 		type: 'random',
 		folder: /^\d{8}-\d{6}_random_/,
-		recordSection: 'test',
+		recordSection: 'record',
 		arm: true,
 		async setup(a) {
 			await section(a, 'station');
@@ -211,8 +211,9 @@ const MODULES = {
 			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
 			await tid(a, 'table-apply').click();
 			await until(a, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')));
+			await section(a, 'record');
+			await fillId(a, 'rec-title', 'Opened in Analysis');
 			await section(a, 'test');
-			await fillId(a, 'setup-title', 'Opened in Analysis');
 			await flatBreakpoints(a, '2e-5');
 			await fill(a.locator('#acq-fs'), 12800);
 			await a.locator('#acq-npts').selectOption('2048');
@@ -494,6 +495,8 @@ try {
 
 	// 2. Apply, start (Random arms first), past any review hold; the recording line while it runs.
 	if (M.arm) {
+		// The applied setup is said beside Profile & Schedule.
+		await section(a, 'test');
 		await tid(a, 'act-apply').click();
 		await until(a, 'applied', async (p) => (await attr(p, 'setup-status', 'data-status')) === 'applied');
 	}
