@@ -36,7 +36,7 @@ for itself, and nothing made from a model is played there.
 
 ### On the Screen
 
-**Identification Source**, on the Control & Limits tab, says where the run's identification comes
+**Identification Source**, on the Control tab, says where the run's identification comes
 from. **Identify at the Start of the Run** is the usual choice. With **Start From a Stored Model**, give the
 model's folder and press **Preview Model**: the card then shows what the model is and how it was
 made, its history, every hold that nobody has answered, and how it stands against the setup. When it

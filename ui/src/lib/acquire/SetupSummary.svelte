@@ -9,15 +9,16 @@
 	 */
 	import { readOut } from './entryUnits.svelte';
 	import { formatFixed, formatNumber } from '$lib/viz/format';
-	import NumberField from './NumberField.svelte';
-	import { N_PTS_OPTIONS } from './setup';
 	import type { AcquireState } from './store.svelte';
 	import { STATE_WORDS } from './words';
 
 	interface Props {
 		acq: AcquireState;
+		/** What is left to fix, by tab, and the way to one. */
+		todo?: { id: string; label: string; errors: number }[];
+		onopen?: (id: string) => void;
 	}
-	let { acq }: Props = $props();
+	let { acq, todo = [], onopen }: Props = $props();
 
 	const d = $derived(acq.derived);
 	/** A worked-out number and its unit apart, in the unit the project shows. */
@@ -27,8 +28,6 @@
 	const run = $derived(acq.run);
 	const actual = $derived(run?.grid?.actual && acq.setupStatus !== 'changed' ? run.grid : null);
 	const grid = $derived(actual ?? d?.grid ?? null);
-	const a = $derived(acq.setup.acquisition);
-	const E = $derived(acq.fieldErrors);
 	const errors = $derived(acq.setupErrorCount);
 	const status = $derived(acq.setupStatus);
 	const feas = $derived(run?.feasibility ?? null);
@@ -36,11 +35,9 @@
 	const VERDICT: Record<string, string> = { pass: 'Within the shaker ratings', advisory: 'Advisory', exceeded: 'Exceeds the shaker ratings', not_evaluated: 'Not checked' };
 </script>
 
-<section class="aq-panel summary" aria-labelledby="summary-title" data-testid="setup-summary">
-	<div class="aq-head">
-		<h2 id="summary-title">At Full Level</h2>
-		<span class="aq-spacer"></span>
-		<span class="check" data-testid="setup-check" aria-live="polite">
+<aside class="aq-panel summary" aria-labelledby="summary-title" data-testid="setup-summary">
+	<h2 id="summary-title">Summary</h2>
+	<p class="check" data-testid="setup-check" aria-live="polite">
 			{#if acq.checking}
 				Checking
 			{:else if errors > 0}
@@ -50,9 +47,9 @@
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M4.2 7.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				Checked by the control service
 			{/if}
-		</span>
-	</div>
+	</p>
 
+	<h3>At Full Level</h3>
 	<div class="big">
 		<div>
 			<span class="v num" data-testid="derived-grms">{d ? formatFixed(d.grms_g, 3) : '-'}</span>
@@ -93,20 +90,16 @@
 		{/if}
 	</p>
 
-	<div class="aq-group">
-		<h3>Acquisition</h3>
-		<div class="aq-fields acq">
-			<NumberField id="acq-fs" label="Sample rate" unit="Hz" bind:value={a.fs_hz} errors={E['acquisition.fs_hz'] ?? []} disabled={acq.locked} testid="acq-fs" />
-			<div class="sel">
-				<label for="acq-npts" class="lbl">FFT length</label>
-				<select id="acq-npts" class="field num" bind:value={a.n_pts} disabled={acq.locked} aria-invalid={(E['acquisition.n_pts'] ?? []).length > 0}>
-					{#each N_PTS_OPTIONS as n (n)}<option value={n}>{n} points</option>{/each}
-				</select>
-				{#each E['acquisition.n_pts'] ?? [] as m (m)}<p class="err">{m}</p>{/each}
-			</div>
-			<NumberField id="acq-navg" label="Averages per loop" integer min={1} step={1} bind:value={a.n_avg} errors={E['acquisition.n_avg'] ?? []} disabled={acq.locked} />
+	{#if todo.length}
+		<div class="aq-group">
+			<h3>Left to Fix</h3>
+			<ul>
+				{#each todo as t (t.id)}
+					<li><button class="btn ghost sm" onclick={() => onopen?.(t.id)} data-testid="random-todo-{t.id}">{t.label}: {t.errors} {t.errors === 1 ? 'error' : 'errors'}</button></li>
+				{/each}
+			</ul>
 		</div>
-	</div>
+	{/if}
 
 	<div class="aq-group status-group">
 		<h3>Setup on the Service</h3>
@@ -131,11 +124,29 @@
 			</p>
 		{/if}
 	</div>
-</section>
+</aside>
 
 <style>
+	h2 {
+		margin-bottom: var(--sp-2);
+		font-size: var(--text-md);
+		font-weight: var(--weight-strong);
+	}
+
+	h3 {
+		margin: var(--sp-3) 0 var(--sp-1);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
+	}
+
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
 	.check {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		gap: 5px;
 		font-size: var(--text-xs);
@@ -143,25 +154,20 @@
 	}
 
 	.big {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: var(--sp-2);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
 	}
 
 	.big > div {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		grid-template-columns: minmax(0, 1fr) auto 62px;
 		align-items: baseline;
 		column-gap: 5px;
-		padding: 10px 12px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-1);
-		border-radius: var(--radius-md);
-		min-width: 0;
 	}
 
 	.big .v {
-		font-size: var(--text-xl);
+		font-size: var(--text-lg);
 		color: var(--text-1);
 	}
 
@@ -172,17 +178,18 @@
 	}
 
 	.big .l {
-		grid-column: 1 / -1;
+		grid-row: 1;
+		grid-column: 1;
 		font-size: var(--text-2xs);
 		color: var(--text-3);
 		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		letter-spacing: 0.04em;
 	}
 
 	.facts {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-		gap: 6px var(--sp-4);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px var(--sp-3);
 		margin: var(--sp-3) 0 0;
 	}
 
@@ -194,6 +201,8 @@
 	.facts dt {
 		font-size: var(--text-2xs);
 		color: var(--text-3);
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
 	}
 
 	.facts dd {
@@ -202,9 +211,6 @@
 	}
 
 	.gridnote {
-		display: flex;
-		align-items: center;
-		gap: 6px;
 		margin-top: var(--sp-2);
 		color: var(--text-3);
 	}
@@ -233,30 +239,10 @@
 
 	.summary .aq-group {
 		margin-top: var(--sp-4);
-		padding-top: var(--sp-4);
+		padding-top: var(--sp-1);
 		border-top: 1px solid var(--line-1);
 	}
 
-	.acq {
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-	}
-
-	.sel {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-
-	.lbl {
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium);
-		color: var(--text-2);
-	}
-
-	.err {
-		font-size: var(--text-xs);
-		color: var(--amber-1);
-	}
 
 	.status-group p {
 		display: flex;
@@ -268,11 +254,5 @@
 
 	.feas {
 		margin-top: var(--sp-2);
-	}
-
-	@media (max-width: 520px) {
-		.big {
-			grid-template-columns: 1fr;
-		}
 	}
 </style>

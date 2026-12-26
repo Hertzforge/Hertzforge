@@ -564,7 +564,7 @@ function preparedWords(config: Config, prepared: readonly string[]): string[] {
 }
 
 /** Where each module's alarm band is typed: its setup tab. */
-export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile & Schedule', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
+export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
 
 /** The members that say how long the test lasts at its level. */
 const TIME = /(^|\.)(full_level_s|full_level_duration_s|full_level_pulses|repeats)$|^test\.end$/;
