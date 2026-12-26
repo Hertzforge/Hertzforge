@@ -1825,6 +1825,15 @@ describe('what the forms are answered with and sent', () => {
 		expect(s.madeAll).toEqual(['Matrix']);
 	});
 
+	it('offers a folder of only the references this derivation made', async () => {
+		const made = (name: string, by: string) => ({ name, kind: 'specification', groups: [], made_in: [by] });
+		const { app, s } = await make(project(...FULL, made('Mine', 'Record'), made('Theirs', 'Another'), record('Record')));
+		const folder = { id: 'project.write_reference_folder', title: 'Write Reference Folder', workspace: 'specify', summary: '', outputs: ['reading'], params: [enumOf('derivation', 'objects:derivation_record'), enumOf('specification', 'objects:specification'), { name: 'folder', label: 'New folder', type: 'string' }] };
+		app.catalog = { operations: [...ops, folder] } as never;
+		s.openOp('project.write_reference_folder');
+		expect(s.formParams.find((p) => p.name === 'specification')?.options?.map((o) => o.value)).toEqual(['Mine']);
+	});
+
 	it('opens the form a finding names, at its stage and filled in, and runs nothing', async () => {
 		const opens = JSON.stringify([{ label: 'Derive', operation: DERIVE, stage: 'combine', params: { derivation: 'Record', source: 'Flight 2' } }]);
 		const [found] = readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it', 'Opens'], ['Shape', 'Needs a look', 'Profile higher over its limit than wanted', 'Band the spectrum', opens])]);

@@ -25,6 +25,7 @@ const START = 'project.start_derivation';
 const LIFT_TONES = 'project.lift_tones';
 const ACCEPT = 'project.accept_derivation_finding';
 const ISSUE = 'project.issue_derivation';
+const WRITE_FOLDER = 'project.write_reference_folder';
 /** How the finding on values an agent chose begins: they are approved on issuing. */
 const APPROVAL = 'An agent chose';
 /** Who chose a value of a step done again, under its field. */
@@ -496,16 +497,22 @@ export class SpecifyState {
 		// who starts it and what is kept are asked only of a revision that follows one that is issued
 		if (this.opId === START) return asked.filter((p) => !['revises', 'steps_kept', 'by'].includes(p.name) || (this.issuedRecords.length > 0 && (p.name === 'revises' || (!!this.values.revises && p.name === 'by'))));
 		if (this.opId === ISSUE) {
-			// what this derivation made is what it can issue
-			const mine = (name: string) => { const of = (this.objects.find((o) => o.name === name) as { made_in?: string[] } | undefined)?.made_in; return !!of?.includes(this.record?.name ?? ''); };
-			const known = this.objects.some((o) => 'made_in' in o);
 			// what is open is ticked beside its list, and what it revises is asked only where something is in force;
 			// issuing an earlier product is a choice only where one is picked
 			const inForce = this.inForce;
-			return asked.filter((p) => p.name !== 'with_open' && (p.name !== 'unchanged' || this.repeats) && (p.name !== 'revises' || inForce.length > 0) && (p.name !== 'earlier' || !!this.willIssue?.picked?.after.length)).map((p) => (p.name === 'specification' && known ? { ...p, options: p.options?.filter((o) => o.value === '' || mine(String(o.value))) } : p.name === 'revises' ? { ...p, type: 'enum' as const, options: [{ value: '', label: 'Neither: it is another specification, under a name of its own' }, ...inForce.map((each) => ({ value: each.name, label: this.revisionsIssued().find((one) => one.specification === each.name && one.revision === each.revision)?.label ?? `${each.name}, revision ${each.revision}` }))] } : p));
+			return asked.filter((p) => p.name !== 'with_open' && (p.name !== 'unchanged' || this.repeats) && (p.name !== 'revises' || inForce.length > 0) && (p.name !== 'earlier' || !!this.willIssue?.picked?.after.length)).map((p) => (p.name === 'specification' ? this.madeHere(p) : p.name === 'revises' ? { ...p, type: 'enum' as const, options: [{ value: '', label: 'Neither: it is another specification, under a name of its own' }, ...inForce.map((each) => ({ value: each.name, label: this.revisionsIssued().find((one) => one.specification === each.name && one.revision === each.revision)?.label ?? `${each.name}, revision ${each.revision}` }))] } : p));
 		}
+		// a folder is written of a reference by the derivation that made it
+		if (this.opId === WRITE_FOLDER) return asked.map((p) => (p.name === 'specification' ? this.madeHere(p) : p));
 		// which events are combined is asked before how
 		return motionsTogether([...asked.filter((p) => p.name === 'combine_events'), ...asked.filter((p) => p.name !== 'combine_events')]);
+	}
+
+	/** A choice of what this derivation made, where the service says what each object was made in. */
+	private madeHere(p: ParamDescriptor): ParamDescriptor {
+		if (!this.objects.some((o) => 'made_in' in o)) return p;
+		const mine = (name: string) => !!(this.objects.find((o) => o.name === name) as { made_in?: string[] } | undefined)?.made_in?.includes(this.record?.name ?? '');
+		return { ...p, options: p.options?.filter((o) => o.value === '' || mine(String(o.value))) };
 	}
 
 	/** The revision would repeat the one before it, as the service says when the form opens or refuses it for that. */
@@ -1128,7 +1135,7 @@ export class SpecifyState {
 
 	/** Open the form a finding names, filled in, at its stage: nothing runs until the person applies it. */
 	openNamed(named: Opening): void {
-		const at = this.stages.findIndex((each) => each.name.toLowerCase().replaceAll(' ', '_') === named.stage);
+		const at = this.stages.findIndex((each) => each.operations.includes(named.operation));
 		if (at >= 0) this.pickStage(at);
 		const { derivation: _here, ...given } = named.params;
 		this.openOp(named.operation, given as ParamValues);

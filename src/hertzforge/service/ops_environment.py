@@ -571,7 +571,12 @@ def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding
              ) -> list[dict[str, Any]]:
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
-    uneven for names Octave Bands, on the first spectrum the limit was taken over."""
+    uneven for names Octave Bands, on the first spectrum the limit was taken over, and a check that
+    was not made names Check Feasibility, on the specification."""
+    if found.kind == 'no_check':
+        return [{'label': _op_title('project.check_feasibility'),
+                 'operation': 'project.check_feasibility', 'stage': 'check_issue',
+                 'params': {'derivation': derivation, 'specification': found.about}}]
     if found.kind != 'profile_overshoot' or found.step is None:
         return []
     limits = [entry['record'] for entry in record.steps[found.step].get('quality', ())
@@ -1493,6 +1498,15 @@ def _opens_with(project: Any, name: str, kind: str,
     from .ops_specify_flow import _measured  # it reads this module
 
     rows = []
+    record = project[name] if name else None
+    made_at = ('combine', 'shape', 'margin_duration')
+    if record is not None and kind in _DENSITY and any(
+            step['stage'] in made_at and step['produced'] for step in record.steps):
+        # the levels of what the derivation made, and not those of one record it was made of
+        last = next((each['name'] for step in reversed(record.steps) for each in step['produced']
+                     if step['stage'] in made_at
+                     and record.aliases.get(each['name'], each['name']) in project), '')
+        rows.append(['project.reference_from_levels', record.aliases.get(last, last)])
     for op_id in dict.fromkeys(op for stage in STAGES for op in offered_at(stage, kind)):
         held = _params_of(op_id)
         if 'more' in held and 'source' in held:

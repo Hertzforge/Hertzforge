@@ -1753,7 +1753,8 @@ class OpenFinding(NamedTuple):
         `finding` as it is shown, with the unit of what it is held against;
         '' where they are the same.
     about : str
-        The source of the event it is about, by name; '' for any other.
+        The source of the event it is about, or for a check not made the specification, by
+        name; '' for any other.
     issued_as : str
         The revision that was issued with it open, for a finding of an issued
         record; '' for any other. It is settled in the next revision.
@@ -3426,7 +3427,8 @@ def _unchecked(objects: Any, record: DerivationRecord, event: Mapping[str, Any],
         _of('no_check', f'No check was made of {specification}', specification, levels),
         'Make it with Check Feasibility at Check and issue, or accept it by name', True,
         effect='Nothing says whether a station can run it: its peak acceleration, velocity, '
-               'travel and force were held against no limit.', of=(levels,), kind='no_check')]
+               'travel and force were held against no limit.', of=(levels,), kind='no_check',
+        about=called)]
 
 
 def _checked_over(objects: Any, record: DerivationRecord, specification: str
