@@ -875,7 +875,10 @@ pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &
         c.done("model.load", b.load(&hash, "step")).await;
         start(&mut c).await;
         c.done("model.check", json!({})).await;
-        c.pump(Duration::from_millis(60)).await;
+        // Once some of it has driven: one that is ended before that is no check, and is written
+        // nowhere.
+        let drove = |d: &Value| d["model"]["playing"]["seconds"].as_f64() > Some(0.0);
+        wait(&mut c, "a burst that drives", drove).await;
         c.done(verb, json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
