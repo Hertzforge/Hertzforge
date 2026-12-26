@@ -175,7 +175,7 @@ def test_both_are_saved_and_opened_whole(project, tmp_path):
     assert np.isnan(project[ratio].ratio_db[0]) and project[ratio].source == 'SIM'
     path = project.save(tmp_path / 'bar.hforge')
     with h5py.File(path) as f:
-        assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA == 9
+        assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA == 10
     again = hz.Project.open(path)
     for name in (stress, 'Quiet', ratio):
         assert again[name] == project[name] and again[name].source == project[name].source
@@ -192,6 +192,18 @@ def test_both_are_saved_and_opened_whole(project, tmp_path):
         project.remove(name)
     with h5py.File(project.save(tmp_path / 'without.hforge')) as f:
         assert f.attrs[native.STAMP] == native.STRAIN_SHAPES_SCHEMA
+
+
+def test_a_build_that_knows_only_article_models_refuses_a_stress(project, tmp_path, monkeypatch):
+    # an article model is schema 9, and a build that reads up to it holds no stress
+    assert native.schema_for({'article_model', 'geometry'}) == 9
+    for kind in ('element_stress', 'stress_comparison'):
+        assert native.schema_for({'article_model', kind}) == 10
+    project.compute_element_stress(SET, FORCES)
+    path = project.save(tmp_path / 'bar.hforge')
+    monkeypatch.setattr(native, 'SCHEMA_VERSION', native.ARTICLE_MODEL_SCHEMA)
+    with pytest.raises(ValueError, match=r'newer Hertzforge \(schema 10; this build reads up to 9\)'):
+        hz.Project.open(path)
 
 
 def test_simulated_data_stays_labeled(project):

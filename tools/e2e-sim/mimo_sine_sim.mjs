@@ -4,7 +4,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/mimo_sine_sim.mjs [--exe <sds-control>] [--python <python with hertzforge>]
-//                                        [--data <dir>] [--shots <dir>] [--headed]
+//                                        [--data <dir>] [--shots <dir>] [--headed] [--abort-key]
 //
 // Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service
 // (loopback, a free port, its data folder `--data`, else a new temporary folder), the analysis
@@ -23,7 +23,7 @@
 // 2. Start identifies; the review hold shows the identification; Proceed with words for the log
 //    brings the Controls page forward. The frequency readout moves, every control's trace with its
 //    bands on the Controls page, the article's limit channels take the notch in near 230 Hz, and
-//    the run completes with its one sweep counted and the time the notch was in.
+//    the run completes with its two sweeps counted and the time the notch was in.
 // 3. The run folder holds the operator's words and is complete; Open in Analysis opens the
 //    project with the objects docs/run-folder.md says a MIMO Sine run saves.
 //
@@ -46,6 +46,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-mimo-sine-sim'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-msine-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -206,6 +208,8 @@ let failed = null;
 let page = null;
 try {
 	const a = (page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage());
+	let bandsSent = false; // each control's bands, as the service sent them to this page
+	a.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => (bandsSent ||= /"Alarm high"/.test(String(payload)) && /"Abort low"/.test(String(payload)))));
 	// ---- 1. the setup ------------------------------------------------------------------------------
 	await a.goto(URL_);
 	await until(a, 'the chooser', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
@@ -213,13 +217,19 @@ try {
 	await until(a, 'the MIMO Sine screen', async (p) => tid(p, 'mimo-sine-screen').isVisible());
 	await tid(a, 'claim').click();
 	await until(a, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
+	await tid(a, 'configure-open').click();
+	await until(a, 'the station screen', async (p) => tid(p, 'configure-screen').isVisible());
+	await tid(a, 'model-sine_structure').selectOption('sine-base-article-6x4');
+	await tid(a, 'station-use').click();
+	await until(a, 'the structure in use', async (p) => (await tid(p, 'station-use').isDisabled().catch(() => true)) || !(await tid(p, 'station-use').isVisible()), 20_000).catch(() => {});
+	await tid(a, 'configure-back').click();
+	await until(a, 'the MIMO Sine screen again', async (p) => tid(p, 'mimo-sine-screen').isVisible());
 	await section(a, 'channels');
 	await until(a, 'the drives', async (p) => tid(p, 'msine-drives').isVisible());
 	for (let i = 0; i < 4; i++) {
 		await fill(a, `[data-testid="msine-drive-ceiling-${i}"]`, 2);
 		await fill(a, `[data-testid="msine-drive-abort-${i}"]`, 4);
 	}
-	await tid(a, 'msine-structure').selectOption('sine-base-article-6x4');
 	await shot(a, 'channels');
 	await section(a, 'references');
 	await fill(a, '#msine-abort-lo-0', 6);
@@ -231,10 +241,10 @@ try {
 	await fill(a, '#msine-hi', 350);
 	await fill(a, '#msine-rate', 2);
 	await a.locator('#msine-end').selectOption('sweeps');
-	await fill(a, '#msine-sweeps', 1);
+	await fill(a, '#msine-sweeps', 2);
 	await section(a, 'schedule');
 	const levels = a.locator('[data-testid="msine-levels"] button[aria-label^="Remove level"]');
-	while ((await levels.count()) > 0 && (await a.locator('[data-testid="msine-levels"] tbody tr').count()) > 1) await levels.first().click();
+	while ((await levels.count()) > 1) await levels.last().click();
 	await fill(a, '#msine-id-resolution', 0.25);
 	// A field with a default is off until its box is cleared.
 	const framesBox = a.locator('#msine-id-frames').locator('xpath=ancestor::*[.//input[@type="checkbox"]][1]//input[@type="checkbox"]').first();
@@ -277,9 +287,16 @@ try {
 	await until(a, 'the frequency moving', async (p) => (await hzNow(p)) !== f0, 30_000);
 	check('the frequency readout moves', true);
 	await shot(a, 'running');
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await runState(p)) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	await until(a, 'the sweep past 200 Hz', async (p) => (await hzNow(p)) > 200 || (await runState(p)) === 'finished', 120_000);
-	const bands = await a.locator('[data-testid="msine-page-view"]').innerText();
-	check('each control is drawn with its alarm and abort bands', /Alarm high/.test(bands) && /Abort low/.test(bands));
+	// The plots shade the bands as zones, which the legend does not list.
+	check('each control is drawn with its alarm and abort bands', bandsSent && (await a.locator('[data-testid="msine-page-view"] canvas').count()) > 0);
 	await shot(a, 'running_controls');
 	// The article's limit channels take the notch in near its 230 Hz resonance.
 	let notch = '';
@@ -295,7 +312,7 @@ try {
 	const notched = await text(a, 'msine-report-limits');
 	check('the finished run gives the time the notch was in per limit channel', /Limit 5/.test(notched) && /notch in [\d.]+ s/.test(notched), notched);
 	const swept = await text(a, 'run-sweep');
-	check('the finished one-sweep run reads 1 of 1', /\b1 of 1$/.test(swept.trim()), swept);
+	check('the finished two-sweep run reads 2 of 2', /\b2 of 2$/.test(swept.trim()), swept);
 	await shot(a, 'finished');
 
 	// ---- 3. the run folder and Open in Analysis -----------------------------------------------------
@@ -314,9 +331,10 @@ try {
 	const missing = OBJECTS.filter((n) => !names.includes(n));
 	check('the finished run opens in the analysis side with what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

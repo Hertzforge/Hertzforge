@@ -87,7 +87,11 @@
 		{/if}
 		<ExplorerLevelCard {status} {live} {compact} />
 	{:else if kind === 'steer'}
-		<ExplorerSteer {explorer} />
+		{#if compact}
+			<p class="aq-small" data-testid="explorer-steer-elsewhere">The tone is steered on the main screen.</p>
+		{:else}
+			<ExplorerSteer {explorer} />
+		{/if}
 	{/if}
 {/snippet}
 

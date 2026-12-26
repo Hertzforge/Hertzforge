@@ -1,0 +1,9 @@
+{
+  "type": "response",
+  "id": 1,
+  "error": {
+    "code": "refused",
+    "reason": "person_only",
+    "message": "Signing a series is a person's act; Bench agent may not."
+  }
+}

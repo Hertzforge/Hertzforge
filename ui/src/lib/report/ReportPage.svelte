@@ -123,7 +123,8 @@
 						</div>
 					{:else}
 					{#each block.views ?? [] as view, i (i)}
-						<div class="view" style:height={height(block) ? `${height(block)}px` : undefined}>
+						<!-- a spectrum is as tall as its plot, its readout and its legend together: held to the plot's height, the plot ran over its legend and its caption -->
+						<div class="view" style:height={height(block) && view.view !== 'spectrum' ? `${height(block)}px` : undefined}>
 							<ViewRenderer {view} showTitle={false} minHeight={height(block) || 160} whole />
 						</div>
 						{@render zoneKey(view)}
@@ -255,6 +256,27 @@
 	.block.picked,
 	.editing .block.picked:hover {
 		outline-color: var(--accent);
+	}
+
+	/* a text block's own tables, as a series report has them: a wide one scrolls in its place */
+	.text :global(.tablewrap) {
+		overflow-x: auto;
+	}
+
+	.text :global(table) {
+		border-collapse: collapse;
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.text :global(th),
+	.text :global(td) {
+		max-width: 42ch;
+		padding: 3px var(--sp-3) 3px 0;
+		border-bottom: 1px solid var(--line-2);
+		text-align: left;
+		vertical-align: top;
+		overflow-wrap: anywhere;
 	}
 
 	.text :global(h2),

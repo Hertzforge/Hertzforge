@@ -593,6 +593,7 @@ def _alone(project: Any, name: str, picks: list[int],
                      quantity=prefs['quantity'] or '', limits=bool(prefs['limits']))
         _faced(views, obj)
         return views, []
+    from hertzforge.core.article_model import ArticleModel
     from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.report import Report
@@ -609,7 +610,32 @@ def _alone(project: Any, name: str, picks: list[int],
             v.row('Report', getattr(obj, 'title', '') or name, None, 'info'),
             v.row('Blocks', float(blocks), '', 'info'),
             v.row('Edited in', 'the Report workspace', None, 'info')])], []
+    if isinstance(obj, ArticleModel):
+        return [_article_model(name, obj)], []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
+
+
+def _article_model(name: str, held: Any) -> dict:
+    """An article model in a few rows; its own page reads it whole through the
+    `article_model.*` requests. One that was altered is refused, and nothing
+    else of it is said."""
+    from hertzforge.core.article_model_reading import made_words, timeline
+
+    if held.refusal is not None:
+        return v.reading(name, [v.row('Refused', held.refusal, None, 'fail')])
+    model = held.read()
+    identity = model.header['identity']
+    try:
+        verdict = timeline(held.checks())['verdict_words'] or 'Not checked'
+    except ValueError as error:
+        verdict = f'The check ledger is refused: {error}'
+    return v.reading(name, [
+        v.row('Design', identity['design']['name'], None, 'info'),
+        v.row('Unit', identity.get('unit', {}).get('serial', 'Not stated'), None, 'info'),
+        v.row('Made', made_words(model), None, 'info'),
+        v.row('Levels', float(len(model.levels)), '', 'info'),
+        v.row('Last Check', verdict, None, 'info'),
+        v.row('Content Hash', model.content_hash, None, 'info')])
 
 
 def _comparison_shown(project: Any, name: str, picks: list[int], geometry: str = '',

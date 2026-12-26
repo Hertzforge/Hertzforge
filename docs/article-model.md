@@ -16,6 +16,7 @@ page, and `schema/golden/model_ledger.json` is its ledger. `schema/golden/articl
 holds what the example does not: partial storage, directions that were never measured,
 transformations, a limit that varies with frequency, and a sine and a pulse level. The delays and
 strengths in both are stated and not fitted, and the readings are invented.
+`schema/golden/article_model_climb/` is the example with a `climb`.
 
 ## The Folder
 
@@ -74,7 +75,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` |
+| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -88,6 +89,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | `station_limits` | list | no | What the station and shakers can do |
 | `surveys` | object | yes | What a later check compares with, and its gates |
 | `validity` | object | yes | Where the model may be used |
+| `climb` | object | no | How the levels were reached (minor version 1) |
 
 ### Identity
 
@@ -165,7 +167,9 @@ A **`computed`** model is worked out from the definition of a simulated structur
 definition gives, and it is no evidence of a test article. Its `source` is always `SIM`, and a reader
 refuses one that says `HARDWARE`.
 
-A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
+A **time** is `unix` (seconds) and, optionally, `utc_offset_s`, the offset from UTC, in seconds, of the
+computer that wrote it. The service writes the offset on every system. It is left out only when the
+computer does not say it, and the time is then shown in UTC.
 
 ### Grid
 
@@ -265,7 +269,8 @@ same statistics.
 | `matrices` | object | yes | The arrays, below |
 
 **The resonance table.** Each entry is `mode` (an integer from 1; the same number is the same
-resonance at every level), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
+resonance at every level; a level lists only the ones found in its own measurement and inside the
+band), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
 one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
@@ -429,6 +434,40 @@ A reader that is not told which level to use takes the random level with the hig
 `reached.overall_db`, the later one on a tie. One that is told the response a test will reach takes
 the random level whose `overall_db` is nearest to it: the lower of two that are as near, and the
 later of two that reached the same.
+
+### Climb
+
+`climb` records how a measurement that raises its own level got there: what was asked, what acted,
+and what the article was exposed to (`docs/model-finder.md`). It came with minor version 1. It
+changes nothing about how the levels are read, so a reader may ignore it.
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `ceiling_share` | number | yes | The highest level planned, as a share of the reference's rms response |
+| `ladder_db` | list | yes | The planned levels, dB against the ceiling |
+| `exposure_budget_s` | number | no | The most equivalent seconds at the ceiling the run could spend |
+| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`, and optionally `early_db`, `move_shift`, `move_db`, `quick_db`, `frame_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
+| `bursts` | list | yes | Every burst in the order played, the refused ones included |
+| `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
+| `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
+| `closing_state` | string | no | How the closing survey read when the model was stored: `unchanged`; `not_back` (it differed from the opening survey and was coming nearer, or the exposure allowed ran out); `different` (it differed for as long as the closing surveys went on); `not_judged`. It says what was measured and not why. Its size is `surveys.closing_reading` against `surveys.gates`. A survey taken after the model was stored does not change it. Absent when there was no closing survey, or when the writer did not say |
+| `simulated_structure` | string | no | On the simulator, the structure it was measured on: `resonator_bank` (the one the single-drive tests play), a built-in structure's name such as `modal-4x4`, or `structure_file` for any that was given as a file. A test that would play another one refuses the model (`model_other_structure`). Absent from a measurement on hardware |
+| `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
+
+A burst has:
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `asked_db` | number | yes | The level asked for, dB against the ceiling, so 0 is the ceiling |
+| `kind` | string | yes | `ladder`, `half_step` or `retry` |
+| `outcome` | string | yes | `completed`, `held` (kept at an entry level because the next was projected over a limit), `cut`, `refused` (never played), `overloaded` or `stopped` |
+| `stage_db` | number | no | The entry level it ended at, dB under `asked_db`; 0 is the level asked for |
+| `level` | integer | no | The random level it left. Absent when it left none |
+| `worst` | object | no | The line nearest to its limit as measured: `channel`, `f_hz`, `over_db` and the `frames` it was averaged over |
+| `over_limit` | object | no | What the burst put on its worst line over the full-level limit, as far as it stands clear of the scatter: `time_s`, and for each of the amplitude `exponents` the `equivalent_s`, that time as seconds at the limit, one for each exponent in their order. Absent when it was not worked out |
+| `shaped` | array | no | `u1`, `[B, 4]`: 1 where the drive was lowered, a column each for the bound against neighboring lines, the widened dips, the growth cap and the response limits. Absent when nothing was |
+| `verdict` | object | no | `step` (`as_predicted`, `smooth`, `abrupt`, or `not_judged` when the averages scattered too much to tell) and `error_db`, one value per control: the rms difference from the prediction, `null` when it is not finite |
+| `reasons` | list of strings | no | Why it was refused or judged as it was |
 
 ## `model.bin`
 
@@ -691,8 +730,8 @@ these does not hold:
   deeper text in the same way as any other it does not take, whatever its JSON library would do. The
   ledger has the same limit;
 - `format` has a major version it knows, and both hashes are right;
-- at a minor version it knows, the header fits the schema: an unknown member there is a mistake
-  and is refused by name. A pattern holds for the whole string, a trailing line break included;
+- the members it knows fit its schema, whatever the minor version (Versions). At a minor version it
+  knows, an unknown member is a mistake and is refused by name. A pattern holds for the whole string, a trailing line break included;
 - a member whose type is integer is written with no decimal point and no exponent. `5.0` there is
   refused, though it hashes as `5` does and a JSON Schema accepts it. A channel or mode number above
   4294967295 is refused at any minor version, and so is a list where this page has an object, even one
@@ -718,7 +757,12 @@ these does not hold:
   direction is carried from knows the whole of it;
 - the timing level's `applied_s` is 0, the first opening survey is the reference level, and
   `current_below` is not above `changed_above`;
-- `validity.highest` holds the largest `reached` values of the random levels.
+- `validity.highest` holds the largest `reached` values of the random levels;
+- a `climb` is in a model of minor version 1 or later, every `level` in it is a random level, every
+  `worst.channel` is a gauge, `error_db` has one value per control, `shaped` holds only 0 and 1, and
+  every `burst` its exposure names is there;
+- a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
+  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either.
 
 `schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
 models, and says how to apply them. Every reader must refuse every one of its `cases`. Its
@@ -747,13 +791,17 @@ station those three compare with a model and store one.
 
 A **minor** version only adds: optional members and arrays, none of which changes the meaning of
 what was there. A reader that meets a higher minor version reads the model, ignores the members
-it does not know, says that it did, does not validate against its own schema, and still checks
-the hash over all of it. Copying a model copies its files; a reader never writes back one it
+it does not know, says that it did, and still checks the hash over all of it. Nothing that was
+there may have changed, so it holds the members it does know to its own schema, as it does at a
+version it knows: a required one that is missing, a null, a value out of range or outside its closed
+list, and a value of the wrong kind are all refused. The ledger's reader does the same. Copying a model copies its files; a reader never writes back one it
 knows only in part.
 
 Anything else is a new **major** version: a member removed or made required, a changed meaning, a
 new value in a closed list such as `signal.kind`. A reader refuses a major version it does not
-know. The ledger follows the same rules under its own number.
+know. The ledger follows the same rules under its own number, which is still 0.
+
+Minor version 1 added `climb`.
 
 ### A Model Converted From a Saved Identification
 
@@ -830,7 +878,8 @@ one file for each measurement, named by a digest of the run that measured it (`p
 and the SHA-256 of `model.bin`. Models with one `content_hash` have a file in common, and so has the same
 identification stored with other words about the article. The file has each hold with its ledger entry,
 the folder and the run it was raised on and the station's channels that run used, and each
-acknowledgment with who gave it, the reason, the folder and the run. It also has the folders that a run
+acknowledgment with the name the person typed and their seat, the reason, the folder and the run. A hold of a Model Finder run has
+no measurement yet, so it has a file by its run, on that run's channels. The register also has the folders that a run
 was armed with and has not gone on from, so that a hold only the ledger could take is found later.
 
 **The rule.** A hold follows the article on its setup, and the measurement it was raised for. The setup
@@ -843,7 +892,9 @@ acknowledges it. While a hold is open:
   measurement (one stored a second time, a copy made before the first check or after it, a folder that
   links to the files) and from any other model on the setup, measured before the hold or since.
 - A run with a saved identification set, however old, holds for a person before anything is driven at level.
-- A run that identifies from scratch is not held for it, since it measures the article as it is. Its
+- A Model Finder run holds for a person before it drives anything, and a hold that a Model Finder run raised and
+  nobody released is met by the runs above in the same way. A survey taken again after a run is not held for it.
+- A MIMO Random run that identifies from scratch is not held for it, since it measures the article as it is. Its
   status says that the hold is open and why. It closes nothing. When it compares that identification with
   a model (Compare) and finds the change at one gauge, or at a channel whose row states the other
   polarity, it holds for that: it was measured through the same gauge.
@@ -863,9 +914,11 @@ What a hold does not follow:
   the service cannot see that. The record of the run that raised the hold stays in that run's folder.
 
 **When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
-the register cannot be written, the ledger alone has it, and the hold is entered in the register at the
-next load of any stored model on that setup, also after a restart. While the register cannot be
-written, the service starts nothing from any stored model, since it could not keep a hold. A hold that
+the register cannot be written, the ledger alone has it. The service tries again every two seconds and once
+more when it is shut down, and the hold is entered in the register at the next load of any stored model on
+that setup, also after a restart. While the register cannot be
+written, the service starts nothing from any stored model, since it could not keep a hold: it writes a file there
+and reads it back before each start. A hold that
 neither file could take is kept for as long as the service runs, and until it is written the service
 arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A run
 does not wait for a register that another service is using: the hold is written once that service is done, or
@@ -887,7 +940,7 @@ Each entry:
 | `run` | object | yes | The `run_uid` and `test` of the run the check belonged to |
 | `checked` | object | yes | What was checked: `unit_serial`, absent when not known, and `setup_sha256` (below). Both are of the unit and setup in the check and not copied from the model |
 | `declared_by` | string | no | Who declared the setup untouched |
-| `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since), `other_unit` or `partial` (a gauge moved, added or missing) |
+| `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since, or a setup that is not the model's), `other_unit` or `partial` (a gauge moved, added or missing) |
 | `drive_rms_v` | list | no | Each drive's rms as played, in the model's drive order |
 | `drive_peak_v` | list | no | The largest value of each drive as played, in the same order |
 | `gauge_peaks` | list | no | The largest value each gauge read: `channel` in the model, `unit` and `peak`. A gauge the model does not hold is left out |
@@ -901,11 +954,17 @@ Each entry:
 | `worst_band_noise` | number | no | What noise alone would make the worst third-octave band read, on the scale of `worst_third_octave.value` |
 | `action` | object | yes | What was done |
 
+A gauge that is a `limit` in one of the model and the test and a `monitor` in the other leaves the setup
+`same`, while one that is a `control` in only one of them makes it `remounted`, and in both cases a person's
+word that nothing was moved since the model was measured is still needed for `same`.
+
 `setup_sha256` is the SHA-256 of the canonical form (The Content Hash) of an object with two members,
 `channels` and `station`, stated for the setup that was checked exactly as `identity.setup` states
 them. Two entries with one value were made on one setup; the model's own is found the same way.
 
-`setup` is `same` only when `unit_serial` is the model's. The checks a run makes on its own model
+`setup` is `same` only when `unit_serial` is the model's. A gauge that is a `limit` in one and a
+`monitor` in the other does not make it another setup, since nobody touched it: a Model Finder run's limit
+gauge is a monitor in most tests' channel tables. A gauge that is a `control` in only one of them does. The checks a run makes on its own model
 (`opening_repeat`, `closing`) are `same` even when neither has a serial number.
 
 | `verdict` | Meaning |
@@ -1014,6 +1073,57 @@ test's own identification is a new measurement and starts again.
 
 `hertzforge_article_model::refresh` finds a model's refreshes from its ledger, and
 `hold::Reading::by_both` is the rule above.
+
+## Reading the Page
+
+Import a model's `model.json` into a project and its ledger comes with it, when it is beside the
+folder as `<folder>.ledger.json`. Pick the model in the project tree and its page opens.
+
+![An article model's page: its identity, its response at two levels and its resonances](screenshots/article-model-light.png)
+
+From the top:
+
+- **The hash and the verdict.** The verdict is the ledger's last one on the model's own unit and
+  setup, told by its word and its shape: a tick for Current, a triangle for Drifted, a cross for
+  Changed. A check made of another unit reads Compared Only and never becomes the model's verdict.
+  Copy Hash copies the whole content hash.
+- **What This Model Is Of** gives the design, the unit, the setup, and how and when it was made.
+  `SIM` beside the name means it was measured on the simulator. In a project a model is named for its
+  article, such as "Bracket Model".
+- **How the Climb Went** says whether every level was measured, and names each hold a person released:
+  at which level, why the run held, who let it go on and the reason. After an abrupt step the model is
+  not to be relied on near or above that level until you know what changed. Under it is how the closing
+  survey read when the model was stored, and then each survey a person took with Survey Again since, with
+  when and by whom. The model itself does not change with those: they come from the log of its run. After
+  another survey, press Show the Model on the run's page to bring it here. When a stop broke off a burst or
+  a survey, **Not Finished, Left Out** names it, who stopped it and how long it was driven: the model has no reading of it, and Time
+  Driven counts it as left out.
+- **Response at Every Level** names each level by the response it reached against the highest test. The
+  run's own screen names it by what was asked, from its ceiling. The panel draws one gauge's response to one drive with every random level over
+  the others. Each level has its own line style and its name in the legend, and its button takes it
+  off or puts it back. Where the curves lie on each other the article is linear between those
+  levels. Where a peak moves or widens with level it is not. Under the plots are the levels with
+  lines on which a drive direction was carried from another level, and those with lines that have no
+  response.
+- **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
+  found at, in frequency or in damping, and lists each step from one level to the next. A resonance that was not found at a level has no value there
+  and is listed as not found. A model
+  stored from a test may have no resonance table, and the page says so.
+- **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
+  found, and what was done about it.
+- **Where It Was Used** lists the tests that ran from the model.
+- **Time Driven** is what the measurement cost the article, level by level. A time worked out from
+  the averaged record alone is a lower bound and is marked "at least".
+- **Directions Measured** says which drive directions each level measured and which it carries.
+
+A model whose hashes do not match is refused. The page gives the reason and nothing else, because
+nothing the file says can be trusted. A model is never edited. To correct one, measure again.
+
+**Report**, at the top of the page, makes a report of the model from the **Article model** template: the
+identity, how the climb went, the response at every level, the resonances and the checks. It is saved or
+printed like any other report. In any other report, Insert offers **Article Model** once the project holds one. It adds the identity, the
+response at every level for the gauge and the drive picked in the block's pane, the resonances
+against level and the checks.
 
 ## Worked Example
 

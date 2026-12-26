@@ -168,9 +168,10 @@ below (Run Folders).
 ## Keeping the Computer Awake
 
 On macOS the control service holds off the computer's idle sleep while a run or a calibration is
-live, from arming until it has ended, been stopped or been aborted, on the simulator too. It uses
-Apple's `caffeinate`, which also lets go if the service dies. `pmset -g assertions` lists the hold
-during a run. With no run live, the computer sleeps as its settings say.
+live, from arming until it has ended, been stopped or been aborted, on the simulator too. While the
+steps of a test series are carried out it does so between the runs as well. It uses Apple's
+`caffeinate`, which also lets go if the service dies. `pmset -g assertions` lists the hold during a
+run. With no run live and no series under way, the computer sleeps as its settings say.
 
 - **Closing a laptop's lid** still puts it to sleep, and so does choosing Sleep from the Apple menu. The
   hold prevents neither, so leave the lid open for the whole test.

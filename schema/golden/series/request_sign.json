@@ -1,0 +1,12 @@
+{
+  "type": "request",
+  "id": 1,
+  "method": "series.sign",
+  "params": {
+    "digest": "bf6fe0fdce4df4b4b53170db3f28b6ed0f998250e3a50c23094f4d47892c5280",
+    "operator": "A. Engineer",
+    "untouched": {
+      "reason": "Nothing was moved since the survey"
+    }
+  }
+}

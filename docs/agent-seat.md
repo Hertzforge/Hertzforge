@@ -135,6 +135,24 @@ naming the account the control service runs as, and that account cannot be named
 `add-notify` and `test-notify` say so and change nothing, so walk-away is refused on a Windows
 station.
 
+## A Test Series
+
+Two things are called a series. The one above is a hand-off: an agent runs what it was handed with nobody
+at the station. A **test series** is another: tests on one article that a person signs and the rules run
+(`docs/series.md`). No agent runs one, whatever it was handed.
+
+| Of a test series, an agent | Methods | It needs |
+|---|---|---|
+| Reads it, its record and its list, and judges a finished run | `series.status`, `series.read`, `series.record`, `series.list`, `run.judge` | Observe |
+| Asks for a stop | `series.stop` | Observe, and no seat |
+| Proposes one of a stop's releases, with its reason | `series.propose` | Observe, and no seat |
+| Never builds, loads, signs, declines, starts, releases or puts one down, and never puts a proposal aside | `series.build`, `series.load`, `series.sign`, `series.decline`, `series.start`, `series.release`, `series.unload`, `series.put_aside` | No level gives these: each is refused `person_only` |
+
+A proposal releases nothing until a person takes it. An agent cannot sign, and it cannot give the name that
+closes a hold on an article model: that name is a person's, typed for that hold, and
+`mimo_random.model.acknowledge` is a person's alone too. While a test series runs, whatever else an agent
+sends that would move the station is refused `series_running`.
+
 ## The Agent Box
 
 The agent box needs a certificate of its own and the station certificate's fingerprint:

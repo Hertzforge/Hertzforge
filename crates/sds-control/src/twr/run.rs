@@ -646,6 +646,7 @@ impl Actor {
         let table = ctx.table.clone();
         let stored = ctx.stored.clone();
         let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
+        let on = (channels, ctx.station.structure());
         let revision = ctx.revision;
         let plan = ArmPlan {
             cfg: self.plan.cfg.clone(),
@@ -693,7 +694,7 @@ impl Actor {
                 // The run's record, before any sample: refused here, the arm is
                 // refused and the station released (nothing has been driven).
                 if let Err(e) =
-                    self.open_record(&a, &table, &stored, revision, root, streams_off, channels)
+                    self.open_record(&a, &table, &stored, revision, root, streams_off, on)
                 {
                     self.engine.release();
                     return Err(e);
@@ -1427,7 +1428,7 @@ impl Actor {
         revision: u64,
         root: PathBuf,
         streams_off: Option<String>,
-        channels: Vec<String>,
+        (channels, structure): (Vec<String>, Option<String>),
     ) -> Result<(), MethodError> {
         let cfg = self.plan.cfg.clone();
         let armed_unix = now_unix();
@@ -1443,7 +1444,7 @@ impl Actor {
             &self.plan.run_id,
             &self.model_setup(a.fs_hz),
             table,
-            &as_model,
+            (&as_model, structure),
             channels,
         )?;
         let streams_off = streams_off.or_else(|| {

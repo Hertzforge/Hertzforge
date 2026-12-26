@@ -380,6 +380,12 @@ impl Session {
         true
     }
 
+    /// The lease `conn` holds control under.
+    pub fn lease_of(&self, conn: ConnId) -> Option<String> {
+        let seat = self.seat.as_ref().filter(|s| s.conn == Some(conn))?;
+        Some(seat.lease.clone())
+    }
+
     /// The connection holding control, while it is present.
     pub fn holder_conn(&self) -> Option<ConnId> {
         self.seat.as_ref().and_then(|s| s.conn)

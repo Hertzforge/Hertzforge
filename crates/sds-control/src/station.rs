@@ -530,6 +530,14 @@ impl Stations {
         }
     }
 
+    /// What [`Stations::sim_plan`] plays ([`structure_name`]); `None` on hardware.
+    pub fn single_drive_structure(&self) -> Option<String> {
+        matches!(self.selected, Selection::Sim).then(|| match &self.sim_models.plant {
+            None => structure_name(&SimPlant::Resonators),
+            Some(_) => "structure_file".to_owned(),
+        })
+    }
+
     /// Refuse the arm of `module`, a test type that does not play a plant given as a
     /// file, while the simulator holds one. Such a type plays its own model, and a run
     /// on it would not be a run on the plant the station names.
@@ -1459,6 +1467,16 @@ impl StationPlan {
         }
     }
 
+    /// What the simulator of the plan plays ([`structure_name`]); `None` on hardware.
+    pub fn structure(&self) -> Option<String> {
+        match self {
+            StationPlan::Sim { plant, .. } => Some(structure_name(
+                plant.as_ref().unwrap_or(&SimPlant::Resonators),
+            )),
+            StationPlan::Ni { .. } | StationPlan::Dt9837 { .. } | StationPlan::Lanxi { .. } => None,
+        }
+    }
+
     /// The device ids the plan binds, as [`Selection::devices`] gives them; empty for the
     /// simulator.
     pub fn devices(&self) -> Vec<String> {
@@ -1682,6 +1700,22 @@ pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> S
         max_output_channels: outputs.unwrap_or(SIM_OUTPUTS),
         plant: plant.cloned().unwrap_or_default(),
         ..SimPlantSpec::default()
+    }
+}
+
+/// The name of what a simulator plays, by which a stored model says which one it was
+/// measured on: `resonator_bank`, a standard plant's own name, or `structure_file` for
+/// any plant given as a file.
+pub fn structure_name(plant: &SimPlant) -> String {
+    match plant {
+        SimPlant::Resonators => "resonator_bank".to_owned(),
+        SimPlant::Modal(p) => p.name().to_owned(),
+        SimPlant::Given(_) => "structure_file".to_owned(),
+        SimPlant::SineStructure(_) => "sine_structure".to_owned(),
+        SimPlant::TwrStructure(_) => "twr_structure".to_owned(),
+        other => (format!("{other:?}").split(['(', ' ', '{']).next())
+            .unwrap_or("plant")
+            .to_ascii_lowercase(),
     }
 }
 

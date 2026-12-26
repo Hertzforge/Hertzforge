@@ -112,7 +112,11 @@ pub fn utc_offset_s() -> Option<i64> {
         let m: i64 = t[3..5].parse().ok()?;
         Some(sign * (h * 3600 + m * 60))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        hertzforge_capture::windows_utc_offset_s()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         None
     }

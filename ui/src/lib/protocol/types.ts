@@ -124,6 +124,9 @@ export interface Series {
 	color?: string;
 	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
 	autoscale?: false;
+	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
+	dash?: number[];
+	dash_name?: string;
 }
 
 /** One width of octave bands a run's spectrum is sent on. */
@@ -2206,7 +2209,7 @@ export interface RandomData extends RandomLiveHead {
 }
 
 /** `pulse` and `law` are classical shock's: a line per pulse fired, and the law's calls that were not used. */
-export type LogKind = 'state' | 'feasibility' | 'override' | 'station' | 'gate' | 'level' | 'alarm' | 'overload' | 'trip' | 'note' | 'pulse' | 'law' | 'record';
+export type LogKind = 'state' | 'feasibility' | 'override' | 'station' | 'gate' | 'level' | 'alarm' | 'overload' | 'trip' | 'note' | 'pulse' | 'law' | 'record' | 'seat' | 'agent_note' | 'sequence' | 'model';
 
 export interface LogEntry {
 	seq: number;

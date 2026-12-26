@@ -37,8 +37,8 @@ export function softeningWords(next: NextStation | null | undefined): { text: st
 	const soft = next?.cls === 'sim' ? next.softening : undefined;
 	if (!soft) return null;
 	return {
-		text: 'Softening plant',
-		title: `The simulator's plant softens: ${soft.modes === 1 ? 'one mode falls' : `${soft.modes} modes fall`} in frequency with level, by up to ${Number((100 * soft.fraction).toPrecision(3))} %.`
+		text: 'Softening Structure',
+		title: `The simulated structure softens: ${soft.modes === 1 ? 'one mode falls' : `${soft.modes} modes fall`} in frequency with level, by up to ${Number((100 * soft.fraction).toPrecision(3))} %.`
 	};
 }
 

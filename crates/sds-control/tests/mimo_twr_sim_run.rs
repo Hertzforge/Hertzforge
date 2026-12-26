@@ -1325,7 +1325,10 @@ fn files_under(dir: &Path) -> Vec<(PathBuf, u64)> {
 /// opened, by `arm` and by `start`, with the time, the budget and what to
 /// do; the run stays configured, no station is named, and no file is
 /// written. The built-in `matrix` on the same run is not timed and arms.
-/// On the wall clock: the refusal is the law's time, not an injected one.
+/// On the wall clock: the refusal is the law's time, not an injected one. A
+/// machine with little to spare can hold the law's seed past its own budget
+/// first (four iterates' worth): the law is refused by the same name, for the
+/// call it did not answer. The engine's tests time both on a stopped clock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and_a_built_in_arms() {
     let o = opts(Duration::from_secs(120));
@@ -1354,27 +1357,36 @@ async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and
         assert_eq!(d["record_len"], 65_536, "{d}");
         assert_eq!(d["segments"], 3, "{d}");
         assert_eq!(d["limit_ms"], 2000.0, "{d}");
-        assert!(d["unanswered"].is_null(), "{d}");
         let took = d["took_ms"].as_f64().unwrap();
-        // `took_ms` is rounded to 0.1 ms, and the message's figure to 1 ms from the time itself.
         assert!(took >= 2000.0, "{d}");
-        let (said, _) = e["message"].as_str().unwrap().split_once(" ms ").unwrap();
-        let said: f64 = said.rsplit(' ').next().unwrap().parse().unwrap();
-        assert!((said - took).abs() <= 0.55 + 1e-9, "{said} for {took}: {e}");
         // An iterate past the budget after its second segment is stopped
         // there, its third segment not called.
-        let took = if d["stopped"] == true {
-            format!("was stopped after {said:.0} ms of")
+        let record = "on this record (65536 frames in 3 segments)";
+        let why = if let Some(call) = d["unanswered"].as_str() {
+            assert!(call.starts_with("its seed: "), "{d}");
+            assert_eq!(d["timings_ms"], json!([]), "{d}");
+            assert!(took > 8000.0, "the seed's budget: {d}");
+            format!("did not answer {call}, {record}, so the run would miss it too")
         } else {
-            format!("took {said:.0} ms for")
+            // `took_ms` is rounded to 0.1 ms, and the message's figure to 1 ms from the time itself.
+            let (said, _) = e["message"].as_str().unwrap().split_once(" ms ").unwrap();
+            let said: f64 = said.rsplit(' ').next().unwrap().parse().unwrap();
+            assert!((said - took).abs() <= 0.55 + 1e-9, "{said} for {took}: {e}");
+            let took = if d["stopped"] == true {
+                format!("was stopped after {said:.0} ms of")
+            } else {
+                format!("took {said:.0} ms for")
+            };
+            format!(
+                "{took} one iterate {record}, over its budget of 2000 ms, so every call of the \
+                 run would miss"
+            )
         };
         assert_eq!(
             e["message"].as_str().unwrap(),
             format!(
-                "The control law matrix {took} one iterate on this record (65536 frames in 3 \
-                 segments), over its budget of 2000 ms, so every call of the run would miss. \
-                 Use a shorter record, a smaller setup (fewer controls, drives or limit \
-                 channels), or a built-in law."
+                "The control law matrix {why}. Use a shorter record, a smaller setup (fewer \
+                 controls, drives or limit channels), or a built-in law."
             ),
             "{e}"
         );

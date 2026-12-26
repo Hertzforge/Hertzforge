@@ -72,6 +72,13 @@ describe('formatting', () => {
 		expect(formatTick(0.003)).toBe('0.003');
 		expect(formatTick(1e-7)).toBe('1e-7');
 	});
+
+	it('writes a tick no reader has to count the zeros of, and never rounds one to another value', () => {
+		expect([0.00001, 0.00002, 0.00005, 0.0001, 0.0005].map(formatTick)).toEqual(['1e-5', '2e-5', '5e-5', '0.0001', '0.0005']);
+		// a linear axis' ticks: two a step apart never read the same
+		expect([0.000025, 0.0000275].map(formatTick)).toEqual(['2.5e-5', '2.75e-5']);
+		expect([-5e-5, 3e-5 + 1e-21, 1e6, 2.5e6, 0].map(formatTick)).toEqual(['-5e-5', '3e-5', '1e6', '2.5e6', '0']);
+	});
 });
 
 describe('nearestLine', () => {

@@ -95,7 +95,9 @@
         "octave": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/arrayRef"}},
         "follows": {"type": "integer", "minimum": 0},
         "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
-        "autoscale": {"const": false}
+        "autoscale": {"const": false},
+        "dash": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}},
+        "dash_name": {"type": "string"}
       },
       "if": {"required": ["shape"], "properties": {"shape": {"const": "steps"}}},
       "then": {"required": ["edges"]}
@@ -1285,7 +1287,7 @@
         "fills": {"type": "string"}
       }
     },
-    "testSetupModule": {"enum": ["random", "sine", "mixed", "classical_shock", "srs", "twr", "explorer", "recorder", "mimo_random", "mimo_shock", "mimo_sine", "playback", "modal_test", "mimo_mixed", "mimo_twr"]},
+    "testSetupModule": {"enum": ["random", "sine", "mixed", "classical_shock", "srs", "twr", "explorer", "recorder", "mimo_random", "mimo_shock", "mimo_sine", "playback", "modal_test", "mimo_mixed", "mimo_twr", "model_finder"]},
     "testSetup": {
       "type": "object", "required": ["module", "protocol", "config", "table", "title", "notes", "origin"],
       "properties": {
@@ -1629,15 +1631,18 @@
       }
     },
     "articleModelReadParams": {
-      "type": "object", "required": ["path"], "additionalProperties": false,
-      "properties": {"path": {"type": "string", "minLength": 1}}
+      "description": "The params of article_model.read, .resonances, .exposure and .directions: a model's folder, or the name of a model in the open project.",
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["path"]}, {"required": ["object"]}],
+      "properties": {"path": {"type": "string", "minLength": 1}, "object": {"type": "string", "minLength": 1}}
     },
     "articleModelSummary": {
-      "description": "What an article model holds, its hashes verified. Every member but path, verified, ignored, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
+      "description": "What an article model holds, its hashes verified. Every member but path or object (whichever the request gave), verified, ignored, made_words, measured_words, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
       "type": "object",
-      "required": ["path", "content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
+      "required": ["content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "made_words", "measured_words", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
       "properties": {
         "path": {"type": "string"},
+        "object": {"type": "string"},
         "content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "verified": {"const": true},
         "ignored": {"type": "array", "items": {"type": "string"}},
@@ -1645,7 +1650,10 @@
         "unit": {"type": "object", "required": ["serial"]},
         "channels": {"type": "array", "minItems": 2, "items": {"type": "object", "required": ["channel", "label", "role", "units"]}},
         "station": {"type": "object", "required": ["kind", "devices"]},
+        "declared": {"type": "object"},
         "provenance": {"type": "object", "required": ["source", "made_by", "measured", "software"]},
+        "made_words": {"description": "How the model was made, and on what, in words.", "type": "string"},
+        "measured_words": {"description": "When it was measured, as the clock read there.", "type": "string"},
         "grid": {"type": "object", "required": ["df_hz", "lines", "band", "sample_rate_hz", "frame_length"]},
         "storage": {"type": "object", "required": ["form", "full_gauges", "diagonal_gauges", "timing_level"]},
         "level_reference": {"type": "object", "required": ["description", "rms"]},
@@ -1665,6 +1673,25 @@
               "properties": {"measured": {"type": "integer"}, "carried": {"type": "integer"}, "unknown": {"type": "integer"}}
             }
           }}},
+        "climb": {
+          "description": "How the climb that made the model went; absent for a model no climb made.",
+          "type": "object", "required": ["ended", "ended_words", "abrupt", "abrupt_words", "left_out", "notes", "closing", "again"], "additionalProperties": false,
+          "properties": {
+            "ended": {"type": "string"}, "ended_words": {"type": "string"},
+            "abrupt": {"description": "The bursts whose response jumped from the level before.", "type": "array", "items": {
+              "type": "object", "required": ["asked_db", "level", "reasons"], "additionalProperties": false,
+              "properties": {"asked_db": {"type": "number"}, "level": {"type": ["integer", "null"], "minimum": 0},
+                             "reasons": {"type": "array", "items": {"type": "string"}}}}},
+            "abrupt_words": {"type": ["string", "null"]},
+            "left_out": {"description": "A sentence for each burst or survey the end of the run broke off. The model has no reading of it.", "type": "array", "items": {"type": "string"}},
+            "notes": {"type": "array", "items": {"type": "string"}},
+            "closing": {"description": "How the closing survey read when the model was stored; null when the model does not say.",
+              "type": ["object", "null"], "required": ["state", "label", "mark", "message"], "additionalProperties": false,
+              "properties": {"state": {"type": "string"}, "label": {"type": "string"}, "mark": {"enum": ["pass", "returning", "warn", "fail", "unknown"]}, "message": {"type": "string"}}},
+            "again": {"description": "The surveys a person took of the article after the climb, from its run's log, oldest first. The model does not change with them.",
+              "type": "array", "items": {"type": "object", "required": ["when", "by", "label", "mark", "message"], "additionalProperties": false,
+              "properties": {"when": {"type": "string"}, "by": {"type": "string"}, "label": {"type": "string"}, "mark": {"enum": ["pass", "warn", "fail", "unknown"]}, "message": {"type": "string"}}}}
+          }},
         "highest_level": {"type": "integer", "minimum": 0},
         "validity": {"type": "object", "required": ["band", "highest"]}
       }
@@ -1719,6 +1746,134 @@
         "reference_rms": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
         "controls": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
         "frames": {"type": "integer", "minimum": 1}
+      }
+    },
+    "articleModelLevelsParams": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["path"]}, {"required": ["object"]}],
+      "properties": {"path": {"type": "string", "minLength": 1}, "object": {"type": "string", "minLength": 1},
+        "gauge": {"type": "integer"}, "drive": {"type": "integer"}}
+    },
+    "articleModelTimelineParams": {
+      "description": "ledger is the check ledger's file for a model given by its path; the one beside the folder when left out.",
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["path"]}, {"required": ["object"]}],
+      "dependentRequired": {"ledger": ["path"]},
+      "properties": {"path": {"type": "string", "minLength": 1}, "object": {"type": "string", "minLength": 1},
+        "ledger": {"type": "string", "minLength": 1}}
+    },
+    "articleModelLevels": {
+      "type": "object",
+      "required": ["content_hash", "source", "gauge", "drive", "levels", "others", "valid_hz", "views"],
+      "additionalProperties": false,
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "gauge": {"type": "integer"},
+        "drive": {"type": "integer"},
+        "levels": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["level", "name", "reached_db", "asked_db", "lines", "not_formed", "carried"],
+          "properties": {"level": {"type": "integer", "minimum": 0}, "name": {"type": "string"},
+                         "reached_db": {"type": "number"}, "asked_db": {"type": ["number", "null"]},
+                         "lines": {"type": "integer"}, "not_formed": {"type": "integer"},
+                         "carried": {"type": "integer"}}}},
+        "others": {"type": "array", "items": {
+          "type": "object", "required": ["level", "kind"], "additionalProperties": false,
+          "properties": {"level": {"type": "integer", "minimum": 0}, "kind": {"type": "string"}}}},
+        "valid_hz": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "views": {"$ref": "#/$defs/views"}
+      }
+    },
+    "articleModelResonances": {
+      "type": "object", "required": ["content_hash", "source", "made", "levels", "tracks"], "additionalProperties": false,
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "made": {"description": "Whether any level has a resonance table.", "type": "boolean"},
+        "levels": {"description": "By the response reached, the quietest first.", "type": "array", "items": {
+          "type": "object", "required": ["level", "reached_db", "state"], "additionalProperties": false,
+          "properties": {"level": {"type": "integer", "minimum": 0}, "reached_db": {"type": ["number", "null"]},
+                         "state": {"enum": ["found", "none_found", "not_made"]}}}},
+        "tracks": {"type": "array", "items": {
+          "type": "object", "required": ["mode", "points", "missing", "whole"], "additionalProperties": false,
+          "properties": {
+            "mode": {"type": "integer"},
+            "missing": {"description": "The levels that were searched and did not have it.", "type": "array", "items": {"type": "integer", "minimum": 0}},
+            "points": {"type": "array", "minItems": 1, "items": {
+              "type": "object", "required": ["level", "reached_db", "f_hz", "damping_ratio", "change"], "additionalProperties": false,
+              "properties": {"level": {"type": "integer", "minimum": 0}, "reached_db": {"type": ["number", "null"]},
+                             "f_hz": {"type": "number"}, "damping_ratio": {"type": "number"},
+                             "change": {"$ref": "#/$defs/articleModelChange"}}}},
+            "whole": {"$ref": "#/$defs/articleModelChange"}}}}
+      }
+    },
+    "articleModelChange": {
+      "description": "A resonance's change between two levels: hertz, percent of the frequency before, and damping ratio. Null when there is no level before.",
+      "type": ["object", "null"], "required": ["f_hz", "f_percent", "damping_ratio"], "additionalProperties": false,
+      "properties": {"f_hz": {"type": "number"}, "f_percent": {"type": "number"}, "damping_ratio": {"type": "number"}}
+    },
+    "articleModelExposure": {
+      "type": "object", "required": ["content_hash", "source", "rows", "total_s", "lower_bound", "level_reference"], "additionalProperties": false,
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "rows": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["what", "level", "time_at_level_s", "lower_bound"],
+          "properties": {
+            "what": {"enum": ["level", "opening", "burst", "closing"]}, "level": {"type": ["integer", "null"], "minimum": 0},
+            "time_at_level_s": {"type": "number", "minimum": 0}, "lower_bound": {"type": "boolean"},
+            "left_out": {"description": "There, and true, when the end of the run broke it off: it gave no reading.", "const": true},
+            "kind": {"type": "string"}, "asked_db": {"type": ["number", "null"]},
+            "reached_db": {"type": ["number", "null"]}, "statistic": {"type": "string"},
+            "gauges": {"type": "array", "items": {"type": ["number", "null"]}},
+            "drive_rms_v": {"type": "array", "items": {"type": "number"}}}}},
+        "total_s": {"type": "number", "minimum": 0},
+        "lower_bound": {"type": "boolean"},
+        "level_reference": {"type": "object", "required": ["description", "rms"]}
+      }
+    },
+    "articleModelDirections": {
+      "type": "object", "required": ["content_hash", "source", "levels"], "additionalProperties": false,
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "levels": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["level", "reached_db", "lines", "strengths", "spans"], "additionalProperties": false,
+          "properties": {
+            "level": {"type": "integer", "minimum": 0}, "reached_db": {"type": "number"},
+            "lines": {"type": "integer", "minimum": 1},
+            "strengths": {"description": "A row for each drive direction, the strongest first, in lines.", "type": "array", "minItems": 1, "items": {
+              "type": "object", "required": ["measured", "carried", "unknown"], "additionalProperties": false,
+              "properties": {"measured": {"type": "integer"}, "unknown": {"type": "integer"},
+                             "carried": {"type": "array", "items": {
+                               "type": "object", "required": ["level", "lines"], "additionalProperties": false,
+                               "properties": {"level": {"type": "integer", "minimum": 0}, "lines": {"type": "integer"}}}}}}},
+            "spans": {"type": ["array", "null"], "items": {
+              "type": "object", "required": ["low_hz", "high_hz", "sources"], "additionalProperties": false,
+              "properties": {"low_hz": {"type": "number"}, "high_hz": {"type": "number"},
+                             "sources": {"type": "array", "items": {"type": "integer", "minimum": -1}}}}}}}}
+      }
+    },
+    "articleModelTimeline": {
+      "description": "A model's checks, oldest first, each in words. own is the seq of the last one made on the model's own unit and setup, and verdict is its verdict; both are null when the model has not been checked.",
+      "type": "object", "required": ["content_hash", "source", "newer", "verdict", "verdict_words", "own", "checks", "used"], "additionalProperties": false,
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "newer": {"type": "boolean"},
+        "verdict": {"type": ["string", "null"]},
+        "verdict_words": {"type": ["string", "null"]},
+        "own": {"type": ["integer", "null"], "minimum": 1},
+        "checks": {"type": "array", "items": {
+          "type": "object",
+          "required": ["seq", "time", "when", "kind", "kind_words", "source", "run", "setup", "setup_words", "verdict", "verdict_words", "reading", "found", "action", "action_words"],
+          "properties": {"found": {"type": "array", "items": {"type": "string"}}, "reading": {"type": ["object", "null"]}}}},
+        "used": {"description": "The tests that took the model up.", "type": "array", "items": {
+          "type": "object", "required": ["seq", "time", "when", "run", "source", "person"], "additionalProperties": false,
+          "properties": {"seq": {"type": "integer", "minimum": 1}, "time": {"type": "object"}, "when": {"type": "string"},
+                         "run": {"type": "object", "required": ["run_uid", "test"]}, "source": {"enum": ["SIM", "HARDWARE"]},
+                         "person": {"type": ["string", "null"]}}}}
       }
     },
     "articleModelLedgerParams": {
@@ -1794,18 +1949,29 @@
                "ceiling_missing", "station_changed", "law_over_budget",
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
-               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_resolution",
-               "start_at_level_not_offered", "model_hold_not_recorded", "no_recent_check", "model_is_refresh",
-               "model_level", "no_name", "instrument_limit",
-               "instrument_limits_not_live", "unknown_instrument",
-               "above_client_ceiling", "above_site_ceiling", "agent_cannot_claim", "agent_holds",
-               "agent_not_connected", "agent_only", "amplifier_before_gate_2", "approval_void", "hold_change",
-               "level_too_low", "no_agent_holds", "no_such_request", "not_approved", "not_pending",
-               "not_your_request", "path_outside_data_root", "person_absent", "person_only",
-               "protected_setting", "seat_folder", "sequence_bound", "setup_not_ready", "simulate_only",
-               "simulator_speed", "start_pending", "stop_condition", "unclassified", "walk_away_lapsed",
-               "walk_away_no_channel", "walk_away_not_allowed", "walk_away_same_computer",
-               "walk_away_untested"]
+               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded",
+               "person_only", "no_series", "series_in_use", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "would_stop", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
+               "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
+               "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
+               "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",
+               "agent_cannot_claim", "agent_holds", "agent_not_connected", "no_agent_holds", "simulate_only", "simulator_speed",
+               "above_client_ceiling", "above_site_ceiling", "amplifier_before_gate_2", "approval_void", "calibration_policy", "choice_not_offered", "hold_change",
+               "instrument_limit", "instrument_limits_not_live", "level_under_output_step", "no_bound_rows", "no_channel", "no_due_date", "no_live_run", "no_meter",
+               "no_outputs", "no_run_folder", "no_such_request", "not_a_meter", "not_accepted", "not_acknowledged", "not_participant", "not_pending", "not_your_request",
+               "note_limit", "note_too_large", "out_of_range", "person_absent", "plan_refused", "protected_setting", "record_open", "record_unknown", "reference_unwritable",
+               "run_refused", "setup_not_ready", "sha256_invalid", "spec_unknown", "stack_refused", "start_refused", "unclassified", "unit_unknown", "unknown_instrument",
+               "unknown_key", "unseen_guard_off", "walk_away_lapsed", "walk_away_same_computer", "wrong_length", "wrong_step",
+               "model_resolution", "start_at_level_not_offered", "no_recent_check", "model_is_refresh", "model_level", "walk_away_no_channel", "walk_away_not_allowed", "walk_away_untested",
+               "simulator_only", "ceiling_needs_person", "nothing_measured", "nothing_to_survey", "no_such_channel", "no_such_burst",
+               "no_such_level", "abort_below_ceiling", "bad_command", "band_above_grid", "band_folded", "ceiling_invalid",
+               "columns_invalid", "completed", "controls_out_of_range", "divergence", "drive_not_finite", "drives_out_of_range",
+               "duplicate_channel", "duplicate_drive", "ends_not_at_rest", "floor_not_equalized", "guard_invalid", "ident_unreachable",
+               "identification_invalid", "input_overload", "instrument_failed", "kinematic", "law_amplitude_only_not_accepted", "law_fault",
+               "law_shape_not_accepted", "law_test_type_not_accepted", "length_invalid", "limit_abort", "limits_out_of_range", "non_finite",
+               "operator_abort", "phase_invalid", "phase_missing", "profile_invalid", "profile_not_covering", "random_underrun",
+               "rate_invalid", "rate_out_of_range", "request_bounds_invalid", "run_error", "run_thread_failure", "schedule_invalid",
+               "station_stop", "stopped", "test_invalid", "tick_out_of_range", "tone_unreadable", "tracking_invalid",
+               "unknown_part", "model_other_structure"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -1843,7 +2009,7 @@
                "limit_no_frf", "target_file", "table_file", "synthesis_not_converged", "profile_too_short", "value_not_positive", "quantity_ambiguous", "profile_not_covering", "start_not_a_level", "end_before_full_level", "tick_out_of_range", "abort_below_ceiling", "limit_on_control_channel", "cola_needs_two_outputs", "safe_stop_budget", "tracking_lag", "profile_file", "join_discontinuity", "units_column_ignored", "reference_unknown", "reference_changed", "units_mismatch", "rate_mismatch", "section_outside_reference", "band_outside_identification", "coverage_below_floor", "clip_above_ceiling", "highpass_above_band", "identification_too_short", "reference_resampled", "ceiling_over_range", "extra_drive_channels", "no_input_channel", "controls_out_of_range", "drives_out_of_range", "targets_length_mismatch", "delays_length_mismatch", "target_invalid", "verdict_needs_srs", "plant_unknown", "law_wrong_target",
                "drive_unreadable", "drive_format", "drive_version", "drive_unit", "drive_size", "drive_magic", "drive_hash_mismatch", "drive_pin_mismatch", "drive_not_finite", "ends_not_zero", "map_length", "map_missing_row", "map_repeated_row", "too_many_drives", "peak_over_ceiling", "drive_changed", "drive_unchecked",
                "block_invalid", "band_invalid", "too_few_averages", "roving_invalid", "no_reference", "no_response", "reference_count", "no_drive", "drive_row_invalid", "drive_repeated", "level_over_ceiling", "source_refused", "estimator_refused", "dof_missing", "no_pretrigger", "no_roving", "one_average", "exponential_window_damping",
-               "abort_at_ceiling", "under_identification", "alarm_over_stop", "channel_disabled", "channel_role", "channel_unknown", "config_invalid", "config_unreadable", "drive_abort_under_start", "drives_not_table", "duplicate_drive", "identification_over_ceiling", "law_amplitude_only_not_accepted", "law_file_over_cap", "law_params", "law_record_too_long", "law_refuses_tone", "law_segmenting_not_accepted", "law_shape_not_accepted", "law_test_type_not_accepted", "limits_out_of_range", "param_out_of_range", "param_unknown", "phase_invalid", "phase_missing", "record_too_large", "steps_empty", "structure_unknown", "structure_wrong_size", "table_changed", "trust_floor_holds_band", "weight_negative", "weights_invalid"]
+               "abort_at_ceiling", "under_identification", "alarm_over_stop", "channel_disabled", "channel_role", "channel_unknown", "config_invalid", "config_unreadable", "drive_abort_under_start", "drives_not_table", "duplicate_drive", "identification_over_ceiling", "law_amplitude_only_not_accepted", "law_file_over_cap", "law_params", "law_record_too_long", "law_refuses_tone", "law_segmenting_not_accepted", "law_shape_not_accepted", "law_test_type_not_accepted", "limits_out_of_range", "param_out_of_range", "param_unknown", "phase_invalid", "phase_missing", "record_too_large", "steps_empty", "structure_unknown", "structure_wrong_size", "table_changed", "trust_floor_holds_band", "weight_negative", "weights_invalid", "plan_note", "ceiling_needs_person"]
     },
     "reportItem": {
       "type": "object", "required": ["reason", "message"], "additionalProperties": false,
@@ -2174,6 +2340,80 @@
         "title": {"type": "string"},
         "channel": {"type": ["string", "null"]},
         "why": {"type": "string", "minLength": 1}
+      }
+    },
+    "runPassConditions": {
+      "description": "The parameters of the recipe run.pass_conditions (docs/series.md, Judging a Run).",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "lines_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The share of each control's lines inside its alarm lines. Left out: 100."},
+        "time_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The share of the time at full level with that share of lines inside. Left out: not judged for."},
+        "full_level_s": {"type": "number", "exclusiveMinimum": 0, "description": "Left out: what the run's own schedule asks."},
+        "limit_over_db": {"type": "number", "minimum": 0, "maximum": 6, "description": "Left out: 0."},
+        "alarms": {"enum": ["recorded", "none"], "description": "none: an alarm at full level fails the run. Left out: recorded, counted and shown."}
+      }
+    },
+    "runJudgeParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "folder": {"type": "string", "minLength": 1, "description": "A run's folder in the station's records."},
+        "module": {"type": "string", "minLength": 1, "description": "The module whose last run it is."},
+        "parameters": {"$ref": "#/$defs/runPassConditions"}
+      },
+      "oneOf": [{"required": ["folder"]}, {"required": ["module"]}]
+    },
+    "runJudgeResult": {
+      "description": "Whether a finished run met its pass conditions, in the shape of a recipe's verdict. The seal is a digest of the verdict before `folder` was added, and no signature.",
+      "type": "object",
+      "required": ["recipe", "judged_by", "run", "verdict", "counts", "checks", "reasons", "not_asked", "limits", "departures", "seal", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "recipe": {
+          "type": "object", "required": ["id", "version", "digest"], "additionalProperties": false,
+          "properties": {"id": {"const": "run.pass_conditions"}, "version": {"const": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+        },
+        "judged_by": {"const": "control service"},
+        "run": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["module", "run_uid"], "additionalProperties": false,
+             "properties": {"module": {"type": "string"}, "run_uid": {"type": "string"}}}
+          ]
+        },
+        "verdict": {"enum": ["pass", "fail", "not_judged"]},
+        "counts": {
+          "type": "object", "required": ["passed", "failed", "not_judged"], "additionalProperties": false,
+          "properties": {"passed": {"type": "integer", "minimum": 0}, "failed": {"type": "integer", "minimum": 0}, "not_judged": {"type": "integer", "minimum": 0}}
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["criterion", "channel", "label", "measure", "test", "limit", "measured", "result", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "criterion": {"type": "string", "minLength": 1}, "channel": {"type": ["integer", "null"], "minimum": 0},
+              "label": {"type": ["string", "null"]}, "measure": {"type": "string"}, "test": {"type": "string"},
+              "limit": {"type": ["number", "string", "null"]}, "measured": {"type": ["number", "string", "null"]},
+              "result": {"enum": ["pass", "fail", "not_judged"]},
+              "why": {"type": ["string", "null"], "description": "Why it could not be judged."}
+            }
+          }
+        },
+        "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "not_asked": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "What the parameters do not ask for, so nobody takes it as passed."},
+        "limits": {"const": "as_recipe"},
+        "departures": {"type": "array", "items": {"type": "object"}, "description": "The parameters that were stated."},
+        "judged_on": {"type": "string"}, "stretch": {"type": "string", "description": "How long one stretch of time_percent is, in words."},
+        "alarms": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["at_level", "before"], "additionalProperties": false,
+             "properties": {"at_level": {"type": "integer", "minimum": 0}, "before": {"type": "integer", "minimum": 0}}}
+          ]
+        },
+        "seal": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "folder": {"type": "string"}
       }
     },
     "runOutcomeParams": {
@@ -3037,7 +3277,7 @@
                             "confirm_unpinned", "no_run_to_confirm", "confirm_criteria_unused",
                             "confirm_provider_unreachable", "confirmation_unavailable",
                             "confirm_digest_mismatch", "confirm_parameter_unknown",
-                            "confirm_folder_outside"]},
+                            "confirm_folder_outside", "module_not_carried_out"]},
         "message": {"type": "string", "minLength": 1}
       }
     },
@@ -3129,6 +3369,614 @@
           "description": "The series' own log file, its entries written through as they are made (docs/run-folder.md, Sequence logs); null before a series starts.",
           "type": ["string", "null"]
         }
+      }
+    },
+    "seriesDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "seriesRule": {
+      "description": "A rule of docs/series.md (The Rules).",
+      "enum": [
+        "model_current", "model_other_unit", "model_closing", "model_abrupt", "model_not_the_one",
+        "model_ended", "tailored_inside", "tailored_for_person", "tailored_refused", "not_tailored",
+        "revision_as_signed", "revision_changed", "before_current", "before_drifted_step",
+        "before_drifted", "before_compared_step", "before_compared", "before_alarm", "before_changed",
+        "before_setup_fault", "before_burst_again", "before_burst", "before_not_this", "before_failed", "run_completed",
+        "run_recipe", "run_not_judged", "run_not_started", "run_held", "run_ended", "run_above", "after_current",
+        "after_drifted_step", "after_drifted", "after_compared_step", "after_compared", "after_alarm",
+        "after_changed", "after_changed_during", "after_setup_fault", "after_burst_again", "after_burst", "after_not_this",
+        "step_failed", "person_stopped", "seat_lost", "revision_declined", "signing_declined"
+      ]
+    },
+    "seriesChoice": {
+      "description": "What a person may release a stop of a series with.",
+      "enum": ["end", "leave_out", "tailor_again", "again", "resume", "go_on"]
+    },
+    "seriesPhase": {
+      "description": "The signature before the article is measured, or the one on the exact tailored setups.",
+      "enum": ["series", "setups"]
+    },
+    "seriesActor": {
+      "description": "Who acted, by the seat: a person or an agent by name, or the runner's own rules.",
+      "oneOf": [
+        {"const": "rules"},
+        {
+          "type": "object", "required": ["person"], "additionalProperties": false,
+          "properties": {"person": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "required": ["agent"], "additionalProperties": false,
+          "properties": {"agent": {"type": "string", "minLength": 1}}
+        }
+      ]
+    },
+    "seriesRun": {
+      "type": "object",
+      "description": "A prepared series, hertzforge-series-run/1: series.json of the folder series.load names (docs/series.md, What a Series Holds). Its reader refuses it by name.",
+      "required": ["format", "name", "series", "policy", "source", "design", "unit", "model", "tests"],
+      "properties": {
+        "format": {"const": "hertzforge-series-run/1"},
+        "source": {"const": "SIM"},
+        "on_drifted": {"enum": ["person", "step"], "description": "Left out: person. The words of each value are the status's to_sign.terms."},
+        "on_compared": {"enum": ["person", "step"], "description": "Left out: person. The words of each value are the status's to_sign.terms."},
+        "run_by": {"enum": ["person", "runner"]},
+        "identity": {"type": "object"}
+      }
+    },
+    "seriesLoadParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "A person's alone (person_only).",
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "description": "The folder a series was prepared in, in the service's data folder."},
+        "resume": {"type": "string", "minLength": 1, "description": "A saved series: its folder's name, as series.list lists it in saved."}
+      },
+      "oneOf": [{"required": ["path"]}, {"required": ["resume"]}]
+    },
+    "seriesOperator": {
+      "description": "The person's own name, as they type it (no_name). The seat's name for them is kept beside it.",
+      "type": "string", "pattern": "\\S", "maxLength": 200
+    },
+    "seriesUntouched": {
+      "type": "object", "required": ["reason"], "additionalProperties": false,
+      "description": "The person's word that nobody has touched the setup since the model was measured. Left out: the word given before no longer stands.",
+      "properties": {"reason": {"type": "string", "minLength": 1}}
+    },
+    "seriesSignParams": {
+      "type": "object", "required": ["digest", "operator"], "additionalProperties": false,
+      "description": "A person's alone (person_only): the digest of the status's to_sign, as it was shown.",
+      "properties": {
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "digest": {"$ref": "#/$defs/seriesDigest"},
+        "untouched": {"$ref": "#/$defs/seriesUntouched"}
+      }
+    },
+    "seriesReleaseParams": {
+      "type": "object", "required": ["choice"], "additionalProperties": false,
+      "description": "A person's alone (person_only). go_on at a Changed check is the acceptance of it.",
+      "properties": {
+        "choice": {"$ref": "#/$defs/seriesChoice"},
+        "reason": {"type": "string", "description": "Required for every choice but resume (no_reason)."},
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "proposal": {"type": "integer", "minimum": 1, "description": "The agent's proposal the person takes, by its entry; its choice is the one sent (not_proposed)."},
+        "untouched": {"$ref": "#/$defs/seriesUntouched"}
+      },
+      "if": {"properties": {"choice": {"const": "resume"}}},
+      "else": {"required": ["reason", "operator"]}
+    },
+    "seriesProposeParams": {
+      "type": "object", "required": ["choice", "reason"], "additionalProperties": false,
+      "description": "An agent's alone (agent_only): what it would release the stop with, for a person to read. It releases nothing.",
+      "properties": {
+        "choice": {"$ref": "#/$defs/seriesChoice"},
+        "reason": {"type": "string", "pattern": "\\S", "maxLength": 2000}
+      }
+    },
+    "seriesDeclineParams": {
+      "type": "object", "required": ["operator"], "additionalProperties": false,
+      "description": "A person's alone (person_only): they do not sign what waits to be signed.",
+      "properties": {
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "test": {"type": "string", "minLength": 1, "description": "At the second signature, the one test they do not sign."},
+        "reason": {"type": "string"}
+      }
+    },
+    "seriesBuildParams": {
+      "type": "object", "required": ["plan"], "additionalProperties": false,
+      "description": "A person's alone (person_only): a prepared series is made from their plan. It signs nothing, loads nothing and plays nothing.",
+      "properties": {"plan": {"$ref": "#/$defs/seriesPlan"}}
+    },
+    "seriesBuildResult": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1, "description": "What series.load takes."}}
+    },
+    "seriesPlan": {
+      "description": "What a person chose for a series, which is also the file the builder saves (docs/series.md, Building a Series). A term left out is left out of the series, and reads as its cautious value.",
+      "type": "object", "required": ["format", "name", "model", "policy", "tests"], "additionalProperties": false,
+      "properties": {
+        "format": {"const": "hertzforge-series-plan/1"},
+        "name": {"type": "string"},
+        "notes": {"type": "string"},
+        "model": {
+          "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
+          "properties": {"path": {"type": "string", "description": "Its folder, in the service's data folder."}, "content_hash": {"type": "string"}}
+        },
+        "unit": {"type": ["string", "null"], "description": "The serial number on the table; the model's own when it is not given."},
+        "policy": {
+          "type": "object", "required": ["by"], "additionalProperties": false,
+          "properties": {
+            "by": {"type": "string", "description": "Who answers for the limits."},
+            "basis": {"type": "string"},
+            "two_people": {"enum": ["required", "not_required", null]},
+            "response_percent": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+            "drive_percent": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100}
+          }
+        },
+        "on_drifted": {"enum": ["person", "step", null]},
+        "on_compared": {"enum": ["person", "step", null]},
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "module", "specification", "setup", "conditions"], "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "module": {"type": "string"},
+              "specification": {
+                "type": "object", "required": ["name", "revision"], "additionalProperties": false,
+                "properties": {"name": {"type": "string"}, "revision": {"type": "string"},
+                               "sha256": {"type": ["string", "null"], "description": "Of the object the setup was filled from."}}
+              },
+              "setup": {"type": "object"},
+              "start_mode": {"enum": ["compare", "step", "at_level", null]},
+              "conditions": {"$ref": "#/$defs/runPassConditions"},
+              "note": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "seriesUnloadParams": {
+      "type": "object", "required": ["operator"], "additionalProperties": false,
+      "description": "A person's alone (person_only): they put the loaded series down. It stays saved as it is.",
+      "properties": {
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "reason": {"type": "string"}
+      }
+    },
+    "seriesWords": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "seriesNotes": {
+      "type": "array", "description": "An author's own text: no part of what is signed.",
+      "items": {
+        "type": "object", "required": ["name", "text"], "additionalProperties": false,
+        "properties": {"name": {"type": "string", "minLength": 1}, "text": {"type": "string", "minLength": 1}}
+      }
+    },
+    "seriesPolicyWords": {
+      "type": "object", "required": ["changes", "always"], "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "allowed", "who", "within"], "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "allowed": {"enum": ["not_allowed", "with_person", "without_person"]},
+              "who": {"type": "string", "minLength": 1},
+              "within": {"$ref": "#/$defs/seriesWords"}
+            }
+          }
+        },
+        "always": {"$ref": "#/$defs/seriesWords", "description": "The limits every tailored test is held to, whatever may be changed."}
+      }
+    },
+    "seriesSheet": {
+      "type": "object",
+      "description": "What a person reads before signing, in words the service makes from the values it enforces (docs/series.md, What a Signature Shows).",
+      "required": ["article", "model", "table", "tests", "policy", "gates", "stops", "later", "agent", "unsaid", "notes_are", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "article": {"$ref": "#/$defs/seriesWords"},
+        "model": {"$ref": "#/$defs/seriesWords"},
+        "table": {"$ref": "#/$defs/seriesWords", "description": "The channel table the signature is given on, one line for each channel: what it ends a run at, and how it is read. No signature stands once it is changed."},
+        "tests": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["test", "rows", "notes"], "additionalProperties": false,
+            "properties": {
+              "test": {"type": "string", "minLength": 1},
+              "rows": {
+                "type": "array", "minItems": 1,
+                "items": {
+                  "type": "object", "required": ["name", "words"], "additionalProperties": false,
+                  "properties": {"name": {"type": "string", "minLength": 1}, "words": {"$ref": "#/$defs/seriesWords"}}
+                }
+              },
+              "notes": {"$ref": "#/$defs/seriesNotes"}
+            }
+          }
+        },
+        "policy": {"$ref": "#/$defs/seriesPolicyWords"},
+        "gates": {"$ref": "#/$defs/seriesWords"},
+        "stops": {"$ref": "#/$defs/seriesWords", "description": "What always stops the series for a person."},
+        "later": {"$ref": "#/$defs/seriesWords", "description": "What only a measurement can tell, so no signature rests on it."},
+        "agent": {"$ref": "#/$defs/seriesWords"},
+        "unsaid": {"$ref": "#/$defs/seriesWords", "description": "The terms the file does not state, with what is taken for each."},
+        "notes_are": {"type": "string", "minLength": 1},
+        "notes": {"$ref": "#/$defs/seriesNotes"}
+      }
+    },
+    "seriesPutAsideParams": {
+      "type": "object", "required": ["proposal", "operator"], "additionalProperties": false,
+      "description": "A person's alone (person_only): their no to an agent's proposal. The stop stays.",
+      "properties": {
+        "proposal": {"type": "integer", "minimum": 1},
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "reason": {"type": "string"}
+      }
+    },
+    "seriesReadParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"test": {"type": "string", "minLength": 1, "description": "Answers that test's curves (seriesCurves) instead of the series whole."}}
+    },
+    "seriesReadResult": {
+      "oneOf": [{"$ref": "#/$defs/seriesWhole"}, {"$ref": "#/$defs/seriesCurves"}]
+    },
+    "seriesSignature": {
+      "type": "object", "required": ["phase", "by", "seat", "at_unix", "digest", "void"],
+      "additionalProperties": false,
+      "properties": {
+        "phase": {"$ref": "#/$defs/seriesPhase"},
+        "by": {"type": "string", "minLength": 1, "description": "The person's own name."},
+        "seat": {"type": ["string", "null"], "description": "The station's name for the seat they held; null in a series signed before it was kept."},
+        "at_unix": {"type": "number"},
+        "void": {"type": "boolean", "description": "The channel table was changed since, so it stands for nothing, also when the table is put back."},
+        "digest": {"$ref": "#/$defs/seriesDigest"}
+      }
+    },
+    "seriesWhole": {
+      "description": "The loaded series whole: what was signed and by whom, each test as it is kept, and every stop with what was proposed and how it was released.",
+      "type": "object",
+      "required": ["digest", "given", "terms", "signatures", "model", "tests", "stops", "folder", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "digest": {"$ref": "#/$defs/seriesDigest"},
+        "given": {"$ref": "#/$defs/seriesRun"},
+        "terms": {"$ref": "#/$defs/seriesTerms"},
+        "signatures": {"type": "array", "items": {"$ref": "#/$defs/seriesSignature"}},
+        "model": {"type": ["object", "null"], "description": "The article model in use, as the model step gave it."},
+        "folder": {"type": "string", "minLength": 1, "description": "Its folder's name."},
+        "path": {"type": "string", "minLength": 1, "description": "The whole path of it, on the control service's machine."},
+        "tests": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "module", "start_mode", "revision", "model", "level", "changes", "outside", "accepted_by"],
+            "additionalProperties": false,
+            "description": "A test; the members from revision on are null until it is tailored.",
+            "properties": {
+              "name": {"type": "string", "minLength": 1}, "module": {"type": "string", "minLength": 1},
+              "start_mode": {"enum": ["compare", "step", "at_level"]},
+              "revision": {"type": ["string", "null"]}, "model": {"type": ["string", "null"]},
+              "level": {"type": ["integer", "null"], "minimum": 0},
+              "changes": {"type": ["array", "null"], "items": {"type": "object"}},
+              "outside": {"type": ["array", "null"], "items": {"type": "string"}},
+              "accepted_by": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["seq", "at_unix", "rule", "step", "kind", "test", "did", "saw", "choices", "proposals", "release"],
+            "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1}, "at_unix": {"type": "number"},
+              "rule": {"$ref": "#/$defs/seriesRule"}, "step": {"type": ["integer", "null"], "minimum": 0},
+              "kind": {"type": ["string", "null"]}, "test": {"type": ["string", "null"]},
+              "did": {"type": "string", "minLength": 1}, "saw": {"type": ["object", "null"]},
+              "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}},
+              "proposals": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["seq", "by", "at_unix", "choice", "reason", "put_aside_by"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "seq": {"type": "integer", "minimum": 1}, "by": {"type": "string", "minLength": 1, "description": "An agent."},
+                    "at_unix": {"type": "number"}, "choice": {"$ref": "#/$defs/seriesChoice"},
+                    "reason": {"type": "string", "minLength": 1}, "put_aside_by": {"type": ["string", "null"]}
+                  }
+                }
+              },
+              "release": {
+                "oneOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object", "required": ["seq", "at_unix", "choice", "by", "seat", "reason", "proposal"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "seq": {"type": "integer", "minimum": 1}, "at_unix": {"type": "number"},
+                      "choice": {"$ref": "#/$defs/seriesChoice"}, "by": {"type": "string", "minLength": 1},
+                      "seat": {"type": ["string", "null"]}, "reason": {"type": ["string", "null"]},
+                      "proposal": {"type": ["integer", "null"], "minimum": 1}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "seriesCurves": {
+      "description": "A test's reference at full level, gauge by gauge: as issued, and as the control service read it out of the tailored setup (null before that).",
+      "type": "object", "required": ["test", "revision", "changes", "gauges"], "additionalProperties": false,
+      "properties": {
+        "test": {"type": "string", "minLength": 1}, "revision": {"type": ["string", "null"]},
+        "changes": {"type": ["array", "null"], "items": {"type": "object"}},
+        "gauges": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["gauge", "frequency_hz", "issued", "tailored"], "additionalProperties": false,
+            "properties": {
+              "gauge": {"type": "string", "minLength": 1},
+              "frequency_hz": {"type": "array", "items": {"type": "number"}},
+              "issued": {"type": "array", "items": {"type": "number", "minimum": 0}},
+              "tailored": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}}
+            }
+          }
+        }
+      }
+    },
+    "seriesListParams": {"type": "object", "additionalProperties": false},
+    "seriesListResult": {
+      "type": "object", "required": ["prepared", "saved", "models", "data_folder"], "additionalProperties": false,
+      "properties": {
+        "data_folder": {"type": "string", "minLength": 1, "description": "The service's data folder, on its own computer: where a model is stored to be listed here."},
+        "prepared": {
+          "description": "The series prepared in the service's data folder, the latest first, no more than 50.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "at_unix", "name", "design", "unit", "tests", "problem"], "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string", "minLength": 1, "description": "What series.load takes."},
+              "at_unix": {"type": ["number", "null"]},
+              "name": {"type": ["string", "null"]}, "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "tests": {"type": "array", "items": {"type": "string"}},
+              "problem": {"type": ["string", "null"], "description": "Why it cannot be read as a series."}
+            }
+          }
+        },
+        "models": {
+          "description": "The article models in the service's data folder a series can be built on, the latest first, no more than 50. One row for each content.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "content_hash", "design", "unit", "source", "highest_db", "at_unix"], "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "content_hash": {"type": "string"},
+              "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "source": {"type": ["string", "null"], "description": "HARDWARE or SIM."},
+              "highest_db": {"type": ["number", "null"], "description": "The highest level it was measured at."},
+              "at_unix": {"type": ["number", "null"]}
+            }
+          }
+        },
+        "saved": {
+          "description": "The series loaded before, the latest first, no more than 50.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["folder", "name", "design", "unit", "state", "put_down", "outcome", "at_unix"], "additionalProperties": false,
+            "properties": {
+              "folder": {"type": "string", "minLength": 1, "description": "What series.load takes as resume."},
+              "name": {"type": ["string", "null"]}, "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "state": {"enum": ["unsigned", "ready", "running", "waiting_for_signature", "stopped", "completed", "ended", null],
+                        "description": "Where it stood when it was last written; running: it was interrupted. Null when its folder does not say."},
+              "put_down": {"type": "boolean", "description": "Whether a person put it down there."},
+              "outcome": {"type": ["string", "null"]},
+              "at_unix": {"type": ["number", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "seriesRecordParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"after": {"type": "integer", "minimum": 0}}
+    },
+    "seriesStatus": {
+      "type": "object",
+      "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
+                   "to_sign", "started_unix", "started_by", "signatures", "untouched", "folder",
+                   "given", "tests", "outcome", "same_person", "check_s", "run_id", "takes"],
+      "additionalProperties": false,
+      "properties": {
+        "tests": {
+          "type": "array", "description": "Each test with how it ended (docs/series.md, What a Series Comes To).",
+          "items": {
+            "type": "object", "required": ["test", "end", "words", "levels"], "additionalProperties": false,
+            "properties": {
+              "levels": {"type": ["array", "null"], "description": "Its levels in order, each [dB from full level, seconds]; the seconds null where a person steps it.",
+                         "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}}},
+              "test": {"type": "string", "minLength": 1},
+              "end": {"enum": ["not_run", "completed", "not_passed", "not_judged", "started_above", "stopped_by_person",
+                               "stopped_by_agent", "ended_by_protection", "ended_early", "end_not_known", "did_not_leave_check", "left_out"]},
+              "words": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "same_person": {"type": ["string", "null"], "description": "That one person gave both signatures, in words; null otherwise."},
+        "outcome": {"type": ["string", "null"], "description": "What the series came to, in the words of its record; null while it goes on."},
+        "state": {"enum": ["none", "unsigned", "ready", "running", "waiting_for_signature",
+                           "stopped", "completed", "ended"]},
+        "name": {"type": ["string", "null"]},
+        "digest": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesDigest"}]},
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["index", "step", "by", "state", "test", "detail"],
+            "additionalProperties": false,
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "step": {"enum": ["model", "tailor", "sign", "check_before", "run", "check_after"]},
+              "by": {"enum": ["person", "run", "rule", "code"]},
+              "state": {"enum": ["pending", "running", "done", "stopped", "left_out"]},
+              "test": {"type": ["string", "null"]},
+              "detail": {"type": "string"}
+            }
+          }
+        },
+        "runs": {
+          "type": "object", "required": ["done", "of"], "additionalProperties": false,
+          "properties": {
+            "done": {"type": "integer", "minimum": 0, "description": "The tests that ran to their own end and were judged passed."},
+            "of": {"type": "integer", "minimum": 0}
+          }
+        },
+        "stops": {"type": "integer", "minimum": 0},
+        "model": {"type": ["string", "null"]},
+        "folder": {"type": ["string", "null"], "description": "The series' own folder, in series/ of the service's data folder."},
+        "check_s": {"type": "number", "minimum": 0, "description": "About how long a low-level check plays, seconds."},
+        "run_id": {"type": ["string", "null"], "description": "The station's run that the series made for the step under way or holds; null when there is none."},
+        "takes": {
+          "description": "The acts a person in control may send as the series stands, by their methods' names after series.; one that is not here is refused. On a hardware station build, load, sign, start and every release but end are refused as well.",
+          "type": "array",
+          "items": {"enum": ["build", "load", "unload", "sign", "decline", "start", "stop", "release", "put_aside"]}
+        },
+        "untouched": {
+          "description": "A person's word that nobody has touched the setup since the model was measured, or null.",
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["by", "reason"], "additionalProperties": false,
+              "properties": {"by": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}
+            }
+          ]
+        },
+        "stop": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesStop"}]},
+        "to_sign": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["phase", "digest", "shown", "terms", "would_stop", "sheet", "not_shown"], "additionalProperties": false,
+              "properties": {
+                "would_stop": {
+                  "type": "array",
+                  "description": "What is known before anything is measured that would stop the series: while there is any, series.sign is refused would_stop. test is null where it is of the whole series.",
+                  "items": {
+                    "type": "object", "required": ["test", "reason", "message"], "additionalProperties": false,
+                    "properties": {
+                      "test": {"type": ["string", "null"]},
+                      "reason": {"type": "string", "minLength": 1},
+                      "message": {"type": "string", "minLength": 1}
+                    }
+                  }
+                },
+                "sheet": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesSheet"}]},
+                "not_shown": {"type": ["string", "null"], "description": "Why there is no sheet: without one the series is not signed (not_shown). Null with no sheet while it is still being read."},
+                "terms": {"$ref": "#/$defs/seriesTerms"},
+                "phase": {"$ref": "#/$defs/seriesPhase"},
+                "digest": {"$ref": "#/$defs/seriesDigest"},
+                "shown": {"type": "object"}
+              }
+            }
+          ]
+        },
+        "given": {
+          "description": "What the first signature covers, in short; null while no series is loaded.",
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["design", "unit", "policy", "terms"], "additionalProperties": false,
+              "properties": {
+                "design": {"type": "string", "minLength": 1},
+                "unit": {"type": "string", "minLength": 1},
+                "policy": {"$ref": "#/$defs/seriesPolicyWords"},
+                "terms": {"$ref": "#/$defs/seriesTerms"}
+              }
+            }
+          ]
+        },
+        "started_unix": {"type": ["number", "null"]},
+        "started_by": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesActor"}]},
+        "signatures": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/seriesSignature"}
+        }
+      }
+    },
+    "seriesTerms": {
+      "description": "What the series does at a finding and each test at its start, in the words that are signed.",
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["term", "value", "test", "words"], "additionalProperties": false,
+        "properties": {
+          "term": {"enum": ["on_drifted", "on_compared", "start_mode", "record_inputs", "two_people"]},
+          "value": {"enum": ["person", "compare", "step", "at_level", "on", "required", "not_required"]},
+          "test": {"type": ["string", "null"]},
+          "words": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "seriesStop": {
+      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices", "proposals", "asked_by"],
+      "additionalProperties": false,
+      "properties": {
+        "asked_by": {"description": "Who asked for the stop that ended the step; null when nobody did.", "oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesActor"}]},
+        "rule": {"$ref": "#/$defs/seriesRule"},
+        "step": {"type": "integer", "minimum": 0},
+        "test": {"type": ["string", "null"]},
+        "why": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "saw": {
+          "description": "The step's answer, whole, its kind in `outcome`; null when nothing answered.",
+          "type": ["object", "null"]
+        },
+        "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}, "description": "The most cautious first."},
+        "proposals": {
+          "description": "What agents propose, the last of each; none of it is a release.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["seq", "by", "at_unix", "choice", "reason"], "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1, "description": "Its entry in the record; series.release and series.put_aside name it by this."},
+              "by": {"type": "string", "minLength": 1, "description": "The agent's name."},
+              "at_unix": {"type": "number"},
+              "choice": {"$ref": "#/$defs/seriesChoice"},
+              "reason": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "seriesRecordResult": {
+      "type": "object", "required": ["entries", "last"], "additionalProperties": false,
+      "properties": {
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/seriesDecision"}},
+        "last": {"type": "integer", "minimum": 0}
+      }
+    },
+    "seriesDecision": {
+      "type": "object",
+      "required": ["seq", "at_unix", "step", "kind", "test", "rule", "by", "seat", "saw", "did", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "seat": {"type": ["string", "null"], "description": "The seat held by a person who signed, released or put a proposal aside."},
+        "seq": {"type": "integer", "minimum": 1},
+        "at_unix": {"type": "number"},
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "kind": {"type": ["string", "null"]},
+        "test": {"type": ["string", "null"]},
+        "rule": {
+          "oneOf": [
+            {"$ref": "#/$defs/seriesRule"},
+            {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
+                      "release_given", "release_not_done", "table_changed",
+                      "declared_untouched", "proposed", "put_aside", "declined", "put_down",
+                      "series_completed", "series_ended"]}
+          ]
+        },
+        "by": {"$ref": "#/$defs/seriesActor"},
+        "saw": {"type": ["object", "null"]},
+        "did": {"type": "string", "minLength": 1},
+        "reason": {"type": ["string", "null"]}
       }
     },
     "discoveredChannel": {
@@ -4893,7 +5741,7 @@
     "mimoModelOpenHold": {
       "description": "A ledger entry's members, and why that check held, the run it held and the folder that run had the model from. seq is null when that folder's ledger does not have it.",
       "type": ["object", "null"],
-      "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave", "why", "run_uid", "folder"],
+      "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave", "why", "run_uid", "test", "folder"],
       "additionalProperties": false,
       "properties": {
         "seq": {"type": ["integer", "null"], "minimum": 1},
@@ -4905,6 +5753,7 @@
         "unit_serial": {"type": ["string", "null"]},
         "why": {"type": ["string", "null"]},
         "run_uid": {"type": "string", "minLength": 1},
+        "test": {"description": "The test type of the run it held: mimo_random, random, mixed or twr, or model_finder, whose own hold has no model and an empty worst band.", "type": "string", "minLength": 1},
         "folder": {"type": "string", "minLength": 1},
         "decided": {"$ref": "#/$defs/modelDecided"},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
@@ -14268,6 +15117,50 @@
     "modalTestLiveReferences": {"type": "object", "additionalProperties": false, "properties": {"frequency_hz": {"$ref": "#/$defs/arrayRef"}, "averages": {"type": "integer", "minimum": 0}, "autospectra": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "unit": {"type": "string"}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["values"]}}}, "required": ["frequency_hz", "averages", "autospectra"]},
     "modalTestLiveFrame": {"type": "object", "additionalProperties": false, "properties": {"point": {"type": "integer", "minimum": 0}, "n": {"type": "integer", "minimum": 1}, "seq": {"type": "integer", "minimum": 0}, "status": {"enum": ["accepted", "rejected"]}, "start_frame": {"type": "integer", "minimum": 0}, "start_s": {"type": "number", "minimum": 0}, "samples": {"type": "integer", "minimum": 0}, "decimation": {"type": "integer", "minimum": 1}, "step_s": {"type": "number", "exclusiveMinimum": 0}, "burst_end_frame": {"type": ["integer", "null"], "minimum": 0}, "input_delay_frames": {"type": "integer", "minimum": 0}, "decay": {"oneOf": [{"$ref": "#/$defs/modalTestDecay"}, {"type": "null"}]}, "channels": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "role": {"enum": ["reference", "response", "monitor", "drive"]}, "unit": {"type": "string"}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["values"]}}}, "required": ["point", "n", "seq", "status", "start_frame", "start_s", "samples", "decimation", "step_s", "burst_end_frame", "input_delay_frames", "decay", "channels"]},
     "modalTestLive": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "state": {"$ref": "#/$defs/modalTestRunState"}, "point": {"type": "integer", "minimum": 0}, "time": {"type": "object", "additionalProperties": false, "properties": {"rate_hz": {"type": "number", "exclusiveMinimum": 0}, "channels": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "role": {"enum": ["reference", "response", "monitor", "drive"]}, "unit": {"type": "string"}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["values"]}}}, "required": ["rate_hz", "channels"]}, "frf": {"type": "object", "additionalProperties": false, "properties": {"frequency_hz": {"$ref": "#/$defs/arrayRef"}, "averages": {"type": "integer", "minimum": 0}, "pairs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"response": {"type": "integer", "minimum": 0}, "reference": {"type": "integer", "minimum": 0}, "magnitude": {"$ref": "#/$defs/arrayRef"}, "phase_deg": {"$ref": "#/$defs/arrayRef"}}, "required": ["response", "reference", "magnitude", "phase_deg"]}}, "coherence": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"response": {"type": "integer", "minimum": 0}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["response", "values"]}}}, "required": ["frequency_hz", "averages", "pairs", "coherence"]}, "hit": {"oneOf": [{"$ref": "#/$defs/modalTestLiveHit"}, {"type": "null"}]}, "frame": {"oneOf": [{"$ref": "#/$defs/modalTestLiveFrame"}, {"type": "null"}]}, "references": {"$ref": "#/$defs/modalTestLiveReferences"}}, "required": ["run_id", "state", "point", "time", "frf"]},
+    "modelFinderConfig": {"type": "object", "additionalProperties": false, "properties": {"title": {"type": "string", "minLength": 1}, "operator": {"type": "string"}, "article": {"type": "string"}, "notes": {"type": "string"}, "specification": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"document": {"type": "string"}, "clause": {"type": "string"}}, "required": ["document"]}, {"type": "null"}]}, "channels": {"type": "object", "additionalProperties": false, "properties": {"controls": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}}, "required": ["channel"]}, "minItems": 1, "maxItems": 72}, "drives": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "ceiling_vrms": {"type": "number"}, "abort_vrms": {"type": ["number", "null"]}, "peak_v": {"type": ["number", "null"]}, "shaker": {"type": ["object", "null"]}, "moving_mass_lb": {"type": "number"}}, "required": ["channel", "ceiling_vrms"]}, "minItems": 1, "maxItems": 24}, "limits": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "ceiling": {"type": "number"}}, "required": ["channel", "ceiling"]}}, "article_mass_lb": {"type": "number"}}, "required": ["controls", "drives"]}, "estimation": {"type": "object", "additionalProperties": false, "properties": {"fs_hz": {"type": "number"}, "n_pts": {"type": "integer", "minimum": 0}}, "required": ["fs_hz", "n_pts"]}, "series": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "reference": {"oneOf": [{"type": "object", "required": ["kind", "freqs_hz", "n", "re", "im"], "additionalProperties": false, "properties": {"kind": {"const": "inline"}, "freqs_hz": {"type": "array", "minItems": 8, "items": {"type": "number", "exclusiveMinimum": 0}}, "n": {"type": "integer", "minimum": 1, "maximum": 72}, "re": {"type": "array", "maxItems": 262144, "items": {"type": "number"}}, "im": {"type": "array", "maxItems": 262144, "items": {"type": "number"}}}}, {"type": "object", "required": ["kind", "path", "sha256"], "additionalProperties": false, "properties": {"kind": {"const": "file"}, "path": {"type": "string", "minLength": 1}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}]}}, "required": ["name", "reference"]}, "minItems": 1}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string", "minLength": 1}, "params": {"type": "object"}}, "required": ["id"]}, {"type": "null"}]}, "levels": {"type": "object", "additionalProperties": false, "properties": {"ceiling_percent": {"type": "number"}, "ladder_db": {"type": "array", "items": {"type": "number"}, "minItems": 1}, "burst_frames": {"type": "integer", "minimum": 0}, "growth_cap_db": {"type": "number"}, "gauge_drop_db": {"type": "number"}, "limit_gauge_drop_db": {"type": "number"}, "exposure_budget_s": {"type": ["number", "null"]}}, "required": []}, "identity": {"$ref": "#/$defs/mimoModelIdentity"}, "seed": {"type": "integer", "minimum": 0}, "record": {"type": "object", "additionalProperties": false, "properties": {"streams": {"type": "boolean"}}, "required": []}}, "required": ["title", "channels", "estimation", "series"]},
+    "modelFinderConfigureParams": {"type": "object", "additionalProperties": false, "properties": {"config": {"$ref": "#/$defs/modelFinderConfig"}, "dry_run": {"type": "boolean"}}, "required": ["config"]},
+    "modelFinderValidateParams": {"type": "object", "additionalProperties": false, "properties": {"config": {"$ref": "#/$defs/modelFinderConfig"}}, "required": []},
+    "modelFinderPlan": {"type": "object", "additionalProperties": false, "properties": {"grid": {"type": "object", "additionalProperties": false, "properties": {"fs_hz": {"type": "number", "exclusiveMinimum": 0}, "n_pts": {"type": "integer", "minimum": 1}, "df_hz": {"type": "number", "exclusiveMinimum": 0}, "band_hz": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "frame_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["fs_hz", "n_pts", "df_hz", "band_hz", "frame_s"]}, "gauges": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"}, "unit": {"type": "string"}, "role": {"enum": ["control", "limit", "monitor"]}}, "required": ["channel", "label", "unit", "role"]}, "minItems": 1}, "drives": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"}, "ceiling_vrms": {"type": "number", "exclusiveMinimum": 0}, "peak_v": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "label", "ceiling_vrms", "peak_v"]}, "minItems": 1}, "series": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "below_highest_db": {"type": "number", "minimum": 0}, "control_rms": {"type": "array", "items": {"$ref": "#/$defs/modelFinderRms"}}, "shaped_to": {"type": "boolean"}}, "required": ["name", "below_highest_db", "control_rms", "shaped_to"]}, "minItems": 1}, "ceiling_percent": {"type": "number", "exclusiveMinimum": 0}, "ceiling_db": {"type": "number"}, "burst": {"type": "object", "additionalProperties": false, "properties": {"frames": {"type": "integer", "minimum": 1}, "time_s": {"type": "number", "exclusiveMinimum": 0}, "entry_db": {"type": "array", "items": {"type": "number"}}}, "required": ["frames", "time_s", "entry_db"]}, "growth_cap_db": {"type": "number"}, "gauge_drop_db": {"type": "number"}, "limit_gauge_drop_db": {"type": "number"}, "budget_s": {"type": ["number", "null"], "exclusiveMinimum": 0}, "rows": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"part": {"enum": ["opening_survey_1", "opening_survey_2", "level", "closing_survey"]}, "level_db": {"type": ["number", "null"]}, "response_db": {"type": "number"}, "response_percent": {"type": "number", "exclusiveMinimum": 0}, "control_rms": {"type": "array", "items": {"$ref": "#/$defs/modelFinderRms"}}, "start_s": {"type": "number", "minimum": 0}, "time_s": {"type": "number", "exclusiveMinimum": 0}, "full_level_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "predicted": {"oneOf": [{"$ref": "#/$defs/modelFinderPrediction"}, {"type": "null"}]}}, "required": ["part", "level_db", "response_db", "response_percent", "control_rms", "start_s", "time_s", "full_level_s", "ceiling_s", "predicted"]}, "minItems": 1}, "time_s": {"type": "number", "exclusiveMinimum": 0}, "full_level_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "monitors_without_limit": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "budget_from": {"enum": ["configuration", "plan"]}, "longest_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["grid", "gauges", "drives", "series", "ceiling_percent", "ceiling_db", "burst", "growth_cap_db", "limit_gauge_drop_db", "budget_s", "rows", "time_s", "full_level_s", "ceiling_s", "monitors_without_limit", "budget_from", "longest_s"]},
+    "modelFinderRms": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "rms": {"type": "number", "minimum": 0}}, "required": ["channel", "rms"]},
+    "modelFinderCheck": {"type": "object", "additionalProperties": false, "properties": {"ok": {"type": "boolean"}, "errors": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "runs_here": {"type": "object", "additionalProperties": false, "properties": {"allowed": {"type": "boolean"}, "reason": {"type": ["string", "null"], "minLength": 1}, "message": {"type": ["string", "null"], "minLength": 1}}, "required": ["allowed", "reason", "message"]}, "plan": {"oneOf": [{"$ref": "#/$defs/modelFinderPlan"}, {"type": "null"}]}}, "required": ["ok", "errors", "warnings", "runs_here", "plan"]},
+    "modelFinderCheckResult": {"type": "object", "additionalProperties": false, "properties": {"check": {"oneOf": [{"$ref": "#/$defs/modelFinderCheck"}, {"type": "null"}]}}, "required": ["check"]},
+    "modelFinderConfigureResult": {"type": "object", "additionalProperties": false, "properties": {"state": {"$ref": "#/$defs/modelFinderStatus"}, "check": {"$ref": "#/$defs/modelFinderCheck"}}, "required": ["state", "check"]},
+    "modelFinderConfigResult": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"], "minLength": 1}, "config": {"oneOf": [{"$ref": "#/$defs/modelFinderConfig"}, {"type": "null"}]}, "check": {"oneOf": [{"$ref": "#/$defs/modelFinderCheck"}, {"type": "null"}]}}, "required": ["run_id", "config", "check"]},
+    "modelFinderProtectionName": {"enum": ["measured_limit", "widened_dips", "neighbor_bound"]},
+    "modelFinderSetCeilingParams": {"type": "object", "additionalProperties": false, "properties": {"ceiling_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100}, "reason": {"type": "string", "minLength": 1}}, "required": ["ceiling_percent", "reason"]},
+    "modelFinderSetProtectionParams": {"type": "object", "additionalProperties": false, "properties": {"protection": {"$ref": "#/$defs/modelFinderProtectionName"}, "on": {"type": "boolean"}, "reason": {"type": "string", "minLength": 1}}, "required": ["protection", "on", "reason"]},
+    "modelFinderReleaseParams": {"type": "object", "additionalProperties": false, "properties": {"action": {"enum": ["continue", "end_climb"]}, "reason": {"type": "string", "minLength": 1}, "operator": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The name the person typed: their own, not the seat's."}}, "required": ["action", "reason", "operator"]},
+    "modelFinderSurveyAgainParams": {"type": "object", "additionalProperties": false, "properties": {"operator": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The name the person typed: their own, not the seat's."}}, "required": ["operator"]},
+    "modelFinderEmptyParams": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
+    "modelFinderChange": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"by": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}, "at_unix": {"type": "number", "exclusiveMinimum": 0}}, "required": ["by", "reason", "at_unix"]}, {"type": "null"}]},
+    "modelFinderProtections": {"type": "object", "additionalProperties": false, "properties": {"measured_limit": {"type": "object", "additionalProperties": false, "properties": {"on": {"type": "boolean"}, "label": {"type": "string", "minLength": 1}, "settings": {"type": "object", "additionalProperties": false, "properties": {"cut_db": {"type": "number"}, "hold_db": {"type": "number"}, "early_db": {"type": "number"}, "false_cut_percent": {"type": "number", "exclusiveMinimum": 0}, "move_shift_percent": {"type": "number", "minimum": 0}, "move_db": {"type": "number", "minimum": 0}, "quick_db": {"type": "number", "minimum": 0}, "frame_db": {"type": "number", "minimum": 0}}, "required": ["cut_db", "hold_db", "early_db", "false_cut_percent", "move_shift_percent", "move_db", "quick_db", "frame_db"]}, "changed": {"$ref": "#/$defs/modelFinderChange"}}, "required": ["on", "label", "settings", "changed"]}, "widened_dips": {"type": "object", "additionalProperties": false, "properties": {"on": {"type": "boolean"}, "label": {"type": "string", "minLength": 1}, "settings": {"type": "object", "additionalProperties": false, "properties": {"shift_percent": {"type": "number", "exclusiveMinimum": 0}, "slack_db": {"type": "number"}}, "required": ["shift_percent", "slack_db"]}, "changed": {"$ref": "#/$defs/modelFinderChange"}}, "required": ["on", "label", "settings", "changed"]}, "neighbor_bound": {"type": "object", "additionalProperties": false, "properties": {"on": {"type": "boolean"}, "label": {"type": "string", "minLength": 1}, "settings": {"type": "object", "additionalProperties": false, "properties": {"octaves": {"type": "number", "exclusiveMinimum": 0}, "over_db": {"type": "number"}}, "required": ["octaves", "over_db"]}, "changed": {"$ref": "#/$defs/modelFinderChange"}}, "required": ["on", "label", "settings", "changed"]}}, "required": ["measured_limit", "widened_dips", "neighbor_bound"]},
+    "modelFinderWorst": {"type": "object", "additionalProperties": false, "properties": {"over_db": {"type": "number"}, "channel": {"type": "integer", "minimum": 0}, "hz": {"type": "number", "minimum": 0}}, "required": ["over_db", "channel", "hz"]},
+    "modelFinderVerdict": {"type": "object", "additionalProperties": false, "properties": {"what": {"enum": ["as_predicted", "level_dependent", "abrupt", "not_judged"]}, "label": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}, "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}}, "error_rms_db": {"type": "array", "items": {"type": "number"}}, "away_rms_db": {"type": "array", "items": {"type": "number"}}, "share_of_bound": {"type": "number", "minimum": 0}, "half_step": {"type": "boolean"}}, "required": ["what", "label", "message", "reasons", "error_rms_db", "away_rms_db", "share_of_bound", "half_step"]},
+    "modelFinderBurst": {"type": "object", "additionalProperties": false, "properties": {"n": {"type": "integer", "minimum": 1}, "asked_db": {"type": "number"}, "response_db": {"type": "number"}, "kind": {"$ref": "#/$defs/modelFinderKind"}, "outcome": {"type": "object", "additionalProperties": false, "properties": {"what": {"enum": ["completed", "held", "cut", "refused", "overloaded", "stopped"]}, "message": {"type": "string", "minLength": 1}, "worst": {"oneOf": [{"$ref": "#/$defs/modelFinderWorst"}, {"type": "null"}]}}, "required": ["what", "message", "worst"]}, "reached_db": {"type": ["number", "null"]}, "stages_db": {"type": "array", "items": {"type": "number"}}, "time_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "controls": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "asked_rms": {"type": "number", "minimum": 0}, "predicted_rms": {"type": "number", "minimum": 0}, "measured_rms": {"type": ["number", "null"], "minimum": 0}, "error_rms_db": {"type": ["number", "null"], "minimum": 0}, "largest_error_db": {"type": ["number", "null"]}, "largest_error_hz": {"type": ["number", "null"], "minimum": 0}}, "required": ["channel", "asked_rms", "predicted_rms", "measured_rms", "error_rms_db", "largest_error_db", "largest_error_hz"]}}, "drives": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "rms_v": {"type": "number", "minimum": 0}, "ceiling_percent": {"type": "number", "minimum": 0}}, "required": ["channel", "rms_v", "ceiling_percent"]}}, "headroom": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "headroom_db": {"type": "number"}, "hz": {"type": "number", "minimum": 0}}, "required": ["channel", "headroom_db", "hz"]}}, "worst_measured": {"oneOf": [{"$ref": "#/$defs/modelFinderWorstMeasured"}, {"type": "null"}]}, "worst_expected": {"oneOf": [{"$ref": "#/$defs/modelFinderWorst"}, {"type": "null"}]}, "lowered_lines": {"$ref": "#/$defs/modelFinderLowered"}, "verdict": {"oneOf": [{"$ref": "#/$defs/modelFinderVerdict"}, {"type": "null"}]}, "highest": {"oneOf": [{"$ref": "#/$defs/modelFinderWorstMeasured"}, {"type": "null"}]}, "over_limit": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"time_s": {"type": "number", "minimum": 0}, "equivalents": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"exponent": {"type": "number", "exclusiveMinimum": 0}, "seconds": {"type": "number", "minimum": 0}}, "required": ["exponent", "seconds"]}, "minItems": 1}}, "required": ["time_s", "equivalents"]}, {"type": "null"}]}}, "required": ["n", "asked_db", "response_db", "kind", "outcome", "reached_db", "stages_db", "time_s", "ceiling_s", "controls", "drives", "headroom", "worst_measured", "worst_expected", "lowered_lines", "verdict", "highest", "over_limit"]},
+    "modelFinderPart": {"enum": ["noise", "opening_survey_1", "opening_survey_2", "climb", "closing_survey", "survey_again"]},
+    "modelFinderHold": {"type": "object", "additionalProperties": false, "properties": {"what": {"enum": ["abrupt", "not_repeatable", "not_reached", "overloaded", "survey_over_limit", "not_judged", "far_over", "limit_gauge", "control_gauge", "earlier_hold"]}, "message": {"type": "string", "minLength": 1}, "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}}, "part": {"$ref": "#/$defs/modelFinderPart"}, "since_unix": {"type": "number", "exclusiveMinimum": 0}, "actions": {"type": "array", "items": {"enum": ["continue", "end_climb"]}, "minItems": 1}}, "required": ["what", "message", "reasons", "part", "since_unix", "actions"]},
+    "modelFinderModel": {"type": "object", "additionalProperties": false, "properties": {"folder": {"type": "string", "minLength": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"}, "made_by": {"const": "model_finder"}, "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}}, "unit": {"type": ["object", "null"]}, "levels": {"type": "integer", "minimum": 1}, "highest_db": {"type": "number"}, "reached_db": {"type": "number"}, "band_hz": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "df_hz": {"type": "number", "exclusiveMinimum": 0}, "stored_unix": {"type": "number", "exclusiveMinimum": 0}}, "required": ["folder", "content_hash", "made_by", "design", "unit", "levels", "highest_db", "reached_db", "band_hz", "df_hz", "stored_unix"]},
+    "modelFinderEnd": {"type": "object", "additionalProperties": false, "properties": {"outcome": {"enum": ["completed", "budget", "refused_level", "climb_ended", "operator_stop", "safe_stop", "aborted", "tripped", "failed"]}, "message": {"type": "string", "minLength": 1}, "emergency_stop": {"type": "boolean"}, "by": {"type": ["string", "null"], "minLength": 1}, "at_unix": {"type": "number", "exclusiveMinimum": 0}, "reason": {"enum": ["not_reached", "exposure_budget", "most_bursts", "drive_ceiling", "response_limit", "shaker_rating", "ended_at_hold", "far_over", "limit_gauge", "poor_coherence", "limit_in_noise", "control_gauge", "survey_too_low", "law_failed", "not_worked_out", "station_failed", "record_incomplete", null]}, "stopped_at": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"samples": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1}}, "required": ["samples", "of"]}, {"type": "null"}]}, "part": {"oneOf": [{"$ref": "#/$defs/modelFinderPart"}, {"type": "null"}]}, "hold": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"what": {"enum": ["abrupt", "not_repeatable", "not_reached", "overloaded", "survey_over_limit", "not_judged", "far_over", "limit_gauge", "control_gauge", "earlier_hold", "burst_over_limit"]}, "part": {"$ref": "#/$defs/modelFinderPart"}, "recorded": {"type": "boolean"}}, "required": ["what", "part", "recorded"]}, {"type": "null"}]}, "left_out": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"part": {"enum": ["opening_survey_1", "opening_survey_2", "climb", "closing_survey"]}, "burst": {"type": ["integer", "null"], "minimum": 1}, "asked_db": {"type": ["number", "null"]}, "time_s": {"type": "number", "minimum": 0}, "highest": {"oneOf": [{"$ref": "#/$defs/modelFinderWorstMeasured"}, {"type": "null"}]}, "ended_by": {"enum": ["abort", "stop", "protection", "record", "fault"]}, "by": {"type": ["string", "null"], "minLength": 1}, "message": {"type": "string", "minLength": 1}}, "required": ["part", "burst", "asked_db", "time_s", "highest", "ended_by", "by", "message"]}, {"type": "null"}]}}, "required": ["outcome", "message", "emergency_stop", "by", "at_unix", "reason", "stopped_at", "part", "hold", "left_out"]},
+    "modelFinderGaugeAside": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 1}, "under_db": {"type": "number"}, "others_db": {"type": "number"}, "silent": {"type": "boolean"}}, "required": ["channel", "under_db", "others_db", "silent"]},
+    "modelFinderSurveyAgain": {"type": "object", "additionalProperties": false, "properties": {"verdict": {"enum": ["current", "different", "not_judged_setup", "not_judged_burst", "compared_only", "not_measured"]}, "size": {"enum": ["drifted", "changed", null]}, "label": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}, "reading": {"type": ["number", "null"], "minimum": 0}, "set_aside": {"type": "array", "items": {"$ref": "#/$defs/modelFinderGaugeAside"}}, "stage_db": {"type": "number", "maximum": 0}, "started_unix": {"type": "number", "exclusiveMinimum": 0}, "since_run_s": {"type": "number", "minimum": 0}, "time_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "by": {"type": "string", "minLength": 1}, "seat": {"type": "string"}}, "required": ["verdict", "size", "label", "message", "reading", "set_aside", "stage_db", "started_unix", "since_run_s", "time_s", "ceiling_s", "by", "seat"]},
+    "modelFinderRun": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "title": {"type": "string", "minLength": 1}, "source": {"$ref": "#/$defs/source"}, "station_class": {"type": "string", "minLength": 1}, "state": {"enum": ["configured", "starting", "armed", "running", "held", "stopping", "finished"]}, "part": {"oneOf": [{"$ref": "#/$defs/modelFinderPart"}, {"type": "null"}]}, "plan": {"$ref": "#/$defs/modelFinderPlan"}, "ceiling": {"type": "object", "additionalProperties": false, "properties": {"percent": {"type": "number", "exclusiveMinimum": 0}, "changed": {"$ref": "#/$defs/modelFinderChange"}}, "required": ["percent", "changed"]}, "protections": {"$ref": "#/$defs/modelFinderProtections"}, "progress": {"type": "object", "additionalProperties": false, "properties": {"next_db": {"type": ["number", "null"]}, "levels_done": {"type": "integer", "minimum": 0}, "levels_planned": {"type": "integer", "minimum": 1}, "driven_s": {"type": "number", "minimum": 0}, "left_s": {"type": "number", "minimum": 0}}, "required": ["next_db", "levels_done", "levels_planned", "driven_s", "left_s"]}, "surveys": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"part": {"enum": ["opening_survey_1", "opening_survey_2", "level", "closing_survey", "survey_again"]}, "started_unix": {"type": "number", "minimum": 0}, "time_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "stage_db": {"type": "number", "maximum": 0}}, "required": ["part", "started_unix", "time_s", "ceiling_s", "stage_db"]}}, "repeat": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"reading": {"type": "number", "minimum": 0}, "noise": {"type": "number", "minimum": 0}, "current_below": {"type": "number", "exclusiveMinimum": 0}, "changed_above": {"type": "number", "exclusiveMinimum": 0}}, "required": ["reading", "noise", "current_below", "changed_above"]}, {"type": "null"}]}, "bursts": {"type": "array", "items": {"$ref": "#/$defs/modelFinderBurst"}}, "resonances": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"mode": {"type": "integer", "minimum": 0}, "survey_hz": {"type": "number", "exclusiveMinimum": 0}, "hz": {"type": "number", "exclusiveMinimum": 0}, "level_db": {"type": ["number", "null"]}, "change_percent": {"type": "number"}, "survey_damping_percent": {"type": "number", "minimum": 0}, "damping_percent": {"type": "number", "minimum": 0}, "by_level": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"level_db": {"type": ["number", "null"]}, "hz": {"type": "number", "exclusiveMinimum": 0}, "damping_percent": {"type": "number", "minimum": 0}}, "required": ["level_db", "hz", "damping_percent"]}}}, "required": ["mode", "survey_hz", "hz", "level_db", "change_percent", "survey_damping_percent", "damping_percent", "by_level"]}}, "exposure": {"type": "object", "additionalProperties": false, "properties": {"driven_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "budget_s": {"type": ["number", "null"], "exclusiveMinimum": 0}, "left_s": {"type": ["number", "null"]}, "highest": {"type": "array", "items": {"$ref": "#/$defs/modelFinderRms"}}}, "required": ["driven_s", "ceiling_s", "budget_s", "left_s", "highest"]}, "hold": {"oneOf": [{"$ref": "#/$defs/modelFinderHold"}, {"type": "null"}]}, "released": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"hold": {"type": "string", "minLength": 1}, "asked_db": {"type": ["number", "null"]}, "action": {"enum": ["continue", "end_climb"]}, "reason": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1}, "seat": {"type": "string"}, "at_unix": {"type": "number", "exclusiveMinimum": 0}}, "required": ["hold", "asked_db", "action", "reason", "by", "seat", "at_unix"]}}, "closing": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"verdict": {"enum": ["current", "came_back", "coming_back", "different", "not_judged_setup", "not_judged_burst", "compared_only"]}, "size": {"enum": ["drifted", "changed", null]}, "label": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}, "reading": {"type": ["number", "null"], "minimum": 0}, "set_aside": {"type": "array", "items": {"$ref": "#/$defs/modelFinderGaugeAside"}}, "stage_db": {"type": "number", "maximum": 0}, "current_below": {"type": "number", "exclusiveMinimum": 0}, "changed_above": {"type": "number", "exclusiveMinimum": 0}, "surveys": {"type": "integer", "minimum": 1}, "after_s": {"type": "number", "minimum": 0}, "original": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"verdict": {"enum": ["coming_back", "different", "not_judged_setup", "not_judged_burst", "compared_only"]}, "size": {"enum": ["drifted", "changed", null]}, "label": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}, "reading": {"type": ["number", "null"], "minimum": 0}, "set_aside": {"type": "array", "items": {"$ref": "#/$defs/modelFinderGaugeAside"}}, "stage_db": {"type": "number", "maximum": 0}}, "required": ["verdict", "size", "label", "message", "reading", "set_aside", "stage_db"]}, {"type": "null"}]}, "again": {"type": "array", "items": {"$ref": "#/$defs/modelFinderSurveyAgain"}}, "may_survey_again": {"type": "boolean"}}, "required": ["verdict", "size", "label", "message", "reading", "set_aside", "stage_db", "current_below", "changed_above", "surveys", "after_s", "original", "again", "may_survey_again"]}, {"type": "null"}]}, "model": {"oneOf": [{"$ref": "#/$defs/modelFinderModel"}, {"type": "null"}]}, "model_problem": {"type": ["string", "null"], "minLength": 1}, "record": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"folder": {"type": "string", "minLength": 1}, "streams": {"type": "boolean"}, "problem": {"type": ["string", "null"], "minLength": 1}}, "required": ["folder", "streams", "problem"]}, {"type": "null"}]}, "end": {"oneOf": [{"$ref": "#/$defs/modelFinderEnd"}, {"type": "null"}]}, "identity": {"type": "object", "additionalProperties": false, "properties": {"design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}, "part_number": {"type": "string", "minLength": 1}, "revision": {"type": "string", "minLength": 1}}}, "unit": {"type": ["object", "null"]}}, "required": ["design", "unit"]}, "clock": {"type": "object", "additionalProperties": false, "properties": {"started_unix": {"type": ["number", "null"], "exclusiveMinimum": 0}, "elapsed_s": {"type": "number", "minimum": 0}, "driven_s": {"type": "number", "minimum": 0}, "left_s": {"type": "number", "minimum": 0}}, "required": ["started_unix", "elapsed_s", "driven_s", "left_s"]}, "playing": {"oneOf": [{"$ref": "#/$defs/modelFinderPlaying"}, {"type": "null"}]}, "next": {"oneOf": [{"$ref": "#/$defs/modelFinderPrediction"}, {"type": "null"}]}, "upcoming": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"asked_db": {"type": "number"}, "response_db": {"type": "number"}, "kind": {"$ref": "#/$defs/modelFinderKind"}}, "required": ["asked_db", "response_db", "kind"]}}}, "required": ["run_id", "title", "source", "station_class", "state", "part", "plan", "ceiling", "protections", "progress", "surveys", "repeat", "bursts", "resonances", "exposure", "hold", "released", "closing", "model", "model_problem", "record", "end", "identity", "clock", "playing", "next", "upcoming"]},
+    "modelFinderStatus": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "null"}, "state": {"const": "none"}}, "required": ["run_id", "state"]}, {"$ref": "#/$defs/modelFinderRun"}]},
+    "modelFinderLogParams": {"type": "object", "additionalProperties": false, "properties": {"since": {"type": "integer", "minimum": 0}}, "required": []},
+    "modelFinderLogResult": {"type": "object", "additionalProperties": false, "properties": {"entries": {"type": "array", "items": {"$ref": "#/$defs/runLogEntry"}}, "next": {"type": "integer", "minimum": 0}}, "required": ["entries", "next"]},
+    "modelFinderFrfMatrixParams": {"type": "object", "additionalProperties": false, "properties": {"levels": {"type": ["array", "null"], "minItems": 1, "maxItems": 256, "items": {"type": "integer", "minimum": 0}}}},
+    "modelFinderFrfMatrixResult": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "gauges": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "unit": {"type": "string"}}, "required": ["channel", "unit"]}}, "drives": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}}, "frequency_hz": {"type": "array", "maxItems": 256, "items": {"type": "number", "minimum": 0}}, "lines_per_point": {"type": "integer", "minimum": 1}, "levels": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"level": {"type": "integer", "minimum": 0}, "level_db": {"type": ["number", "null"]}, "magnitude": {"type": "array", "items": {"type": "array", "items": {"type": "array", "maxItems": 256, "items": {"type": "number", "minimum": 0}}}}}, "required": ["level", "level_db", "magnitude"]}}}, "required": ["run_id", "gauges", "drives", "frequency_hz", "lines_per_point", "levels"]},
+    "modelFinderFrfParams": {"type": "object", "additionalProperties": false, "properties": {"gauge": {"type": "integer", "minimum": 0}, "drive": {"type": "integer", "minimum": 0}}, "required": ["gauge", "drive"]},
+    "modelFinderFrfResult": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "gauge": {"type": "integer", "minimum": 0}, "drive": {"type": "integer", "minimum": 0}, "unit": {"type": "string"}, "frequency_hz": {"type": "array", "items": {"type": "number"}}, "levels": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"level": {"type": "integer", "minimum": 0}, "level_db": {"type": ["number", "null"]}, "magnitude": {"type": "array", "items": {"type": "number"}}, "phase_deg": {"type": "array", "items": {"type": "number"}}, "coherence": {"type": "array", "items": {"type": "number"}}, "singular_values": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}, "required": ["level", "level_db", "magnitude", "phase_deg", "coherence", "singular_values"]}}, "surveys": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"part": {"enum": ["opening_survey_2", "closing_survey"]}, "magnitude": {"type": "array", "items": {"type": "number"}}, "phase_deg": {"type": "array", "items": {"type": "number"}}, "coherence": {"type": "array", "items": {"type": "number"}}, "singular_values": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}, "required": ["part", "magnitude", "phase_deg", "coherence", "singular_values"]}}}, "required": ["run_id", "gauge", "drive", "unit", "frequency_hz", "levels", "surveys"]},
+    "modelFinderBurstParams": {"type": "object", "additionalProperties": false, "properties": {"burst": {"type": "integer", "minimum": 1}, "gauge": {"type": "integer", "minimum": 0}}, "required": ["burst", "gauge"]},
+    "modelFinderBurstResult": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "burst": {"type": "integer", "minimum": 1}, "gauge": {"type": "integer", "minimum": 0}, "unit": {"type": "string"}, "frequency_hz": {"type": "array", "items": {"type": "number"}}, "asked": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "predicted": {"type": "array", "items": {"type": "number"}}, "measured": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "limit": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "drives": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "psd": {"type": "array", "items": {"type": "number"}}}, "required": ["channel", "psd"]}}}, "required": ["run_id", "burst", "gauge", "unit", "frequency_hz", "asked", "predicted", "measured", "limit", "drives"]},
+    "modelFinderKind": {"enum": ["ladder", "half_step", "retry"]},
+    "modelFinderWorstMeasured": {"type": "object", "additionalProperties": false, "properties": {"over_db": {"type": "number"}, "channel": {"type": "integer", "minimum": 0}, "hz": {"type": "number", "minimum": 0}, "frames": {"type": "integer", "minimum": 0}, "stage_db": {"type": "number"}}, "required": ["over_db", "channel", "hz", "frames", "stage_db"]},
+    "modelFinderPrediction": {"type": "object", "additionalProperties": false, "properties": {"asked_db": {"type": "number"}, "response_db": {"type": "number"}, "kind": {"$ref": "#/$defs/modelFinderKind"}, "gauges": {"type": "array", "items": {"$ref": "#/$defs/modelFinderRms"}}, "drives": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "rms_v": {"type": "number", "minimum": 0}, "ceiling_percent": {"type": "number", "minimum": 0}}, "required": ["channel", "rms_v", "ceiling_percent"]}}, "ratings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string", "minLength": 1}, "unit": {"type": "string", "minLength": 1}, "predicted": {"type": "number", "minimum": 0}, "rating": {"type": "number", "minimum": 0}, "percent": {"type": "number", "minimum": 0}}, "required": ["channel", "label", "unit", "predicted", "rating", "percent"]}}, "lowered_lines": {"$ref": "#/$defs/modelFinderLowered"}, "notches": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/modelFinderNotch"}}, "refused": {"type": "array", "items": {"type": "string", "minLength": 1}}}, "required": ["asked_db", "response_db", "kind", "gauges", "drives", "ratings", "lowered_lines", "notches", "refused"]},
+    "modelFinderLowered": {"type": "object", "additionalProperties": false, "properties": {"neighbor_bound": {"type": "integer", "minimum": 0}, "widened_dips": {"type": "integer", "minimum": 0}, "growth_cap": {"type": "integer", "minimum": 0}, "response_limits": {"type": "integer", "minimum": 0}}, "required": ["neighbor_bound", "widened_dips", "growth_cap", "response_limits"]},
+    "modelFinderNotch": {"type": "object", "additionalProperties": false, "properties": {"from_hz": {"type": "number", "minimum": 0}, "to_hz": {"type": "number", "minimum": 0}, "hz": {"type": "number", "minimum": 0}, "depth_db": {"type": "number", "exclusiveMinimum": 0}, "by": {"enum": ["neighbor_bound", "widened_dips", "growth_cap", "response_limits"]}, "channel": {"type": ["integer", "null"], "minimum": 0}}, "required": ["from_hz", "to_hz", "hz", "depth_db", "by", "channel"]},
+    "modelFinderPlaying": {"type": "object", "additionalProperties": false, "properties": {"asked_db": {"type": "number"}, "response_db": {"type": "number"}, "kind": {"$ref": "#/$defs/modelFinderKind"}, "stages_db": {"type": "array", "items": {"type": "number"}}, "stage": {"type": "integer", "minimum": 0}, "level_db": {"type": "number"}, "settling": {"type": "boolean"}, "frames": {"type": "integer", "minimum": 0}, "frames_planned": {"type": "integer", "minimum": 0}, "burst_frames": {"type": "integer", "minimum": 0}, "burst_frames_planned": {"type": "integer", "minimum": 0}, "held": {"oneOf": [{"$ref": "#/$defs/modelFinderWorst"}, {"type": "null"}]}, "time_s": {"type": "number", "minimum": 0}, "ceiling_s": {"type": "number", "minimum": 0}, "highest": {"oneOf": [{"$ref": "#/$defs/modelFinderWorstMeasured"}, {"type": "null"}]}, "predicted": {"$ref": "#/$defs/modelFinderPrediction"}}, "required": ["asked_db", "response_db", "kind", "stages_db", "stage", "level_db", "settling", "frames", "frames_planned", "burst_frames", "burst_frames_planned", "held", "time_s", "ceiling_s", "highest", "predicted"]},
+    "modelFinderLiveParams": {"type": "object", "additionalProperties": false, "properties": {"gauge": {"type": "integer", "minimum": 0}}, "required": ["gauge"]},
+    "modelFinderLiveResult": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "gauge": {"type": "integer", "minimum": 0}, "unit": {"type": "string"}, "what": {"enum": ["nothing", "survey", "burst", "next_burst"]}, "part": {"oneOf": [{"$ref": "#/$defs/modelFinderPart"}, {"type": "null"}]}, "asked_db": {"type": ["number", "null"]}, "kind": {"oneOf": [{"$ref": "#/$defs/modelFinderKind"}, {"type": "null"}]}, "stage_db": {"type": ["number", "null"]}, "frames": {"type": "integer", "minimum": 0}, "frequency_hz": {"type": "array", "items": {"type": "number"}}, "asked": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "predicted": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "measured": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "limit": {"oneOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]}, "worst": {"oneOf": [{"$ref": "#/$defs/modelFinderWorst"}, {"type": "null"}]}}, "required": ["run_id", "gauge", "unit", "what", "part", "asked_db", "kind", "stage_db", "frames", "frequency_hz", "asked", "predicted", "measured", "limit", "worst"]},
     "mixedWindow": {"type": "object", "additionalProperties": false, "properties": {"on_s": {"type": "number", "minimum": 0}, "off_s": {"type": ["number", "null"]}}, "required": []},
     "mixedSchedule": {"type": "object", "required": ["kind"], "properties": {"kind": {"enum": ["fixed", "sweep", "follow", "segments"]}, "freq_hz": {"type": "number"}, "end": {"type": ["object", "null"]}, "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "rate": {"$ref": "#/$defs/sineRate"}, "start_hz": {"type": ["number", "null"]}, "direction": {"enum": ["up", "down", null]}, "of": {"type": "string", "minLength": 1}, "ratio": {"type": "number"}}, "allOf": [{"if": {"properties": {"kind": {"const": "fixed"}}}, "then": {"required": ["freq_hz"]}}, {"if": {"properties": {"kind": {"const": "sweep"}}}, "then": {"required": ["band_hz", "rate"]}}, {"if": {"properties": {"kind": {"const": "follow"}}}, "then": {"required": ["of", "ratio"]}}]},
     "mixedPart": {"type": "object", "required": ["id", "kind"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$"}, "name": {"type": ["string", "null"]}, "kind": {"type": "string", "minLength": 1}, "enabled": {"type": "boolean"}, "window": {"$ref": "#/$defs/mixedWindow"}, "breakpoints": {"type": "array"}, "schedule": {"$ref": "#/$defs/mixedSchedule"}, "amplitude_g": {"type": ["number", "null"]}, "profile": {"oneOf": [{"$ref": "#/$defs/sineProfile"}, {"type": "null"}]}, "level_g2_hz": {"type": "number"}, "width_hz": {"type": ["number", "null"]}, "width_share": {"type": ["number", "null"]}, "alarm_db": {"oneOf": [{"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, {"type": "null"}]}, "abort_db": {"oneOf": [{"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, {"type": "null"}]}}, "allOf": [{"if": {"properties": {"kind": {"const": "floor"}}}, "then": {"required": ["breakpoints"]}}, {"if": {"properties": {"kind": {"const": "tone"}}}, "then": {"required": ["schedule"]}}, {"if": {"properties": {"kind": {"const": "narrowband"}}}, "then": {"required": ["schedule", "level_g2_hz"]}}]},

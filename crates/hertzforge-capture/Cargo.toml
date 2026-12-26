@@ -32,8 +32,9 @@ nix = { version = "0.29", default-features = false, features = ["fs"] }
 
 # GetDiskFreeSpaceExW, the Windows arm of the same preflight (without it every
 # capture on Windows refused: the free space could not be determined), and the
-# owner and access list of a file (`winsec`, for sds-control's agent seat setting).
+# owner and access list of a file (`winsec`, for sds-control's agent seat setting),
+# and GetTimeZoneInformation, the offset from UTC that every run record states.
 # Raw-dylib bindings, no import library. MIT OR Apache-2.0; the version already in
 # Cargo.lock.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Time"] }

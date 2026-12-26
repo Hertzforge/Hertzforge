@@ -417,13 +417,13 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
                                rtol=1e-9)
 
 
-def test_schema9_holds_an_element_stress_and_a_comparison_of_two():
-    """The schema 9 file is the schema 8 project plus the rms stress of its brick, the same at
+def test_schema10_holds_an_element_stress_and_a_comparison_of_two():
+    """The schema 10 file is the schema 8 project plus the rms stress of its brick, the same at
     half the level from a simulated run on a model numbered otherwise, and the one over the
     other."""
-    held = native.load(os.path.join(CORPUS, 'schema9.hforge'))
+    held = native.load(os.path.join(CORPUS, 'schema10.hforge'))
     older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
-    with h5py.File(os.path.join(CORPUS, 'schema9.hforge')) as f:
+    with h5py.File(os.path.join(CORPUS, 'schema10.hforge')) as f:
         assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA
     assert list(held)[:len(older)] == list(older)
     test, field = held['Brick RMS Stress'], held['Field RMS Stress']

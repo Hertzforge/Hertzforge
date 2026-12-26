@@ -3,7 +3,11 @@
 // shows.
 //
 //   npm --prefix tools/e2e-sim ci
-//   node tools/e2e-sim/stored_model_sim.mjs --type random|mixed|twr [--shots <dir>] [--headed]
+//   node tools/e2e-sim/stored_model_sim.mjs --type random|mixed|twr [--from-model-finder [--shipped]]
+//                                           [--shots <dir>] [--headed]
+//
+// With --shipped the service is `sds-control` itself, as it ships, and the simulator plays what it
+// plays when no structure is given: part A alone, Random by a start at level.
 //
 // It builds and starts the control service as `stored_model_bench` (an example of `sds-control`: the
 // service itself plays no structure from a file in Mixed Mode and TWR), release, simulations only,
@@ -28,6 +32,17 @@
 // 8. On the moved structure a person goes on with a name and a reason; the check after that run reads
 //    Changed against the model, and the finished run is not held by it.
 //
+// With --from-model-finder the model is not stored from a run of the test type: Model Finder climbs
+// the structure on its own screen and stores it, and the test type starts from that. The table has
+// one control gauge and one limit gauge. In place of 1 to 8:
+//
+// A. Model Finder's model is picked and previewed: made by Model Finder, its levels, the one read.
+//    Loaded in Step, the check reads Current and the run goes to its end from the model.
+// B. Model Finder is held on a structure that changes with level, and is stopped there. The next
+//    start of the test type on the same channels says that hold is open and whose it is, waits for a
+//    person after a quiet check, and goes on with a name and a reason. Model Finder then starts
+//    without holding for it.
+//
 // Screenshots (1,440 by 900, both themes): `<type>_<name>_<theme>.png`.
 
 import { chromium } from 'playwright-core';
@@ -48,6 +63,8 @@ const flag = (name) => {
 const TYPE = flag('--type') ?? 'random';
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-stored-model'));
 const HEADED = args.includes('--headed');
+const SHIPPED = args.includes('--shipped');
+const FROM_FINDER = SHIPPED || args.includes('--from-model-finder');
 
 // ---- the test types ---------------------------------------------------------------------------
 const psd = (freq_hz) => ({ freq_hz, kind: 'psd', psd_g2_hz: 1e-3, slope_db_oct: null, alarm_db: null, abort_db: null });
@@ -96,6 +113,19 @@ const TYPES = {
 	}
 };
 const T = TYPES[TYPE];
+const SHAKER = { name: 'Small shaker', manufacturer: '', model: '', notes: '', force_random: null, force_sine: null, force_shock: null, max_velocity_ips: { value: 100, basis: 'Peak' }, max_displacement_in_pp: { value: 1, basis: 'Peak' }, max_accel_bare_g: { value: 100, basis: 'Peak' }, armature_mass_lb: 1, overturning_moment_limit_lbf_in: null, custom: [] };
+const FINDER = {
+	key: 'hertzforge.acquire.model_finder.setup.v1',
+	draft: {
+		title: 'Bracket Model',
+		identity: { design: 'Bracket', serial: 'SN 1' },
+		drives: { 3: { ceiling_vrms: 5, peak_v: 10, abort_vrms: null, shaker_text: JSON.stringify(SHAKER), moving_mass_lb: 0 } },
+		limits: { 2: 20 },
+		estimation: { fs_hz: 4096, n_pts: 2048 },
+		tests: [{ name: 'Qualification', source: 'profile', same: true, tables: { all: [psd(160), psd(1500)] }, held: null, path: '' }],
+		levels: { ceiling_percent: 75, ladder_db: [-12, -6, 0], burst_frames: 32, growth_cap_db: 3, exposure_budget_s: 240 }
+	}
+};
 if (!T) throw new Error(`--type is one of ${Object.keys(TYPES).join(', ')}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), `hertzforge-e2e-${TYPE}-model-`));
@@ -185,7 +215,7 @@ async function fill(locator, value) {
 }
 
 // ---- the structure, and the same with one resonance moved ---------------------------------------
-function structure(name, second, noise_rms = 0.0005) {
+function structure(name, second, noise_rms = 0.0005, softening = null) {
 	const mode = (f_hz, drive_shape, output_shape, q = 25) => ({ f_hz, q, drive_shape, output_shape, response: 'acceleration' });
 	const text = JSON.stringify({
 		kind: 'modal',
@@ -194,7 +224,8 @@ function structure(name, second, noise_rms = 0.0005) {
 		drives: [{ dof: '5Z+', unit: 'V' }],
 		modes: [mode(180, [1], [0.8, 0.5]), mode(second, [0.8], [0.7, -0.9]), mode(1100, [0.9], [-0.5, 1])],
 		residual: [2, 1],
-		noise_rms
+		noise_rms,
+		...(softening ? { softening, discretization: { kind: 'fitted', band_hz: 1600 } } : {})
 	});
 	const file = path.join(DATA_ROOT, `${name}.json`);
 	fs.writeFileSync(file, text);
@@ -261,7 +292,7 @@ const row = (index, role, node, direction) => ({
 	direction,
 	...(role === 'drive' ? {} : { channel_type: 'acceleration' })
 });
-const ROWS = [row(1, 'control', 1, 'X+'), row(2, TYPE === 'twr' ? 'monitor' : 'control', 2, 'X+'), row(3, 'drive', 5, 'Z+')];
+const ROWS = [row(1, 'control', 1, 'X+'), row(2, TYPE === 'twr' || FROM_FINDER ? 'monitor' : 'control', 2, 'X+'), row(3, 'drive', 5, 'Z+')];
 
 /** Put a structure and its channel table on the service from a connection of its own, then let go. */
 async function station(port, plant) {
@@ -288,7 +319,7 @@ async function station(port, plant) {
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
 	await call('session.claim', { name: 'Station setup' });
-	await call('station.select', { kind: 'sim', simulator: { plant } });
+	await call('station.select', { kind: 'sim', simulator: { plant, speed: Number(SPEED) } });
 	const { revision } = await call('channels.get');
 	await call('channels.set', { revision, channels: ROWS });
 	await call('session.release');
@@ -296,12 +327,12 @@ async function station(port, plant) {
 }
 
 
-/** Open the test type's screen in control of the station. */
-async function openScreen(ctx, url) {
+/** Open a test type's screen in control of the station. */
+async function openScreen(ctx, url, type = TYPE) {
 	const p = await ctx.newPage();
 	await p.goto(url);
 	await until(p, 'the chooser', async () => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
-	await tid(p, `test-type-${TYPE}`).click();
+	await tid(p, `test-type-${type}`).click();
 	await until(p, 'the screen', () => tid(p, 'claim').isVisible());
 	await tid(p, 'claim').click();
 	await until(p, 'control', async () => (await attr(p, 'session-role', 'data-role')) === 'controller');
@@ -448,25 +479,29 @@ async function goOn(p, reason) {
 
 // ---- the run ----------------------------------------------------------------------------------
 console.log('building the control service (release)');
-execFileSync('cargo', ['build', '--release', '-q', '-j', '4', '-p', 'sds-control', '--example', 'stored_model_bench', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('cargo', ['build', '--release', '-q', '-j', '4', '-p', 'sds-control', ...(SHIPPED ? ['--bin', 'sds-control'] : ['--example', 'stored_model_bench']), '--locked'], { cwd: ROOT, stdio: 'inherit' });
 const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
-const exe = path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'stored_model_bench.exe' : 'stored_model_bench');
-const service = start('stored_model_bench', exe, [String(servicePort), DATA_ROOT, SPEED], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
+const NAME = SHIPPED ? 'sds-control' : 'stored_model_bench';
+const exe = path.join(TARGET, 'release', SHIPPED ? '' : 'examples', process.platform === 'win32' ? `${NAME}.exe` : NAME);
+const service = start(NAME, exe, SHIPPED ? ['--simulate', '--port', String(servicePort)] : [String(servicePort), DATA_ROOT, SPEED], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
 });
 const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&theme=light#acquire`;
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
-await station(servicePort, structure('bracket', 420));
+await station(servicePort, SHIPPED ? null : structure('bracket', 420));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(([key, draft]) => {
 	if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));
 }, [T.key, T.draft]);
+if (FROM_FINDER) await ctx.addInitScript(([key, draft]) => {
+	if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));
+}, [FINDER.key, FINDER.draft]);
 // The page's connection to the control service, for a request the screen would not send.
 await ctx.addInitScript((port) => {
 	const send = WebSocket.prototype.send;
@@ -477,7 +512,119 @@ await ctx.addInitScript((port) => {
 }, servicePort);
 let failed = null;
 
-try {
+const finderState = (p) => attr(p, 'mf-run', 'data-state');
+
+/** Model Finder's screen with its setup sent and the run started, by hand as a person does. */
+async function climb(p) {
+	await until(p, 'a setup with nothing missing', async () => (await attr(p, 'mf-ready', 'data-ready')) === 'true', 60_000);
+	await tid(p, 'proceed-to-run').click();
+	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await finderState(p)), 30_000);
+	if ((await finderState(p)) === 'finished') await tid(p, 'act-reset').click();
+	await until(p, 'Start', async () => (await finderState(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
+	await tid(p, 'act-start').click();
+}
+
+/** A test type's start from the model Model Finder stored, and from a structure it was held on. */
+async function fromModelFinder() {
+	let f = await openScreen(ctx, URL_, 'model_finder');
+	await climb(f);
+	await until(f, 'the end of the climb', async () => (await finderState(f)) === 'finished', 300_000);
+	check('Model Finder climbs to its ceiling and stores the model', (await attr(f, 'mf-end', 'data-outcome')) === 'completed', await text(f, 'mf-end'));
+	const model = await text(f, 'mf-model-folder');
+	const hash = await text(f, 'mf-model-hash');
+	await leave(f);
+
+	let a = await openScreen(ctx, URL_);
+	await reference(a);
+	await card(a);
+	await tid(a, 'source-model').click();
+	await fill(tid(a, 'model-path'), model);
+	await preview(a);
+	check('the preview is of that model, and says who made it', (await text(a, 'model-hash')) === hash && /Model Finder/.test(await text(a, 'model-made')), `${await text(a, 'model-made')}; ${await text(a, 'model-levels')}`);
+	await top(a, 'model-card');
+	await shot(a, 'finder_card');
+	await tid(a, 'model-preview').scrollIntoViewIfNeeded();
+	await shot(a, 'finder_preview');
+	const mode = SHIPPED && TYPE === 'random' ? 'start_at_level' : 'step';
+	await fill(tid(a, 'model-serial'), 'SN 1');
+	await untouched(a);
+	if (mode === 'start_at_level') {
+		// it is offered once the service has compared the model with an applied setup nobody touched
+		await tid(a, 'act-apply').click();
+		await until(a, 'the setup applied', async () => !/Setup Not Applied/.test(await a.locator('body').innerText()), 30_000);
+		await preview(a);
+		await until(a, 'Start at Level to be offered', () => tid(a, 'model-mode-start_at_level').isEnabled(), 30_000);
+	}
+	await tid(a, `model-mode-${mode}`).click();
+	await load(a, mode === 'step' ? 'Step' : 'Start at Level');
+	check('it is the same unit on the same setup', /Same Setup/.test(await text(a, 'model-report')), await text(a, 'model-report'));
+	await top(a, 'model-report');
+	await shot(a, 'finder_loaded');
+	await startToCheck(a);
+	await shot(a, 'finder_check_hold');
+	await tid(a, 'model-check-go').click();
+	await until(a, 'the run going on', goesOn, 180_000);
+	await showCheck(a);
+	check('the same structure reads Current', (await attr(a, 'model-check', 'data-verdict')) === 'current', await text(a, 'model-message'));
+	await shot(a, 'finder_check_current');
+	await finished(a);
+	check('the run completed from the model', (await attr(a, 'run-state', 'data-outcome')) === 'completed', await text(a, 'model-run'));
+	await shot(a, 'finder_run_done');
+	await leave(a);
+	if (SHIPPED) return;
+
+	await station(servicePort, structure('bracket-moves', 420, 0.0005, { modes: [0], reference_rms: [5e-8], fraction: 0.35 }));
+	f = await openScreen(ctx, URL_, 'model_finder');
+	await climb(f);
+	await until(f, 'the hold', async () => (await finderState(f)) === 'held', 300_000);
+	const what = await attr(f, 'mf-hold', 'data-what');
+	await shot(f, 'finder_held');
+	await tid(f, 'act-stop').click();
+	await until(f, 'the end', async () => (await finderState(f)) === 'finished', 60_000);
+	check('a climb stopped at its hold says that the hold stays open', /stays open/i.test(await text(f, 'mf-end')), `${what}: ${await text(f, 'mf-end')}`);
+	await leave(f);
+
+	await station(servicePort, structure('bracket-again', 420));
+	a = await openScreen(ctx, URL_);
+	await card(a);
+	await toRun(a);
+	check('Model Finder\'s hold is said beside Start', /Open Hold/.test(await text(a, 'model-beside-start')) && /Model Finder run held/.test(await text(a, 'model-beside-start')), await text(a, 'model-beside-start'));
+	check('with a model chosen it is this run that stops for it', /the next run from a stored model on this setup stops for a person/.test(await text(a, 'model-beside-start')) && !/This run is not held/.test(await text(a, 'model-beside-start')));
+	check('and is read whole in its narrow column', await tid(a, 'model-beside-start').evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= (el.parentElement?.getBoundingClientRect().right ?? 0) + 1));
+	await shot(a, 'finder_beside_start');
+	await card(a);
+	await preview(a);
+	check('the preview says whose hold is open', /Model Finder run held/.test(await text(a, 'model-preview-open-hold')), await text(a, 'model-preview-open-hold'));
+	await tid(a, 'model-preview-open-hold').scrollIntoViewIfNeeded();
+	await shot(a, 'finder_open_hold');
+	await untouched(a);
+	await load(a, 'Step');
+	await startToCheck(a);
+	await runCheck(a);
+	check('a quiet reading is no answer to Model Finder\'s hold', (await waiting(a)) === 'acknowledge' && (await attr(a, 'model-check', 'data-verdict')) === 'current', await text(a, 'model-hold'));
+	await shot(a, 'finder_earlier_hold');
+	await goOn(a, 'The bracket was looked at and is sound');
+	await showCheck(a);
+	check('the reason is kept with the name of who gave it', /The bracket was looked at and is sound.*Bench Script/.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
+	check('what was said before the reason is told as past', /^Before the reason below was given:/.test(await text(a, 'model-message')), await text(a, 'model-message'));
+	await shot(a, 'finder_acknowledged');
+	await stop(a);
+	await leave(a);
+
+	f = await openScreen(ctx, URL_, 'model_finder');
+	await climb(f);
+	await until(f, 'the first survey or a hold', async () => (await finderState(f)) === 'held' || (await attr(f, 'mf-run', 'data-part')) === 'opening_survey_1', 60_000);
+	check('Model Finder no longer holds for it', (await finderState(f)) === 'running', await finderState(f));
+	await tid(f, 'act-abort').click();
+	await until(f, 'the end', async () => (await finderState(f)) === 'finished', 30_000);
+	await leave(f);
+}
+
+steps: try {
+	if (FROM_FINDER) {
+		await fromModelFinder();
+		break steps;
+	}
 	// ---- 1: identify, and store the identification ------------------------------------------------
 	let a = await openScreen(ctx, URL_);
 	await reference(a);

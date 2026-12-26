@@ -379,6 +379,7 @@ def check(report: Any, objects: Mapping[str, Any],
     # (2026-10-28)
     from ..units import DEFAULT_SYSTEM
     from . import _build_block
+    from .article_model import build as build_article_model
     from .prediction import build as build_prediction
 
     active = enabled(report)
@@ -387,6 +388,8 @@ def check(report: Any, objects: Mapping[str, Any],
         if block.get('kind') == 'prediction':
             return ('prediction' in active and build_prediction(
                 block, objects, DEFAULT_SYSTEM, object_groups) is not None)
+        if block.get('kind') == 'article_model':
+            return build_article_model(block, objects, object_groups) is not None
         return _build_block(block, objects, DEFAULT_SYSTEM,
                             object_groups) is not None
 

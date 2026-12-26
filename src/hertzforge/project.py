@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
+from .core.article_model import ArticleModel
 from .core.calibration import CalibrationCheck
 from .core.channel_table import ChannelTable
 from .core.data import (
@@ -91,7 +92,7 @@ TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spect
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, ElementStress, StressComparison,
               MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Report)
+              RunLogExtract, RunRecord, TestSetup, ArticleModel, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -149,7 +150,7 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup)):
+    elif isinstance(obj, (RunRecord, TestSetup, ArticleModel)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -196,6 +197,16 @@ def _imported_name(key: str, obj: Any) -> str:
     kind = display_name(type(obj).__name__)
     _, dash, which = key.partition(' - ')
     return f'{kind} - {which}' if dash and which else kind
+
+
+def _single_name(obj: Any) -> str:
+    """The name the one object of a file takes: what it is, and for an
+    article model the article it is of, so two models are told apart."""
+    if isinstance(obj, ArticleModel) and obj.refusal is None:
+        design = str(obj.header['identity']['design']['name']).strip()
+        if design and '/' not in design:
+            return f'{design} Model'
+    return display_name(type(obj).__name__)
 
 
 def holds_of_names(project: Mapping[str, Any], names: Sequence[str]) -> str:
@@ -340,6 +351,7 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
     ('run_record', 'run_records', RunRecord),
     ('test_setup', 'test_setups', TestSetup),
+    ('article_model', 'article_models', ArticleModel),
     ('report', 'reports', Report),
 )
 
@@ -433,6 +445,8 @@ class Selection:
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 
@@ -620,6 +634,8 @@ class Project(dict):
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 
@@ -982,13 +998,33 @@ class Project(dict):
                 with contextlib.suppress(ValueError):
                     self.link(*added, name=os.path.basename(str(path)))
         else:
-            added = [self.add(display_name(type(result).__name__), result)]
+            held = self._held_already(result)
+            if held is not None:
+                return [held]
+            added = [self.add(_single_name(result), result)]
             if large:
                 refer(added[0], '')
         self._index_import(local, result, added, checksum, received)
         # computed from the file's objects, not read from it, so the
         # index lists what the file holds and these follow it
         return added + self._transformed_on_import(added)
+
+    def _held_already(self, read: Any) -> str | None:
+        """For an article model the project already holds, its name: it is
+        one measurement, and a second copy of it would say nothing new. One
+        read with more of the surveys taken after its run gives them to the
+        held one. None for anything else."""
+        if not isinstance(read, ArticleModel):
+            return None
+        for name, obj in self.items():
+            if not isinstance(obj, ArticleModel) or obj.model_hash != read.model_hash:
+                continue
+            if len(read.later_surveys) > len(obj.later_surveys):
+                obj.later_surveys = read.later_surveys
+                return name
+            if obj == read:
+                return name
+        return None
 
     def _transformed_on_import(self, added: Sequence[str]) -> list[str]:
         """For a run read with its channel table, the rows of each

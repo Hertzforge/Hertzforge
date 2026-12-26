@@ -68,6 +68,7 @@ impl stored_model::TestSetup for Setup {
         let on_grid = lc.clone();
         let rms = (lines_on(lc, cfg).reference.iter().sum::<f64>() * df).sqrt();
         Ok(Test {
+            structure: None,
             run_id: run_id.to_owned(),
             module: "random",
             reference_rms: vec![rms; controls.len()],

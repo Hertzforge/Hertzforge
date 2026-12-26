@@ -60,6 +60,9 @@ REASONS: dict[str, tuple[str, str]] = {
     'agent_cannot_claim': (
         'An agent client never claims the seat.',
         'Never call `session.claim`. Wait for a person to hand you the seat.'),
+    'already_proposed': (
+        'That proposal already stands at this stop, yours or another agent\'s.',
+        'Do not send it again. Wait for the person: read `series.status`.'),
     'approval_void': (
         ('The approval stopped standing while the start waited for the station (a take-back, '
         'a change of setup, table or station). Nothing was driven.'),
@@ -77,15 +80,27 @@ REASONS: dict[str, tuple[str, str]] = {
     'no_live_run': (
         'Your note named a module with no live run, or there is no live run to take it.',
         'Keep the note for your report to the person.'),
+    'no_reason': (
+        'What you sent needs a reason, and it had none.',
+        'Send it again with the reason, in one or two plain sentences.'),
+    'no_run': (
+        'The module has no finished run on this station.',
+        'Read `run.outcome` for the module. Judge a run only after it has ended.'),
     'no_run_folder': (
         'There is no closed run folder to take your note.',
         'Keep the note for your report to the person.'),
     'no_sequence': (
         'No sequence is loaded.',
         'Load the sequence you were given (`sequence.load`, Prepare level), or ask the person.'),
+    'no_series': (
+        'No test series is loaded, so there is nothing to stop and no record.',
+        'Read `series.status`. Loading, signing and starting a series are a person\'s.'),
     'no_such_request': (
         'That request is gone: used, declined or voided.',
         'Read `session.state` for the requests that stand. Do not answer a gone request.'),
+    'no_such_test': (
+        'The series has no test of that name.',
+        'Read the tests\' names in `series.status`, and use one as it is written there.'),
     'not_approved': (
         ('No approved request covers this start, or the setup configured now is not the one '
         'approved, or the run in force is no longer under an approval.'),
@@ -97,12 +112,18 @@ REASONS: dict[str, tuple[str, str]] = {
     'not_controller': (
         'You do not hold the seat.',
         'Wait for a person to hand it to you (`session.changed`). Never claim it.'),
+    'not_offered': (
+        'The stop does not offer that release; the message names the ones it does.',
+        'Propose one of `stop.choices` in `series.status`, or propose nothing.'),
     'not_participant': (
         'You took no part in that run, so you may not note it.',
         'Do not note it. Tell the person what you wanted to record.'),
     'not_running': (
         'No series is under way, so there is nothing to stop.',
-        'Read `sequence.status`. Nothing more is needed.'),
+        'Read `sequence.status` or `series.status`. Nothing more is needed.'),
+    'not_stopped': (
+        'The series is not stopped, so there is nothing to propose.',
+        'Read `series.status`. Propose only while `state` is `stopped`.'),
     'not_your_request': (
         'That request is another agent\'s.',
         'Leave it alone.'),
@@ -124,12 +145,21 @@ REASONS: dict[str, tuple[str, str]] = {
     'person_only': (
         'The method, or this form of it, is a person\'s alone.',
         'Never call it. If it is needed, ask the person to do it.'),
+    'proposal_limit': (
+        'Agents have made as many proposals at this stop as it takes.',
+        'Propose nothing more at this stop. A person decides.'),
     'protected_setting': (
         ('The call would change a limit or a protection (an abort limit, a drive ceiling, '
         'clipping, a monitor, a review hold, a protected channel-table column); '
         '`detail.fields` names each one.'),
         ('Never change a limit. Send the setup with those fields as they were, or stop and ask '
         'the person. Never split the change or send it another way.')),
+    'reason_too_long': (
+        'The reason is longer than the record keeps.',
+        'Say it shorter, with what you saw and why it bears on the release.'),
+    'record_not_written': (
+        'The series\' record could not be written, so nothing was done.',
+        'Do not send it again. Tell the person: the station\'s disk needs them.'),
     'record_open': (
         'The run folder\'s record has not ended yet.',
         'Wait for the run to end (`run.outcome` shows `complete` true), then write the note.'),
@@ -159,6 +189,9 @@ REASONS: dict[str, tuple[str, str]] = {
         '`session.state` shows it in `suspended`.'),
         ('Drive nothing more. Tell the person what you saw. Go on only when the person hands '
         'you the seat again.')),
+    'stopped_meanwhile': (
+        'Somebody asked for a stop while a person\'s release was being carried out.',
+        'Read `series.status` again. Propose only against the stop it shows now.'),
     'walk_away_lapsed': (
         ('The terms of a walk-away series no longer hold: the setting changed, or its '
         'notification channel stopped delivering.'),

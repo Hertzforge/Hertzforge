@@ -15,6 +15,7 @@
   frequency, a sine and a pulse level, and directions no level measured. Drive 3
   is silent at level 0 above line `KNOWN`, so what the later levels can carry
   from it is only part of what they need.
+- `article_model_climb/` is the example with the record of the climb that made it.
 - `model_ledger.json` is the example's check ledger.
 - `canonical_json.json` holds canonical forms, and texts that have none.
 - `article_model_bad.json` lists models every reader refuses, and a few that only a
@@ -507,6 +508,45 @@ NO_CANONICAL = (
 )
 
 
+def climb_model() -> tuple[dict, bytes]:
+    """The first model with the record of the climb that reached its levels."""
+    header, raw = model()
+    blocks = Blocks()
+    blocks.data = bytearray(raw)
+    shaped = np.zeros((len(F), 4), dtype=np.uint8)
+    shaped[4:7, 1] = 1
+    shaped[9, 3] = 1
+    header['format_minor'] = 1
+    header['climb'] = {
+        'ceiling_share': 0.75, 'ladder_db': [-6, -3], 'exposure_budget_s': 120,
+        'protections': {
+            'measured_limit': {'false_cut': 0.01, 'cut_db': 2, 'hold_db': 1,
+                               'early_db': 2.5, 'move_shift': 0.02, 'move_db': 3,
+                               'quick_db': 3, 'frame_db': 5},
+            'widened_dips': {'shift': 0.02, 'slack_db': 3}, 'growth_cap_db': 3},
+        'bursts': [
+            {'asked_db': -6, 'kind': 'ladder', 'outcome': 'completed', 'stage_db': 0, 'level': 1,
+             'worst': {'channel': 2, 'f_hz': 96, 'over_db': -4.5, 'frames': 64},
+             'shaped': blocks.add(shaped, 'u1'),
+             'verdict': {'step': 'smooth', 'error_db': [2.25]}},
+            {'asked_db': -6, 'kind': 'retry', 'outcome': 'held', 'stage_db': -3,
+             'over_limit': {'time_s': 0.5, 'exponents': [4, 8], 'equivalent_s': [1.25, 4.5]},
+             'verdict': {'step': 'not_judged', 'error_db': [2.5]},
+             'worst': {'channel': 2, 'f_hz': 95, 'over_db': -1.5, 'frames': 32}},
+            {'asked_db': -3, 'kind': 'ladder', 'outcome': 'refused',
+             'reasons': ['Drive 4 is predicted at 2.100 V rms and its ceiling is 2.000 V rms.']}],
+        'exposure': [{'part': 'opening_survey', 'time_s': 8.25, 'ceiling_s': 0.0825},
+                     {'part': 'burst', 'burst': 0, 'time_s': 4.125, 'ceiling_s': 1.0625},
+                     {'part': 'burst', 'burst': 1, 'time_s': 2.25, 'ceiling_s': 0.3125},
+                     {'part': 'closing_survey', 'time_s': 4.125, 'ceiling_s': 0.0425}],
+        'ended': 'refused', 'closing_state': 'unchanged', 'notes': ['The next level was over a drive ceiling.']}
+    raw = bytes(blocks.data)
+    header['binary'] = {'file': 'model.bin', 'bytes': len(raw),
+                        'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}
+    header['content_hash'] = content_hash(header)
+    return header, raw
+
+
 def canonical_vectors() -> dict:
     vectors = []
     for written in CANONICAL:
@@ -518,7 +558,7 @@ def canonical_vectors() -> dict:
 
 
 def bad_models(good: dict, partial: dict) -> dict:
-    """Models that break one rule each, as edits to the two golden models."""
+    """Models that break one rule each, as edits to the golden models."""
     level, random = '/levels/1', '/levels/1/random'
     held = good['levels'][1]['random']['matrices']
     kept = partial['levels'][1]['random']['matrices']
@@ -607,9 +647,69 @@ def bad_models(good: dict, partial: dict) -> dict:
           'bytes': [[kept['direction_source']['offset'] + 12 * KNOWN + 4, i4(0)]]}),
         ('a direction carried from a level with no directions that did not drive it',
          {'bytes': [[good['levels'][0]['random']['matrices']['drive']['offset'] + 32, f8(0)]]}),
+        ('a climb in a model of minor version 0',
+         {'base': 'article_model_climb', 'set': {'/format_minor': 0}}),
+        ('a burst that left a level that is not there',
+         {'base': 'article_model_climb', 'set': {'/climb/bursts/0/level': 2}}),
+        ('a burst judged at a gauge that is no row',
+         {'base': 'article_model_climb', 'set': {'/climb/bursts/0/worst/channel': 4}}),
+        ('exposure of a burst that is not there',
+         {'base': 'article_model_climb', 'set': {'/climb/exposure/1/burst': 3}}),
+        ('a survey counted as a burst',
+         {'base': 'article_model_climb', 'set': {'/climb/exposure/0/burst': 0}}),
+        ('a negative time over a limit',
+         {'base': 'article_model_climb', 'set': {'/climb/bursts/1/over_limit/time_s': -0.5}}),
+        ('an exponent of zero for the time over a limit',
+         {'base': 'article_model_climb', 'set': {'/climb/bursts/1/over_limit/exponents/0': 0}}),
+        ('a time over a limit with no exponents',
+         {'base': 'article_model_climb', 'set': {'/climb/bursts/1/over_limit/exponents': [],
+                                                 '/climb/bursts/1/over_limit/equivalent_s': []}}),
+        ('more exponents than times at the limit',
+         {'base': 'article_model_climb',
+          'set': {'/climb/bursts/1/over_limit/equivalent_s': [1.25]}}),
+        ('a negative time at the limit',
+         {'base': 'article_model_climb',
+          'set': {'/climb/bursts/1/over_limit/equivalent_s/1': -1}}),
+        ('a resonance that may move by more than its frequency',
+         {'base': 'article_model_climb',
+          'set': {'/climb/protections/measured_limit/move_shift': 1.5}}),
+        ('a negative rise for a moved resonance',
+         {'base': 'article_model_climb',
+          'set': {'/climb/protections/measured_limit/move_db': -3}}),
+        ('a negative margin for the first frames',
+         {'base': 'article_model_climb',
+          'set': {'/climb/protections/measured_limit/early_db': -1}}),
+        ('a closing state its reading does not give',
+         {'base': 'article_model_climb', 'set': {'/climb/closing_state': 'different'}}),
+        ('an unchanged article whose closing reading is over the gates',
+         {'base': 'article_model_climb',
+          'set': {'/surveys/closing_reading/worst_third_octave/value': 0.5}}),
+        ('a closing state with no closing survey',
+         {'base': 'article_model_climb',
+          'remove': ['/surveys/closing', '/surveys/closing_reading']}),
         ('a measured direction with no power',
          {'base': 'article_model_partial',
           'bytes': [[kept['direction_source']['offset'] + 8, i4(1)]]}),
+        # a later minor version adds members and changes none that were there
+        ('a later minor version with a null for a member left out',
+         {'set': {'/format_minor': 99, '/identity/setup/channels/0/sensor': None}}),
+        ('a later minor version with a new word in a closed list',
+         {'set': {'/format_minor': 99, '/identity/setup/channels/0/polarity': 'either'}}),
+        ('a later minor version with a value out of range',
+         {'set': {'/format_minor': 99, '/level_reference/rms/0': -1}}),
+        ('a later minor version with a new word for a step',
+         {'base': 'article_model_climb',
+          'set': {'/format_minor': 99, '/climb/bursts/1/verdict/step': 'unsure'}}),
+        ('a later minor version with a null for the time over a limit',
+         {'base': 'article_model_climb',
+          'set': {'/format_minor': 99, '/climb/bursts/1/over_limit': None}}),
+        ('a later minor version with a negative time over a limit',
+         {'base': 'article_model_climb',
+          'set': {'/format_minor': 99, '/climb/bursts/1/over_limit/time_s': -0.5}}),
+        ('a later minor version with a list for an object',
+         {'set': {'/format_minor': 99, '/identity/unit': ['001']}}),
+        ('a later minor version without a member every model has',
+         {'set': {'/format_minor': 99}, 'remove': ['/identity/setup/channels/0/label']}),
     ]
     # figures a reader takes the writer's word for
     writer_cases = [
@@ -639,12 +739,13 @@ def main(out: pathlib.Path = GOLDEN) -> None:
     def write(path: pathlib.Path, value: dict) -> None:
         path.write_text(text(value) + '\n', encoding='utf-8', newline='\n')
 
-    made = {'article_model': model(), 'article_model_partial': partial_model()}
+    made = {'article_model': model(), 'article_model_partial': partial_model(),
+            'article_model_climb': climb_model()}
     for name, (header, raw) in made.items():
         (out / name).mkdir(parents=True, exist_ok=True)
         (out / name / 'model.bin').write_bytes(raw)
         write(out / name / 'model.json', header)
-    good, partial = (header for header, _raw in made.values())
+    good, partial, _climb = (header for header, _raw in made.values())
     write(out / 'model_ledger.json', ledger(good))
     write(out / 'canonical_json.json', canonical_vectors())
     write(out / 'article_model_bad.json', bad_models(good, partial))

@@ -37,6 +37,7 @@ import {
 } from '$lib/protocol/modal_test';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
+import { askAgainUnanswered } from '../recheck.svelte';
 import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import type { RowEdit } from '../table';
@@ -440,6 +441,11 @@ export class ModalTestStore {
 					if (this.drafts && key) this.scheduleCheck();
 				});
 			});
+			askAgainUnanswered(
+				this,
+				() => !this.drafts || this.checkedKey === this.key,
+				() => this.scheduleCheck()
+			);
 		});
 	}
 

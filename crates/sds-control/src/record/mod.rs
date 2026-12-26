@@ -227,6 +227,19 @@ impl ClosingNotes {
         mine
     }
 
+    /// The note for a record of `test` that `entry` of its log is a copy of; it is
+    /// used up.
+    fn take_same(&self, test: &str, entry: &Value) -> Option<ClosingNote> {
+        let mut n = self.notes();
+        let at = n.iter().position(|c| {
+            c.test == test
+                && entry["kind"] == c.kind
+                && entry["text"] == c.text.as_str()
+                && entry["data"] == c.data
+        })?;
+        Some(n.remove(at))
+    }
+
     /// A record of `test` opens: a note whose run ended before it is not its.
     fn drop_ended(&self, test: &str) {
         self.notes().retain(|c| !(c.ended && c.test == test));
@@ -440,6 +453,14 @@ impl RecordStatus {
     }
 }
 
+/// What is said of a run's folder that is not there any more.
+pub fn folder_gone(folder: &Path) -> String {
+    format!(
+        "The run's folder {} is gone, with what was recorded in it.",
+        folder.display()
+    )
+}
+
 /// The writer's answer to an open: the status, and which streams were made.
 type Answer = (Arc<RecordStatus>, Vec<bool>);
 
@@ -482,7 +503,10 @@ enum Msg {
         ordinal: usize,
         facts: Map<String, Value>,
     },
-    Finish(Map<String, Value>),
+    Finish {
+        end: Map<String, Value>,
+        whole: bool,
+    },
 }
 
 /// The run's record: the writer thread's handle.
@@ -649,7 +673,17 @@ impl RunRecord {
     /// gaps added), then `run.json` with `complete: true`. The writer finishes on
     /// its own; this returns at once.
     pub fn finish(self, end: Map<String, Value>) {
-        let _ = self.tx.send(Msg::Finish(end));
+        let _ = self.tx.send(Msg::Finish { end, whole: false });
+    }
+
+    /// [`Self::finish`] for a run that ends when its record fails: `run.json` stays
+    /// `complete: false` when the writer has told of a problem, or `lost` says the folder
+    /// did not keep what was written to it.
+    pub fn finish_whole(self, mut end: Map<String, Value>, lost: Option<&str>) {
+        if let Some(why) = lost {
+            end.insert("record_problem".into(), Value::from(why));
+        }
+        let _ = self.tx.send(Msg::Finish { end, whole: true });
     }
 }
 
@@ -790,8 +824,12 @@ struct Writer {
     results: Vec<(String, ResultState)>,
     finished: bool,
     last_flush: Instant,
+    /// The folder was found deleted, and that was told.
+    gone: bool,
     /// The `seq` after the last log entry written: a closing note's.
     next_seq: u64,
+    /// This record's closing notes that came through its log before its end.
+    closing_held: Vec<ClosingNote>,
     /// The instruments' stream files, in the order their first samples came.
     instruments: Vec<InstrumentFile>,
 }
@@ -932,7 +970,9 @@ impl Writer {
             results: Vec::new(),
             finished: false,
             last_flush: Instant::now(),
+            gone: false,
             next_seq,
+            closing_held: Vec::new(),
             instruments: Vec::new(),
         };
         for mut spec in begin.streams {
@@ -1018,7 +1058,17 @@ impl Writer {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
-            Msg::Log(entry) => self.append_log(&entry),
+            Msg::Log(entry) => {
+                // The service tells a run's log of the end it saw, and that end shows a
+                // moment before the run lets go of its record: the note kept to close
+                // this record with then comes here too. It is written once, at the close.
+                let test = self.manifest.get("test").and_then(Value::as_str);
+                let own = test.and_then(|t| self.options.closing.take_same(t, &entry));
+                match own {
+                    Some(note) => self.closing_held.push(note),
+                    None => self.append_log(&entry),
+                }
+            }
             Msg::Manifest(patch) => {
                 for (k, v) in patch {
                     self.manifest.insert(k, v);
@@ -1030,7 +1080,11 @@ impl Writer {
                 description,
                 arrays,
                 record,
-            } => self.put_result(name, description, arrays, record),
+            } => {
+                // Before the result makes the folder again.
+                self.look_for_folder();
+                self.put_result(name, description, arrays, record)
+            }
             Msg::Block {
                 stream,
                 buf,
@@ -1073,7 +1127,7 @@ impl Writer {
                 description,
                 line,
             } => self.instrument(name, &description, &line),
-            Msg::Finish(end) => self.finish(end),
+            Msg::Finish { end, whole } => self.finish(end, whole),
         }
     }
 
@@ -1164,12 +1218,20 @@ impl Writer {
         }
     }
 
+    /// Rewrite `run.json`. A folder that was deleted is made again by it, so the loss is
+    /// looked for first.
     fn write_manifest(&mut self) {
+        self.look_for_folder();
         self.pause();
         let path = self.status.folder.join("run.json");
         if let Err(e) =
             hertzforge_capture::write_atomic(&path, &pretty(&Value::Object(self.manifest.clone())))
         {
+            // Deleted since it was looked for.
+            self.look_for_folder();
+            if self.gone {
+                return;
+            }
             let words = format!("{} could not be rewritten: {}", path.display(), reason(&e));
             self.report(words, None, "run.json");
         }
@@ -1350,8 +1412,20 @@ impl Writer {
 
     /// Sync the log and the streams, rewrite the streams' descriptions, and check
     /// the free space.
+    /// Tell once of a folder that was deleted: writes into it go on without an error.
+    fn look_for_folder(&mut self) {
+        let there = self.status.folder.join("run.json").try_exists();
+        if self.gone || !matches!(there, Ok(false)) {
+            return;
+        }
+        self.gone = true;
+        let words = folder_gone(&self.status.folder);
+        self.report(words, None, "folder");
+    }
+
     fn flush(&mut self, complete: bool) {
         self.last_flush = Instant::now();
+        self.look_for_folder();
         if let Some(f) = self.log.as_mut() {
             let _ = f.sync_data();
         }
@@ -1424,7 +1498,9 @@ impl Writer {
             .and_then(|e| e.get("outcome"))
             .cloned()
             .unwrap_or(Value::Null);
-        for note in self.options.closing.take_for(test) {
+        let mut notes = std::mem::take(&mut self.closing_held);
+        notes.extend(self.options.closing.take_for(test));
+        for note in notes {
             let mut data = match note.data {
                 Value::Object(m) => m,
                 _ => Map::new(),
@@ -1439,7 +1515,8 @@ impl Writer {
         }
     }
 
-    fn finish(&mut self, mut end: Map<String, Value>) {
+    /// `whole`: a record with a problem is not called complete.
+    fn finish(&mut self, mut end: Map<String, Value>, whole: bool) {
         self.options.close_gate.pass();
         self.closing_notes(&end);
         self.take_unsent();
@@ -1481,9 +1558,15 @@ impl Writer {
                 &end,
             ));
         }
+        let told = self.status.problem();
+        if let Some(why) = told.filter(|_| whole) {
+            end.entry("record_problem").or_insert(why.into());
+        }
+        let complete = !(whole && end.contains_key("record_problem"));
         match hertzforge_capture::write_atomic(&path, &pretty(&Value::Object(end))) {
             Ok(()) => {
-                self.manifest.insert("complete".into(), Value::from(true));
+                self.manifest
+                    .insert("complete".into(), Value::from(complete));
                 self.write_manifest();
             }
             Err(e) => {
@@ -1676,6 +1759,47 @@ mod tests {
         assert_eq!(m["instruments"][0]["driver"], "simulated_chamber");
         let e = read(&folder.join("end.json"));
         assert_eq!(e["instruments"]["chamber"]["lines"], 3, "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A run reads ended a moment before it lets go of its record. A service that sees
+    /// the end in that moment writes the note to the run's log as well as keeping it for
+    /// the close, and the folder has it once, last. Red before: it was there twice.
+    #[test]
+    fn a_closing_note_that_also_comes_through_the_log_is_written_once() {
+        let root = scratch("closing-twice");
+        let options = RecordOptions::default();
+        let (record, stream, _p) = opened(&root, options.clone());
+        let data = json!({"action": "series_scope_ended", "by": "Bench (agent)"});
+        let note = ClosingNote {
+            kind: "note",
+            owner: "seat",
+            test: "random".into(),
+            text: "the seat returns to Operator".into(),
+            data: data.clone(),
+            ended: true,
+        };
+        options.closing.set("seat", Some(note.clone()));
+        let status = record.status();
+        drop(stream);
+        let log = record.log();
+        log.append(json!({"seq": 1, "kind": "note", "text": note.text, "data": data}));
+        log.append(json!({"seq": 2, "kind": "note", "text": "another entry"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "completed"}));
+        record.finish(end);
+        wait_finished(&status);
+        let log = std::fs::read_to_string(status.folder.join("log.jsonl")).unwrap();
+        let entries: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let is_note = |e: &&Value| e["data"]["action"] == "series_scope_ended";
+        assert_eq!(entries.iter().filter(is_note).count(), 1, "{log}");
+        let last = entries.last().unwrap();
+        assert_eq!(last["text"], "the seat returns to Operator", "{log}");
+        assert_eq!(last["data"]["outcome"], "completed", "{log}");
+        assert!(options.closing.get("seat").is_none(), "used up");
         let _ = std::fs::remove_dir_all(&root);
     }
 

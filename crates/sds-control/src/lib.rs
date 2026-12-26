@@ -42,6 +42,9 @@
 //!   setting is on); an agent connection's client is [`agent_client::AgentClient`].
 //! - [`sequence`]: a series' sequence file, its checks, its digest and the
 //!   providers its confirmation and instrument steps need.
+//! - [`series`]: a signed test series run by rules: its steps, its two signatures
+//!   and the rule for every outcome (docs/series.md). It carries nothing out:
+//!   the `series.*` methods do, on the simulator only.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
@@ -56,6 +59,7 @@ pub mod codec;
 pub mod confirm_recipes;
 pub mod explorer;
 pub mod interface;
+pub mod judgment;
 #[cfg(target_os = "macos")]
 mod keep_awake;
 pub mod laws;
@@ -66,6 +70,7 @@ pub mod mimo_sine;
 pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
+pub mod model_finder;
 pub mod notify;
 pub mod octave;
 pub mod playback;
@@ -82,6 +87,11 @@ pub mod seat_admin;
 pub mod seat_protected;
 pub mod seat_setting;
 pub mod sequence;
+pub mod series;
+pub mod series_build;
+pub mod series_parts;
+pub mod series_predict;
+pub mod series_record;
 pub mod server;
 pub mod session;
 pub mod shock;

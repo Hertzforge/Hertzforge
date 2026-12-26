@@ -161,6 +161,8 @@
 
 	{/if}
 
+	{#if layout === 'bar'}{@render why()}{/if}
+
 	<div class="ends">
 		{#if shown('stop')}
 			<button class="btn stop" data-testid="act-stop" aria-disabled={!a.stop.enabled} class:off={!a.stop.enabled} onclick={() => run_('stop', () => acq.stop())} {...tip('stop')}>
@@ -178,12 +180,16 @@
 	</div>
 </div>
 
+{#if layout === 'card'}{@render why()}{/if}
+
+{#snippet why()}
 {#if hint}
-	<p class="hint" data-testid="run-hint" aria-live="polite">
+	<p class="hint" class:inline={layout === 'bar'} data-testid="run-hint" aria-live="polite">
 		<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="7" cy="4.1" r="0.9" fill="currentColor" /></svg>
 		{hint}
 	</p>
 {/if}
+{/snippet}
 
 <style>
 	.actions {
@@ -271,9 +277,9 @@
 
 	.abort kbd {
 		margin-left: 4px;
-		color: var(--abort-ink);
+		color: inherit;
 		background: transparent;
-		border-color: color-mix(in srgb, var(--abort-ink) 40%, transparent);
+		border-color: color-mix(in srgb, currentColor 40%, transparent);
 	}
 
 	.hint {
@@ -283,6 +289,15 @@
 		margin: -2px var(--sp-4) 10px;
 		font-size: var(--text-xs);
 		color: var(--text-2);
+	}
+
+	/* In the bar it stands in the row, so the page under it never moves as the pointer crosses a verb. */
+	.hint.inline {
+		flex: 1 1 200px;
+		min-width: 0;
+		max-height: 38px;
+		margin: 0;
+		overflow: hidden;
 	}
 
 	.hint svg {
@@ -312,7 +327,6 @@
 
 	/* A Run card: the verbs large and stacked, Stop and Abort side by side across the bottom. */
 	.actions.card {
-		--abort-ink: var(--status-fail-text);
 		flex-direction: column;
 		flex-wrap: nowrap;
 		align-items: stretch;

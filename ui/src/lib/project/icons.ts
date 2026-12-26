@@ -33,6 +33,7 @@ export const KIND_COLORS: Record<string, string> = {
 	photos: '#b07d62',
 	matched_modes: '#3fb950',
 	predictions: '#c9822b',
+	article_model: '#0f9b8e',
 	run_log_extract: '#d2c14e',
 	project: '#6e7681'
 };
@@ -92,6 +93,7 @@ export const KIND_ORDER = [
 	'matched_modes',
 	'predictions',
 	'run_log_extract',
+	'article_model',
 	'report'
 ];
 
@@ -255,6 +257,9 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 		line([11, 25], [53, 25], c, 4) +
 		line([11, 37], [53, 37], c, 4) +
 		line([32, 15], [32, 49], c, 4),
+	// a bracket on its plate, and the response measured on it
+	article_model: (c) =>
+		line([8, 55], [56, 55], c, 5) + polyline([[14, 54], [14, 12], [24, 12], [24, 54]], c, 4) + polyline([[30, 46], [36, 43], [41, 16], [46, 43], [56, 46]], c, 5),
 	report: (c) =>
 		rect(14, 8, 36, 48, c, 4, 60 / 255, 4) +
 		line([21, 18], [43, 18], c, 3) +

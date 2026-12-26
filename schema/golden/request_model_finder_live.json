@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 232,
+ "method": "model_finder.live",
+ "params": {
+  "gauge": 1
+ }
+}

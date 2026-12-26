@@ -24,7 +24,8 @@ def axis(label: str, unit: str | None, scale: Scale) -> dict[str, Any]:
 
 def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
            edges: Any = None, follows: int | None = None,
-           color: str | None = None, autoscale: bool = True) -> dict[str, Any]:
+           color: str | None = None, autoscale: bool = True,
+           dash: Any = None, dash_name: str | None = None) -> dict[str, Any]:
     """One curve. f64 is kept for spectra, which are short.
 
     `shape` is how the points mean to be drawn (schema/PROTOCOL.md, Views);
@@ -36,7 +37,9 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     itself: a model's prediction is drawn on the range its measurements
     set and clipped outside it, since a synthesis with no rigid-body
     modes falls toward zero at low frequency and would otherwise pull the
-    range down by decades.
+    range down by decades. `dash` draws it in that pattern, in pixels on
+    and off (empty for solid), instead of its role's, and `dash_name` is
+    the pattern in words for the legend.
     """
     x = np.ascontiguousarray(x, dtype=np.float64)
     y = np.ascontiguousarray(y, dtype=np.float64)
@@ -58,6 +61,8 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
         out['color'] = color
     if not autoscale:
         out['autoscale'] = False
+    if dash is not None:
+        out.update(dash=[float(run) for run in dash], dash_name=dash_name or 'dashed')
     return out
 
 
