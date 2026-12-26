@@ -9,6 +9,12 @@ page goes through its screens. `docs/model-finder.md` describes the measurement 
 and gives the service's reason. A setup can still be made and checked there. Arm and Start are not
 offered, and the service refuses them.
 
+**Model Finder reports what it played; it does not certify any level as safe for another signal.** Two
+things are limits of it. A jump between two states at one drive level can not be foreseen by any
+protection, and a moderate excess of 5 to 8 dB with several drives can last about 10 seconds before it is
+cut. A ceiling that a person types bounds what the climb itself plays, and neither of those
+(`docs/model-finder.md`).
+
 Without a structure from a project the simulator plays the one that a test on the same channel table
 plays, so a test can start from the model at once. With one drive that is the structure of Random, Mixed
 Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random, for 4 by 4, 12 by 6,
@@ -18,10 +24,11 @@ These structures answer the same at every level, and the page says that no chang
 told. The one-drive structure is very broad, so the smallest change that can be told on it is some
 percent. A sharper resonance tells a much smaller one. The Station panel gives its resonances as near
 200 and 550 Hz. The page lists one, near 453 Hz at every level: they are so broad that they overlap, and
-a fit of one resonance over that width takes in part of the lower one and reads below 550 Hz. To see an article change with level on the
-simulator, give it a structure file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
-and a test that would run on another simulated structure refuses it by name. Random and MIMO Random play
-a structure file; Mixed Mode and TWR do not.
+a fit of one resonance over that width takes in part of the lower one and reads below 550 Hz. To see an
+article change with level on the simulator, give it a structure file with `softening` from a project
+(`docs/plant-file.md`). A model remembers what it was measured on, and a test that would run on another
+simulated structure refuses it by name. Random and MIMO Random play a structure file; Mixed Mode and TWR
+do not.
 
 While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
 Ctrl and period aborts it from any of them.
@@ -65,6 +72,10 @@ and the list says which that is.
 
 - **Ceiling** is a percent of the highest test, by amplitude. A setup may ask for 75 percent at
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
+- **Ceiling for This Article** is there only on a station that is not armed without one, which no station
+  that may run Model Finder is today. A person types the highest level the climb may play, their name and
+  why. It starts empty in every run, and Arm and Start say what is missing until it is set. A screen that
+  does not hold control can read it and not change it.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
   on any line beyond the step, and the exposure budget. **Gauge Drop**, 3 to 20 dB and usually
   10, is how far a control or a limit gauge may read under its prediction before the run holds: a limit gauge that came

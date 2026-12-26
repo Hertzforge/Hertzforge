@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "2.2",
+  "interface": "2.3",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -7775,7 +7775,7 @@
     ]
   },
   "analysis": {
-    "interface": "1.4",
+    "interface": "1.5",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"

@@ -15,7 +15,7 @@ export function finderIsLive(run: { state: FinderRunState | 'none' } | null | un
 export interface FinderVerbContext {
 	connected: boolean;
 	controller: boolean;
-	run: Pick<FinderRun, 'state' | 'hold'> | null;
+	run: (Pick<FinderRun, 'state' | 'hold'> & Partial<Pick<FinderRun, 'ceiling'>>) | null;
 	setup: SetupStatus;
 	setupErrors: number;
 	/** Why the setup cannot be judged yet, in words, or null. */
@@ -39,6 +39,10 @@ function gateOf(ctx: FinderVerbContext) {
 	};
 }
 
+/** Why a station that needs a ceiling a person typed may not arm yet, or null. */
+export const CEILING_FIRST = 'Type the ceiling for this article, with your name, under "Ceiling for This Article" on the Levels tab first.';
+const untyped = (ctx: FinderVerbContext): string | null => (ctx.run?.ceiling?.needed && !ctx.run.ceiling.typed ? CEILING_FIRST : null);
+
 /** The service's reason the station may not run it, or null. */
 const refusedHere = (ctx: FinderVerbContext): string | null => (ctx.runsHere && !ctx.runsHere.allowed ? (ctx.runsHere.message ?? 'The selected station may not run the Model Finder.') : null);
 
@@ -49,8 +53,8 @@ export function finderActions(ctx: FinderVerbContext): Record<ActionId, ActionSt
 	const errors = ctx.setupErrors > 0 ? `Fix the ${ctx.setupErrors === 1 ? 'error' : `${ctx.setupErrors} errors`} in the setup first.` : null;
 	const changed = ctx.setup === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null;
 	const apply = gate(!live, 'apply the setup', errors ?? ctx.pending ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null));
-	const arm = gate(state === 'configured', 'arm', refusedHere(ctx) ?? changed);
-	const start = gate(state === 'configured' || state === 'armed', 'start', refusedHere(ctx) ?? (state === 'configured' ? changed : null));
+	const arm = gate(state === 'configured', 'arm', refusedHere(ctx) ?? changed ?? untyped(ctx));
+	const start = gate(state === 'configured' || state === 'armed', 'start', refusedHere(ctx) ?? (state === 'configured' ? (changed ?? untyped(ctx)) : null));
 	const stop = gate(live, 'stop', state === 'stopping' ? 'The run is already ramping down.' : null, false);
 	const abort = gate(live, 'abort', null, false);
 	const reset = gate(state === 'finished', 'start a new run', ctx.setup === 'changed' ? 'The setup changed; apply it to start a new run from it.' : null);

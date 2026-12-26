@@ -73,6 +73,7 @@ fn stated() -> Stated {
         },
         parent_model: None,
         simulated_structure: None,
+        typed: None,
     }
 }
 

@@ -8,6 +8,7 @@
 use crate::config::FinderConfig;
 use crate::inside::{Excess, Guard, Inside, Known, Watched, DOWN_DB, DOWN_S};
 use crate::live::StoppedAt;
+use crate::typed::ROUNDING_DB;
 use crate::watch::WorstLine;
 use crate::words;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -48,6 +49,12 @@ pub enum Trip {
     },
     /// The host asked for it.
     Host(String),
+    /// A drive for a level over the ceiling a person typed came as far as the output and was
+    /// not played. Both against the highest reference, dB.
+    OverCeiling {
+        asked_db: f64,
+        ceiling_db: f64,
+    },
 }
 
 /// One frame length, played and measured.
@@ -101,6 +108,8 @@ pub(crate) struct Player {
     overlap: Option<(Signals, Signals)>,
     /// The watch inside a frame length, when the run has one.
     inside: Option<Arc<Mutex<Inside>>>,
+    /// The ceiling a person typed, against the highest reference, dB; infinite without one.
+    top_db: f64,
 }
 
 /// One record per channel.
@@ -217,6 +226,7 @@ impl Player {
             cut_short: None,
             overlap: None,
             inside,
+            top_db: f64::INFINITY,
             plant,
             lc,
             band,
@@ -267,6 +277,11 @@ impl Player {
         self.stopped.get_or_insert(StoppedAt { samples: of, of });
     }
 
+    /// No drive for a level over `top_db` is played from here on.
+    pub fn set_top(&mut self, top_db: f64) {
+        self.top_db = top_db;
+    }
+
     /// Bring the drives to zero now. What was heard stays.
     pub fn halt(&mut self) {
         self.plant.suspend();
@@ -292,7 +307,8 @@ impl Player {
     pub fn fall(&mut self, factor: &DriveFactor) -> Result<Chunk, Trip> {
         self.guard(None, Known::default());
         self.ramp.ramp_to(-DOWN_DB, DOWN_DB / DOWN_S);
-        let fell = self.play(factor);
+        // Down from where it is: no ceiling keeps the drives from coming down.
+        let fell = self.play(factor, f64::NEG_INFINITY);
         if fell.is_err() {
             self.ramp.set(0.0);
         }
@@ -344,8 +360,19 @@ impl Player {
         factor(g, self.band)
     }
 
-    /// Play one frame length of the drive `factor` stands for.
-    pub fn play(&mut self, factor: &DriveFactor) -> Result<Chunk, Trip> {
+    /// Play one frame length of the drive `factor` stands for. It drives the article to
+    /// `level_db` against the highest reference. This is the last place before the output, so
+    /// the ceiling a person typed is looked at here whatever the plan made of it.
+    pub fn play(&mut self, factor: &DriveFactor, level_db: f64) -> Result<Chunk, Trip> {
+        // One that is not a number is refused as well.
+        let under = level_db <= self.top_db + ROUNDING_DB;
+        if self.top_db.is_finite() && !under {
+            self.halt();
+            return Err(Trip::OverCeiling {
+                asked_db: level_db,
+                ceiling_db: self.top_db,
+            });
+        }
         let n = self.peaks.len();
         let lead = self.plant.cold_leadin_frames();
         let fill = self.plant.gap_fill_frames(self.synth.hop());

@@ -11,16 +11,33 @@ exposed to.
 any other station (`docs/model-finder-service.md`). Its screens are described in
 `docs/model-finder-screens.md`. See What Is Not Proven.
 
-In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
-must all be true before that changes, and none of them is yet:
+**Model Finder reports what it played; it does not certify any level as safe for another signal.** Two
+things are not bounded by any protection, in size or in time:
 
-1. This guide states the limits on articles with two states as limits, and a ceiling that a person typed
-   bounds what the climb plays. (**Not met yet.** The typed ceiling is not built.)
+- **A jump between two states at one drive level can not be foreseen.** It is cut when it is seen. The largest
+  jumps scored, of 20 and 28 dB, were ended with 6 s at 10 dB or more over.
+- **A moderate excess, 5 to 8 dB on one lightly damped line with several drives, is not cut at once.** In the
+  scored experiment one burst stayed 6 dB or more over for about 10 s before the running spectrum cut it.
+
+The ceiling a person types for the article bounds what the climb plays, and bounds neither of these. It holds
+the level asked for and predicted from the model in hand: a gauge can still read over it. See The Over-Test
+Experiment.
+
+In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
+must all be true before that changes, and not all of them are yet:
+
+1. This guide states two limits as limits: a jump between two states at one drive level can not be foreseen
+   by any protection, and a moderate excess of 5 to 8 dB with several drives can last about 10 seconds
+   before it is cut. A typed ceiling bounds what the climb itself plays. (The limits are stated above, and
+   the typed ceiling is built. An earlier form of this condition asked for an over-test experiment that kept to every line. It
+   was scored and did not: one burst stayed 6 dB or more over for 10 s against a line of 8. No further
+   experiment is planned. See The Over-Test Experiment.)
 2. The climb itself has passed on a bench, in an electrical loopback.
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
    choosing, at a ceiling the owner sets.
 4. On hardware the climb never plays above a ceiling that a person typed for that article, and this guide
-   says that Model Finder reports what it played and does not certify a level for another signal.
+   says that Model Finder reports what it played and does not certify a level for another signal. (Built and
+   tested behind the refusal: `docs/model-finder-service.md`, The Ceiling for the Article.)
 
 Meeting them is not itself leave to open the gate.
 
@@ -450,7 +467,8 @@ What it means for a user:
 - **On such an article a level that Model Finder reached is not shown to be safe for another signal.** One level was
   completed at 0.43 dB under its limit and judged as predicted. Played again with another signal it read 15.6 dB over.
 
-Model Finder stays on the simulator.
+No further experiment is planned. What was found is stated as limits at the top of this page, and Model Finder stays
+on the simulator until all four conditions there are met.
 
 The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found, so
 these figures are those of the scored engine only. How many real articles are like the difficult structures is not known.

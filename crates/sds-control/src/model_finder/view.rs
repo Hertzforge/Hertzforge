@@ -348,6 +348,14 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
         ),
         BurstOutcome::Refused(why) => ("refused", refusal::words(why), None),
         BurstOutcome::Overloaded(c) => ("overloaded", overloaded_words(c), None),
+        BurstOutcome::Lowered { stage_db } => (
+            "lowered",
+            format!(
+                "It was taken down {}: a person lowered the ceiling under it.",
+                under(*stage_db, "its level")
+            ),
+            None,
+        ),
         BurstOutcome::Stopped => (
             "stopped",
             "It was stopped before its level was measured.".to_owned(),

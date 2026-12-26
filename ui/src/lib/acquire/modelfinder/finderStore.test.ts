@@ -14,6 +14,8 @@ import type { MimoReference } from '$lib/protocol/mimo';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { ModelFinderStore } from './finderStore.svelte';
+import { CEILING_FIRST } from './finderVerbs';
+import { typedCeilingWords } from './finderWords';
 
 const until = async (cond: () => boolean, ms = 10000) => {
 	const t0 = Date.now();
@@ -177,6 +179,21 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		expect(mf.now?.protections.widened_dips.on).toBe(true);
 		expect(mf.now?.ceiling.percent).toBe(75);
+	});
+
+	it('arms a station that needs one only with a ceiling a person typed, with their name', async () => {
+		const plain = await screen();
+		await applied(plain.mf);
+		expect(plain.mf.actions.arm.enabled).toBe(true); // optional on the simulator
+		const { mf } = await screen({ modelFinderNeedsCeiling: true });
+		await applied(mf);
+		for (const verb of [mf.actions.arm, mf.actions.start]) expect(verb).toMatchObject({ enabled: false, reason: CEILING_FIRST });
+		expect(await mf.arm()).toBe(false);
+		expect(await mf.setCeiling(50, 'why', ' ')).toBe(false);
+		expect(await mf.setCeiling(50, 'why', ' A. Person ')).toBe(true);
+		expect(mf.now?.ceiling.typed?.given).toMatchObject([{ percent: 50, by: 'A. Person', reason: 'why' }]);
+		expect(typedCeilingWords(mf.now!.ceiling)).toBe('Ceiling typed by A. Person: 50% of the highest test. No level was played.');
+		expect(await mf.arm()).toBe(true);
 	});
 
 	it('refuses an agent by name what only a person may do', async () => {

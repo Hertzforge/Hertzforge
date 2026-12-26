@@ -161,7 +161,7 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.2` and the analysis service `1.4`. `1.1` added sequences,
+The control service sends `2.3` and the analysis service `1.5`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -177,6 +177,13 @@ that was there. The methods are `series.build`, `series.load`, `series.sign`, `s
 `series.unload`, `series.start`, `series.status`, `series.stop`, `series.release`, `series.record`,
 `series.list`, `series.read`, `series.propose` and `series.put_aside`. It also added the entry of a
 Random run's log that says an alarm ended.
+Its `2.3` adds the ceiling a person types for an article: `operator` in `model_finder.set_ceiling`,
+`ceiling.needed` and `ceiling.typed` in the state, the refusals `ceiling_not_typed` and `ceiling_raise`,
+the burst outcome `lowered` and the end reason `ceiling_lowered`. It also adds `told_percent`, the
+smallest change that can be told, to each of the state's `resonances`. The analysis service's `1.5` adds
+`told_percent` and `changed` to each change `article_model.resonances` gives, worked out from the
+`f_error_hz` a model's file now has for a resonance, and `typed_words` and `means` to the `climb` of
+`article_model.read`.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1017,7 +1024,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","made_words","measured_words","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `made_words` and `measured_words` say how the model was made and when it was measured. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `left_out`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","made_words","measured_words","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `made_words` and `measured_words` say how the model was made and when it was measured. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `left_out`, `notes`, `typed_words`, `means`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
@@ -2006,7 +2013,7 @@ hashes do not match is refused. `ignored` lists the members of a later minor ver
 service does not know, empty otherwise, and a client says so. `climb` is there for a model a climb
 made: `ended` and `ended_words`; `abrupt`, the bursts whose response jumped, each with its
 `asked_db` (against the level reference, as a level's), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
-for using the model; `left_out`, a sentence for each burst or survey the end of the run broke off, which the model has no reading of; and `notes`, which say who released a hold and how the closing survey came out.
+for using the model; `left_out`, a sentence for each burst or survey the end of the run broke off, which the model has no reading of; `notes`, which say who released a hold and how the closing survey came out; `typed_words`, the ceiling a person typed for the article and the highest level played, null when nobody typed one; and `means`, what the levels do not certify.
 
 `article_model.response` forms the frequency response at `level`, or at the level that reached the
 response nearest `overall_db`, or at the highest. `outside` says whether `overall_db` is `above` or
@@ -2210,6 +2217,8 @@ plain words: it never names a protocol method.
 | `model_hardware_off` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
 | `model_hold_not_recorded` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, while the service's register of holds cannot be written or another service is using it; and `model_finder.arm`, `start`, `release` or `survey_again` then too; and the arm or start of any test, of any module, that drives a channel of a hold that could be written nowhere | |
 | `simulator_only` | `refused` | `model_finder.arm`, `start`, `release` or `survey_again` with hardware selected: Model Finder runs only on the simulator | |
+| `ceiling_not_typed` | `refused` | `model_finder.arm`, `start`, `release` or `survey_again` on a station that is not the simulator, with no ceiling a person typed for this article, unit and setup in this run. It is asked after `simulator_only`, which refuses every such station first | |
+| `ceiling_raise` | `refused` | `model_finder.set_ceiling` with a higher ceiling than the one in force, once the run is armed | |
 | `ending` | `refused` | A `model_finder.*` verb on a run that a stop or an abort is already ending | |
 | `nothing_to_survey` | `refused` | `model_finder.survey_again` on a run that had no closing survey, or whose article matches the opening one | |
 | `nothing_measured` | `refused` | `model_finder.frf` or `model_finder.frf_matrix` before the first survey is done | |
@@ -10356,7 +10365,7 @@ verb that acts needs control; everything that only reads is open to every connec
 | `model_finder.configure` | prepare (dry run: plan) | `{"config","dry_run"}` (`dry_run` optional) | any but live | `{"state","check"}`; a dry run `{"check"}` |
 | `model_finder.validate` | plan | `{"config"}` (optional) | any | `{"check"}`, the present configuration's without a `config` |
 | `model_finder.config` | read | `{}` | any | `{"run_id","config","check"}` |
-| `model_finder.set_ceiling` | person only | `{"ceiling_percent","reason"}` | `configured` | `{"state","check"}` |
+| `model_finder.set_ceiling` | person only | `{"ceiling_percent","reason","operator"?}` | `configured`, or a live run with a typed ceiling | `{"state","check"}` |
 | `model_finder.set_protection` | person only | `{"protection","on","reason"}` | `configured` | `{"state","check"}` |
 | `model_finder.arm` | run | `{}` | `configured` | state |
 | `model_finder.start` | run | `{}` | `armed` | state |
@@ -10405,12 +10414,22 @@ event.
   test. **`model_finder.set_protection`** turns one of `measured_limit`, `widened_dips` and
   `neighbor_bound` off or on again. Each is a person's, needs a `reason`, and is kept with who and
   when in the state, the log and the record. A new `configure` starts from the protections on.
+- **A typed ceiling.** With `operator`, the name the person typed (refused `no_name` when it is none),
+  `set_ceiling` types the ceiling for the article: it is the highest level the climb may play, and it
+  is bound to this run and to its design, part number, unit and setup. A station that is not the
+  simulator is not armed without one (`ceiling_not_typed`), and `simulator_only` refuses every such
+  station before that is asked. On the simulator it is optional. Once the run is armed it can only be
+  lowered, at any time while the run is live, and a higher one is refused `ceiling_raise`: end the
+  run, configure a new one and type it there. A burst over the new ceiling comes down at the next
+  frame, its outcome `lowered`, and no later one passes it. One under the level of a survey, 20 dB
+  under the ceiling the run was armed with, stops the run. A new `configure` drops it. It bounds what
+  the climb itself plays; it does not certify any level as safe for another signal.
 
 Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap, the limit gauge drop or the
-exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
+exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `ceiling_not_typed`, `ceiling_raise`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_to_survey`, `no_name` (`release` and `survey_again`), `model_hold_not_recorded` (`arm`, `start`, `release` and `survey_again`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
+`nothing_to_survey`, `no_name` (`release`, `survey_again` and `set_ceiling`), `model_hold_not_recorded` (`arm`, `start`, `release` and `survey_again`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -10509,7 +10528,7 @@ again after each burst. A level that has been played keeps the last one.
 | `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`, `survey_again` (on a run that is over); null before the start and after the end |
 | `plan` | The plan, as above |
 | `identity` | `design` (`name` and, as stated, `part_number` and `revision`) and `unit`, null or its members. There from the configuration on, whether or not a model is stored |
-| `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
+| `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it. `needed`, only ever true: this station is not armed without a typed ceiling. `typed`, once a person typed one: `for` (`design`, `part_number`, `unit`, `setup_sha256`), `given`, each time it was typed in order as `{"percent","by","seat","reason","at_unix"}`, the last in force, and `highest_percent`, the highest level the climb played, null before the first. `percent` stays the ceiling the plan was made for |
 | `protections` | The three protections, below |
 | `progress` | `next_db`: the lowest planned level not yet measured, dB under the ceiling, or null; `levels_done` and `levels_planned`; `driven_s`: seconds the drives have been on in finished parts; `left_s`: the plan's seconds not yet played |
 | `clock` | `started_unix`, null before the start; `elapsed_s`, the time since then with every hold and pause in it, at rest once the run has ended; `driven_s`, as in `progress` and with the burst that is playing; `left_s`, seconds of drive to come: the rest of the burst playing, every burst in `upcoming` and the surveys left. One closing survey is counted until one did not match, and from then on the most its repeats may still take. `progress.left_s` counts it alike |
@@ -10547,7 +10566,7 @@ Every gauge and drive is named by its channel table `index`.
 | `n` | Its number, from 1 |
 | `asked_db`, `response_db` | The level asked for, under the ceiling and against the highest test |
 | `kind` | `ladder`, `half_step` (added after a level-dependent step) or `retry` (after a hold or a cut) |
-| `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
+| `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `lowered` (a person lowered the ceiling under it); `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
 | `reached_db` | The level it ended at, under the ceiling; null when it was never played |
 | `stages_db` | The levels it entered by, dB under the one asked |
 | `time_s`, `ceiling_s` | Seconds driven, and as seconds at the ceiling |
@@ -10627,7 +10646,7 @@ run stores none.
 **`end.outcome`**: `completed`; `budget` (the exposure budget, or the most bursts a run may play,
 ended the climb); `refused_level` (the
 next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold, or
-released a `far_over`, `limit_gauge` or `control_gauge` one);
+released a `far_over`, `limit_gauge` or `control_gauge` one, or lowered the ceiling under every level left);
 `operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
 `failed`.
 
@@ -10643,6 +10662,7 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `refused_level` | `response_limit` | It was predicted over a gauge's response limit |
 | `refused_level` | `shaker_rating` | It was predicted past a shaker's rating. `end.message` has every refusal, `reason` the first |
 | `climb_ended` | `ended_at_hold` | A person ended the climb at a hold |
+| `climb_ended` | `ceiling_lowered` | A person lowered the ceiling, and every level left was over it |
 | `climb_ended` | `far_over` | A burst read far over a response limit, so no higher level was played |
 | `climb_ended` | `limit_gauge` | A limit gauge fell far under its prediction, so no higher level was played |
 | `climb_ended` | `control_gauge` | The same of a control with no limit of its own |

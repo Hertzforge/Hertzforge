@@ -286,7 +286,7 @@ describe('words, shapes and lines', () => {
 		expect(JSON.parse(listed)).toEqual([...FINDER_END_REASONS, null]);
 		expect(Object.keys(END_REASON_WORDS).sort()).toEqual([...FINDER_END_REASONS].sort());
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
-		expect(new Set(titles).size).toBe(17);
+		expect(new Set(titles).size).toBe(18);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
 		expect(endWords({ outcome: 'aborted', reason: null }, [], undefined, null).title).toBe('Aborted on Command');
 		// a limit gauge dead at a survey is not one that fell in the climb: the first left no model

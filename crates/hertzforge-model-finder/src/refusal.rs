@@ -188,6 +188,8 @@ pub enum Ending {
     GaugeFell(GaugeFell),
     /// A person ended the climb at a hold.
     EndedAtHold,
+    /// A person lowered the ceiling, and every level left is over it.
+    CeilingLowered,
     /// A stop or an abort, or a protection of the station, ended the run.
     Stopped,
     /// The run could not go on.

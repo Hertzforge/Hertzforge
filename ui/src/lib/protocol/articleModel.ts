@@ -65,6 +65,10 @@ export interface ArticleModelSummary {
 		/** A sentence for each burst or survey the end of the run broke off: the model has no reading of it. */
 		left_out: string[];
 		notes: string[];
+		/** The ceiling a person typed for the article and the highest level played; null when nobody typed one. */
+		typed_words?: string | null;
+		/** What the climb's levels do not certify. */
+		means?: string;
 		/** How the closing survey read when the model was stored; null when the model does not say. */
 		closing: ArticleModelSurvey & { state: string } | null;
 		/** The surveys a person took after the climb, from its run's log. */

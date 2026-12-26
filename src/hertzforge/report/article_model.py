@@ -179,8 +179,8 @@ def _identity(model: ReadModel, caption: str) -> dict[str, Any]:
 
 
 def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
-    """How the climb went, when there is more to say than that it completed,
-    and how the article read at its end and in each survey since."""
+    """How the climb went, when there is more to say than that it completed, the
+    ceiling a person typed for it, what its levels do not certify, and how the article read at its end and in each survey since."""
     from ..core import article_model_reading as reading
 
     said = reading.climb(model, later)
@@ -198,8 +198,8 @@ def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[di
         lines.append(_survey('At the end of the run', said['closing']))
     lines += [_survey(f'Surveyed again {row["when"]}{" by " * bool(row["by"])}{row["by"]}', row)
               for row in said['again']]
-    if not lines:
-        return []
+    lines += [said['typed_words']] if said['typed_words'] else []
+    lines.append(said['means'])
     return [_text('**How the climb went:**\n\n' + '\n'.join(f'- {line.strip()}' for line in lines))]
 
 

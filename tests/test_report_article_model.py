@@ -131,6 +131,15 @@ def test_a_climb_with_an_abrupt_change_is_told_and_the_level_a_resonance_left():
     assert section._climb(model) == [], 'a model no climb made has nothing to say'
 
 
+def test_the_typed_ceiling_and_what_the_levels_do_not_certify_are_told():
+    from hertzforge.io import article_model
+
+    (said,) = section._climb(article_model.read(GOLDEN / 'article_model_climb'))
+    assert 'Ceiling typed by A. Person: ' in said['text']
+    assert 'Highest level played: ' in said['text']
+    assert 'does not certify any level as safe for another signal' in said['text']
+
+
 def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
     from hertzforge.io import article_model
 

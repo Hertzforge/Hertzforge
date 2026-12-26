@@ -78,6 +78,14 @@ describe('the article model page', () => {
 		expect((await page()).html).not.toContain('model-climb');
 	});
 
+	it('says who typed the ceiling, the highest level played and what the levels do not certify', async () => {
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, left_out: [], notes: [], closing: null, again: [], typed_words: 'Ceiling typed by A. Person: 50% of the highest test. Highest level played: 50%.', means: 'It does not certify any level as safe for another signal.' };
+		const { text } = await page({ read: { ...goldenAnswer('read'), climb } });
+		expect(text).toContain(climb.typed_words);
+		expect(text).toContain(climb.means);
+		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, typed_words: null } } })).html).not.toContain('model-typed-ceiling');
+	});
+
 	it('says what the end of the run broke off is not finished and left out, in words and in the time driven', async () => {
 		const climb = { ended: 'stopped', ended_words: 'It ended early.', abrupt: [], abrupt_words: null, left_out: ['Not finished, left out: the burst 6.0 dB under the ceiling. It was stopped by A. Operator after 3.2 s of drive.'], notes: [], closing: null, again: [] };
 		const exposure = goldenAnswer('exposure');

@@ -152,6 +152,8 @@ export interface ControlServerOptions {
 	modelFinderComingBack?: boolean;
 	/** The article differs at the end of a run, and in this many surveys taken again after it. */
 	modelFinderDiffers?: number;
+	/** Model Finder is not armed without a ceiling a person typed for the article. */
+	modelFinderNeedsCeiling?: boolean;
 	/** Every connection is an agent's to the Model Finder, which refuses it what only a person may do. */
 	modelFinderAgent?: boolean;
 	/** Where a Random or Sine run's folder is made (default `~/Hertzforge_Data`). */
@@ -1391,6 +1393,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		failsAs: options.modelFinderFails,
 		comingBack: options.modelFinderComingBack,
 		differs: options.modelFinderDiffers,
+		needsCeiling: options.modelFinderNeedsCeiling,
 		isAgent: options.modelFinderAgent ? () => true : undefined,
 		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'model_finder')}`
 	});

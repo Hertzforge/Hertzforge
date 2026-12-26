@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderCeiling, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../model/model';
 import type { RunHead } from '../actions';
@@ -112,6 +112,7 @@ export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: st
 	response_limit: { title: 'Ended: The Next Level Would Pass a Response Limit', next: 'The model holds the levels below it. Check that the limit is the one the article needs. If it is, this is as high as the climb may go.' },
 	shaker_rating: { title: "Ended: The Next Level Is Over the Shaker's Rating", next: 'The model holds the levels below it. Check the shaker record. If it is right, lower the climb or use a larger shaker.' },
 	ended_at_hold: { title: 'Climb Ended by a Person at a Hold', next: 'The model holds the levels measured so far. Look at the step the run held at before you climb again.' },
+	ceiling_lowered: { title: 'Climb Ended: The Ceiling Was Lowered', next: 'The model holds the levels measured. Every level left was over the lower ceiling. To climb higher, start a new run and type its ceiling again.' },
 	far_over: { title: 'Climb Ended: A Burst Read Far Over a Limit', next: 'Look at the article and at that gauge before anything else is played. The model holds the levels measured. Find out why the response was so far from its prediction before you climb again.' },
 	law_failed: { title: 'Failed: A Drive Could Not Be Worked Out', next: 'Check that every drive moves the control gauges. If two drives do the same, take one out. Then start again.' },
 	not_worked_out: { title: 'Failed: A Result Could Not Be Worked Out', next: 'Read the message above. Check that no gauge is dead or overloaded and start again. If it happens again, keep the run folder and report it.' },
@@ -310,8 +311,21 @@ export const BURST_OUTCOME_WORDS: Record<FinderBurst['outcome']['what'], string>
 	cut: 'Cut',
 	refused: 'Not Played',
 	overloaded: 'Input Overloaded',
-	stopped: 'Stopped'
+	stopped: 'Stopped',
+	lowered: 'Ceiling Lowered'
 };
+
+/** What a run's levels do not say. */
+export const NOT_CERTIFIED = 'Model Finder reports what it played; it does not certify any level as safe for another signal. On an article with two states at one drive level no protection can bound how far or how long a response goes over its limit: the ceiling a person types bounds only what the climb itself plays.';
+
+/** The ceiling a person typed and the highest level played, in one line; null when nobody typed one. */
+export function typedCeilingWords(c: FinderCeiling): string | null {
+	const [first, ...lowered] = c.typed?.given ?? [];
+	if (!first) return null;
+	const n = (v: number, d: number) => Number(v.toPrecision(d));
+	const top = c.typed!.highest_percent;
+	return `Ceiling typed by ${first.by}: ${n(first.percent, 4)}% of the highest test${lowered.map((g) => `, lowered to ${n(g.percent, 4)}% by ${g.by}`).join('')}. ${top === null ? 'No level was played.' : `Highest level played: ${n(top, 3)}%.`}`;
+}
 
 export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again' };
 
