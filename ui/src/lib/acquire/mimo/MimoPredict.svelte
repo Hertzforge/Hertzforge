@@ -126,7 +126,7 @@
 				{:else if s?.model?.held && s.state !== 'configured'}
 					The prediction appears here once the stored model is checked, before anything drives at test level.
 				{:else}
-					After identification the service predicts what the law would ask of each drive and leave on each control, and holds here until you engage. Start the run from the run bar to identify the system.
+					After identification the service predicts what the law would ask of each drive and leave on each control, and holds here until you engage. Start the run on the Run step to identify the system.
 				{/if}
 			</p>
 		</section>
@@ -158,7 +158,7 @@
 					{/if}
 					{#if gates?.coherence?.length}
 						<table class="aq-table compact" data-testid="predict-gate-controls">
-							<thead><tr><th>{physical ? 'Control' : 'Degree of freedom'}</th><th class="num">Multiple coherence</th><th>Against the floor</th>{#if gateFailed && physical}<th>Exclude</th>{/if}</tr></thead>
+							<thead><tr><th>{physical ? 'Control' : 'Degree of Freedom'}</th><th class="num">Multiple Coherence</th><th>Against the Floor</th>{#if gateFailed && physical}<th>Exclude</th>{/if}</tr></thead>
 							<tbody>
 								{#each gates.coherence as c, i (i)}
 									{@const low = c !== null && c < gates.coherence_floor}
@@ -222,7 +222,7 @@
 							<span class="aq-sub">Predicted at full level from the FRF identified and the predicted drive</span>
 						</div>
 						<table class="aq-table">
-							<thead><tr><th>Drive</th><th>Read at</th><th class="num">Predicted</th><th>Shaker</th></tr></thead>
+							<thead><tr><th>Drive</th><th>Read At</th><th class="num">Predicted</th><th>Shaker</th></tr></thead>
 							<tbody>
 								{#each p.drive_accel as a, k (k)}
 									{@const v = VERDICT_WORDS[p.feasibility?.[k]?.verdict ?? 'not_evaluated']}
@@ -245,7 +245,7 @@
 						<span class="aq-sub">Predicted rms error over the band, against the reference</span>
 					</div>
 					<table class="aq-table bars">
-						<thead><tr><th>{physical ? 'Control' : 'Degree of freedom'}</th><th class="num">Error</th><th class="barcol">Against the Bands</th><th>Verdict</th></tr></thead>
+						<thead><tr><th>{physical ? 'Control' : 'Degree of Freedom'}</th><th class="num">Error</th><th class="barcol">Against the Bands</th><th>Verdict</th></tr></thead>
 						<tbody>
 							{#each p.error_db as e, i (i)}
 								{@const b = bands(i)}
@@ -301,7 +301,7 @@
 							{/if}
 						</div>
 						<table class="aq-table compact">
-							<thead><tr><th>{physical ? 'Control' : 'Degree of freedom'}</th><th class="num">Reachable</th></tr></thead>
+							<thead><tr><th>{physical ? 'Control' : 'Degree of Freedom'}</th><th class="num">Reachable</th></tr></thead>
 							<tbody>
 								{#each p.unreachable_db ?? [] as u, i (i)}
 									<tr><td>{labels[i] ?? `Control ${i + 1}`}</td><td class="num">{db(u, 2)}</td></tr>
@@ -343,7 +343,7 @@
 				<section class="aq-panel engage" aria-labelledby="pe-title" data-testid="predict-engage">
 					<div class="aq-head"><h2 id="pe-title">Engage</h2></div>
 					{#if !review}
-						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? 'The run ended. This is the prediction it engaged on.' : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the run bar.'}{#if s?.overrides?.length} Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
+						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? 'The run ended. This is the prediction it engaged on.' : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the header.'}{#if s?.overrides?.length} Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
 					{:else if gateFailed}
 						<p class="aq-small">A gate failed, so going on is an override: your decision, in your own words, kept with the run. If the prediction then asks a drive for more than its ceiling, that needs its own acknowledgement.</p>
 						<div class="aq-actions">
@@ -355,7 +355,7 @@
 							<button class="btn primary" disabled={!mimo.isController || mimo.busy !== null} onclick={() => (overrideOpen = true)} data-testid="predict-override">Override and Engage</button>
 						</div>
 					{:else}
-						<p class="aq-small">The level schedule starts: soft start, the ladder, then full level. Stop and Abort stay in the run bar.</p>
+						<p class="aq-small">The level schedule starts: soft start, the ladder, then full level. Stop and Abort stay in reach on every step.</p>
 						<div class="aq-actions">
 							<button class="btn primary" disabled={!mimo.actions.proceed.enabled} title={mimo.actions.proceed.reason ?? undefined} onclick={() => mimo.proceed()} data-testid="predict-engage-go">{mimo.busy === 'Proceed' ? 'Engaging' : 'Engage'}</button>
 							{#if mimo.actions.proceed.reason}<span class="aq-small why">{mimo.actions.proceed.reason}</span>{/if}
@@ -455,6 +455,11 @@
 		gap: 5px;
 		font-size: var(--text-sm);
 		white-space: nowrap;
+	}
+
+	/* A cell stays a cell, or its row ends short of the table. */
+	td.verdict {
+		display: table-cell;
 	}
 
 	.verdict.fail {

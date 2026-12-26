@@ -212,13 +212,13 @@ export function recorderRows(rows: ChannelRow[]): { recorded: ChannelRow[]; driv
 // Where a finding belongs
 
 /** The setup's sections, in the screen's order. */
-export type RecorderSection = 'station' | 'trigger' | 'analysis' | 'capture';
+export type RecorderSection = 'station' | 'trigger' | 'analysis' | 'record';
 
 export const RECORDER_SECTIONS: { id: RecorderSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
 	{ id: 'trigger', label: 'Rate & Trigger' },
 	{ id: 'analysis', label: 'Analysis' },
-	{ id: 'capture', label: 'Records' }
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /** The table's findings, located on the station's section. */
@@ -253,7 +253,7 @@ export function recorderByKey(items: { field?: string | null; channel?: number |
 /** The section a key belongs to. */
 export function recorderSectionOf(key: string): RecorderSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(capture|metadata|title|operator|article|notes|specification)(\.|$)/.test(key)) return 'capture';
+	if (/^(capture|metadata|title|operator|article|notes|specification)(\.|$)/.test(key)) return 'record';
 	if (/^analysis(\.|$)/.test(key)) return 'analysis';
 	return 'trigger';
 }

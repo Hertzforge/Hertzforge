@@ -78,6 +78,21 @@ PREFS = {'flat': False, 'component': 'magnitude', 'line': None,
 TABLE_VIEWS = ('channels', 'response', 'reference')
 
 
+class _Asked:
+    """A yes or no preference that remembers whether the drawing depended on it: the bar
+    offers 3D and 2D, and Limits, only where each changes what is drawn. A measurement
+    against its requirement is one plot whichever is chosen, and data on a geometry
+    draws no limits."""
+
+    def __init__(self, value: Any) -> None:
+        self.value: bool = bool(value)
+        self.asked: bool = False
+
+    def __bool__(self) -> bool:
+        self.asked = True
+        return self.value
+
+
 def _table_views(table: Any, prefs: dict[str, Any]) -> tuple[list[str], str | None, list[str], str]:
     """(environments, the one picked, the views it holds, the one picked)
     for a channel table: the picked
@@ -1976,18 +1991,20 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
     if spec is not None and all(isinstance(o, Psd) for o in (a, b)):
         measured = second if spec == first else first
         if not isinstance(project[measured], Specification):
-            return _run(project, 'project.spec_spectra', spectrum=measured, specification=spec), []
+            return _limits_as_asked(_run(project, 'project.spec_spectra', spectrum=measured,
+                                         specification=spec), prefs), []
     shock = of(ShockSpecification)
     if shock is not None and all(isinstance(o, Srs) for o in (a, b)):
         measured = second if shock == first else first
         if not isinstance(project[measured], ShockSpecification):
-            return _run(project, 'project.srs_spectra', srs=measured, requirement=shock), []
+            return _limits_as_asked(_run(project, 'project.srs_spectra', srs=measured,
+                                         requirement=shock), prefs), []
     transient = of(TransientSpecification)
     if transient is not None and all(isinstance(o, TimeHistory) for o in (a, b)):
         measured = second if transient == first else first
         if not isinstance(project[measured], TransientSpecification):
-            return _run(project, 'project.replication_waveforms', history=measured,
-                        reference=transient), []
+            return _limits_as_asked(_run(project, 'project.replication_waveforms', history=measured,
+                                         reference=transient), prefs), []
     if all(type(o) is Psd for o in (a, b)):
         try:
             return _run(project, 'project.psd_overlay', first=first, second=second), []
@@ -1996,6 +2013,16 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
             # channel-by-channel overlay; they are still drawn together
             pass
     return _together(project, [first, second], records, {**PREFS, **(prefs or {})})
+
+
+def _limits_as_asked(views: list[dict], prefs: dict[str, Any] | None) -> list[dict]:
+    """A comparison's views with the requirement's alarm and abort limits, or without them
+    as the bar's Limits asks; what is read off them stays."""
+    if {**PREFS, **(prefs or {})}['limits']:
+        return views
+    return [{**view, 'series': [line for line in view['series']
+                                if line.get('role') not in ('tolerance', 'abort')]}
+            if view['view'] == 'spectrum' else view for view in views]
 
 
 def _not_its_stage(project: Any, shapes: str, geometry: str) -> dict:
@@ -2216,7 +2243,6 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
                         and _picked_channels(objects, records or {}, table) is None else []),
         'sensors': bool(placed),
         'projection': len(sets) == len(stages) == 2 and apart(project, *sets),
-        'flat': bool(data),
         # an object with alarm and abort limits to shade on the plot and the stage, or leave off
         'limits': any(bool(getattr(obj, 'limits', None)) for obj in data),
         'complex': any(getattr(obj, 'abscissa_dim', '') == 'frequency'
@@ -2260,6 +2286,8 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
     read as `prefs` ask (`PREFS`). `residual` names the objects whose Residual item is
     picked, taken out of `records` (`tree.residual_picks`)."""
     prefs = {**PREFS, **(prefs or {})}
+    prefs['flat'] = flat = _Asked(prefs['flat'])
+    prefs['limits'] = limits = _Asked(prefs['limits'])
     notes: list[str] = []
     views: list[dict] = []
     picked_data = _picked_data(project, objects, records)
@@ -2325,6 +2353,8 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
             views = entities
         else:
             notes.append(f'{part["kind"]} {part.get("id", "")} picked; the whole geometry is drawn'.strip())
+    offers = _offers(project, objects, prefs, records)
     title = ' and '.join(objects) if len(objects) <= 3 else f'{objects[0]} and {len(objects) - 1} more'
     return {'title': title, 'views': views, 'note': '; '.join(n for n in notes if n),
-            'offers': _offers(project, objects, prefs, records)}
+            'offers': {**offers, 'flat': flat.asked,
+                       'limits': offers['limits'] and limits.asked}}

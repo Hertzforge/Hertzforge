@@ -152,7 +152,7 @@
 		<h2 id="control-title">Control</h2>
 		<span class="aq-sub">Every field starts at its usual value.</span>
 		<span class="aq-spacer"></span>
-		<button class="btn ghost sm" onclick={reset} disabled={locked}>Usual Values</button>
+		<button class="btn ghost sm" onclick={reset} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 	</div>
 
 	<div class="aq-group">

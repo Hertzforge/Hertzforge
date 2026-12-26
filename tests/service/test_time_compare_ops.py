@@ -226,10 +226,8 @@ def test_the_action_table_offers_trac_beside_two_histories_and_scores_for_a_comp
 
 
 def test_the_bar_offers_neither_3d_and_2d_nor_a_component_for_a_comparison(project):
-    from hertzforge.service.show import PREFS, _offers
-
     name = project.compare_time_histories('Test', 'Model')
-    offers = _offers(project, [name], PREFS)
+    offers = show.show(project, [name], {}, None)['offers']
     assert offers['flat'] is False
     assert offers['limits'] is False
 

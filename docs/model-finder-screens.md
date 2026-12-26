@@ -50,10 +50,10 @@ protection turned off.
 | Tab | What It Holds |
 |---|---|
 | Channels | The channel table, each drive's ceilings and shaker, and the response limits |
-| Article & Setup | The run's title, the design and unit on the table, the fixture and the mounting |
+| Article & Setup | The design and unit on the table, the fixture and the mounting |
 | Tests | The frame, and the tests the model is for, each with its reference |
 | Levels | The ceiling, the ladder, the plan, the budget and the protections |
-| Run Record | The operator, the article, notes, and whether time histories are kept |
+| Run Record | The run's title, the operator, the article, notes, and whether time histories are kept |
 
 **Channels.** Every enabled control row is a control gauge. An enabled monitor row is measured, and
 is watched against a limit once you give it one.

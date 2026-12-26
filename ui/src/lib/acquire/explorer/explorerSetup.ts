@@ -164,12 +164,12 @@ export function explorerChannels(rows: ChannelRow[]): { control: ChannelRow | nu
 // Where a finding belongs
 
 /** The setup's sections, in the screen's order. */
-export type ExplorerSection = 'station' | 'test' | 'capture';
+export type ExplorerSection = 'station' | 'test' | 'record';
 
 export const EXPLORER_SECTIONS: { id: ExplorerSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
 	{ id: 'test', label: 'Tone & Drive' },
-	{ id: 'capture', label: 'Run Record' }
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /** The table's findings, located on the station's section. */
@@ -204,7 +204,7 @@ export function explorerByKey(items: { field?: string | null; channel?: number |
 /** The section a key belongs to. */
 export function explorerSectionOf(key: string): ExplorerSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(capture|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'capture';
+	if (/^(title|capture|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
 	return 'test';
 }
 

@@ -685,11 +685,30 @@ export function byKey(items: ReportItem[], setup: MimoSetup | null): FieldErrors
 }
 
 /** The section a key belongs to. */
-export type MimoSection = 'channels' | 'reference' | 'control' | 'schedule' | 'record' | 'predict';
+export type MimoSection = 'channels' | 'reference' | 'identification' | 'schedule' | 'control' | 'limits' | 'record';
+
+export const MIMO_SECTIONS: { id: MimoSection; label: string }[] = [
+	{ id: 'channels', label: 'Channels' },
+	{ id: 'reference', label: 'Reference' },
+	{ id: 'identification', label: 'Identification' },
+	{ id: 'schedule', label: 'Schedule' },
+	{ id: 'control', label: 'Control' },
+	{ id: 'limits', label: 'Limits' },
+	{ id: 'record', label: 'Run Record' }
+];
+
+/** Units offered while a channel's or a virtual limit's is typed; any other may be. */
+export const UNIT_CHOICES = ['g', 'm/s²', 'in/s', 'mil', 'lbf', 'N', 'V'];
+
+/** The control settings that end a run, on the Limits section; the rest are the loop's, on Control. */
+export const ABORT_KEYS = ['abort_on', 'abort_bands_per_octave', 'lines_out_as', 'max_lines_out', 'max_lines_out_percent', 'max_loops_out'] as const;
 
 export function sectionOf(key: string): MimoSection {
-	if (/^(operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
-	if (/^(channel|drive|control|limit)\.|^channels|^space|^title|^table/.test(key)) return 'channels';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
+	if (/^channels\.(virtual_limits|reference_limits)/.test(key) || ABORT_KEYS.some((k) => key === `control.${k}`)) return 'limits';
+	// A control channel's own settings are under its number; `control.cap_up_db` is the loop's.
+	if (/^(channel|drive|control|limit)\.\d|^channels|^space|^table/.test(key)) return 'channels';
+	if (/^identification/.test(key)) return 'identification';
 	if (/^reference/.test(key)) return 'reference';
 	if (/^schedule/.test(key)) return 'schedule';
 	return 'control';

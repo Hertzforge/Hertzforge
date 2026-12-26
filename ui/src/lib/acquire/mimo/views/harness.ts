@@ -1,6 +1,6 @@
 /**
  * Mounts the MIMO run view on its own, against a control service, for the end-to-end check on the
- * simulator (`tools/e2e-sim/mimo_views.mjs`), until the MIMO screen hosts it in the shell. The
+ * simulator (`tools/e2e-sim/mimo_views.mjs`), with as many controls as the check asks for. The
  * shell's build never imports this module; the check loads it through the development server.
  */
 
@@ -8,6 +8,8 @@ import { mount } from 'svelte';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import type { MimoGeometry } from '$lib/viz/geometry';
 import type { RowBand } from '$lib/viz/scales';
+import { AcquireState } from '../../store.svelte';
+import { MimoState } from '../mimoStore.svelte';
 import MimoRunView from './MimoRunView.svelte';
 import { MimoViewsState } from './mimoViews.svelte';
 
@@ -39,6 +41,8 @@ export function mountRunView(o: HarnessOptions): MimoViewsState {
 	});
 	document.body.appendChild(host);
 	const control = new ServiceClient({ service: 'control', url: o.controlUrl });
+	const acq = new AcquireState(control, { local: null, session: null, drafts: false });
+	const mimo = new MimoState(acq, { local: null, drafts: false });
 	const views = new MimoViewsState(control, {
 		setupTitle: () => o.title,
 		showing: () => true,
@@ -49,7 +53,7 @@ export function mountRunView(o: HarnessOptions): MimoViewsState {
 	});
 	views.watch();
 	control.connect();
-	mount(MimoRunView, { target: host, props: { views, geometry: o.geometry ?? null, bands: o.bands ?? [], compact: o.compact ?? false } });
+	mount(MimoRunView, { target: host, props: { mimo, views, abortKeys: 'Ctrl .', geometry: o.geometry ?? null, bands: o.bands ?? [], compact: o.compact ?? false } });
 	(globalThis as Record<string, unknown>).__mimoViews = views;
 	return views;
 }

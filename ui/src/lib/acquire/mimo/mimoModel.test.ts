@@ -281,7 +281,7 @@ describe('the store with a stored model', () => {
 	it('holds Start until the chosen model is loaded, and again when an entry changes', async () => {
 		const { mimo, sent } = await screen({ 'mimo_random.model.load': () => ({ model: remounted() }) });
 		fill(mimo);
-		expect(mimo.actions.start.reason).toBe('Load the stored model first, on the Control tab.');
+		expect(mimo.actions.start.reason).toBe('Load the stored model first, on the Identification tab.');
 		expect(await mimo.model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['mimo_random.model.load']);
 		expect(sent[0].params).toMatchObject({ path: PATH, content_hash: HASH, mode: 'step' });
@@ -619,7 +619,7 @@ describe('the words of a stored model', () => {
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {
 		const zero = { errors: 0, warnings: 0 };
 		const of = (model: { ready: boolean } | null) =>
-			missingList(summarize({ draft: defaultMimoSetup(), channels: { controls: [], drives: [], limits: [] } as never, space: { kind: 'physical', dofs: [], response: null, drive: null, from: 'operator' }, labels: [], ref: null, refBusy: false, law: null, lawsLoaded: true, check: null, counts: { channels: zero, reference: zero, control: zero, schedule: zero, record: zero, predict: zero }, setupStatus: 'none', model })).filter((m) => m.text.includes('stored model')).length;
+			missingList(summarize({ draft: defaultMimoSetup(), channels: { controls: [], drives: [], limits: [] } as never, space: { kind: 'physical', dofs: [], response: null, drive: null, from: 'operator' }, labels: [], ref: null, refBusy: false, law: null, lawsLoaded: true, check: null, counts: { channels: zero, reference: zero, control: zero, schedule: zero, record: zero, identification: zero, limits: zero }, setupStatus: 'none', model })).filter((m) => m.text.includes('stored model')).length;
 		expect([of(null), of({ ready: true }), of({ ready: false })]).toEqual([0, 0, 1]);
 	});
 });

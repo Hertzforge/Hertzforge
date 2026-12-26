@@ -225,9 +225,9 @@ async function openScreen(ctx, url) {
 	return p;
 }
 
-async function control(p) {
-	if (!(await tid(p, 'tab-control').isVisible())) await tid(p, 'flow-setup').click();
-	await tid(p, 'tab-control').click();
+async function identification(p) {
+	if (!(await tid(p, 'tab-identification').isVisible())) await tid(p, 'flow-setup').click();
+	await tid(p, 'tab-identification').click();
 	await tid(p, 'model-source').scrollIntoViewIfNeeded();
 }
 
@@ -341,7 +341,7 @@ let failed = null;
 try {
 	// ---- 1: identify, and store the identification ------------------------------------------------
 	let a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	check('the run identifies unless told otherwise', (await attr(a, 'source-identify', 'aria-checked')) === 'true' && !(await tid(a, 'model-fields').isVisible()));
 	await until(a, 'nothing missing before a run', async (p) => (await attr(p, 'mimo-ready', 'data-ready')) === 'true', 60_000);
 	await tid(a, 'proceed-to-run').click();
@@ -349,8 +349,8 @@ try {
 	await tid(a, 'act-start').click();
 	await engage(a);
 	await stop(a);
-	check('a finished run offers to store its identification', await tid(a, 'to-model-store').isVisible());
-	await tid(a, 'to-model-store').click();
+	check('a finished run offers to store its identification', await tid(a, 'model-show-store').isVisible());
+	await tid(a, 'model-show-store').click();
 	await fill(tid(a, 'model-store-path'), MODEL);
 	await fill(tid(a, 'store-design'), 'Bracket');
 	await fill(tid(a, 'store-serial'), 'SN 1');
@@ -362,7 +362,7 @@ try {
 	await shot(a, 'store');
 
 	// ---- 2: start from it on the same structure ---------------------------------------------------
-	await control(a);
+	await identification(a);
 	await tid(a, 'source-model').click();
 	check('beside Proceed to Run it says that the model is not loaded, and not that nothing is missing', /load the stored model/.test(await text(a, 'flow-check')), await text(a, 'flow-check'));
 	await tid(a, 'model-recent').selectOption(MODEL);
@@ -410,7 +410,7 @@ try {
 	check('Start at Level compares with the prediction on the way', /As predicted|Not as predicted/.test(await text(a, 'model-run')), await text(a, 'model-run'));
 	await shot(a, 'run_held');
 	await stop(a);
-	check('a run that held a model has nothing to store', !(await tid(a, 'to-model-store').isVisible()));
+	check('a run that held a model has nothing to store', !(await tid(a, 'model-show-store').isVisible()));
 	await tid(a, 'release').click();
 	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
 	await a.close();
@@ -418,7 +418,7 @@ try {
 	// ---- 3: the same with a resonance moved ---------------------------------------------------------
 	await station(servicePort, structure('bracket-moved', 445));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	check('the choice of a model is kept, and the untouched statement is not', (await attr(a, 'source-model', 'aria-checked')) === 'true' && !(await tid(a, 'model-untouched').isChecked()));
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
@@ -446,7 +446,7 @@ try {
 	await stop(a);
 
 	// ---- 4: the same on a setup nobody vouches for --------------------------------------------------
-	await control(a);
+	await identification(a);
 	await tid(a, 'model-untouched').uncheck({ force: true });
 	await load(a, 'Step');
 	check("the load shows the model's last verdict on its own unit and setup", (await attr(a, 'model-report', 'data-setup')) === 'remounted' && (await attr(a, 'model-loaded-verdict', 'data-verdict')) === 'changed', await text(a, 'model-loaded-verdict'));
@@ -464,7 +464,7 @@ try {
 	// ---- 5: nobody answered that hold, and the structure is as it was ---------------------------------
 	await station(servicePort, structure('bracket-again', 420));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
 	check('the preview says a hold is still open, by word and shape', /Open Hold.*: read .* on serial SN 1\. .*Model in .*ledger entry \d+/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
@@ -489,7 +489,7 @@ try {
 	// ---- 6: a resonance more, too small to bring a band to the upper gate -----------------------------
 	await station(servicePort, structure('bracket-more', 420, [[760, [0.5, -1], [0.025, -0.032], 100]]));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	await load(a, 'Step');
 	check('the hold a person answered is no longer open', !(await tid(a, 'model-loaded-open-hold').isVisible()));
 	await startToCheck(a);
@@ -507,7 +507,7 @@ try {
 		await tid(a, 'act-apply').click();
 		await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	};
-	await control(a);
+	await identification(a);
 	await tid(a, 'source-identify').click();
 	await configured();
 	await tid(a, 'act-start').click();
@@ -536,7 +536,7 @@ try {
 	check('after the reason the run goes on, and the page says who gave it and where it is kept', /Reason given: "The resonance is known" \(Bench Script.*It closed .*Recorded in .*model_holds/.test(await text(a, 'setup-hold-acknowledged')), await text(a, 'setup-hold-acknowledged'));
 	await stop(a);
 	// The same change holds again, for the part that follows.
-	await control(a);
+	await identification(a);
 	await tid(a, 'source-model').click();
 	await load(a, 'Step');
 	check('the reason closed the hold for the setup', !(await tid(a, 'model-loaded-open-hold').isVisible()));
@@ -555,7 +555,7 @@ try {
 	const notUsable = async (id) => /Ledger Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
 	await station(servicePort, structure('bracket-ledger', 420));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	await load(a, 'Step');
 	check('the preview and the load say the ledger cannot be used, by word and shape', (await notUsable('model-preview-ledger-problem')) && (await notUsable('model-loaded-ledger-problem')), await text(a, 'model-loaded-ledger-problem'));
 	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*: read .*Model in .*whichever model it uses/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
@@ -593,7 +593,7 @@ try {
 	};
 	await station(servicePort, structure('bracket-unwritten', 445));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	await load(a, 'Step');
 	check('a new ledger is like any other', !(await tid(a, 'model-loaded-ledger-problem').isVisible()));
 	fs.mkdirSync(inTheWay);
@@ -612,7 +612,7 @@ try {
 	if (await tid(a, 'model-reason').isVisible()) await tid(a, 'model-reason').getByText('Keep Holding', { exact: true }).click();
 	await shot(a, 'acknowledge_refused');
 	await stop(a);
-	await control(a);
+	await identification(a);
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview says so', (p) => tid(p, 'model-preview-not-recorded').isVisible(), 30_000);
 	await tid(a, 'model-load').click();
@@ -639,7 +639,7 @@ try {
 	// ---- 9: one gauge four times too high --------------------------------------------------------------
 	await station(servicePort, structure('bracket-loud', 420, [], 4));
 	a = await openScreen(ctx, URL_);
-	await control(a);
+	await identification(a);
 	await load(a, 'Step');
 	await startToCheck(a);
 	await runCheck(a);
@@ -658,7 +658,7 @@ try {
 	await stop(a);
 
 	// Compare identifies through the same gauge, so it holds for that one finding too.
-	await control(a);
+	await identification(a);
 	await load(a, 'Compare');
 	await tid(a, 'act-start').click();
 	await until(a, 'the comparison', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'model-check', 'data-waiting')) === 'acknowledge', 120_000);

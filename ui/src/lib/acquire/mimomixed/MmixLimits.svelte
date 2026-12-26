@@ -8,7 +8,6 @@
 	 */
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import RunRecordEditor from '../RunRecordEditor.svelte';
 	import { MIMO_MIXED_MAX_LIMITS } from '$lib/protocol/mimoMixed';
 	import { limitRows } from './mmixSetup';
 	import type { MimoMixedStore } from './mmixStore.svelte';
@@ -89,7 +88,6 @@
 		<Findings items={errs('control.frf')} />
 	</section>
 
-	<RunRecordEditor acq={mm} kept="The setup, the channel table, the log, the identification, the spectra, every part's levels and the identification are still kept." />
 </div>
 
 <style>

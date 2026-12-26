@@ -629,7 +629,7 @@ export class MimoShockStore {
 			const r = toRefusal('Check the setup', err);
 			if (seq === this.checkSeq && (r.reason === 'bad_params' || r.reason === 'config_invalid')) {
 				const d = (r.detail ?? {}) as { errors?: MimoShockDryRunResult['errors']; warnings?: MimoShockDryRunResult['warnings']; param?: string };
-				const errors = d.errors ?? [{ reason: 'out_of_range' as const, field: typeof d.param === 'string' ? d.param : 'title', message: r.message }];
+				const errors = d.errors ?? [{ reason: 'out_of_range' as const, field: typeof d.param === 'string' ? d.param : 'setup', message: r.message }];
 				this.check = { errors, warnings: d.warnings ?? [], derived: null, views: [] };
 				this.checkedKey = key;
 			}

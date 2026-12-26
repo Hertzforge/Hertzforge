@@ -10,7 +10,7 @@
  */
 
 import type { ChannelSelector } from '$lib/protocol/types';
-import type { NoticesHost, RunBarHost, RunHead, SetupStatus } from '../actions';
+import type { NoticesHost, RunBarHost, RunHead, ScreenStep, SetupStatus } from '../actions';
 import { lastLayoutKey, layoutKey } from '../display/layout';
 import { newPlotSpec, type LineFamily, type PlotType } from '../plots/types';
 import { tiling } from '../screen/grid';
@@ -22,11 +22,14 @@ import { pulseLayoutFromSaved, type PulsePageSet } from './pulseLayout';
 /** What a test type's screen reads of its store, and the steps and sections it moves. */
 export interface PulseScreenHost extends RunBarHost, NoticesHost {
 	run: RunHead | null;
-	step: 'setup' | 'run';
+	step: ScreenStep;
 	section: string;
 	counts: Record<string, { errors: number; warnings: number }>;
 	locked: boolean;
 	setupStatus: SetupStatus;
+	/** Findings by the editor's key; `setup` is the setup as a whole. */
+	readonly fieldErrors: Record<string, string[]>;
+	readonly fieldWarnings: Record<string, string[]>;
 }
 
 /** How a quantity is offered as a plot type. */

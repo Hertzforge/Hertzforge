@@ -36,7 +36,7 @@
 		<div class="aq-head"><h2 id="msine-sch-title">Level Schedule</h2><span class="aq-sub">dB under the references; the last level is full level.</span></div>
 		<div class="kinds" role="radiogroup" aria-label="Ladder mode">
 			<label class="kind"><input type="radio" name="msine-mode" value="auto" bind:group={s.mode} disabled={locked} /> Automatic</label>
-			<label class="kind"><input type="radio" name="msine-mode" value="manual" bind:group={s.mode} disabled={locked} data-testid="msine-manual" /> By hand</label>
+			<label class="kind"><input type="radio" name="msine-mode" value="manual" bind:group={s.mode} disabled={locked} data-testid="msine-manual" /> Manual</label>
 		</div>
 		<div class="levels" data-testid="msine-levels">
 			{#each s.levels as _, i (i)}

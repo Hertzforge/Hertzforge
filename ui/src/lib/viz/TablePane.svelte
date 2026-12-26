@@ -502,16 +502,18 @@
 <section class="table" data-testid="view-table" aria-label={view.title}>
 	<header>
 		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
-		<button class="btn ghost sm" data-testid="table-copy" onclick={copy} title="Copy the table as tab-separated text">
-			{copied ? 'Copied' : 'Copy'}
-		</button>
+		<span class="plot-tools">
+			<button class="btn ghost sm" data-testid="table-copy" onclick={copy} title="Copy the table as tab-separated text">
+				{copied ? 'Copied' : 'Copy'}
+			</button>
+		</span>
 	</header>
 	{#if rides && view.select?.legend}
 		<div class="legend" data-testid="table-legend" title="Click a row to make it the pivot. Cmd-click (Ctrl-click) a row to add it or take it out; Shift-click adds the rows from the pivot to it.">
 			<span class="key"><span class="chip pivot" aria-hidden="true"></span>{view.select.legend[0]}</span>
 			<span class="key"><span class="chip rider" aria-hidden="true"></span>{view.select.legend[1]}</span>
 			{#if view.select.toggle}
-				<label class="key whole"><input type="checkbox" checked={everyRow} onchange={(e) => setWhole(e.currentTarget.checked)} data-testid="table-toggle" />{view.select.toggle.label}</label>
+				<label class="aq-switch whole"><input type="checkbox" role="switch" checked={everyRow} onchange={(e) => setWhole(e.currentTarget.checked)} data-testid="table-toggle" /><span class="track" aria-hidden="true"><span class="thumb"></span></span>{view.select.toggle.label}</label>
 			{/if}
 		</div>
 	{/if}
