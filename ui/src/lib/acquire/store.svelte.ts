@@ -1507,12 +1507,13 @@ export class AcquireState {
 		return this.applyTable();
 	}
 
-	/** The names of the open project's channel tables; none with no project, or none in it. */
-	async projectTableNames(name: string | null = null): Promise<string[]> {
+	/** The names of the open project's channel tables, none with no project or none in it; and whether the one read was ever set up for a test: one that came with an imported recording never was. */
+	async projectTables(name: string | null = null): Promise<{ names: string[]; forTest: boolean }> {
 		try {
-			return (await this.projectTable(name)).tables;
+			const t = await this.projectTable(name);
+			return { names: t.tables, forTest: t.warnings.length === 0 };
 		} catch {
-			return [];
+			return { names: [], forTest: false };
 		}
 	}
 
