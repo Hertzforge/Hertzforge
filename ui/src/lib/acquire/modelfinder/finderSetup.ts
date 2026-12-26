@@ -92,8 +92,10 @@ export function newTest(name: string, scale = 1): FinderTestDraft {
 }
 
 const tableText = (t: BreakpointDraft[]) => canonical(breakpointsWire(t));
+/** The table this screen filled in before `finderTable`. A draft kept from then is still nobody's own: when the table changes, the one it replaces is added here. */
+const earlierTables = (): BreakpointDraft[][] => [[newBreakpoint(20, 'psd', 0.001), newBreakpoint(80, 'slope', 3), newBreakpoint(500, 'psd', 0.004), newBreakpoint(1000, 'slope', -3)]];
 /** Whether a test still has the values this screen filled in: an edit of any of them ends that, and so does a person's word. */
-export const isExample = (t: FinderTestDraft): boolean => !!t.example && t.source === 'profile' && t.same && tableText(tableOf(t, 'all')) === tableText(finderTable());
+export const isExample = (t: FinderTestDraft): boolean => !!t.example && t.source === 'profile' && t.same && [finderTable(), ...earlierTables()].some((f) => tableText(f) === tableText(tableOf(t, 'all')));
 /** Whether a drive still has the ceilings this screen filled in. */
 export const driveIsExample = (d: Pick<FinderDraft, 'drives'>, channel: number): boolean => !(String(channel) in d.drives);
 

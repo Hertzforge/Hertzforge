@@ -138,6 +138,18 @@ describe('the Model Finder setup', () => {
 		expect(isExample(mine.tests[0])).toBe(false);
 	});
 
+	it('still marks as examples the values an earlier version filled in', () => {
+		const earlier = () => [newBreakpoint(20, 'psd', 0.001), newBreakpoint(80, 'slope', 3), newBreakpoint(500, 'psd', 0.004), newBreakpoint(1000, 'slope', -3)];
+		const kept = { ...newTest('Qualification'), tables: { all: earlier() } };
+		const d = mergeFinderSetup(JSON.parse(JSON.stringify({ estimation: { fs_hz: 4096, n_pts: 4096 }, tests: [kept] })));
+		expect(isExample(d.tests[0])).toBe(true);
+		expect(localWarnings(d, ROWS, null)['series.0.example'][0]).toContain('still has example values');
+		d.tests[0].tables.all[3].freq_hz = 900;
+		expect(isExample(d.tests[0])).toBe(false);
+		const mine = mergeFinderSetup({ tests: [{ ...kept, example: false }] });
+		expect(isExample(mine.tests[0])).toBe(false);
+	});
+
 	it("puts the service's findings on the fields they are about", () => {
 		const d = defaultFinderSetup();
 		d.limits['4'] = 0.02;
