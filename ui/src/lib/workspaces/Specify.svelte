@@ -120,11 +120,11 @@
 	// another form is read from its top, not from where the last one was scrolled to
 	$effect(() => {
 		void [s.opId, s.stage];
-		if (form && !untrack(() => s.again)) form.scrollTop = 0;
+		if (form && !untrack(() => s.again && !s.inUse)) form.scrollTop = 0;
 	});
 	// a step opened to do again shows from the words that say so, however far the form was scrolled
 	$effect(() => {
-		if (!s.again) return;
+		if (!s.again || s.inUse) return;
 		void tick().then(() => {
 			const note = form?.querySelector<HTMLElement>('[data-testid="again"]');
 			if (form && note) form.scrollTop += note.getBoundingClientRect().top - form.getBoundingClientRect().top - 8;
@@ -803,7 +803,7 @@
 							</p>
 						{/if}
 						{#if s.again}
-							<p class="note" data-testid="again">These are the values step {s.again.number} was run with{s.inUse ? ', and is in use with' : ''}. A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
+							<p class="note" data-testid="again">{s.inUse ? `These are the values in use, from step ${s.again.number}.` : `These are the values step ${s.again.number} was run with.`} A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
 						{/if}
 						{#if s.byHand}<p class="note" data-testid="by-hand">{s.byHand}</p>{/if}
 						{#if s.unrecorded}<p class="note" data-testid="unrecorded">{s.unrecorded} <button class="btn sm" onclick={() => (s.startNext(), void toForm())}>{s.record ? 'Start next revision' : 'Start a derivation'}</button></p>{/if}

@@ -2541,8 +2541,8 @@ export class SpecifyState {
 					if (at >= 0) this.pickStage(at);
 				}
 			}
-			if (preview) return;
-			if (res.project) this.app.project.apply(res.project);
+			// a file can have changed on the disk since the stages were read, which the preview says and they would not
+			if (res.project && !preview) this.app.project.apply(res.project);
 			else void this.refresh();
 		} catch (err) {
 			this.flowError = message(err);
