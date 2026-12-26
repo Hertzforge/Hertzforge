@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -24,7 +25,7 @@ from hertzforge.core.brought_in import refuse_waiting
 from hertzforge.core.canonical import text
 from hertzforge.core.component import Component, place_of
 from hertzforge.core.data import HARDWARE
-from hertzforge.core.environment import content_hash
+from hertzforge.core.environment import content_hash, marks_of
 from hertzforge.core.specify_findings import first_few
 from hertzforge.core.wording import Needs, count_of
 from hertzforge.units import si_factor
@@ -51,14 +52,23 @@ TARGET = Param('target', 'Give', 'enum', options=(
     Option('points', 'Interface and response points')))
 BANDS = Param('bands', 'Route of each band, one to a line (blank: show the routes)', 'string',
               default='', multiline=True, required_when='the map is made',
-              reads='a line each, "20-60: rigid", "20-60: direct" or "60-2000: stated 0.01 g^2/Hz"; '
+              reads='a line each, "20-60: rigid", "20-60: direct", "60-500: modal" or '
+                    '"60-2000: stated 0.01 g^2/Hz"; '
                     'a route alone is every line. A stated band takes a level with its unit, or a '
                     'factor on a gauge\'s density, "stated 2 x 12Z+", and "and" before a level for '
                     'the rotations, "0.5 (rad/s^2)^2/Hz"')
 FIRST_MODE = Param('first_mode', 'First elastic mode (blank: not known)', 'number', default=None,
                    unit='Hz', min=0.0)
-SHAPES = Param('shapes', 'Or read it from shapes', 'enum', default='',
-               options_from='objects:shape_set')
+SHAPES = Param('shapes', 'Mode shapes, a model\'s or a test\'s (read for the first mode too)', 'enum',
+               default='', options_from='objects:shape_set', required_when='a band is modal')
+SHAPES_OF = Param('shapes_of', 'The shapes are', 'enum', default='', options=(
+    Option('', 'As the shape set says'), Option('model', 'A model\'s'), Option('test', 'A test\'s')))
+RULE = replace(mimo.RULE, label='Which modes a modal band takes', default='nearest')
+REGULARIZE = replace(mimo.REGULARIZE, label='Tikhonov weight for an unresolved modal band (0: refuse it)')
+CHECK = Param('check', 'Matrix of the event to check a modal band with (blank: not checked)', 'enum',
+              default='', options_from='objects:psd|specification')
+ALLOWED = replace(mimo.ALLOWED, label='Error a modal band may have in that check', default=0.0,
+                  required_when='a matrix to check a modal band with is named')
 BASIS = Param('basis', 'Basis of each stated level, one to a line', 'string', default='',
               multiline=True, required_when='a band is stated')
 KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
@@ -160,6 +170,19 @@ def _elastic(project: Any, params: Mapping[str, Any]) -> tuple[cm.Elastic | None
 # ---- the gauges and the targets -----------------------------------------------------------------
 
 
+class _Modal(NamedTuple):
+    """What the modal route reads: the `shapes` at the gauges and the points, None with `why`; the
+    interface points as a rigid body, for its motions, with the reference point; the matrix each
+    band is checked with, or why there is none; and what is said."""
+
+    shapes: cm.ShapesAt | None
+    why: str = ''
+    interface: tc.RigidGeometry | None = None
+    point: list[float] | None = None
+    event: tuple[np.ndarray, np.ndarray] | str = ''
+    notes: tuple[str, ...] = ()
+
+
 class _Layout(NamedTuple):
     """The gauges of a region and what is asked for: every channel of the region, the targets, what
     each route gives (`by_rigid` None with `no_rigid` why), the gauges the rigid one reads, the
@@ -192,6 +215,150 @@ def _points_of(held: Component, target: str) -> tuple[list[dict[str, Any]], list
     left = f'{first_few(typed, "points")} left out: typed as a place, and a matrix names a channel ' \
            'by its node'
     return nodes, [left] if typed else []
+
+
+def _rigid_points(project: Any, nodes: Sequence[Mapping[str, Any]], at: Sequence[float],
+                  having: Sequence[str] | None = None) -> tc.RigidGeometry:
+    """The component's points at nodes as sensors on a rigid body about `at`, in three directions
+    each, or in those `having` names."""
+    typed = ', '.join(repr(float(each)) for each in at)
+    one = [mimo._geometry(project, each['geometry'], dofs, typed) for each in nodes
+           if (dofs := [dof for dof in (f'{each["node"]}{axis}+' for axis in 'XYZ')
+                        if having is None or dof in having])]
+    return tc.RigidGeometry(tuple(sensor for each in one for sensor in each.sensors),
+                            one[0].reference_point, one[0].sensor_unit, one[0].length_unit)
+
+
+def _in_set(shapes: Any, dofs: Sequence[str]) -> list[str]:
+    """Those of `dofs` a shape set has a value at."""
+    from hertzforge.core.transform import matrix_at
+
+    missing = set(matrix_at(shapes, dofs).missing) if dofs else set()
+    return [each for each in dofs if each not in missing]
+
+
+def _origin(shapes: Any, name: str, modes: np.ndarray, said: str) -> tuple[str, list[str]]:
+    """(whose the shapes are, what is said of it): what the set says itself, else what was
+    chosen."""
+    own = cm.shapes_from(shapes, modes)
+    if own and said and own != said:
+        return own, [f'{name} says itself that its shapes are a {own}\'s, and is held as that']
+    if not (own or said):
+        return '', [(f'{name} does not say whether its shapes are a model\'s or a test\'s: say '
+                     'which, since the mark of what the map makes names them')]
+    return own or said, []
+
+
+def _how_to_reach(project: Any, name: str, origin: str) -> str:
+    """What to do where a shape set has no value at a point asked for."""
+    if origin == 'model':
+        return f'{name} has no value there: take the shapes at those nodes of the model too'
+    drawn = project.geometry_for(name)
+    unknown = drawn is not None and not drawn[1].units_defined
+    return (f'{name} has no value there. For a test, gauge those points, or carry its shapes to '
+            'them through a model with Expand to Model DOFs, which needs the length unit declared '
+            'on both geometries' + (f'; {drawn[0]} has none declared' if unknown else ''))
+
+
+def _modal_layout(project: Any, params: Mapping[str, Any], channels: Sequence[str],
+                  targets: Sequence[str], checking: bool) -> _Modal:
+    """What the modal route has to work with for these gauges, this component and these shapes; the
+    matrix to check with where `checking`."""
+    held, name = project[params['component']], params['shapes']
+    if not name:
+        return _Modal(None, 'name the mode shapes of the structure, a model\'s or a test\'s')
+    shapes, notes = project[name], []
+    modes = mimo._modes(shapes)
+    origin, said = _origin(shapes, name, modes, params['shapes_of'])
+    notes += said
+    # a rotation is in other units than the gauges the modes are fitted to
+    gauges = _in_set(shapes, [each for each in channels if not mimo._is_rotation(each)])
+    if not gauges:
+        return _Modal(None, f'{name} has no shape at any gauge of {params["region"]}')
+    lost = [each for each in channels if each not in gauges]
+    if lost:
+        notes.append(f'the modes are fitted without {first_few(lost)}, where {name} has no value')
+    interface = point = None
+    wanted = list(targets)
+    if params['target'] == 'interface':
+        nodes, left = _points_of(held, 'interface_points') if any(
+            'node' in each for each in held.interface) else ([], [])
+        if not nodes:
+            return _Modal(None, 'the component has no interface point at a node, and the shapes are '
+                                'of nodes: declare the interface by node')
+        if not _in_meters(project, [*(held.interface if held.reference is None else ()), *nodes]):
+            return _Modal(None, 'the geometry of the interface points has no declared length unit; '
+                                'declare it first')
+        notes += left
+        wanted = [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ']
+    points = _in_set(shapes, wanted)
+    gone = [each for each in wanted if each not in points]
+    if gone:
+        notes.append(f'{first_few(gone)}: {_how_to_reach(project, name, origin)}')
+    if not points:
+        return _Modal(None, f'no point asked for is in the shapes. {_how_to_reach(project, name, origin)}')
+    if params['target'] == 'interface':
+        point = [float(each) for each in held.reference_point(project)]
+        interface = _rigid_points(project, nodes, point, points)
+        points = [each.label for each in interface.sensors]
+    if missing := mimo._rigid_missing(shapes, name, 'name the merged set here').removeprefix('. '):
+        notes.append(missing)
+    try:
+        at = cm.ShapesAt(tuple(gauges), mimo._phi(shapes, name, gauges), tuple(points),
+                         mimo._phi(shapes, name, points), modes, origin)
+    except ValueError as error:
+        return _Modal(None, str(error))
+    event, said = _event(project, params, gauges) if checking else ('', [])
+    return _Modal(at, '', interface, point, event, (*notes, *said))
+
+
+def _event(project: Any, params: Mapping[str, Any], gauges: Sequence[str]
+           ) -> tuple[tuple[np.ndarray, np.ndarray] | str, list[str]]:
+    """The matrix of the event at the gauges, SI, to check a modal band with, or why there is none;
+    and what is said of it."""
+    name = params['check']
+    if not name:
+        return '', []
+    if not params['allowed_db']:
+        raise Needs('say the error a modal band may have in its check; there is no default',
+                    'allowed_db')
+    try:
+        f, dofs, matrix, notes = mimo._field(project, name)
+        f, matrix = mimo._filled(f, matrix, band_ends.ends_of(project, name).band)
+    except ValueError as error:
+        return f'{name} could not be read: {error}', []
+    missing = [each for each in gauges if each not in dofs]
+    if missing:
+        return f'{name} does not have {first_few(missing)}, which the modes are fitted to', notes
+    if marks_of(project[name])['predicted'] or mimo._is_reference(project[name]):
+        notes = [*notes, (f'{name} is not a measurement, so a check with it is not one with a '
+                          'measurement either')]
+    at = [dofs.index(each) for each in gauges]
+    return (f, matrix[:, at][:, :, at] * si_factor(mimo.UNITS['acceleration']) ** 2), notes
+
+
+def _modal_bands(params: Mapping[str, Any], modal: _Modal, targets: Sequence[str],
+                 bands: Sequence[Mapping[str, Any]]) -> list[cm.Reached | Needs | None]:
+    """What the modal route gives in each band typed so, or why it gives nothing; None for a band of
+    another route."""
+    out: list[cm.Reached | Needs | None] = []
+    for each in bands:
+        if each['route'] != 'modal' or modal.shapes is None:
+            out.append(None)
+            continue
+        rule, event = mimo._rule(params), modal.event
+        if not isinstance(event, str) and any(other['low'] == each['high'] for other in bands):
+            # a line two bands meet at is the upper one's, in the check as where the map is applied
+            below = event[0] < each['high']
+            event = (event[0][below], event[1][below])
+        try:
+            out.append(cm.modal(modal.shapes, targets, each['low'], each['high'], rule,
+                                regularize=params['regularize'] or None,
+                                interface=modal.interface, event=event,
+                                allowed_db=params['allowed_db'] if params['check'] else 0.0))
+        except Needs as error:
+            out.append(error)
+    return out
 
 
 def _why_not_placed(project: Any, held: Component, params: Mapping[str, Any],
@@ -245,10 +412,7 @@ def _layout(project: Any, params: Mapping[str, Any]) -> _Layout:
     gauges = mimo._geometry(project, params['geometry'], placed, typed)
     points = None
     if kind == 'points':
-        sensors = [sensor for each in nodes for sensor in mimo._geometry(
-            project, each['geometry'], [f'{each["node"]}{axis}+' for axis in 'XYZ'], typed).sensors]
-        points = tc.RigidGeometry(tuple(sensors), gauges.reference_point, gauges.sensor_unit,
-                                  gauges.length_unit)
+        points = _rigid_points(project, nodes, at)
         others = sorted({each['geometry'] for each in nodes} - {params['geometry']})
         if others:
             notes.append(f'the points are of {", ".join(others)}, whose coordinates are taken to be '
@@ -260,13 +424,22 @@ def _layout(project: Any, params: Mapping[str, Any]) -> _Layout:
 
 
 def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[dict[str, Any]],
-          elastic: cm.Elastic | None) -> cm.ComponentMap:
-    """The map of these bands, with every target all of them reach."""
-    whole = {'direct': (layout.by_direct, layout.channels), 'rigid': (layout.by_rigid, layout.placed)}
+          elastic: cm.Elastic | None, modal: _Modal,
+          by_modal: Sequence[cm.Reached | Needs | None]) -> cm.ComponentMap:
+    """The map of these bands, with every target all of them reach; `by_modal` is what
+    `_modal_bands` gives of them."""
+    whole = {'direct': layout.channels, 'rigid': layout.placed,
+             'modal': list(modal.shapes.gauges) if modal.shapes else []}
     if layout.by_rigid is None and any(each['route'] == 'rigid' for each in bands):
         raise Needs(f'a rigid band needs where the gauges are: {layout.no_rigid}', 'geometry')
+    if modal.shapes is None and any(each['route'] == 'modal' for each in bands):
+        raise Needs(f'a modal band cannot be made: {modal.why}', 'shapes', 'component')
+    for one in by_modal:
+        if isinstance(one, Needs):
+            raise one
     reached = [cm.stated(each['stated'], layout.targets) if each['route'] == 'stated' else
-               whole[each['route']][0] for each in bands]
+               {'direct': layout.by_direct, 'rigid': layout.by_rigid, 'modal': one}[each['route']]
+               for each, one in zip(bands, by_modal, strict=True)]
     kept, left = cm.across([((each['low'], each['high']), one) for each, one in
                             zip(bands, reached, strict=True)], layout.targets)
     if not kept:
@@ -275,8 +448,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     read: set[str] = set()
     for each, one in zip(bands, reached, strict=True):
         read |= {term['channel'] for term in each['stated'] if 'channel' in term}
-        if each['route'] == 'rigid':
-            read |= set(layout.placed)
+        if each['route'] in ('rigid', 'modal'):
+            read |= set(whole[each['route']])
         elif each['route'] == 'direct':
             read |= {layout.channels[k] for k in np.flatnonzero(one.matrix[kept].any(axis=0))}
     strange = sorted(read - set(layout.channels))
@@ -285,37 +458,39 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
                     'cannot be read', 'bands', 'region')
     inputs = [each for each in layout.channels if each in read]
     who = _who_chose(params, ('component', 'region', 'geometry', 'target', 'bands', 'first_mode',
-                              'shapes', 'basis'))
+                              'shapes', 'shapes_of', 'rule', 'nearest', 'factor', 'regularize',
+                              'check', 'allowed_db', 'basis'))
     held = []
     for each, one in zip(bands, reached, strict=True):
         band = {**each, 'chosen': who['bands'], 'conditions': one.conditions}
         if each['route'] != 'stated':
-            of = whole[each['route']][1]
+            of = whole[each['route']]
             matrix = np.zeros((len(kept), len(inputs)))
             for column, name in enumerate(of):
                 if name in inputs:
                     matrix[:, inputs.index(name)] = one.matrix[kept, column]
             band['matrix'] = matrix
         held.append(band)
-    roles = ('component', 'region', 'geometry', 'shapes')
-    rigid = any(each['route'] == 'rigid' for each in bands)
+    used = {each['route'] for each in bands}
+    roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if 'modal' in used else ()))
     return cm.ComponentMap(
         'interface' if params['target'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
         made_from=[{'as': role, 'name': params[role], 'sha256': content_hash(project[params[role]])}
                    for role in roles if params[role]],
-        reference_point=layout.point if rigid or params['target'] == 'interface' else None,
+        reference_point=(layout.point or modal.point)
+        if 'rigid' in used or params['target'] == 'interface' else None,
         left_out=left, elastic=elastic, chosen=who)
 
 
 # ---- how it is shown ----------------------------------------------------------------------------
 
 
-def _route_table(layout: _Layout, elastic: cm.Elastic | None) -> dict:
+def _route_table(layout: _Layout, elastic: cm.Elastic | None, by_modal: Sequence[cm.Route]) -> dict:
     """The routes there are for these gauges, before one is chosen."""
     rows = []
     for each in cm.routes(layout.targets, layout.by_direct, layout.by_rigid, layout.no_rigid,
-                          elastic):
+                          elastic, by_modal):
         runs = ('Yes' if not each.why else f'In part: {each.why}') if each.runs else \
             f'No: {each.why}'
         rows.append([cm.ROUTES[each.route], runs, ', '.join(each.reaches), each.holds, each.error])
@@ -327,8 +502,11 @@ def _band_table(made: cm.ComponentMap) -> dict:
     rows = []
     for each in made.bands:
         past = made.past(each)
-        rests = past[0].upper() + past[1:] if past else ('Within the band suggested' if each['route'] == 'rigid' else
-                                    each['basis'] or 'The gauge itself')
+        rests = past or {'rigid': 'Within the band suggested',
+                         'direct': 'The gauge itself'}.get(each['route'], each['basis'])
+        if each['route'] == 'modal':
+            rests = '; '.join([*([past] if past else ()), cm.modal_error(each['conditions'])])
+        rests = rests[0].upper() + rests[1:] if past or each['route'] == 'modal' else rests
         span = cm.span_said(each['low'], each['high'])
         rows.append([span[0].upper() + span[1:], cm.ROUTES[each['route']],
                      ' and '.join(map(cm.term_said, each['stated'])), rests])
@@ -347,7 +525,8 @@ def _map_rows(made: cm.ComponentMap) -> list[dict]:
         v.row('First elastic mode', 'Not known' if made.elastic is None else
               made.elastic.describe(), None, 'info' if made.elastic else 'warn'),
         *(v.row(f'Left out: {target}', why, None, 'warn') for target, why in made.left_out.items()),
-        *(v.row('Past the band suggested' if made.elastic else 'Not judged',
+        *(v.row('Stretched' if each['route'] == 'modal' else
+                'Past the band suggested' if made.elastic else 'Not judged',
                 f'{cm.span_said(each["low"], each["high"])}: {said}', None, 'warn')
           for each in made.bands if (said := made.past(each)))]
 
@@ -364,15 +543,26 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     with core_refusals():
         elastic, notes = _elastic(project, params)
         layout = _layout(project, params)
-        table = _route_table(layout, elastic)
-        notes = [*notes, *layout.notes]
+        typed = any(each['route'] == 'modal' for each in bands)
+        modal = _modal_layout(project, params, layout.channels, layout.targets, typed)
+        by_modal = _modal_bands(params, modal, layout.targets, bands)
+        unmade = [one for one in by_modal if isinstance(one, Needs)]
+        table = _route_table(layout, elastic, cm.modal_routes(
+            modal.shapes, modal.why, [
+                ((each['low'], each['high']), str(one) if isinstance(one, Needs) else one)
+                for each, one in zip(bands, by_modal, strict=True) if one is not None],
+            layout.targets))
+        notes = [*notes, *layout.notes, *(modal.notes if typed or not bands else ())]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '
                             '"20-60: rigid"', 'bands')
             return [table, *([v.reading('Notes', v.notes(notes, 'warn'))] if notes else ())]
         _with_basis(bands, params['basis'])
-        made = _made(project, params, layout, bands, elastic)
+        if unmade and not params['keep']:
+            # shown, so that the form says what to change before the map is asked for
+            return [table, v.reading('Not made yet', v.notes([*map(str, unmade), *notes], 'warn'))]
+        made = _made(project, params, layout, bands, elastic, modal, by_modal)
         name = text(params['name']).strip() or f'{params["component"]} from {params["region"]}'
     rows = [*v.notes(notes, 'warn')]
     if params['keep']:
@@ -391,6 +581,7 @@ class _Mapped(NamedTuple):
     made: Any
     shown: rm.ReferenceMatrix
     reached: str
+    checked: str
     routes: dict[str, Any]
     notes: list[str]
 
@@ -421,13 +612,13 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
                     f'are {", ".join(cm.span_said(x["low"], x["high"]) for x in held.bands)}', 'map')
     first, top = float(out.frequency[0]), float(out.frequency[-1])
     here = [each for k, each in enumerate(held.bands) if (out.band == k).any()]
-    reached = held.reached(top, first)
+    reached, checked = held.reached(top, first), held.checked(top, first)
     notes += out.notes + [f'{cm.span_said(each["low"], each["high"])}: {held.past(each, top)}'
                           for each in here if held.past(each, top)]
     made = mimo._marked(project, mimo._object_like(
         project[name], out.frequency, out.density, held.targets,
         f'{name} at the component by {map_name}', mimo._label(project, [name])), [name],
-        reached=reached, check=_NOT_CHECKED if reached else '')
+        reached=reached, check=(checked or _NOT_CHECKED) if reached else '')
     averages = mimo._averages_of(project[name], 'acceleration')
     if averages is None:
         notes.append(f'{name} does not say how many averages it is worth, so the mapped matrix '
@@ -442,10 +633,11 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
     shown = rm.ReferenceMatrix(
         out.frequency, out.density / np.outer(scale, scale), tuple(held.targets),
         tuple('rad/s**2' if each else 'g' for each in turned), 'levels', 'mapped', {})
-    return _Mapped(name, made, shown, reached, {
+    return _Mapped(name, made, shown, reached, checked, {
         cm.span_said(each['low'], each['high']): {
             'route': each['route'], **({'stated': [cm.term_said(x) for x in each['stated']],
                                         'basis': each['basis']} if each['route'] == 'stated' else {}),
+            **({'conditions': each['conditions']} if each['route'] == 'modal' else {}),
             **({'past_the_band_suggested': held.past(each, top)} if held.past(each, top) else {})}
         for each in here}, notes)
 
@@ -454,7 +646,8 @@ def _changed(project: Any, held: cm.ComponentMap, map_name: str) -> list[str]:
     """What the map was made from that is not in the project as it was."""
     return [f'{each["name"]} ' + ('is not in the project any more'
                                   if each['name'] not in project else 'has changed')
-            + f' since {map_name} was made from it, and the map is used as it was made'
+            + f' since {map_name} was {"checked with" if each["as"] == "check" else "made from"} it, '
+              'and the map is used as it was made'
             for each in held.made_from if each['name'] not in project
             or content_hash(project[each['name']]) != each['sha256']]
 
@@ -495,7 +688,8 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
             mimo._quality(step, [*(shared if not k else []),
                                  *(x for x in findings if x.record_name == each.name)],
                           list(dict.fromkeys([*since, *each.notes])), each.name,
-                          route_of_each_band=each.routes)
+                          route_of_each_band=each.routes,
+                          **({'left_out_check': each.checked} if each.checked else {}))
         if len(names) == 1:
             step.of.clear()                     # all that was read
         reached = list(dict.fromkeys(each.reached for each in mapped if each.reached))
@@ -509,6 +703,8 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
                     f'a prediction and not a measurement: {each.reached}' if each.reached else
                     'the gauges\' own values: every band is direct', None,
                     'warn' if each.reached else 'info') for each in mapped),
+            *(v.row('Leave-one-out check' + ('' if len(mapped) == 1 else f', {each.name}'),
+                    each.checked, None, 'info') for each in mapped if each.checked),
             *_map_rows(held)]
     plots = mimo.matrix_views(added[0], mapped[0].shown)
     for name, each in list(zip(added, mapped, strict=True))[1:]:
@@ -524,20 +720,25 @@ OPERATIONS = all_whole((
         id=MAKE, title='Make Map to Component', workspace='specify',
         summary='How a component\'s motions are reached from the gauges of a region, a route for '
                 'each band: a gauge that is there (direct), the gauges and the interface moving as '
-                'one rigid body (rigid), or a level or factor a person states with its basis '
+                'one rigid body (rigid), the gauges fitted with the structure\'s mode shapes, a '
+                'model\'s or a test\'s (modal), or a level or factor a person states with its basis '
                 '(stated). It shows first what each route can do for these gauges. The rigid body '
                 f'is suggested up to {cm.HOLDS_KNOWN:.2f} of the first elastic mode where that was '
                 f'measured or typed by a person, and {cm.HOLDS_MODEL:.2f} where it is a model\'s '
                 'that nobody has checked; both are from studies in simulation. A band past that is '
-                'made all the same, and the map says how far past.',
-        params=(NAME, COMPONENT, REGION, GEOMETRY, TARGET, BANDS, FIRST_MODE, SHAPES, BASIS, KEEP),
+                'made all the same, and the map says how far past. A modal band is the matrix Map '
+                'Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of '
+                'the event to check it by leaving each point of gauges out. It is a prediction '
+                'either way.',
+        params=(NAME, COMPONENT, REGION, GEOMETRY, TARGET, BANDS, FIRST_MODE, SHAPES, SHAPES_OF, RULE,
+                mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, BASIS, KEEP),
         outputs=('table', 'reading'), run=make_component_map, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(
         id=APPLY, title='Map to Component', workspace='specify',
         summary='Measured matrices taken from the gauges to the component by a map made before, one '
-                'for each matrix named. Do this before the reference is derived. What a rigid body '
-                'or a stated level reached is a prediction and is marked so, with the route of each '
+                'for each matrix named. Do this before the reference is derived. What a rigid body, '
+                'mode shapes or a stated level reached is a prediction and is marked so, with the route of each '
                 'band; what a gauge at the target gave is that gauge\'s own.',
         params=(mimo.FIELD, mimo.MAPPED_WITH, MAP, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=map_to_component, previews=True,

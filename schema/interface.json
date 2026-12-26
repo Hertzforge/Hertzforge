@@ -10922,6 +10922,13 @@
           "bands",
           "first_mode",
           "shapes",
+          "shapes_of",
+          "rule",
+          "nearest",
+          "factor",
+          "regularize",
+          "check",
+          "allowed_db",
           "basis",
           "keep"
         ],
@@ -16747,7 +16754,7 @@
         {
           "id": "project.make_component_map",
           "title": "Make Map to Component",
-          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past.",
+          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. It is a prediction either way.",
           "params": [
             {
               "name": "name",
@@ -16803,7 +16810,7 @@
               "label": "Route of each band, one to a line (blank: show the routes)",
               "type": "string",
               "default": "",
-              "reads": "a line each, \"20-60: rigid\", \"20-60: direct\" or \"60-2000: stated 0.01 g^2/Hz\"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, \"stated 2 x 12Z+\", and \"and\" before a level for the rotations, \"0.5 (rad/s^2)^2/Hz\"",
+              "reads": "a line each, \"20-60: rigid\", \"20-60: direct\", \"60-500: modal\" or \"60-2000: stated 0.01 g^2/Hz\"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, \"stated 2 x 12Z+\", and \"and\" before a level for the rotations, \"0.5 (rad/s^2)^2/Hz\"",
               "required_when": "the map is made",
               "multiline": true
             },
@@ -16818,10 +16825,101 @@
             },
             {
               "name": "shapes",
-              "label": "Or read it from shapes",
+              "label": "Mode shapes, a model's or a test's (read for the first mode too)",
               "type": "enum",
               "default": "",
-              "options_from": "objects:shape_set"
+              "options_from": "objects:shape_set",
+              "required_when": "a band is modal"
+            },
+            {
+              "name": "shapes_of",
+              "label": "The shapes are",
+              "type": "enum",
+              "default": "",
+              "options": [
+                {
+                  "value": "",
+                  "label": "As the shape set says"
+                },
+                {
+                  "value": "model",
+                  "label": "A model's"
+                },
+                {
+                  "value": "test",
+                  "label": "A test's"
+                }
+              ]
+            },
+            {
+              "name": "rule",
+              "label": "Which modes a modal band takes",
+              "type": "enum",
+              "default": "nearest",
+              "options": [
+                {
+                  "value": "nearest",
+                  "label": "The nearest, so many"
+                },
+                {
+                  "value": "factor",
+                  "label": "Those within a factor of the band"
+                }
+              ]
+            },
+            {
+              "name": "nearest",
+              "label": "Modes, nearest first",
+              "type": "integer",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "step": 1,
+              "shown_with": [
+                "rule",
+                "nearest"
+              ],
+              "required_when": "the modes of a band are the nearest to it"
+            },
+            {
+              "name": "factor",
+              "label": "Factor",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 100.0,
+              "step": 0.1,
+              "shown_with": [
+                "rule",
+                "factor"
+              ],
+              "required_when": "the modes of a band are those within a factor of it"
+            },
+            {
+              "name": "regularize",
+              "label": "Tikhonov weight for an unresolved modal band (0: refuse it)",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0
+            },
+            {
+              "name": "check",
+              "label": "Matrix of the event to check a modal band with (blank: not checked)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Error a modal band may have in that check",
+              "type": "number",
+              "unit": "dB",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "required_when": "a matrix to check a modal band with is named"
             },
             {
               "name": "basis",
@@ -16844,7 +16942,7 @@
         {
           "id": "project.map_to_component",
           "title": "Map to Component",
-          "summary": "Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
+          "summary": "Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
           "params": [
             {
               "name": "source",

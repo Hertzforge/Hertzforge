@@ -55,7 +55,7 @@ REQUESTS = [
 #: operations that take a density and give no density of it: they read it, name it or judge it, or
 #: make a matrix of their own (`test_specify_mimo`), or run the ones tried here in a chain
 READS = {
-    'add_environment_source', 'state_stood', 'declare_region', 'same_channels', 'issue_derivation', 'fatigue', 'drive_prediction',
+    'add_environment_source', 'state_stood', 'declare_region', 'make_component_map', 'same_channels', 'issue_derivation', 'fatigue', 'drive_prediction',
     'notch_prediction', 'specification_areas', 'check_feasibility', 'attach_article_model',
     'tailor_controls', 'tailor_feasibility', 'tailor_response', 'tailor_levels',
     'add_series_test', 'check_series_envelope', 'write_reference_folder', 'preview_lab_test',

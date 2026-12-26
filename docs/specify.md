@@ -1372,6 +1372,7 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 |---|---|---|
 | Direct | `20-60: direct` | The target is one of the gauges. Its own rows, with nothing to check |
 | Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
+| Modal | `60-500: modal` | The gauges are fitted with the structure's mode shapes, and the fit is read at the component. The shapes are a model's or a test's, and the modes of a band follow the rule chosen |
 | Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
 
 A stated level is of translations; add one for the rotations with *and*, such as
@@ -1387,7 +1388,27 @@ checked. Both are from studies in simulation of two families of structures, and 
 triaxial gauges gave the interface within 3 dB on average up to 0.50. Nothing is refused past the band suggested: the
 map and the answer say how far past it is. Where the mode is not known, the map says the band is not judged.
 
-Lines in no band of the map are left out, and the answer says which. What a rigid body or a stated level
+**A modal band** is the matrix Map Field to Control Points uses for the same shapes, gauges, band and modes.
+It needs both ends of its band, since the modes are chosen by them. The map holds the modes fitted, how many
+gauges they were fitted to, the condition of the fit, and how much an error at the gauges is raised at each
+target. Fewer modes than gauges are needed, by at least one point's gauges, so that a point can be left out
+and still be predicted. A band short of that is made all the same, and the map says what it is stretched by.
+Where the gauges give no one answer, the band takes a Tikhonov weight or fewer modes.
+
+Name a matrix of the event to check it with: each point of gauges is left out in turn, and the map holds how
+each band came out. Without one, the map says it was not checked that way. A band that fails is made and
+marked, and not refused.
+
+The interface's motions come from the interface points the shapes have, with a rigid body fitted to those
+points. Two such points, or points in a line, give fewer motions, and the map says which.
+
+**Shapes from a test** have to have values at the component's points: gauge those points in the test, or carry
+the shapes to them through a model with Expand to Model DOFs, which needs the length unit declared on both
+geometries. A set with no rigid-body modes gives a poor result on a structure that was free or softly held.
+Generate Rigid Body Modes, Project onto Basis DOFs and Merge into One add them. The mark says whose shapes
+were used, by what the set says of itself; where it does not say, choose it on the form.
+
+Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes or a stated level
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
 

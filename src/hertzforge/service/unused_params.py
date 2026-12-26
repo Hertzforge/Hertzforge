@@ -117,7 +117,14 @@ TAKES: dict[str, dict[str, Taken]] = {
         **dict.fromkeys(('coherence', 'phase_deg'), Taken(
             _one_of('cross', 'constant'), 'only constant coherence and phase takes them'))},
     'project.make_component_map': {
-        'basis': Taken(lambda params: 'stated' in params['bands'].lower(), 'no band is stated')},
+        'basis': Taken(lambda params: 'stated' in params['bands'].lower(), 'no band is stated'),
+        **{key: Taken(lambda params: 'modal' in params['bands'].lower(), 'no band is modal')
+           for key in ('shapes_of', 'rule', 'regularize', 'check')},
+        **{key: Taken(lambda params, when=held.when: 'modal' in params['bands'].lower()
+                      and when(params), f'no band is modal, or {held.said}')
+           for key, held in _MODES.items()},
+        'allowed_db': Taken(lambda params: 'modal' in params['bands'].lower()
+                            and bool(params['check']), 'no modal band is checked with a matrix')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),
                                        'no zone level is named')},

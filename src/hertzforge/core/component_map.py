@@ -8,6 +8,10 @@ is true of a structure at 30 Hz is not at 800 Hz, and each band is reached by on
 - **direct**: the target is one of the gauges. A selection, with nothing to check.
 - **rigid**: the gauges' part and the structure between it and the interface move as one rigid body
   (`core.table_coordinates.fit_rigid`). It holds under the structure's first elastic mode.
+- **modal**: the gauges are fitted with the structure's mode shapes in the band, and the fit is read
+  at the targets (`core.field_to_lab.band_map`, the same matrix `expand` uses). The shapes are a
+  model's or a test's, and the band says which. The interface's motions are the rigid body that fits
+  the interface points the modes reach.
 - **stated**: a level, or a factor on one gauge's level, that a person chose, with the reason in
   that person's words. No motion of the interface was measured or computed there.
 
@@ -22,7 +26,8 @@ m/s^2 and a rotation in rad/s^2.
 **How far a route holds is said and never refused.** `Elastic` gives the share of the first elastic
 mode the rigid route is suggested up to. The shares are from simulated studies of two families of
 structures and are this project's own. A band past its suggested end is made and applied like any
-other, and the map says how far past it is.
+other, and the map says how far past it is. A modal band holds what it was fitted with, and leaving a
+gauge out checks it where a matrix of the event is given. Either way it is a prediction.
 """
 
 from __future__ import annotations
@@ -31,28 +36,43 @@ import copy
 import hashlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any, NamedTuple
 
 import numpy as np
 
+from . import field_to_lab as ftl
 from . import table_coordinates as tc
 from .canonical import digest, plain, text
 from .component import _known, _read
+from .data import HARDWARE
 from .drive_prediction import through
+from .environment import PREDICTED
 from .ranges import hertz
+from .shapes import mac_matrix
 from .specify_findings import first_few
 from .wording import Needs, count_of
 
 MAP_FORMAT = 'hertzforge-component-map/1'
 
 #: the routes there are, as they are held and as they are said
-ROUTES = {'direct': 'Direct', 'rigid': 'Rigid body', 'stated': 'Stated level or factor'}
+ROUTES = {'direct': 'Direct', 'rigid': 'Rigid body', 'modal': 'Modal',
+          'stated': 'Stated level or factor'}
 #: what the targets of a map can be
 TARGETS = {'interface': 'the interface\'s motions about the reference point',
            'points': 'points on the component'}
 #: how a product says which route reached a band; a direct one is the gauge itself
-REACHED_WORDS = {'rigid': 'a rigid-body map', 'stated': 'a stated level'}
+REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'stated': 'a stated level'}
+#: whose shapes a modal band was made with, as its mark says it
+SHAPES_OF = {'model': 'model shapes', 'test': 'test shapes', '': 'shapes of no stated origin'}
+#: how the comment of a mode begins that a model gave (`Project.solve_modes`, the readers of a
+#: solver's file, `correlate.project_shapes`), and one a test gave, carried through a model
+_OF_MODEL = (PREDICTED, 'normal modes from ', 'eigenvectors from ', 'projected to test DOFs')
+_OF_TEST = ('expanded to model DOFs',)
+#: the MAC of two modes over the gauges from which the gauges are said to hardly tell them apart;
+#: this project's own
+LOOK_ALIKE = 0.9
 
 #: the share of the first elastic mode the rigid route is suggested up to: where the mode was
 #: measured or is a person's estimate, and where it is a model's that nobody has checked. In
@@ -206,17 +226,222 @@ def _spread(positions: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.sum((at - at.mean(axis=0)) ** 2, axis=1))))
 
 
-def needs_gauges(gauges: tc.RigidGeometry) -> str:
-    """What it takes to resolve all six motions that the gauges do not have, in words."""
+def needs_gauges(gauges: tc.RigidGeometry, what: str = 'gauge', of: str = 'the region') -> str:
+    """What it takes to resolve all six motions that the gauges, or the points a rigid body is
+    fitted to, do not have, in words."""
     at = _spots(np.array([each.position for each in gauges.sensors]))
-    said = count_of(len(at), 'gauge location')
+    said = count_of(len(at), f'{what} location')
     if len(at) >= 3:
         arms = np.linalg.svd(at - at.mean(axis=0), compute_uv=False)
         said = (f'its {said} are in a line' if arms[1] <= 1e-6 * arms[0] else
                 f'its {said} sense too few directions')
     else:
         said = f'it has {said}'
-    return f'all six motions take three gauges not in a line on one part; of the region, {said}'
+    return f'all six motions take three {what}s not in a line on one part; of {of}, {said}'
+
+
+@dataclass(frozen=True, eq=False)
+class ShapesAt:
+    """A structure's mode shapes at the gauges and at the points asked for: each by its labels, and
+    its values, (DOFs, modes); each mode's frequency in `modes`, 0 for a rigid-body one; and whose
+    they are, one of `SHAPES_OF`."""
+
+    gauges: tuple[str, ...]
+    at_gauges: np.ndarray
+    points: tuple[str, ...]
+    at_points: np.ndarray
+    modes: np.ndarray
+    origin: str = ''
+
+    @property
+    def room(self) -> int:
+        """The most modes a band can be fitted with and still have one answer when the point with
+        the most gauges is left out."""
+        places = ftl._places(None, self.gauges, 'point')
+        return len(places) - max(map(places.count, places))
+
+
+def shapes_from(shapes: Any, modes: np.ndarray) -> str:
+    """Whether a shape set says it is a 'model''s or a 'test''s, by its elastic `modes` (0 Hz for
+    a rigid-body one, which is computed either way); '' where it does not say.
+
+    What a set carries is the comment of each mode, and the label of the data it was fitted to. A
+    fit to simulated responses and a set solved from a model have one label, so that label alone
+    says nothing here."""
+    said = {'test' if str(each).startswith(_OF_TEST) else
+            'model' if str(each).startswith(_OF_MODEL) else ''
+            for each, hz in zip(shapes.comment, modes, strict=True) if hz > 0.0}
+    if len(said) == 1 and said != {''}:
+        return said.pop()
+    return 'test' if getattr(shapes, 'source', None) == HARDWARE and 'model' not in said else ''
+
+
+def modal(shapes: ShapesAt, targets: Sequence[str], low: float, high: float | None,
+          rule: ftl.ModeRule, *, regularize: float | None = None,
+          interface: tc.RigidGeometry | None = None,
+          event: tuple[np.ndarray, np.ndarray] | str = '', allowed_db: float = 0.0) -> Reached:
+    """The modal route in one band: the modes fitted to the gauges and read at the points
+    (`core.field_to_lab.band_map`), and for the interface's motions the rigid body fitted to those.
+
+    Parameters
+    ----------
+    shapes : ShapesAt
+        The shapes; `points` in the order of `interface` where that is given.
+    targets : sequence of str
+        Labels of `shapes.points`, or motions of `MOTIONS` with `interface`. A point the shapes do
+        not have is missed.
+    low, high : float
+        The band, in Hz. Both, since the rule chooses the modes by them.
+    rule : field_to_lab.ModeRule
+        Which modes the band is fitted with.
+    regularize : float, optional
+        The Tikhonov weight a band is fitted with whose gauges do not resolve its modes.
+    interface : table_coordinates.RigidGeometry, optional
+        The interface points the shapes have, about the component's reference point.
+    event : (lines, density) or str
+        A matrix at the gauges to leave each point out of; or why there is none, '' for not asked.
+    allowed_db : float
+        The error allowed in that check.
+
+    Raises
+    ------
+    Needs
+        For a band with no upper end, no mode, or no one answer and no weight.
+    """
+    if high is None:
+        raise Needs(f'{span_said(low, high)}: a modal band needs its upper end, since its modes are '
+                    'chosen by the band', 'bands')
+    fit, to_points = ftl.band_map(shapes.at_gauges, shapes.at_points, shapes.modes, low, high, rule,
+                                  regularize=regularize)
+    if to_points is None:
+        raise Needs(f'{span_said(low, high)}: {fit.refused}',
+                    *(('regularize', 'nearest', 'factor') if fit.modes else ('factor', 'shapes')))
+    if not (np.iscomplexobj(shapes.at_gauges) or np.iscomplexobj(shapes.at_points)):
+        to_points = np.real(to_points)          # a regularized one comes as complex, of no phase
+    if interface is None:
+        matrix, missed = np.zeros((len(targets), len(shapes.gauges)), dtype=to_points.dtype), {}
+        for k, target in enumerate(targets):
+            if target in shapes.points:
+                matrix[k] = to_points[shapes.points.index(target)]
+            else:
+                missed[target] = 'the shapes have no value there'
+        body = None
+    else:
+        fitted = rigid(interface, targets)
+        matrix, body = fitted.matrix @ to_points, fitted.conditions
+        why = needs_gauges(interface, 'point', 'the interface points the shapes have')
+        missed = dict.fromkeys(fitted.missed, why)
+    picked = list(fit.modes)
+    conditions = {
+        'shapes_from': shapes.origin, 'rule': rule.describe(), 'gauges': list(shapes.gauges),
+        'modes_hz': shapes.modes[picked].tolist(), 'mode_count': len(picked),
+        'channel_count': fit.gauges,
+        # an infinite one, of gauges that do not resolve the modes, is held as None
+        'condition': fit.condition if math.isfinite(fit.condition) else None,
+        'regularized': fit.weight,
+        'gain_at': {each: float(np.linalg.norm(row)) for each, row in
+                    zip(targets, matrix, strict=True)
+                    if each not in missed and quantity_of(each) == 'acceleration'},
+        'look_alike': _look_alike(shapes.at_gauges[:, picked], shapes.modes[picked]),
+        'left_out_check': _left_out(shapes, low, high, rule, regularize, event, allowed_db),
+        'interface': body and {
+            **{key: body[key] for key in ('rank', 'resolved', 'unresolved', 'poorly_resolved',
+                                          'scaled_condition')}, 'points': body['gauges'],
+            'residual_share': None if isinstance(event, str) else
+            _not_rigid(interface, to_points, low, high, *event)}}
+    conditions['stretched'] = _stretched(conditions, shapes, high, allowed_db)
+    return Reached(matrix, missed, conditions)
+
+
+def _look_alike(phi: np.ndarray, hz: np.ndarray) -> list[list[float]]:
+    """The pairs of modes the gauges hardly tell apart: their frequencies, and the MAC over the
+    gauges. A mode none of the gauges sees is in no pair."""
+    seen = np.flatnonzero(np.abs(phi).max(axis=0) > 0.0)
+    if seen.size < 2:
+        return []
+    mac = mac_matrix(phi[:, seen].T)
+    return [[float(hz[seen[i]]), float(hz[seen[j]]), float(mac[i, j])]
+            for i, j in zip(*np.triu_indices(seen.size, 1), strict=True) if mac[i, j] > LOOK_ALIKE]
+
+
+def _left_out(shapes: ShapesAt, low: float, high: float, rule: ftl.ModeRule,
+              regularize: float | None, event: tuple[np.ndarray, np.ndarray] | str,
+              allowed_db: float) -> dict[str, Any]:
+    """The band's leave-one-out check (`field_to_lab.leave_one_out`) as it is held. One that cannot
+    be made says why and stops nothing."""
+    none = {'status': ftl.UNCHECKED, 'allowed_db': None, 'worst_gauge': None, 'worst_db': None,
+            'not_judged': []}
+    if isinstance(event, str):
+        return {**none, 'why': event or 'no matrix of the event was given to check it with'}
+    try:
+        check = ftl.leave_one_out(*event, shapes.at_gauges, shapes.modes, [(low, high)], rule,
+                                  allowed_db=allowed_db, regularize=regularize,
+                                  gauges=shapes.gauges)
+    except ValueError as error:
+        return {**none, 'why': f'it could not be made: {error}'}
+    worst = check.worst[0]
+    return {'status': check.status[0], 'allowed_db': float(allowed_db),
+            'worst_gauge': worst and worst[0], 'worst_db': worst and worst[1],
+            'not_judged': list(check.unchecked[0]),
+            'why': '' if check.status[0] == ftl.PASS else check.reason}
+
+
+def _not_rigid(interface: tc.RigidGeometry | None, to_points: np.ndarray, low: float, high: float,
+               frequency: np.ndarray, density: np.ndarray) -> float | None:
+    """The share of the interface points' mean square in the band that no rigid body explains; None
+    where the points only just give the motions, or the matrix has no line in the band."""
+    if interface is None:
+        return None
+    fit = tc.fit_rigid(interface)
+    lines = (frequency >= low) & (frequency <= high)
+    if fit.rank == len(interface.sensors) or not lines.any():
+        return None
+    moved = through(to_points[None], density[lines])
+    left = through(fit.projector[None], moved)
+    whole = float(np.real(np.einsum('kii->', moved)))
+    return max(float(np.real(np.einsum('kii->', left))) / whole, 0.0) if whole > 0.0 else None
+
+
+def _stretched(held: Mapping[str, Any], shapes: ShapesAt, high: float,
+               allowed_db: float) -> list[str]:
+    """What a modal band is stretched by, each in words; none of it stops the band."""
+    out = []
+    modes, gauges = count_of(held['mode_count'], 'mode'), count_of(held['channel_count'], 'gauge')
+    if held['regularized'] is not None:
+        out.append(f'the {gauges} do not resolve the {modes}, and a regularized fit of weight '
+                   f'{held["regularized"]:g} was accepted')
+    elif held['mode_count'] > shapes.room:
+        out.append(f'{modes} for {gauges}: with a point left out there would be no one answer, so '
+                   f'the fit cannot be checked whole. {count_of(shapes.room, "mode")} would leave '
+                   'room for that')
+    if held['look_alike']:
+        out.append('the gauges hardly tell apart the modes at ' + first_few(
+            [f'{hertz(one)} and {hertz(two)} (MAC {mac:.2f})' for one, two, mac in
+             held['look_alike']], 'pairs'))
+    last = float(shapes.modes.max())
+    if high > last:
+        out.append(f'the shapes end at a mode of {hertz(last)}, under the end of the band')
+    if shapes.origin != 'model' and not (shapes.modes == 0.0).any():
+        out.append('the shapes have no rigid-body modes, so on a structure that was free or softly '
+                   'held the result is far off')
+    if allowed_db > 0.0 and held['gain_at']:
+        at, gain = max(held['gain_at'].items(), key=lambda each: each[1])
+        if gain > ftl.gain_allowed(allowed_db):
+            out.append(f'an error at the gauges is {gain:.3g} times as large at {at}')
+    return out
+
+
+def check_said(conditions: Mapping[str, Any]) -> str:
+    """How a modal band came out when each point of gauges was left out in turn, in words."""
+    held = conditions.get('left_out_check') or {}
+    status = held.get('status', ftl.UNCHECKED)
+    if status == ftl.UNCHECKED:
+        return 'not checked by leaving a gauge out: ' + (held.get('why') or 'nothing says it was')
+    verdict = {ftl.PASS: 'passed', ftl.FAIL: 'failed', ftl.IN_PART: 'passed in part'}[status]
+    said = (f'{verdict} with each point of gauges left out in turn, the worst '
+            f'{held["worst_db"]:.2f} dB at {held["worst_gauge"]} against '
+            f'{held["allowed_db"]:g} dB allowed')
+    return said + (f', {first_few(held["not_judged"])} not judged' if held['not_judged'] else '')
 
 
 def stated(terms: Sequence[Mapping[str, Any]], targets: Sequence[str]) -> Reached:
@@ -285,8 +510,8 @@ class ComponentMap:
         by inputs, or lines by targets by inputs; None for a stated band), `conditions`, `stated`
         and `basis` for a stated band, and `chosen`, who chose the route.
     made_from : iterable of mapping
-        Each object read: `as` (the component, the region, the geometry or the shapes), `name` and
-        `sha256`.
+        Each object read: `as` (the component, the region, the geometry, the shapes or the check),
+        `name` and `sha256`.
     reference_point : sequence of float, optional
         The point the motions are about, in meters; None where nothing needed one.
     left_out : mapping, optional
@@ -445,7 +670,10 @@ class ComponentMap:
 
     def past(self, band: Mapping[str, Any], top: float | None = None) -> str:
         """How far a rigid band goes over what is suggested, in words, for a source that ends at
-        `top` Hz; '' for one that does not, and for another route."""
+        `top` Hz, and what a modal one is stretched by; '' for one that is not, and for another
+        route."""
+        if band['route'] == 'modal':
+            return '; '.join(band['conditions'].get('stretched') or ())
         if band['route'] != 'rigid':
             return ''
         ends = [each for each in (band['high'], top) if each is not None]
@@ -473,13 +701,28 @@ class ComponentMap:
                 words = REACHED_WORDS[each['route']]
                 if each['route'] == 'stated' and all('factor' in term for term in each['stated']):
                     words = 'a stated factor'
+                if each['route'] == 'modal':
+                    origin = each['conditions'].get('shapes_from')
+                    words += f' ({SHAPES_OF.get(origin, SHAPES_OF[""])})'
                 said.append(f'reached by {words} {span_said(start, end)}')
         return ', '.join(said)
+
+    def checked(self, top: float | None = None, low: float | None = None) -> str:
+        """How each modal band came out with a gauge left out, for a source from `low` to `top` Hz;
+        '' where no band there is modal."""
+        said = []
+        for each in self.bands:
+            start = max(each['low'], low or 0.0)
+            end = min((x for x in (each['high'], top) if x is not None), default=None)
+            if each['route'] == 'modal' and (end is None or end >= start):
+                said.append(f'{span_said(start, end)} {check_said(each["conditions"])}')
+        return '; '.join(said)
 
     # ---- the project's side -------------------------------------------------
 
     def read(self, role: str) -> dict[str, str] | None:
-        """What it was made from in a role ('component', 'region', 'geometry', 'shapes')."""
+        """What it was made from in a role ('component', 'region', 'geometry', 'shapes'), or
+        what a modal band was checked with ('check')."""
         return next((each for each in self.made_from if each['as'] == role), None)
 
     def rename_source(self, old: str, new: str) -> None:
@@ -604,10 +847,10 @@ class Route(NamedTuple):
 
 
 def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None, no_rigid: str,
-           elastic: Elastic | None) -> list[Route]:
+           elastic: Elastic | None, by_modal: Sequence[Route] = ()) -> list[Route]:
     """Every route for these gauges and targets, in the order it is worth looking at them. One that
     is stretched is listed with what is known of its error; `no_rigid` says why `by_rigid` is
-    None."""
+    None, and `by_modal` is what `modal_routes` gives."""
     here = [each for each in targets if each not in by_direct.missed]
     out = [Route('direct', bool(here), '' if here else 'no gauge of the region is at a target', here,
                  'Every line' if here else '', 'The gauge\'s own' if here else '')]
@@ -620,9 +863,59 @@ def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None,
                  f'Up to {hertz(elastic.holds_to)}, {elastic.share:.2f} of the first elastic mode')
         out.append(Route('rigid', bool(given), why, given, holds if given else '',
                          rigid_error(by_rigid.conditions) if given else ''))
+    out += by_modal
     out.append(Route('stated', True, '', list(targets), 'Every line', 'Not known: a person\'s '
                      'judgement, with its basis in words'))
     return out
+
+
+def modal_routes(shapes: ShapesAt | None, why: str,
+                 bands: Sequence[tuple[tuple[float, float | None], Reached | str]],
+                 targets: Sequence[str]) -> list[Route]:
+    """The modal route, for each band typed so: what it gives there, or why it gives nothing. With
+    no such band, what the gauges and the shapes leave room for; `why` says why there is no
+    `shapes`."""
+    if shapes is None:
+        return [Route('modal', False, why, [], '', '')]
+    if not bands:
+        room, elastic = shapes.room, shapes.modes[shapes.modes > 0.0]
+        return [Route(
+            'modal', True, f'a band takes at most {count_of(room, "mode")}, rigid-body ones counted, '
+            'for a point of gauges to be left out and still have an answer' if room else
+            'the gauges are all at one point, so none can be left out to check it', [],
+            f'Up to {hertz(float(elastic.max()))}, the last mode of the shapes' if elastic.size else
+            'Under the first elastic mode: the shapes have rigid-body modes alone',
+            'Known for a band: type one, such as "60-500: modal"')]
+    out = []
+    for span, one in bands:
+        said = span_said(*span)
+        if isinstance(one, str):
+            out.append(Route('modal', False, one.removeprefix(f'{said}: '), [], said, ''))
+            continue
+        given, held = [each for each in targets if each not in one.missed], one.conditions
+        lost = f'{first_few(one.missed)}: {next(iter(one.missed.values()))}' if one.missed else ''
+        out.append(Route('modal', bool(given), '; '.join(filter(None, (lost, *held['stretched']))),
+                         given, said, modal_error(held)))
+    return out
+
+
+def modal_error(held: Mapping[str, Any]) -> str:
+    """What is known of a modal band's error, by the conditions it was fitted under."""
+    said = [(f'{count_of(held["mode_count"], "mode")} fitted to '
+             f'{count_of(held["channel_count"], "gauge")}, {SHAPES_OF[held["shapes_from"]]}'),
+            'a condition of ' + ('no finite value' if held['condition'] is None else
+                                 f'{held["condition"]:.3g}, which depends on how the modes are scaled')]
+    if held['gain_at']:
+        at, gain = max(held['gain_at'].items(), key=lambda each: each[1])
+        said.append(f'an error at the gauges is {gain:.3g} times as large at {at}, the most of any '
+                    'target')
+    body = held['interface']
+    if body:
+        share = body['residual_share']
+        said.append(f'the interface points resolve {count_of(len(body["resolved"]), "motion")}' + (
+            '' if share is None else
+            f', and {100.0 * share:.3g} percent of their mean square is not of a rigid body'))
+    return '; '.join([*said, check_said(held)])
 
 
 def rigid_error(conditions: Mapping[str, Any]) -> str:

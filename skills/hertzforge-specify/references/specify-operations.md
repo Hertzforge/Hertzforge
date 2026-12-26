@@ -1045,16 +1045,23 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.make_component_map`
 
-Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past.
+Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. It is a prediction either way.
 
 - `name` (string; default `""`): Name (blank: the component and the region).
 - `component` (the name of an object: `component`; required): Component.
 - `region` (the name of an object: `region`; required): Region of the gauges.
 - `geometry` (the name of an object: `geometry`; default `""`): Geometry the gauges are on.
 - `target` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
-- `bands` (string; default `""`): Route of each band, one to a line (blank: show the routes). Units: a line each, "20-60: rigid", "20-60: direct" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
+- `bands` (string; default `""`): Route of each band, one to a line (blank: show the routes). Units: a line each, "20-60: rigid", "20-60: direct", "60-500: modal" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
 - `first_mode` (number; required): First elastic mode (blank: not known). Units: a bare number is in Hz, whatever the project displays.
-- `shapes` (the name of an object: `shape_set`; default `""`): Or read it from shapes.
+- `shapes` (the name of an object: `shape_set`; default `""`): Mode shapes, a model's or a test's (read for the first mode too).
+- `shapes_of` (one of `''`, `model`, `test`; default `""`): The shapes are.
+- `rule` (one of `nearest`, `factor`; default `"nearest"`): Which modes a modal band takes.
+- `nearest` (integer; default `0`): Modes, nearest first.
+- `factor` (number; default `0.0`): Factor.
+- `regularize` (number; default `0.0`): Tikhonov weight for an unresolved modal band (0: refuse it).
+- `check` (the name of an object: `psd` or `specification`; default `""`): Matrix of the event to check a modal band with (blank: not checked).
+- `allowed_db` (number; default `0.0`): Error a modal band may have in that check. Units: a bare number is in dB; or type it, "3 dB".
 - `basis` (string; default `""`): Basis of each stated level, one to a line.
 - `keep` (boolean; default `false`): Make it (else show it).
 
@@ -1064,7 +1071,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.map_to_component`
 
-Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
+Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
 
 - `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).

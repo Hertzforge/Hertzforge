@@ -269,7 +269,7 @@ def test_a_stated_level_an_agent_imported_is_not_used_until_a_person_confirms_it
     ('20-60 rigid', '', 'is not a band and its route'),
     ('60-20: rigid', '', 'from a lower frequency'),
     ('20-60: rigid 3', '', 'is not a band and its route'),
-    ('20-60: modal', '', 'is not a band and its route'),
+    ('20-60: elastic', '', 'is not a band and its route'),
     ('stated 0.01', 'Judged', 'needs its unit'),
     ('stated 0.01 g^2/Hz', '', 'its basis in words'),
     ('stated 0.01 N', 'Judged', 'not a unit of it'),
