@@ -79,13 +79,13 @@
 		if (text !== f.name) await p.nameGroup(f.members[0], text);
 	}
 	function folderClick(e: MouseEvent, f: Folder) {
-		if (namingFolder === f.key || justDragged || picking) return;
+		if (namingFolder === f.key || justDragged) return;
 		p.clickGroup(f.members, mods(e));
 	}
 	function folderKey(e: KeyboardEvent, f: Folder) {
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (!picking) p.clickGroup(f.members, { toggle: isMac ? e.metaKey : e.ctrlKey, extend: e.shiftKey });
+			p.clickGroup(f.members, { toggle: isMac ? e.metaKey : e.ctrlKey, extend: e.shiftKey });
 		} else if (e.key === 'ArrowRight' && closedFolders.has(f.key)) toggleFolder(f);
 		else if (e.key === 'ArrowLeft' && !closedFolders.has(f.key)) toggleFolder(f);
 		else if (e.key === 'F2') startFolderName(f);
@@ -102,20 +102,7 @@
 		return indices.map((i) => [i]);
 	}
 
-	/** Picking the object a combination in the action table needs: the tree answers that, and nothing else. */
-	const picking = $derived(app.analyze.picking);
-	function pick(o: ProjectObject): boolean {
-		if (!picking) return false;
-		if (picking.row.candidates?.includes(o.name)) app.analyze.join(o.name, picking.row);
-		return true;
-	}
-
-	/** A part clicked: the one a combination of parts is waiting on, while one is; else a pick. */
 	function clickSub(name: string, kind: string, id: string | number, m: Modifiers = {}, ids: (string | number)[] = []) {
-		if (picking) {
-			if (subCandidate(kind, id)) app.analyze.joinPart(name, kind, id, picking.row);
-			return;
-		}
 		p.clickPart(name, kind, id, m, ids);
 		unmarkHeld(name, kind, id);
 	}
@@ -141,7 +128,6 @@
 	 * the element's group) is what is selected, unless it already is (its table may be open).
 	 */
 	function clickListed(name: string, kind: Listed, holder: { kind: string; id: string | number }, id: number, m: Modifiers, order: number[]) {
-		if (picking) return;
 		if (!partPicked(name, holder.kind, holder.id)) p.clickPart(name, holder.kind, holder.id);
 		const link = partLink(kind, name);
 		const from = anchors[link];
@@ -153,12 +139,8 @@
 		}
 	}
 
-	function subCandidate(kind: string, id: string | number): boolean {
-		return !!picking?.part && picking.part === kind && !!picking.row.candidates?.includes(String(id));
-	}
-
 	function rowClick(e: MouseEvent, o: ProjectObject) {
-		if (p.renaming === o.name || justDragged || pick(o)) return;
+		if (p.renaming === o.name || justDragged) return;
 		p.clickObject(o.name, order, mods(e));
 		unmarkHeld(o.name, 'object');
 	}
@@ -166,7 +148,6 @@
 	function rowKey(e: KeyboardEvent, o: ProjectObject) {
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (pick(o)) return;
 			p.clickObject(o.name, order, { toggle: isMac ? e.metaKey : e.ctrlKey, extend: e.shiftKey });
 			unmarkHeld(o.name, 'object');
 		} else if (e.key === 'ArrowRight' && o.opens && !p.expanded.has(o.name)) p.toggleExpanded(o.name);
@@ -542,7 +523,6 @@
 		<div
 			class="sub"
 			class:picked={partPicked(name, 'solid', solid.id)}
-			class:candidate={subCandidate('solid', solid.id)}
 			class:place-solid={solidPlace?.within === within && solidPlace.name === name && solidPlace.before === solid.id}
 			class:place-solid-end={solidPlace?.within === within && solidPlace.name === name && solidPlace.before === null && solid === solids[solids.length - 1]}
 			style="--depth: {depth}"
@@ -568,7 +548,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys and the pointer act on the rows inside) -->
-<div class="tree" class:bracketed={painted.length > 0 || striped.length > 0} class:dragging={!!dragging} class:place-end={place === null} class:picking={!!picking} role="tree" tabindex="-1" aria-label="Project objects" data-testid="project-tree" bind:this={treeBox} onkeydown={treeKey} onpointermove={dragMove} onpointerup={dragUp} onpointercancel={() => { dragging = null; dropOn = null; dragFrom = null; }}>
+<div class="tree" class:bracketed={painted.length > 0 || striped.length > 0} class:dragging={!!dragging} class:place-end={place === null} role="tree" tabindex="-1" aria-label="Project objects" data-testid="project-tree" bind:this={treeBox} onkeydown={treeKey} onpointermove={dragMove} onpointerup={dragUp} onpointercancel={() => { dragging = null; dropOn = null; dragFrom = null; }}>
 	<textarea class="paste-catch" tabindex="-1" aria-hidden="true" data-testid="paste-catch" bind:this={pasteCatch}
 		onpaste={(e) => { e.preventDefault(); catchPaste(e.clipboardData?.getData('text/plain') ?? ''); }}
 		onblur={() => { if (pasteCatch) pasteCatch.value = ''; }}></textarea>
@@ -642,7 +622,7 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} class:candidate={picking?.row.candidates?.includes(o.name)} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
+		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
 			{#if o.opens}
 				<button class="twist" class:open aria-label={open ? `Close ${o.name}` : `Open ${o.name}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -706,7 +686,7 @@
 							<span class="label" class:dim={!family.count}>{family.label} ({family.count})</span>
 						</div>
 						{#each family.groups as group (group.id)}
-							<div class="sub" class:picked={partPicked(o.name, 'group', group.id)} class:candidate={subCandidate('group', group.id)} class:drop={elementDrop === `${o.name}|${group.id}`} style="--depth: 1" role="treeitem" aria-selected={partPicked(o.name, 'group', group.id)} tabindex="-1" data-testid="group-{o.name}-{group.id}" data-group-of="{o.name}|{group.id}" onclick={(e) => clickSub(o.name, 'group', group.id, mods(e), kids.families.flatMap((f) => f.groups.map((g) => g.id)))} ondblclick={() => startSub(o.name, 'group', group.id, group.label)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'group', group.id, group.label), () => clickSub(o.name, 'group', group.id))}>
+							<div class="sub" class:picked={partPicked(o.name, 'group', group.id)} class:drop={elementDrop === `${o.name}|${group.id}`} style="--depth: 1" role="treeitem" aria-selected={partPicked(o.name, 'group', group.id)} tabindex="-1" data-testid="group-{o.name}-{group.id}" data-group-of="{o.name}|{group.id}" onclick={(e) => clickSub(o.name, 'group', group.id, mods(e), kids.families.flatMap((f) => f.groups.map((g) => g.id)))} ondblclick={() => startSub(o.name, 'group', group.id, group.label)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'group', group.id, group.label), () => clickSub(o.name, 'group', group.id))}>
 								{#if group.elements?.length}
 									{@const shown = listsOpen.includes(listKey(o.name, 'group', group.id))}
 									<button class="twist inner" class:open={shown} aria-label={shown ? `Close the elements of ${group.label}` : `List the elements of ${group.label}`} tabindex="-1" data-testid="expand-group-{o.name}-{group.id}" onclick={(e) => { e.stopPropagation(); toggleList(listKey(o.name, 'group', group.id)); }}>
@@ -876,20 +856,6 @@
 </div>
 
 <style>
-	.tree.picking .row:not(.candidate) {
-		opacity: 0.35;
-		cursor: not-allowed;
-	}
-	.tree.picking .sub:not(.candidate) {
-		opacity: 0.35;
-		cursor: not-allowed;
-	}
-	.tree.picking .sub.candidate {
-		box-shadow: inset 2px 0 0 var(--accent);
-	}
-	.tree.picking .row.candidate {
-		box-shadow: inset 2px 0 0 var(--accent);
-	}
 	.tree {
 		position: relative;
 		margin-top: var(--sp-2);
@@ -911,11 +877,11 @@
 	}
 
 	.row.issue .name {
-		color: var(--status-bad, #e5534b);
+		color: var(--amber-2);
 	}
 
 	.grid td.cell.bad {
-		box-shadow: inset 0 0 0 1px var(--status-bad, #e5534b);
+		box-shadow: inset 0 0 0 1px var(--amber-2);
 	}
 
 	.row {

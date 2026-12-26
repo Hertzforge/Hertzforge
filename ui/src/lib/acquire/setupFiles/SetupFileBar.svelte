@@ -294,7 +294,7 @@
 	.msg {
 		margin: 0;
 		padding: 6px 8px;
-		border-left: 3px solid var(--border, #888);
+		border-left: 3px solid var(--line-3);
 	}
 	.msg p {
 		margin: 0 0 4px;

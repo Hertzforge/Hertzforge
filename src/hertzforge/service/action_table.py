@@ -1,10 +1,11 @@
 """The action table beside the project tree (Brandon, 2026-11-06).
 
-The first column is the selection: what it draws by itself (its defaults),
-then what can run now, then what cannot and why. Each other column is the
-selection with one more object: its header says the object types, each row
-names the project's objects that would complete it, and a row with none is
-off. A column's rows come from the same operations `project.actions` always
+One column: what the selection draws by itself (its defaults), then what can
+run on it now, then what cannot and why, which the shell does not show. An
+action is offered when it uses every object picked and needs no other
+(`selection.fill`), so the list is what the objects picked can do together.
+What else could be picked with them is said as kinds of object, `more`, and
+never as an action. The rows come from the operations `project.actions` always
 read, from the joint readings `show` draws, and from the acts on the
 selection itself (rename, remove, link) that are not operations.
 
@@ -17,9 +18,11 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import projects, verbs
-from .actions import _fill, _object_params, _placed
+from .actions import _object_params, _placed
 from .descriptors import Operation, Param
 from .parsing import ALL_PICKED, picks_text
+from .selection import READS, apart, linked_geometry, stage_for
+from .selection import fill as filled_by
 from .tree import residual_index
 
 #: what two objects draw together, the table of `show._pair`'s branches
@@ -29,12 +32,12 @@ JOINT: dict[tuple[str, str], tuple[str, ...]] = {
     ('geometry', 'shape_set'): ('Animate',),
     ('channel_table', 'geometry'): ('Arrows',),
     ('geometry', 'time_history'): ('Animate',),
-    ('geometry', 'time_comparison'): ('Map',),
     ('geometry', 'psd'): ('Animate',),
     ('geometry', 'specification'): ('Animate',),
     ('frf', 'geometry'): ('Animate',),
     ('shape_set', 'shape_set'): ('MAC',),
     ('frf', 'shape_set'): ('Resynthesis',),
+    ('channel_table', 'shape_set'): ('Values',),
     ('psd', 'specification'): ('Compare',),
     ('shock_specification', 'srs'): ('Compare',),
     ('time_history', 'transient_specification'): ('Compare',),
@@ -112,9 +115,9 @@ SHOWN_LIVE = frozenset({'project.wavelet', 'project.shocks', 'project.cmif',
                         'project.reciprocal_pairs', 'project.rigid_body_check',
                         # a comparison's Scores: it keeps a window only when it is changed
                         'project.set_time_comparison_window'})
-#: forms that open as their object is picked alone, beside the views it draws, so the settings
-#: behind those views are at hand without a click: the views come first with the defaults, and
-#: the form is where they are changed (Brandon, 2026-12-06)
+#: forms that open as their object is picked, alone or with its geometry, beside the views it
+#: draws, so the settings behind those views are at hand without a click: the views come first
+#: with the defaults, and the form is where they are changed
 OPENS = frozenset({'project.set_time_comparison_window'})
 #: readings of one record that ask which, by name, when more than one is in play: the records
 #: picked under the object, or all of them when it is picked whole
@@ -132,6 +135,7 @@ PICKED_ONE = frozenset({'record', 'drawn'})
 #: `channels` or `rows` param takes that object's picks without being listed here
 _TWO_SETS = {'first_modes': 'first', 'second_modes': 'second'}
 PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
+          'project.time_statistics': {'record': 'history'},
           'project.element_shapes': {'modes': 'source'},
           'project.transform': {'modes': 'shapes'},
           'project.project_onto_basis': {'modes': 'source'},
@@ -210,6 +214,10 @@ WHOLE = {
 #: param that names each, and why
 _AT_ITS_CHANNEL = 'it is read at the channel of the record picked under the other'
 WHOLE_OBJECTS = {
+    'project.spec_composite': {'table': 'the channels combined are the ones its Control '
+                                        'column marks'},
+    'project.time_statistics': {'table': 'the range read is the one of the record\'s own '
+                                         'channel'},
     'project.export_state_space': {'table': 'the file matches the table row for row'},
     'project.project_onto_basis': {'onto': 'the DOFs projected onto are every DOF of the '
                                            'target; Project onto Picked Channels takes the '
@@ -230,10 +238,14 @@ WHOLE_OBJECTS = {
 NEEDS_NODES = frozenset(('project.merge_coincident_nodes', 'project.mate_surfaces'))
 
 #: an object param that takes this many types takes anything: it says nothing
-#: about what a pair means, so it does not make a column of its own
+#: about what two objects picked together mean, so it is no reason to hint at a kind to add
 _ANY = 8
 
-#: takes objects of one type whatever its params list (`core.merge`), so its pair is a column
+#: object params that one object picked could fill either of, which only the user can say: the
+#: form asks, listing the objects picked and no others
+ROLES = {'project.geometry_from_motion': ('known', 'model')}
+
+#: takes objects of one type whatever its params list (`core.merge`), so it is offered on any two of one
 _ONE_TYPE = frozenset(('project.merge',))
 
 Chosen = tuple[str, str, list[str]]
@@ -286,16 +298,12 @@ def _holds_solids(geometry: Any, groups: list[Any]) -> bool:
                for code, group in zip(geometry.elem_type, geometry.elem_group, strict=True))
 
 
-def _groups_beside(project: Any, op: Operation, fill: dict[str, str], kinds: list[str],
-                   names: list[str], picked: list[Any]) -> str:
+def _groups_beside(project: Any, op: Operation, kinds: list[str], names: list[str],
+                   picked: list[Any]) -> str:
     """Why `op` (`GROUPS_BESIDE`) cannot take the element groups `picked` with the object
-    it reads: they are another geometry's, or hold nothing it reads; '' when it can."""
-    holder = fill[GROUPS_BESIDE[op.id][0]]
+    it reads: they hold nothing it reads; '' when it can. The geometry they are on is the
+    object's own, which is what the two picked together mean (`selection.fill`)."""
     stage = next(name for name, kind in zip(names, kinds, strict=True) if kind == 'geometry')
-    found = project.geometry_for(holder)
-    if found is None or found[0] != stage:
-        return (f'The element groups picked are on {stage}, and {holder} is on '
-                f'{found[0] if found else "no geometry"}')
     if op.id == 'project.element_shapes' and not _holds_solids(project[stage], picked):
         return f'{"They have" if len(picked) > 1 else "It has"} no solid elements'
     return ''
@@ -390,7 +398,7 @@ def _will_not_take(project: Any, op: Operation, fill: dict[str, str]) -> str:
     reason = when[1](project, fill[when[0]]) if when else ''
     verb = op.id.removeprefix('project.')
     names = fill.values()
-    if op.id == 'project.set_projection':
+    if op.id in ('project.set_projection', 'project.projection_overlay'):
         return _pair_why(project, fill['first'], fill['second'])
     if op.id in _ONE_TYPE:
         said = mergeable([project[n] for n in names]) if len(fill) > 1 else None
@@ -440,93 +448,80 @@ def _takes_anything(op: Operation) -> bool:
 
 def defaults(project: Any, kinds: list[str], names: list[str],
              records: dict[str, list[int]] | None = None) -> list[str]:
-    """What `show` draws by itself for objects of `kinds`. `names` are the
-    objects, when they exist, for what depends on the object itself, and
-    `records` the records picked in them: picked across data objects, they
+    """What `show` draws by itself for the objects `names`, of `kinds`: only what those
+    objects draw, so a shape set alone is its mode table and animates on the geometry picked
+    with it. `records` are the records picked in them: picked across data objects, they
     are drawn together in place of any reading of the whole objects."""
-    if records and len(names) == len(kinds) > 1:
-        from .show import PREFS, _picked_data, _together
+    from . import show
 
-        if _picked_data(project, names, records):
-            return ['Stack'] if _together(project, names, records, PREFS) else []
-    if len(kinds) > 1 and 'element_shape_set' in kinds:
-        return ['Animate'] if _elements_drawn(project, kinds, names) else []
+    if records and len(names) > 1 and show._picked_data(project, names, records):
+        return ['Stack'] if show._together(project, names, records, show.PREFS) else []
     if len(kinds) == 1:
         kind = kinds[0]
-        if kind == 'shape_set':
-            return ['Animate' if names and _on_geometry(project, names[0]) else 'Table']
-        if kind == 'element_shape_set':
-            return ['Animate'] if names and _on_geometry(project, names[0]) else []
-        if kind in ('channel_table', 'matched_modes'):
+        if kind in ('shape_set', 'element_shape_set', 'channel_table', 'matched_modes'):
             return ['Table']
-        if kind == 'time_comparison':
-            # its Scores row is its form (`project.set_time_comparison_window`), which draws
-            # the same reading
-            return []
-        return [] if kind in NO_VIEW else ['Plot']
+        # a time comparison's Scores row is its form (`project.set_time_comparison_window`),
+        # which draws the same reading
+        return [] if kind in NO_VIEW or kind == 'time_comparison' else ['Plot']
+    of: dict[str, list[str]] = {}
+    for kind, name in zip(kinds, names, strict=True):
+        of.setdefault(kind, []).append(name)
+    if 'element_shape_set' in of:
+        element = show._element_pick(project, names, None)
+        plays = element is not None and (element.history is None
+                                         or _holds_modal(project, element.history))
+        return ['Animate'] if plays else []
+    stages, sets = of.get('geometry', []), of.get('shape_set', [])
+    history, frf = of.get('time_history', []), of.get('frf', [])
+    if stages and sets and len(kinds) == len(stages) + len(sets) + len(of.get('channel_table', [])):
+        if len(sets) == 2:
+            return ['MAC'] if show._mac_stages(project, sets, stages) is not None else []
+        return ['Animate'] if (len(sets) == len(stages) == 1
+                               and stage_for(project, sets[0], names)) else []
+    if len(sets) == 2 and len(kinds) == 2:
+        return [] if apart(project, *sets) else ['MAC']
+    if 'matched_modes' in of:
+        return ['Animate'] if show._matched_stages(project, names) is not None else []
+    if len(stages) == 1 and frf and show._modal_frf_records(
+            project[frf[0]], (records or {}).get(frf[0], [])) is not None:
+        return ['Animate'] if show._driven_selection(project, names, records or {}) else []
+    if len(stages) == 1 and len(history) == 1 and _holds_modal(project, history[0]):
+        return ['Animate'] if len(sets) == 1 and len(kinds) == 3 else []
+    if len(stages) == 1 and 'channel_table' in of and len(kinds) == 3:
+        # the table's arrows and sensors on what the other two draw
+        kinds = [kind for kind in kinds if kind != 'channel_table']
+    if sorted(kinds) == ['channel_table', 'shape_set'] and apart(project, *names):
+        return []
     if len(kinds) == 2:
         joint = JOINT.get(tuple(sorted(kinds)))  # type: ignore[arg-type]
         if joint:
             return list(joint)
     if len(set(kinds)) == 1 and kinds[0] in STACKED:
         return ['Stack']
-    if len(kinds) == 3 and sorted(kinds) == ['geometry', 'shape_set', 'shape_set']:
-        return ['MAC']
-    if len(kinds) == 3 and sorted(kinds) == ['geometry', 'shape_set', 'time_history']:
-        history = next((n for n, k in zip(names, kinds, strict=False) if k == 'time_history'), None)
-        return ['Animate'] if history is None or _holds_modal(project, history) else []
     return []
 
 
-def _elements_drawn(project: Any, kinds: list[str], names: list[str]) -> bool:
-    """Whether an element shape set draws with the rest of a selection
-    (`show._element_pick`): modal coordinates it plays, its geometry, and the shape set it
-    was read from."""
-    if sorted(set(kinds)) != sorted(kinds) or not set(kinds) <= {
-            'element_shape_set', 'time_history', 'geometry', 'shape_set'}:
-        return False
-    from .show import _element_source
-
-    if 'shape_set' in kinds and 'time_history' not in kinds:
-        return False
-    if len(names) != len(kinds):
-        return True
-    of = dict(zip(kinds, names, strict=True))
-    held = of['element_shape_set']
-    found = project.geometry_for(held)
-    if found is None or ('geometry' in of and of['geometry'] != found[0]):
-        return False
-    if 'shape_set' in of and of['shape_set'] != _element_source(project, held):
-        return False
-    return 'time_history' not in of or _holds_modal(project, of['time_history'])
-
-
 def _holds_modal(project: Any, name: str) -> bool:
-    """Whether a time history holds modal coordinates, all `show._three_played` will play."""
+    """Whether a time history holds modal coordinates, which play through a shape set."""
     from hertzforge.core.validate import modal_coordinate
 
     return any(modal_coordinate(dof) is not None for dof in project[name].response_dof)
 
 
-def _shape_views(project: Any, name: str) -> list[dict[str, Any]]:
-    """A lone shape set's other views, each its own verb: the shell asks for one
-    in `prefs.shape_view`, and clicking the default comes back."""
+def _shape_views(project: Any, name: str, stage: bool) -> list[dict[str, Any]]:
+    """A shape set's other views, each its own verb: the shell asks for one in
+    `prefs.shape_view`, and clicking the default comes back. On its geometry (`stage`) the
+    MAC's squares animate; alone it is the matrix, beside the values."""
     from .show import SHAPE_VALUES_CELL_LIMIT
 
+    if stage:
+        return [_row('show.mac', 'MAC', 'run')]
     shapes = project[name]
     count = int(shapes.num_shapes) * len(shapes.coordinate)
-    first = (_row('show.table', 'Table', 'run') if _on_geometry(project, name)
-             else _row('show.animate', 'Animate', 'run', 'It needs a geometry'))
-    return [first, _row('show.mac', 'MAC', 'run'),
+    return [_row('show.mac', 'MAC', 'run'),
             _row('show.values', 'Values', 'run',
                  '' if count <= SHAPE_VALUES_CELL_LIMIT
                  else f'{count:,} shape values, too many for a table')]
-
-
-def _on_geometry(project: Any, name: str) -> bool:
-    from .show import _geometry_for
-
-    return _geometry_for(project, name) is not None
 
 
 #: an action and the actions under it: the setting, or the reading, and what is computed
@@ -591,9 +586,9 @@ HEADS: dict[str, tuple[str, tuple[str, ...]]] = {
 
 
 def nested(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A column's rows with each one told what it is under (`NESTS`, `HEADS`).
+    """The rows with each one told what it is under (`NESTS`, `HEADS`).
 
-    A row is put under an action only when that action is in the column and can run: a
+    A row is put under an action only when that action is among them and can run: a
     row whose setting is not offered stays where it was. A row of `HEADS` is put under
     its head, a row of kind `group` that is not an action, which is added where the
     first of its rows stood (the object's own, `OBJECT_GROUP`, last). The rows keep
@@ -602,7 +597,7 @@ def nested(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     Parameters
     ----------
     rows : list of dict
-        The column's rows, as `_row` makes them.
+        The rows, as `_row` makes them.
 
     Returns
     -------
@@ -780,11 +775,15 @@ def _several_row(op: Operation, names: list[str], kinds: list[str],
     if beside and len(stage) == 1:
         fill[beside] = stage[0]
     params = {p.name for p in op.params}
+    fill.update({p.name: '' for p in _object_params(op) if p.optional and p.name not in fill})
     if 'more_records' in params:
         fill['records'] = picks_text(records.get(names[0], []))
         fill['more_records'] = '\n'.join(picks_text(records.get(name, [])) for name in names[1:])
     # the preview draws the first history's first record, as it does for one picked whole
-    return _op_row(op, fill=fill, omit=[*fill, *({'record'} & params)])
+    roles = ROLES.get(op.id, ()) if stage else ()
+    return _op_row(op, fill=fill, omit=[key for key in [*fill, *({'record'} & params)]
+                                        if key not in roles],
+                   **({'roles': list(roles)} if roles else {}))
 
 
 def _merge_row(project: Any, op: Operation, names: list[str],
@@ -814,7 +813,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
     rows = [_row(f'show.{verb.lower()}', verb, 'default')
             for verb in defaults(project, kinds, names, records)]
     if kinds == ['shape_set']:
-        rows += _shape_views(project, names[0])
+        rows += _shape_views(project, names[0], False)
+    elif sorted(kinds) == ['geometry', 'shape_set'] and rows:
+        rows += _shape_views(project, names[kinds.index('shape_set')], True)
     if kinds == ['frf'] or sorted(kinds) == ['frf', 'shape_set']:
         rows += _fit_rows(kinds, _fit_refusal(project, names, records))
     if not chosen:
@@ -833,13 +834,17 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 more = {'instant': True} if op.id in INSTANT else {}
                 rows.append(_op_row(op, fill={}, **more))
             continue
-        fill = _fill(op, chosen)
+        fill, lacks = filled_by(project, op, chosen)
+        if fill is None and lacks:
+            rows.append(_op_row(op, lacks))
+            continue
         if fill is None and op.id in _ONE_TYPE and len(chosen) > 2:
             many = _merge_row(project, op, names, kinds)
             if many is not None:
                 rows.append(many)
             continue
-        if fill is None and op.id in SETS_OF_HISTORIES and len(chosen) > 2:
+        if (fill is None and op.id in SETS_OF_HISTORIES and len(chosen) > 2
+                and set(kinds) == {'time_history'}):
             rows.append(_sets_row(project, op, names, records))
             continue
         if fill is None and op.id in SEVERAL_HISTORIES and len(chosen) > 1:
@@ -848,7 +853,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 rows.append(several)
             continue
         if fill is None:
-            if _kinds_fit(op, kinds):
+            # a geometry an operation reads through an object is no param of its own
+            read = [k for k in kinds if k != 'geometry'] if op.id in READS else kinds
+            if _kinds_fit(op, kinds) or _kinds_fit(op, read):
                 rows.append(_op_row(op, _why_not(op, kinds) or 'It cannot take this selection'))
             continue
         if _mixes_types(op, kinds):
@@ -878,7 +885,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         # of them when the object is selected whole, and its form has no field for them
         # (Brandon, 2026-11-17)
         picked = next((r for r in picks if r), [])
-        unasked = list(explicit)
+        # an object the operation could also take is picked in the tree beside the others: the
+        # form never lists one that is not picked, and one left from another time is cleared
+        unpicked = [p.name for p in _object_params(op) if p.optional and p.name not in fill]
+        fill.update(dict.fromkeys(unpicked, ''))
+        unasked = [*explicit, *unpicked]
         named: dict[str, dict[str, str]] = {}
         for param in op.params:
             if param.name in explicit:
@@ -950,7 +961,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill['residual'] = 'true' if carried else 'false'
             unasked.append('residual')
         if beside:
-            said = _groups_beside(project, op, fill, kinds, names, verbs.picked_ids(part))
+            said = _groups_beside(project, op, kinds, names, verbs.picked_ids(part))
             if said:
                 rows.append(_op_row(op, said, fill=fill, part=True))
                 continue
@@ -958,7 +969,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             # what is picked in the tree is what the row acts on
             picked = verbs.picked_ids(part)
             if op.id in verbs.TOGETHER.get(where, ()) and len(picked) < 2:
-                continue  # in the column of two picked together
+                continue  # offered on two picked together
             if any(p.name == where for p in op.params):
                 if len(picked) > 1:
                     rows.append(_op_row(op, f'Pick one {where} in the tree', fill=fill, part=True))
@@ -977,6 +988,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         if where == 'family' and any(p.name == 'family' for p in op.params):
             fill['family'] = str(part['id'])
         more: dict[str, Any] = {'part': True} if homes or beside else {}
+        if op.id in ROLES and 'geometry' in kinds:
+            more['roles'] = list(ROLES[op.id])
+            unasked = [name for name in unasked if name not in ROLES[op.id]]
         if op.id in GROUPS_BESIDE:
             more.update(_reads(project, op, fill, verbs.picked_ids(part) if beside else []))
         if unasked:
@@ -1038,6 +1052,15 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'shapes', 'groups']))
         if op.id == 'project.save_as':
             more['formats'] = export_formats(project[fill['object']])
+            if fill['geometry']:
+                # a geometry picked beside the object is written in the file: an Exodus file is
+                # the only one that holds both, and only on the geometry the object goes with
+                more['formats'] = [f for f in more['formats'] if f['value'] == 'exodus']
+                if (not more['formats'] or stage_for(project, fill['object'],
+                                                     [fill['geometry']]) is None):
+                    continue
+            elif 'geometry' not in kinds:
+                more['formats'] = [f for f in more['formats'] if f['value'] != 'exodus']
         if op.id == 'project.mate_surfaces':
             # one pane makes a mate from the groups picked and edits the mate picked
             # (Brandon, 2026-11-11)
@@ -1056,6 +1079,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # one way can be made: there is nothing to choose, so nothing is asked
                 more['omit'] = [*more.get('omit', []), 'direction']
         if op.id in ('project.project_onto_basis', 'project.expand_modes'):
+            from hertzforge.core.channel_table import ChannelTable
             from hertzforge.core.geometry import Geometry
             from hertzforge.core.shapes import ShapeSet
             from hertzforge.project import mapping_why
@@ -1081,8 +1105,8 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 more['verb'] = 'Reduce' if method == 'reduction' else 'Expand'
             elif op.id == 'project.project_onto_basis':
                 more['omit'] = [*more.get('omit', []), 'direction']
-            why = mapping_why(project, fill['source'], fill['onto'], method) if (
-                method == 'expansion' or isinstance(project[fill['onto']], ShapeSet)) else ''
+            why = '' if (method == 'reduction' and isinstance(project[fill['onto']], ChannelTable)
+                         ) else mapping_why(project, fill['source'], fill['onto'], method)
             if why:
                 rows.append(_op_row(op, why, fill=fill))
                 continue
@@ -1102,15 +1126,18 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         if op.id == 'project.set_truncation':
             fill.update(_truncation_fill(project, fill.get('source')))
         if op.id == 'project.set_time_comparison_window':
-            from .ops_time_compare import linked_geometry
+            from .ops_time_compare import test_and_model
 
             # the form opens on the window the comparison holds and is drawn at once with it,
             # before the settings it would otherwise read could reach it
             held = project[fill['source']]
             fill.update({'start': repr(held.start), 'stop': repr(held.stop)})
-            if linked_geometry(project, fill['source']) is None:
-                # no geometry to draw the scores on: the reading says to link one
-                more['omit'] = [*more.get('omit', []), 'correlation', 'fem']
+            stages = [name for name, kind in zip(names, kinds, strict=True) if kind == 'geometry']
+            if stages:
+                fill['geometry'], fill['fem'] = test_and_model(project, fill['source'], stages)
+            else:
+                # no geometry to draw the scores on: the reading says to select one
+                more['omit'] = [*more.get('omit', []), 'correlation']
         if op.id == 'project.set_filter':
             fill.update(_filter_fill(project, fill.get('source')))
         if op.id == 'project.set_shock':
@@ -1151,7 +1178,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             more['live'] = True
         if op.id in SHOWN_LIVE:
             more['shows'] = True
-        if op.id in OPENS and len(names) == 1 and not where:
+        if op.id in OPENS and not where:
             more['opens'] = True
         said = more.pop('verb', None)
         rows.append({**_op_row(op, fill=fill, **more), **({'verb': said} if said else {})})
@@ -1159,25 +1186,13 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         edit = _solid_edit_row(project, names[0], part['id'], OPERATIONS)
         if edit is not None:
             rows = [edit, *(row for row in rows if row['id'] != 'project.edit_solid')]
-    if sorted(kinds) == ['geometry', 'shape_set'] and not where:
-        from hertzforge.project import drawn_elsewhere
-
-        shapes, geometry = sorted(names, key=lambda n: kinds[names.index(n)] != 'shape_set')
-        if drawn_elsewhere(project, shapes, geometry):
-            # a geometry the set does not belong on is not its stage: the set is reduced onto
-            # its nodes under DOF Mapping, and the set's own acts and a drawing by DOF number
-            # are not offered with it. Expanding needs a model's modes, so it is offered with
-            # the model's set, not its geometry. Link says they go together, after which it
-            # is the set's stage again
-            rows = [row for row in rows
-                    if row['id'] in ('project.set_projection', 'project.project_onto_basis')]
     # a part picked is acted on by its own rows; the geometry's are its row's
     if chosen and not where:
         rows += _own_rows(project, names)
-    column: dict[str, Any] = {'kinds': kinds, 'current': True, 'rows': nested(rows)}
+    table: dict[str, Any] = {'kinds': kinds, 'rows': nested(rows)}
     if where:
-        column['parts'] = [where] * len(verbs.picked_ids(part))
-    return column
+        table['parts'] = [where] * len(verbs.picked_ids(part))
+    return table
 
 
 def _adds() -> set[str]:
@@ -1446,123 +1461,66 @@ def _why_not(op: Operation, kinds: list[str]) -> str:
     return ''
 
 
-def _partner_columns(project: Any, chosen: list[Chosen], taken: set[str],
-                     by_kind: dict[str, list[Chosen]]) -> list[dict[str, Any]]:
-    """One column per object type that could join the selection, whichever the
-    project holds, with the objects that complete each row."""
+#: a kind of object, and a kind it does more with that no param of an action names
+#: (`selection.READS`, and the views on a geometry)
+_BESIDE = {'shape_set': ('geometry', 'channel_table'), 'element_shape_set': ('geometry',),
+           'matched_modes': ('geometry',), 'time_comparison': ('geometry',),
+           'channel_table': ('geometry',), 'time_history': ('channel_table',)}
+
+
+def _more(project: Any, kinds: list[str], names: list[str]) -> list[str]:
+    """The kinds of object the project holds that the selection could do more with, for one
+    line under its actions: which objects to pick is learned there, and what they do is
+    offered once they are picked."""
     from .server import OPERATIONS
 
-    names = [c[0] for c in chosen]
-    kinds = [c[1] for c in chosen]
-    partners = list(dict.fromkeys(kind for op in OPERATIONS for p in _object_params(op)
-                                  for kind in (p.kinds or VERB_WHEN.get(p.verb, ((),))[0])))
-    columns = []
-    for kind in partners:
-        joined = [*kinds, kind]
-        present = [c for c in by_kind.get(kind, []) if c[0] not in names]
-        rows = []
-        for verb in [] if _shapes_on_their_geometry(joined) else defaults(project, joined, names):
-            rows.append(_needs(_row(f'show.{verb.lower()}', verb, 'default', modules=None),
-                               kind, [c[0] for c in present
-                                      if verb in defaults(project, joined, [*names, c[0]])]))
-        for row in _fit_rows(joined):
-            rows.append(_needs(row, kind, [c[0] for c in present
-                                           if not _fit_refusal(project, [*names, c[0]], {})]))
-        for op in _rows_of(OPERATIONS):
-            if op.id in taken or op.id in verbs.PARTS or not _kinds_fit(op, joined):
-                continue
-            if _takes_anything(op):
-                continue
-            fills = ((c, _fill(op, [*chosen, c])) for c in present)
-            fits = [c[0] for c, fill in fills
-                    if fill is not None and not _will_not_take(project, op, fill)
-                    and not (op.id in REAL_SETS_ONLY and c[1] == 'shape_set'
-                             and project[c[0]].is_complex)]
-            rows.append(_needs(_op_row(op), kind, fits))
-        if rows:
-            columns.append({'kinds': joined, 'rows': rows})
-    return columns
-
-
-def _shapes_on_their_geometry(kinds: list[str]) -> bool:
-    """Shape sets and one geometry: selecting the shape sets alone draws them on
-    their geometry, so nothing is gained by offering to add it."""
-    return sorted(set(kinds)) == ['geometry', 'shape_set'] and kinds.count('geometry') == 1
-
-
-def _needs(row: dict[str, Any], kind: str, candidates: list[str]) -> dict[str, Any]:
-    """A combination's row: the objects that complete it, or why none does."""
-    row = {key: value for key, value in row.items() if value is not None}
-    row['candidates'] = candidates
-    row['ready'] = bool(candidates)
-    if not candidates:
-        row['reason'] = f'The project has no {kind.replace("_", " ")} for this'
-    return row
-
-
-def _part_ids(project: Any, geometry: str, where: str) -> list[int]:
-    """The ids a part kind can be picked by in the tree: the solids that stand as
-    parts, or the element groups."""
-    from hertzforge.core import solids
-
-    held = project[geometry]
-    if where == 'solid':
-        return [int(s.id) for s in solids.top_level(held)]
-    return [int(g) for g in held.group_id]
-
-
-def _together_column(project: Any, geometry: str, part: dict[str, Any], where: str,
-                     taken: set[str]) -> dict[str, Any] | None:
-    """A part with one more of its kind: what two or more picked together offer, each
-    row naming the parts that would complete it."""
-    from .server import OPERATIONS
-
-    picked = {str(i) for i in verbs.picked_ids(part)}
-    others = [str(i) for i in _part_ids(project, geometry, where) if str(i) not in picked]
-    rows = []
-    for op in _rows_of(OPERATIONS):
-        if op.id not in verbs.TOGETHER[where] or op.id in taken or op.id in verbs.UNOFFERED:
+    held = dict.fromkeys(projects.kind_of(obj) for _name, obj in project.items())
+    counts = {kind: sum(projects.kind_of(obj) == kind for _name, obj in project.items())
+              for kind in held}
+    # a geometry one of the objects is on, with another picked in its place
+    away = {linked_geometry(project, name) for name, kind in zip(names, kinds, strict=True)
+            if 'geometry' in _BESIDE.get(kind, ())} - {None, *names}
+    found = []
+    for kind in held:
+        if counts[kind] <= kinds.count(kind):
             continue
-        row = _op_row(op, part=True)
-        row['candidates'] = others
-        row['ready'] = bool(others)
-        if not others:
-            row['reason'] = f'The geometry has no other {where} for this'
-        rows.append(row)
-    if not rows:
-        return None
-    return {'kinds': [projects.kind_of(project[geometry])],
-            'parts': [where] * (len(picked) + 1), 'rows': rows}
+        joined = [*kinds, kind]
+        if (kind == 'geometry' and away
+                or any(kind in _BESIDE.get(one, ()) for one in kinds) and kind not in kinds
+                or len(joined) == 2 and tuple(sorted(joined)) in JOINT
+                or any(op.id not in verbs.PARTS and op.id not in verbs.UNOFFERED
+                       and op.id not in _ONE_TYPE and not _takes_anything(op)
+                       and _kinds_fit(op, joined) for op in _rows_of(OPERATIONS))):
+            found.append(kind)
+    return found
 
 
 def action_table(project: Any, objects: list[str], records: dict[str, list[int]],
                  part: dict[str, Any] | None = None,
                  residual: Iterable[str] = ()) -> dict[str, Any]:
-    """`{'columns': [...]}`: the selection's column first, then one for each
-    object that could be added, then one for any object at all. `residual`
-    names the objects whose Residual item is picked (`tree.residual_picks`),
+    """`{'kinds': [kind, ...], 'rows': [row, ...], 'more': [kind, ...]}`: what the objects
+    picked can do together, and the kinds of object that could be picked with them for more.
+    `parts` is added when parts of a geometry are picked, their kind once for each.
+    `residual` names the objects whose Residual item is picked (`tree.residual_picks`),
     taken out of `records`."""
-    verbs_of = {name: projects.verbs_of(project, name) for name, _obj in project.items()}
-    every: list[Chosen] = [(name, projects.kind_of(obj), verbs_of[name]) for name, obj in project.items()]
-    by_name = {c[0]: c for c in every}
-    chosen = [by_name[name] for name in objects]
-    by_kind: dict[str, list[Chosen]] = {}
-    for item in every:
-        by_kind.setdefault(item[1], []).append(item)
-    current = _current(project, chosen, records, part, frozenset(residual))
-    columns = [current]
+    chosen: list[Chosen] = [(name, projects.kind_of(project[name]),
+                             projects.verbs_of(project, name)) for name in objects]
+    table = _current(project, chosen, records, part, frozenset(residual))
     where = verbs.part_key(part)
-    if chosen and where:
-        # a part picked pairs with another of its kind, not with other objects
-        taken = {row['id'] for row in current['rows'] if row.get('ready')}
-        together = (_together_column(project, objects[0], part, where, taken)
-                    if where in verbs.TOGETHER and len(objects) == 1 else None)
-        return {'columns': [current, *([together] if together else [])]}
-    if chosen:
-        taken = {row['id'] for row in current['rows']}
-        columns += _partner_columns(project, chosen, taken, by_kind)
-        others = [name for name in by_name if name not in objects]
-        if len(objects) == 1:
-            columns.append({'kinds': [*current['kinds'], '*'],
-                            'rows': [_needs(_row('self.link', 'Link', 'self'), 'other object', others)]})
-    return {'columns': columns}
+    if where:
+        # a part picked goes with others of its kind in the same geometry, not with objects
+        more = [where] if (where in verbs.TOGETHER and len(objects) == 1
+                           and _part_count(project, objects[0], where) > len(verbs.picked_ids(part))
+                           ) else []
+    else:
+        more = _more(project, table['kinds'], objects) if chosen else []
+    return {**table, 'more': more}
+
+
+def _part_count(project: Any, geometry: str, where: str) -> int:
+    """How many parts of a kind the tree lists: the solids that stand as parts, or the
+    element groups."""
+    from hertzforge.core import solids
+
+    held = project[geometry]
+    return len(solids.top_level(held)) if where == 'solid' else len(held.group_id)

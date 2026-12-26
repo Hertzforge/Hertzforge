@@ -41,26 +41,19 @@ def _takes(param: Param, kind: str, verbs: list[str]) -> bool:
 
 
 def _fill(op: Operation, chosen: list[tuple[str, str, list[str]]]) -> dict[str, str] | None:
-    """The object params `chosen` [(name, kind, verbs)] fill; None when they cannot. A
-    geometry selected beside data is the stage the data is shown on, so one no param takes
-    may stand by. That is the one way this differs from `action_table._kinds_fit`, which
-    asks of types alone, with no objects yet to stand by."""
+    """The object params `chosen` [(name, kind, verbs)] fill, every one of them used; None
+    when they cannot. `selection.fill` adds the objects an operation reads without a param."""
     order = _placed(_object_params(op), chosen, lambda p, c: _takes(p, c[1], c[2]))
-    if order is not None:
-        return {p.name: c[0] for p, c in zip(order, chosen, strict=True)}
-    stage = [c for c in chosen if c[1] == 'geometry']
-    if len(stage) == 1 and len(chosen) > 1:
-        return _fill(op, [c for c in chosen if c is not stage[0]])
-    return None
-
-
+    if order is None:
+        return None
+    return {p.name: c[0] for p, c in zip(order, chosen, strict=True)}
 
 
 def actions(project: Any, objects: list[str], records: dict[str, list[int]],
             part: dict[str, Any] | None = None,
             residual: Any = ()) -> dict[str, Any]:
     """What `objects` can take, as the action table beside the tree
-    (`action_table`): `{'table': {'columns': [...]}}`. `residual` names the
+    (`action_table`): `{'table': {'kinds', 'rows', 'more', 'parts'?}}`. `residual` names the
     objects whose Residual item is picked."""
     from .action_table import action_table
 

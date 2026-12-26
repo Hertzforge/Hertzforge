@@ -148,7 +148,7 @@
 		</section>
 		{#if reports.length}
 			<section class="block">
-				<h2 class="eyebrow">In the project</h2>
+				<h2 class="eyebrow">In the Project</h2>
 				<div class="choices" role="radiogroup" aria-label="Report" data-testid="report-list">
 					{#each reports as name (name)}
 						<button class="choice" role="radio" aria-checked={r.name === name} class:on={r.name === name} data-testid="report-{name}" onclick={() => r.show(name)}>
@@ -180,8 +180,8 @@
 							<ul class="owed">{#each r.held.index as entry (entry.name)}<li>{entry.name}: {entry.status}</li>{/each}</ul>
 						{/if}
 						<div class="row">
-							<button class="btn sm danger" data-testid="report-anyway" onclick={() => r.anyway()} disabled={r.busy !== null}>{{ export: 'Export anyway', print: 'Print anyway', issue: 'Issue anyway' }[r.held.act]}</button>
-							<button class="btn ghost sm" onclick={() => (r.held = null)}>Not yet</button>
+							<button class="btn sm danger" data-testid="report-anyway" onclick={() => r.anyway()} disabled={r.busy !== null}>{{ export: 'Export Anyway', print: 'Print Anyway', issue: 'Issue Anyway' }[r.held.act]}</button>
+							<button class="btn ghost sm" onclick={() => (r.held = null)}>Cancel</button>
 						</div>
 					</div>
 				{/if}
@@ -220,7 +220,7 @@
 		{#if ed}
 			<section class="block pane" data-testid="report-pane" aria-label="Selection">
 				{#if !block}
-					<h2 class="eyebrow">This report</h2>
+					<h2 class="eyebrow">This Report</h2>
 					<label class="lbl" for="report-title">Title</label>
 					<input id="report-title" class="field" value={ed.title} data-testid="report-title"
 						onchange={(e) => r.operate('title', { value: e.currentTarget.value })} />
@@ -273,10 +273,12 @@
 					{#each ed.insert as [kind, label] (kind)}<option value={kind}>{label}</option>{/each}
 				</select>
 				<button class="btn sm" data-testid="report-insert" onclick={insert} disabled={r.busy !== null}>Insert</button>
+				{#if block}
 				<span class="sep"></span>
-				<button class="btn ghost sm" data-testid="report-up" onclick={() => move(-1)} disabled={!block || block.index === 0 || r.busy !== null}>Move Up</button>
-				<button class="btn ghost sm" data-testid="report-down" onclick={() => move(1)} disabled={!block || block.index >= ed.blocks - 1 || r.busy !== null}>Move Down</button>
-				<button class="btn ghost sm danger" data-testid="report-delete" onclick={() => block && r.operate('remove', { at: block.index })} disabled={!block || r.busy !== null}>Delete</button>
+				<button class="btn ghost sm" data-testid="report-up" onclick={() => move(-1)} disabled={block.index === 0 || r.busy !== null} title={block.index === 0 ? 'It is the first block.' : undefined}>Move Up</button>
+				<button class="btn ghost sm" data-testid="report-down" onclick={() => move(1)} disabled={block.index >= ed.blocks - 1 || r.busy !== null} title={block.index >= ed.blocks - 1 ? 'It is the last block.' : undefined}>Move Down</button>
+				<button class="btn ghost sm danger" data-testid="report-delete" onclick={() => block && r.operate('remove', { at: block.index })} disabled={r.busy !== null}>Remove</button>
+				{/if}
 			</div>
 		{/if}
 		{#if r.page}
@@ -399,7 +401,7 @@
 
 	.error {
 		font-size: var(--text-xs);
-		color: var(--danger, #d55e00);
+		color: var(--amber-2);
 	}
 
 	.pad {

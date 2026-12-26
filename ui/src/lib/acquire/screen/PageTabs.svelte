@@ -25,7 +25,6 @@
 	let menuBtn = $state<HTMLElement | null>(null);
 	let adding = $state(false);
 	let menuOpen = $state(false);
-	let removing = $state(false);
 	let blocked = $state(false);
 	let tablist = $state<HTMLElement | null>(null);
 
@@ -91,7 +90,6 @@
 
 	function closeMenu() {
 		menuOpen = false;
-		removing = false;
 	}
 </script>
 
@@ -156,19 +154,10 @@
 
 {#if menuOpen}
 	<Popover anchor={menuBtn} label="Page menu" menu align="end" up testid="page-menu-pop" onclose={closeMenu}>
-		{#if removing}
-			<div class="ws-confirm" role="alert" data-testid="page-remove-confirm">
-				<span>Remove "{page.name}" and its plots?</span>
-				<span class="ws-row">
-					<button class="btn sm" role="menuitem" data-testid="page-remove-yes" onclick={() => (closeMenu(), screen.removePage(page.id))}>Remove</button>
-					<button class="btn ghost sm" role="menuitem" onclick={() => (removing = false)}>Keep</button>
-				</span>
-			</div>
-		{:else}
 			<MenuItem label="Rename" keys="F2" testid="page-rename" onclick={() => (closeMenu(), startRename(page.id))} />
 			<MenuItem label="Move Left" disabled={screen.pages[0]?.id === page.id} onclick={() => screen.movePage(page.id, -1)} />
 			<MenuItem label="Move Right" disabled={screen.pages[screen.pages.length - 1]?.id === page.id} onclick={() => screen.movePage(page.id, 1)} />
-			<MenuItem label="Remove Page" danger testid="page-remove" disabled={!screen.canRemovePage} reason="The last page stays." onclick={() => (removing = true)} />
+			<MenuItem label="Remove Page" danger testid="page-remove" disabled={!screen.canRemovePage} reason="The last page stays." onclick={() => (closeMenu(), screen.removePage(page.id))} />
 			<hr class="ws-sep" />
 			<div class="ws-mh">Grid</div>
 			{#each GRID_SIZES as n (n)}
@@ -182,8 +171,7 @@
 			{#if hasTime}
 				<hr class="ws-sep" />
 				<MenuItem kind="check" label="Link Time Axes" checked={page.linkTime} testid="page-link-time" onclick={() => screen.setLinkTime(!page.linkTime)} />
-			{/if}
-			{#if onpopout}
+				{#if onpopout}
 				<hr class="ws-sep" />
 				<MenuItem label="Open in a New Window" testid="page-popout" onclick={popout} />
 			{/if}

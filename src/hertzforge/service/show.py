@@ -6,18 +6,22 @@ the combination means something. `project.show` answers that from the
 operations the service already has, so the shell draws a selection the
 way a result is drawn.
 
+Only the objects selected are drawn or read (`selection`): a shape set alone is
+its mode table, and animates on the geometry selected with it; the arrows and
+sensors on a geometry are those of a channel table selected with it.
+
 One object: a geometry draws; a data object is its waterfall, or the
-records picked as curves; a shape set is its modes on the geometry of its
-group (or the active one) with its mode table, or the table and its MAC
-against itself without one; a channel table and matched modes are their
-tables. Two together: data on a geometry animates it (a shape set's modes;
+records picked as curves; a shape set is its mode table, its MAC against
+itself or its values; a channel table and matched modes are their
+tables. Together: data on a geometry animates it (a shape set's modes;
 a time history played back sample by sample; an FRF's or a spectrum's
 operating deflection shape at its loudest line; a PSD's envelope); a
 channel table on a geometry marks its channels; two shape sets give their
-MAC; a measurement beside its requirement gives the comparison's spectra;
-two PSDs overlay. Data objects on one abscissa (frequency, time) are drawn
-together to be compared, the records picked in each when any are. Anything
-else shows each object on its own, and the note says what was left out.
+MAC, which animates on their geometry selected with them; a measurement beside
+its requirement gives the comparison's spectra; two PSDs overlay. Data objects on
+one abscissa (frequency, time) are drawn together to be compared, the records
+picked in each when any are. Anything else shows each object on its own, and the
+note says what was left out.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from . import views as v
 from .mesh import drawn_mesh, shown_mesh
 from .parsing import picks_text
 from .protocol import ProtocolError, core_refusals, refused
+from .selection import apart, linked_geometry, stage_for
 
 
 def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
@@ -55,13 +60,6 @@ def _is_data(obj: Any) -> bool:
     from hertzforge.core.data import DataArray
 
     return isinstance(obj, DataArray)
-
-
-def _geometry_for(project: Any, name: str) -> str | None:
-    """The geometry an object is drawn on: its group's, else the active
-    one, else the only one (`Project.geometry_for`)."""
-    found = project.geometry_for(name)
-    return found[0] if found else None
 
 
 #: how the window reads data, kept across selections: the stage or the flat plot, the
@@ -102,30 +100,29 @@ def _table_views(table: Any, prefs: dict[str, Any]) -> tuple[list[str], str | No
 #: past this many shape values the table is not offered
 SHAPE_VALUES_CELL_LIMIT = 1_000_000
 
-#: a lone shape set's own DOFs are marked with arrows up to this many: a
+#: a shape set's own DOFs are marked with arrows up to this many: a
 #: measured set has a few dozen, a finite element set hundreds of thousands,
 #: and an arrow on every node of a mesh says nothing
 ARROW_DOF_LIMIT = 2_000
 
 #: where a shape set's values are read: every DOF, or a channel choice of the
-#: table in its group
+#: table selected with it
 VALUES_CHOICES = {'all': 'All DOFs', 'control': 'Control channels', 'reference': 'References',
                   'response': 'Responses', 'monitor': 'Monitors'}
 
 VALUES_FORMS = ('shapes', 'response', 'reference')
 
 
-def _table_on(project: Any, geometry_name: str) -> tuple[str, Any] | None:
-    """(name, table) of the first channel table drawn on a geometry: the
-    one in its object group, else the one the active geometry serves."""
+def _picked_table(project: Any, objects: list[str]) -> tuple[str, Any] | None:
+    """(name, table) of the one channel table selected; None for none, or for several."""
     from hertzforge.core.channel_table import ChannelTable
 
-    for name, obj in project.items():
-        if isinstance(obj, ChannelTable):
-            found = project.geometry_for(name)
-            if found is not None and found[0] == geometry_name:
-                return name, obj
-    return None
+    found = [name for name in objects if isinstance(project[name], ChannelTable)]
+    return (found[0], project[found[0]]) if len(found) == 1 else None
+
+
+def _of_type(project: Any, objects: list[str], cls: Any) -> list[str]:
+    return [name for name in objects if isinstance(project[name], cls)]
 
 
 def _home(project: Any, views: list[dict], objects: list[str]) -> None:
@@ -142,26 +139,32 @@ def _home(project: Any, views: list[dict], objects: list[str]) -> None:
 
 
 def _stage_geometry(project: Any, objects: list[str]) -> str | None:
-    """The geometry the selection's stage is drawn on: the geometry
-    selected, else the first object's."""
+    """The geometry the selection's stage is drawn on: the one selected, or of several
+    the one the first shape set goes with. None when no geometry is selected."""
     from hertzforge.core.geometry import Geometry
+    from hertzforge.core.shapes import ShapeSet
 
-    for name in objects:
-        if isinstance(project[name], Geometry):
-            return name
-    return _geometry_for(project, objects[0]) if objects else None
+    stages = _of_type(project, objects, Geometry)
+    if len(stages) > 1:
+        for name in _of_type(project, objects, ShapeSet):
+            found = stage_for(project, name, objects)
+            if found is not None:
+                return found
+    return stages[0] if stages else None
 
 
-def _values_view(project: Any, name: str, shapes: Any, prefs: dict[str, Any]
-                 ) -> tuple[dict | None, list[str]]:
-    """A lone shape set's values table at the DOFs and in the form the
-    bar's two drop-downs say (`core.tables.shape_values` through
-    `Project._shape_dofs`), or None and why."""
+def _values_view(project: Any, name: str, shapes: Any, prefs: dict[str, Any],
+                 table: str | None = None) -> tuple[dict | None, list[str]]:
+    """A shape set's values table in the form the bar's drop-down says, at every DOF or, with
+    the channel `table` selected beside it, at the choice of its channels the other says
+    (`core.tables.shape_values` through `Project._shape_dofs`); or None and why."""
     from hertzforge.core.tables import shape_values
 
     choice, form = prefs['values_dofs'], prefs['values_form']
+    if table is None or choice not in _values_choices(project[table]):
+        choice = 'all'
     try:
-        dofs = project._shape_dofs(name, None if choice == 'all' else choice)
+        dofs = project._shape_dofs(name, None if choice == 'all' else choice, table)
         headers, rows = shape_values(shapes, dofs, form)
     except ValueError as why:
         return None, [f'shape values: {why}']
@@ -177,18 +180,9 @@ def _values_view(project: Any, name: str, shapes: Any, prefs: dict[str, Any]
     return v.table(title, headers, rows), notes
 
 
-def _marked_table(project: Any, objects: list[str], geometry_name: str
-                  ) -> tuple[tuple[str, Any] | None, bool]:
-    """(the channel table whose channels are marked on the stage, whether it was picked
-    with the geometry): a table selected beside the geometry, linked with it or not, whose
-    arrows are then always drawn; else the table drawn on the geometry (`_table_on`)."""
-    from hertzforge.core.channel_table import ChannelTable
-
-    if len(objects) == 2 and geometry_name in objects:
-        other = objects[1] if objects[0] == geometry_name else objects[0]
-        if isinstance(project[other], ChannelTable):
-            return (other, project[other]), True
-    return _table_on(project, geometry_name), False
+def _values_choices(table: Any) -> list[str]:
+    """Where a shape set's values can be read with this channel table selected beside it."""
+    return ['all', *(c for c in table.choices() if c in VALUES_CHOICES and c != 'all')]
 
 
 def _arrow_role(table: Any, prefs: dict[str, Any]) -> str:
@@ -215,7 +209,7 @@ def _arrow_dofs(project: Any, objects: list[str], table: tuple[str, Any] | None,
     """The DOFs the arrows mark and whether each points in: the channel
     table's channels in `role` (`ChannelTable.chosen`), or the rows `only` when channels
     are picked inside it, a force or a drive pointing in,
-    else a lone shape set's DOFs when it has no more than `ARROW_DOF_LIMIT` of them."""
+    else the selected shape set's DOFs when it has no more than `ARROW_DOF_LIMIT` of them."""
     from hertzforge.core.report import EXCITATION_QUANTITIES
     from hertzforge.core.shapes import ShapeSet
 
@@ -225,8 +219,9 @@ def _arrow_dofs(project: Any, objects: list[str], table: tuple[str, Any] | None,
         rows = [i for i in (obj.chosen(role) if only is None else only)
                 if str(obj['node'][i]).strip() and str(obj['direction'][i]).strip()]
         return [strings[i] for i in rows], [types[i] in EXCITATION_QUANTITIES for i in rows]
-    if len(objects) == 1 and isinstance(project[objects[0]], ShapeSet):
-        dofs = project[objects[0]].coordinate
+    sets = _of_type(project, objects, ShapeSet)
+    if len(sets) == 1:
+        dofs = project[sets[0]].coordinate
         if len(dofs) <= ARROW_DOF_LIMIT:
             return [str(dof) for dof in dofs], []
     return [], []
@@ -238,14 +233,15 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
     geometry's coordinates: the arrows as solids that stay put (`arrows` on the
     `shape3d`) as `project.dof_arrows` draws them, the sensors as solids
     that move with their nodes (`bodies`) as `project.sensors` draws
-    them. A channel table picked with a geometry always has its arrows drawn, for
-    the channels `prefs.arrow_role` chooses, or for the channels picked inside the table
+    them, both for the channel table selected with the geometry. A table and a geometry
+    selected and nothing else always have the arrows drawn, for the channels `prefs.arrow_role` chooses, or for the channels picked inside the table
     when some are. Returns the notes."""
     stages = [view for view in views if view.get('view') == 'shape3d']
     geometry_name = _stage_geometry(project, objects) if stages else None
     if geometry_name is None:
         return []
-    table, picked = _marked_table(project, objects, geometry_name)
+    table = _picked_table(project, objects)
+    picked = table is not None and len(objects) == 2
     if not (prefs['arrows'] or picked or prefs['sensors']):
         return []
     from hertzforge.core.geometry import point_extent
@@ -417,6 +413,113 @@ def _truncation(project: Any, views: list[dict], objects: list[str], prefs: dict
     return [said]
 
 
+def _shapes_shown(project: Any, name: str, picks: list[int],
+                  prefs: dict[str, Any] | None = None, geometry: str | None = None,
+                  table: str | None = None) -> tuple[list[dict], list[str]]:
+    """A shape set's views, one at a time, its verb in the action table choosing. Alone: the
+    mode table, the auto-MAC or the values, which a channel `table` selected with it reads
+    at its channels. On the `geometry` selected with it: the modes animated, or the auto-MAC
+    with the stage its squares animate, which the shell draws once one is picked. Modes
+    picked in the tree limit every view to those modes."""
+    from .ops_project import _shape_view, mac_views
+
+    obj = project[name]
+    prefs = {**PREFS, **(prefs or {})}
+    picked = sorted({int(i) for i in picks if 0 <= int(i) < obj.num_shapes})
+    count = int(obj.num_shapes) * len(obj.coordinate)
+    notes = [f'mode {picked[0] + 1} picked' if len(picked) == 1 else
+             f'{len(picked)} modes picked'] if picked else []
+    offered = ('animate', 'mac') if geometry else ('values',) if table else ('table', 'mac',
+                                                                              'values')
+    frame = prefs['shape_view'] if prefs['shape_view'] in offered else offered[0]
+    if frame == 'animate':
+        return [_shape_view(project, name, geometry, picked or None)], notes
+    if frame == 'mac':
+        paired = mac_views(project, name, name, picked or None, picked or None, geometry)
+        selected = next((view for view in paired if view['view'] == 'shape3d'), None)
+        matrix = [view for view in paired if view['view'] == 'matrix']
+        if selected is None:
+            return matrix, notes
+        # a square picked animates its row mode with its column mode overlaid;
+        # the shell leaves the overlay off on the diagonal
+        stage = _shape_view(project, name, geometry, picked or None)
+        stage['overlays'] = selected['overlays']
+        stage['overlay_phase'] = selected['overlay_phase']
+        return [stage, *matrix], notes
+    if frame == 'values' and count > SHAPE_VALUES_CELL_LIMIT:
+        notes.append(f'{count:,} shape values, too many for a table')
+        frame = 'table'
+    if frame == 'table':
+        (listed,) = _run(project, 'project.table', object=name)
+        if picked and len(listed['rows']) == obj.num_shapes:
+            listed['rows'] = [listed['rows'][k] for k in picked]
+            if 'edit' in listed:
+                listed['edit']['rows'] = [k + 1 for k in picked]
+        return [listed], notes
+    values, said = _values_view(project, name, obj, prefs, table)
+    notes += said
+    if values is None:
+        return [], notes
+    if picked and len(values['columns']) == obj.num_shapes + 1:
+        keep = [0] + [k + 1 for k in picked]
+        values['columns'] = [values['columns'][i] for i in keep]
+        values['rows'] = [[row[i] for i in keep] for row in values['rows']]
+    elif picked and len(values['rows']) == obj.num_shapes:
+        values['rows'] = [values['rows'][k] for k in picked]
+    return [values], notes
+
+
+def _matched_stages(project: Any, objects: list[str]) -> tuple[str, str, str] | None:
+    """(the matched modes, the first set's geometry, the second's) when the selection is a
+    Matched Modes object with every geometry its two sets are on; None for anything else."""
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.core.matches import MatchedModes
+    from hertzforge.core.shapes import ShapeSet
+
+    matched, stages = (_of_type(project, objects, cls) for cls in (MatchedModes, Geometry))
+    if len(matched) != 1 or not stages or len(objects) != 1 + len(stages):
+        return None
+    held = project[matched[0]]
+    if not all(isinstance(project.get(name), ShapeSet) for name in (held.first, held.second)):
+        return None
+    homes = [stage_for(project, name, objects) for name in (held.first, held.second)]
+    if None in homes or set(homes) != set(stages):
+        return None
+    return matched[0], homes[0], homes[1]
+
+
+def _matched_shown(project: Any, name: str, picks: list[int],
+                   homes: tuple[str, str] | None = None) -> tuple[list[dict], list[str]]:
+    """Matched modes: the table of pairs, and on the geometries `homes` selected with them
+    the pairs overlaid, each second-set mode over its first-set mode.
+    Pairs picked in the tree are the ones drawn and listed."""
+    from .mode_pairs import matched_stage
+
+    obj = project[name]
+    picked = sorted({int(i) for i in picks if 0 <= int(i) < len(obj.pairs)})
+    table = _run(project, 'project.table', object=name)
+    if picked and table and len(table[0]['rows']) == len(obj.pairs):
+        table[0]['rows'] = [table[0]['rows'][k] for k in picked]
+        if 'edit' in table[0]:
+            table[0]['edit']['rows'] = [k + 1 for k in picked]
+    notes = [f'pair {picked[0] + 1} picked' if len(picked) == 1 else
+             f'{len(picked)} pairs picked'] if picked else []
+    pairs = [obj.pairs[k] for k in picked] if picked else list(obj.pairs)
+    if homes is None or not pairs:
+        return table, notes
+    # a second set on a geometry of its own is drawn there, laid over the first's
+    two = homes[0] != homes[1]
+    try:
+        compared = project.compared_sets(obj.first, obj.second)[:2] if two else None
+    except ValueError:
+        compared = None
+    stage = matched_stage(project[homes[0]], f'{obj.first} and {obj.second} matched',
+                          project[obj.first], project[obj.second], pairs, obj.second,
+                          column_geometry=project[homes[1]] if two else None,
+                          compared=compared)
+    return [stage, *table], notes
+
+
 def _alone(project: Any, name: str, picks: list[int],
            prefs: dict[str, Any] | None = None) -> tuple[list[dict], list[str]]:
     """One object as the window shows it; (views, notes)."""
@@ -429,58 +532,7 @@ def _alone(project: Any, name: str, picks: list[int],
     if isinstance(obj, Geometry):
         return _run(project, 'project.view_geometry', geometry=name), []
     if isinstance(obj, ShapeSet):
-        # a lone set's views, one at a time, its verb in the action table
-        # choosing: on its geometry the modes animate, unless the shell asks
-        # for the mode list, the auto-MAC or the values. The auto-MAC brings
-        # the stage its squares animate, which the shell draws once one is
-        # picked. Modes picked in the tree limit every view to those modes.
-        from .ops_project import _shape_view, mac_views
-
-        prefs = {**PREFS, **(prefs or {})}
-        geometry = _geometry_for(project, name)
-        picked = sorted({int(i) for i in picks if 0 <= int(i) < obj.num_shapes})
-        count = int(obj.num_shapes) * len(obj.coordinate)
-        notes = [f'mode {picked[0] + 1} picked' if len(picked) == 1 else
-                 f'{len(picked)} modes picked'] if picked else []
-        frame = prefs['shape_view'] or 'animate'
-        if frame == 'animate' and geometry is None:
-            frame = 'table'
-        if frame == 'values' and count > SHAPE_VALUES_CELL_LIMIT:
-            notes.append(f'{count:,} shape values, too many for a table')
-            frame = 'table'
-        views: list[dict] = []
-        if frame == 'animate':
-            views.append(_shape_view(project, name, geometry, picked or None))
-        if frame == 'mac':
-            paired = mac_views(project, name, name, picked or None, picked or None)
-            selected = next((view for view in paired if view['view'] == 'shape3d'), None)
-            if selected is not None:
-                # a square picked animates its row mode with its column mode overlaid;
-                # the shell leaves the overlay off on the diagonal
-                stage = _shape_view(project, name, geometry, picked or None)
-                stage['overlays'] = selected['overlays']
-                stage['overlay_phase'] = selected['overlay_phase']
-                views.append(stage)
-            views += [view for view in paired if view['view'] == 'matrix']
-        if frame == 'table':
-            (table,) = _run(project, 'project.table', object=name)
-            if picked and len(table['rows']) == obj.num_shapes:
-                table['rows'] = [table['rows'][k] for k in picked]
-                if 'edit' in table:
-                    table['edit']['rows'] = [k + 1 for k in picked]
-            views.append(table)
-        if frame == 'values':
-            table, said = _values_view(project, name, obj, prefs)
-            notes += said
-            if table is not None:
-                if picked and len(table['columns']) == obj.num_shapes + 1:
-                    keep = [0] + [k + 1 for k in picked]
-                    table['columns'] = [table['columns'][i] for i in keep]
-                    table['rows'] = [[row[i] for i in keep] for row in table['rows']]
-                elif picked and len(table['rows']) == obj.num_shapes:
-                    table['rows'] = [table['rows'][k] for k in picked]
-                views.append(table)
-        return views, notes
+        return _shapes_shown(project, name, picks, prefs)
     if isinstance(obj, ChannelTable):
         # the table itself, typed into, with the Control column of the
         # picked loop, or one of that loop's transformations in its place
@@ -496,37 +548,7 @@ def _alone(project: Any, name: str, picks: list[int],
         headers, rows = transformation_table(obj, environment, form)
         return [v.table(f'{name}: {environment}, {form} transformation', headers, rows)], notes
     if isinstance(obj, MatchedModes):
-        # the pairs overlaid on the first set's geometry, each second-set mode over its
-        # first-set mode, and the table of pairs beside them (Brandon, 2026-11-14); pairs
-        # picked in the tree are the ones drawn and listed
-        from .mode_pairs import matched_stage
-
-        picked = sorted({int(i) for i in picks if 0 <= int(i) < len(obj.pairs)})
-        table = _run(project, 'project.table', object=name)
-        if picked and table and len(table[0]['rows']) == len(obj.pairs):
-            table[0]['rows'] = [table[0]['rows'][k] for k in picked]
-            if 'edit' in table[0]:
-                table[0]['edit']['rows'] = [k + 1 for k in picked]
-        notes = [f'pair {picked[0] + 1} picked' if len(picked) == 1 else
-                 f'{len(picked)} pairs picked'] if picked else []
-        pairs = [obj.pairs[k] for k in picked] if picked else list(obj.pairs)
-        sets = [project.get(obj.first), project.get(obj.second)]
-        if not all(isinstance(found, ShapeSet) for found in sets) or not pairs:
-            return table, notes
-        geometry = _geometry_for(project, obj.first)
-        if geometry is None:
-            return table, [*notes, f'{obj.first} is on no geometry, so the pairs are not drawn']
-        # a second set on a geometry of its own is drawn there, laid over the first's
-        other = project.geometry_for(obj.second)
-        apart = other is not None and other[1] is not project[geometry]
-        try:
-            compared = project.compared_sets(obj.first, obj.second)[:2] if apart else None
-        except ValueError:
-            compared = None
-        stage = matched_stage(project[geometry], f'{obj.first} and {obj.second} matched',
-                              sets[0], sets[1], pairs, obj.second,
-                              column_geometry=other[1] if apart else None, compared=compared)
-        return [stage, *table], notes
+        return _matched_shown(project, name, picks)
     from hertzforge.core.photos import Photos
     from hertzforge.core.sine import SineLevelSet, SineSweepSpecification
 
@@ -543,10 +565,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.data import TimeComparison
 
     if isinstance(obj, TimeComparison):
-        # its scores on its geometry, the stations picked under it in the tree drawn over each
-        # other, and every station on the stage
-        return _run(project, 'project.time_comparison', comparison=name,
-                    records=picks_text(sorted(set(picks))) if picks else ''), []
+        return _comparison_shown(project, name, picks), []
     if _is_data(obj):
         prefs = {**PREFS, **(prefs or {})}
         component = prefs['component']
@@ -578,7 +597,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.report import Report
 
     if isinstance(obj, ElementShapeSet):
-        return _element_stage(project, name, picks, _coloring_of(name, prefs))
+        return _element_table(name, obj, picks)
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -586,6 +605,27 @@ def _alone(project: Any, name: str, picks: list[int],
             v.row('Blocks', float(blocks), '', 'info'),
             v.row('Edited in', 'the Report workspace', None, 'info')])], []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
+
+
+def _comparison_shown(project: Any, name: str, picks: list[int], geometry: str = '',
+                      fem: str = '') -> list[dict]:
+    """A saved time comparison: the stations picked under it in the tree drawn over each
+    other, every station on the stage, its scores, and on the test's `geometry` selected with
+    it the scores there, over the model `fem` when that is selected too."""
+    return _run(project, 'project.time_comparison', comparison=name, geometry=geometry, fem=fem,
+                records=picks_text(sorted(set(picks))) if picks else '')
+
+
+def _element_table(name: str, held: Any, picks: list[int]) -> tuple[list[dict], list[str]]:
+    """A strain/stress set selected without its geometry: the modes it holds, those picked in
+    the tree or every one, and how much it was read at."""
+    from .ops_element_shapes import size_rows
+
+    picked = sorted({int(i) for i in picks if 0 <= int(i) < held.num_shapes})
+    rows = [[str(k + 1), f'{held.frequency[k]:.4f}', f'{100.0 * held.damping[k]:.3f}']
+            for k in picked or range(held.num_shapes)]
+    return [v.table(name, ['Mode', 'Frequency [Hz]', 'Damping [%]'], rows),
+            v.reading(f'{name}: what it holds', size_rows(held))], []
 
 
 def _sine(project: Any, spec_name: str | None, levels_name: str | None,
@@ -887,12 +927,28 @@ def _none_matched(first: str, second: str, homes: Any, error: Any
             [f'{error}. Project sets the node match tolerance'])
 
 
-def _mac(project: Any, first: str, second: str, geometry: str | None,
+def _mac_stages(project: Any, sets: list[str], stages: list[str]) -> tuple[str, ...] | None:
+    """The geometries two shape sets are compared on, of the `stages` selected with them:
+    none for two sets on one geometry, or that one, to draw the pairs on; and for sets on
+    two, both, since the comparison is made through them. None when what is selected is not
+    what the two are on."""
+    if apart(project, *sets):
+        homes = tuple(project.geometry_for(name)[0] for name in sets)
+        return homes if set(homes) == set(stages) else None
+    if not stages:
+        return ()
+    if len(stages) > 1 or any(stage_for(project, name, [*sets, *stages]) is None
+                              for name in sets):
+        return None
+    return (stages[0],)
+
+
+def _mac(project: Any, first: str, second: str, stages: tuple[str, ...],
          prefs: dict[str, Any], records: dict[str, list[int]] | None = None
          ) -> tuple[list[dict], list[str]]:
     """Two shape sets: their MAC, of the modes picked under each (every mode
     of a set picked whole), each axis ticked by its own frequencies,
-    and on a geometry the stage the matrix selects a pair on, the column
+    and on the geometry selected with them (`stages`) the stage the matrix selects a pair on, the column
     mode overlaid on the row mode (`mode_pairs.paired`). Sets on two
     geometries compare after projection onto the first's DOFs
     (`Project.comparison_mac`), and `prefs['projection']` animates the
@@ -909,12 +965,12 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
         raise refused(f'{first if not rows.num_shapes else second} has no modes')
     row_modes = picked_modes(rows, records.get(first))
     column_modes = picked_modes(columns, records.get(second))
-    homes = project.geometry_for(first), project.geometry_for(second)
-    apart = all(home is not None for home in homes) and homes[0][1] is not homes[1][1]
+    homes = [(name, project[name]) for name in stages]
+    two = len(stages) == 2
     notes: list[str] = []
     # how the pair is projected, and how far a node may be from its match, are Project's
     # (`Project.set_projection`): the MAC is drawn the way Project sets it
-    if apart and prefs.get('projection'):
+    if two and prefs.get('projection'):
         try:
             views = _run(project, 'project.projection_overlay', first=first, second=second,
                          first_modes=picks_text(records.get(first) or []),
@@ -923,7 +979,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
             if not isinstance(error.__cause__, NoNodeMatched):
                 raise
             # nothing to animate: answered as the comparison answers it, with how far off
-            return _mac(project, first, second, geometry, {**prefs, 'projection': False},
+            return _mac(project, first, second, stages, {**prefs, 'projection': False},
                         records)
     else:
         from hertzforge.core.shapes import cross_mac
@@ -944,7 +1000,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
                  else f'MAC of {first} Against {second}')
         matrix = v.matrix(title, mode_axis(first, rows, row_modes),
                           mode_axis(second, columns, column_modes), values, 'MAC', (0.0, 1.0))
-        if apart:
+        if two:
             # each set on its own geometry, the second's laid over the first's, both moving from
             # the start on the pair `opens` names
             views = paired(homes[0][1], matrix, rows, row_modes, columns, column_modes,
@@ -964,7 +1020,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
                 views.append(v.reading(said, _report_rows(
                     report, homes[0][1].units_defined and homes[1][1].units_defined)))
         else:
-            views = paired(None if geometry is None else project[geometry], matrix, rows,
+            views = paired(homes[0][1] if homes else None, matrix, rows,
                            row_modes, columns, column_modes)
     for name, shapes, modes in ((first, rows, row_modes), (second, columns, column_modes)):
         if len(modes) < shapes.num_shapes and not (name == second and first == second):
@@ -1074,6 +1130,13 @@ def _three_played(project: Any, objects: list[str], records: dict[str, list[int]
     return modal_motion_of(project, geometry, history, records.get(history, []), shapes)
 
 
+def _holds_modal(project: Any, name: str) -> bool:
+    """Whether a data object holds modal coordinates, which play through a shape set."""
+    from hertzforge.core.validate import modal_coordinate
+
+    return any(modal_coordinate(dof) is not None for dof in project[name].response_dof)
+
+
 class _ElementPick(NamedTuple):
     """An element shape set among the objects selected, and what it is drawn with
     (`_element_pick`)."""
@@ -1087,10 +1150,10 @@ class _ElementPick(NamedTuple):
 
 def _element_pick(project: Any, objects: list[str], part: dict[str, Any] | None
                   ) -> _ElementPick | None:
-    """The element shape set a selection draws: alone, with modal coordinates to play, or
-    with element groups of its geometry picked to color those alone. It holds the model and
-    the modes it was read from, so neither is picked too, and picking them changes nothing.
-    None when the selection draws something else."""
+    """The element shape set a selection draws on its geometry selected with it, with modal
+    coordinates to play when they are too, or element groups of the geometry picked to color
+    those alone. It names the modes it was read at, so the shape set need not be picked,
+    and picking it changes nothing. None when the selection draws something else."""
     from hertzforge.core.data import TimeHistory
     from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.geometry import Geometry
@@ -1112,12 +1175,10 @@ def _element_pick(project: Any, objects: list[str], part: dict[str, Any] | None
                                 or by_type[ShapeSet][0] != _element_source(project, name)):
         # mode shapes beside the set: each is drawn on its own
         return None
-    geometry = by_type.get(Geometry, [None])[0]
-    if geometry is not None:
-        found = project.geometry_for(name)
-        if found is None or found[0] != geometry:
-            return None
-    picked = picked_ids(part) if geometry and part and part_key(part) == 'group' else []
+    found = project.geometry_for(name)
+    if found is None or found[0] != by_type.get(Geometry, [None])[0]:
+        return None
+    picked = picked_ids(part) if part and part_key(part) == 'group' else []
     return _ElementPick(name, history, ', '.join(str(i) for i in picked))
 
 
@@ -1282,9 +1343,7 @@ def modal_motion_of(project: Any, geometry_name: str, data_name: str, picks: lis
 def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[int],
                   shapes_name: str | None = None, coloring: dict[str, Any] | None = None
                   ) -> tuple[list[dict], list[str]] | None:
-    """Modal coordinates played on a geometry through their shape set: the set selected
-    with them, or the one they came from
-    (`Project.modal_basis`). Each frame is the modes' shapes scaled by their values at that
+    """Modal coordinates played on a geometry through the shape set selected with them. Each frame is the modes' shapes scaled by their values at that
     sample and summed, by the shell, so the physical response is never formed
     (`deform.modal_deflection`). With `coloring` (`element_coloring`), an element shape
     set's elements are colored the same way: each mode's tensor is sent once, and the shell
@@ -1302,7 +1361,7 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     modal = [i for i in records if modal_coordinate(data.response_dof[i]) is not None]
     if not modal:
         return None
-    basis = shapes_name or project.modal_basis(data_name, modal)
+    basis = shapes_name
     if basis is None:
         said = (f'{data_name}: its records are modal coordinates; select their shape set too, '
                 'to play them')
@@ -1489,22 +1548,12 @@ def _modal_frf_records(data: Any, picks: list[int]) -> list[int] | None:
     return records
 
 
-def _linked_geometry(project: Any, name: str) -> str | None:
-    """The geometry an object is linked to (the one in its object group), by name."""
-    from hertzforge.core.geometry import Geometry
-
-    for member in project.object_group_of(name) or ():
-        if isinstance(project.get(member), Geometry):
-            return member
-    return None
-
-
 def _driven_selection(project: Any, objects: list[str], records: dict[str, list[int]]
                       ) -> tuple[str, str, str, list[int]] | None:
-    """(geometry, modal FRFs, channel table, the records read) when the selection is one
-    geometry, modal FRFs and one channel table, with or without the shape set the modal
-    FRFs are of: what shows the response to a force at the table's force reference. None
-    for anything else."""
+    """(geometry, modal FRFs, channel table, the records read) when the selection is modal
+    FRFs, the shape set they are of, the geometry it is drawn on and one channel table: what
+    shows the response to a force at the table's force reference. A table linked with another
+    geometry reads its force there, so that one is selected too. None for anything else."""
     from hertzforge.core.channel_table import ChannelTable
     from hertzforge.core.data import Frf
     from hertzforge.core.geometry import Geometry
@@ -1514,17 +1563,52 @@ def _driven_selection(project: Any, objects: list[str], records: dict[str, list[
         found = [name for name in objects if isinstance(project[name], cls)]
         return found[0] if len(found) == 1 else None
 
-    geometry, modal, table = only(Geometry), only(Frf), only(ChannelTable)
-    if not (geometry and modal and table) or len(objects) not in (3, 4):
+    modal, table, shapes = only(Frf), only(ChannelTable), only(ShapeSet)
+    if not (modal and table and shapes):
         return None
     read = _modal_frf_records(project[modal], records.get(modal, []))
-    if read is None:
+    if read is None or shapes != project.modal_basis(modal, read):
         return None
-    if len(objects) == 4:
-        shapes = only(ShapeSet)
-        if shapes is None or shapes != project.modal_basis(modal, read):
-            return None
-    return geometry, modal, table, read
+    geometry, home = stage_for(project, shapes, objects), linked_geometry(project, table)
+    stages = _of_type(project, objects, Geometry)
+    if geometry is None or set(stages) != {geometry, home or geometry}:
+        return None
+    return (geometry, modal, table, read) if len(objects) == 3 + len(stages) else None
+
+
+def _undriven(project: Any, objects: list[str], records: dict[str, list[int]]
+              ) -> tuple[list[dict], list[str]] | None:
+    """The note for modal FRFs, their shape set and its geometry selected with no channel
+    table: what is left to select for the response to a force. None for anything else."""
+    from hertzforge.core.data import Frf
+    from hertzforge.core.shapes import ShapeSet
+
+    data, sets = _of_type(project, objects, Frf), _of_type(project, objects, ShapeSet)
+    if len(objects) != 3 or len(data) != 1 or len(sets) != 1:
+        return None
+    read = _modal_frf_records(project[data[0]], records.get(data[0], []))
+    if (read is None or sets[0] != project.modal_basis(data[0], read)
+            or stage_for(project, sets[0], objects) is None):
+        return None
+    return [], [(f'{data[0]}: select a channel table with a force reference too, to see the '
+                 'response to that force')]
+
+
+def _on_the_one_geometry(project: Any, objects: list[str]) -> tuple[str | None, list[str]]:
+    """For a selection with no reading of its own: the one geometry selected, and the objects
+    drawn on it, so that each shape or strain set, matched modes or comparison is still on
+    the geometry picked for it. (None, []) with none or several geometries selected."""
+    from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.core.shapes import ShapeSet
+
+    stages = _of_type(project, objects, Geometry)
+    if len(stages) != 1:
+        return None, []
+    held = [name for name in objects
+            if isinstance(project[name], (ShapeSet, ElementShapeSet))
+            and stage_for(project, name, stages) is not None]
+    return (stages[0], held) if held else (None, [])
 
 
 def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
@@ -1553,7 +1637,7 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
 
     chosen = _driven_selection(project, objects, records)
     if chosen is None:
-        return None
+        return _undriven(project, objects, records)
     geometry_name, modal, table, read = chosen
     points = project.drive_points(table)
     if not points:
@@ -1642,7 +1726,7 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     # on a sparse test geometry over a finite element model put it at the model's node of
     # that number, or nowhere). It is drawn at the drawn node nearest that place and
     # rides it (`follow`).
-    home = _linked_geometry(project, table)
+    home = linked_geometry(project, table)
     on = geometry if home is None else project[home]
     hit = dof_arrow_vectors(on, [drive])[0]
     xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
@@ -1686,8 +1770,9 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     prefs = {**PREFS, **(prefs or {})}
     geometry, data = project[geometry_name], project[data_name]
     if _modal_frf_records(data, picks) is not None:
-        return [], [(f'{data_name}: its records are modal FRFs; select a channel table with a '
-                    'force reference too, to see the response to that force')]
+        return [], [(f'{data_name}: its records are modal FRFs; select their shape set and a '
+                    'channel table with a force reference too, to see the response to that '
+                    'force')]
     notes: list[str] = []
     flavor = 'ODS'
     envelope = False
@@ -1826,20 +1911,16 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         obj = project[other]
         picks = records.get(other, [])
         if isinstance(obj, ShapeSet):
-            from hertzforge.project import drawn_elsewhere
-
-            if drawn_elsewhere(project, other, geometry):
-                # not where the set's DOFs are: the projection onto it, not a drawing by number
-                from .ops_project import projection_views
-
-                return projection_views(project, other, geometry), []
-            return _run(project, 'project.mode_shapes', shapes=other, geometry=geometry), []
+            if stage_for(project, other, [geometry]) is None:
+                # not where the set's DOFs are: nothing is drawn there by number
+                return [_not_its_stage(project, other, geometry)], []
+            return _shapes_shown(project, other, picks, prefs, geometry)
         from hertzforge.core.data import TimeComparison
 
         if isinstance(obj, TimeComparison):
-            # its scores on the test's geometry, a point at each station (Score Map)
-            return _run(project, 'project.time_comparison_map', comparison=other,
-                        geometry=geometry), []
+            return _comparison_shown(project, other, picks, geometry), []
+        if (matched := _matched_stages(project, [first, second])) is not None:
+            return _matched_shown(project, other, picks, matched[1:])
         if isinstance(obj, ChannelTable):
             # the geometry alone; `_marks` draws the table's arrows over it
             return _run(project, 'project.view_geometry', geometry=geometry), []
@@ -1853,8 +1934,15 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
                 return _pattern(project, geometry, other, picks, prefs)
         return None
     if isinstance(a, ShapeSet) and isinstance(b, ShapeSet):
-        return _mac(project, first, second, _geometry_for(project, first),
-                    {**PREFS, **(prefs or {})}, records)
+        stages = _mac_stages(project, [first, second], [])
+        if stages is None:
+            return None
+        return _mac(project, first, second, stages, {**PREFS, **(prefs or {})}, records)
+    table, shapes = of(ChannelTable), of(ShapeSet)
+    if table is not None and shapes is not None:
+        if apart(project, shapes, table):
+            return None
+        return _shapes_shown(project, shapes, records.get(shapes, []), prefs, table=table)
     frf_name, set_name = of(Frf), of(ShapeSet)
     if frf_name is not None and set_name is not None:
         return _resynthesis(project, frf_name, set_name, records, {**PREFS, **(prefs or {})})
@@ -1884,18 +1972,50 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
     return _together(project, [first, second], records, {**PREFS, **(prefs or {})})
 
 
-def _compared(project: Any, objects: list[str], prefs: dict[str, Any]
-              ) -> tuple[list[dict], list[str]] | None:
-    """A geometry and two shape sets: their MAC and the pair it selects on
-    that geometry; None for any other three."""
+def _not_its_stage(project: Any, shapes: str, geometry: str) -> dict:
+    """A shape set and a geometry it is not linked with, picked together: why it is not drawn
+    there, and what to pick to bring it there."""
+    home = linked_geometry(project, shapes)
+    return v.reading(f'{shapes} is on {home}, not {geometry}', [
+        v.row('Not drawn', f'its DOFs are the nodes of {home}, and are not drawn on another '
+              'geometry by number', None, 'warn'),
+        v.row('To map it there', f'pick {home} too', None, 'info'),
+        v.row('If they go together', 'Link them', None, 'info')])
+
+
+def _on_geometries(project: Any, objects: list[str], records: dict[str, list[int]],
+                   prefs: dict[str, Any]) -> tuple[list[dict], list[str]] | None:
+    """What a selection of three or more with a geometry draws when it is not data to stack:
+    two shape sets and their geometry or geometries, their MAC and the pair it selects; a
+    shape set, its geometry and another, what Reduce would add on the other; matched modes
+    or a time comparison and two geometries. None for anything else."""
+    from hertzforge.core.data import TimeComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
-    geometries = [name for name in objects if isinstance(project[name], Geometry)]
-    sets = [name for name in objects if isinstance(project[name], ShapeSet)]
-    if len(geometries) != 1 or len(sets) != 2:
-        return None
-    return _mac(project, sets[0], sets[1], geometries[0], prefs)
+    stages, sets = _of_type(project, objects, Geometry), _of_type(project, objects, ShapeSet)
+    if len(sets) == 2 and len(objects) == 2 + len(stages):
+        found = _mac_stages(project, sets, stages)
+        return None if found is None else _mac(project, *sets, found, prefs, records)
+    if len(sets) == 1 and len(stages) == 2 and len(objects) == 3:
+        from .ops_project import projection_views
+
+        own = linked_geometry(project, sets[0])
+        if own not in stages:
+            return None
+        other = next(name for name in stages if name != own)
+        return projection_views(project, sets[0], other), []
+    if (matched := _matched_stages(project, objects)) is not None:
+        name, *homes = matched
+        return _matched_shown(project, name, records.get(name, []), (homes[0], homes[1]))
+    comparisons = _of_type(project, objects, TimeComparison)
+    if len(comparisons) == 1 and len(stages) == 2 and len(objects) == 3:
+        from .ops_time_compare import test_and_model
+
+        name = comparisons[0]
+        return _comparison_shown(project, name, records.get(name, []),
+                                 *test_and_model(project, name, stages)), []
+    return None
 
 
 def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, list[int]],
@@ -2008,6 +2128,7 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
     flat plot for a data object, a component for complex frequency data.
     A frequency axis is made linear or log on the plot itself."""
     from hertzforge.core.data import TimeComparison
+    from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
     # a time comparison draws its overlay and its stage together, so it takes neither the bar's
@@ -2015,27 +2136,23 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
     data = [project[name] for name in objects if _is_data(project[name])
             and not isinstance(project[name], TimeComparison)]
     sets = [name for name in objects if isinstance(project[name], ShapeSet)]
-    homes = [project.geometry_for(name) for name in sets]
-    apart = (len(sets) == 2 and all(home is not None for home in homes)
-             and homes[0][1] is not homes[1][1])
-    alone = len(objects) == 1 and len(sets) == 1
+    table = _picked_table(project, objects)
+    stage = _stage_geometry(project, objects)
+    stages = _of_type(project, objects, Geometry)
+    # one shape set, alone or with what its views are drawn on or read at
+    alone = len(sets) == 1 and (len(objects) == 1 or len(objects) == 2 and bool(stages or table))
     drives = _drives(project, objects, records)
-    choices = ['all']
-    if alone:
-        found = project.channel_table_for(sets[0])
-        if found is not None:
-            choices += [c for c in found[1].choices() if c in VALUES_CHOICES and c != 'all']
+    choices = _values_choices(table[1]) if alone and table is not None else ['all']
     from hertzforge.core.channel_table import ChannelTable
 
     loops: list[str] = []
     forms: list[str] = []
     if len(objects) == 1 and isinstance(project[objects[0]], ChannelTable):
         loops, _environment, forms, _form = _table_views(project[objects[0]], prefs)
-    stage = _stage_geometry(project, objects)
-    table, picked = _marked_table(project, objects, stage) if stage is not None else (None, False)
+    picked = stage is not None and table is not None and len(objects) == 2
     marked = stage is not None and bool(_arrow_dofs(project, objects, table)[0])
     placed: list = []
-    if table is not None:
+    if table is not None and stage is not None:
         try:
             placed = project.sensors(table[0])[0]
         except (TypeError, ValueError):
@@ -2067,17 +2184,47 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
         # the force references modal FRFs can be driven at (`prefs.drive`)
         'drives': drives,
         # channels picked inside the table are the choice, so no role is offered
-        'arrow_roles': (table[1].choices() if table is not None and (marked or picked)
+        'arrow_roles': (table[1].choices() if table is not None and stage is not None
+                        and (marked or picked)
                         and not drives
                         and _picked_channels(objects, records or {}, table) is None else []),
         'sensors': bool(placed),
-        'projection': apart,
+        'projection': len(sets) == len(stages) == 2 and apart(project, *sets),
         'flat': bool(data),
         # an object with alarm and abort limits to shade on the plot and the stage, or leave off
         'limits': any(bool(getattr(obj, 'limits', None)) for obj in data),
         'complex': any(getattr(obj, 'abscissa_dim', '') == 'frequency'
                        and np.iscomplexobj(obj.ordinate) for obj in data),
     }
+
+
+def _without_table(project: Any, objects: list[str]) -> list[str] | None:
+    """The other two of a geometry, something drawn on it and a channel table; None for
+    anything else."""
+    from hertzforge.core.geometry import Geometry
+
+    table = _picked_table(project, objects)
+    if len(objects) != 3 or table is None or len(_of_type(project, objects, Geometry)) != 1:
+        return None
+    return [name for name in objects if name != table[0]]
+
+
+def _why_apart(project: Any, objects: list[str]) -> str:
+    """For two shape sets on two geometries, what else to select to compare them, and for a
+    set and a channel table on two, that nothing reads them together; '' otherwise."""
+    from hertzforge.core.shapes import ShapeSet
+
+    sets = _of_type(project, objects, ShapeSet)
+    table = _picked_table(project, objects)
+    if len(sets) == 1 and table is not None and apart(project, sets[0], table[0]):
+        homes = [project.geometry_for(name)[0] for name in (sets[0], table[0])]
+        return (f'{sets[0]} is on {homes[0]} and {table[0]} on {homes[1]}, so the channels '
+                'are not at its nodes')
+    if len(sets) != 2 or not apart(project, *sets):
+        return ''
+    homes = [project.geometry_for(name)[0] for name in sets]
+    return (f'{sets[0]} is on {homes[0]} and {sets[1]} on {homes[1]}: select both geometries '
+            'too to compare them')
 
 
 def show(project: Any, objects: list[str], records: dict[str, list[int]],
@@ -2106,21 +2253,32 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
             views, notes = played
         elif (driven := _driven(project, objects, records, prefs, residual)) is not None:
             views, notes = driven
-        elif len(objects) == 3:
-            compared = _compared(project, objects, prefs)
-            if compared is not None:
-                views, notes = compared
+        elif (staged := _on_geometries(project, objects, records, prefs)) is not None:
+            views, notes = staged
+        elif (rest := _without_table(project, objects)) is not None:
+            # what the other two draw, with the table's arrows and sensors over it (`_marks`)
+            paired = _pair(project, rest[0], rest[1], records, prefs)
+            if paired is not None:
+                views, notes = paired
         if len(objects) > 2 and not views and not picked_data:
             together = _together(project, objects, records, prefs)
             if together is not None:
                 views, notes = together
         if not views:
+            stage, staged_here = _on_the_one_geometry(project, objects)
             for name in objects:
-                more, said = _alone(project, name, records.get(name, []), prefs)
+                if name == stage:
+                    continue  # drawn under what is on it
+                if name in staged_here:
+                    held = _element_pick(project, [stage, name], part)
+                    more, said = (_elements_shown(project, held, records, prefs) if held
+                                  else _pair(project, stage, name, records, prefs) or ([], []))
+                else:
+                    more, said = _alone(project, name, records.get(name, []), prefs)
                 views += more
                 notes += [note for note in said if note not in notes]
             if len(objects) > 1 and views:
-                notes.append('each object on its own')
+                notes.append(_why_apart(project, objects) or 'each object on its own')
     except ProtocolError as error:
         raise refused(str(error)) from None
     notes += _marks(project, views, objects, prefs, records)

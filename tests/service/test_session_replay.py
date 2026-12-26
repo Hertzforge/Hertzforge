@@ -166,7 +166,7 @@ def test_an_exodus_save_as_replays_with_its_geometry(tmp_path):
     shapes = next(n for n in project if n != 'Geometry')
     path = tmp_path / 's.exo'
     op = OPS['project.save_as']
-    values = op.resolve({'object': shapes, 'format': 'exodus', 'path': str(path), 'units': 'si'},
+    values = op.resolve({'object': shapes, 'geometry': 'Geometry', 'format': 'exodus', 'path': str(path), 'units': 'si'},
                         objects={name: projects.kind_of(obj) for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     op.run(project, values)

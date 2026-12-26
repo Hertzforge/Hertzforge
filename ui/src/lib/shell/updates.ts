@@ -42,10 +42,10 @@ const MB = 1024 * 1024;
 
 /** The line under the bar. */
 export function progressWords(now: UpdateProgress): string {
-	if (now.phase === 'installing') return 'Installing...';
-	if (now.phase === 'relaunching') return 'Relaunching...';
+	if (now.phase === 'installing') return 'Installing';
+	if (now.phase === 'relaunching') return 'Relaunching';
 	const got = (now.received / MB).toFixed(1);
-	return now.total ? `Downloading ${got} of ${(now.total / MB).toFixed(1)} MB` : now.received ? `Downloading ${got} MB` : 'Starting the download...';
+	return now.total ? `Downloading ${got} of ${(now.total / MB).toFixed(1)} MB` : now.received ? `Downloading ${got} MB` : 'Starting the download';
 }
 
 /** The part of the bar to fill, 0 to 1, or null when there is no size to measure against. */

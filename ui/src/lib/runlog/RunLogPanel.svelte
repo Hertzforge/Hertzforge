@@ -160,7 +160,7 @@
 	<header class="bar">
 		<h2>Run Log</h2>
 		<div class="acts" role="toolbar" aria-label="Run log acts">
-			<button class="abort" data-testid="runlog-abort" disabled={!writable} onclick={() => act('abort')} title={tip('abort', 'Write a stop: the time is taken at the key')}>ABORT</button>
+			<button class="btn sm stop" data-testid="runlog-abort" disabled={!writable} onclick={() => act('abort')} title={tip('abort', 'Write a stop: the time is taken at the key')}>Abort</button>
 			{#each ACTS as [name, label, words] (name)}
 				<button class="btn sm" data-testid="runlog-act-{name.replace(' ', '-')}" disabled={!writable} onclick={() => act(name)} title={tip(name, words)}>{label}</button>
 			{/each}
@@ -482,18 +482,12 @@
 		color: var(--text-3);
 	}
 
-	.abort {
-		padding: 2px 14px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
-		border: 1px solid var(--status-fail);
-		border-radius: var(--radius-md);
-	}
-
-	.abort:disabled {
-		opacity: 0.45;
+	/* it writes a line in the log and stops nothing, so it does not look like a run's Abort */
+	.stop {
+		padding: 0 14px;
+		font-weight: var(--weight-strong);
+		color: var(--amber-1);
+		border-color: var(--amber-line);
 	}
 
 	.ask,
