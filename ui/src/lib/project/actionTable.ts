@@ -69,7 +69,7 @@ export function moreIn(table: ActionTable, module: Workspace): { module: Workspa
 
 /** The words for a kind of object or of part in a sentence: 'time_history' reads 'time history'. */
 export function kindWords(kind: string): string {
-	return kind === 'group' ? 'element group' : kind.replace(/_/g, ' ');
+	return kind === 'group' ? 'element group' : kind.replace(/_/g, ' ').replace(/^(frf|psd|srs)$/, (word) => word.toUpperCase());
 }
 
 /** What could be picked too, in a sentence: "a geometry, channel table or another shape set", another for a kind picked already. */
@@ -77,7 +77,7 @@ export function moreWords(table: ActionTable): string {
 	const held = table.parts ?? table.kinds;
 	const words = table.more.map((kind) => {
 		const said = kindWords(kind);
-		return held.includes(kind) ? `another ${said}` : `${/^[aeiou]|^frf|^srs/.test(said) ? 'an' : 'a'} ${said}`;
+		return held.includes(kind) ? `another ${said}` : `${/^([aeiou]|FRF|SRS)/.test(said) ? 'an' : 'a'} ${said}`;
 	});
 	return words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : (words[0] ?? '');
 }

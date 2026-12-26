@@ -28,7 +28,7 @@
 	import Self from './TablePane.svelte';
 	import { mark, marked, markedRow } from './marks.svelte';
 	import { markedBy } from './pick';
-	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, rideMark, riding, spanned, tableHtml, tableText, toggled, type Block } from './table';
+	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, heading, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, rideMark, riding, spanned, tableHtml, tableText, toggled, type Block } from './table';
 
 	interface Props {
 		view: TableView;
@@ -521,7 +521,7 @@
 		<table>
 			<thead>
 				<tr>
-					{#each view.columns as c, i (i)}<th scope="col">{c}</th>{/each}
+					{#each view.columns as c, i (i)}<th scope="col">{heading(c)}</th>{/each}
 				</tr>
 			</thead>
 			<tbody>

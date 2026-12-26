@@ -1800,7 +1800,7 @@ export class ReportState {
 		const name = this.name;
 		if (!name) return;
 		this.held = null;
-		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Cancelling the issue' }[step];
+		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Canceling the issue' }[step];
 		await this.act(doing, async () => {
 			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',

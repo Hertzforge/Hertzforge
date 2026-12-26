@@ -70,13 +70,13 @@ describe('an update on its way in', () => {
 		now = advanced(now, { event: 'Finished' });
 		expect(now.phase).toBe('installing');
 		expect(progressFraction(now)).toBe(1);
-		expect(progressWords(now)).toBe('Installing...');
+		expect(progressWords(now)).toBe('Installing');
 	});
 
 	it('has no fill to show without a size, and says what has come', () => {
 		let now = advanced(start, { event: 'Started', data: {} });
 		expect(progressFraction(now)).toBeNull();
-		expect(progressWords(now)).toBe('Starting the download...');
+		expect(progressWords(now)).toBe('Starting the download');
 		now = advanced(now, { event: 'Progress', data: { chunkLength: 3 * MB } });
 		expect(progressFraction(now)).toBeNull();
 		expect(progressWords(now)).toBe('Downloading 3.0 MB');

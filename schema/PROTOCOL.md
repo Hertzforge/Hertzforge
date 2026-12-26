@@ -1421,7 +1421,7 @@ verb applies to it), and every required object param filled. An operation that a
 does not name (the geometry a shape set is linked to, the table of a history's sensors) is offered once that object is
 selected too, and what it reads is checked against the link: a set linked to one geometry is not offered on
 another. No row names an object that is not selected. `more` lists the kinds that the project holds
-and that could be selected too for further actions, which the shell says in one line under the rows. With
+and that could be used with the selection, which the shell says in one line under the rows. With
 nothing selected, the rows are the project's: the acts that take no object
 and the project's files. `fill` is the params to set from the selection. An action runs on what is picked in the tree, so
 the params that number an object's channels, records or rows are filled from the picks under it and

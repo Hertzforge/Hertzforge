@@ -2210,11 +2210,16 @@ def _without_table(project: Any, objects: list[str]) -> list[str] | None:
 
 
 def _why_apart(project: Any, objects: list[str]) -> str:
-    """For two shape sets on two geometries, what else to select to compare them; ''
-    otherwise."""
+    """For two shape sets on two geometries, what else to select to compare them, and for a
+    set and a channel table on two, that nothing reads them together; '' otherwise."""
     from hertzforge.core.shapes import ShapeSet
 
     sets = _of_type(project, objects, ShapeSet)
+    table = _picked_table(project, objects)
+    if len(sets) == 1 and table is not None and apart(project, sets[0], table[0]):
+        homes = [project.geometry_for(name)[0] for name in (sets[0], table[0])]
+        return (f'{sets[0]} is on {homes[0]} and {table[0]} on {homes[1]}, so the channels '
+                'are not at its nodes')
     if len(sets) != 2 or not apart(project, *sets):
         return ''
     homes = [project.geometry_for(name)[0] for name in sets]

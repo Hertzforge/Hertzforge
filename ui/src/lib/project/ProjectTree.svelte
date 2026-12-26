@@ -877,11 +877,11 @@
 	}
 
 	.row.issue .name {
-		color: var(--status-bad, #e5534b);
+		color: var(--amber-2);
 	}
 
 	.grid td.cell.bad {
-		box-shadow: inset 0 0 0 1px var(--status-bad, #e5534b);
+		box-shadow: inset 0 0 0 1px var(--amber-2);
 	}
 
 	.row {

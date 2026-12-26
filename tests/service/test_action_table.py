@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core.data import Psd, Specification, TimeHistory
+from hertzforge.core.geometry import Geometry
 from hertzforge.core.shapes import ShapeSet
 from hertzforge.service import action_table, projects, show, verbs
 from hertzforge.service.protocol import ProtocolError
@@ -451,6 +452,29 @@ def test_a_lone_shape_set_animates_only_on_a_geometry(plate):
         project.remove('Shapes')
     assert action_table.defaults(project, ['geometry'], []) == ['Plot']
     assert action_table.defaults(project, ['report'], []) == []
+
+
+def test_a_set_with_another_geometrys_table_is_not_read_together(plate):
+    """A set and a channel table on two geometries share no nodes: neither view is drawn as
+    a reading of both, no action claims one is, and the note says why. Its own geometry is
+    what the hint line names, though a geometry is picked already."""
+    project = plate.project
+    geometry, channels = named(plate, 'geometry'), named(plate, 'channel_table')
+    assert project.geometry_for(channels)[0] == geometry
+    project.add('Shapes', _shapes())
+    project.add('Other', Geometry(node_id=[1, 2], node_xyz=np.eye(3)[:2], length_unit='m'))
+    try:
+        project.link('Other', 'Shapes')
+        found = table(plate, 'Shapes', channels)
+        assert not [r for r in found['rows'] if r['kind'] == 'default']
+        said = show.show(project, ['Shapes', channels], {}, None)['note']
+        assert said == (f'Shapes is on Other and {channels} on {geometry}, so the channels '
+                        'are not at its nodes')
+        assert 'geometry' in table(plate, 'Shapes', geometry)['more']
+        assert 'geometry' not in table(plate, 'Shapes', 'Other')['more']
+    finally:
+        project.remove('Shapes')
+        project.remove('Other')
 
 
 def test_export_lists_the_formats_of_the_object_it_was_reached_from(plate, validate):

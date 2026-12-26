@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * The action table beside the project tree (Brandon, 2026-11-06): what the objects picked there
+	 * The action table beside the project tree: what the objects picked there
 	 * can do together, every action one that uses all of them, and one line for what else could be
 	 * picked. The person picks, always in the tree: nothing here names an object that is not picked
-	 * or picks one for them (Brandon, 2026-12-25).
+	 * or picks one for them.
 	 * Rows are short verbs: a default is what the selection draws by itself, so it is not clicked
 	 * (until a reading has taken its place, when it is the way back); a verb runs or opens its form,
 	 * and one that cannot run now is not shown. The form opens in this column, so the plot stays in view.
@@ -59,7 +59,7 @@
 	/** The form applies as it goes (a solid's Edit): no Run. */
 	const liveForm = $derived(!!a.formRow?.live);
 	// an operation that takes a while shows how far it has got and offers Cancel; one that is
-	// over in a blink never flashes them (Brandon, 2026-11-11)
+	// over in a blink never flashes them
 	let slow = $state(false);
 	$effect(() => {
 		if (!a.running) {
@@ -141,7 +141,7 @@
 				<span style:width={share === null ? undefined : `${(share * 100).toFixed(1)}%`}></span>
 			</span>
 			<span class="onum">{share === null ? 'Working' : `${Math.round(share * 100)}%`}</span>
-			<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Cancelling' : 'Cancel'}</button>
+			<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Canceling' : 'Cancel'}</button>
 		</div>
 	{/if}
 {/snippet}
@@ -239,7 +239,7 @@
 					{/if}
 				{/each}
 				{#if table.more.length}
-					<p class="also" data-testid="action-also">{isMac ? 'Cmd' : 'Ctrl'}-click {moreWords(table)} in the project tree for more actions.</p>
+					<p class="also" data-testid="action-also">{isMac ? 'Cmd' : 'Ctrl'}-click {moreWords(table)} in the project tree to use it with this selection.</p>
 				{/if}
 			</div>
 			{#if below}<div class="fade" aria-hidden="true"></div>{/if}

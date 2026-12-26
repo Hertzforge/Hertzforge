@@ -21,7 +21,7 @@ from . import projects, verbs
 from .actions import _object_params, _placed
 from .descriptors import Operation, Param
 from .parsing import ALL_PICKED, picks_text
-from .selection import READS, apart, stage_for
+from .selection import READS, apart, linked_geometry, stage_for
 from .selection import fill as filled_by
 from .tree import residual_index
 
@@ -398,7 +398,7 @@ def _will_not_take(project: Any, op: Operation, fill: dict[str, str]) -> str:
     reason = when[1](project, fill[when[0]]) if when else ''
     verb = op.id.removeprefix('project.')
     names = fill.values()
-    if op.id == 'project.set_projection':
+    if op.id in ('project.set_projection', 'project.projection_overlay'):
         return _pair_why(project, fill['first'], fill['second'])
     if op.id in _ONE_TYPE:
         said = mergeable([project[n] for n in names]) if len(fill) > 1 else None
@@ -490,6 +490,8 @@ def defaults(project: Any, kinds: list[str], names: list[str],
     if len(stages) == 1 and 'channel_table' in of and len(kinds) == 3:
         # the table's arrows and sensors on what the other two draw
         kinds = [kind for kind in kinds if kind != 'channel_table']
+    if sorted(kinds) == ['channel_table', 'shape_set'] and apart(project, *names):
+        return []
     if len(kinds) == 2:
         joint = JOINT.get(tuple(sorted(kinds)))  # type: ignore[arg-type]
         if joint:
@@ -1466,7 +1468,7 @@ _BESIDE = {'shape_set': ('geometry', 'channel_table'), 'element_shape_set': ('ge
            'channel_table': ('geometry',), 'time_history': ('channel_table',)}
 
 
-def _more(project: Any, kinds: list[str]) -> list[str]:
+def _more(project: Any, kinds: list[str], names: list[str]) -> list[str]:
     """The kinds of object the project holds that the selection could do more with, for one
     line under its actions: which objects to pick is learned there, and what they do is
     offered once they are picked."""
@@ -1475,12 +1477,16 @@ def _more(project: Any, kinds: list[str]) -> list[str]:
     held = dict.fromkeys(projects.kind_of(obj) for _name, obj in project.items())
     counts = {kind: sum(projects.kind_of(obj) == kind for _name, obj in project.items())
               for kind in held}
+    # a geometry one of the objects is on, with another picked in its place
+    away = {linked_geometry(project, name) for name, kind in zip(names, kinds, strict=True)
+            if 'geometry' in _BESIDE.get(kind, ())} - {None, *names}
     found = []
     for kind in held:
         if counts[kind] <= kinds.count(kind):
             continue
         joined = [*kinds, kind]
-        if (any(kind in _BESIDE.get(one, ()) for one in kinds) and kind not in kinds
+        if (kind == 'geometry' and away
+                or any(kind in _BESIDE.get(one, ()) for one in kinds) and kind not in kinds
                 or len(joined) == 2 and tuple(sorted(joined)) in JOINT
                 or any(op.id not in verbs.PARTS and op.id not in verbs.UNOFFERED
                        and op.id not in _ONE_TYPE and not _takes_anything(op)
@@ -1507,7 +1513,7 @@ def action_table(project: Any, objects: list[str], records: dict[str, list[int]]
                            and _part_count(project, objects[0], where) > len(verbs.picked_ids(part))
                            ) else []
     else:
-        more = _more(project, table['kinds']) if chosen else []
+        more = _more(project, table['kinds'], objects) if chosen else []
     return {**table, 'more': more}
 
 

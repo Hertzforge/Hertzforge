@@ -948,7 +948,7 @@ export interface ActionTable {
 	/** A geometry's part picked in the tree, its kind once per part picked. */
 	parts?: string[];
 	rows: ActionRow[];
-	/** The kinds of object, or of part, that could be picked too for more actions. */
+	/** The kinds of object, or of part, that could be used with these if picked too. */
 	more: string[];
 }
 

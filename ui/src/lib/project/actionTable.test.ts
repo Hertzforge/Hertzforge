@@ -55,7 +55,7 @@ describe('the action table', () => {
 
 	it('says what else could be picked, another of a kind picked already', () => {
 		expect(moreWords(table)).toBe('a shape set or another geometry');
-		expect(moreWords({ ...table, more: ['geometry', 'frf', 'time_history'], kinds: ['shape_set'] })).toBe('a geometry, an frf or a time history');
+		expect(moreWords({ ...table, more: ['geometry', 'frf', 'time_history'], kinds: ['shape_set'] })).toBe('a geometry, an FRF or a time history');
 		expect(moreWords({ ...table, parts: ['group'], more: ['group'] })).toBe('another element group');
 		expect(moreWords({ ...table, more: [] })).toBe('');
 	});

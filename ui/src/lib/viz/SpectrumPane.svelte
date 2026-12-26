@@ -22,7 +22,7 @@
 	import type { Region } from '$lib/protocol/types';
 	import { alignSeries, nearestLine, valueAt } from './align';
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
-	import { formatFixed, formatTick } from './format';
+	import { formatFixed, formatTick, titled } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawLows, isTimeHistory, layerOrder } from './lows';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
@@ -282,10 +282,6 @@
 		styled.map(({ series }) => (cursorX === null ? null : valueAt(series, cursorX, logX, logY)))
 	);
 
-	function axisTitle(label: string, unit: string | null) {
-		return unit ? `${label} (${unit})` : label;
-	}
-
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
 	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, lowLine, shownGroup?.label ?? null]));
 
@@ -472,7 +468,7 @@
 					stroke: axisColor,
 					font: tickFont,
 					labelFont,
-					label: axisTitle(xLabel ?? view.x.label, view.x.unit),
+					label: titled(xLabel ?? view.x.label, view.x.unit),
 					labelSize: 22,
 					labelGap: 2,
 					size: 34,
@@ -489,7 +485,7 @@
 					stroke: axisColor,
 					font: tickFont,
 					labelFont,
-					label: axisTitle(yLabel ?? view.y.label, view.y.unit),
+					label: titled(yLabel ?? view.y.label, view.y.unit),
 					labelSize: 20,
 					labelGap: 0,
 					gap: 6,
@@ -2150,7 +2146,7 @@
 		margin: -6px 0 0 -6px;
 		border-radius: 50%;
 		border: 2px solid var(--accent);
-		background: var(--surface-1, #111);
+		background: var(--bg-1);
 		cursor: ns-resize;
 		pointer-events: auto;
 		touch-action: none;

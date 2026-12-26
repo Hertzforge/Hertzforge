@@ -339,9 +339,9 @@ def test_what_reads_the_projection_is_listed_under_project():
     project.link('FEM Geometry', 'Other Modes')
     rows = {row['id']: row for row in action_table(project, ['FEM Shapes', 'Other Modes'],
                                                    {})['rows']}
-    assert not rows['project.set_projection']['ready']
-    assert rows['project.set_projection']['reason'] == ('Both are on FEM Geometry, so there '
-                                                        'is nothing to project')
+    for name in ('project.set_projection', 'project.projection_overlay'):
+        assert rows[name]['reason'] == 'Both are on FEM Geometry, so there is nothing to project'
+        assert not rows[name]['ready']
     assert 'under' not in rows['show.mac']
 
 
