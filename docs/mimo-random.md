@@ -290,7 +290,7 @@ MIMO laws are listed apart, and a single-output law is refused here.
   would raise a predicted response. A drive direction the drive does not excite on a line keeps the
   FRF it had. A law that corrects its drive from the measured error starts from the updated FRF each
   loop and then applies its correction. The controller itself keeps identification's FRF for its
-  own limits and predictions, and that is the FRF the Drive and Plant page shows during the run.
+  own limits and predictions, and that is the FRF the Drives and FRF page shows during the run.
 
   An imported law can be run with Update only if it measures the FRF from the loops' spectra; the
   setup refuses it otherwise. The setup warns when the updates and the frames per loop together
@@ -565,7 +565,7 @@ A grid of small plots for a window of up to eight controls:
   rest scroll (P from the keyboard).
 - **Click a cell** to open it full size with the single-output plot's tools.
 
-### Drive and Plant
+### Drives and FRF
 
 What the controller is doing and what it is working with:
 
@@ -684,7 +684,8 @@ changes: the limits, the aborts, the gates and the prediction are those of the s
 what it was measured on: the design, the serial number, the fixture, the mounting and the amplifier
 gains. The channel table supplies the rest, so each gauge needs its node, direction and channel
 type there, and each drive its node and direction. A stored model is never changed afterward.
-Beside its folder is a ledger that lists every check made against it.
+Beside its folder is a ledger that lists every check made against it. The folder is named by its full
+path; a path that is not full is refused.
 
 **Previewing one.** A preview reads a model's folder and changes nothing. It checks the files
 against the model's content hash, says what the model is, and says for each mode whether a load
@@ -697,7 +698,7 @@ showed, in one of three modes. A folder that has changed since the preview is re
 |---|---|
 | Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest. |
 | Step | Uses the model in place of the identification. The schedule is the setup's own. |
-| Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
+| Start at Level | Uses the model, and leaves out the lower levels. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
 
 Start at Level is only for the same unit on a setup nobody has touched since the model was
 measured, and somebody has to say so, with a reason. On another unit, or a setup that was taken
@@ -718,20 +719,30 @@ stored or loaded before, and choose Preview Model. It shows how and when the mod
 levels and its last verdict, and compares it with the setup the control service holds. Say what is
 on the station now, compare again, and load. Loading applies the setup first when it has changed.
 Start at Level can be chosen once a preview or a load has found the same unit on an untouched
-setup. The check, its reading and the acknowledgement of a changed response are on the Predict page,
-and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
-Run view opens the form on the Predict page.
+setup. The card is the one Random, Mixed Mode and TWR have ([random.md](random.md), "On the Screen").
+The check, its reading and the dialog that takes a person's name and reason are on the Predict page,
+and the Run view shows the model the run holds. Every hold that nobody has answered on the setup is
+listed before Start, also for a run that uses no model, and the dialog names each one a reason closes.
+After a run that identified, Store as a Model on the Run view opens the form on the Predict page.
 
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the check:
 every drive plays independent low-level random noise for 40 s at the identification level, 20 dB below
 full level when the setup does not say otherwise, and the response to each drive is compared with the
-model. A response far above the model's prediction ends the burst early: more than 10 dB over the
+model. The burst is planned to be no louder than the identification, the drives the model was measured
+with, the limits on the drives, or the test itself: the model says how large each response will be, and
+its peak is held to the test's own at full level. An article that has changed can answer louder, up to
+where the burst is ended. Before it is played the load and the card say its rms and
+peak, in volts for each drive and in dB against the test for each gauge, what set its level, and how
+long it takes on this station. A station that holds more than a loop of drive takes longer, since each
+step is waited for: 108 s on one with a long delay, against 54 s. A response far above the model's prediction ends the burst early: more than 10 dB over the
 prediction and the gauge's own noise floor together, at any control or limit channel. The floor is the
 rms over the band each gauge read with the drives off, measured when the run was armed. So a gauge that
 reads only noise does not end the burst, and one the model predicts under its floor still ends it when
 it responds far more than it should. The burst rises to its level in three steps, and each is heard
-before the next is played, also on a station that holds more than a loop of drive. The time and the
-response the check cost the test article are in the run's record and the ledger.
+before the next is played, also on a station that holds more than a loop of drive. A burst that reaches a limit channel's
+ceiling or an abort line of the test is cut there, before it could end the run, and holds for a person.
+The time the check drove the article, and the rms and the peak of every drive and gauge, are in the
+run's record and the ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
@@ -778,6 +789,12 @@ the check then reads Current, and a person still answers the hold. A check that 
 nothing to look at, such as a lost gauge, leaves no hold open, because the next run plays its own burst
 and finds it again.
 
+**A stop does not take a hold away.** Once a burst has a result, or a protection has tripped in it,
+the hold is in the register and the ledger before the run ends, also when a stop or an abort was asked
+for at the same moment. The end of the run says so, and names the trip. A burst that was stopped or
+aborted before it was read is written down as Not Judged (Burst) with the seconds it drove. Nothing is
+known from it, and it leaves no hold.
+
 **What a hold follows.** A hold follows the article on its setup. The setup is the station's channels
 the test uses, its controls, limit channels and drives, and not what the channel table calls them. The
 service cannot see which article is on them. So a hold is met by the next article on the same channels
@@ -790,8 +807,10 @@ register of its own, in `model_holds` under its data root. While a hold is open:
 | Loads a saved identification set, however old | Holds for a person before anything is driven at level |
 | Identifies from scratch, or uses Compare | Goes on past that hold, since it measures the article as it is, and says that a hold is open and why |
 
-A person's acknowledgment closes it for the setup and for every folder of the measurement. The words of
-the hold name the folder and the run that raised it. A run that identifies closes nothing. After a check
+A person's acknowledgment closes every hold open on the setup and on the measurement, in every folder,
+and names each. It needs the person's own name, typed, beside the reason. The words of a hold name the
+folder and the run that raised it. Random, Mixed Mode and TWR read and write the same register: a hold
+raised in one of them on a channel this setup uses is met here, and one raised here is met there. A run that identifies closes nothing. After a check
 that was ended early, or a comparison, the run does not take up the model, so the person's answer is
 kept in the register and not in the ledger. That closes the hold all the same.
 
@@ -818,7 +837,10 @@ person's acknowledgment is taken when the register has it, and the run says whic
 in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
 register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
 is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
-could be written nowhere is kept for as long as the service runs. One that only the ledger took is entered
+could be written nowhere is kept for as long as the service runs, and the run says so when it holds and
+when it ends. Until the hold is written, no test of any kind is armed on a channel it was raised on.
+Make the register's folder writable and start again: the start writes the hold first. Do not restart
+the service before that, since the hold would be lost with it. One that only the ledger took is entered
 in the register at the next load of a stored model on the setup, also after a restart. Compare is still
 offered.
 
@@ -837,8 +859,23 @@ frequency and one that appeared at the new.
 **What is not judged.** The check compares responses at a low level. It does not say that a test
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
 another unit or a re-mounted setup the difference includes the unit and the mounting, so it is given
-no verdict. The check can be asked for after the run as well; that reading is recorded and holds
-nothing, and it is offered on the simulator only.
+no verdict. The check can be asked for after the run as well, on the simulator only. A small drift is
+then kept beside the model as its refresh, which the next run starts from, and every later check is
+read against the measurement and the refresh both. A change is recorded as a hold, and the next run on
+the setup that would use a model waits for a person ([random.md](random.md), "The Check After the
+Run").
+
+**What a start costs.** A stored model does not make this test start sooner in general. On the simulator,
+a test of four drives and four controls with levels of -12, -9, -6 and -3 dB below full level took
+103.5 s to full level from its own identification, 108 s in Step and 76.5 s in Start at Level, not
+counting what the run waited for a person. Start at Level is shorter there because it leaves out the
+lower levels. The burst took 54 s against 58 s for the identification, planned at 0.281 g rms with a
+peak of 1.61 g at the control nearest to the test, 19.3 dB under it. On an electrical loopback bench,
+with a build that let the run play from a model, the burst took 44.8 s against an identification of
+about 7 s: full level came after 23.6 to 23.9 s from scratch, 63.0 to 63.1 s in Step and 59.8 s in Start
+at Level. The worst control error was the same to 0.003 dB. So the start from the model took
+36 to 39 s longer there. What it gave was a verdict on the setup before the test. The other modules' figures are in
+[random.md](random.md), "What a Start From a Model Costs".
 
 **What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
 compared step by step with the levels stored in the model. The check burst is the only comparison,

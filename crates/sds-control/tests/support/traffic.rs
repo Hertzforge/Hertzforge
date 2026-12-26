@@ -122,10 +122,18 @@ pub fn check_with(
     response: &Value,
     with_params: bool,
 ) -> Result<Vec<&'static str>, String> {
+    let d = description();
     let Some(result) = response.get("result") else {
+        // A refusal's reason is one of the description's, in each module a stored model
+        // can start.
+        let reason = &response["error"]["reason"];
+        let named = ["random.", "mixed.", "twr.", "mimo_random."];
+        if !reason.is_null() && named.iter().any(|m| method.starts_with(m)) {
+            matches(&d.schema, &["reason".to_owned()], reason)
+                .map_err(|e| format!("{method} was refused with {reason}: {e}"))?;
+        }
         return Ok(Vec::new());
     };
-    let d = description();
     let Some(row) = d.rows.get(method) else {
         return Ok(Vec::new());
     };

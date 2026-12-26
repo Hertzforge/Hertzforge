@@ -254,6 +254,9 @@ Whatever the law answers, the controller holds it to:
   a drive at its abort ends the run.
 - **Each control's alarm and abort bands**, outside a settle window; three ticks in a row outside
   its abort band (by default) end the run.
+- **An input overload.** A channel that reads 98 % of its range ends the test, in the
+  identification as in the run, and the test names the channel. The station is stopped at once,
+  with no ramp: a clipped gauge reads low, and the law would raise the drive on it.
 - **The kinematic and shaker checks**, per shaker, with the shaker ratings given.
 
 ### The Law's Requests

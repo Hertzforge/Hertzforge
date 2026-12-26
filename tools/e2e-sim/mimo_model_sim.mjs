@@ -237,6 +237,7 @@ const phase = (p) => attr(p, 'mimo-predict', 'data-phase');
 async function load(p, mode) {
 	await tid(p, 'model-preview-go').click();
 	await until(p, 'the preview', async () => (await tid(p, 'model-preview').isVisible()) && (await tid(p, 'model-preview-go').isEnabled()), 30_000);
+	await tid(p, `model-mode-${mode.toLowerCase().replaceAll(' ', '_')}`).click();
 	await until(p, 'the load to be offered', () => tid(p, 'model-load').isEnabled(), 30_000);
 	await tid(p, 'model-load').click();
 	await until(p, 'the model loaded', async () => (await tid(p, 'model-report').isVisible()) && (await attr(p, 'model-report', 'data-stale')) === 'false' && (await text(p, 'model-report')).includes(`Mode${mode}`), 30_000);
@@ -284,9 +285,17 @@ const ask = (p, method, params = {}) =>
 		[method, params]
 	);
 
+/** Go on past a hold with a reason, under a name typed for it. */
+async function reason(p, words) {
+	await tid(p, 'model-acknowledge').click();
+	await tid(p, 'model-reason-text').fill(words);
+	await tid(p, 'model-reason-name').fill('Bench Script');
+	await tid(p, 'model-reason-go').click();
+}
+
 /** While a person is waited for, no other check is offered, and none is taken. */
 async function noSecondCheck(p) {
-	check('while a reason is awaited Check is off, and the page says why', (await tid(p, 'model-check-go').isDisabled()) && /does not take the place/.test(await text(p, 'model-check-why')), await text(p, 'model-check-why'));
+	check('while a reason is awaited no other check is offered, only a reason and Stop', !(await tid(p, 'model-check-go').isVisible()) && (await tid(p, 'model-acknowledge').isEnabled()) && (await tid(p, 'model-stop').isVisible()));
 	const refused = await ask(p, 'mimo_random.model.check');
 	check('the service refuses another check by name', refused === 'acknowledgment_awaited', refused);
 	check('the page says how many check bursts are left', (await attr(p, 'model-bursts', 'data-left')) === '2', await text(p, 'model-bursts'));
@@ -379,9 +388,9 @@ try {
 	await shot(a, 'loaded_remounted');
 	await tid(a, 'model-untouched').check({ force: true });
 	await fill(tid(a, 'model-untouched-why'), 'Nothing was moved since the last run');
+	await fill(tid(a, 'model-untouched-name'), 'Bench Script');
 	await load(a, 'Step');
 	check('declared untouched, the service calls the setup the same', (await attr(a, 'model-report', 'data-setup')) === 'same');
-	await tid(a, 'model-mode-start_at_level').click();
 	await load(a, 'Start at Level');
 	await tid(a, 'model-untouched').focus();
 	check('focusing a switch far down the card scrolls the card, not the shell', (await a.evaluate(() => document.documentElement.scrollTop)) === 0);
@@ -394,10 +403,10 @@ try {
 	check('the same structure reads Current', (await attr(a, 'model-check', 'data-verdict')) === 'current', `${await text(a, 'model-worst')}; ${await text(a, 'model-message')}`);
 	await shot(a, 'check_current');
 	await engage(a);
-	check('the run view shows the model held', (await attr(a, 'mimo-model-run', 'data-held')) === 'true', await text(a, 'mimo-model-run'));
+	check('the run view shows the model held', (await attr(a, 'model-run', 'data-held')) === 'true', await text(a, 'model-run'));
 	await until(a, 'full level', async (p) => (await attr(p, 'mimo-run-view', 'data-phase')) === 'full_level', 60_000);
 	await a.waitForTimeout(6000);
-	check('Start at Level compares with the prediction on the way', /As predicted|Not as predicted/.test(await text(a, 'mimo-model-run')), await text(a, 'mimo-model-run'));
+	check('Start at Level compares with the prediction on the way', /As predicted|Not as predicted/.test(await text(a, 'model-run')), await text(a, 'model-run'));
 	await shot(a, 'run_held');
 	await stop(a);
 	check('a run that held a model has nothing to store', !(await tid(a, 'to-model-store').isVisible()));
@@ -417,18 +426,20 @@ try {
 	await shot(a, 'preview_checked');
 	await tid(a, 'model-untouched').check({ force: true });
 	await fill(tid(a, 'model-untouched-why'), 'Believed untouched');
+	await fill(tid(a, 'model-untouched-name'), 'Bench Script');
 	await load(a, 'Step');
 	await startToCheck(a);
 	await runCheck(a);
 	check('a moved resonance reads Changed, and the run is blocked', (await attr(a, 'model-check', 'data-verdict')) === 'changed' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && (await tid(a, 'model-blocked').isVisible()), `${await text(a, 'model-worst')}; ${await text(a, 'model-sorting')}`);
-	check('the page says why the run is blocked, and names the worst gauge', /Over the upper gate/.test(await text(a, 'model-hold')) && /channel \d/.test(await text(a, 'model-worst-gauge')), `${await text(a, 'model-hold')}; ${await text(a, 'model-worst-gauge')}`);
+	check('the page says why the run is blocked, and names the worst gauge', /over the upper gate/.test(await text(a, 'model-hold')) && /channel \d/.test(await text(a, 'model-worst-gauge')), `${await text(a, 'model-hold')}; ${await text(a, 'model-worst-gauge')}`);
 	await noSecondCheck(a);
 	await shot(a, 'check_changed');
 	await tid(a, 'model-acknowledge').click();
-	check('going on takes a reason', !(await tid(a, 'override-arm').isEnabled()));
-	await tid(a, 'override-text').fill('The added mass is intended');
+	await tid(a, 'model-reason-text').fill('The added mass is intended');
+	check('going on takes a reason and the name of who gives it', !(await tid(a, 'model-reason-go').isEnabled()), await text(a, 'model-reason-why'));
+	await tid(a, 'model-reason-name').fill('Bench Script');
 	await shot(a, 'acknowledge');
-	await tid(a, 'override-arm').click();
+	await tid(a, 'model-reason-go').click();
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	check('the reason is kept with the run', (await text(a, 'model-acknowledged')).includes('The added mass is intended'), await text(a, 'model-acknowledged'));
 	await stop(a);
@@ -440,7 +451,7 @@ try {
 	check("the load shows the model's last verdict on its own unit and setup", (await attr(a, 'model-report', 'data-setup')) === 'remounted' && (await attr(a, 'model-loaded-verdict', 'data-verdict')) === 'changed', await text(a, 'model-loaded-verdict'));
 	await startToCheck(a);
 	await runCheck(a);
-	check('on a re-mounted setup the verdict is Compared Only, and the run is blocked all the same', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /Over the upper gate/.test(await text(a, 'model-hold')) && /Over the upper gate/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	check('on a re-mounted setup the verdict is Compared Only, and the run is blocked all the same', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /over the upper gate/.test(await text(a, 'model-hold')) && /Over the upper gate/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
 	await noSecondCheck(a);
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'check_compared_held');
@@ -455,21 +466,19 @@ try {
 	await control(a);
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
-	check('the preview says a hold is still open, by word and shape', /Open Hold.* on serial SN 1 and held its run \S+:/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
+	check('the preview says a hold is still open, by word and shape', /Open Hold.*: read .* on serial SN 1\. .*Model in .*ledger entry \d+/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
 	await load(a, 'Step');
-	check('the load says so too, before the run starts', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')));
+	check('the load says so too, before the run starts', /Nobody has given a reason for it/.test(await text(a, 'model-loaded-open-hold')));
 	await tid(a, 'model-loaded-open-hold').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_open_hold');
 	await startToCheck(a);
 	check('the run says before its check that a hold is open', /Open Hold/.test(await text(a, 'model-open-hold')));
 	await runCheck(a);
-	check('a quiet reading is no answer: the run holds for the earlier check alone', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /An earlier hold was not acknowledged\.$/.test(await text(a, 'model-hold')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	check('a quiet reading is no answer: the run holds for the earlier check alone', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /The run is held: an earlier hold was not acknowledged\.$/.test(await text(a, 'model-hold')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
 	await noSecondCheck(a);
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'check_earlier_hold');
-	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The mass was taken off again');
-	await tid(a, 'override-arm').click();
+	await reason(a, 'The mass was taken off again');
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	await stop(a);
 	await tid(a, 'release').click();
@@ -484,7 +493,7 @@ try {
 	check('the hold a person answered is no longer open', !(await tid(a, 'model-loaded-open-hold').isVisible()));
 	await startToCheck(a);
 	await runCheck(a);
-	check('a resonance that came holds the run under the upper gate, on a setup nobody vouches for', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /A resonance came or went/.test(await text(a, 'model-hold')) && /(Under the lower gate|Between the gates)/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	check('a resonance that came holds the run under the upper gate, on a setup nobody vouches for', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /a resonance came or went/.test(await text(a, 'model-hold')) && /(Under the lower gate|Between the gates)/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
 	check('beside Compared Only the page says it would read Changed, by word and shape', (await attr(a, 'model-would-read', 'data-verdict')) === 'changed' && /Changed/.test(await text(a, 'model-would-read')) && (await tid(a, 'model-would-read').locator('[data-mark="fail"]').isVisible()));
 	await tid(a, 'model-would-read').scrollIntoViewIfNeeded();
 	await shot(a, 'check_would_read');
@@ -502,7 +511,7 @@ try {
 	await configured();
 	await tid(a, 'act-start').click();
 	await until(a, 'the notice of the hold', (p) => tid(p, 'setup-hold').isVisible(), 60_000);
-	check('a run that identifies says that a hold is open on the setup, by word and shape, and is not held', (await attr(a, 'setup-hold', 'data-waiting')) === 'false' && /Open Hold.*so it is not held.*held its run/.test(await text(a, 'setup-hold')) && (await tid(a, 'setup-hold').locator('[data-mark="fail"]').isVisible()) && !(await tid(a, 'setup-hold-acknowledge').isVisible()), await text(a, 'setup-hold'));
+	check('a run that identifies says that a hold is open on the setup, by word and shape, and is not held', (await attr(a, 'setup-hold', 'data-waiting')) === 'false' && /Open Hold.*so it is not held.*: read .*Model in /.test(await text(a, 'setup-hold')) && (await tid(a, 'setup-hold').locator('[data-mark="fail"]').isVisible()) && !(await tid(a, 'setup-hold-acknowledge').isVisible()), await text(a, 'setup-hold'));
 	await shot(a, 'setup_hold_notice');
 	await engage(a);
 	check('the identification set is saved', (await ask(a, 'mimo_random.identification.save', { path: SET })) === 'taken');
@@ -516,12 +525,14 @@ try {
 	check('the service lets nothing else past it', past === 'acknowledgment_awaited', past);
 	await shot(a, 'setup_hold_waiting');
 	await tid(a, 'setup-hold-acknowledge').click();
+	check('the dialog names every hold the reason closes', (await attr(a, 'model-reason-closes', 'data-count')) === (await attr(a, 'setup-hold-list', 'data-count')), await text(a, 'model-reason-closes'));
+	await tid(a, 'model-reason-text').fill('The resonance is known');
+	await tid(a, 'model-reason-name').fill('Bench Script');
 	await shot(a, 'setup_hold_reason');
-	await tid(a, 'override-text').fill('The resonance is known');
-	await tid(a, 'override-arm').click();
+	await tid(a, 'model-reason-go').click();
 	await engage(a);
 	await tid(a, 'flow-predict').click();
-	check('after the reason the run goes on, and the page says who gave it and where it is kept', /Acknowledged: "The resonance is known".*Recorded in .*model_holds/.test(await text(a, 'setup-hold-acknowledged')), await text(a, 'setup-hold-acknowledged'));
+	check('after the reason the run goes on, and the page says who gave it and where it is kept', /Reason given: "The resonance is known" \(Bench Script.*It closed .*Recorded in .*model_holds/.test(await text(a, 'setup-hold-acknowledged')), await text(a, 'setup-hold-acknowledged'));
 	await stop(a);
 	// The same change holds again, for the part that follows.
 	await control(a);
@@ -530,7 +541,7 @@ try {
 	check('the reason closed the hold for the setup', !(await tid(a, 'model-loaded-open-hold').isVisible()));
 	await startToCheck(a);
 	await runCheck(a);
-	check('a change that is still there holds the run again', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /A resonance came or went/.test(await text(a, 'model-hold')), await text(a, 'model-hold'));
+	check('a change that is still there holds the run again', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /a resonance came or went/.test(await text(a, 'model-hold')), await text(a, 'model-hold'));
 	await stop(a);
 	await tid(a, 'release').click();
 	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
@@ -540,23 +551,21 @@ try {
 	const ledger = `${MODEL}.ledger.json`;
 	const damaged = fs.readFileSync(ledger, 'utf8').slice(0, 200);
 	fs.writeFileSync(ledger, damaged);
-	const notUsable = async (id) => /Record Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
+	const notUsable = async (id) => /Ledger Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
 	await station(servicePort, structure('bracket-ledger', 420));
 	a = await openScreen(ctx, URL_);
 	await control(a);
 	await load(a, 'Step');
 	check('the preview and the load say the ledger cannot be used, by word and shape', (await notUsable('model-preview-ledger-problem')) && (await notUsable('model-loaded-ledger-problem')), await text(a, 'model-loaded-ledger-problem'));
-	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*A check of the model in .* held its run .*whichever model it uses/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
+	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*: read .*Model in .*whichever model it uses/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
 	await tid(a, 'model-loaded-ledger-problem').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_ledger_problem');
 	await startToCheck(a);
 	await runCheck(a);
-	check('a quiet reading does not go on past a ledger that cannot be used', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /The record of earlier checks cannot be used.*An earlier hold was not acknowledged\.$/.test(await text(a, 'model-hold')) && (await notUsable('model-ledger-problem')), await text(a, 'model-hold'));
+	check('a quiet reading does not go on past a ledger that cannot be used', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /an earlier hold was not acknowledged.*model's ledger cannot be used|model's ledger cannot be used.*an earlier hold was not acknowledged/i.test(await text(a, 'model-hold')) && (await notUsable('model-ledger-problem')), await text(a, 'model-hold'));
 	await tid(a, 'model-ledger-problem').scrollIntoViewIfNeeded();
 	await shot(a, 'check_ledger_problem');
-	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The article was looked at');
-	await tid(a, 'override-arm').click();
+	await reason(a, 'The article was looked at');
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	const last = JSON.parse(fs.readFileSync(ledger, 'utf8')).entries.at(-1).action;
 	check('the reason starts a new ledger that says so, and the old file is kept', last.kind === 'accepted_by_person' && /could not be read/.test(last.note) && fs.readFileSync(`${MODEL}.ledger.unusable-1.json`, 'utf8') === damaged, last.note);
@@ -591,17 +600,15 @@ try {
 	// Only now: no run starts from a model while the register cannot be written.
 	registerWritable(false);
 	await runCheck(a);
-	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*could be written neither/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
+	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*Neither .* could be written/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
 	await tid(a, 'model-not-recorded').scrollIntoViewIfNeeded();
 	await shot(a, 'check_not_recorded');
-	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The article was looked at');
-	await tid(a, 'override-arm').click();
+	await reason(a, 'The article was looked at');
 	await until(a, 'the refusal', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
 	check('a reason is not taken while it cannot be kept', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge');
 	await a.keyboard.press('Escape');
-	check('Escape still closes the dialog after a refusal', !(await tid(a, 'override-dialog').isVisible()));
-	if (await tid(a, 'override-dialog').isVisible()) await tid(a, 'override-dialog').getByText('Cancel', { exact: true }).click();
+	check('Escape still closes the dialog after a refusal', !(await tid(a, 'model-reason').isVisible()));
+	if (await tid(a, 'model-reason').isVisible()) await tid(a, 'model-reason').getByText('Keep Holding', { exact: true }).click();
 	await shot(a, 'acknowledge_refused');
 	await stop(a);
 	await control(a);
@@ -609,17 +616,15 @@ try {
 	await until(a, 'the preview says so', (p) => tid(p, 'model-preview-not-recorded').isVisible(), 30_000);
 	await tid(a, 'model-load').click();
 	await until(a, 'the load refused', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
-	check('nothing starts from the model meanwhile, and the preview says why', /Holds Cannot Be Recorded.*Nothing starts from a stored model/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
+	check('nothing starts from the model meanwhile, and the preview says why', /Hold Not Recorded.*Each load in Step or Start at Level tries again/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
 	await shot(a, 'load_not_recorded');
 	registerWritable(true);
 	await load(a, 'Step');
-	check('once the register can be written it is, and the hold is open like any other', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')) && !(await tid(a, 'model-loaded-not-recorded').isVisible()), await text(a, 'model-loaded-open-hold'));
+	check('once the register can be written it is, and the hold is open like any other', /Nobody has given a reason for it/.test(await text(a, 'model-loaded-open-hold')) && !(await tid(a, 'model-loaded-not-recorded').isVisible()), await text(a, 'model-loaded-open-hold'));
 	await startToCheck(a);
 	await runCheck(a);
 	check('the register keeps a hold that the ledger cannot take, and the message says so', /register of holds keeps it/.test(await text(a, 'model-message')) && !(await tid(a, 'model-not-recorded').isVisible()), await text(a, 'model-message'));
-	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The article was looked at');
-	await tid(a, 'override-arm').click();
+	await reason(a, 'The article was looked at');
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	check('a reason that only the register has says so', /ledger could not take it.*register of holds only/.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
 	await tid(a, 'model-acknowledged').scrollIntoViewIfNeeded();
@@ -637,30 +642,29 @@ try {
 	await load(a, 'Step');
 	await startToCheck(a);
 	await runCheck(a);
-	check('a burst ended far over the prediction is Not Judged and still holds for a person, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_setup' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /Far over the prediction/.test(await text(a, 'model-hold')) && /A person must look at the setup/.test(await text(a, 'model-message')), `${await text(a, 'model-hold')}; ${await text(a, 'model-message')}`);
+	check('a burst ended far over the prediction is Not Judged and still holds for a person, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_setup' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /far over the prediction/.test(await text(a, 'model-hold')) && /The run holds until a person acknowledges it with a reason/.test(await text(a, 'model-message')), `${await text(a, 'model-hold')}; ${await text(a, 'model-message')}`);
 	await noSecondCheck(a);
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'check_over_prediction');
 	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The gauge was looked at');
+	check('the dialog says that nothing is driven yet', /Nothing is driven when you confirm/.test(await text(a, 'model-reason-then')), await text(a, 'model-reason-then'));
+	await tid(a, 'model-reason-text').fill('The gauge was looked at');
+	await tid(a, 'model-reason-name').fill('Bench Script');
 	await shot(a, 'acknowledge_over_prediction');
-	await tid(a, 'override-arm').click();
+	await tid(a, 'model-reason-go').click();
 	await until(a, 'the check offered again', async (p) => (await attr(p, 'model-check', 'data-waiting')) === 'check' && (await tid(p, 'model-check-go').isEnabled()), 30_000);
 	check('after the reason the check can be played again, and the page says where the reason is', /The gauge was looked at.*Recorded in the service's register of holds, /.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
 	await stop(a);
 
 	// Compare identifies through the same gauge, so it holds for that one finding too.
 	await control(a);
-	await tid(a, 'model-mode-compare').click();
 	await load(a, 'Compare');
 	await tid(a, 'act-start').click();
 	await until(a, 'the comparison', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'model-check', 'data-waiting')) === 'acknowledge', 120_000);
-	check('in Compare one gauge that disagrees holds the run, and no check is offered', /The change is at one gauge/.test(await text(a, 'model-hold')) && !(await tid(a, 'model-check-go').isVisible()) && (await ask(a, 'mimo_random.proceed')) === 'acknowledgment_awaited', await text(a, 'model-hold'));
+	check('in Compare one gauge that disagrees holds the run, and no check is offered', /one gauge reads apart from the rest/.test(await text(a, 'model-hold')) && !(await tid(a, 'model-check-go').isVisible()) && (await ask(a, 'mimo_random.proceed')) === 'acknowledgment_awaited', await text(a, 'model-hold'));
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'compare_held');
-	await tid(a, 'model-acknowledge').click();
-	await tid(a, 'override-text').fill('The gauge was replaced');
-	await tid(a, 'override-arm').click();
+	await reason(a, 'The gauge was replaced');
 	await engage(a);
 	await stop(a);
 } catch (e) {

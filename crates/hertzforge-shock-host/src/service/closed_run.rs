@@ -158,7 +158,8 @@ impl<F: PulseFirer> ClassicalShockService<F> {
     /// volts, its peak held under the drive ceiling. Then the run holds for
     /// review (`AwaitingReview`), or goes on as [`Self::proceed`] does when the
     /// review hold is off, or ends `Held` when the identification cannot be
-    /// trusted. A cancel during the fire ends the run `Stopped`.
+    /// trusted. A cancel during the fire ends the run `Stopped`, and an overloaded
+    /// input ends it `Aborted` on that trip.
     pub fn identify(&mut self) -> Result<RunState, ServiceError> {
         let control = self.cfg.control.clone().ok_or_else(|| {
             ServiceError::BadState("identification is for a closed-loop run".into())
@@ -224,6 +225,10 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             }
             Err(e) => return Err(e),
         };
+        if let Some(o) = self.firer.take_input_overload() {
+            self.latch_trip(TripKind::InputOverload(o));
+            return Ok(self.state);
+        }
         if response.len() != drive.len() {
             return Err(ServiceError::Fire(format!(
                 "identification played {} samples and measured {}",
@@ -1061,11 +1066,12 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             law,
         };
 
-        // The judgement, in order: overshoot, measured kinematics, the
-        // between-pulse monitors, then the tolerance verdict.
-        let mut abort_after: Option<TripKind> = None;
+        // The judgement, in order: an overloaded input (no other verdict on its
+        // record holds), overshoot, measured kinematics, the between-pulse monitors,
+        // then the tolerance verdict.
+        let mut abort_after = (self.firer.take_input_overload()).map(TripKind::InputOverload);
         let limit_ratio = 1.0 + control.overshoot_abort_frac(self.cfg.standard);
-        if peak_ratio > limit_ratio {
+        if abort_after.is_none() && peak_ratio > limit_ratio {
             abort_after = Some(TripKind::Overshoot {
                 pulse: pulse_no,
                 peak_ratio,

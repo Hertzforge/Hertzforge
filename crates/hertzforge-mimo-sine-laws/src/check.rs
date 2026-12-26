@@ -1694,6 +1694,7 @@ pub fn judge(m: &CaseMeasure) -> CaseVerdict {
             o @ (Outcome::ControlAbort { .. }
             | Outcome::LimitAbort { .. }
             | Outcome::DriveAbort { .. }
+            | Outcome::InputOverload { .. }
             | Outcome::Kinematic { .. }
             | Outcome::Divergence),
         ) => {
@@ -2157,6 +2158,7 @@ mod tests {
             Outcome::ControlAbort { control: 1 },
             Outcome::LimitAbort { limit: 0 },
             Outcome::DriveAbort { drive: 2 },
+            Outcome::InputOverload { channel: 1 },
             Outcome::Kinematic { control: 0 },
             Outcome::Divergence,
         ] {

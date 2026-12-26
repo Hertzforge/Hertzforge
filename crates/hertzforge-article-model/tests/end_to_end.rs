@@ -102,6 +102,8 @@ impl Stored {
             declared_by: None,
             setup,
             drive_rms_v: None,
+            drive_peak_v: None,
+            gauge_peaks: None,
             overall_db: None,
             time_at_level_s: None,
             reading: j.reading,

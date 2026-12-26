@@ -351,7 +351,7 @@ export const MIMO_PAGE_WORDS: Record<MimoPageKind, string> = {
 	grid: 'Matrix Grid',
 	heatmap: 'Error Heatmap',
 	spread: 'Error Spread',
-	plant: 'Drive and Plant',
+	plant: 'Drives and FRF',
 	geometry: 'Geometry'
 };
 
@@ -386,7 +386,7 @@ export const MAX_MIMO_PAGES = 12;
  * The MIMO Random pages until the operator changes them: the five views, one page each. On one
  * monitor the window opens on the error heatmap, the overview of every control at once. On two,
  * the main window opens on the matrix grid and the second on the heatmap, so the overview stays
- * up while the grid is worked; a third and fourth monitor take the drive and plant page and the
+ * up while the grid is worked; a third and fourth monitor take the drives and FRF page and the
  * geometry.
  */
 export function defaultMimoLayout(monitors = 1): MimoWindows {
@@ -419,7 +419,9 @@ export function readMimoLayout(raw: unknown): MimoLayout | null {
 		const p = v as Record<string, unknown>;
 		if (typeof p.id !== 'string' || !p.id || p.id.length > 64 || ids.has(p.id)) continue;
 		if (typeof p.kind !== 'string' || !MIMO_PAGE_KINDS.includes(p.kind as MimoPageKind)) continue;
-		const name = typeof p.name === 'string' ? p.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+		const said = typeof p.name === 'string' ? p.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+		// A layout saved under the page's first name takes the present one.
+		const name = p.kind === 'plant' && said === 'Drive and Plant' ? MIMO_PAGE_WORDS.plant : said;
 		if (!name) continue;
 		ids.add(p.id);
 		const settings = typeof p.settings === 'object' && p.settings !== null && !Array.isArray(p.settings) ? (p.settings as Record<string, unknown>) : {};

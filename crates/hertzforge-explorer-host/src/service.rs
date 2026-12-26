@@ -74,7 +74,7 @@ use crate::step::{
 };
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_engine::{AbortTrip, Engine, EngineConfig, StopReason, VecCaptureSink};
-use hertzforge_hal::{Backend, ConfiguredActual};
+use hertzforge_hal::{Backend, ConfiguredActual, InputOverload, InputRanges};
 use hertzforge_module_abi::StationClass;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -278,6 +278,8 @@ pub struct EndRecord {
     pub stop: Option<StopCause>,
     /// The generated sample that passed the drive ceiling, when that is what ended it.
     pub drive: Option<DriveTrip>,
+    /// The input that reached the end of its range, when that is what ended it.
+    pub overload: Option<InputOverload>,
 }
 
 /// A generated drive sample past the ceiling: the sample clipped to the ceiling, and the
@@ -1240,6 +1242,7 @@ impl ExplorerHostService {
             ring_blocks: self.cfg.ring_blocks,
             block_frames: block,
             n_interleave: self.n_interleave,
+            ranges: InputRanges::of(&self.table),
         })
         .map_err(|e| ServiceError::Config(e.to_string()))?;
         // The step narrowed the band again against the rate it was handed; take ITS
@@ -1509,6 +1512,7 @@ impl ExplorerHostService {
             trip,
             stop: None,
             drive: None,
+            overload: None,
         });
     }
 
@@ -1607,6 +1611,7 @@ impl ExplorerHostService {
                     trip,
                     stop: Some(cause),
                     drive: None,
+                    overload: None,
                 });
                 return Ok(false);
             }
@@ -1719,6 +1724,7 @@ impl ExplorerHostService {
                 trip: None,
                 stop: None,
                 drive: Some(DriveTrip { vpk, ceiling_vpk }),
+                overload: None,
             });
             if let Some(b) = self.backend.as_mut() {
                 let fresh = b.take_warnings();
@@ -1757,7 +1763,23 @@ impl ExplorerHostService {
             // The batch budget ran out: the ONLY healthy exit from a bounded batch on a
             // continuous acquisition. `InputEnded` here means `max_ticks`, not a stream
             // that finished.
-            StopReason::InputEnded => Ok(true),
+            StopReason::InputEnded => {
+                let overload = self.step.as_mut().and_then(|s| s.take_input_overload());
+                let Some(o) = overload else {
+                    return Ok(true);
+                };
+                // What is read from here on is not the response, so nothing may steer by it.
+                let _ = self.emergency_stop_now();
+                self.end_with(EndRecord {
+                    state: RunState::Aborted,
+                    reason: format!("{o}; emergency_stop issued"),
+                    trip: None,
+                    stop: None,
+                    drive: None,
+                    overload: Some(o),
+                });
+                Ok(false)
+            }
             StopReason::AbortTripped(trip) => {
                 // The engine's watchdog already called `emergency_stop`.
                 self.finish(

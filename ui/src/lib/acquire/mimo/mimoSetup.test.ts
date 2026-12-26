@@ -442,6 +442,16 @@ describe('the setup summary', () => {
 		expect(s.find((x) => x.section === 'reference')?.state).toBe('Breakpoint tables: 2 by 2 on 491 lines');
 	});
 
+	it('says that a run goes on until stopped only when it has no time at full level', () => {
+		const said = (full_level_s: number) => {
+			const x = inputs();
+			x.draft.schedule.full_level_s = full_level_s;
+			return summarize(x).find((s) => s.section === 'schedule')!.state;
+		};
+		expect(said(60)).toMatch(/full level 0 dB for 60 s$/);
+		expect(said(0)).toMatch(/full level 0 dB, runs until stopped$/);
+	});
+
 	it('lists what is missing, section by section', () => {
 		const d = defaultMimoSetup();
 		d.reference.method = 'import';

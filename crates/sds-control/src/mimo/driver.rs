@@ -556,7 +556,11 @@ pub trait MimoRunDriver: Send {
         Err(not_offered("Checking a model"))
     }
     /// A person goes on with a model whose check read changed, with their reason.
-    fn acknowledge_model(&mut self, _reason: &str, _by: &str) -> Result<(), MethodError> {
+    fn acknowledge_model(
+        &mut self,
+        _reason: &str,
+        _by: &crate::stored_model::Signed,
+    ) -> Result<(), MethodError> {
         Err(not_offered("Acknowledging a changed model"))
     }
 }

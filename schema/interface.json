@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "1.2",
+  "interface": "2.0",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -467,6 +467,108 @@
         },
         "agent_refusals": [
           "seat_folder"
+        ]
+      },
+      {
+        "name": "random.model.store",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.check",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelCheckParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.model.acknowledge",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -2092,7 +2194,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "start_pending",
           "stop_condition"
         ]
@@ -3826,6 +3930,108 @@
         ]
       },
       {
+        "name": "mixed.model.store",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "mixed.model.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "mixed.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "mixed.model.check",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelCheckParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.model.acknowledge",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
         "name": "twr.configure",
         "class": "prepare",
         "min_level": 2,
@@ -4200,6 +4406,108 @@
         },
         "agent_refusals": [
           "seat_folder"
+        ]
+      },
+      {
+        "name": "twr.model.store",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "twr.model.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "twr.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "twr.model.check",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelCheckParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.model.acknowledge",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -6467,6 +6775,12 @@
         }
       },
       {
+        "topic": "random.model",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelEvent"
+        }
+      },
+      {
         "topic": "mimo_random.status",
         "data": {
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
@@ -6671,6 +6985,12 @@
         }
       },
       {
+        "topic": "mixed.model",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelEvent"
+        }
+      },
+      {
         "topic": "mimo_mixed.state",
         "data": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedState"
@@ -6716,6 +7036,12 @@
         "topic": "twr.log",
         "data": {
           "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "twr.model",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelEvent"
         }
       },
       {

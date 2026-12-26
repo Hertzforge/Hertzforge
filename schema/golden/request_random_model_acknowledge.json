@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 49,
+ "method": "random.model.acknowledge",
+ "params": {
+  "operator": "Robin Person",
+  "reason": "The added mass is intended"
+ }
+}

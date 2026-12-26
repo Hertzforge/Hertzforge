@@ -55,7 +55,8 @@ export const MIXED_TOPICS = {
 	state: 'mixed.state',
 	log: 'mixed.log',
 	live: 'mixed.live',
-	data: 'mixed.data'
+	data: 'mixed.data',
+	model: 'mixed.model'
 } as const;
 
 /** The most tones and narrowbands a run may have. */
@@ -531,7 +532,9 @@ export type MixedTrip = MixedTripWhere &
 		| { kind: 'oscillator_range'; requested_hz: number; fs_hz: number }
 		| { kind: 'kinematic'; channel: number; axis: 'accel' | 'velocity' | 'displacement'; value: number; limit: number }
 		| { kind: 'drive_vpk'; vpk: number; abort_vpk: number }
-		| { kind: 'drive_vrms'; realized_vrms: number; limit_vrms: number }
+		| { kind: 'random_vrms'; realized_vrms: number; limit_vrms: number }
+		| { kind: 'overload'; channel: number }
+		| { kind: 'station'; message: string }
 		| {
 				kind: 'watchdog';
 				channel: number;
@@ -662,6 +665,7 @@ export interface MixedLawRef {
 export interface MixedState {
 	run_id: string | null;
 	state: MixedRunState;
+	/** While `model` is present it can also be a `RandomModelPhase`. */
 	phase: MixedPhase;
 	title: string | null;
 	source: DataSource | null;
@@ -693,6 +697,10 @@ export interface MixedState {
 	end: MixedEnd | null;
 	/** The run's record, from arm on (Random's). */
 	record?: RunRecordRef;
+	/** The stored model, present only when one is loaded: the methods and the event are Random's. */
+	model?: import('./mimo').RandomModelStatus;
+	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
+	open_holds?: import('./mimo').ModelOpenHold[];
 }
 
 /** Random's kinds, and `part`: a part switched on or off. */

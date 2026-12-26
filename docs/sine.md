@@ -119,6 +119,10 @@ when the readout would fall far behind the tone.
 - **Hold for review:** the run waits after identification with the identified gain and its
   coherence on the Identification page; **Proceed** in the run bar goes on.
 
+**Not from a stored model.** A Sine test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## Control
 
 The **control law** panel lists the laws of the Sine world from the control service: the built-in

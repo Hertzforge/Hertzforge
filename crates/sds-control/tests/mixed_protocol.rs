@@ -482,6 +482,23 @@ async fn arming_on_the_simulator_opens_the_station_and_a_stop_from_armed_ends_at
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_armed_run_starts() {
+    let addr = serve(service()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    c.ok("mixed.configure", json!({"config": config()})).await;
+    let armed = c.ok("mixed.arm", json!({})).await;
+    let s = c.ok("mixed.start", json!({})).await;
+    assert_eq!(s["run_id"], armed["run_id"], "{s}");
+    assert_eq!(s["state"], "running", "{s}");
+    assert_eq!(
+        c.refused("mixed.start", json!({})).await["reason"],
+        "run_active"
+    );
+    c.ok("mixed.abort", json!({})).await;
+}
+
 #[test]
 fn a_role_law_drives_hardware_only_with_its_own_check_and_its_mixed_check() {
     let builtin = laws::builtin_sine_entry();

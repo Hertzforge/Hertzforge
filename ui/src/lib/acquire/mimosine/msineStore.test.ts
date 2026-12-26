@@ -228,6 +228,13 @@ describe('the MIMO Sine store', () => {
 		expect(facts.some((f) => f.label === 'Upper abort')).toBe(true);
 	});
 
+	it('names the channel of an input overload, and no place for one in the identification', () => {
+		const trip = { kind: 'input_overload' as const, channel: 2, value: 0.9581, limit: 0.931, at_tick: null };
+		const of = (at_hz: number | null, at_level_db: number | null) => msineTripFacts({ ...trip, at_hz, at_level_db }).map((f) => `${f.label} ${f.value}`);
+		expect(of(80, 0)).toEqual(['At 80.0 Hz', 'Level 0.0 dB', 'Channel 2', 'Read 0.9581', 'Overloads at 0.931']);
+		expect(of(null, null)).toEqual(['Channel 2', 'Read 0.9581', 'Overloads at 0.931']);
+	});
+
 	it("refuses a notch release hysteresis out of 0 to 6 dB at its field, and takes the new structures", async () => {
 		const { ms, acq } = await screen({}, 4, 4, 0);
 		ms.setup.limits.notch.release_hysteresis_db = 7;

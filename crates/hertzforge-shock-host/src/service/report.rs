@@ -202,6 +202,9 @@ pub enum TripKind {
         /// gave no reason).
         reason: String,
     },
+    /// An input reached the overload point of its range in the identification or in a
+    /// pulse: what it read is not the response, so nothing is judged from it.
+    InputOverload(hertzforge_hal::InputOverload),
     /// Closed loop: a measured peak over `(1 + overshoot_abort)` times the
     /// commanded peak, at any level.
     Overshoot {
@@ -258,7 +261,7 @@ pub enum TripKind {
 
 impl TripKind {
     /// The stable name of the trip's kind: `tolerance`, `kinematic`, `accel`
-    /// (the pre-fire check refused), `operator_abort`, `overshoot`,
+    /// (the pre-fire check refused), `operator_abort`, `input_overload`, `overshoot`,
     /// `drive_vpk`, `divergence`, `not_converged` or `law_fault`.
     pub fn name(&self) -> &'static str {
         match self {
@@ -266,6 +269,7 @@ impl TripKind {
             TripKind::Kinematic { .. } => "kinematic",
             TripKind::PreFireRefused { .. } => "accel",
             TripKind::OperatorAbort { .. } => "operator_abort",
+            TripKind::InputOverload(_) => "input_overload",
             TripKind::Overshoot { .. } => "overshoot",
             TripKind::DriveVpk { .. } => "drive_vpk",
             TripKind::Divergence { .. } => "divergence",

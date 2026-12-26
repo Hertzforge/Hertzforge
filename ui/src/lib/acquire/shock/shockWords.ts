@@ -49,6 +49,7 @@ export const SHOCK_TRIP_WORDS: Record<ShockTrip['kind'], string> = {
 	drive_vpk: 'Drive Abort',
 	accel: 'Peak Acceleration Abort',
 	monitor: 'Monitor Abort',
+	input_overload: 'Input Overload',
 	divergence: 'Divergence Abort',
 	not_converged: 'Iteration Limit',
 	law_fault: 'Control Law Stop'
@@ -104,6 +105,8 @@ export function shockTripFacts(trip: ShockTrip): { label: string; value: string 
 			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Value', value: num(trip.value) }, { label: 'Limit', value: num(trip.limit) }];
 		case 'divergence':
 			return [...at, { label: 'Pulses with a growing error', value: String(trip.pulses) }, { label: 'Error', value: pct(trip.error_pct) }];
+		case 'input_overload':
+			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: num(trip.value) }, { label: 'Overloads at', value: num(trip.limit) }];
 		case 'not_converged':
 			return [...at, { label: 'Limit', value: trip.limit === 'per_level' ? 'Pulses at one level without a pass' : "The run's pulse cap" }, { label: 'Pulses', value: String(trip.pulses) }];
 		case 'law_fault':

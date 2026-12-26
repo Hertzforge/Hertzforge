@@ -67,6 +67,7 @@
 pub mod config;
 pub mod engine;
 pub mod guard;
+pub mod held;
 pub mod law;
 pub mod ramp;
 pub mod report;
@@ -361,6 +362,8 @@ pub struct RandomService {
     /// Measurement: when the previous segment's acquisition ended, so the
     /// inter-segment (AO-unfed) window can be timed.
     last_segment_end: Option<std::time::Instant>,
+    /// Frames the last segment read before it ended or was cut.
+    last_segment_frames: usize,
     /// Measurement: the last segment's timing, for a host to log.
     last_segment_timing: Option<SegmentTiming>,
     /// Measurement: start of the pre-acquisition (AO-unfed) phase.
@@ -514,6 +517,18 @@ pub struct RandomService {
     trip_judged_psd: Option<Vec<f64>>,
     /// Whether an override was armed past a feasibility exceedance.
     override_ack: Option<String>,
+
+    // --- a stored model (see [`held`]) ------------------------------------------------
+    /// What this run's own identification measured.
+    identified: Option<Arc<held::Identified>>,
+    /// The run holds a stored model in place of an identification.
+    held: bool,
+    /// The check burst being played.
+    burst: Option<held::BurstRun>,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
+    /// The shortened start-up, once one was asked for.
+    start: Option<held::StartAtLevel>,
 }
 
 /// The reference-on-the-line-grid state: everything the service derives from
@@ -674,6 +689,7 @@ impl RandomService {
             level_index: 0,
             auto_resume_at_rung: false,
             last_segment_end: None,
+            last_segment_frames: 0,
             last_segment_timing: None,
             pre_segment_start: None,
             last_driver_warnings: Vec::new(),
@@ -728,6 +744,11 @@ impl RandomService {
             trip: None,
             trip_judged_psd: None,
             override_ack: None,
+            identified: None,
+            held: false,
+            burst: None,
+            burst_s: 0.0,
+            start: None,
         })
     }
 
@@ -1192,38 +1213,7 @@ impl RandomService {
             .cfg
             .pretest_reference_db
             .unwrap_or(self.cfg.sysid_level_db);
-        // The excitation's SHAPE: flat in band, or (operator knob) proportional to
-        // the reference in band so a resonant article gets its energy where the
-        // run will put it. Normalized to 1 V rms; the level is set below.
-        let mut pretest_psd = vec![0.0f64; nbins];
-        if self.cfg.shaped_pretest {
-            let mean = {
-                let sl = &self.full_target[band.0..band.1.min(self.full_target.len())];
-                let m = sl.iter().sum::<f64>() / sl.len().max(1) as f64;
-                if m > 0.0 {
-                    m
-                } else {
-                    1.0
-                }
-            };
-            for (p, &t) in pretest_psd[band.0..band.1]
-                .iter_mut()
-                .zip(self.full_target[band.0..].iter())
-            {
-                *p = (t / mean).max(0.0);
-            }
-        } else {
-            for p in pretest_psd[band.0..band.1].iter_mut() {
-                *p = 1.0;
-            }
-        }
-        let unit_vrms = Self::psd_vrms(&pretest_psd, df);
-        if unit_vrms > 0.0 {
-            let k = 1.0 / (unit_vrms * unit_vrms);
-            for p in pretest_psd.iter_mut() {
-                *p *= k;
-            }
-        }
+        let (mut pretest_psd, unit_vrms) = self.sysid_shape();
         let drive_vrms = match self.cfg.pretest_reference_db {
             Some(level_db) => match self.sysid_drive_for_level(&pretest_psd, level_db)? {
                 Some(v) => v,
@@ -1249,7 +1239,9 @@ impl RandomService {
         let mut all_resp: Vec<f64> = Vec::new();
         // Each control's and each limit channel's own response record, so the
         // identification has every one's own transfer function from the drive.
-        let ident_channels = self.identified_channels();
+        let ident_channels = self.model_channels();
+        // The monitors are measured for a stored model alone.
+        let identified = self.identified_channels().len();
         let mut all_chan: Vec<Vec<f64>> = vec![Vec::new(); ident_channels.len()];
         let segs = pretest_segments.max(1);
         // Record floor: one second of lag headroom plus eight estimation
@@ -1511,7 +1503,7 @@ impl RandomService {
         // would seed the drive that much low wherever the response SNR is poor
         // (the bottom of a shaker's band). The drive is the commanded signal, so
         // there is no input noise to bias H1 low.
-        let per_channel: Vec<ChannelEstimate> = all_chan
+        let per_channel: Vec<ChannelEstimate> = all_chan[..identified]
             .iter()
             .map(|rec| {
                 hertzforge_dsp::frf::h_estimate_h1_with_coherence(
@@ -1522,6 +1514,29 @@ impl RandomService {
                 )
             })
             .collect();
+        self.identified = Some(Arc::new(held::Identified {
+            spectra: held::Spectra::of(
+                &last_drive,
+                &all_chan,
+                &ident_channels,
+                self.cfg.control.channels.len(),
+                self.loop_cfg.fs_hz,
+                self.loop_cfg.nfft,
+            ),
+            lag_frames: lag,
+        }));
+        self.install_identification(&ident_channels[..identified], &per_channel)
+    }
+
+    /// Take these responses to the drive, one per identified channel, as the run's
+    /// identification: the composite the loop controls on, the band coherence, the
+    /// law seeded from them, and `SysId -> CoherenceGate`.
+    fn install_identification(
+        &mut self,
+        ident_channels: &[u32],
+        per_channel: &[ChannelEstimate],
+    ) -> Result<(), ServiceError> {
+        let (band, nbins, df) = (self.band, self.loop_cfg.nbins(), self.df_hz);
         let n_controls = self.cfg.control.channels.len();
         let (h, mag2, coh) = composite_identification(
             &per_channel[..n_controls.min(per_channel.len())],
@@ -1611,9 +1626,53 @@ impl RandomService {
         self.law_drive_level_db = 0.0;
         self.law = Some(law);
 
-        let _ = df; // silence if the grid becomes implicit later
         self.transition(RunState::CoherenceGate);
         Ok(())
+    }
+
+    /// The identification excitation's shape at 1 V rms, and the V rms it had at one
+    /// unit a line. Flat in band, or (operator knob) proportional to the reference in
+    /// band so a resonant article gets its energy where the run will put it.
+    fn sysid_shape(&self) -> (Vec<f64>, f64) {
+        Self::sysid_shape_of(&self.cfg, &self.full_target, self.band, self.df_hz)
+    }
+
+    fn sysid_shape_of(
+        cfg: &RandomTestConfig,
+        full_target: &[f64],
+        band: (usize, usize),
+        df_hz: f64,
+    ) -> (Vec<f64>, f64) {
+        let mut pretest_psd = vec![0.0f64; full_target.len()];
+        if cfg.shaped_pretest {
+            let mean = {
+                let sl = &full_target[band.0..band.1.min(full_target.len())];
+                let m = sl.iter().sum::<f64>() / sl.len().max(1) as f64;
+                if m > 0.0 {
+                    m
+                } else {
+                    1.0
+                }
+            };
+            for (p, &t) in pretest_psd[band.0..band.1]
+                .iter_mut()
+                .zip(full_target[band.0..].iter())
+            {
+                *p = (t / mean).max(0.0);
+            }
+        } else {
+            for p in pretest_psd[band.0..band.1].iter_mut() {
+                *p = 1.0;
+            }
+        }
+        let unit_vrms = Self::psd_vrms(&pretest_psd, df_hz);
+        if unit_vrms > 0.0 {
+            let k = 1.0 / (unit_vrms * unit_vrms);
+            for p in pretest_psd.iter_mut() {
+                *p *= k;
+            }
+        }
+        (pretest_psd, unit_vrms)
     }
 
     /// The legacy ABSOLUTE identification drive, V rms: `sysid_level_db` of a
@@ -1621,22 +1680,9 @@ impl RandomService {
     /// then the operator's Vrms floor and ceiling (the ceiling applied last, so
     /// it always wins). Unchanged arithmetic from before the referenced mode.
     fn legacy_sysid_drive_vrms(&mut self, unit_vrms: f64) -> f64 {
-        let base = 0.05f64; // pretest drive amplitude base (matches the demo)
-        let amp = base * 10f64.powf(self.cfg.sysid_level_db / 20.0);
-        let vrms = amp * unit_vrms;
+        let (vrms, out) = Self::legacy_sysid_drive_of(&self.cfg, unit_vrms);
         if vrms <= 0.0 {
             return vrms;
-        }
-        let mut out = vrms;
-        if let Some(mn) = self.cfg.pretest_min_vrms {
-            if out < mn {
-                out = mn;
-            }
-        }
-        if let Some(mx) = self.cfg.pretest_max_vrms {
-            if out > mx {
-                out = mx;
-            }
         }
         if (out / vrms - 1.0).abs() > 1e-12 {
             self.log.push(EventKind::Note {
@@ -1648,6 +1694,15 @@ impl RandomService {
             });
         }
         out
+    }
+
+    /// [`Self::legacy_sysid_drive_vrms`] before and after its floor and ceiling.
+    fn legacy_sysid_drive_of(cfg: &RandomTestConfig, unit_vrms: f64) -> (f64, f64) {
+        let base = 0.05f64; // pretest drive amplitude base (matches the demo)
+        let amp = base * 10f64.powf(cfg.sysid_level_db / 20.0);
+        let vrms = amp * unit_vrms;
+        let floored = vrms.max(cfg.pretest_min_vrms.unwrap_or(vrms));
+        (vrms, floored.min(cfg.pretest_max_vrms.unwrap_or(floored)))
     }
 
     /// The referenced identification's drive, V rms: step the drive until the
@@ -2570,6 +2625,7 @@ impl RandomService {
     fn maybe_advance_auto(&mut self) -> bool {
         if !matches!(self.state, RunState::Engaged)
             || !matches!(self.cfg.schedule.mode, RunMode::Auto)
+            || self.start_waits()
         {
             return false;
         }
@@ -2601,6 +2657,7 @@ impl RandomService {
         // top.
         if self.level_index + 1 < self.cfg.schedule.table_db.len() {
             self.level_index += 1;
+            self.start_level_left();
             let next = self.cfg.schedule.table_db[self.level_index];
             self.set_schedule_level(next, true);
             true
@@ -2635,14 +2692,17 @@ impl RandomService {
             return Ok(());
         }
         if !matches!(self.state, RunState::Engaged | RunState::FullLevel) {
-            // Not live: a plain configure-time mode change.
+            // Not live: a plain configure-time mode change, and an end to a start-up
+            // that was to climb by itself.
             self.cfg.schedule.mode = mode;
+            self.own_schedule_back(mode);
             self.auto_resume_at_rung = false;
             return Ok(());
         }
         match mode {
             RunMode::Manual => {
                 self.cfg.schedule.mode = RunMode::Manual;
+                self.own_schedule_back(RunMode::Manual);
                 self.auto_resume_at_rung = false;
                 self.log.push(EventKind::Note {
                     text: format!(
@@ -2879,7 +2939,7 @@ impl RandomService {
             Self::clip_sigma(&mut drive, sig);
         }
         let drive = drive;
-        if !self.frf_pairs.is_empty() || self.trust_release.pending() {
+        if !self.frf_pairs.is_empty() || self.trust_release.pending() || self.start_waits() {
             self.last_drive_record = drive.clone();
         }
         let synth_ms = t_synth.elapsed().as_secs_f64() * 1e3;
@@ -3070,6 +3130,7 @@ impl RandomService {
             self.fresh_est = None;
             // Nor does the trust gate judge a held line on it.
             self.trust_release.clear_window();
+            self.start_window_cleared();
             self.advance_capture_clocks();
             return Ok(true);
         }
@@ -3079,6 +3140,7 @@ impl RandomService {
         // only the clearing went).
         if moved {
             self.alarm_active = false;
+            self.start_window_cleared();
             self.advance_capture_clocks();
             return Ok(true);
         }
@@ -3247,6 +3309,11 @@ impl RandomService {
 
         // 11. Capture/save clocks + AUTO ladder advance + full-duration stop.
         self.advance_capture_clocks();
+        if self.start_waits() {
+            let drive = std::mem::take(&mut self.last_drive_record);
+            self.check_start(&seg, &drive);
+            self.last_drive_record = drive;
+        }
         self.maybe_advance_auto();
         //     The end of the schedule takes the same controlled stop as an
         //     operator's Stop: the shutdown ramp, then Stopped (step 7a). With no
@@ -4061,6 +4128,7 @@ impl RandomService {
         let seg = plant_loop.run_segment(leadin, drive);
         let ran_ms = started.elapsed().as_secs_f64() * 1e3;
         self.last_segment_end = Some(std::time::Instant::now());
+        self.last_segment_frames = seg.frames_in as usize;
         if !seg.driver_warnings.is_empty() {
             self.last_driver_warnings = seg.driver_warnings.clone();
         }

@@ -12,7 +12,7 @@
 	import NumberField from '../NumberField.svelte';
 	import { N_PTS_OPTIONS } from '../setup';
 	import { defaultMimoSetup } from './mimoSetup';
-	import MimoModelSource from './MimoModelSource.svelte';
+	import ModelSource from '../model/ModelSource.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -184,7 +184,7 @@
 
 		<div class="aq-group">
 			<h3>Identification</h3>
-			<MimoModelSource {mimo} />
+			<div data-testid="model-card"><ModelSource model={mimo.model} /></div>
 			{@render fields(IDENT)}
 			<div class="tog">
 				<label class="aq-switch" for="mc-review">

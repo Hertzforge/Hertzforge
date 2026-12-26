@@ -1259,6 +1259,19 @@ impl WireTwr {
         out
     }
 
+    /// The identification, as the controller runs it.
+    pub fn sysid(&self) -> SysIdConfig {
+        SysIdConfig {
+            excitation: self.excitation,
+            drive_rms: self.sysid_drive_vrms,
+            duration_s: self.sysid_duration_s,
+            nfft: self.nfft as usize,
+            f_lo_hz: self.sysid_band_hz.0,
+            f_hi_hz: self.sysid_band_hz.1,
+            min_mean_coherence: self.min_mean_coherence,
+        }
+    }
+
     /// The controller's configuration, every field supplied (no `..`: a field added
     /// to `TwrConfig` stops this compiling until it is given a meaning here). The
     /// reference is the stored record, raw: the core prepares it. For the built-in
@@ -1286,15 +1299,7 @@ impl WireTwr {
                 .map(|(start, len)| Section { start, len }),
             pad_pre: self.shape.pads.0,
             pad_post: self.shape.pads.1,
-            sysid: SysIdConfig {
-                excitation: self.excitation,
-                drive_rms: self.sysid_drive_vrms,
-                duration_s: self.sysid_duration_s,
-                nfft: self.nfft as usize,
-                f_lo_hz: self.sysid_band_hz.0,
-                f_hi_hz: self.sysid_band_hz.1,
-                min_mean_coherence: self.min_mean_coherence,
-            },
+            sysid: self.sysid(),
             inverse: InverseConfig {
                 tikhonov_beta_floor: self.tikhonov_floor,
                 coherence_floor: self.coherence_floor,

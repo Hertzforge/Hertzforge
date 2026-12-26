@@ -179,6 +179,8 @@ pub enum Outcome {
     LimitAbort { limit: u8 },
     /// A drive reached its abort.
     DriveAbort { drive: u8 },
+    /// An input read the end of its range, by its channel: what it reads is not the response.
+    InputOverload { channel: u32 },
     /// A control's response passed a shaker's rating.
     Kinematic { control: u8 },
     /// The law missed too many updates in a row, or could not be built.
@@ -202,6 +204,7 @@ impl Outcome {
             Outcome::ControlAbort { .. } => "control_abort",
             Outcome::LimitAbort { .. } => "limit_abort",
             Outcome::DriveAbort { .. } => "drive_abort",
+            Outcome::InputOverload { .. } => "input_overload",
             Outcome::Kinematic { .. } => "kinematic",
             Outcome::LawFault => "law_fault",
             Outcome::Divergence => "divergence",

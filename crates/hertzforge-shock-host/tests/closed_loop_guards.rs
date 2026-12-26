@@ -60,7 +60,9 @@ fn config(ceiling: f64, abort: f64) -> ClassicalTestConfig {
 
 fn service(cfg: ClassicalTestConfig, tag: &str) -> Svc {
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let backend = SimConfig::new()
         .sample_rate_hz(FS)
         .resonances(Vec::new())

@@ -18,6 +18,7 @@
 //! the core lands; signatures do not change when it does.
 
 pub mod display;
+pub(crate) mod held;
 pub mod law_records;
 mod live;
 pub(crate) mod run;
@@ -29,6 +30,10 @@ pub use step::{ABORT_RAMP_S, TONE_ABORT_DEBOUNCE_S, TONE_MISS_NAMES};
 /// record so far, about once a second while the burst plays, so a person can read
 /// it before it ends. What the run uses is the estimate from the whole record.
 pub type IdentPreviewSink = Box<dyn FnMut(display::MixedFrf) + Send>;
+
+/// Told the station's own time after each batch of a check burst, seconds. A simulator's
+/// host waits in it, so the burst takes the time it says.
+pub type BurstPacer = Box<dyn FnMut(f64) + Send>;
 
 use crate::parts::{ConfigError, MixedConfig, MixedLawGuards};
 use crate::schedule::PartClock;
@@ -293,6 +298,13 @@ pub struct MixedService {
     /// The laws' call records kept for the host since it last took them, when
     /// it asked for them ([`MixedService::keep_law_records`]).
     law_kept: Option<Vec<law_records::MixedLawRecord>>,
+    /// A stored model's check burst, while one is played.
+    burst: Option<held::BurstRun>,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
+    /// The run holds a stored model instead of an identification.
+    held: bool,
+    start: Option<held::StartAtLevel>,
 }
 
 impl std::fmt::Debug for MixedService {
@@ -383,6 +395,10 @@ impl MixedService {
             law_bytes: Vec::new(),
             summaries: Vec::new(),
             law_kept: None,
+            burst: None,
+            burst_s: 0.0,
+            held: false,
+            start: None,
         })
     }
 

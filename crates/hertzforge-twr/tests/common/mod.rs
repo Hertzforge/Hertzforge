@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable};
 use hertzforge_hal::{
@@ -357,4 +358,72 @@ pub fn fixtures() -> Vec<Fixture> {
         script: vec![ToEnd(100)],
     });
     out
+}
+
+/// Every sample of drive a station takes, in order.
+pub type Drive = Arc<Mutex<Vec<f32>>>;
+
+/// A simulated station whose drive is recorded.
+pub struct Tapped {
+    inner: SimBackend,
+    drive: Drive,
+}
+
+impl Tapped {
+    pub fn new(inner: SimBackend) -> (Self, Drive) {
+        let drive = Drive::default();
+        let tapped = Tapped {
+            inner,
+            drive: drive.clone(),
+        };
+        (tapped, drive)
+    }
+}
+
+impl Backend for Tapped {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let n = self.inner.write_drive(drive)?;
+        self.drive.lock().unwrap().extend_from_slice(&drive[..n]);
+        Ok(n)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        self.inner.read_input(out)
+    }
 }

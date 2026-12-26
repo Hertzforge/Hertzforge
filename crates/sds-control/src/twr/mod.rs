@@ -6,6 +6,7 @@
 pub mod config;
 pub mod engine;
 pub mod law_check;
+pub mod model;
 pub mod record;
 pub mod reference;
 pub mod run;
@@ -13,11 +14,15 @@ pub mod sim;
 pub mod subscribe;
 pub mod view;
 
+use crate::protocol::MethodError;
 use crate::pulse::rails::{Jobs, Shared};
 use crate::pulse::ring::PulseRing;
 use crate::random::run::LogEntry;
+use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use hertzforge_twr::player::SampleRing;
 use run::Cmd;
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use view::{
@@ -59,6 +64,8 @@ pub struct RunData {
     fs_hz: Mutex<f64>,
     tap: Mutex<Option<Arc<Mutex<SampleRing>>>>,
     scope: Mutex<Vec<f64>>,
+    /// The run's own identification, for a model to be stored from.
+    own: Mutex<Option<Arc<stored_model::Own>>>,
     /// The values the run's law reports, as its manifest declares them.
     pub law_specs: Vec<LawValueSpec>,
 }
@@ -76,6 +83,7 @@ impl RunData {
             fs_hz: Mutex::new(1.0),
             tap: Mutex::new(None),
             scope: Mutex::new(Vec::new()),
+            own: Mutex::new(None),
             law_specs,
         }
     }
@@ -117,6 +125,14 @@ impl RunData {
 
     pub fn identification(&self) -> Option<Arc<IdentFigures>> {
         lock(&self.identification).clone()
+    }
+
+    pub fn set_own(&self, own: Option<Arc<stored_model::Own>>) {
+        *lock(&self.own) = own;
+    }
+
+    pub fn own(&self) -> Option<Arc<stored_model::Own>> {
+        lock(&self.own).clone()
     }
 
     pub fn set_mask(&self, f: Option<MaskFigures>) {
@@ -209,12 +225,16 @@ pub struct TwrRun {
     pub data: Arc<RunData>,
     /// The configuration as accepted, for `twr.reset` and `twr.config`.
     pub config: serde_json::Value,
+    /// The channel table as it was when the run was configured.
+    pub table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: serde_json::Value,
     /// The prepared record, for the configuration's views.
     pub prepared: Arc<reference::Prepared>,
     pub wire: Arc<config::WireTwr>,
     pub stored: Arc<reference::Stored>,
+    /// The setup as a stored model is read onto it.
+    pub setup: Arc<model::Setup>,
     pub jobs: Jobs<Cmd>,
 }
 
@@ -285,5 +305,57 @@ impl TwrRun {
     /// Pause new plays while nobody holds control, or release them.
     pub fn hold(&self, hold: bool) {
         self.shared.signals.set_hold(hold);
+    }
+}
+
+impl RunLog for Shared<TwrView> {
+    fn line(&self, kind: &'static str, text: String, data: Option<Value>) {
+        self.add_log_data(kind, text, data);
+    }
+}
+
+impl ModelSlot for TwrRun {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
+        self.setup.clone()
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
+    }
+
+    fn own(&self) -> Option<Arc<stored_model::Own>> {
+        self.data.own()
+    }
+
+    fn model(&self) -> Option<Arc<Value>> {
+        self.shared.view().model.clone()
+    }
+
+    fn may_load(&self) -> bool {
+        matches!(self.view().state, State::Configured | State::Blocked)
+    }
+
+    fn wrong_state(&self, verb: &str) -> MethodError {
+        run::wrong_state(&self.view(), verb)
+    }
+
+    fn state_json(&self) -> Value {
+        view::state_json(Some(&self.view()))
+    }
+
+    fn send_model(&self, cmd: ModelCmd) -> Result<(), MethodError> {
+        self.jobs.send(Cmd::Model(cmd))
+    }
+
+    fn log(&self) -> &dyn RunLog {
+        &*self.shared
+    }
+
+    fn tell(&self) {
+        self.shared.tell(&self.id);
     }
 }

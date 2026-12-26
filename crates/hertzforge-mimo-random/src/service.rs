@@ -48,12 +48,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod burst;
 mod held;
-pub use held::{BurstEnd, CheckBurst, StartCheck};
+pub use burst::{burst_plan, check_times, BurstPlan};
 pub use held::{
-    CHECK_BURST_MARGIN_DB, CHECK_BURST_S, CHECK_BURST_STEPS_DB, START_AT_LEVEL_DB, START_LINES_OUT,
-    START_LINE_DB,
+    BurstEnd, CheckBurst, StartCheck, START_AT_LEVEL_DB, START_LINES_OUT, START_LINE_DB,
 };
+pub use hertzforge_dsp::check_burst::{CHECK_BURST_MARGIN_DB, CHECK_BURST_S, CHECK_BURST_STEPS_DB};
 
 /// The depth of a controlled stop's ramp-down, dB (the single-output value).
 pub const STOP_RAMP_DEPTH_DB: f64 = 40.0;
@@ -346,6 +347,8 @@ pub struct MimoRandomService {
     /// The run holds a stored model: the loop never updates the FRF.
     held: bool,
     burst: Option<held::BurstRun>,
+    /// How long the last check burst has driven, seconds.
+    burst_s: f64,
     start: Option<held::StartAtLevel>,
     kinematic: Option<KinematicMonitor>,
     overloads: Vec<(u32, f64, bool)>,
@@ -665,6 +668,7 @@ impl MimoRandomService {
             need_lag: false,
             held: false,
             burst: None,
+            burst_s: 0.0,
             start: None,
             kinematic: None,
             overloads,
@@ -1424,15 +1428,9 @@ impl MimoRandomService {
         self.ls.unheard_drive = 0;
     }
 
-    /// The segments that play before one is wholly a response to a change made now, for a
-    /// lag of `frames`. 0 for a lag under a segment: that segment's response is mostly to its
-    /// own drive, and the drive it is paired with is moved by the lag.
+    /// [`burst::segments_behind`], in this run's segments.
     fn segments_behind(&self, frames: usize) -> usize {
-        let segment = self.loop_cfg.window_len();
-        match frames / segment.max(1) {
-            0 => 0,
-            whole => whole + 1,
-        }
+        burst::segments_behind(frames, self.loop_cfg.window_len())
     }
 
     /// The most frames the lag can be: [`MAX_LAG_FRAMES`], or on a station that holds a

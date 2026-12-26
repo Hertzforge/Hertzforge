@@ -1,0 +1,281 @@
+{
+ "type": "event",
+ "topic": "mixed.model",
+ "seq": 417,
+ "data": {
+  "run_id": "x-0004",
+  "model": {
+   "path": "/home/operator/hertzforge/models/bracket",
+   "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+   "ledger": "/home/operator/hertzforge/models/bracket.ledger.json",
+   "history": {
+    "path": "/home/operator/hertzforge/models/bracket.ledger.json",
+    "checks": 3,
+    "last": {
+     "seq": 3,
+     "at_unix": 1794664800,
+     "kind": "before_test",
+     "verdict": "compared_only",
+     "setup": "other_unit",
+     "source": "SIM",
+     "unit_serial": "SN 2",
+     "worst_third_octave": {
+      "center_hz": 630,
+      "value": 0.31
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.31,
+      "center_hz": 630,
+      "channel": null
+     }
+    },
+    "last_own": {
+     "seq": 2,
+     "at_unix": 1794578400.5,
+     "kind": "before_test",
+     "verdict": "current",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.0157
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.0162,
+      "center_hz": 500,
+      "channel": 1
+     }
+    },
+    "open_hold": {
+     "seq": 5,
+     "at_unix": 1794751200,
+     "kind": "before_test",
+     "verdict": "changed",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 400,
+      "value": 0.34
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.34,
+      "center_hz": 400,
+      "channel": null
+     },
+     "why": "the reading is over the upper gate",
+     "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+     "folder": "/home/operator/hertzforge/models/bracket"
+    },
+    "open_holds": [
+     {
+      "seq": 4,
+      "at_unix": 1794664800,
+      "kind": "before_test",
+      "verdict": "changed",
+      "setup": "same",
+      "source": "SIM",
+      "unit_serial": "SN 1",
+      "worst_third_octave": {
+       "center_hz": 400,
+       "value": 0.31
+      },
+      "decided": {
+       "by": "value",
+       "value": 0.31,
+       "center_hz": 400,
+       "channel": null
+      },
+      "why": "the reading is over the upper gate",
+      "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+      "folder": "/home/operator/hertzforge/models/bracket"
+     },
+     {
+      "seq": 5,
+      "at_unix": 1794751200,
+      "kind": "before_test",
+      "verdict": "changed",
+      "setup": "same",
+      "source": "SIM",
+      "unit_serial": "SN 1",
+      "worst_third_octave": {
+       "center_hz": 400,
+       "value": 0.34
+      },
+      "decided": {
+       "by": "value",
+       "value": 0.34,
+       "center_hz": 400,
+       "channel": null
+      },
+      "why": "the reading is over the upper gate",
+      "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+      "folder": "/home/operator/hertzforge/models/bracket"
+     }
+    ],
+    "problem": null,
+    "not_recorded": null
+   },
+   "refresh": {
+    "used": null,
+    "problem": null
+   },
+   "not_checked": [],
+   "time": {
+    "identification_s": 102,
+    "check_burst_s": 54,
+    "default_mode": "step",
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s. What step is for is a verdict on the test article before the test: the run also holds for the check, so it may start no sooner."
+   },
+   "burst": {
+    "seconds": 54,
+    "at_level_s": 46,
+    "drive_v": {
+     "rms": 0.0455,
+     "peak": 0.241
+    },
+    "drives": [
+     {
+      "channel": 5,
+      "rms": 0.0454,
+      "peak": 0.238
+     },
+     {
+      "channel": 6,
+      "rms": 0.0455,
+      "peak": 0.241
+     }
+    ],
+    "capped_by": "identification",
+    "channels": [
+     {
+      "channel": 1,
+      "label": "Control X",
+      "unit": "g",
+      "burst": {
+       "rms": 0.282,
+       "peak": 1.49
+      },
+      "test": {
+       "rms": 2.82,
+       "peak": 14.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     },
+     {
+      "channel": 2,
+      "label": "Control Y",
+      "unit": "g",
+      "burst": {
+       "rms": 0.187,
+       "peak": 0.99
+      },
+      "test": {
+       "rms": 1.87,
+       "peak": 9.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     }
+    ],
+    "plays": null,
+    "above_test": false,
+    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level."
+   },
+   "playing": {
+    "after": false,
+    "part": 2,
+    "parts": 4,
+    "level_db": -10,
+    "seconds": 6.5,
+    "seconds_left": 47.5,
+    "gauges": [
+     {
+      "channel": 1,
+      "label": "Control X",
+      "unit": "g",
+      "rms": 0.0281
+     }
+    ]
+   },
+   "source": "SIM",
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "level": {
+    "index": 0,
+    "of": 1,
+    "overall_db": -20.1,
+    "chosen": "nearest",
+    "asked_db": -18.5
+   },
+   "outside": {
+    "band_hz": null,
+    "overall_db": {
+     "asked": 0,
+     "measured": -20.1
+    },
+    "gauges": [
+     {
+      "model_channel": 1,
+      "asked": 2.6,
+      "highest": 0.28
+     }
+    ],
+    "message": "This test goes past what the model was measured at. The model is held as it was measured, and how the test article answers above that is not known from it."
+   },
+   "lines": {
+    "known": 671,
+    "band": 671
+   },
+   "gates": {
+    "current_below": 0.05,
+    "changed_above": 0.1,
+    "basis": "floor"
+   },
+   "mode": "step",
+   "held": true,
+   "check_after": false,
+   "declared_by": {
+    "by": "R. Example",
+    "reason": "Nothing was moved since the survey"
+   },
+   "identity": {
+    "setup": "same",
+    "unit": {
+     "part": "unit",
+     "name": "serial",
+     "outcome": "same",
+     "model": "SN 1",
+     "test": "SN 1"
+    },
+    "differences": [],
+    "only_in_model": [],
+    "only_in_test": [],
+    "not_same_because": []
+   },
+   "mode_in_force": "step",
+   "mode_reason": null,
+   "waiting": null,
+   "hold": null,
+   "bursts": {
+    "played": 1,
+    "left": 2
+   },
+   "checks": [],
+   "check_seconds": 54,
+   "acknowledged": null,
+   "start_checks": []
+  }
+ }
+}

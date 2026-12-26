@@ -145,7 +145,9 @@ type Svc = ClassicalShockService<BackendPulseFirer<Recording>>;
 
 fn service(cfg: ClassicalTestConfig, feedthrough: f64, tag: &str) -> (Svc, Fires) {
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let fires: Fires = Arc::default();
     let backend = Recording {
         inner: SimConfig::new()

@@ -291,6 +291,7 @@ fn the_stop_ramp_never_cliffs() {
         ring_blocks: 4,
         block_frames: BLOCK,
         n_interleave: 1,
+        ranges: Default::default(),
     })
     .unwrap();
 

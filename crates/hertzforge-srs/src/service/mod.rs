@@ -943,6 +943,15 @@ impl SrsShockService {
                 return Err(ServiceError::Plant(e.to_string()));
             }
         };
+        if let Some(o) = self.take_input_overload() {
+            // What an overloaded input read is not the response: no gain from it.
+            self.abort(
+                TripKind::InputOverload(o),
+                self.current_level_db(),
+                self.store.len() as u64,
+            );
+            return Ok(());
+        }
         // The drive during the ring-out is zero; pad so the estimator sees aligned
         // records.
         let mut drive_padded = drive;
@@ -1677,6 +1686,13 @@ impl SrsShockService {
             measured_srs: measured_srs.clone(),
         });
 
+        // --- an overloaded input: no other verdict on its record holds ---------
+        if let Some(o) = self.take_input_overload() {
+            self.push_pulse_row(seq, level_db, &measured_srs, None, &facts);
+            self.abort(TripKind::InputOverload(o), level_db, seq);
+            return Ok(false);
+        }
+
         // --- kinematic ceilings (pure-integrator kinematics, offset removed) ---
         // The record's own kinematics are the pure double integral, as the store
         // keeps them. The ceilings judge the record with the sensor's offset taken
@@ -2169,6 +2185,14 @@ impl SrsShockService {
         }
         let _ = self.stop_capture_inner();
         self.transition(RunState::Aborted);
+    }
+
+    /// The last fire's input overload, once.
+    fn take_input_overload(&mut self) -> Option<hertzforge_hal::InputOverload> {
+        match &mut self.path {
+            FirePath::Host(p) => p.take_input_overload(),
+            FirePath::Delegated(_) => None,
+        }
     }
 
     /// Clean stop: PARK THE PLANT, snapshot (if configured), finish any capture,

@@ -54,7 +54,7 @@
 	let reviewed: string | null = null;
 	$effect(() => {
 		const s = mixed.status;
-		if (s?.state !== 'review' || !s.run_id || reviewed === s.run_id) return;
+		if (s?.state !== 'review' || mixed.model.holding || !s.run_id || reviewed === s.run_id) return;
 		reviewed = s.run_id;
 		untrack(() => {
 			mixed.step = 'run';
@@ -117,7 +117,7 @@
 			{/if}
 		</div>
 	{:else if section === 'schedule'}
-		<MixedSchedule {mixed} />
+		<div class="stack"><MixedSchedule {mixed} /></div>
 	{:else if section === 'control'}
 		<MixedControl {mixed} />
 	{:else if section === 'limits'}
@@ -143,6 +143,7 @@
 	testid="mixed-screen"
 	ids="mixed"
 	sections={MIXED_SECTIONS}
+	missing={mixed.model.missing}
 	{setup}
 	{summary}
 	{run}
