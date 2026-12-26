@@ -21,14 +21,12 @@ Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random
 24 by 24 or 72 by 24, gauges by drives. For any other table the setup says which sizes there are.
 
 These structures answer the same at every level, and the page says that no change with level can be
-told. The one-drive structure is very broad, so the smallest change that can be told on it is some
-percent. A sharper resonance tells a much smaller one. The Station panel gives its resonances as near
-200 and 550 Hz. The page lists one, near 453 Hz at every level: they are so broad that they overlap, and
-a fit of one resonance over that width takes in part of the lower one and reads below 550 Hz. To see an
-article change with level on the simulator, give it a structure file with `softening` from a project
-(`docs/plant-file.md`). A model remembers what it was measured on, and a test that would run on another
-simulated structure refuses it by name. Random and MIMO Random play a structure file; Mixed Mode and TWR
-do not.
+told. The Station panel gives the resonances of the one-drive structure as near 200 and 550 Hz. Run with
+the first setup, the page lists both at every level, near 205 and 551 Hz, and the smallest change of
+frequency it can tell on them is under one percent. To see an article change with level on the
+simulator, give it a structure file with `softening` from a project (`docs/plant-file.md`). A model
+remembers what it was measured on, and a test that would run on another simulated structure refuses it
+by name. Random and MIMO Random play a structure file; Mixed Mode and TWR do not.
 
 While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
 Ctrl and period aborts it from any of them.
