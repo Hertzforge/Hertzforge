@@ -616,7 +616,7 @@ describe('a long account of an operation', () => {
 	it('is its first sentence, with the rest folded, and nothing of it lost', async () => {
 		const rest = 'It reads every source. '.repeat(14).trim();
 		const html = (await page(null, false, null, (app) => { app.catalog = { operations: ops.map((op) => (op.id === 'project.screen_data' ? { ...op, summary: `Finds what is wrong in a record. ${rest}` } : op)) } as never; app.specify.openOp('project.screen_data'); }))();
-		expect(html).toMatch(/<p class="muted[^"]*">Finds what is wrong in a record\.<\/p>/);
+		expect(html).toMatch(/<p[^>]*>Finds what is wrong in a record\.<\/p>/);
 		expect(text(html.split('More about this')[1].split('</details>')[0])).toBe(rest);
 	});
 });

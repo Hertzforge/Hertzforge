@@ -4,7 +4,7 @@
  * stages are, what each offers and what waits; nothing of a derivation is worked out here.
  */
 import { holdsNothing, objectKinds, optionsFor, defaultValues, readIn, rescaled, rescaledQuantities, validate, validateAll, waitsFor, withUnit, withUnitsSent, type ParamValue, type ParamValues } from '$lib/forms/params';
-import { asSentence, plainLabel, refusedAsked, refusedFields } from '$lib/forms/told';
+import { asSentence, plainLabel, putRight, refusedAsked, refusedFields } from '$lib/forms/told';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type { LifeEvent, OperationDescriptor, OpResult, ParamDescriptor, ProjectChildren, ProjectObject, ReadingRow, ReadingView, Series, Shown, View } from '$lib/protocol/types';
 import type { SourceMark } from '$lib/viz/apartLook';
@@ -790,9 +790,9 @@ export class SpecifyState {
 	/** Why Apply or Preview did nothing: the fields to put right, by their labels, some of which may be out of sight; null before it was tried. */
 	get stopped(): string | null {
 		if (!this.tried || this.running) return null;
-		const labels = this.formParams.filter((p) => this.errors[p.name]).map(plainLabel);
-		if (!labels.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
-		return labels.length ? `Nothing was run. Put right first: ${labels.join('; ')}.` : null;
+		const wrong = this.formParams.filter((p) => this.errors[p.name]);
+		if (!wrong.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
+		return putRight(wrong);
 	}
 
 	/** What is open and does not block the issue: the form lists it, and is run only by a person who says so. Asked once nothing blocks it. */
@@ -820,7 +820,7 @@ export class SpecifyState {
 	get refusedAt(): string | null {
 		if (!this.runError || !Object.keys(this.refusedWhere(this.runError)).length) return null;
 		const names = Object.keys(this.refusals);
-		return names.length ? `Nothing was run. Put right first: ${this.formParams.filter((p) => names.includes(p.name)).map(plainLabel).join('; ')}.` : '';
+		return putRight(this.formParams.filter((p) => names.includes(p.name))) ?? '';
 	}
 
 	/** What the service refused was of the form as it was, and a value has been changed since. */

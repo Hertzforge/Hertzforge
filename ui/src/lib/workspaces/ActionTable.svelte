@@ -8,9 +8,11 @@
 	 * (until a reading has taken its place, when it is the way back); a verb runs or opens its form,
 	 * and one that cannot run now is not shown. The form opens in this column, so the plot stays in view.
 	 */
+	import { tick, untrack } from 'svelte';
 	import { isMac } from '$lib/platform';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { workspaceInfo } from '$lib/app/workspaces';
+	import About from '$lib/forms/About.svelte';
 	import ParamForm from '$lib/forms/ParamForm.svelte';
 	import type { ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
 	import { moreIn, moreWords, nestedRows, rowsFor, type ShownRow } from '$lib/project/actionTable';
@@ -95,6 +97,20 @@
 		return 'solid_block';
 	}
 
+	let fieldsBox = $state<HTMLElement | null>(null);
+	let stopsSeen = untrack(() => a.stops);
+	// what stopped the form may be out of sight: the first field to put right takes the focus
+	$effect(() => {
+		const { stops } = a;
+		if (stops === stopsSeen) return;
+		stopsSeen = stops;
+		void tick().then(() => {
+			const wrong = fieldsBox?.querySelector<HTMLElement>('.param.invalid :is(input, select, textarea, button)') ?? fieldsBox?.querySelector<HTMLElement>('[aria-invalid="true"]');
+			wrong?.focus({ preventScroll: true });
+			(wrong?.closest('.param') ?? wrong)?.scrollIntoView?.({ block: 'center' });
+		});
+	});
+
 	let groupName = $state('');
 	$effect(() => {
 		if (p.namingGroup) {
@@ -167,7 +183,8 @@
 				<h2 id="op-title">{a.formTitle}</h2>
 				<button class="btn ghost sm" onclick={() => a.resetParams()} title="Reset every field to its default">Defaults</button>
 			</div>
-			{#if a.op.summary}<p class="psum">{a.op.summary}</p>{/if}
+			<div class="fields" bind:this={fieldsBox}>
+			{#if a.op.summary}{#key a.op.id}<About summary={a.op.summary} />{/key}{/if}
 			{#if a.formRow?.reads}
 				{@const reads = a.formRow.reads}
 				<dl class="reads" data-testid="form-reads">
@@ -176,7 +193,7 @@
 					{#if !reads.picked && reads.groups.length > 1}<dd class="muted">{isMac ? 'Cmd' : 'Ctrl'}-click groups in the project tree to use only those.</dd>{/if}
 				</dl>
 			{/if}
-			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} problems={a.problems} refusals={a.refusals} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} notes={a.notes} />
+			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} required={a.required} problems={a.problems} refusals={a.refusals} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} notes={a.notes} />
 			{#if liveForm}
 				{#if a.formRow?.shows}
 					<!-- a reading that asks nothing has no field to leave: its summary says what is dragged on it -->
@@ -187,21 +204,27 @@
 					<p class="muted live" data-testid="form-live">Each change applies when you leave its field{a.formRow?.part ? ', or let go of the gimbal' : ', or let go of a handle on the plot'}.</p>
 				{/if}
 			{/if}
-			<!-- a live form that also makes something keeps its Apply, for that alone -->
-			{#if !liveForm || a.op.commits}
-			{#if a.waiting}<p class={a.triedRun ? 'error' : 'muted'} role={a.triedRun ? 'alert' : undefined} data-testid="form-waiting">{a.triedRun ? 'Nothing was run. ' : ''}{a.waiting}</p>{/if}
-			<div class="runrow">
-				{#if a.previewButton && !liveForm}
-					<button class="btn run" data-testid="preview-op" onclick={() => a.run(true)} disabled={a.running || !app.analysis.isOpen} title="Show what Apply would do, without changing the project">Preview</button>
-				{/if}
-				<button class="btn primary run" data-testid="run-op" onclick={() => a.run()} disabled={a.running || !app.analysis.isOpen}>
-					{#if a.running}Applying{:else}<Icon name="play" size={13} /> Apply{/if}
-				</button>
-				<span class="keys"><kbd>{isMac ? 'Cmd' : 'Ctrl'}</kbd><kbd>Enter</kbd></span>
 			</div>
-			{@render progress()}
+			<!-- a live form that also makes something keeps its Apply, for that alone -->
+			{#if !liveForm || a.op.commits || a.runError}
+			<footer class="runfoot">
+				{#if a.stopped}<p class="error" role="alert" data-testid="form-waiting">{a.stopped}</p>
+				{:else if a.runError}<p class="error" role="alert" data-testid="run-error">{a.refusedAt ?? a.runError}</p>
+				{:else if a.waiting}<p class="muted" data-testid="form-waiting">{a.waiting}</p>{/if}
+				{#if !liveForm || a.op.commits}
+				{@render progress()}
+				<div class="runrow">
+					{#if a.previewButton && !liveForm}
+						<button class="btn run" data-testid="preview-op" onclick={() => a.run(true)} disabled={a.running || !app.analysis.isOpen} title="Show what Apply would do, without changing the project">Preview</button>
+					{/if}
+					<button class="btn primary run" data-testid="run-op" onclick={() => a.run()} disabled={a.running || !app.analysis.isOpen}>
+						{#if a.running}Applying{:else}<Icon name="play" size={13} /> Apply{/if}
+					</button>
+					<span class="keys"><kbd>{isMac ? 'Cmd' : 'Ctrl'}</kbd><kbd>Enter</kbd></span>
+				</div>
+				{/if}
+			</footer>
 			{/if}
-			{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		</section>
 	{:else if table}
 		<!-- an action with no form that takes a while says so here -->
@@ -304,12 +327,32 @@
 		overflow-y: auto;
 		padding: 0 var(--sp-3) var(--sp-3);
 	}
+	/* the fields scroll, and the buttons with what stopped them stay in sight under them */
 	.pane.form {
-		padding: 0 0 var(--sp-3);
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		padding: 0;
 	}
-	.pane.form > :global(*:not(.phead)) {
-		margin-left: var(--sp-3);
-		margin-right: var(--sp-3);
+	.fields {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 0 var(--sp-3) var(--sp-3);
+	}
+	.runfoot {
+		flex: none;
+		padding: var(--sp-2) var(--sp-3);
+		border-top: 1px solid var(--line-1);
+	}
+	.runfoot > p {
+		max-height: 30vh;
+		margin: 0 0 var(--sp-2);
+		overflow-y: auto;
+	}
+	.runfoot > .muted {
+		padding: 0;
+		font-size: var(--text-xs);
 	}
 	.reads {
 		margin: 0 0 var(--sp-4);
@@ -331,22 +374,16 @@
 		color: var(--text-3);
 		font-size: var(--text-xs);
 	}
-	.psum {
-		margin-bottom: var(--sp-3);
-		color: var(--text-3);
-		font-size: var(--text-xs);
-	}
 	.runrow {
 		display: flex;
 		align-items: center;
-		gap: var(--sp-3);
-		margin-top: var(--sp-3);
+		gap: var(--sp-2);
 	}
 	.oprogress {
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
-		margin-top: var(--sp-2);
+		margin-bottom: var(--sp-2);
 		font-size: var(--text-xs);
 		color: var(--text-2);
 	}

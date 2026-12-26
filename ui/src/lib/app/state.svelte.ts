@@ -86,7 +86,7 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
-import { asSentence, refusedFields } from '$lib/forms/told';
+import { asSentence, putRight, refusedFields } from '$lib/forms/told';
 import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
@@ -97,7 +97,7 @@ import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
 import { SpecifyState } from './specify.svelte';
-import { asksCount, COUNT_WORDS, withBlanks } from './specifyForm';
+import { asksCount, COUNT_WORDS, needed, withBlanks } from './specifyForm';
 import { keepSpecifyShown, specifyShown } from './specifySetting';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
@@ -136,6 +136,8 @@ class AnalyzeState {
 	/** Why each suggested value is what it is, by operation and field, held with the value it was given for. */
 	private suggested = $state.raw<Record<string, Record<string, { value: unknown; reason: string }>>>({});
 	triedRun = $state(false);
+	/** How many times Apply or Preview was stopped by a field: each brings the first of them into view. */
+	stops = $state(0);
 	running = $state(false);
 	/** How far the running operation has got (`op.progress`): a total of -1 is a stage that cannot count itself. */
 	opProgress = $state<{ done: number; total: number } | null>(null);
@@ -296,7 +298,7 @@ class AnalyzeState {
 		const row = this.formRow;
 		const values = this.currentValues;
 		return withFieldWords(this.params, row?.fields, values)
-			.filter((p) => shownNow(p, values))
+			.filter((p) => shownNow(p, values, this.params))
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
 			.map((p) => (row?.roles?.includes(p.name) ? this.amongPicked(p) : p))
@@ -348,6 +350,24 @@ class AnalyzeState {
 	/** The choices the form cannot be sent without that nobody has made yet, in words. */
 	get waiting(): string | null {
 		return waitsFor(this.formParams, this.currentValues);
+	}
+
+	/** The fields the form cannot run without, marked by a word before it is tried. */
+	get required(): string[] {
+		return this.formParams.filter(needed).map((p) => p.name);
+	}
+
+	/** Why the last press ran nothing, by the fields to put right, for the words beside the buttons; null where it ran. */
+	get stopped(): string | null {
+		if (!this.triedRun || this.running) return null;
+		const wrong = this.errors;
+		return putRight(this.formParams.filter((p) => p.name in wrong));
+	}
+
+	/** The fields the service refused, by their labels: what is wrong with each is under it. Null where the refusal names none. */
+	get refusedAt(): string | null {
+		const at = this.refusals;
+		return putRight(this.formParams.filter((p) => p.name in at));
 	}
 
 	/** What was pressed last was Apply, and not Preview, which takes a count left blank. */
@@ -1267,7 +1287,10 @@ class AnalyzeState {
 		if (preview && !op.commits) return;
 		this.triedRun = true;
 		this.keeping = !preview;
-		if (Object.keys(this.errors).length) return;
+		if (Object.keys(this.errors).length) {
+			this.stops++;
+			return;
+		}
 		const params = this.sent(op, this.currentValues);
 		if (op.commits) params[op.commits] = !preview;
 		this.running = true;
@@ -1318,6 +1341,7 @@ class AnalyzeState {
 		} catch (err) {
 			this.runError = message(err);
 			this.refusedRun = { of: this.asRun(), words: this.runError, detail: err instanceof RequestError ? err.detail : undefined };
+			if (this.refusedAt) this.stops++;
 			again = err instanceof RequestError && (err.reason as string) === 'replaces_step' && (await askFirst(err.message, 'Run It Again'));
 		} finally {
 			this.running = false;

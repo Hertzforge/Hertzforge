@@ -6,7 +6,8 @@
 	 * the life will issue. The service says where the derivation stands and what each stage offers
 	 * (`project.derivation_stages`). Every state and tag is a word, never a color alone.
 	 */
-	import { asSentence } from '$lib/forms/told';
+	import About from '$lib/forms/About.svelte';
+	import { asSentence, opened } from '$lib/forms/told';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { isMac } from '$lib/platform';
@@ -42,6 +43,7 @@
 	const inWork = $derived(s.toIssue.length === 1 && s.toIssue[0].revision && s.toIssue[0].revision !== 'A' ? s.toIssue[0] : null);
 	const recordShown = $derived(s.record ? (inWork ? `${s.record.name.replace(/(?: Revision [A-Z]+)? Derivation(?: \(\d+\))?$/, '')}, revision ${inWork.revision} in work` : `${s.record.name}, ${s.recordSaid(s.record.name) ?? 'open'}`) : '');
 	let recordCut = $state(false);
+	let environmentCut = $state(false);
 	const a = $derived(app.analyze);
 
 	const KINDS: Record<LifeEvent['kind'] | 'sine', string> = { sine: 'swept sine', random: 'random', random_and_tones: 'random + tones', shock: 'shock', replication: 'replication' };
@@ -120,7 +122,8 @@
 	// another form is read from its top, not from where the last one was scrolled to
 	$effect(() => {
 		void [s.opId, s.stage];
-		if (form && !untrack(() => s.again)) form.scrollTop = 0;
+		// under the stages, where they are left alone: the form keeps its place, and a stage pressed stays in sight
+		if (form && !untrack(() => s.again || low)) form.scrollTop = 0;
 	});
 	// a step opened to do again shows from the words that say so, however far the form was scrolled
 	$effect(() => {
@@ -131,6 +134,9 @@
 		});
 	});
 	let form = $state<HTMLElement | null>(null);
+	let tall = $state(900);
+	/** A low window: the stages scroll away with the form under them, which then has the whole column. */
+	const low = $derived(tall < 760);
 
 	/** The stages are one stop of the Tab key: the arrow keys go from one to the next, and Enter opens it. */
 	let stageAt = $state<number | null>(null);
@@ -323,13 +329,21 @@
 	}
 
 	/** Whether what stands over the buttons is unfolded: folded where the window leaves the form little room, until a person says. */
-	let unfolded = $state(typeof innerHeight === 'number' && innerHeight >= 900);
+	let unfolded = $state(typeof innerHeight === 'number' && innerHeight > 1000);
+	/** The question over the buttons answered with no: the form stays as it is, with the focus back on Apply. */
+	function leaveAsk() {
+		s.runError = null;
+		goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null);
+	}
 	/** Run or preview the form, and leave the focus where the person goes on from. */
 	async function runForm(preview = false) {
 		if (!s.running && !s.suggesting) started = foot?.querySelector<HTMLElement>(`[data-testid="specify-${preview ? 'preview' : 'apply'}"]`) ?? null;
 		await s.run(preview);
 		await tick();
 		homing = s.stopped || s.runError ? '' : afterRun({ stage: s.stage, open: !!s.event, preview });
+		// asked whether to go on: the answer is one press away, by keys as well, and Apply does not ask the same again
+		const asked = s.asksVoid || s.replacing ? foot?.parentElement?.querySelector<HTMLElement>('[data-testid="specify-error"] button') : null;
+		if (asked) return asked.focus({ preventScroll: true });
 		const wrong = (s.stopped || s.refusedAt) && (form?.querySelector<HTMLElement>('.param.invalid :is(input, select, textarea, button)') ?? form?.querySelector<HTMLElement>('[aria-invalid="true"], [data-testid="issue-knowing"]'));
 		// what is named under the form stands clear of those words
 		const whole = wrong ? wrong.closest<HTMLElement>('.param') : null;
@@ -348,9 +362,15 @@
 		title?.scrollIntoView({ block: 'start' });
 	}
 	/** Open the form of `op` from a button that stands elsewhere, and go to it. */
-	function openForm(op: string) {
+	function openForm(op: string, field = '') {
 		s.openAtSources(op);
-		void toForm();
+		void toForm(field);
+	}
+	/** The tests one can be sent to, opened under its buttons and brought into view, or folded again. */
+	async function openTests(object: string, button: HTMLElement) {
+		testsOf = testsOf === object ? null : object;
+		await tick();
+		if (testsOf) button.closest('p')?.nextElementSibling?.scrollIntoView({ block: 'nearest' });
 	}
 	/** To the derivation a finding is of, and once it is read to the first thing open in it. */
 	async function toDerivation(name: string) {
@@ -398,11 +418,6 @@
 	const issuedHere = $derived(s.planned.find((each) => each.event === s.event?.name)?.issued ?? []);
 	const atIssue = $derived(!!stage?.operations.includes('project.issue_derivation'));
 
-	/** A long account of an operation as its first sentence and the rest, so that the form under it is in sight. */
-	function opened(summary = ''): [first: string, more: string] {
-		const first = /^.{20,}?\.(?=\s+[A-Z])/.exec(summary)?.[0] ?? '';
-		return summary.length < 260 || !first ? [summary, ''] : [first, summary.slice(first.length).trim()];
-	}
 	/** The words of who chose a step's values, each once, people first. */
 	function choosers(step: Step): Chosen['by'][] {
 		return (['PERSON', 'APPROVED', 'AGENT', 'DEFAULT'] as const).filter((by) => step.chosen.some((c) => c.by === by));
@@ -475,7 +490,7 @@
 	const unread = $derived(!s.event || (s.stages.length && !(s.settling && !s.running && !s.steps.length)) ? null : s.stagesError ? 'could not be read' : 'being read');
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} bind:innerHeight={tall} />
 
 {#snippet tag(source: LifeEvent['sources'][number])}
 	<span class="tag of-{source.class}" data-testid="source-class">{source.class.toUpperCase()}<svg width="35" height="6" aria-hidden="true"><line x1="0" x2="35" y1="3" y2="3" stroke-dasharray={CLASS_PATTERNS[source.class].dash.join(' ') || undefined} /></svg></span>
@@ -549,7 +564,7 @@
 	<section class="panel" data-testid="sheet">
 		<header><h3>{issuedHere.length === 1 ? 'Specification Sheet' : 'Specification Sheets'}</h3></header>
 		{#each s.named(s.event?.name ?? '', issuedHere) as each, i (i)}
-			<p class="sheetrow"><span>{each.label}</span><button class="btn sm" data-testid="make-sheet-here" aria-label="Make the sheet of {each.specification}, revision {each.revision}" disabled={!!s.sheetBusy || !app.analysis.isOpen} onclick={() => void s.makeSheet(each.object)}>{s.sheetBusy === each.object ? 'Making the Sheet' : 'Make Specification Sheet'}</button> <button class="btn sm" aria-expanded={testsOf === each.object} data-testid="tests-of" aria-label="Tests for {each.specification}, revision {each.revision}" onclick={() => (testsOf = testsOf === each.object ? null : each.object)}>Tests for It</button>{#if s.canCompare} <button class="btn sm" data-testid="compare-revision" aria-label="Compare {each.specification}, revision {each.revision}, with another revision" onclick={() => (s.compare(each.object), void toForm())}>Compare</button>{/if}</p>
+			<p class="sheetrow"><span>{each.label}</span><button class="btn sm" data-testid="make-sheet-here" aria-label="Make the sheet of {each.specification}, revision {each.revision}" disabled={!!s.sheetBusy || !app.analysis.isOpen} onclick={() => void s.makeSheet(each.object)}>{s.sheetBusy === each.object ? 'Making the Sheet' : 'Make Specification Sheet'}</button> <button class="btn sm" aria-expanded={testsOf === each.object} data-testid="tests-of" aria-label="Tests for {each.specification}, revision {each.revision}" onclick={(e) => void openTests(each.object, e.currentTarget)}>Tests for It</button>{#if s.canCompare} <button class="btn sm" data-testid="compare-revision" aria-label="Compare {each.specification}, revision {each.revision}, with another revision" onclick={() => (s.compare(each.object), void toForm())}>Compare</button>{/if}</p>
 			{#if testsOf === each.object}<div class="testlinks"><TestLinks {app} name={each.object} /></div>{/if}
 		{/each}
 		<p class="muted">One page of the specification alone. It opens in Report, to save as a web page or print.</p>
@@ -626,6 +641,47 @@
 	</section>
 {/snippet}
 
+{#snippet stagesOf()}
+	{#if s.stages.length}
+		<ol class="stages" data-testid="stages" aria-busy={rereading}>
+			{#each s.stages as each, i (i)}
+				{@const blocks = blocking(each.name)}
+				{@const stale = staleAt(each.name)}
+				<li>
+					<button class="stage" class:on={i === s.stage} class:done={each.state === 'Done'} class:attention={blocks > 0} aria-current={i === s.stage ? 'step' : undefined} data-testid="stage-{i + 1}" title={each.summary || undefined} tabindex={i === (stageAt ?? s.stage) ? 0 : -1} onfocus={() => (stageAt = i)} onblur={() => (stageAt = null)} onkeydown={(e) => onStageKey(e, i)} onclick={() => s.pickStage(i)}>
+						<span class="number" aria-hidden="true">{each.state === 'Done' ? '✓' : blocks ? '!' : i + 1}</span>
+						<span class="name">{each.name}</span>
+						<span class="state">{rereading ? 'Reading' : stands(stale, blocks, each.state)}</span>
+					</button>
+				</li>
+			{/each}
+		</ol>
+		{#if s.openRecord}
+			<div class="runall">
+				<button class="btn sm" data-testid="run-all" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="Run each stage left with the values its own Suggest gives, as far as the rules go. Accepting and issuing stay yours" onclick={(e) => runAll(e)}>{s.runningAll ? 'Running' : 'Run All Stages'}</button>
+				<button class="btn ghost sm" data-testid="run-all-preview" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="List what would be run, without running it" onclick={(e) => runAll(e, true)}>What Would Run</button>
+				{#if s.canUndo}<button class="btn ghost sm" data-testid="undo-last" aria-keyshortcuts="{isMac ? 'Meta' : 'Control'}+Z" disabled={s.settling || !app.analysis.isOpen} title="Take back {s.undoes}: the project is as it was before it, and the record keeps that it was undone ({isMac ? 'Cmd' : 'Ctrl'} Z)" onclick={() => void press(s.undoLast())}>{s.undoLabel}</button>{/if}
+			</div>
+			{#if s.toRun.length}
+				{@const cannot = s.byHandFirst}
+				<section class="uptodate" data-testid="bring-up">
+					<button class="btn sm" data-testid="bring-up-to-date" disabled={s.settling || !!cannot.length || !app.analysis.isOpen} title="Run each step that rests on something changed since, and every step after it, on its own recorded values" onclick={() => void press(s.bringUpToDate())}>Bring Up to Date: Runs {s.runsAgain.replace('step', 'Step')} Again</button>
+					<details><summary>Which {s.toRun.length === 1 ? 'step' : 'steps'}</summary><ul class="openlist">{#each s.toRun as each, i (i)}<li>Step {each.step}, {each.operation}{each.why ? `. It is not run by itself: ${each.why}` : ''}</li>{/each}</ul></details>
+					{#if cannot.length}<p class="muted" data-testid="bring-up-not">Step {cannot.map((each) => each.step).join(', ')} needs a person: {sentence(cannot[0].why)}</p>{/if}
+				</section>
+			{/if}
+			{#if s.doing}<p class="note" role="status" data-testid="doing">{s.doing}.</p>{/if}
+			{#if s.notDone && !s.withdrawing && !s.removing}<p class="error" role="alert" data-testid="not-done">{sentence(s.notDone)}</p>{/if}
+			{#if s.flowError}<p class="error" role="alert" data-testid="run-all-error">{s.flowError}</p>{/if}
+		{:else if s.record && s.operations.length}
+			<div class="runall">
+				<span class="meta">Issued as revision {s.record.derives?.revision}: it takes no more steps.{s.record.derives?.superseded_by ? ` Superseded by revision ${s.record.derives.superseded_by}.` : ''}</span>
+				<button class="btn sm" data-testid="next-revision" onclick={() => openForm('project.start_derivation')}>Start Next Revision</button>
+			</div>
+		{/if}
+	{/if}
+{/snippet}
+
 <div class="specify" data-testid="specify">
 	<aside class="col" aria-label="The environment">
 		<header class="colhead">
@@ -634,12 +690,13 @@
 		</header>
 		{#if s.environment}
 			<div class="lifename">
-				<select class="field" aria-label="Environment" data-testid="environment-picker" value={s.environment.name} onchange={(e) => pickEnvironment(e.currentTarget)}>
+				<select class="field" aria-label="Environment" data-testid="environment-picker" title={s.environment.name} use:clipped={{ shown: s.environment.name, on: (is) => (environmentCut = is) }} value={s.environment.name} onchange={(e) => pickEnvironment(e.currentTarget)}>
 					{#each s.environments as life (life.name)}<option value={life.name}>{life.name}</option>{/each}
 					<option value={NEW_ENVIRONMENT}>New Environment</option>
 				</select>
 				{#if s.environments.length > 1}<span class="meta">{s.environments.findIndex((o) => o.name === s.environment?.name) + 1} of {s.environments.length}</span>{/if}
 			</div>
+			{#if environmentCut}<p class="meta recordwhole" data-testid="environment-whole">{s.environment.name}</p>{/if}
 			{#if title}<p class="muted lifetitle" data-testid="environment-title">{title}</p>{/if}
 		{/if}
 		<div class="scroll events">
@@ -676,7 +733,7 @@
 				<button class="btn sm" data-testid="add-source" disabled={!s.event} title={s.event ? undefined : 'Add an event first'} onclick={() => openForm('project.add_environment_source')}>Add Source</button>
 				<button class="btn ghost sm" data-testid="from-run" disabled={!s.event} title={s.event ? 'Import a run, or any file, and name what it holds as a source of the event' : 'Add an event first'} onclick={() => void s.fromRun()}>From a Run</button>
 			{:else}
-				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment')}>Create Environment</button>
+				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment', 'name')}>Create Environment</button>
 			{/if}
 		</footer>
 	</aside>
@@ -693,45 +750,9 @@
 			{/if}
 		</header>
 		{#if recordCut && s.records.length > 1}<p class="meta recordwhole" data-testid="record-whole">{recordShown}</p>{/if}
-		{#if s.stages.length}
-			<ol class="stages" data-testid="stages" aria-busy={rereading}>
-				{#each s.stages as each, i (i)}
-					{@const blocks = blocking(each.name)}
-					{@const stale = staleAt(each.name)}
-					<li>
-						<button class="stage" class:on={i === s.stage} class:done={each.state === 'Done'} class:attention={blocks > 0} aria-current={i === s.stage ? 'step' : undefined} data-testid="stage-{i + 1}" title={each.summary || undefined} tabindex={i === (stageAt ?? s.stage) ? 0 : -1} onfocus={() => (stageAt = i)} onblur={() => (stageAt = null)} onkeydown={(e) => onStageKey(e, i)} onclick={() => s.pickStage(i)}>
-							<span class="number" aria-hidden="true">{each.state === 'Done' ? '✓' : blocks ? '!' : i + 1}</span>
-							<span class="name">{each.name}</span>
-							<span class="state">{rereading ? 'Reading' : stands(stale, blocks, each.state)}</span>
-						</button>
-					</li>
-				{/each}
-			</ol>
-			{#if s.openRecord}
-				<div class="runall">
-					<button class="btn sm" data-testid="run-all" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="Run each stage left with the values its own Suggest gives, as far as the rules go. Accepting and issuing stay yours" onclick={(e) => runAll(e)}>{s.runningAll ? 'Running' : 'Run All Stages'}</button>
-					<button class="btn ghost sm" data-testid="run-all-preview" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="List what would be run, without running it" onclick={(e) => runAll(e, true)}>What Would Run</button>
-					{#if s.canUndo}<button class="btn ghost sm" data-testid="undo-last" aria-keyshortcuts="{isMac ? 'Meta' : 'Control'}+Z" disabled={s.settling || !app.analysis.isOpen} title="Take back {s.undoes}: the project is as it was before it, and the record keeps that it was undone ({isMac ? 'Cmd' : 'Ctrl'} Z)" onclick={() => void press(s.undoLast())}>{s.undoLabel}</button>{/if}
-				</div>
-				{#if s.toRun.length}
-					{@const cannot = s.byHandFirst}
-					<section class="uptodate" data-testid="bring-up">
-						<button class="btn sm" data-testid="bring-up-to-date" disabled={s.settling || !!cannot.length || !app.analysis.isOpen} title="Run each step that rests on something changed since, and every step after it, on its own recorded values" onclick={() => void press(s.bringUpToDate())}>Bring Up to Date: Runs {s.runsAgain.replace('step', 'Step')} Again</button>
-						<details><summary>Which {s.toRun.length === 1 ? 'step' : 'steps'}</summary><ul class="openlist">{#each s.toRun as each, i (i)}<li>Step {each.step}, {each.operation}{each.why ? `. It is not run by itself: ${each.why}` : ''}</li>{/each}</ul></details>
-						{#if cannot.length}<p class="muted" data-testid="bring-up-not">Step {cannot.map((each) => each.step).join(', ')} needs a person: {sentence(cannot[0].why)}</p>{/if}
-					</section>
-				{/if}
-				{#if s.doing}<p class="note" role="status" data-testid="doing">{s.doing}.</p>{/if}
-				{#if s.notDone && !s.withdrawing && !s.removing}<p class="error" role="alert" data-testid="not-done">{sentence(s.notDone)}</p>{/if}
-				{#if s.flowError}<p class="error" role="alert" data-testid="run-all-error">{s.flowError}</p>{/if}
-			{:else if s.record && s.operations.length}
-				<div class="runall">
-					<span class="meta">Issued as revision {s.record.derives?.revision}: it takes no more steps.{s.record.derives?.superseded_by ? ` Superseded by revision ${s.record.derives.superseded_by}.` : ''}</span>
-					<button class="btn sm" data-testid="next-revision" onclick={() => openForm('project.start_derivation')}>Start Next Revision</button>
-				</div>
-			{/if}
-		{/if}
+		{#if !low}{@render stagesOf()}{/if}
 		<div class="scroll" bind:this={form}>
+			{#if low}<div class="within">{@render stagesOf()}</div>{/if}
 			{#if s.stagesError}<p class="error" role="alert">{sentence(s.stagesError)}</p>{:else if s.event && !s.stages.length}<p class="muted" role="status" data-testid="stages-reading">Reading where the derivation stands.</p>{/if}
 			<section class="form" aria-label="The operation at this stage">
 				{#if stage?.summary}<p class="muted" data-testid="stage-summary">{stage.summary}</p>{/if}
@@ -780,13 +801,12 @@
 				{/if}
 				{#if s.op}
 					{#key s.op.id}
-						<h3 data-testid="form-title" tabindex="-1">{s.op.title}</h3>
+						<div class="formhead">
+							<h3 data-testid="form-title" tabindex="-1">{s.op.title}</h3>
+							<button class="btn ghost sm" data-testid="specify-defaults" title="Reset every field to its default" onclick={() => s.reset()}>Defaults</button>
+						</div>
 						{#if s.restored}<p class="note" data-testid="restored">What you typed here before is still in the form. <button class="link" onclick={() => (s.reset(), void toForm())}>Start Over</button></p>{/if}
-						{#if !s.byHand}{#if opened(s.op.summary)[1]}
-							{@const [first, more] = opened(s.op.summary)}
-							<p class="muted">{first}</p>
-							<details class="muted about"><summary>More about this</summary>{more}</details>
-						{:else}<p class="muted">{s.op.summary}</p>{/if}{/if}
+						{#if !s.byHand && s.op.summary}<About summary={s.op.summary} />{/if}
 						{#if s.leftFor}<p class="note" data-testid="renaming">Two channels were given one name. Type the new name of this one, and {s.leftFor} opens again as you left it. <button class="btn sm" onclick={() => s.backToForm()}>Back to {s.leftFor}</button></p>{/if}
 						{#if s.renamed}<p class="note" role="status" data-testid="renamed">{s.renamed}</p>{/if}
 						{#if s.issuedAlready}<p class="note" data-testid="issued-already">{s.issuedAlready}</p>{/if}
@@ -866,18 +886,19 @@
 				</section>
 			{/if}
 			{#if s.runError && s.refusedAt !== ''}
-				<div class="error foot" role="alert" data-testid="specify-error">
+				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+			<div class="error foot" role="alert" data-testid="specify-error" onkeydown={(e) => e.key === 'Escape' && (s.asksVoid || s.replacing) && (e.stopPropagation(), leaveAsk())}>
 					{#if s.refusedBefore}<strong>Said of the values before your last change.</strong>{' '}{/if}{s.refusedAt ?? sentence(s.runError)}
 					{#if s.asksVoid}
 						<div class="acts" data-testid="void-signatures">
 							<button class="btn sm" onclick={() => (void s.run(false, true), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Go On: the Signatures No Longer Stand</button>
-							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave It as It Is</button>
+							<button class="btn ghost sm" onclick={leaveAsk}>Leave It as It Is</button>
 						</div>
 					{/if}
 					{#if s.replacing}
 						<div class="acts" data-testid="replace-step">
 							<button class="btn sm" onclick={() => (void s.replaceStep(), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Run It Again and Replace Step {s.replacing}</button>
-							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave It as It Is</button>
+							<button class="btn ghost sm" onclick={leaveAsk}>Leave It as It Is</button>
 						</div>
 					{/if}
 					{#if s.toRename}
@@ -892,14 +913,13 @@
 			{#if s.stillMaking}<p class="muted nopreview" role="status" data-testid="still-making">{s.stillMaking} is still running. The sources picked here are as they were before it; what it makes takes their place when it ends, unless you pick others.</p>{/if}
 			{#if s.waitsForStages}<p class="muted nopreview" role="status" data-testid="waits-for-stages">Reading the stages: the sources this form opens with may change.</p>{/if}
 			{#if s.previewFirst}<p class="muted nopreview" data-testid="preview-first">Preview it first: it gives the rigid misfit at the gauges. Apply runs it after.</p>{/if}
-			{#if !s.canPreview}<p class="muted nopreview" data-testid="no-preview">This operation has no preview. Apply runs it.</p>{/if}
 			<footer class="colfoot" bind:this={foot}>
 				<!-- a button disabled as it is pressed drops the focus: while it runs it says so and does nothing -->
-				<button class="btn primary" data-testid="specify-apply" disabled={s.notYet || s.previewFirst || !!s.issuedAlready || !app.analysis.isOpen} aria-disabled={s.running || s.waitsForStages} onclick={() => void runForm()}>{s.running && !s.doing && !s.runningAll ? 'Applying' : 'Apply'}</button>
 				{#if s.canPreview}<button class="btn" data-testid="specify-preview" disabled={s.reading} aria-disabled={s.running || s.waitsForStages} title="Show what Apply would do, without changing the project" onclick={() => void runForm(true)}>Preview</button>{/if}
-				{#if s.canSuggest}<button class="btn ghost" data-testid="specify-suggest" disabled={s.reading} aria-disabled={s.suggesting} title="Work out the values the data suggests, to use or not" onclick={(e) => { if (s.suggesting) return; if (!s.running) begin(e); void s.suggest(); }}>{s.suggesting ? 'Suggesting' : 'Suggest'}</button>{/if}
+				<button class="btn primary" data-testid="specify-apply" disabled={s.notYet || s.previewFirst || !!s.issuedAlready || !app.analysis.isOpen} aria-disabled={s.running || s.waitsForStages} onclick={() => void runForm()}>{#if s.running && !s.doing && !s.runningAll}Applying{:else}<Icon name="play" size={13} /> Apply{/if}</button>
 				<!-- a longer word on the button leaves no room beside it, and nothing can be applied then -->
 				<span class="keys" hidden={s.running || s.suggesting}><kbd>{isMac ? 'Cmd' : 'Ctrl'}</kbd><kbd>Enter</kbd></span>
+				{#if s.canSuggest}<button class="btn ghost" data-testid="specify-suggest" disabled={s.reading} aria-disabled={s.suggesting} title="Work out the values the data suggests, to use or not" onclick={(e) => { if (s.suggesting) return; if (!s.running) begin(e); void s.suggest(); }}>{s.suggesting ? 'Suggesting' : 'Suggest'}</button>{/if}
 			</footer>
 		{/if}
 	</aside>
@@ -1220,6 +1240,10 @@
 	.derivation > .scroll {
 		flex: 1 0 min(200px, 34%);
 	}
+	/* the stages inside the form's own scroll keep the edges they have above it */
+	.within {
+		margin: 0 calc(-1 * var(--sp-3));
+	}
 	.understood summary {
 		color: var(--text-2);
 		font-weight: var(--weight-strong);
@@ -1238,8 +1262,16 @@
 		border-top: 1px solid var(--line-1);
 	}
 	.keys {
-		margin-left: auto;
 		white-space: nowrap;
+	}
+	.formhead {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+	}
+	.formhead h3 {
+		flex: 1;
+		min-width: 0;
 	}
 	.muted {
 		color: var(--text-3);
@@ -1444,7 +1476,7 @@
 		display: flex;
 		flex: none;
 		flex-wrap: wrap;
-		gap: var(--sp-2);
+		gap: 4px;
 		padding: var(--sp-2) var(--sp-3);
 		border-bottom: 1px solid var(--line-1);
 	}
@@ -1617,10 +1649,12 @@
 		max-height: 30%;
 		overflow-y: auto;
 	}
+	/* under the line that parts the form from its footer, and of the footer: not a hint of the field above */
 	.nopreview {
 		flex: none;
 		margin: 0;
-		padding: 4px var(--sp-4);
+		padding: 8px var(--sp-4) 0;
+		border-top: 1px solid var(--line-1);
 	}
 	.lifetitle {
 		padding: 0 var(--sp-4) var(--sp-2);
@@ -1684,10 +1718,16 @@
 	/* the name over its button: beside it, a long one is a column of single words */
 	.sheetrow {
 		display: flex;
-		flex-direction: column;
+		flex-wrap: wrap;
 		gap: 4px;
 		align-items: flex-start;
 		margin: 0 0 10px;
+	}
+	.sheetrow > span {
+		flex: 1 0 100%;
+	}
+	.nopreview ~ .colfoot {
+		border-top: 0;
 	}
 	/* Read out, not seen. */
 	.said {
@@ -1789,6 +1829,7 @@
 	}
 	td {
 		padding: 5px 6px;
+		overflow-wrap: anywhere;
 		border-bottom: 1px solid var(--line-1);
 		vertical-align: top;
 	}
@@ -1848,6 +1889,17 @@
 	@media (max-width: 1240px) {
 		.specify {
 			grid-template-columns: 232px 300px minmax(0, 1fr);
+		}
+		/* Preview, Apply and Suggest on one line */
+		.keys {
+			display: none;
+		}
+		.colfoot {
+			padding-inline: var(--sp-2);
+			gap: 2px;
+		}
+		.colfoot .btn.sm {
+			padding-inline: 5px;
 		}
 		.eventhead .meta {
 			margin-left: 0;
