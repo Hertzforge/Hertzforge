@@ -952,7 +952,7 @@ impl Service {
             let parts = self.series_parts();
             let found = read(move || {
                 let folder = parts.model(&at, &hash)?;
-                Ok::<_, String>((crate::series_parts::report(&folder, None)?, folder))
+                Ok::<_, String>((crate::series_parts::report(&folder)?, folder))
             })
             .await
             .and_then(|r| r);
@@ -2447,7 +2447,7 @@ impl Service {
                 read(move || {
                     match parts
                         .model(&at, &hash)
-                        .and_then(|f| crate::series_parts::report(&f, None))
+                        .and_then(|f| crate::series_parts::report(&f))
                     {
                         Ok(m) => Outcome::Model(m),
                         Err(why) => failed(why),

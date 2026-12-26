@@ -975,6 +975,31 @@ fn a_stop_is_taken_at_any_time_and_a_test_is_checked_again_after_it() {
     assert_eq!(stopped_by(&r), Rule::RunEnded);
 }
 
+/// A stored model from a climb whose closing check read Changed: the record held nothing of it, and
+/// the report of the series showed that the model had no closing check.
+#[test]
+fn how_the_closing_check_of_a_stored_model_read_is_said_and_stops_nothing() {
+    let mut raw = series(&["A"]);
+    raw["model"] = json!({"stored": {"content_hash": MODEL}});
+    let told = |closing| {
+        let m = ModelReport {
+            closing,
+            ..model()
+        };
+        let (r, _, next) = run(&raw, Script::default().with("take", Outcome::Model(m)));
+        assert_eq!(next, Next::Completed, "{:?}", rules(&r));
+        let d = r.decisions().iter().find(|d| d.rule == Rule::ModelCurrent.name());
+        d.unwrap().did.clone()
+    };
+    assert_eq!(
+        told(Some(Verdict::Changed)),
+        format!("uses model {MODEL}, whose own closing check read Changed")
+    );
+    for quiet in [None, Some(Verdict::Current)] {
+        assert_eq!(told(quiet), format!("uses model {MODEL}"));
+    }
+}
+
 #[test]
 fn a_second_unit_never_starts_at_level_on_the_first_units_model() {
     let mut raw = series(&["A", "B"]);

@@ -30,8 +30,8 @@ pub trait SeriesParts: Send + Sync {
     fn revision(&self, at: &Path, test: usize) -> Result<Tailored, String>;
 }
 
-/// What the series is told of the model in `folder`.
-pub fn report(folder: &Path, closing: Option<Verdict>) -> Result<ModelReport, String> {
+/// What the series is told of the model in `folder`, with how its own closing survey read.
+pub fn report(folder: &Path) -> Result<ModelReport, String> {
     let model = ArticleModel::read(folder).map_err(|e| e.to_string())?;
     let h = model.header();
     Ok(ModelReport {
@@ -39,7 +39,7 @@ pub fn report(folder: &Path, closing: Option<Verdict>) -> Result<ModelReport, St
         source: h.provenance.source,
         design: h.identity.design.name.clone(),
         unit: h.identity.unit.as_ref().map(|u| u.serial.clone()),
-        closing,
+        closing: (h.surveys.closing_reading.as_ref()).map(|r| h.surveys.gates.judge(r)),
         highest_db: Some(h.validity.highest.overall_db),
     })
 }
@@ -66,7 +66,8 @@ impl SeriesParts for Prepared {
             }
             let closing = serde_json::from_value(said["closing"].clone())
                 .map_err(|e| format!("model_finder.json: {e}"))?;
-            Ok(Outcome::Model(report(&at.join("model"), closing)?))
+            let model = report(&at.join("model"))?;
+            Ok(Outcome::Model(ModelReport { closing, ..model }))
         };
         found().unwrap_or_else(|why| Outcome::Failed { why })
     }
@@ -92,5 +93,19 @@ impl SeriesParts for Prepared {
     fn revision(&self, at: &Path, test: usize) -> Result<Tailored, String> {
         let path = at.join("revisions").join(format!("{}.json", test + 1));
         serde_json::from_value(read_json(&path)?).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Told nothing of it, the report of a series said that the model had no closing check.
+    #[test]
+    fn a_stored_model_says_how_its_own_closing_survey_read() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let of = |name: &str| report(&golden.join(name)).unwrap().closing;
+        assert_eq!(of("article_model"), Some(Verdict::Current));
+        assert_eq!(of("article_model_partial"), None);
     }
 }
