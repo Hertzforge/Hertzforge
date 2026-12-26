@@ -954,11 +954,14 @@ it is `points`, channels. `left_out` says why each other target is not given.
 or `model`), or null where it is not known.
 
 A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
-(`direct`, `rigid`, `modal` or `stated`), `matrix`, the name of its dataset, with
+(`direct`, `rigid`, `modal`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with
 `matrix_sha256`, the `conditions` measured when it was made, and `chosen`, who
-chose the route. A matrix is targets by inputs, or lines by targets by inputs,
+chose the route (`{"by": "default"}` for a band the package suggested, whose
+`why` says the reason; `why` is empty or absent otherwise). A matrix is targets by inputs, or lines by targets by inputs,
 in SI: accelerations in, m/s^2 or rad/s^2 out. Its hash is of the text of its
-shape followed by its values, little-endian in row order. A stated band has no
+shape followed by its values, little-endian in row order. In a `zone` band a
+row of an acceleration is not zero at each input whose highest density is the
+target's, and the band has no cross terms. A stated band has no
 matrix: `stated` holds each `level` with its `unit`, or `factor` on the density
 of an input `channel`, and `basis` is why, in the person's words. The `conditions` of a modal band say whose shapes it was made with in
 `shapes_from` (`model`, `test`, or empty where nothing says), and how it was

@@ -33,7 +33,7 @@ from .test_specify_mimo import (
 
 BANDS = '300-900: modal\n900-1800: modal\n1800-3000: modal'
 KEPT = {'component': 'Box', 'region': 'Face', 'shapes': 'Bar Modes', 'nearest': 10, 'keep': True,
-        'target': 'interface_points', 'name': 'Modal'}
+        'give': 'interface_points', 'name': 'Modal'}
 #: five points, fifteen gauges: with one left out, just the twelve modes there are
 FEW = [f'{n}{a}+' for n in (1, 10, 20, 25, 36) for a in 'XYZ']
 
@@ -207,7 +207,7 @@ def test_the_interfaces_motions_are_the_rigid_body_that_fits_its_points(held):
     nodes = (5, 6, 7, 8)
     done(p, 'declare_component', name='Plate', geometry='Bar',
          interface_points='\n'.join(map(str, nodes)))
-    name = made(p, component='Plate', target='interface', check='Field', allowed_db=3.0)
+    name = made(p, component='Plate', give='interface', check='Field', allowed_db=3.0)
     held_map = p[name]
     assert held_map.targets == list(tc.MOTIONS)
     data = p[mapped(p, name)]
@@ -228,7 +228,7 @@ def test_the_interfaces_motions_are_the_rigid_body_that_fits_its_points(held):
     share = np.trace(left @ truth[lines].sum(axis=0) @ left.T) / np.trace(truth[lines].sum(axis=0))
     assert body['rank'] == 6 and body['residual_share'] == pytest.approx(np.real(share), rel=1e-3)
     # two points give fewer motions, and why
-    few = p[made(p, target='interface', name='Two Points')]
+    few = p[made(p, give='interface', name='Two Points')]
     assert few.targets == ['X', 'Y', 'Z']
     assert '2 point locations' in few.left_out['RX']
 

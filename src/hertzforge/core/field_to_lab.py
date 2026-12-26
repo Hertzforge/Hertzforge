@@ -890,6 +890,16 @@ class Spliced:
     notes: tuple[str, ...]
 
 
+def levels_alone(levels: np.ndarray) -> np.ndarray:
+    """A matrix at each line that holds the levels given, (lines, targets), and no coherence
+    between targets: a zone's level says nothing of how two points in it move together."""
+    count = levels.shape[1]
+    out = np.zeros((len(levels), count, count), dtype=complex)
+    at = np.arange(count)
+    out[:, at, at] = levels
+    return out
+
+
 def splice_zone_level(expansion: Expansion, zone_level: Any, *,
                       limit: float | None = None) -> Spliced:
     """The expansion up to the limit of the model, and above it each
@@ -931,9 +941,8 @@ def splice_zone_level(expansion: Expansion, zone_level: Any, *,
     source = np.where(model, MODEL, np.where(zoned, ZONE, NOTHING))
     out = np.full_like(expansion.density, np.nan + 0j)
     out[model] = expansion.density[model]
-    out[zoned] = 0.0
+    out[zoned] = levels_alone(zone[zoned])
     at = np.arange(count)
-    out[np.flatnonzero(zoned)[:, None], at, at] = zone[zoned]
     step = np.full(count, np.nan)
     last = np.flatnonzero(model)
     if len(last) and last[-1] + 1 < len(f) and zoned[last[-1] + 1]:

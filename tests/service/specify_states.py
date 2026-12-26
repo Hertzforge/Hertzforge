@@ -368,7 +368,7 @@ def _map() -> tuple[Project, dict]:
     done(project, 'declare_region', name='Face', channels='\n'.join(
         f'{node}{axis}+' for node in (1, 2, 3) for axis in 'XYZ'))
     done(project, 'make_component_map', component='Box', region='Face', geometry='Fixture',
-         target='interface_points', bands='rigid', name='Map', keep=True)
+         give='interface_points', bands='rigid', name='Map', keep=True)
     return project, names
 
 
@@ -411,7 +411,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                   'source': 'Flight 1', 'stood': 'mass_simulator'}),
     'declare_region': ('random', {'name': 'Mounting face', 'channels': '1Z+'}),
     'make_component_map': ('map', {'component': 'Box', 'region': 'Face', 'geometry': 'Fixture',
-                                   'target': 'interface', 'keep': True, 'first_mode': 200.0,
+                                   'give': 'interface', 'keep': True, 'first_mode': 200.0,
                                    'basis': 'As the last test', 'bands':
                                    '20-60: rigid\n60-100: stated 0.01 g^2/Hz and 2 (rad/s^2)^2/Hz'}),
     'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),

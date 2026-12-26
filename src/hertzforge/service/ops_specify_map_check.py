@@ -184,7 +184,7 @@ def _rigid_reach(project: Any, held: cm.ComponentMap, lab: _Matrix, shapes_name:
             {'words': by_shapes} if isinstance(by_shapes, str) else mc.departure(
                 gauges, by_shapes[0], *by_shapes[1:], lab.f, s, a, b))}
             for a, b in ([(low, high)] if isinstance(by_shapes, str) else
-                         mc.octaves(max(low, float(lab.f[0])), high))]
+                         cm.octaves(max(low, float(lab.f[0])), high))]
         out.append({'low': low, 'high': high, 'gauges': fit, 'by_shapes': parts})
     return out, []
 

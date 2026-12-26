@@ -22,14 +22,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from itertools import pairwise
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from . import field_to_lab as ftl
 from . import table_coordinates as tc
-from .component_map import span_said
+from .component_map import octaves, span_said
 from .data import ordinary_coherence
 from .drive_prediction import through
 from .reference_matrix import RecordMatrix
@@ -49,15 +48,6 @@ class Span(NamedTuple):
     low: float
     high: float
     route: str
-
-
-def octaves(low: float, high: float) -> list[tuple[float, float]]:
-    """A band an octave at a time from its lower end, a last part under half an octave kept with
-    the one before it."""
-    edges = [float(low)]
-    while edges[-1] > 0.0 and edges[-1] * 2.0 * math.sqrt(2.0) <= high * (1.0 + 1e-12):
-        edges.append(2.0 * edges[-1])
-    return list(pairwise([*edges, float(high)]))
 
 
 def spans(frequency: np.ndarray, bands: Sequence[Mapping[str, Any]], band: np.ndarray) -> list[Span]:

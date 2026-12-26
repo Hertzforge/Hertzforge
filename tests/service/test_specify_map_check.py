@@ -52,7 +52,7 @@ def bends(p, by, name='Bends'):
 def feet():
     """A map from three feet of a fixture to all four, in two rigid bands."""
     p, _names = state('map')
-    done(p, 'make_component_map', target='interface_points', bands=SPLIT, name='Two', **KEPT)
+    done(p, 'make_component_map', give='interface_points', bands=SPLIT, name='Two', **KEPT)
     return p
 
 
@@ -100,7 +100,7 @@ def test_on_a_bar_with_modes_the_error_is_the_one_worked_out_by_hand(bar):
     """The rigid body fitted to the gauges by least squares, with the arithmetic written out, against
     the simulated motion at the interface."""
     done(bar, 'make_component_map', component='Box', region='Face', geometry='Bar', bands='rigid',
-         target='interface_points', name='Stiff', keep=True)
+         give='interface_points', name='Stiff', keep=True)
     check, _said = checked(bar, 'Stiff', against='Lab')
     xyz = dict(zip(bar['Bar'].node_id, np.asarray(bar['Bar'].node_xyz), strict=True))
 
@@ -184,7 +184,7 @@ def test_the_shapes_say_how_far_the_interface_leaves_the_gauges_rigid_motion(bar
     """By the shapes that made the simulated lab test, the error of the rigid map at its worst point
     is the one the check measures there."""
     done(bar, 'make_component_map', component='Box', region='Face', geometry='Bar', bands='rigid',
-         target='interface_points', name='Stiff', shapes='Bar Modes', keep=True)
+         give='interface_points', name='Stiff', shapes='Bar Modes', keep=True)
     check, _said = checked(bar, 'Stiff', against='Lab')
     s = response(bar['Bar Modes'], [*GAUGES, *CONTROLS])
     held = bar['Stiff']
@@ -212,7 +212,7 @@ def test_the_interfaces_motions_are_checked_by_the_points_the_map_does_not_read(
     motion = density(6, 11)
     done(feet, 'declare_component', name='Upper', geometry='Seven', interface_points='5\n6\n7')
     done(feet, 'make_component_map', component='Upper', region='Face', geometry='Seven',
-         target='interface', bands='rigid', name='Six', keep=True)
+         give='interface', bands='rigid', name='Six', keep=True)
     for by, off in ((1.0, 0.0), (0.5, 20.0 * np.log10(2.0))):
         much = np.r_[np.ones(12), np.full(9, by)]
         name = feet.add('Run', psd_of(F, a @ motion @ a.T * np.outer(much, much), dofs))

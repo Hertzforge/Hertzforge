@@ -53,6 +53,13 @@ _MODES = {'nearest': Taken(_one_of('rule', 'nearest'), 'only the nearest modes t
 _DRIVES = ('independent_drives', 'minimum_drive')
 _SHOCK = Taken(_one_of('spectrum', 'shock'), 'only a shock response spectrum takes it')
 
+def _modes_read(params: Mapping[str, Any]) -> bool:
+    """Whether a map to a component tries the modal route: a band is typed so, or the package is
+    to suggest the bands."""
+    typed = params['bands'].lower()
+    return not typed.strip() or 'modal' in typed or 'suggested' in typed
+
+
 #: by operation, the params that another of its params can leave unread
 TAKES: dict[str, dict[str, Taken]] = {
     'project.derive_specification': _LIMIT,
@@ -118,13 +125,17 @@ TAKES: dict[str, dict[str, Taken]] = {
             _one_of('cross', 'constant'), 'only constant coherence and phase takes them'))},
     'project.make_component_map': {
         'basis': Taken(lambda params: 'stated' in params['bands'].lower(), 'no band is stated'),
-        **{key: Taken(lambda params: 'modal' in params['bands'].lower(), 'no band is modal')
-           for key in ('shapes_of', 'rule', 'regularize', 'check')},
-        **{key: Taken(lambda params, when=held.when: 'modal' in params['bands'].lower()
+        'regularize': Taken(lambda params: 'modal' in params['bands'].lower(), 'no band is modal'),
+        'shapes_of': Taken(lambda params: _modes_read(params)
+                           or bool(params['shapes']) and params['first_mode'] is None,
+                           'no band is modal, and no first mode is read from shapes'),
+        **{key: Taken(lambda params: _modes_read(params), 'no band is modal')
+           for key in ('rule', 'check')},
+        **{key: Taken(lambda params, when=held.when: _modes_read(params)
                       and when(params), f'no band is modal, or {held.said}')
            for key, held in _MODES.items()},
-        'allowed_db': Taken(lambda params: 'modal' in params['bands'].lower()
-                            and bool(params['check']), 'no modal band is checked with a matrix')},
+        'allowed_db': Taken(lambda params: _modes_read(params) and bool(params['check']),
+                            'no modal band is checked with a matrix')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),
                                        'no zone level is named')},

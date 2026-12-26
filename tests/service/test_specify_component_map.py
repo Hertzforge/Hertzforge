@@ -50,7 +50,7 @@ def mapped(p, **given):
 
 
 def table_said(p, **given):
-    return ask(p, 'make_component_map', **{**MADE, 'target': 'interface', **given})
+    return ask(p, 'make_component_map', **{**MADE, 'give': 'interface', **given})
 
 
 def test_the_fourth_foot_of_a_rigid_fixture_is_reached_from_the_other_three():
@@ -65,7 +65,7 @@ def test_the_fourth_foot_of_a_rigid_fixture_is_reached_from_the_other_three():
 
 def test_the_interface_motions_are_about_the_components_own_point_in_si():
     p, _names = state('map')
-    (name,) = done(p, 'make_component_map', target='interface', bands='rigid', name='Six', **KEPT)
+    (name,) = done(p, 'make_component_map', give='interface', bands='rigid', name='Six', **KEPT)
     got, dofs = matrix(p, mapped(p, map=name))
     assert dofs == [f'{each}+' for each in tc.MOTIONS] and p[name].reference_point == pytest.approx(
         list(CORNERS.mean(axis=0)))
@@ -100,7 +100,7 @@ def test_with_no_band_typed_the_routes_are_shown_and_nothing_is_made():
 
 def test_a_map_past_the_band_suggested_is_made_and_says_how_far():
     p, _names = state('map')
-    (name,) = done(p, 'make_component_map', target='interface', bands='20-60: rigid',
+    (name,) = done(p, 'make_component_map', give='interface', bands='20-60: rigid',
                    first_mode=100.0, name='Far', **KEPT)
     assert 'used here up to 60 Hz: 1.20 times that' in table_said(
         p, bands='20-60: rigid', first_mode=100.0).said
@@ -111,7 +111,7 @@ def test_a_map_past_the_band_suggested_is_made_and_says_how_far():
 
 def test_a_stated_band_gives_its_level_and_never_reads_as_measured():
     p, _names = state('map')
-    done(p, 'make_component_map', target='interface_points', name='Part', basis='As the last test',
+    done(p, 'make_component_map', give='interface_points', name='Part', basis='As the last test',
          bands='20-60: direct\n60-200: stated 0.01 g^2/Hz', **KEPT)
     held = p['Part']
     assert held.targets == TWELVE[:9] and held.left_out['4X+'].startswith('20 to 60 Hz')
@@ -137,7 +137,7 @@ def test_a_stated_band_gives_its_level_and_never_reads_as_measured():
 
 def test_a_direct_map_gives_the_gauges_own_rows_and_carries_no_mark():
     p, _names = state('map')
-    done(p, 'make_component_map', target='interface_points', name='Own', bands='direct', **KEPT)
+    done(p, 'make_component_map', give='interface_points', name='Own', bands='direct', **KEPT)
     name = mapped(p, map='Own')
     assert not marks_of(p[name])['predicted'] and how_mapped(p[name]) == ''
     got, dofs = matrix(p, name)
@@ -181,7 +181,7 @@ def test_a_misfit_beside_a_rigid_band_is_kept_and_says_where_it_is_silent():
     p, _names = state('map')
     p.add('Bent', rigid(bent='3Z+')[0])
     done(p, 'declare_region', name='All', channels='\n'.join(TWELVE))
-    done(p, 'make_component_map', target='interface_points', name='Part',
+    done(p, 'make_component_map', give='interface_points', name='Part',
          bands='20-60: rigid\n60-200: direct', **{**KEPT, 'region': 'All'})
     (name,) = done(p, 'map_to_component', source='Bent', map='Part', **RECORD)
     answer = ask(p, 'derive_table_reference', states='6dof', **{**FIT, 'source': name}, **RECORD)
@@ -207,7 +207,7 @@ def test_a_reference_mapped_after_it_is_offered_the_map_the_project_has():
     assert offered('expand_field', **through) == ('map_first', ('accept_by_name',))
     done(p, 'declare_component', name='Box', geometry='Bar', interface_points='1\n4')
     done(p, 'declare_region', name='Face', channels='\n'.join(GAUGES))
-    done(p, 'make_component_map', component='Box', region='Face', target='interface_points',
+    done(p, 'make_component_map', component='Box', region='Face', give='interface_points',
          bands='direct', name='Map', keep=True)
     both = ('map_first', ('map_to_component_first', 'accept_by_name'))
     assert offered('expand_field', **through) == both
@@ -241,19 +241,19 @@ def test_a_history_and_a_matrix_without_a_gauge_are_refused_in_words():
 
 def test_an_agent_makes_a_rigid_map_and_may_not_state_a_level():
     p, _names = state('map')
-    run(p, 'project.make_component_map', 'helper', **KEPT, target='interface', bands='rigid',
+    run(p, 'project.make_component_map', 'helper', **KEPT, give='interface', bands='rigid',
         first_mode=200.0, name='Agents')
     held = p['Agents']
     assert held.bands[0]['chosen']['by'] == 'agent' and held.elastic.source == 'model'
     for given in ({'bands': '20-60: stated 0.01 g^2/Hz'}, {'bands': 'rigid', 'basis': 'Judged'}):
         with pytest.raises(ProtocolError, match='a person\'s judgement') as refusal:
-            run(p, 'project.make_component_map', 'helper', **KEPT, target='interface', **given)
+            run(p, 'project.make_component_map', 'helper', **KEPT, give='interface', **given)
         assert refusal.value.reason == 'person_only'
 
 
 def test_a_stated_level_an_agent_imported_is_not_used_until_a_person_confirms_it():
     p, _names = state('map')
-    done(p, 'make_component_map', target='interface_points', name='Stated', basis='Judged',
+    done(p, 'make_component_map', give='interface_points', name='Stated', basis='Judged',
          bands='stated 0.01 g^2/Hz', **KEPT)
     for name in ('Stated', 'Map'):
         mark(p[name], choice('agent', 'helper'), 'brought.hforge')
@@ -277,7 +277,7 @@ def test_a_stated_level_an_agent_imported_is_not_used_until_a_person_confirms_it
 ])
 def test_a_band_that_cannot_be_read_one_way_is_refused(bands, basis, said):
     p, _names = state('map')
-    answer = table_said(p, bands=bands, basis=basis, target='interface_points')
+    answer = table_said(p, bands=bands, basis=basis, give='interface_points')
     assert answer.kind == 'refused' and said in answer.said, answer.said
 
 
@@ -285,7 +285,7 @@ def test_a_level_typed_in_another_unit_is_the_same_level():
     p, _names = state('map')
     for name, level in (('A', '0.01 g^2/Hz'), ('B', f'{0.01 * G ** 2!r} (m/s^2)^2/Hz'),
                         ('C', '2 x 1X+')):
-        done(p, 'make_component_map', target='interface_points', name=name, basis='Judged',
+        done(p, 'make_component_map', give='interface_points', name=name, basis='Judged',
              bands=f'stated {level}', **KEPT)
     first, second, third = (np.real(matrix(p, mapped(p, map=name))[0][:, 0, 0]) for name in 'ABC')
     np.testing.assert_allclose(first, second, rtol=1e-12)

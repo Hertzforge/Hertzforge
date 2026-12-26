@@ -1365,8 +1365,10 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 
 1. Declare Component and Declare Region say what the test is for and which gauges are read.
 2. Make Map to Component shows the routes there are for these gauges: whether each can run, what it
-   reaches, the band it holds over and what is known of its error. With no band typed it shows only that.
-3. Type a route for each band, one to a line, and make the map. `rigid` alone is every line.
+   reaches, the band it holds over and what is known of its error, and the split of the span it suggests,
+   with the reason for each part. With no band typed it shows only that.
+3. Type `suggested` to use the whole split, or a route for each band, one to a line, and make the map.
+   `rigid` alone is every line.
 4. Map to Component takes each measured matrix through the map.
 
 | Route | Typed As | What It Is |
@@ -1374,6 +1376,8 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 | Direct | `20-60: direct` | The target is one of the gauges. Its own rows, with nothing to check |
 | Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
 | Modal | `60-500: modal` | The gauges are fitted with the structure's mode shapes, and the fit is read at the component. The shapes are a model's or a test's, and the modes of a band follow the rule chosen |
+| Nearest gauge | `500-2000: nearest` | Each target takes the nearest gauge that senses its direction, as it is. The map names the gauge and how far away it is |
+| Zone's level | `500-2000: zone` | Each target takes the highest level of the region's gauges in its direction, with no coherence between targets. A rotation takes its level from the rigid body fitted to the gauges |
 | Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
 
 A stated level is of translations; add one for the rotations with *and*, such as
@@ -1382,6 +1386,18 @@ A stated level is of translations; add one for the rotations with *and*, such as
 The map gives the interface's motions about the component's reference point, or the component's points that
 are nodes of a geometry. A target that some band does not reach is left out of the whole map, and the map
 says why, so that a matrix is whole at every line.
+
+**The split suggested** is the rigid body as far up as it is suggested, then mode shapes an octave at a time,
+and above them the nearest gauge as it is, or the zone's level where no gauge can stand for a target. Mode shapes
+stop at the last mode, where a fit does not resolve, where they lose a target, and, with a matrix of the event
+to check them with, where leaving a gauge out does not pass. No part of the span is left empty. `suggested` on a
+line of its own, beside bands typed, fills only what they leave. A band typed is never changed, and the map
+records which bands were suggested and why. A map split by a check records that check, so it is no longer an
+independent one.
+
+**The nearest gauge and the zone's level** say nothing of how the structure carries the motion from the gauges
+to the component, so their error is not known. The mark says *reached by the nearest gauge* or *reached by the
+zone's level*, and Map to Component adds a note. Neither needs a basis, and an agent may use them.
 
 **How far up the rigid body holds** follows the first elastic mode of the structure. It is suggested up to
 0.50 of that mode where it was measured or typed by a person, and 0.31 where it comes from a model nobody has
@@ -1445,6 +1461,7 @@ step of Map to Component, and nothing in this table blocks:
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
+| Level taken with no map of the structure | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 
 ## Data Quality and Gaps

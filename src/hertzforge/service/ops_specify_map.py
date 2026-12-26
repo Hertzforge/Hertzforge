@@ -46,15 +46,17 @@ NAME = Param('name', 'Name (blank: the component and the region)', 'string', def
 REGION = Param('region', 'Region of the gauges', 'enum', options_from='objects:region')
 GEOMETRY = Param('geometry', 'Geometry the gauges are on', 'enum', default='',
                  options_from='objects:geometry', required_when='a band is rigid')
-TARGET = Param('target', 'Give', 'enum', options=(
+TARGET = Param('give', 'Give', 'enum', options=(
     Option('interface', 'The interface\'s motions'), Option('interface_points', 'Interface points'),
     Option('response_points', 'Response points'),
     Option('points', 'Interface and response points')))
-BANDS = Param('bands', 'Route of each band, one to a line (blank: show the routes)', 'string',
+BANDS = Param('bands', 'Route of each band, one to a line (blank: show them, and "suggested": use '
+              'what is suggested)', 'string',
               default='', multiline=True, required_when='the map is made',
-              reads='a line each, "20-60: rigid", "20-60: direct", "60-500: modal" or '
-                    '"60-2000: stated 0.01 g^2/Hz"; '
-                    'a route alone is every line. A stated band takes a level with its unit, or a '
+              reads='a line each, "20-60: rigid", "20-60: direct", "60-500: modal", '
+                    '"500-2000: nearest", "500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; '
+                    'a route alone is every line, and "suggested" alone every line no other band '
+                    'takes. A stated band takes a level with its unit, or a '
                     'factor on a gauge\'s density, "stated 2 x 12Z+", and "and" before a level for '
                     'the rotations, "0.5 (rad/s^2)^2/Hz"')
 FIRST_MODE = Param('first_mode', 'First elastic mode (blank: not known)', 'number', default=None,
@@ -77,6 +79,8 @@ MAP = Param('map', 'Map to the component', 'enum', options_from='objects:compone
 _LINE = re.compile(r'(?:(?P<low>[\d.]+)\s*(?:Hz)?\s*(?:-|to)\s*(?P<high>[\d.]*)\s*(?:Hz)?\s*:\s*)?'
                    r'(?P<route>[a-z]+)(?:\s+(?P<rest>.+))?', re.IGNORECASE)
 _FACTOR = re.compile(r'(?P<factor>[\d.eE+-]+)\s*(?:x|times)\s+(?P<channel>\S.*)')
+#: typed in the place of a route: the package's own split of the lines no other band takes
+SUGGESTED = 'suggested'
 #: how a mapped matrix says that its mapping was compared with nothing
 _NOT_CHECKED = 'not made, since nothing was compared with a measurement'
 #: why a map comes before a reference
@@ -94,9 +98,11 @@ def _band_lines(text: str) -> list[dict[str, Any]]:
     for line in filter(None, map(str.strip, text.split('\n'))):
         found = _LINE.fullmatch(line)
         route = found['route'].lower() if found else ''
-        if found is None or route not in cm.ROUTES or bool(found['rest']) != (route == 'stated'):
+        if found is None or route not in (*cm.ROUTES, SUGGESTED) \
+                or bool(found['rest']) != (route == 'stated'):
             raise bad_request(f'{typed_units.short_label(BANDS.label)}: {line!r} is not a band and '
-                              'its route, such as "20-60: rigid" or "60-2000: stated 0.01 g^2/Hz"',
+                              'its route, such as "20-60: rigid", "60-2000: stated 0.01 g^2/Hz" '
+                              'or "suggested"',
                               of_param('bands'))
         try:
             low, high = (float(found[each]) if found[each] else None for each in ('low', 'high'))
@@ -186,7 +192,7 @@ class _Modal(NamedTuple):
 class _Layout(NamedTuple):
     """The gauges of a region and what is asked for: every channel of the region, the targets, what
     each route gives (`by_rigid` None with `no_rigid` why), the gauges the rigid one reads, the
-    reference point, and what is said."""
+    reference point, what is said, and what the nearest gauge and the zone's level give."""
 
     channels: list[str]
     targets: list[str]
@@ -196,6 +202,8 @@ class _Layout(NamedTuple):
     placed: list[str]
     point: list[float] | None
     notes: list[str]
+    by_zone: cm.Reached
+    by_nearest: cm.Reached | None = None
 
 
 def _points_of(held: Component, target: str) -> tuple[list[dict[str, Any]], list[str]]:
@@ -204,14 +212,14 @@ def _points_of(held: Component, target: str) -> tuple[list[dict[str, Any]], list
               *(held.responses if target in ('response_points', 'points') else ())]
     if not points:
         raise bad_request('the component has no response points: add them, or ask for its interface',
-                          of_param('target', 'component'))
+                          of_param('give', 'component'))
     nodes = list({(each['geometry'], each['node']): each for each in points if 'node' in each}
                  .values())
     typed = [each['label'] for each in points if 'node' not in each]
     if not nodes:
         raise bad_request('every point asked for is typed as a place, and a matrix names a channel '
                           'by its node: declare the points by node, or ask for the interface\'s '
-                          'motions', of_param('target', 'component'))
+                          'motions', of_param('give', 'component'))
     left = f'{first_few(typed, "points")} left out: typed as a place, and a matrix names a channel ' \
            'by its node'
     return nodes, [left] if typed else []
@@ -280,7 +288,7 @@ def _modal_layout(project: Any, params: Mapping[str, Any], channels: Sequence[st
         notes.append(f'the modes are fitted without {first_few(lost)}, where {name} has no value')
     interface = point = None
     wanted = list(targets)
-    if params['target'] == 'interface':
+    if params['give'] == 'interface':
         nodes, left = _points_of(held, 'interface_points') if any(
             'node' in each for each in held.interface) else ([], [])
         if not nodes:
@@ -297,7 +305,7 @@ def _modal_layout(project: Any, params: Mapping[str, Any], channels: Sequence[st
         notes.append(f'{first_few(gone)}: {_how_to_reach(project, name, origin)}')
     if not points:
         return _Modal(None, f'no point asked for is in the shapes. {_how_to_reach(project, name, origin)}')
-    if params['target'] == 'interface':
+    if params['give'] == 'interface':
         point = [float(each) for each in held.reference_point(project)]
         interface = _rigid_points(project, nodes, point, points)
         points = [each.label for each in interface.sensors]
@@ -346,11 +354,12 @@ def _modal_bands(params: Mapping[str, Any], modal: _Modal, targets: Sequence[str
         if each['route'] != 'modal' or modal.shapes is None:
             out.append(None)
             continue
-        rule, event = mimo._rule(params), modal.event
-        if not isinstance(event, str) and any(other['low'] == each['high'] for other in bands):
-            # a line two bands meet at is the upper one's, in the check as where the map is applied
-            below = event[0] < each['high']
-            event = (event[0][below], event[1][below])
+        if 'reached' in each:                   # suggested, and tried already
+            out.append(each['reached'])
+            continue
+        rule = mimo._rule(params)
+        event = _event_below(modal.event, each['high'],
+                             any(other['low'] == each['high'] for other in bands))
         try:
             out.append(cm.modal(modal.shapes, targets, each['low'], each['high'], rule,
                                 regularize=params['regularize'] or None,
@@ -382,19 +391,21 @@ def _layout(project: Any, params: Mapping[str, Any]) -> _Layout:
 
     held: Component = project[params['component']]
     channels, nodes, notes = list(project[params['region']].channels), [], []
-    if params['target'] == 'interface':
+    if params['give'] == 'interface':
         kind, targets = 'interface', list(tc.MOTIONS)
     else:
         kind = 'points'
-        nodes, notes = _points_of(held, params['target'])
+        nodes, notes = _points_of(held, params['give'])
         targets = [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ']
         if len(set(targets)) < len(targets):
             raise refused('two of the points are nodes of one number in two geometries, and a '
                           'matrix could not tell them apart', detail=of_param('component'))
     by_direct = cm.direct(channels, targets)
+    sensed = _sensed(channels)
+    by_zone = cm.zone(sensed, targets)
     why = _why_not_placed(project, held, params, nodes)
     if why:
-        return _Layout(channels, targets, by_direct, None, why, [], None, notes)
+        return _Layout(channels, targets, by_direct, None, why, [], None, notes, by_zone)
     # the reader refuses a rotational gauge and one its geometry does not place: those are left out
     placed = [dof for dof, hit in zip(channels, dof_arrow_vectors(
         project[params['geometry']], channels), strict=True)
@@ -402,7 +413,8 @@ def _layout(project: Any, params: Mapping[str, Any]) -> _Layout:
     lost = [each for each in channels if each not in placed]
     if not placed:
         return _Layout(channels, targets, by_direct, None,
-                       f'{params["geometry"]} places no gauge of the region', [], None, notes)
+                       f'{params["geometry"]} places no gauge of the region', [], None, notes,
+                       by_zone)
     if lost:
         notes.append(f'the rigid body is fitted without {first_few(lost)}, which '
                      f'{params["geometry"]} does not place as '
@@ -419,8 +431,97 @@ def _layout(project: Any, params: Mapping[str, Any]) -> _Layout:
                          f'those of {params["geometry"]}')
     center = np.mean([place_of(each, project) for each in held.interface], axis=0) \
         if held.interface and _in_meters(project, held.interface) else None
-    return _Layout(channels, targets, by_direct, cm.rigid(gauges, targets, points, center), '',
-                   placed, [float(each) for each in at], notes)
+    by_rigid = cm.rigid(gauges, targets, points, center)
+    return _Layout(channels, targets, by_direct, by_rigid, '', placed, [float(each) for each in at],
+                   notes, cm.zone(sensed, targets, gauges, points, by_rigid),
+                   cm.nearest(gauges, targets, points))
+
+
+def _sensed(channels: Sequence[str]) -> list[str]:
+    """The gauges that sense an acceleration along a direction, and not a rotation."""
+    return [each for each in channels if not mimo._is_rotation(each)]
+
+
+# ---- what is suggested --------------------------------------------------------------------------
+
+
+def _event_below(event: Any, high: float, meets: bool) -> Any:
+    """The matrix a modal band is checked with, without the line at its upper end where another band
+    `meets` it there: that line is the upper one's, in the check as where the map is applied."""
+    if isinstance(event, str) or not meets:
+        return event
+    below = event[0] < high
+    return event[0][below], event[1][below]
+
+
+def _modal_at(params: Mapping[str, Any], modal: _Modal, targets: Sequence[str],
+              low: float, high: float) -> cm.Reached | str:
+    """The modal route in a band to suggest, or why it gives nothing: by the rule of modes on the
+    form where its number is typed, and else by the modes within a factor of 2 of the band, or the
+    nearest where those are more than leave room to leave a point of gauges out. A band whose gauges
+    do not resolve its modes is not suggested, so no weight is read."""
+    from hertzforge.core.field_to_lab import ModeRule
+
+    shapes = modal.shapes
+    if shapes is None:
+        return modal.why
+    if params[params['rule']]:
+        rule = mimo._rule(params)
+    else:
+        rule = ModeRule(factor=2.0)
+        picked = rule.pick(shapes.modes, max(low, 1e-9), high)
+        room = shapes.room - int((shapes.modes == 0.0).sum())
+        if room < 1:
+            return 'the gauges leave no room for an elastic mode with a point left out'
+        if (shapes.modes[picked] > 0.0).sum() > room or not (shapes.modes[picked] > 0.0).any():
+            rule = ModeRule(nearest=room)
+    try:
+        return cm.modal(shapes, targets, low, high, rule, interface=modal.interface,
+                        event=_event_below(modal.event, high, True),
+                        allowed_db=params['allowed_db'] if params['check'] else 0.0)
+    except Needs as error:
+        return str(error).removeprefix(f'{cm.span_said(low, high)}: ')
+
+
+def _gaps(asked: Sequence[Mapping[str, Any]], typed: Sequence[Mapping[str, Any]]
+          ) -> list[tuple[float, float | None]]:
+    """The parts of the spans to suggest for that no typed band takes."""
+    out = []
+    for each in asked:
+        at, top = each['low'], each['high']
+        for band in sorted(typed, key=lambda one: one['low']):
+            if at is None or (band['high'] is not None and band['high'] <= at) or (
+                    top is not None and band['low'] >= top):
+                continue
+            if band['low'] > at:
+                out.append((at, band['low']))
+            at = band['high']
+        if at is not None and (top is None or at < top):
+            out.append((at, top))
+    return out
+
+
+def _suggested(params: Mapping[str, Any], layout: _Layout, modal: _Modal,
+               elastic: cm.Elastic | None, spans: Sequence[tuple[float, float | None]]
+               ) -> list[cm.Proposed]:
+    """The package's own split of each span (`core.component_map.suggest`)."""
+    top = 0.0 if modal.shapes is None else float(modal.shapes.modes.max())
+    return [each for low, high in spans for each in cm.suggest(
+        low, high, elastic=elastic, by_direct=layout.by_direct, by_rigid=layout.by_rigid,
+        no_rigid=layout.no_rigid, by_nearest=layout.by_nearest, by_zone=layout.by_zone,
+        modal_at=lambda a, b: _modal_at(params, modal, layout.targets, a, b), modal_top=top)]
+
+
+def _suggestion_table(suggested: Sequence[cm.Proposed]) -> dict:
+    """The split suggested, each band with its reason and as it would be typed."""
+    rows = []
+    for each in suggested:
+        span = cm.span_said(each.low, each.high)
+        typed = '' if not each.low and each.high is None else (
+            f'{each.low:.6g}-{"" if each.high is None else format(each.high, ".6g")}: ')
+        rows.append([span[0].upper() + span[1:], cm.ROUTES[each.route],
+                     each.why[0].upper() + each.why[1:], typed + each.route])
+    return v.table('Suggested', ('Band', 'Route', 'Why', 'As Typed'), rows)
 
 
 def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[dict[str, Any]],
@@ -428,7 +529,10 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
           by_modal: Sequence[cm.Reached | Needs | None]) -> cm.ComponentMap:
     """The map of these bands, with every target all of them reach; `by_modal` is what
     `_modal_bands` gives of them."""
-    whole = {'direct': layout.channels, 'rigid': layout.placed,
+    if layout.by_nearest is None and any(each['route'] == 'nearest' for each in bands):
+        raise Needs(f'the nearest gauge needs where the gauges are: {layout.no_rigid}', 'geometry')
+    whole = {'direct': layout.channels, 'rigid': layout.placed, 'nearest': layout.placed,
+             'zone': _sensed(layout.channels),
              'modal': list(modal.shapes.gauges) if modal.shapes else []}
     if layout.by_rigid is None and any(each['route'] == 'rigid' for each in bands):
         raise Needs(f'a rigid band needs where the gauges are: {layout.no_rigid}', 'geometry')
@@ -438,7 +542,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         if isinstance(one, Needs):
             raise one
     reached = [cm.stated(each['stated'], layout.targets) if each['route'] == 'stated' else
-               {'direct': layout.by_direct, 'rigid': layout.by_rigid, 'modal': one}[each['route']]
+               {'direct': layout.by_direct, 'rigid': layout.by_rigid, 'modal': one,
+                'nearest': layout.by_nearest, 'zone': layout.by_zone}[each['route']]
                for each, one in zip(bands, by_modal, strict=True)]
     kept, left = cm.across([((each['low'], each['high']), one) for each, one in
                             zip(bands, reached, strict=True)], layout.targets)
@@ -450,19 +555,22 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         read |= {term['channel'] for term in each['stated'] if 'channel' in term}
         if each['route'] in ('rigid', 'modal'):
             read |= set(whole[each['route']])
-        elif each['route'] == 'direct':
-            read |= {layout.channels[k] for k in np.flatnonzero(one.matrix[kept].any(axis=0))}
+        elif each['route'] != 'stated':
+            read |= {whole[each['route']][k] for k in np.flatnonzero(one.matrix[kept].any(axis=0))}
     strange = sorted(read - set(layout.channels))
     if strange:
         raise Needs(f'{first_few(strange)} is not a gauge of {params["region"]}, so its level '
                     'cannot be read', 'bands', 'region')
     inputs = [each for each in layout.channels if each in read]
-    who = _who_chose(params, ('component', 'region', 'geometry', 'target', 'bands', 'first_mode',
+    who = _who_chose(params, ('component', 'region', 'geometry', 'give', 'bands', 'first_mode',
                               'shapes', 'shapes_of', 'rule', 'nearest', 'factor', 'regularize',
                               'check', 'allowed_db', 'basis'))
     held = []
     for each, one in zip(bands, reached, strict=True):
-        band = {**each, 'chosen': who['bands'], 'conditions': one.conditions}
+        # one suggested is the package's choice, whoever asked for the suggestion
+        band = {**{key: value for key, value in each.items() if key != 'reached'},
+                'chosen': {'by': 'default'} if 'reached' in each else who['bands'],
+                'conditions': one.conditions}
         if each['route'] != 'stated':
             of = whole[each['route']]
             matrix = np.zeros((len(kept), len(inputs)))
@@ -472,14 +580,15 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
             band['matrix'] = matrix
         held.append(band)
     used = {each['route'] for each in bands}
-    roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if 'modal' in used else ()))
+    checking = 'modal' in used or any('reached' in each for each in bands)
+    roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if checking else ()))
     return cm.ComponentMap(
-        'interface' if params['target'] == 'interface' else 'points', inputs,
+        'interface' if params['give'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
         made_from=[{'as': role, 'name': params[role], 'sha256': content_hash(project[params[role]])}
                    for role in roles if params[role]],
         reference_point=(layout.point or modal.point)
-        if 'rigid' in used or params['target'] == 'interface' else None,
+        if 'rigid' in used or params['give'] == 'interface' else None,
         left_out=left, elastic=elastic, chosen=who)
 
 
@@ -490,7 +599,8 @@ def _route_table(layout: _Layout, elastic: cm.Elastic | None, by_modal: Sequence
     """The routes there are for these gauges, before one is chosen."""
     rows = []
     for each in cm.routes(layout.targets, layout.by_direct, layout.by_rigid, layout.no_rigid,
-                          elastic, by_modal):
+                          elastic, by_modal, {'nearest': layout.by_nearest,
+                                              'zone': layout.by_zone}):
         runs = ('Yes' if not each.why else f'In part: {each.why}') if each.runs else \
             f'No: {each.why}'
         rows.append([cm.ROUTES[each.route], runs, ', '.join(each.reaches), each.holds, each.error])
@@ -506,6 +616,10 @@ def _band_table(made: cm.ComponentMap) -> dict:
                          'direct': 'The gauge itself'}.get(each['route'], each['basis'])
         if each['route'] == 'modal':
             rests = '; '.join([*([past] if past else ()), cm.modal_error(each['conditions'])])
+        if each['route'] in cm.LEVEL_ALONE:
+            rests = cm.alone_said(each['route'], each['conditions'])
+        if each['why']:
+            rests = f'{rests}. Suggested: {each["why"]}'
         rests = rests[0].upper() + rests[1:] if past or each['route'] == 'modal' else rests
         span = cm.span_said(each['low'], each['high'])
         rows.append([span[0].upper() + span[1:], cm.ROUTES[each['route']],
@@ -534,7 +648,9 @@ def _map_rows(made: cm.ComponentMap) -> list[dict]:
 def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.make_component_map`: the routes for these gauges and, with bands typed, the map."""
     agent = acting.agent()
-    bands = _band_lines(params['bands'])
+    typed_bands = _band_lines(params['bands'])
+    bands = [each for each in typed_bands if each['route'] != SUGGESTED]
+    asked = [each for each in typed_bands if each['route'] == SUGGESTED]
     if agent is not None and (params['basis'].strip() or any(
             each['route'] == 'stated' for each in bands)):
         raise refused('a stated level and its basis are a person\'s judgement; agent '
@@ -544,7 +660,17 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         elastic, notes = _elastic(project, params)
         layout = _layout(project, params)
         typed = any(each['route'] == 'modal' for each in bands)
-        modal = _modal_layout(project, params, layout.channels, layout.targets, typed)
+        # with nothing typed the form is only looked at, so an error allowed not typed yet is not
+        # asked for
+        modal = _modal_layout(project, params, layout.channels, layout.targets,
+                              typed or bool(asked) or not bands and bool(params['allowed_db']))
+        suggested = _suggested(params, layout, modal, elastic, _gaps(
+            asked if typed_bands else [{'low': 0.0, 'high': None}], bands))
+        if asked:
+            bands = sorted([*bands, *({
+                'low': each.low, 'high': each.high, 'route': each.route, 'stated': [],
+                'why': each.why, 'reached': each.reached} for each in suggested)],
+                key=lambda each: each['low'])
         by_modal = _modal_bands(params, modal, layout.targets, bands)
         unmade = [one for one in by_modal if isinstance(one, Needs)]
         table = _route_table(layout, elastic, cm.modal_routes(
@@ -552,12 +678,13 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                 ((each['low'], each['high']), str(one) if isinstance(one, Needs) else one)
                 for each, one in zip(bands, by_modal, strict=True) if one is not None],
             layout.targets))
-        notes = [*notes, *layout.notes, *(modal.notes if typed or not bands else ())]
+        notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ())]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '
-                            '"20-60: rigid"', 'bands')
-            return [table, *([v.reading('Notes', v.notes(notes, 'warn'))] if notes else ())]
+                            '"20-60: rigid", or "suggested" for the split suggested', 'bands')
+            return [table, _suggestion_table(suggested),
+                    *([v.reading('Notes', v.notes(notes, 'warn'))] if notes else ())]
         _with_basis(bands, params['basis'])
         if unmade and not params['keep']:
             # shown, so that the form says what to change before the map is asked for
@@ -568,7 +695,8 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['keep']:
         name = project.add(name, made)
         rows.insert(0, v.row('Added', name, None, 'info'))
-    return [table, _band_table(made), v.reading(name, [*rows, *_map_rows(made)])]
+    return [table, *([_suggestion_table(suggested)] if asked else ()), _band_table(made),
+            v.reading(name, [*rows, *_map_rows(made)])]
 
 
 # ---- applying it --------------------------------------------------------------------------------
@@ -638,7 +766,9 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
         cm.span_said(each['low'], each['high']): {
             'route': each['route'], **({'stated': [cm.term_said(x) for x in each['stated']],
                                         'basis': each['basis']} if each['route'] == 'stated' else {}),
-            **({'conditions': each['conditions']} if each['route'] == 'modal' else {}),
+            **({'conditions': each['conditions']} if each['route'] in ('modal', *cm.LEVEL_ALONE)
+               else {}),
+            **({'suggested': each['why']} if each['why'] else {}),
             **({'past_the_band_suggested': held.past(each, top)} if held.past(each, top) else {})}
         for each in here}, notes)
 
@@ -725,8 +855,11 @@ OPERATIONS = all_whole((
         summary='How a component\'s motions are reached from the gauges of a region, a route for '
                 'each band: a gauge that is there (direct), the gauges and the interface moving as '
                 'one rigid body (rigid), the gauges fitted with the structure\'s mode shapes, a '
-                'model\'s or a test\'s (modal), or a level or factor a person states with its basis '
-                '(stated). It shows first what each route can do for these gauges. The rigid body '
+                'model\'s or a test\'s (modal), the nearest gauge as it is (nearest), the highest '
+                'level of the gauges with no coherence between targets (zone), or a level or '
+                'factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of '
+                'the whole span with the reason for each band; type "suggested" to use it, alone or '
+                'beside bands of your own, which it never changes. The rigid body '
                 f'is suggested up to {cm.HOLDS_KNOWN:.2f} of the first elastic mode where that was '
                 f'measured or typed by a person, and {cm.HOLDS_MODEL:.2f} where it is a model\'s '
                 'that nobody has checked; both are from studies in simulation. A band past that is '

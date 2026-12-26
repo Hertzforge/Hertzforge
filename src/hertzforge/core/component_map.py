@@ -12,6 +12,9 @@ is true of a structure at 30 Hz is not at 800 Hz, and each band is reached by on
   at the targets (`core.field_to_lab.band_map`, the same matrix `expand` uses). The shapes are a
   model's or a test's, and the band says which. The interface's motions are the rigid body that fits
   the interface points the modes reach.
+- **nearest**: each target takes the nearest gauge that senses its direction, as it is.
+- **zone**: each target takes the highest level of the region's gauges in its direction, with no
+  coherence between targets, as `core.field_to_lab.splice_zone_level` does above a model's limit.
 - **stated**: a level, or a factor on one gauge's level, that a person chose, with the reason in
   that person's words. No motion of the interface was measured or computed there.
 
@@ -27,7 +30,8 @@ m/s^2 and a rotation in rad/s^2.
 mode the rigid route is suggested up to. The shares are from simulated studies of two families of
 structures and are this project's own. A band past its suggested end is made and applied like any
 other, and the map says how far past it is. A modal band holds what it was fitted with, and leaving a
-gauge out checks it where a matrix of the event is given. Either way it is a prediction.
+gauge out checks it where a matrix of the event is given. Either way it is a prediction. `suggest`
+splits a span between the routes, each as far as the data supports it, and leaves no part empty.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any, NamedTuple
@@ -58,12 +62,18 @@ MAP_FORMAT = 'hertzforge-component-map/1'
 
 #: the routes there are, as they are held and as they are said
 ROUTES = {'direct': 'Direct', 'rigid': 'Rigid body', 'modal': 'Modal',
-          'stated': 'Stated level or factor'}
+          'nearest': 'Nearest gauge', 'zone': 'Zone\'s level', 'stated': 'Stated level or factor'}
 #: what the targets of a map can be
 TARGETS = {'interface': 'the interface\'s motions about the reference point',
            'points': 'points on the component'}
 #: how a product says which route reached a band; a direct one is the gauge itself
-REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'stated': 'a stated level'}
+REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'nearest': 'the nearest gauge',
+                 'zone': 'the zone\'s level', 'stated': 'a stated level'}
+#: the routes that take a level from gauges elsewhere, with no model of the way between
+LEVEL_ALONE = ('nearest', 'zone')
+#: the least cosine between a gauge's direction and a target's for the gauge to stand for it; this
+#: project's own
+ALONG = 0.9
 #: whose shapes a modal band was made with, as its mark says it
 SHAPES_OF = {'model': 'model shapes', 'test': 'test shapes', '': 'shapes of no stated origin'}
 #: how the comment of a mode begins that a model gave (`Project.solve_modes`, the readers of a
@@ -92,7 +102,7 @@ _WITHIN = 1e-6
 _MEMBERS = ('format', 'notes', 'made_from', 'kind', 'reference_point', 'inputs', 'targets',
             'left_out', 'elastic', 'bands', 'checks', 'chosen')
 _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'stated', 'basis',
-         'chosen')
+         'why', 'chosen')
 
 
 class Elastic(NamedTuple):
@@ -112,12 +122,16 @@ class Elastic(NamedTuple):
         """Up to where the rigid route is suggested, in Hz."""
         return self.share * self.hz
 
+    @property
+    def said(self) -> str:
+        """Where it is from, in words."""
+        return {'measured': 'measured', 'estimate': 'an estimate',
+                'model': 'from a model nobody has checked'}[self.source]
+
     def describe(self) -> str:
         """The mode, where it is from and what follows, in words."""
-        said = {'measured': 'measured', 'estimate': 'an estimate',
-                'model': 'from a model nobody has checked'}[self.source]
-        return (f'{hertz(self.hz)}, {said}: the rigid body is suggested up to {self.share:.2f} of '
-                f'it, {hertz(self.holds_to)}')
+        return (f'{hertz(self.hz)}, {self.said}: the rigid body is suggested up to {self.share:.2f} '
+                f'of it, {hertz(self.holds_to)}')
 
 
 class Reached(NamedTuple):
@@ -213,6 +227,93 @@ def rigid(gauges: tc.RigidGeometry, targets: Sequence[str],
             np.linalg.norm(np.asarray(center, dtype=float) - _spots(at).mean(axis=0)) / spread)}
     return Reached(matrix, {each: why for each, gone in zip(targets, lost, strict=True) if gone},
                    conditions)
+
+
+def nearest(gauges: tc.RigidGeometry, targets: Sequence[str],
+            points: tc.RigidGeometry | None = None) -> Reached:
+    """The nearest gauge as it is: each target takes the motion of the gauge nearest to it of those
+    that sense its direction (`ALONG`). The cross terms are the gauges' own.
+
+    `points` are as in `rigid`; without them the targets are motions about the gauges' reference
+    point, and a rotation is missed, since no gauge of an acceleration senses one."""
+    if points is None:
+        places = {each: (np.asarray(gauges.reference_point), np.eye(3)[k])
+                  for k, each in enumerate(tc.MOTIONS[:3])}
+    else:
+        places = {each.label: (np.asarray(each.position), np.asarray(each.direction))
+                  for each in points.sensors}
+    at = np.array([each.position for each in gauges.sensors])
+    ways = _units([each.direction for each in gauges.sensors])
+    matrix, missed, picked = np.zeros((len(targets), len(gauges.sensors))), {}, {}
+    for k, target in enumerate(targets):
+        if target not in places:
+            missed[target] = 'a gauge elsewhere does not sense a rotation'
+            continue
+        place, way = places[target]
+        along = ways @ _units([way])[0]
+        if not (np.abs(along) >= ALONG).any():
+            missed[target] = 'no gauge of the region senses its direction'
+            continue
+        away = np.where(np.abs(along) >= ALONG, np.linalg.norm(at - place, axis=1), np.inf)
+        gauge = int(away.argmin())
+        matrix[k, gauge] = np.sign(along[gauge])
+        picked[target] = [gauges.sensors[gauge].label, float(away[gauge])]
+    return Reached(matrix, missed, {'nearest': picked})
+
+
+def zone(channels: Sequence[str], targets: Sequence[str], gauges: tc.RigidGeometry | None = None,
+         points: tc.RigidGeometry | None = None, turned: Reached | None = None) -> Reached:
+    """The zone's level: each target takes the highest level of the region's gauges that sense its
+    direction, or of all of them where none does.
+
+    Parameters
+    ----------
+    channels : sequence of str
+        The region's gauges of acceleration.
+    targets : sequence of str
+        As in `rigid`.
+    gauges, points : table_coordinates.RigidGeometry, optional
+        Where the directions are read from. Without them a direction is the letter of its name.
+    turned : Reached, optional
+        What `rigid` gives of the gauges in `gauges`. A rotation takes its level from it, since no
+        gauge of an acceleration has the level of one; without it a rotation is missed.
+
+    Returns
+    -------
+    Reached
+        A row holds 1 at each gauge whose level counts, and for a rotation the rigid body's row.
+    """
+    channels, matrix = list(channels), np.zeros((len(targets), len(channels)))
+    way_of = {} if gauges is None else {each.label: each.direction for each in gauges.sensors}
+    way_to = dict(zip(tc.MOTIONS[:3], np.eye(3), strict=True)) if points is None else {
+        each.label: each.direction for each in points.sensors}
+    missed, held, turns = {}, {}, []
+    for k, target in enumerate(targets):
+        if quantity_of(target) != 'acceleration':
+            if turned is None or target in turned.missed or not any(
+                    each.label in channels for each in (gauges.sensors if gauges else ())):
+                missed[target] = ('a gauge has no level of a rotation, and no rigid body gives '
+                                  'this one')
+                continue
+            for column, each in enumerate(gauges.sensors):
+                matrix[k, channels.index(each.label)] = turned.matrix[k, column]
+            turns.append(target)
+            continue
+        if way_of and target in way_to:
+            same = [each for each in channels if each in way_of and abs(float(
+                _units([way_of[each]])[0] @ _units([way_to[target]])[0])) >= ALONG]
+        else:
+            axis = target.rstrip('+-')[-1:]
+            same = [each for each in channels if each.rstrip('+-')[-1:] == axis]
+        held[target] = same or channels
+        matrix[k, [channels.index(each) for each in held[target]]] = 1.0
+    return Reached(matrix, missed, {'zone': held, 'rotations_by_rigid_body': turns})
+
+
+def _units(vectors: Sequence[Any]) -> np.ndarray:
+    """Directions at length one."""
+    held = np.asarray(vectors, dtype=float)
+    return held / np.linalg.norm(held, axis=1, keepdims=True)
 
 
 def _spots(positions: np.ndarray) -> np.ndarray:
@@ -508,7 +609,8 @@ class ComponentMap:
     bands : iterable of mapping
         Each with `low` and `high` in Hz (`high` None for no upper end), `route`, `matrix` (targets
         by inputs, or lines by targets by inputs; None for a stated band), `conditions`, `stated`
-        and `basis` for a stated band, and `chosen`, who chose the route.
+        and `basis` for a stated band, `why` for a band suggested, and `chosen`, who chose the
+        route.
     made_from : iterable of mapping
         Each object read: `as` (the component, the region, the geometry, the shapes or the check),
         `name` and `sha256`.
@@ -570,6 +672,7 @@ class ComponentMap:
                         f'{"no end" if high is None else format(high, "g")} Hz', 'bands')
         out = {'low': low, 'high': high, 'route': route, 'matrix': None,
                'conditions': plain(given.get('conditions') or {}), 'stated': [], 'basis': '',
+               'why': text(given.get('why') or ''),
                'chosen': plain(given.get('chosen') or {'by': 'default'})}
         if route == 'stated':
             if given.get('matrix') is not None:
@@ -625,7 +728,8 @@ class ComponentMap:
         -------
         Applied
             The matrix by `core.drive_prediction.through`, in a stated band the level on the
-            diagonal with no cross terms. A line in no band is left out, and said.
+            diagonal with no cross terms, and in a zone's band its gauges' highest. A line in no
+            band is left out, and said.
         """
         f, s = np.asarray(frequency, dtype=float), np.asarray(density, dtype=complex)
         count = len(self.inputs)
@@ -642,6 +746,9 @@ class ComponentMap:
                 for row, target in enumerate(self.targets):
                     out[at, row, row] = self._level(each, target, s[at])
                 continue
+            if each['route'] == 'zone':
+                out[at] = ftl.levels_alone(self._zone_levels(each['matrix'], s[at]))
+                continue
             matrix = each['matrix']
             if matrix.ndim == 3 and len(matrix) != at.size:
                 raise ValueError(f'the map holds {count_of(len(matrix), "line")} in '
@@ -650,6 +757,14 @@ class ComponentMap:
             out[at] = through(matrix if matrix.ndim == 3 else matrix[None], s[at])
         kept = np.flatnonzero(band >= 0)
         return Applied(f[kept], out[kept], kept, band[kept], self._outside(f, band))
+
+    def _zone_levels(self, matrix: np.ndarray, density: np.ndarray) -> np.ndarray:
+        """The level a zone's band gives each target at each line (`zone`)."""
+        levels = np.real(np.einsum('kii->ki', density))
+        turned = np.real(np.einsum('kii->ki', through(matrix[None], density)))
+        return np.stack([levels[:, matrix[row] != 0.0].max(axis=1)
+                         if quantity_of(target) == 'acceleration' else turned[:, row]
+                         for row, target in enumerate(self.targets)], axis=1)
 
     def _level(self, band: Mapping[str, Any], target: str, density: np.ndarray) -> Any:
         """The level a stated band gives a target, SI, at each line."""
@@ -814,6 +929,16 @@ class ComponentMap:
                     details={'sheet': (
                         f'The interface is {reach:.2g} times the gauges\' spread from them, farther '
                         'than both families of structures studied in simulation.')}))
+            if each['route'] in LEVEL_ALONE:
+                what = ('the highest level of the region\'s gauges, with no coherence between '
+                        'targets' if each['route'] == 'zone' else 'the level of the nearest gauge')
+                out.append(SpecifyFinding.of(
+                    'rests_on_level_alone', **place, facts={'route': each['route']},
+                    effect=f'The component takes {what} there. How the structure carries the motion '
+                    'from the gauges to the component is not in it.',
+                    details={'sheet': (
+                        f'The component\'s levels, {said}, are taken as {what}: no map of the '
+                        'structure between them was used there.')}))
             if each['route'] == 'modal':
                 status = (held.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
                 if status != ftl.PASS:
@@ -872,7 +997,7 @@ class ComponentMap:
                 'kind': TEXT, 'reference_point': Maybe([NUMBER]), 'inputs': [TEXT],
                 'targets': [TEXT], 'left_out': {'*': TEXT}, 'elastic': Maybe({'hz': ABOVE_ZERO, 'source': TEXT}),
                 'bands': [{'low': NUMBER, 'high': Maybe(NUMBER), 'route': TEXT,
-                           'matrix': Maybe(TEXT), 'matrix_sha256': TEXT, 'basis': TEXT,
+                           'matrix': Maybe(TEXT), 'matrix_sha256': TEXT, 'basis': TEXT, 'why?': TEXT,
                            'chosen': {'by': TEXT}}]},
                 _MEMBERS, 'the map')
             elastic = held['elastic']
@@ -973,10 +1098,12 @@ class Route(NamedTuple):
 
 
 def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None, no_rigid: str,
-           elastic: Elastic | None, by_modal: Sequence[Route] = ()) -> list[Route]:
+           elastic: Elastic | None, by_modal: Sequence[Route] = (),
+           alone: Mapping[str, Reached | None] | None = None) -> list[Route]:
     """Every route for these gauges and targets, in the order it is worth looking at them. One that
     is stretched is listed with what is known of its error; `no_rigid` says why `by_rigid` is
-    None, and `by_modal` is what `modal_routes` gives."""
+    None, `by_modal` is what `modal_routes` gives, and `alone` what each route of `LEVEL_ALONE`
+    does."""
     here = [each for each in targets if each not in by_direct.missed]
     out = [Route('direct', bool(here), '' if here else 'no gauge of the region is at a target', here,
                  'Every line' if here else '', 'The gauge\'s own' if here else '')]
@@ -990,6 +1117,11 @@ def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None,
         out.append(Route('rigid', bool(given), why, given, holds if given else '',
                          rigid_error(by_rigid.conditions) if given else ''))
     out += by_modal
+    for route, one in (alone or {}).items():
+        given = [] if one is None else [each for each in targets if each not in one.missed]
+        out.append(Route(route, bool(given), no_rigid if one is None else
+                         next(iter(one.missed.values()), ''), given, 'Every line' if given else '',
+                         alone_said(route, one.conditions) if given else ''))
     out.append(Route('stated', True, '', list(targets), 'Every line', 'Not known: a person\'s '
                      'judgement, with its basis in words'))
     return out
@@ -1044,6 +1176,19 @@ def modal_error(held: Mapping[str, Any]) -> str:
     return '; '.join([*said, check_said(held)])
 
 
+def alone_said(route: str, conditions: Mapping[str, Any]) -> str:
+    """What a band of a route of `LEVEL_ALONE` rests on, in words."""
+    if route == 'nearest':
+        return ('Not known: each target takes the nearest gauge as it is, ' + first_few(
+            [f'{target} from {gauge}, {away:.3g} m away' for target, (gauge, away) in
+             conditions['nearest'].items()], 'targets'))
+    turned = conditions['rotations_by_rigid_body']
+    return ('Not known: the highest level of the region\'s gauges in each direction, with no '
+            'coherence between targets' + (
+                f'; {first_few(turned, "rotations")} by the rigid body fitted to the gauges'
+                if turned else ''))
+
+
 def rigid_error(conditions: Mapping[str, Any]) -> str:
     """What is known of the rigid route's error for one layout of gauges."""
     said = [('In simulation, within 3 dB on average for four spread triaxial gauges up to '
@@ -1060,3 +1205,115 @@ def rigid_error(conditions: Mapping[str, Any]) -> str:
         said.append('the distance to the reference point raises the gauges\' noise in '
                     f'{", ".join(conditions["far_off"])}')
     return '; '.join(said)
+
+
+# ---- which route to take where ------------------------------------------------------------------
+
+
+class Proposed(NamedTuple):
+    """One part of a span as `suggest` gives it: the route, what it reaches, and why, in words."""
+
+    low: float
+    high: float | None
+    route: str
+    why: str
+    reached: Reached
+
+
+def octaves(low: float, high: float) -> list[tuple[float, float]]:
+    """A band an octave at a time from its lower end, a last part under half an octave kept with
+    the one before it."""
+    edges = [float(low)]
+    while edges[-1] > 0.0 and edges[-1] * 2.0 * math.sqrt(2.0) <= high * (1.0 + 1e-12):
+        edges.append(2.0 * edges[-1])
+    return list(pairwise([*edges, float(high)]))
+
+
+def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direct: Reached,
+            by_rigid: Reached | None, no_rigid: str, by_nearest: Reached | None, by_zone: Reached,
+            modal_at: Callable[[float, float], Reached | str], modal_top: float) -> list[Proposed]:
+    """A span split between the routes, each as far up as the data supports it.
+
+    A gauge at every target is taken for all of it. Otherwise the rigid body, up to the share of the
+    first elastic mode it is suggested to; then mode shapes, an octave at a time, until a fit does
+    not resolve, a target is lost, or a check does not pass; and above that the nearest gauge as it
+    is, or the zone's level where no gauge can stand for every target. The last has no condition, so
+    no part is left empty while the region has a gauge.
+
+    Parameters
+    ----------
+    low, high : float
+        The span, in Hz; `high` None for no upper end.
+    elastic : Elastic, optional
+        The first elastic mode, None where it is not known.
+    by_direct, by_rigid, by_nearest, by_zone : Reached
+        What each route gives, None for one that cannot be tried; `no_rigid` says why.
+    modal_at : callable
+        What the modal route gives in a band, or in words why it gives nothing.
+    modal_top : float
+        The last mode of the shapes, 0 without any.
+    """
+    if not by_direct.missed:
+        return [Proposed(low, high, 'direct', 'a gauge of the region is at every target', by_direct)]
+    last, route = by_zone, 'zone'
+    if by_nearest is not None and len(by_nearest.missed) <= len(by_zone.missed):
+        last, route = by_nearest, 'nearest'
+    top = math.inf if high is None else high
+    out: list[Proposed] = []
+    at, reasons = low, []
+    if by_rigid is None:
+        reasons.append(f'the rigid body cannot be used: {no_rigid}')
+    elif set(by_rigid.missed) - set(last.missed):
+        reasons.append(f'the rigid body does not reach {first_few(by_rigid.missed)}: '
+                       f'{next(iter(by_rigid.missed.values()))}')
+    elif elastic is None:
+        reasons.append('the first elastic mode is not known, so how far up the rigid body holds is '
+                       'not either: type an estimate of it')
+    elif at < elastic.holds_to:
+        reach = by_rigid.conditions.get('reach')
+        why = (f'the rigid body, up to {elastic.share:.2f} of the first elastic mode ('
+               f'{hertz(elastic.hz)}, {elastic.said}). In simulation four spread triaxial gauges '
+               'gave the interface within 3 dB on average up to '
+               f'{HOLDS_KNOWN:.2f} of it') + (
+            '' if reach is None or reach <= REACH_STUDIED else
+            f'; the interface is {reach:.2g} times the gauges\' spread away, and past '
+            f'{REACH_STUDIED:g} the simulated evidence is from one family of structures only')
+        end = min(elastic.holds_to, top)
+        out.append(Proposed(at, high if end == top else end, 'rigid', why, by_rigid))
+        at = end
+    if at < top and modal_top > at:
+        end = min(modal_top, top)
+        # under the band the rigid body would have had, one band; above it an octave at a time
+        first = min(elastic.holds_to, end) if elastic is not None and at < elastic.holds_to else at
+        for a, b in [*([(at, first)] if first > at else ()),
+                     *(octaves(first, end) if first < end else ())]:
+            one = modal_at(a, b)
+            stopped = one if isinstance(one, str) else _not_supported(one, last)
+            if stopped:
+                reasons.append(f'mode shapes were not taken past {hertz(a)}: {stopped}')
+                break
+            held = one.conditions
+            out.append(Proposed(a, b, 'modal', (
+                f'mode shapes: {count_of(held["channel_count"], "gauge")} resolve '
+                f'{count_of(held["mode_count"], "mode")} there, {check_said(held)}'), one))
+            at = b
+        else:
+            if at < top:
+                reasons.append(f'the shapes end at a mode of {hertz(modal_top)}')
+    elif at < top:
+        reasons.append('there are no mode shapes to go on with' if not modal_top else
+                       f'the shapes end at a mode of {hertz(modal_top)}')
+    if at < top and len(last.missed) < len(last.matrix):
+        words = ('the nearest gauge as it is' if route == 'nearest' else
+                 'the highest level of the region\'s gauges, with no coherence between targets')
+        out.append(Proposed(at, high, route, f'{words}, since {"; ".join(reasons)}', last))
+    return out
+
+
+def _not_supported(one: Reached, last: Reached) -> str:
+    """Why a modal band that can be made is not the one to suggest; '' where it is."""
+    lost = [each for each in one.missed if each not in last.missed]
+    if lost:
+        return f'they do not reach {first_few(lost)}'
+    check = one.conditions['left_out_check']
+    return check_said(one.conditions) if check['status'] in (ftl.FAIL, ftl.IN_PART) else ''
