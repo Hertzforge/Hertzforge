@@ -420,10 +420,14 @@ def _identity(run: run_folder.RunFolder) -> Any:
 
 
 def _averaging(setup: Mapping[str, Any], samples: int, rate: float,
-               lacked: list[str], stream: str) -> Any:
+               lacked: list[str], stream: str, held: tuple[int, int] | None = None) -> Any:
     """The averaging the setup names: a continuous test's FFT length and
     averages per loop (`acquisition`), or the Recorder's analysis block
-    (`analysis`), as many frames as the setup says and the record holds."""
+    (`analysis`), as many frames as the setup says and the record holds.
+
+    `held` is the samples (first, one past the last) a continuous test held
+    its level over (`_held_at_level`): its frames cover them, since a loop's
+    few frames from the start of the recording are of the identification."""
     from ..core.averaging import Averaging
 
     config = setup.get('config') or {}
@@ -456,7 +460,32 @@ def _averaging(setup: Mapping[str, Any], samples: int, rate: float,
         return None
     from dataclasses import replace
 
+    if held is not None and 'n_pts' in acquisition:
+        first, last = max(held[0], 0), min(held[1], samples)
+        fit = averaging.most_frames(last - first, rate) if last > first else 0
+        if fit:
+            return replace(averaging, frames=fit, start=first / rate, start_set=True)
     return replace(averaging, frames=min(averaging.frames, room))
+
+
+def _held_at_level(run: run_folder.RunFolder, stream: run_folder.Stream) -> tuple[int, int] | None:
+    """The samples of `stream` recorded at full level, by the run's log: from the state that
+    begins it to the one that ends it. None for a run that did not come to it."""
+    first = stream.description.get('first_station_frame')
+    if not isinstance(first, int):
+        return None
+    start = end = None
+    for entry in run.log:
+        data = entry.get('data') if isinstance(entry.get('data'), Mapping) else {}
+        frame = entry.get('frame')
+        if entry.get('kind') != 'state' or not isinstance(frame, int):
+            continue
+        if data.get('to') == 'full_level' and start is None:
+            start = frame
+        elif data.get('from') == 'full_level' and start is not None:
+            end = frame
+            break
+    return None if start is None or end is None else (start - first, end - first)
 
 
 def _gap_note(stream: run_folder.Stream) -> str:
@@ -643,7 +672,7 @@ def _histories(run: run_folder.RunFolder, table: Any, lacked: list[str],
             history = _header(run, dofs_here, dims, units, roles, identity,
                               [note] * width, None, 1)
             history.averaging = _averaging(run.setup, stream.frames, stream.rate, lacked,
-                                           stream.name)
+                                           stream.name, _held_at_level(run, stream))
             out.append((stream.name, native.StreamedHistory(
                 history, stream.frames, _first_instant(run, stream), stream.rate,
                 copy.continuous)))
