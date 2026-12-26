@@ -1435,6 +1435,19 @@ recorded run has a Run section of the same facts. Mixed Mode, Explorer, the
 Recorder and MIMO Shock have report templates of their own, and the MIMO
 Random report reads the condition numbers, the drive prediction and the
 drives' rms from the record. Data with no run record is reported as it was.
+
+Random, Sine, Classical Shock and SRS runs have reports of their own. The
+report of a run that is judged gives the controller's verdict, from the
+outcome in `end.json`, at its head. A Random run's figure is the control
+estimate (`composite`) of the record that outcome names, not one loop's
+`values`. A classical shock is drawn against its `pulse_reference`. With no
+run chosen and no group the Basis, a report is of the most recent run its
+template reports, and lists the others. A project converted before
+recordings were framed over their time at full level says so in its Random,
+Mixed Mode or MIMO Random report. `hertzforge convert-run FOLDER`, from a
+terminal, converts the run again and replaces the project file made from it,
+including any edits made in it: save a copy first if the project was edited.
+
 The run's log is not written into a run log (`.hflog`): each entry is
 offered to the log keeper as a proposed entry, and only an accepted one is
 written (`hertzforge.core.run_log_events`).
