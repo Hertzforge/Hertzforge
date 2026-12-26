@@ -178,7 +178,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.4` and the analysis service `1.6`. `1.1` added sequences,
+The control service sends `2.4` and the analysis service `1.7`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -222,6 +222,8 @@ Classical Shock, a refusal alone before, and `schedule_before_end` of MIMO Sine.
 identification `trusted_frac` is null where no line of the band was judged. It also titles a view of
 MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Shock's
 `identification.nfft` is 8192 where it is not given, which was 2048.
+The analysis service's `1.7` added `project.declare_component`, `project.state_stood` and
+`project.declare_region`, and the object kinds `component` and `region` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on

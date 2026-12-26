@@ -421,6 +421,10 @@ OPERATIONS: dict[str, int | None] = {
     'project.add_environment_source': PLAN,
     'project.set_source_origin': PLAN,
     'project.remove_environment_source': PLAN,
+    # what a specification is for, and the channels read (`ops_specify_component`)
+    'project.declare_component': PLAN,
+    'project.state_stood': PLAN,
+    'project.declare_region': PLAN,
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
     'project.derivation_stages': PLAN,

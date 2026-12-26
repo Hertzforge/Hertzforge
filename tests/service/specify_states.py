@@ -360,8 +360,15 @@ def _changed() -> tuple[Project, dict]:
     return project, names
 
 
+@functools.cache
+def _component() -> tuple[Project, dict]:
+    project, names = state('random')
+    done(project, 'declare_component', name='Box', interface_points='Foot: 0, 0, 0 m')
+    return project, names
+
+
 STATES = {
-    'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -386,6 +393,11 @@ _ONE = {'specification': 'Spec', 'article_model': 'Bracket'}
 #: names the project was prepared with, and '{path}' a file of the test's own
 REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'new_environment': ('random', {'name': 'Other'}),
+    'declare_component': ('random', {'name': 'Box', 'interface_points': 'Foot: 0, 0, 0 m\n'
+                                     'Toe: 1, 0, 0 m', 'mass': 2.0}),
+    'state_stood': ('component', {'component': 'Box', 'environment': 'Life', 'event': 'Cruise',
+                                  'source': 'Flight 1', 'stood': 'mass_simulator'}),
+    'declare_region': ('random', {'name': 'Mounting face', 'channels': '1Z+'}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),
     'edit_environment_event': ('random', {'environment': 'Life', 'event': 'Cruise',

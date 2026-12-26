@@ -71,7 +71,7 @@ from .whole_steps import all_whole
 
 #: the kinds of object that hold a person's acts, which an import may bring
 BROUGHT = ('test_series', 'tailoring_policy', 'environment', 'derivation_record', 'article_model',
-           'report')
+           'component', 'report')
 
 ENVIRONMENT = Param('environment', 'Environment', 'enum', options_from='objects:environment')
 DERIVATION = Param('derivation', 'Derivation', 'enum', options_from='objects:derivation_record')
@@ -1197,6 +1197,9 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                 Offered('project.set_source_origin'),
                 Offered('project.remove_environment_source'), Offered(ANSWER_CHANGED),
                 Offered('project.new_environment'),
+                # what a specification is for, and the channels read (`ops_specify_component`)
+                Offered('project.declare_component'), Offered('project.state_stood'),
+                Offered('project.declare_region'),
                 Offered('project.create_specification', _DENSITY)),
     'screen': (_BY_HAND,),
     'reduce': (_BY_HAND,),

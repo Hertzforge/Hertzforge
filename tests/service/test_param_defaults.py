@@ -111,8 +111,9 @@ def test_an_operation_that_needs_a_length_refuses_a_geometry_without_units():
     """The one that reads where sensors are; it is done once the unit is stated."""
     needs = {op.id for op in OPERATIONS if op.workspace == 'specify'
              and any(param.length or 'geometry' in param.kinds for param in op.params)}
-    assert needs == {'project.derive_table_reference'}
-    (op,) = [op for op in OPERATIONS if op.id in needs]
+    # the second takes the nodes of one, and refuses only a place typed beside them
+    assert needs == {'project.derive_table_reference', 'project.declare_component'}
+    (op,) = [op for op in OPERATIONS if op.id == 'project.derive_table_reference']
     project = mimo.table.__wrapped__()
     given = {**mimo.FIT, 'states': '6dof'}
     values = op.resolve(given, {name: mimo.projects.kind_of(obj) for name, obj in project.items()})

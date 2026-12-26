@@ -34,6 +34,9 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.remove_environment_source` (level 1)
 - `project.answer_changed_source` (a person's alone)
 - `project.new_environment` (level 1)
+- `project.declare_component` (level 1)
+- `project.state_stood` (level 1)
+- `project.declare_region` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
 ## Stage 2, Screen (`screen`)
@@ -488,6 +491,28 @@ Margin on a Damage Test. One margin added to a synthesized or compressed test, f
 - `keep` (boolean; default `false`): Make it (else show it).
 
 It only shows what it would make until `keep` is true.
+
+### `project.declare_component`
+
+Declare Component. Say what a specification is for, a component or a whole subsystem: the points it is mounted at, the point its motions are referred to, the points its own response is read at, and its mass where that is known. What is left out is said to be missing.
+
+- `name` (string; default `"Component"`): Name.
+- `title` (string; default `""`): Title.
+- `geometry` (the name of an object: `geometry`; default `""`): Geometry the nodes are of.
+- `interface_points` (string; required): Interface points, one to a line. Units: a line each, "Bolt 1: 101" for a node of the geometry or "Bolt 1: 0, -73, 38.1 mm" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `reference_point` (string; default `""`): Reference point (x, y, z; blank: the center of the interface points). Units: bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `response_points` (string; default `""`): Response points, one to a line (blank: none). Units: a line each, "Bolt 1: 101" for a node of the geometry or "Bolt 1: 0, -73, 38.1 mm" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `mass` (number; required): Mass (blank: not known). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `notes` (string; default `""`): Notes.
+
+### `project.declare_region`
+
+Declare Region. Name a set of channels on the system, such as the gauges on the box or on the mounting face, so that a reference is derived from those alone. A channel is named as the matrix names it, and the same region is read from any source.
+
+- `name` (string; default `"Region"`): Name.
+- `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; default `""`): Pick channels from (blank: type them).
+- `channels` (string; required): Channels, one to a line.
+- `notes` (string; default `""`): Notes.
 
 ### `project.derive_limit_rebuild`
 
@@ -1607,6 +1632,16 @@ Start Derivation. Start the record of how a specification is derived for an even
 - `revises` (the name of an object: `derivation_record`; default `""`): Next revision of.
 - `steps_kept` (string; default `"all"`): Steps kept. Units: steps by number, "1-4, 6"; "all" or "none".
 - `by` (string; default `""`): Started by.
+
+### `project.state_stood`
+
+Say What Stood in the Component's Place. Say what was mounted in the component's place when a source of an event was measured: the component itself, another unit of the same design, a mass simulator, or nothing. A source it is not stated of is shown as not stated.
+
+- `component` (the name of an object: `component`; required): Component.
+- `environment` (the name of an object: `environment`; required): Environment.
+- `event` (string; required): Event.
+- `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Source.
+- `stood` (one of `component`, `same_design`, `mass_simulator`, `nothing`; required): In the component's place.
 
 ### `project.suggest_reduction`
 

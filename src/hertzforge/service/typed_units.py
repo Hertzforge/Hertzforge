@@ -34,6 +34,9 @@ _POWER = re.compile(r'(?<=[A-Za-z])([2-4])(?![\w.])')
 _OWN = ('dB', '%', 'octaves')
 #: what a text of several values in decibels says of itself
 IN_DB = 'a bare number is in dB; or type it, "3 dB, 2 dB"'
+#: what a coordinate typed bare is in
+BARE_PLACE = ('bare coordinates are in the project\'s display unit of length, in unless '
+              '`units.system` has set another; or type the unit, "0, -73, 38.1 mm"')
 #: decibels written after a number, those of a slope by the octave
 _DECIBELS = re.compile(rf'({_NUMBER})\s*dB(?:\s*(?:per\s+|/\s*)oct(?:aves?)?)?(?![A-Za-z²/])',
                        re.IGNORECASE)
@@ -296,7 +299,8 @@ def _each(text: str, apart: str, say: Callable[[str, str], str]) -> list[str]:
     return [say(left.strip(), right.strip()) for left, _colon, right in pairs]
 
 
-def _point(text: str, display: str, defined: bool) -> tuple[str, list[str]]:
+def _point(text: str, display: str, defined: bool, what: str = 'Reference point'
+           ) -> tuple[str, list[str]]:
     """'x, y, z' in meters: each with its unit, one unit after the last for all three, or none
     and in the display unit."""
     parts = [each for each in re.split(r'[,\s]+(?=[-+.\d])', text.strip()) if each]
@@ -307,19 +311,51 @@ def _point(text: str, display: str, defined: bool) -> tuple[str, list[str]]:
     if units[-1] and not any(units[:-1]):
         units = [units[-1]] * len(units)
     if not all(units):
-        raise bad_request('Reference point: write a unit on every coordinate, one after the last '
+        raise bad_request(f'{what}: write a unit on every coordinate, one after the last '
                           'for all of them, or none')
     if not defined:
-        raise refused('Reference point: the units of the geometry are not defined, so a coordinate '
+        raise refused(f'{what}: the units of the geometry are not defined, so a coordinate '
                       'cannot be taken to them; define them, or type its own numbers')
     try:
         numbers = [float(each) if one is None else one[0]
                    for each, one in zip(parts, held, strict=True)]
     except ValueError:
         return text, []
-    values = [number * _scale(unit, display, 'Reference point')
+    values = [number * _scale(unit, display, what)
               for number, unit in zip(numbers, units, strict=True)]
     return ', '.join(map(repr, values)), []
+
+
+def point_lines(text: str) -> list[tuple[str, str]]:
+    """(name, the rest) of each point of a text, a line each; '' for one with no name."""
+    lines = [each.strip() for each in re.split(r'[\n;]', text) if each.strip()]
+    return [(name.strip(), rest.strip()) for name, _colon, rest in
+            (each.rpartition(':') for each in lines)]
+
+
+def _points(text: str, system: str, what: str) -> tuple[str, list[str]]:
+    """Points a line each, 'name: node' or 'name: x, y, z': every place in meters, a bare one from
+    the display unit."""
+    from hertzforge.units import SYSTEMS
+
+    display, out, said = SYSTEMS[system].label_text('length'), [], []
+    for name, rest in point_lines(text):
+        numbers, _none = _point(rest, display, True, what)
+        try:
+            held = [float(each) for each in re.split(r'[,\s]+', numbers) if each]
+        except ValueError:
+            held = []                            # the operation refuses it, in its own words
+        if len(held) == 3:
+            if numbers == rest:
+                held = [each * _scale(display, display, what) for each in held]
+            numbers = ', '.join(map(repr, held))
+            words = ', '.join(f'{axis} {in_words(each, "length", system)}'
+                              for axis, each in zip('XYZ', held, strict=True))
+        else:
+            words = f'node {rest}'
+        out.append(f'{name}: {numbers}' if name else numbers)
+        said.append(f'{name}: {words}' if name else words)
+    return '\n'.join(out), said
 
 
 def _changes(text: str, system: str) -> tuple[str, list[str]]:
@@ -563,8 +599,13 @@ class Typed:
                      *(p.name for p in self.op.params if p.name.startswith('level_'))):
             self._text(name, out)
         point = None
+        defined = geometry is None or geometry.units_defined
+        for name in ('interface_points', 'response_points'):
+            if isinstance(out.get(name), str) and out[name].strip():
+                called = next(each.called for each in self.op.params if each.name == name)
+                out[name], said = _points(out[name], self.system, called)
+                self._heard(name, out[name], said)
         if isinstance(out.get('reference_point'), str):
-            defined = geometry is None or geometry.units_defined
             point, _said = _point(out['reference_point'],
                                   SYSTEMS[self.system].label_text('length'), defined)
             point = None if point == out['reference_point'] else point
@@ -693,9 +734,13 @@ class Typed:
                 in_si = _figures(value * _scale(shown, density, 'Value'))
                 said = [f'{_plainly(repr(value))} {shown}' + (
                     '' if shown == density else f' ({in_si} {density})')]
+        self._heard(name, out[name], said)
+
+    def _heard(self, name: str, value: Any, said: Sequence[str]) -> None:
+        """Keep what each value of a text was read as."""
         if said:
             more = f'; and {len(said) - _SHOWN} more' if len(said) > _SHOWN else ''
-            self.read[name] = (out[name], '; '.join(said[:_SHOWN]) + more)
+            self.read[name] = (value, '; '.join(said[:_SHOWN]) + more)
 
     def _densities(self, out: Mapping[str, Any]) -> list[str]:
         """The SI density of each channel of the specification an operation edits or makes; an

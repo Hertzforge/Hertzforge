@@ -40,6 +40,10 @@ def signed():
     project, _ = st.state('tailor')
     Client(project).do('sign_test_series', policy='Policy', series='Series',
                        phase='before_measuring', by='A. Person')
+    # a component, and what a person says stood in its place
+    project.new_component('Box', interface=[{'xyz': [0.0, 0.0, 0.0]}])
+    project['Box'].state_stood('Life', 'Cruise', 'Flight 1', 'mass_simulator',
+                               by={'by': 'person', 'name': 'A. Person'})
     return project
 
 

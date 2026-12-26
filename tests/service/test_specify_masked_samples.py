@@ -37,6 +37,8 @@ FILLS = (0.0, 1e6, -3e4)
 NOT_HELD = {
     'project.add_environment_source': 'names the record in the environment and reads no sample',
     'project.same_channels': 'names channels and reads no sample',
+    'project.state_stood': 'names the record and reads no sample',
+    'project.declare_region': 'names channels and reads no sample',
     'project.screen_data': 'makes the mask, from the record as it was measured',
     'project.screen_findings': 'shows what the screen found',
     'project.apply_finding_action': 'changes the screen itself',

@@ -224,6 +224,8 @@ WHOLE = {
     'project.add_environment_source': 'a source is hashed whole, so a change to any of it '
                                       'shows; the operations that reduce it read the records '
                                       'picked',
+    'project.state_stood': 'what stood in the component\'s place is the same for every channel of a '
+                           'source',
     'project.issue_derivation': 'a specification is issued whole',
     'project.add_channels': 'it adds channels to the table',
     'project.add_controller_settings': 'a controller column belongs to every row of the table',

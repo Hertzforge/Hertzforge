@@ -145,6 +145,9 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_environment_event': 'Remove Event', 'add_environment_source': 'Add Source',
     'answer_changed_source': 'Changed Source',
     'remove_environment_source': 'Remove Source', 'set_source_origin': 'Set Origin',
+    # what a specification is for, and the channels read (`ops_specify_component`)
+    'declare_component': 'Declare Component', 'state_stood': 'What Stood',
+    'declare_region': 'Declare Region',
     'compare_revisions': 'Compare Revisions',
     'plan_specifications': 'Issues',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
