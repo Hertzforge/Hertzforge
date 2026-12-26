@@ -10746,7 +10746,7 @@
           "source",
           "stood"
         ],
-        "min_level": 1
+        "min_level": null
       },
       {
         "id": "project.declare_region",

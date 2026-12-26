@@ -51,7 +51,8 @@ A_PERSONS = {'project.accept_derivation_finding', 'project.answer_changed_source
              'project.set_model_ledger', 'project.new_tailoring_policy',
              'project.sign_test_series', 'project.confirm_brought_in',
              'project.bring_up_to_date', 'project.remove_derivation_step',
-             'project.undo_last_step', 'project.withdraw_acceptance', 'project.same_channels'}
+             'project.undo_last_step', 'project.withdraw_acceptance', 'project.same_channels',
+             'project.state_stood'}
 #: a param by which somebody signs, accepts or approves, and what an agent's value of it does
 SIGNS = {'by', 'approve_agent', 'signed_by', 'accepted_by', 'approved_by', 'signature',
          'ledger_path', 'ledger'}
@@ -114,7 +115,7 @@ def test_every_operation_that_changes_a_project_records_who_chose():
     each value; or it keeps who chose in the service life; or it changes nothing kept."""
     keeps_it_itself = {'project.add_environment_event', 'project.edit_environment_event',
                        'project.add_environment_source', 'project.set_source_origin',
-                       'project.start_derivation', 'project.state_stood'}
+                       'project.start_derivation'}
     named_in_the_journal = {'project.remove_environment_event',
                             'project.remove_environment_source',
                             'project.import_files',   # brings in files, and chooses nothing
@@ -182,7 +183,9 @@ def test_a_persons_acts_are_refused_on_every_route(seat, certificates):  # noqa:
              'project.undo_last_step': {'by': 'A. Person'},
              'project.bring_up_to_date': {'by': 'A. Person'},
              'project.withdraw_acceptance': {'finding': 'x', 'by': 'A. Person'},
-             'project.same_channels': {'pairs': 'a = b', 'by': 'A. Person'}}
+             'project.same_channels': {'pairs': 'a = b', 'by': 'A. Person'},
+             'project.state_stood': {'component': 'x', 'environment': 'x', 'event': 'x',
+                                     'source': 'x', 'stood': 'nothing'}}
     assert set(given) == A_PERSONS
 
     async def calls(client, made):

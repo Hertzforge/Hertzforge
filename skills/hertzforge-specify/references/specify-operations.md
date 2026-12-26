@@ -35,7 +35,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.answer_changed_source` (a person's alone)
 - `project.new_environment` (level 1)
 - `project.declare_component` (level 1)
-- `project.state_stood` (level 1)
+- `project.state_stood` (a person's alone)
 - `project.declare_region` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
@@ -1639,11 +1639,7 @@ Start Derivation. Start the record of how a specification is derived for an even
 
 Say What Stood in the Component's Place. Say what was mounted in the component's place when a source of an event was measured: the component itself, another unit of the same design, a mass simulator, or nothing. A source it is not stated of is shown as not stated.
 
-- `component` (the name of an object: `component`; required): Component.
-- `environment` (the name of an object: `environment`; required): Environment.
-- `event` (string; required): Event.
-- `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Source.
-- `stood` (one of `component`, `same_design`, `mass_simulator`, `nothing`; required): In the component's place.
+**A person's alone. Never call it.**
 
 ### `project.suggest_reduction`
 

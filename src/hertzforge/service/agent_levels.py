@@ -423,7 +423,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.remove_environment_source': PLAN,
     # what a specification is for, and the channels read (`ops_specify_component`)
     'project.declare_component': PLAN,
-    'project.state_stood': PLAN,
+    # a fact about the hardware that only somebody who was there knows: a person's, never guessed
+    'project.state_stood': PERSON_ONLY,
     'project.declare_region': PLAN,
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
