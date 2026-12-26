@@ -9844,6 +9844,7 @@ class Project(dict):
             own_record_template,
             run_with_no_template,
             the_run,
+            without_other_tests,
         )
 
         builders = TEMPLATE_BUILDERS
@@ -9855,7 +9856,7 @@ class Project(dict):
             own = run_with_no_template(self, template, run, self.object_groups)
             run = own or run or the_run(self, template, self.object_groups)
             objects, groups = (only_the_run(self, run, self.object_groups) if run else
-                               (self, self.object_groups))
+                               without_other_tests(self, template, self.object_groups))
             build = own_record_template if own else builders[template]
             report = build(objects, object_groups=groups, **(
                 {} if specification is None else {'specification': specification}),

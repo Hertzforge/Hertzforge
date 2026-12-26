@@ -177,7 +177,7 @@ def test_every_test_and_module_starts_from_one_rule():
     recorded = Project()
     recorded.add('Run Record', RunRecord({'test': 'random', 'run_uid': 'u'}, {}, {}))
     kept = {m: reports.default_template(recorded, m, 'random') for m in get_args(Workspace)}
-    assert {m for m, t in kept.items() if t != 'run'} == {'geometry', 'specify', 'signals'}
+    assert {m for m, t in kept.items() if t != 'run'} == {'geometry', 'specify'}
     assert reports.default_template(recorded, None) == 'run'
 
 

@@ -63,9 +63,9 @@ MODULE_TEMPLATES = {'modal': 'modal', 'random': 'random', 'shock': 'shock',
                     'geometry': 'model', 'specify': 'specify', 'signals': 'signals',
                     'simulate': 'random'}
 
-#: the modules whose report is not a test's (a model, a specification,
-#: signals): a project holding a run record keeps their own template
-NOT_A_TEST = ('geometry', 'specify', 'signals')
+#: the modules whose report is not a test's (a model, a specification): a project
+#: holding a run record keeps their own template. Signals is not one: a run opens there
+NOT_A_TEST = ('geometry', 'specify')
 
 THEMES = ('light', 'dark')
 
