@@ -12,7 +12,7 @@ import type { MimoBreakpoint, MimoBuildBreakpointsParams, MimoLawChoice, MimoRef
 import type { FinderConfig, FinderPlan } from '$lib/protocol/modelFinder';
 import type { ChannelRow, ReportItem } from '$lib/protocol/types';
 import { defaultModelDraft, identityParams, type IdentityDraft } from '../model/model';
-import { breakpointsWire, canonical, defaultDrive, defaultTable, rowName, shakerRecord, type DriveSettings } from '../mimo/mimoSetup';
+import { breakpointsWire, canonical, defaultDrive, rowName, shakerRecord, type DriveSettings } from '../mimo/mimoSetup';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type RecordDraft } from '../setup';
 
 export type FinderSection = 'channels' | 'article' | 'tests' | 'levels' | 'record';
@@ -49,6 +49,8 @@ export interface FinderDraft {
 	limits: Record<string, number>;
 	article_mass_lb: number;
 	estimation: { fs_hz: number; n_pts: number };
+	/** Whose lines this screen filled in; not there when they came with a setup. */
+	lines_for?: Lines;
 	tests: FinderTestDraft[];
 	levels: { ceiling_percent: number; ladder_db: number[]; burst_frames: number; growth_cap_db: number; gauge_drop_db: number; exposure_budget_s: number | null };
 	identity: IdentityDraft;
@@ -59,14 +61,39 @@ export interface FinderDraft {
 
 export const FLAT_BAND: [number, number] = [20, 1000];
 
+/** The tests a station of one drive or of several runs, whose own default lines the model's are chosen for. */
+type Lines = 'one_drive' | 'several_drives';
+const linesFor = (drives: number): Lines => (drives > 1 ? 'several_drives' : 'one_drive');
+/**
+ * With one drive, 1 Hz: Random's and TWR's lines are whole multiples of it, and Mixed Mode's half
+ * hertz is read between. With several, half of MIMO Random's spacing. No spacing goes into them all,
+ * and a test whose lines fall between the model's is refused where a resonance is narrow. A finer
+ * one would make the frame longer, and the protections look once a frame.
+ */
+const LINES: Record<Lines, FinderDraft['estimation']> = {
+	one_drive: { fs_hz: 8192, n_pts: 8192 },
+	several_drives: { fs_hz: 12800, n_pts: 16384 }
+};
+
+/** Give a setup whose lines nobody typed the ones for this many drives. */
+export function fitLines(d: FinderDraft, drives: number): void {
+	const [was, now] = [d.lines_for && LINES[d.lines_for], linesFor(drives)];
+	if (!drives || !was || now === d.lines_for || d.estimation.fs_hz !== was.fs_hz || d.estimation.n_pts !== was.n_pts) return;
+	d.estimation = { ...LINES[now] };
+	d.lines_for = now;
+}
+
+/** MIMO Random's usual profile, from below to above the 20 to 2000 Hz the test modules start with: their first and last lines are averages over the model's on both sides. */
+const finderTable = (): BreakpointDraft[] => [newBreakpoint(10, 'psd', 0.0005), newBreakpoint(80, 'slope', 3), newBreakpoint(500, 'psd', 0.004), newBreakpoint(2050, 'slope', -3)];
+
 export function newTest(name: string, scale = 1): FinderTestDraft {
-	const table = defaultTable().map((b) => (b.kind === 'psd' ? newBreakpoint(b.freq_hz, 'psd', b.psd_g2_hz * scale) : b));
+	const table = finderTable().map((b) => (b.kind === 'psd' ? newBreakpoint(b.freq_hz, 'psd', b.psd_g2_hz * scale) : b));
 	return { name, source: 'profile', same: true, tables: { all: table }, held: null, path: '', example: true };
 }
 
 const tableText = (t: BreakpointDraft[]) => canonical(breakpointsWire(t));
 /** Whether a test still has the values this screen filled in: an edit of any of them ends that, and so does a person's word. */
-export const isExample = (t: FinderTestDraft): boolean => !!t.example && t.source === 'profile' && t.same && tableText(tableOf(t, 'all')) === tableText(defaultTable());
+export const isExample = (t: FinderTestDraft): boolean => !!t.example && t.source === 'profile' && t.same && tableText(tableOf(t, 'all')) === tableText(finderTable());
 /** Whether a drive still has the ceilings this screen filled in. */
 export const driveIsExample = (d: Pick<FinderDraft, 'drives'>, channel: number): boolean => !(String(channel) in d.drives);
 
@@ -76,7 +103,8 @@ export function defaultFinderSetup(): FinderDraft {
 		drives: {},
 		limits: {},
 		article_mass_lb: 0,
-		estimation: { fs_hz: 4096, n_pts: 4096 },
+		estimation: { ...LINES.one_drive },
+		lines_for: 'one_drive',
 		tests: [newTest('Qualification')],
 		levels: { ceiling_percent: SETUP_CEILING_MAX, ladder_db: [-18, -12, -9, -6, -3, 0], burst_frames: 32, growth_cap_db: 3, gauge_drop_db: 10, exposure_budget_s: null },
 		identity: defaultModelDraft().identity,
@@ -98,6 +126,7 @@ export function mergeFinderSetup(p: Partial<FinderDraft>): FinderDraft {
 	return {
 		...base,
 		...p,
+		lines_for: p.lines_for,
 		estimation: { ...base.estimation, ...p.estimation },
 		levels: { ...base.levels, ...namedNow(p.levels) },
 		identity: { ...base.identity, ...p.identity },
@@ -130,7 +159,7 @@ export const driveOf = (d: FinderDraft, channel: number): DriveSettings => d.dri
 
 /** Which table of a test shapes a control: the shared one, or its own. */
 export const tableKey = (t: FinderTestDraft, channel: number): string => (t.same ? 'all' : String(channel));
-export const tableOf = (t: FinderTestDraft, key: string): BreakpointDraft[] => t.tables[key] ?? t.tables.all ?? defaultTable();
+export const tableOf = (t: FinderTestDraft, key: string): BreakpointDraft[] => t.tables[key] ?? t.tables.all ?? finderTable();
 
 /** What the service is asked to build a test's reference from, or null when it has one already. */
 export function buildParams(d: FinderDraft, t: FinderTestDraft, controls: ChannelRow[]): MimoBuildBreakpointsParams | null {

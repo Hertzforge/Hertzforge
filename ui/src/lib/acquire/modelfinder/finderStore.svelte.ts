@@ -43,7 +43,7 @@ import { regresses } from '../runOrder';
 import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
-import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
+import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fitLines, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
 import { finderActions, finderIsLive, finderPrimary, type FinderVerbContext, lowerCeilingAction, releaseAction, settingAction, surveyAgainAction } from './finderVerbs';
 import { findingWords } from './finderSetup';
 import { ceilingInForce, chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
@@ -458,6 +458,10 @@ export class ModelFinderStore {
 			$effect(() => {
 				void this.key;
 				untrack(() => (this.#refusal = null));
+			});
+			$effect(() => {
+				const drives = finderChannels(this.rows, this.setup).drives.length;
+				untrack(() => fitLines(this.setup, drives));
 			});
 			$effect(() => {
 				const d = $state.snapshot(this.setup);

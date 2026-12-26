@@ -51,7 +51,9 @@ async fn found(c: &mut Client, mut config: Value) -> (String, String) {
         .await;
     c.ok("model_finder.arm", json!({})).await;
     c.ok("model_finder.start", json!({})).await;
-    let end = finder::until(c, "the end", |s| s["state"] == "finished").await;
+    let over = |s: &Value| s["state"] == "finished" || s["state"] == "held";
+    let end = finder::until(c, "the end", over).await;
+    assert_eq!(end["hold"], Value::Null, "an article nobody touched");
     // The structures the simulator ships do not change with level, and none is said to.
     let read = end["resonances"].as_array().expect("the resonances");
     let of = |r: &Value, k: &str| r[k].as_f64().expect("a number");
@@ -170,4 +172,114 @@ async fn a_model_of_another_simulated_structure_is_refused_before_anything_drive
     assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// What the shell fills in for Model Finder and for each test that starts from its model.
+fn shell_defaults() -> Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schema/golden/shell_defaults.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The reference the service builds from the shell's `params`, with a table for each of `n`.
+async fn built(c: &mut Client, mut params: Value, n: usize) -> Value {
+    let table = params["tables"][0].clone();
+    params["tables"] = (1..=n)
+        .map(|k| json!({"label": format!("Control {k}"), "rows": table["rows"]}))
+        .collect();
+    c.ok("mimo_random.reference.build_breakpoints", params)
+        .await["reference"]
+        .clone()
+}
+
+/// A person who takes every value the shell fills in goes from Model Finder to Step and, where a
+/// module has it, Start at Level: the model holds every line of each module's own band.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shells_defaults_lead_from_model_finder_into_every_single_drive_test() {
+    let d = shell_defaults();
+    let b = Bench::new(&TWR, "defaults-one");
+    let mut c = plain(&b, (TWR.rows)()).await;
+    let mut config = one_drive();
+    let own = &d["model_finder"]["one_drive"];
+    config["estimation"] = own["estimation"].clone();
+    config["levels"] = own["levels"].clone();
+    config["series"][0]["reference"] = built(&mut c, own["reference"].clone(), 1).await;
+    let model = found(&mut c, config).await;
+    drop(c);
+    for kind in [&RANDOM, &MIXED, &TWR] {
+        let client = plain(&b, (TWR.rows)()).await;
+        let mut c = Seated { kind, client };
+        let mut config = (kind.config)();
+        let own = &d[kind.module];
+        match kind.module {
+            "random" => config["profile"]["breakpoints"] = own["profile"]["breakpoints"].clone(),
+            "mixed" => config["parts"][0]["breakpoints"] = own["floor"].clone(),
+            _ => {
+                for k in ["nfft", "band_hz"] {
+                    config["identification"][k] = own["identification"][k].clone();
+                }
+            }
+        }
+        if kind.module != "twr" {
+            config["acquisition"] = own["acquisition"].clone();
+        }
+        c.configure(config).await;
+        c.done("model.load", load(&model, "step")).await;
+        if kind.starts_at_level {
+            c.done("model.load", load(&model, "start_at_level")).await;
+        }
+    }
+}
+
+/// The same on a station of several drives, for MIMO Random.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shells_defaults_lead_from_model_finder_into_mimo_random() {
+    let d = shell_defaults();
+    let b = Bench::new(&TWR, "defaults-several");
+    let channels = |of: std::ops::RangeInclusive<u32>, more: Value| -> Vec<Value> {
+        let one = |k| {
+            let mut v = more.clone();
+            v["channel"] = json!(k);
+            v
+        };
+        of.map(one).collect()
+    };
+    let mut rows = channels(1..=4, json!(null));
+    for (k, r) in rows.iter_mut().enumerate() {
+        *r = support::plant_row(k as u32 + 1, "control", k as u32 + 1, "X+");
+        r["channel_type"] = json!("acceleration");
+    }
+    rows.extend((5..=8).map(|k| support::plant_row(k, "drive", k, "Z+")));
+    let mut c = plain(&b, Value::from(rows)).await;
+    let mut config = one_drive();
+    let own = &d["model_finder"]["several_drives"];
+    config["estimation"] = own["estimation"].clone();
+    config["levels"] = own["levels"].clone();
+    config["channels"] = json!({"controls": channels(1..=4, json!({})),
+                                "drives": channels(5..=8, json!({"ceiling_vrms": 5}))});
+    config["series"][0]["reference"] = built(&mut c, own["reference"].clone(), 4).await;
+    let model = found(&mut c, config).await;
+    let own = &d["mimo_random"];
+    let reference = built(&mut c, own["reference"].clone(), 4).await;
+    let bands = json!({"alarm_db": [3, 3], "abort_db": [6, 6]});
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": {
+            "title": "Bracket Random", "article": "Bracket",
+            "channels": {"controls": channels(1..=4, bands),
+                         "drives": channels(5..=8, json!({"ceiling_vrms": 5}))},
+            "space": {"kind": "physical"}, "reference": reference,
+            "law": {"id": "pinv_closed", "params": {}},
+            "estimation": own["estimation"],
+            "schedule": {"mode": "auto", "full_level_s": 12,
+                         "levels": [{"db": -6, "dwell_s": 8}, {"db": 0}]},
+            "backend": {"kind": "sim"},
+        }}),
+    )
+    .await;
+    for mode in ["step", "start_at_level"] {
+        c.ok("mimo_random.model.load", load(&model, mode)).await;
+    }
 }

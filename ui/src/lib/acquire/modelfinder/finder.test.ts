@@ -7,7 +7,7 @@ import { FINDER_END_REASONS, type FinderPlan, type FinderBurstSpectra, type Find
 import type { ChannelRow } from '$lib/protocol/types';
 import { refusalFacts, refusalTitle } from '../words';
 import { newBreakpoint } from '../setup';
-import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, fromFinderConfig, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
+import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, fitLines, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, fromFinderConfig, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
 import { timeWords } from '$lib/model/modelWords';
@@ -39,6 +39,22 @@ describe('the Model Finder setup', () => {
 		expect(c.channels.limits).toEqual([{ channel: 4, ceiling: 0.02 }]);
 		expect(c.levels?.ceiling_percent).toBe(75);
 		expect('law' in c).toBe(false);
+	});
+
+	it('takes the lines of the tests its station runs, until a person or a setup says others', () => {
+		const lines = (d: ReturnType<typeof defaultFinderSetup>, drives: number) => {
+			fitLines(d, drives);
+			return [d.estimation.fs_hz, d.estimation.n_pts];
+		};
+		const d = defaultFinderSetup();
+		expect([lines(d, 1), lines(d, 4), lines(d, 0), lines(d, 1)]).toEqual([[8192, 8192], [12800, 16384], [12800, 16384], [8192, 8192]]);
+		// typed, and they stay, even as the other station's
+		d.estimation = { fs_hz: 12800, n_pts: 16384 };
+		expect([lines(d, 1), lines(d, 4), lines(d, 1)]).toEqual(Array(3).fill([12800, 16384]));
+		// one that came with a setup, or from an older shell, is nobody's default
+		const c = toFinderConfig(defaultFinderSetup(), ROWS, [{} as never]);
+		expect(lines(fromFinderConfig(c), 4)).toEqual([8192, 8192]);
+		expect(lines(mergeFinderSetup({ estimation: { fs_hz: 8192, n_pts: 8192 } }), 4)).toEqual([8192, 8192]);
 	});
 
 	it('asks for a reference from one table for every control or one each, independent of each other', () => {
@@ -94,6 +110,7 @@ describe('the Model Finder setup', () => {
 	it('warns of a band cut by the sample rate, a climb under the survey and a limit under the noise', () => {
 		const d = defaultFinderSetup();
 		expect(localWarnings(d, ROWS, null)['estimation.fs_hz']).toBeUndefined();
+		d.estimation.fs_hz = 4096;
 		d.tests[0].tables = { all: [newBreakpoint(20, 'psd', 0.001), newBreakpoint(2000, 'psd', 0.001)] };
 		expect(localWarnings(d, ROWS, null)['estimation.fs_hz'][0]).toBe('A test goes to 2000 Hz and this sample rate measures only to 1600 Hz, so the part above it is left out. Use 5120 Hz or more to keep it.');
 		const line = (part: string, response_percent: number) => ({ part, response_percent }) as FinderPlan['rows'][number];

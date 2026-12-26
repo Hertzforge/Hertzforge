@@ -61,7 +61,13 @@ is watched against a limit once you give it one.
 **Tests.** A reference is a table of breakpoints, one for every control or one each, or a reference
 already made: read from a file, or copied from the MIMO Random setup. From breakpoints the controls
 are independent of each other. A sample rate measures up to its 1/2.56. When a test goes higher the
-screen says what is left out and the rate that keeps it. The service shapes the bursts to the test with the highest response
+screen says what is left out and the rate that keeps it. The band and the lines the first setup has
+are chosen for the tests that start from the model, each with the values its own screen fills in: 10 to
+2050 Hz, with lines 1 Hz apart on a station of one drive, for Random, Mixed Mode and TWR, and
+0.78 Hz apart on one of several, for MIMO Random. Mixed Mode's own lines are half a hertz apart, so
+it refuses the model where a resonance is narrower than 3 Hz and says which; give Model Finder a
+frame of 16,384 samples for such an article. The protections look once a frame, so a longer frame
+is also slower to cut. The service shapes the bursts to the test with the highest response
 and the list says which that is.
 
 ### The Levels Tab
