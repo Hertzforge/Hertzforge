@@ -283,7 +283,8 @@ def _with_events(project: Any, params: Resolved) -> tuple[Resolved, list[str]]:
             raise refused(f'{event} has no current matrix to combine: reduce its records to '
                           'cross-spectral matrices, and map them to the control points, first')
         for name in held:
-            points.setdefault(tuple(sorted(set(project[name].response_dof))), []).append(name)
+            at = tuple(sorted(set(_in_region(project, params, name)[0].response_dof)))
+            points.setdefault(at, []).append(name)
         names += held
         said.append(f'{event}: {", ".join(held)}')
         said += [f'{name} was named and is left out: {event} went on from it to {", ".join(held)}'
@@ -376,6 +377,33 @@ def _square(data: Any, name: str, quantity: str) -> tuple[list[str], np.ndarray,
         notes = [*notes, (f'only its {quantity} is read, and not what it holds at '
                           f'{", ".join(apart)}')]
     return dofs, matrix / si_factor(UNITS[quantity]) ** 2, [f'{name}: {note}' for note in notes]
+
+
+def _in_region(project: Any, params: Mapping[str, Any], name: str) -> tuple[Any, list[str]]:
+    """(a source as an operation reads it, what is said of that): the object itself where no
+    region is named, as in every step recorded before there was one, else a copy with the region's
+    channels alone (`core.component.Region.narrow`)."""
+    region = params.get('region') or ''
+    if not region:
+        return project[name], []
+    with core_refusals():
+        data, found = project[region].narrow(project[name], name)
+    only = f'{name}: only the channels of the region {region} are read, {first_few(found.kept)}'
+    return data, [only, *([f'{found.said} {region}'] if found.said else ())]
+
+
+def _region_read(params: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The region among what a step reads; nothing where none is named."""
+    return {'region': [params['region']]} if params.get('region') else {}
+
+
+def _said_region(params: Resolved) -> Resolved:
+    """The params without a blank region: a step that reads every channel is recorded as it was
+    before there were regions."""
+    if params.get('region'):
+        return params
+    return Resolved({key: value for key, value in params.items() if key != 'region'},
+                    params.given - {'region'})
 
 
 def _adders(params: Mapping[str, Any], count: int) -> list[float]:
@@ -619,15 +647,17 @@ def _method_of(params: Mapping[str, Any]) -> str:
 
 
 def _room(project: Any, names: Sequence[str], doing: str, copies: tuple[float, float],
-          channels: int = 0) -> None:
+          channels: int = 0, region: str = '') -> None:
     """Refuse, before anything is allocated, what would take more memory than one step may.
     `copies` is how many matrices of the largest source's size are held at the peak: so many
     whatever is read, and so many for each source (measured at 32 channels by 3,200 lines, with 2
-    to 8 sources), to which the 2.5 the project itself holds of each are added. `channels` is the size of what is made, where that may be the larger."""
+    to 8 sources), to which the 2.5 the project itself holds of each are added. `channels` is the size of what is made, where that may be the larger, and `region` the
+    one whose channels alone are read."""
     from hertzforge.core.data import DataArray
     from hertzforge.core.memory import refuse_over
 
-    sizes = [(len(set(data.response_dof)), len(data.abscissa)) for data in
+    sizes = [(len(project[region].select(data).kept if region else set(data.response_dof)),
+              len(data.abscissa)) for data in
              (project[name] for name in names) if isinstance(data, DataArray)]
     if not sizes:
         return
@@ -644,7 +674,7 @@ def _records(project: Any, params: Mapping[str, Any]
              ) -> tuple[list[rm.RecordMatrix], list[str]]:
     """Each matrix named as a `RecordMatrix`, and what was done to read them."""
     names = _sources(project, params)
-    _room(project, names, 'Deriving from', (6.0, 6.7))
+    _room(project, names, 'Deriving from', (6.0, 6.7), region=params.get('region') or '')
     weights = _one_each(params['weights'], len(names), 'weights') or [1.0] * len(names)
     given = _one_each(params['averages'], len(names), 'averages')
     adders = _adders(params, len(names))
@@ -654,13 +684,13 @@ def _records(project: Any, params: Mapping[str, Any]
     full, _found = band_ends.shared(project, names)
     known = _events_known(project, params.get('derivation') or '', names)[0]
     for k, name in enumerate(names):
-        data = project[name]
+        data, narrowed = _in_region(project, params, name)
         dofs, matrix, said = _square(data, name, params['quantity'])
         lines, matrix = _filled(np.asarray(data.abscissa, dtype=float), matrix, full)
         if len(dofs) < 2:
             raise ValueError(f'{name} holds one channel, and a reference matrix is of several; '
                              'Derive Specification takes one')
-        notes += said
+        notes += [*narrowed, *said]
         if given is not None:
             averages = given[k]
         else:
@@ -2119,7 +2149,7 @@ def _with_point(project: Any, params: Resolved) -> tuple[Resolved, bool]:
         return params, False
     from hertzforge.drawing.viz.geometry import dof_arrow_vectors
 
-    geometry, first = project[params['geometry']], project[params['source']]
+    geometry, first = project[params['geometry']], _in_region(project, params, params['source'])[0]
     dofs = list(dict.fromkeys(first.response_dof))
     hits = [hit for hit in dof_arrow_vectors(geometry, dofs) if hit is not None]
     if not hits:
@@ -2291,8 +2321,8 @@ def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
 def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.derive_table_reference`: the motions of a reference point of a rigid part, from
     the sensors on it, as a reference (`core.table_coordinates.derive_table_reference`)."""
-    params, joined = _with_events(project, _as_first_given(
-        project, params, 'project.derive_table_reference'))
+    params, joined = _with_events(project, _said_region(_as_first_given(
+        project, params, 'project.derive_table_reference')))
     names = _sources(project, params)
     annex, method = params['method'] == 'annex', _method_of(params)
     params, middle = _with_point(project, Resolved({**params, 'source': names[0]}, params.given))
@@ -2302,7 +2332,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     told += from_stated
     with step_of(project, 'project.derive_table_reference', params, 'shape',
                  {'source': names[:1], 'more': names[1:],
-                  'geometry': [params['geometry']]}) as step:
+                  'geometry': [params['geometry']], **_region_read(params)}) as step:
         with core_refusals():
             table, records, notes = build_table(project, params)
             spec = _marked(project, table.reference.to_specification(), names)
@@ -2444,6 +2474,9 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
 
 FIELD = Param('source', 'Field matrix, at the gauges', 'enum',
               options_from='objects:psd|specification')
+#: what is read of every source named; left out of a step where it is blank (`_said_region`)
+REGION = Param('region', 'Region to read (blank: every channel)', 'enum', default='',
+               options_from='objects:region')
 MAPPED_WITH = replace(MORE, label='And these, mapped alike (one to a line)', multiline=True)
 SHAPES = Param('shapes', 'Mode shapes', 'enum', options_from='objects:shape_set')
 CONTROLS = Param('controls', 'Control points (nodes "12, 45", or DOFs "12X+, 45Z+")', 'string',
@@ -2523,9 +2556,11 @@ def _is_rotation(dof: str) -> bool:
     return parse_dof(dof)[1].upper().startswith('R')
 
 
-def _field(project: Any, name: str) -> tuple[np.ndarray, list[str], np.ndarray, list[str]]:
-    """(lines, gauges, matrix, notes) of a field matrix, without 0 Hz."""
-    dofs, matrix, notes = _square(project[name], name, 'acceleration')
+def _field(project: Any, name: str, data: Any = None
+           ) -> tuple[np.ndarray, list[str], np.ndarray, list[str]]:
+    """(lines, gauges, matrix, notes) of a field matrix, without 0 Hz: of the object `name`, or of
+    `data`, what of it is read."""
+    dofs, matrix, notes = _square(project[name] if data is None else data, name, 'acceleration')
     f = np.asarray(project[name].abscissa, dtype=float)
     return f[f > 0], dofs, matrix[f > 0], notes
 
@@ -2704,7 +2739,9 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
     from hertzforge.core.compliance import log_interpolate
 
     shapes_name, zone = params['shapes'], params['zone']
-    f, gauges, matrix, notes = _field(project, name)
+    read_of, narrowed = _in_region(project, params, name)
+    f, gauges, matrix, notes = _field(project, name, read_of)
+    notes = [*narrowed, *notes]
     f, matrix = _filled(f, matrix, band_ends.ends_of(project, name).band)
     shapes = project[shapes_name]
     turning = [dof for dof in targets if _is_rotation(dof)]
@@ -2756,7 +2793,7 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
         spliced.density[keep] * si_factor(UNITS['acceleration']) ** 2, targets,
         f'{name} at the control points through {shapes_name}, to {hertz(spliced.limit)}',
         _label(project, read)), read, predicted=True, check=_check_said(out.check, spliced.limit))
-    averages = _averages_of(project[name], 'acceleration')
+    averages = _averages_of(read_of, 'acceleration')
     if averages is None:
         notes.append(f'{name} does not say how many averages it is worth, so the mapped '
                      'matrix does not either')
@@ -2798,6 +2835,7 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
     through mode shapes (`_map_one`), used up to where its leave-one-out check supports it, and
     above that the zone's level with no coherence (`splice_zone_level`) or nothing. Every matrix
     named is mapped alike, in one step, or none is."""
+    params = _said_region(params)
     names, zone = _named_once([params['source'], *_lines(params.get('more') or '')]), params['zone']
     shapes_name = params['shapes']
     for name in names:
@@ -2805,10 +2843,10 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
             raise refused(f'the project has no object {name!r} to map')
     with step_of(project, 'project.expand_field', params, 'reduce',
                  {'source': names[:1], 'more': names[1:], 'shapes': [shapes_name],
-                  'zone': [zone] if zone else []}) as step:
+                  'zone': [zone] if zone else [], **_region_read(params)}) as step:
         with core_refusals():
             targets = _dofs(params['controls'])
-            _room(project, names, 'Mapping', (7.0, 2.7), len(targets))
+            _room(project, names, 'Mapping', (7.0, 2.7), len(targets), params.get('region') or '')
             mapped = []
             for name in names:
                 try:
@@ -2823,12 +2861,14 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
             added.append(_added(project, after(each.name, 'at Control Points'), each.made,
                                 each.name))
             step.produced.append(added[-1])
-            step.of[added[-1]] = [each.name, shapes_name, *([zone] if zone else [])]
+            step.of[added[-1]] = [each.name, shapes_name, *([zone] if zone else []),
+                                  *_region_read(params).get('region', ())]
             _quality(step, [*(shared if not k else []), *each.findings],
                      list(dict.fromkeys(each.notes)), each.name, limit=each.limit,
                      left_out_check=_check_said(each.out.check, each.limit),
                      condition_of_the_fit=_conditions(each.out),
-                     gain_to_the_targets=_gains(each.out))
+                     gain_to_the_targets=_gains(each.out),
+                     **({'channels': list(each.out.check.gauges)} if params.get('region') else {}))
         if len(names) == 1:
             step.of.clear()                     # all that was read
         step.models.append(shapes_name)
@@ -3023,7 +3063,8 @@ def suggest_controls(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
             raise refused(f'the project has no object {params[key]!r}')
     given = {'nearest': 0, 'factor': 0.0, 'count': COUNT.default, **params}
     with core_refusals():
-        gauges = _square(project[given['source']], given['source'], 'acceleration')[0]
+        gauges = _square(_in_region(project, given, given['source'])[0], given['source'],
+                         'acceleration')[0]
         shapes, bands = project[given['shapes']], _bands(str(given['bands']), 'the bands')
         nodes, phi = _candidates(shapes, given['shapes'], str(given.get('candidates') or ''),
                                  [str(parse_dof(dof)[0]) for dof in gauges])
@@ -3453,7 +3494,7 @@ OPERATIONS = all_whole((
                 + NOT_WHERE_NO_GAUGE + ' '
                 + _PHASE_HELP + ' By the annex\'s method: ' + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP
                 + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER,
-        params=(FIRST, MORE, COMBINE_EVENTS, GEOMETRY, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
+        params=(FIRST, MORE, COMBINE_EVENTS, REGION, GEOMETRY, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
                 CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT, *_LIMIT, WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_table_reference,
@@ -3470,7 +3511,7 @@ OPERATIONS = all_whole((
                 + 'needs a look where the gauge error stated would be over the error allowed there, '
                 + 'which the check cannot see. '
                 + MEASURED_ON + ' ' + ' '.join(CHECK_LIMITS),
-        params=(FIELD, MAPPED_WITH, SHAPES, CONTROLS, COUNT, CANDIDATES, BANDS, RULE, NEAREST, FACTOR, ALLOWED, GAUGE_ERROR,
+        params=(FIELD, MAPPED_WITH, REGION, SHAPES, CONTROLS, COUNT, CANDIDATES, BANDS, RULE, NEAREST, FACTOR, ALLOWED, GAUGE_ERROR,
                 REGULARIZE, LEAVE_OUT, IN_PART, ZONE, ZONE_RECORD, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=expand_field, previews=True, preview_reads=preview_reads),
     Operation(

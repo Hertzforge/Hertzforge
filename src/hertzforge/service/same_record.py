@@ -133,6 +133,10 @@ def _read(project: Any, op_id: str, params: Mapping[str, Any]) -> tuple[list[str
                 read[name] = chosen_records(text, project[name].num_records)
             except ProtocolError:                       # the operation refuses it, in its own words
                 continue
+    region = project.get(params.get('region') or '')
+    if region is not None:
+        read |= {name: region.records_of(project[name])[0] for name in names
+                 if name not in read and hasattr(project[name], 'response_dof')}
     return names, read
 
 

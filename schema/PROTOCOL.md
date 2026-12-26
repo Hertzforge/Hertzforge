@@ -223,7 +223,8 @@ identification `trusted_frac` is null where no line of the band was judged. It a
 MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Shock's
 `identification.nfft` is 8192 where it is not given, which was 2048.
 The analysis service's `1.7` added `project.declare_component`, `project.state_stood` and
-`project.declare_region`, and the object kinds `component` and `region` in a project's summary.
+`project.declare_region`; the param `region` of `project.derive_table_reference` and
+`project.expand_field`; and the object kinds `component` and `region` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on

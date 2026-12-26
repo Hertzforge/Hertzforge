@@ -10995,6 +10995,7 @@
           "source",
           "more",
           "combine_events",
+          "region",
           "geometry",
           "reference_point",
           "states",
@@ -11048,6 +11049,7 @@
         "params": [
           "source",
           "more",
+          "region",
           "shapes",
           "controls",
           "count",
@@ -17390,6 +17392,13 @@
               "multiline": true
             },
             {
+              "name": "region",
+              "label": "Region to read (blank: every channel)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:region"
+            },
+            {
               "name": "geometry",
               "label": "Geometry of the sensors",
               "type": "enum",
@@ -17945,6 +17954,13 @@
               "type": "string",
               "default": "",
               "multiline": true
+            },
+            {
+              "name": "region",
+              "label": "Region to read (blank: every channel)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:region"
             },
             {
               "name": "shapes",

@@ -608,6 +608,7 @@ Reference in Table Coordinates. The motions of a reference point fitted to the s
 - `source` (the name of an object: `psd`; default `""`): Cross-spectral matrix.
 - `more` (string; default `""`): With.
 - `combine_events` (string; default `""`): Combine these events of the environment (one to a line; blank: only the matrices named). Suggested by `project.suggest_events`.
+- `region` (the name of an object: `region`; default `""`): Region to read (blank: every channel).
 - `geometry` (the name of an object: `geometry`; required): Geometry of the sensors.
 - `reference_point` (string; default `""`): Reference point (x, y, z; blank: the centroid of the control points, which the preview gives). Units: bare coordinates are in the project's display unit of length, in unless `units.system` has set another, or are the geometry's own numbers where its units are not defined; or type the unit, "0, -73, 38.1 mm".
 - `states` (one of `3dof`, `6dof`; required): Motions.
@@ -741,6 +742,7 @@ Map Field to Control Points. A field matrix taken from its gauges to the lab's c
 
 - `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).
+- `region` (the name of an object: `region`; default `""`): Region to read (blank: every channel).
 - `shapes` (the name of an object: `shape_set`; required): Mode shapes.
 - `controls` (string; required): Control points (nodes "12, 45", or DOFs "12X+, 45Z+"). Suggested by `project.suggest_controls`.
 - `count` (integer; default `4`): Points for Suggest to choose.
