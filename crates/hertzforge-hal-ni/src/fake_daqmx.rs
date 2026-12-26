@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 
-use crate::ffi::{val, Driver, Status};
+use crate::ffi::{code, val, Driver, Status};
 
 /// The driver's answer to a write with a sample over the output's range.
 const OVER_RANGE: Status = -200561;
@@ -22,6 +22,8 @@ pub(crate) struct Fake {
     pub wrote: Vec<f64>,
     /// Writes the driver refuses from here on, whatever is in them.
     pub refuse: bool,
+    /// Frames the device has room for in the next write, which times out after them.
+    pub takes: Option<usize>,
     /// What the backend said to the service log.
     pub said: Vec<String>,
 }
@@ -153,9 +155,14 @@ pub(crate) fn driver(ao_ranges: &[f64]) -> Driver {
                 *written = 0;
                 return OVER_RANGE;
             }
-            f.wrote.extend(data);
-            *written = frames;
-            0
+            let takes = f.takes.take();
+            let n = takes.unwrap_or(frames as usize).min(frames as usize);
+            f.wrote.extend(&data[..n * width]);
+            *written = n as i32;
+            match takes {
+                Some(_) => code::OPERATION_TIMED_OUT,
+                None => 0,
+            }
         })
     }
     let symbols: HashMap<&'static str, Option<usize>> = [
