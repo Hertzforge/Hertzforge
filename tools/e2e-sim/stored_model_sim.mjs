@@ -552,16 +552,6 @@ async function fromModelFinder() {
 		// it is offered once the service has compared the model with an applied setup nobody touched
 		await tid(a, 'act-apply').click();
 		await until(a, 'the setup applied', async () => !/Setup Not Applied/.test(await a.locator('body').innerText()), 30_000);
-		// at the narrowest width a notice makes room for itself and lies over no tab
-		await a.setViewportSize({ width: 1280, height: 800 });
-		const covered = await a.locator('[role="tab"]').evaluateAll((tabs) =>
-			tabs.filter((t) => {
-				const { left, top, width, height } = t.getBoundingClientRect();
-				return [0.1, 0.5, 0.9].some((x) => !t.contains(document.elementFromPoint(left + x * width, top + height / 2)));
-			}).map((t) => t.textContent.trim())
-		);
-		check('a notice in the setup covers no tab at 1280', covered.length === 0 && (await a.locator('.aq-notice').first().isVisible()), covered.join(', '));
-		await a.setViewportSize({ width: 1440, height: 900 });
 		await preview(a);
 		await until(a, 'Start at Level to be offered', () => tid(a, 'model-mode-start_at_level').isEnabled(), 30_000);
 	}
@@ -641,6 +631,22 @@ steps: try {
 	await card(a);
 	check('the run identifies unless told otherwise', (await attr(a, 'source-identify', 'aria-checked')) === 'true' && !(await tid(a, 'model-fields').isVisible()));
 	await shot(a, 'card_identify');
+	// at the narrowest width a notice makes room for itself and lies over no tab
+	// (the seat let go of past the screen, which then says that it lost it)
+	await a.evaluate(() => window.controlSocket.send(JSON.stringify({ type: 'request', id: 9_000_002, method: 'session.release', params: {} })));
+	await until(a, 'the notice of the lost seat', () => a.locator('.notices [data-testid="note"]').isVisible(), 10_000);
+	await a.setViewportSize({ width: 1280, height: 800 });
+	const covered = await a.locator('[role="tab"]').evaluateAll((tabs) =>
+		tabs.filter((t) => {
+			const { left, top, width, height } = t.getBoundingClientRect();
+			return [0.1, 0.5, 0.9].some((x) => !t.contains(document.elementFromPoint(left + x * width, top + height / 2)));
+		}).map((t) => t.textContent.trim())
+	);
+	check('a notice in the setup covers no tab at 1280', covered.length === 0, covered.join(', '));
+	await a.setViewportSize({ width: 1440, height: 900 });
+	await a.locator('.notices [data-testid="note"] button').click();
+	await tid(a, 'claim').click();
+	await until(a, 'control again', async () => (await attr(a, 'session-role', 'data-role')) === 'controller', 10_000);
 	await toRun(a);
 	await tid(a, 'act-start').click();
 	await finished(a);

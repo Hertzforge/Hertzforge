@@ -806,7 +806,8 @@ try {
 	const stops = await text(a, 'series-stops');
 	await sign(a, 'series');
 	await sign(a, 'setups');
-	await until(a, 'the check under way', async (p) => (await stateOf(p)) === 'running', 60_000);
+	// its run, not the moment before it: a stop between two steps leaves no check to leave out
+	await until(a, 'the check under way', async (p) => (await stateOf(p)) === 'running' && (await tid(p, 'series-abort').isVisible()), 60_000);
 	await tid(a, 'series-stop-act').click();
 	await until(a, 'the second stop by a person', async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== stops, 60_000);
 	check('a check stopped by a person can be left out with its test', (await releases(a)).split(' ').includes('leave_out'), `${await attr(a, 'series-stop', 'data-rule')}: ${await releases(a)}`);
