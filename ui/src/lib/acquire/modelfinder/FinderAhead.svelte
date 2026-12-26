@@ -222,13 +222,14 @@
 		stroke-width: 2.4;
 	}
 
+	/* the four tokens that stay furthest apart in both themes, also without red, green or blue */
 	.response_limits {
-		stroke: var(--series-limit);
+		stroke: var(--series-reference);
 	}
 
 	/* never on .notch: a fill there would hide its hatch */
 	.ground.response_limits {
-		fill: var(--series-limit);
+		fill: var(--series-reference);
 	}
 
 	.widened_dips {
@@ -248,11 +249,11 @@
 	}
 
 	.growth_cap {
-		stroke: var(--series-drive);
+		stroke: var(--series-run-reference);
 	}
 
 	.ground.growth_cap {
-		fill: var(--series-drive);
+		fill: var(--series-run-reference);
 	}
 
 	.ground.ground {
