@@ -3416,8 +3416,8 @@ OPERATIONS = all_whole((
         title='Rebuild Matrix at a Limit (This Project\'s Own Proposal)', workspace='specify',
         summary='This project\'s own proposal, not standard practice: a statistical limit of the '
                 'measured levels, with the averaged coherence and phase put back. It claims '
-                'nothing of how coherence and phase spread between records, and '
-                + rm.COVERAGE_HOLDS + '. The published '
+                'nothing of how coherence and phase spread between records. Where the '
+                'limit states a coverage, ' + rm.COVERAGE_HOLDS + '. The published '
                 'method is Derive Reference Matrix. ' + _PHASE_HELP + ' ' + _ORDER_HELP,
         params=(*_READ, COMBINE_EVENTS, *_LIMIT, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_limit_rebuild,

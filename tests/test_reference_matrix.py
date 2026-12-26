@@ -1270,8 +1270,9 @@ def test_the_channel_pattern_has_the_leads_the_signals_had():
 # ---- what a coverage is a statement about ----
 
 @pytest.mark.parametrize('statistic, states', [
-    ('tolerance', True), ('envelope', True), ('mean_k', False)])
+    ('tolerance', True), ('envelope', False), ('mean_k', False)])
 def test_a_coverage_is_said_to_hold_one_response_at_a_time(statistic, states):
+    # an envelope is asked for by no coverage
     more = {'k': 2.0} if statistic == 'mean_k' else {}
     f = np.arange(10.0, 20.0)
     records = [RecordMatrix(f, np.broadcast_to(s * np.eye(2), (10, 2, 2)), ('1X+', '2X+'),
