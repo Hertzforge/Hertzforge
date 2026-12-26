@@ -33,10 +33,9 @@ def _state():
 
 
 def _row(state, objects, op, records=None, part=None):
-    columns = projects.actions(state, {'objects': objects, 'records': records or {},
-                                       'part': part})['table']['columns']
-    return next((row for column in columns for row in column['rows'] if row['id'] == op),
-                None)
+    rows = projects.actions(state, {'objects': objects, 'records': records or {},
+                                    'part': part})['table']['rows']
+    return next((row for row in rows if row['id'] == op), None)
 
 
 def _run(state, op_id, fill):
@@ -47,9 +46,9 @@ def _run(state, op_id, fill):
 
 
 def _shown(state, added, choice=None, picks=None, part=None):
-    """The set picked in the tree, with the model's groups picked too when given."""
+    """The set and its geometry picked in the tree, with element groups when given."""
     return projects.show(state, {
-        'objects': [*(['Cells'] if part else []), added], 'part': part,
+        'objects': ['Cells', added], 'part': part,
         'records': {added: picks} if picks else {},
         'prefs': {'element_color': choice} if choice else {}})
 
@@ -60,7 +59,7 @@ def _stage(out):
 
 def test_the_action_reads_the_modes_picked_and_draws_each_element_its_own_color():
     state = _state()
-    row = _row(state, ['Cells Modes'], OP, {'Cells Modes': [6, 8]})
+    row = _row(state, ['Cells', 'Cells Modes'], OP, {'Cells Modes': [6, 8]})
     assert row is not None and row['fill']['modes'] == '7, 9'
     # everything it acts on is picked, so a click runs it
     assert row['instant'] and set(row['omit']) == {'groups', 'modes'}
@@ -143,7 +142,7 @@ def test_the_menu_lists_every_stress_then_every_strain():
 
 def test_mode_shapes_have_no_stress_to_choose():
     state = _state()
-    assert 'element_values' not in _stage(projects.show(state, {'objects': ['Cells Modes']}))
+    assert 'element_values' not in _stage(projects.show(state, {'objects': ['Cells', 'Cells Modes']}))
 
 
 def test_a_recording_can_still_ask_for_the_component_that_reaches_furthest():
@@ -176,9 +175,9 @@ def test_the_action_is_offered_only_on_modes_that_reach_a_model_of_solids():
     from hertzforge.core.shapes import ShapeSet
 
     state = _state()
-    assert _row(state, ['Cells Modes'], OP)['ready']
+    assert _row(state, ['Cells', 'Cells Modes'], OP)['ready']
     state.project.add('Test Modes', ShapeSet([5.0], [0.0], ['1X+'], [[1.0]]))
-    row = _row(state, ['Test Modes'], OP)
+    row = _row(state, ['Cells', 'Test Modes'], OP)
     assert row is not None and not row['ready']
     assert row['reason'] == 'It needs real modes on a model with a group of solids'
 
@@ -192,7 +191,7 @@ def test_each_run_adds_a_set_and_replaces_none(tmp_path):
         ('project.open', {'path': str(path)}),
         ('op.run', {'op': OP, 'params': params}),
         ('op.run', {'op': OP, 'params': {**params, 'modes': '8'}}),
-        ('project.element_values', {'objects': ['Cells Modes Strain/Stress'],
+        ('project.element_values', {'objects': ['Cells', 'Cells Modes Strain/Stress'],
                                     'prefs': {'element_color': 'strain:xx'}}),
     ]))
     names = [o['name'] for o in responses[2][-1]['result']['project']['objects']]
@@ -264,9 +263,10 @@ def test_the_element_groups_picked_in_the_tree_are_the_ones_read():
 
 def test_with_no_group_picked_every_group_of_solids_is_read_and_named():
     state = _state()
-    for objects in (['Cells Modes'], ['Cells', 'Cells Modes']):
-        row = _row(state, objects, OP)
-        assert row['ready'] and row['fill']['groups'] == '' and 'groups' in row['omit']
+    alone = _row(state, ['Cells Modes'], OP)
+    assert not alone['ready'] and alone['reason'] == 'It needs Cells picked too'
+    row = _row(state, ['Cells', 'Cells Modes'], OP)
+    assert row['ready'] and row['fill']['groups'] == '' and 'groups' in row['omit']
     rows = _rows(_run(state, OP, row['fill']))
     assert rows['Element groups'] == 'bricks (3 elements), wedges (2 elements)'
 
@@ -283,7 +283,7 @@ def test_groups_of_another_geometry_are_refused_with_both_named():
     state.project.add('Other', _cells(along=4))
     row = _row(state, ['Other', 'Cells Modes'], OP, None, _group(state, 'bricks'))
     assert row is not None and not row['ready']
-    assert row['reason'] == 'The element groups picked are on Other, and Cells Modes is on Cells'
+    assert row['reason'] == 'Cells Modes goes with Cells, not Other'
 
 
 def test_groups_with_no_solids_are_refused_before_the_click():
@@ -341,12 +341,12 @@ def test_a_set_past_the_limit_says_what_would_fit_and_where_to_pick_it(monkeypat
     # 3 bricks at 9 points and 2 wedges at 7, 48 bytes a point: 1968 a mode
     monkeypatch.setattr(es, 'LIMIT', 3 * 1968)
     with pytest.raises(ProtocolError) as refused:
-        _run(state, OP, _row(state, ['Cells Modes'], OP)['fill'])
+        _run(state, OP, _row(state, ['Cells', 'Cells Modes'], OP)['fill'])
     assert 'Up to 3 modes would fit. The largest groups are bricks' in refused.value.message
     assert refused.value.message.endswith(
         '. Pick element groups or modes in the project tree to read only those')
     assert not state.project.element_shape_sets
-    picked = _row(state, ['Cells Modes'], OP, {'Cells Modes': [6, 7, 8]})['fill']
+    picked = _row(state, ['Cells', 'Cells Modes'], OP, {'Cells Modes': [6, 7, 8]})['fill']
     added = _rows(_run(state, OP, picked))['Added']
     assert state.project[added].strain.nbytes == 3 * 1968
 

@@ -83,7 +83,7 @@
 				<button class="btn primary big" data-agent="setup-ready" disabled={readyWhy !== null || busy} title={readyWhy ?? 'Tell the station the setup is ready for the run (Gate 2).'} onclick={() => onsetupready(true)}>Setup Is Ready</button>
 			{/if}
 			<button class="btn big abort" data-agent="tech-abort" disabled={!abortEnabled} title={abortEnabled ? 'Abort the run now.' : 'No run is live.'} onclick={onabort}>
-				<svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /><path d="M4.8 7h4.4" stroke="var(--bg-0)" stroke-width="1.8" stroke-linecap="round" /></svg>
+				<svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /><path d="M4.8 7h4.4" stroke="var(--status-fail-fill)" stroke-width="1.8" stroke-linecap="round" /></svg>
 				Abort
 			</button>
 		</footer>
@@ -193,8 +193,6 @@
 	.abort {
 		gap: var(--sp-2);
 		margin-left: auto;
-		color: var(--status-fail-text);
-		border: 2px solid currentColor;
 	}
 
 	.ready {

@@ -32,9 +32,9 @@
 </script>
 
 <div class="files">
-	<button class="btn ghost sm" data-testid="project-new" onclick={() => p.fileAct('new')} disabled={!app.analysis.isOpen || p.busy !== null}>New</button>
-	<button class="btn ghost sm" data-testid="project-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
-	<button class="btn ghost sm" data-testid="project-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
+	<button class="btn ghost sm" data-testid="project-new" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.fileAct('new')} disabled={!app.analysis.isOpen || p.busy !== null}>New</button>
+	<button class="btn ghost sm" data-testid="project-open" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
+	<button class="btn ghost sm" data-testid="project-import" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
 	{#if p.summary}<button class="btn ghost sm" data-testid="project-save" onclick={() => p.fileAct('save')} disabled={p.busy !== null}>Save</button>{/if}
 	{#if p.asking}
 		<form class="ask" onsubmit={submit} data-testid="project-path-form">

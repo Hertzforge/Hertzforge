@@ -357,6 +357,10 @@ INDIVIDUAL_HIGH = Param('individual_high', 'Channel band, above', 'number', defa
                         unit='dB', min=0.0, max=40.0, step=0.5)
 
 
+CONTROL_TABLE = Param('table', 'Channel table (blank: every channel that pairs)', 'enum',
+                      default='', options_from='objects:channel_table')
+
+
 def _numbers(text: str, what: str) -> tuple[float, ...] | None:
     """Numbers typed, separated by commas or spaces; None for none."""
     return tuple(parse_numbers(text, what)) or None
@@ -371,14 +375,14 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.spec_composite`: the control channels combined as the
     controller held them, the composite against its band and each channel
     against its own (`multi_point.multi_point`, the channels by
-    `multi_point.control_channels`)."""
+    `multi_point.control_channels`: those the channel `table` selected with
+    them flags, or without one the records that pair with the specification's)."""
     from hertzforge.core.multi_point import control_channels, multi_point
 
     spec_name, name = params['specification'], params['spectrum']
     spec, psd = narrowed(project, params, 'specification'), narrowed(project, params, 'spectrum')
-    found = project.channel_table_for(name)
-    channels = refusing(control_channels, spec, psd, None,
-                         found[1] if found is not None else None)
+    table = params['table']
+    channels = refusing(control_channels, spec, psd, None, project[table] if table else None)
     weights = (_numbers(params['weights'], 'a list of weights, one per channel')
                if params['strategy'] == 'weighted' else None)
     scale, source = _scale(project, spec_name, name)
@@ -410,6 +414,9 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = [_composite_row(reading)]
     for channel in reading.channels:
         rows.append(_channel_row(channel, reading))
+    rows.append(v.row('Channels combined', f'those {table} flags as Control' if table else
+                      'every one that pairs with the specification; select the channel table '
+                      'too to take its Control channels', None, 'info'))
     rows.append(v.row('Lines judged', float(reading.result.get('lines', 0)), '', 'info'))
     rows.append(_scale_row(scale, source))
     rows += [v.row('Note', note, None, 'warn') for note in reading.notes]
@@ -1205,7 +1212,7 @@ OPERATIONS = (
         id='project.spec_composite', title='Composite', workspace='random',
         summary='The control channels combined as the controller held them: the composite '
                 'against its band and each channel against its own.',
-        params=(*PAIR, *PAIR_PICKS, STRATEGY, WEIGHTS, COMPOSITE_BAND, COMPOSITE_LOW,
+        params=(*PAIR, CONTROL_TABLE, *PAIR_PICKS, STRATEGY, WEIGHTS, COMPOSITE_BAND, COMPOSITE_LOW,
                 COMPOSITE_HIGH,
                 INDIVIDUAL_BAND, INDIVIDUAL_LOW, INDIVIDUAL_HIGH),
         outputs=('spectrum', 'reading'), run=spec_composite),

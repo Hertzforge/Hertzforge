@@ -238,7 +238,6 @@
 <style>
 	.runbar {
 		flex: none;
-		--abort-ink: var(--status-fail-text);
 		display: flex;
 		flex-direction: column;
 		background: var(--bg-1);

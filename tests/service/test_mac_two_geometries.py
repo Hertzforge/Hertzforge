@@ -33,8 +33,11 @@ def state():
     return held
 
 
-def shown(state, *objects, prefs=None, validate=None):
-    out = projects.show(state, {'objects': list(objects), 'records': {}, 'part': None,
+def shown(state, *objects, prefs=None, validate=None, on=None):
+    """What a selection of `objects` and the geometries they are on (or `on`) draws."""
+    homes = [state.project.geometry_for(name)[0] for name in objects] if on is None else on
+    objects = [*objects, *dict.fromkeys(homes)]
+    out = projects.show(state, {'objects': objects, 'records': {}, 'part': None,
                                 **({'prefs': prefs} if prefs else {})})
     if validate:
         wire_views(out['views'], validate)
@@ -94,9 +97,20 @@ def test_each_set_moves_its_own_geometry(state, validate, order):
                                                          'Match limit', 'Dropped']
 
 
+def test_sets_on_two_geometries_are_compared_only_with_both_picked(state, validate):
+    """The comparison is made through the two geometries, so it waits for them, and says so."""
+    for on in ([], ['FEM Geometry'], ['Test Geometry']):
+        out = shown(state, 'FEM Shapes', 'Test Shapes', on=on, validate=validate)
+        assert 'matrix' not in [view['view'] for view in out['views']], on
+        assert ('FEM Shapes is on FEM Geometry and Test Shapes on Test Geometry: select both '
+                'geometries too to compare them') in out['note'], on
+
+
 def test_sets_on_one_geometry_share_its_nodes_as_before(state):
     project = state.project
-    out = shown(state, 'FEM Shapes', 'FEM Shapes')
+    project.add('More Shapes', project['FEM Shapes'].kept(None))
+    project.link('FEM Geometry', 'More Shapes')
+    out = shown(state, 'FEM Shapes', 'More Shapes')
     stage = out['views'][1]
     assert 'overlay_triangles' not in stage and 'overlay_lines' not in stage
     from hertzforge.service.mesh import drawn_mesh
@@ -112,7 +126,9 @@ def test_matched_modes_on_two_geometries_draw_each_on_its_own(state, validate):
     add.run(project, {'first': 'FEM Shapes', 'second': 'Test Shapes', 'pairs': '1,1'})
     name = next(n for n, obj in project.items() if projects.kind_of(obj) == 'matched_modes')
     try:
-        out = shown(state, name, validate=validate)
+        (alone,) = shown(state, name, validate=validate, on=[])['views']
+        assert alone['view'] == 'table'
+        out = shown(state, name, validate=validate, on=['FEM Geometry', 'Test Geometry'])
         stage = next(view for view in out['views'] if view['view'] == 'shape3d')
         first = len(drawn_mesh(project['FEM Geometry'])[0])
         assert stage['paired'] and len(stage['nodes']) > first

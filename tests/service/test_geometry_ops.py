@@ -699,7 +699,7 @@ def _edited(project, part, validate):
     """The part's Edit, as its row in the action table runs it."""
     from hertzforge.service.action_table import action_table
 
-    rows = action_table(project, ['Geometry'], {}, part)['columns'][0]['rows']
+    rows = action_table(project, ['Geometry'], {}, part)['rows']
     row = next(row for row in rows if row['verb'] == 'Edit')
     assert row['id'] == 'project.view_entities' and row['ready']
     assert {'kind', 'family', 'groups'} <= set(row['omit']), 'the pick says them all'
@@ -913,7 +913,7 @@ def test_a_long_element_table_says_which_rows_the_view_highlights(project, valid
 def test_a_family_offers_no_add_element_row_its_edit_adds_them(project, validate):
     from hertzforge.service.action_table import action_table
 
-    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'quads'})['columns'][0]['rows']
+    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'quads'})['rows']
     assert 'project.add_element' not in {row['id'] for row in rows}
     drawn, _quads = _edited(project, {'kind': 'family', 'id': 'quads'}, validate)
     assert drawn['pick']['op'] == 'project.add_element'
@@ -1015,7 +1015,7 @@ def test_add_group_on_a_family_makes_an_empty_group_of_it_at_once(project, valid
     from hertzforge.service.tree import children
 
     geometry = project['Geometry']
-    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'beams'})['columns'][0]['rows']
+    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'beams'})['rows']
     add = next(row for row in rows if row['id'] == 'project.add_element_group')
     assert add['instant'] is True and add['fill']['family'] == 'beams'
     assert {'name', 'id', 'family'} <= set(add['omit'])

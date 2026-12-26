@@ -160,7 +160,7 @@
 					<span class="aq-spacer"></span>
 					{#if !ended}
 						<button class="btn sm" data-testid="calibrate-stop" disabled={cal.busy !== null} onclick={() => cal.stop()}>Stop</button>
-						<button class="btn danger sm" data-testid="calibrate-abort" onclick={() => cal.abort()}>Abort</button>
+						<button class="btn sm abort" data-testid="calibrate-abort" onclick={() => cal.abort()}>Abort</button>
 					{:else}
 						<button class="btn sm" data-testid="calibrate-clear" disabled={cal.busy !== null} onclick={() => cal.clear()}>New Calibration</button>
 					{/if}

@@ -51,10 +51,10 @@
 	const why = $derived(offline ? 'The analysis service, which reads and writes table files, is not connected.' : null);
 
 	const items = $derived<{ id: string; label: string; act: Act; off: string | null }[]>([
-		{ id: 'open', label: 'Open…', act: { act: 'open' }, off: openBlocked },
+		{ id: 'open', label: 'Open', act: { act: 'open' }, off: openBlocked },
 		{ id: 'save', label: 'Save', act: { act: 'save' }, off: null },
-		{ id: 'save-as', label: 'Save As…', act: { act: 'save-as' }, off: null },
-		...TABLE_FORMATS.map((f) => ({ id: `export-${f.form}`, label: `Export as ${f.label}…`, act: { act: 'export', form: f.form } as Act, off: null }))
+		{ id: 'save-as', label: 'Save As', act: { act: 'save-as' }, off: null },
+		...TABLE_FORMATS.map((f) => ({ id: `export-${f.form}`, label: `Export as ${f.label}`, act: { act: 'export', form: f.form } as Act, off: null }))
 	]);
 
 	const PROMPT: Record<Act['act'], string> = { open: 'Table file to open', save: 'Save the table as', 'save-as': 'Save the table as', export: 'Export the table as' };

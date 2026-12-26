@@ -11,7 +11,7 @@
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { niceTicks } from './axes';
 	import { drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
-	import { formatFixed, formatTick } from './format';
+	import { formatFixed, formatTick, titled } from './format';
 	import { labelStride } from './heatmap';
 	import { logTicks } from './logTicks';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
@@ -158,7 +158,7 @@
 		}
 		ctx.font = `11px ${fontUi}`;
 		ctx.fillStyle = text2;
-		ctx.fillText(`${view.x.label}${view.x.unit ? ` (${view.x.unit})` : ''}`, LEFT + plotW / 2, plotH + 19);
+		ctx.fillText(titled(view.x.label, view.x.unit), LEFT + plotW / 2, plotH + 19);
 		// the cell pointed at, outlined
 		if (cursor && drawn && cursor.line >= drawn.first) {
 			const x0 = LEFT + place(Math.max(lo, edges[cursor.line]), lo, hi, logX, plotW);

@@ -277,7 +277,7 @@
 					<button class="btn ghost sm" data-testid="sensor-change" disabled={sc.busy !== null} onclick={() => sc.dismiss()}>Change the Setup</button>
 				{:else if !ended}
 					<button class="btn sm" data-testid="sensor-interrupt" disabled={sc.busy !== null} onclick={() => sc.interrupt()}>Interrupt</button>
-					<button class="btn danger sm" data-testid="sensor-abort" onclick={() => sc.abort()}>Abort</button>
+					<button class="btn sm abort" data-testid="sensor-abort" onclick={() => sc.abort()}>Abort</button>
 				{:else}
 					<button class="btn sm" data-testid="sensor-new" disabled={sc.busy !== null} onclick={() => sc.dismiss()}>New Sensor Calibration</button>
 				{/if}

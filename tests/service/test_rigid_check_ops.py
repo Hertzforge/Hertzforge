@@ -265,25 +265,17 @@ def test_the_band_opens_chosen_and_its_upper_edge_is_dragged(project, layout):
     assert high_pass['drag']['only'] == 'low' and high_pass['x1'] == chosen.bands[-1]
 
 
-def test_the_linked_geometry_is_the_one_checked(project, layout):
+def test_the_geometry_is_named_and_never_found(project):
     project.link('Run', 'Layout')
-    reading = run(project, geometry='', low=0.0, high=60.0)[-1]
-    said = _rows(reading)
+    with pytest.raises(ProtocolError, match='"geometry"'):
+        run(project, geometry='', low=0.0, high=60.0)
+    said = _rows(run(project, low=0.0, high=60.0)[-1])
     assert said['Geometry'] == ('Layout', 'info') and said['Band'] == ('below 60 Hz', 'info')
 
 
-def test_what_the_core_refuses_is_refused_with_its_words(project, layout, measured):
+def test_what_the_core_refuses_is_refused_with_its_words(project):
     with pytest.raises(ProtocolError, match='takes 80 s to settle at each end'):
         run(project, low=0.1, high=60.0)
-    lone = Project()
-    lone.add('Run', TimeHistory(measured.abscissa, np.asarray(measured.ordinate),
-                                response_dof=list(layout.dofs), ordinate_dim='acceleration',
-                                ordinate_unit='m/s**2'))
-    values = OP.resolve({'source': 'Run', 'low': 8.0, 'high': 60.0},
-                        objects={'Run': 'time_history'},
-                        verbs={'Run': projects.verbs_of(lone, 'Run')})
-    with pytest.raises(ProtocolError, match='Run is on no geometry'):
-        OP.run(lone, values)
 
 
 def test_it_is_offered_for_a_history_of_translations(project):
@@ -291,16 +283,15 @@ def test_it_is_offered_for_a_history_of_translations(project):
     assert 'rigid_body_check' not in projects.verbs_of(project, 'Layout')
     assert verbs.VERBS['project.rigid_body_check'] == 'Rigid Check'
     assert 'signals' in verbs.MODULES['project.rigid_body_check']
-    row = _offered(project, ['Run'], {'Run': [0, 1, 2]})[OP.id]
+    assert OP.id not in _offered(project, ['Run']), 'it checks against a geometry'
+    row = _offered(project, ['Run', 'Layout'], {'Run': [0, 1, 2]})[OP.id]
     assert row['ready'] and row['verb'] == 'Rigid Check'
     assert row['live'] and row['shows'], 'drawn as it opens, with no Apply'
-    assert row['fill'] == {'source': 'Run', 'records': '1-3'} and row['omit'] == ['records']
-    # a geometry picked beside the history is the one checked
+    assert row['fill']['records'] == '1-3' and row['omit'] == ['records']
     both = _offered(project, ['Run', 'Layout'])[OP.id]
     assert both['ready'] and both['fill'] == {'source': 'Run', 'geometry': 'Layout',
                                               'records': ''}
 
 
 def _offered(project, names, records=None):
-    return {row['id']: row for column in action_table(project, names, records or {})['columns']
-            for row in column['rows']}
+    return {row['id']: row for row in action_table(project, names, records or {})['rows']}

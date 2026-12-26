@@ -301,7 +301,8 @@ counts how many of the held channels read within 15 degrees of their directions 
 
 A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
 node, or put at the node where the sensors were turned by three translations. When no node is known, type the span between the two sensors the reading names to give the
-size. Select the geometry with the time histories in the tree, or choose it in the form.
+size. Select the geometry with the time histories in the tree; the form then asks whether it is the known
+geometry, the shape, or both.
 
 ## Sliding a sensor of one axis
 
@@ -326,7 +327,7 @@ project.geometry_from_motion('Run 1', known='Some Nodes', slides={90: 0.05, 100:
 
 ## A model behind the sensors
 
-When there is a model of the structure, choose it as **Model drawn behind the sensors** and the
+When there is a model of the structure, select it with the histories, name it as **Model drawn behind the sensors** and the
 preview draws it with the sensors, see-through, so each sensor can be seen against the surface it
 should sit on. The model is only drawn: it takes no part in the fit, and nothing of it goes into
 the geometry that Apply makes.

@@ -63,7 +63,7 @@
 
 	.start {
 		font-size: var(--text-xs);
-		font-weight: var(--weight-normal, 400);
+		font-weight: var(--weight-regular, 400);
 		color: var(--text-3);
 	}
 

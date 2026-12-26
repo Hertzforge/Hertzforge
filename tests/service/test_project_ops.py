@@ -345,18 +345,17 @@ def test_a_set_is_projected_onto_another_sets_dofs(plate):
     assert reading['view'] == 'reading' and [view['view'] for view in drawn] == ['shape3d']
 
 
-def test_mac_of_a_set_against_itself_and_another_on_the_geometry(plate, validate):
+def test_mac_of_a_set_against_itself_and_another(plate, validate):
     run(plate, 'project.compute_frfs', method='H1')
     plate.fit_modes('Time History H1 FRFs', bounds=(100.0, 1300.0), limit=4)
     fitted = next(name for name in plate if projects.kind_of(plate[name]) == 'shape_set')
-    matrix, shape = run(plate, 'project.mac', first=fitted, second=fitted)
-    wire_views([matrix, shape], validate)
-    assert matrix['title'] == f'Auto-MAC of {fitted}' and matrix['selects'] == 'shape3d'
+    (matrix,) = run(plate, 'project.mac', first=fitted, second=fitted)
+    wire_views([matrix], validate)
+    assert matrix['title'] == f'Auto-MAC of {fitted}'
     assert np.allclose(np.diag(np.asarray(matrix['values'])), 1.0)
-    assert len(shape['overlays']) == len(shape['modes'])
     plate.fit_modes('Time History H1 FRFs', bounds=(100.0, 1300.0), limit=3)
     other = [name for name in plate if projects.kind_of(plate[name]) == 'shape_set'][-1]
-    (matrix, _) = run(plate, 'project.mac', first=fitted, second=other)
+    (matrix,) = run(plate, 'project.mac', first=fitted, second=other)
     assert np.asarray(matrix['values']).shape == (plate[fitted].num_shapes,
                                                   plate[other].num_shapes)
 
@@ -485,7 +484,7 @@ def test_a_complex_set_is_refused_on_the_rows_it_would_refuse_when_run():
     project.add('Real', ShapeSet([10.0], [0.01], dofs, [[1.0, 1.0]]))
     project.add('Run', TimeHistory(np.arange(4.0), np.ones((2, 4)), response_dof=dofs,
                                    ordinate_dim=['force'] * 2))
-    rows = {row['id']: row for row in action_table(project, ['Run', 'C'], {})['columns'][0]['rows']}
+    rows = {row['id']: row for row in action_table(project, ['Run', 'C'], {})['rows']}
     for op_id in ('project.transform', 'project.compute_modal_responses'):
         assert not rows[op_id]['ready'] and 'complex' in rows[op_id]['reason']
     assert 'transform' in projects.verbs_of(project, 'Run'), 'through the real set'

@@ -192,7 +192,7 @@
 		max-height: 60vh;
 		overflow: auto;
 		border: 1px solid var(--line-2);
-		border-radius: var(--radius, 6px);
+		border-radius: var(--radius-md);
 	}
 	.said {
 		margin: 0;
@@ -208,6 +208,6 @@
 		overflow: auto;
 	}
 	.bad {
-		color: var(--red-2, #e5484d);
+		color: var(--amber-2);
 	}
 </style>
