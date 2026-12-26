@@ -754,14 +754,21 @@ def _model_said(name: str, model: ArticleModel) -> str:
     return article if article == name else f'{article} ({name})'
 
 
-def _model_reading(name: str, model: ArticleModel, later: Sequence[str] = ()
-                   ) -> dict[str, Any]:
+#: before a figure that is known only to be no less
+_AT_LEAST = {False: '', True: 'at least '}
+
+
+def _model_reading(name: str, model: ArticleModel, later: Sequence[str] = (),
+                   level: int | None = None) -> dict[str, Any]:
     low, high = model.valid_band
     rows = [v.row('Article', model.header['identity']['design']['name'], None, 'info'),
             v.row('Model', name, None, 'info'),
             v.row('Values', label_words(model.source), None, 'info'),
             v.row('Last check', model.last_check.describe(), None,
                   'pass' if model.last_check.current else 'warn'),
+            *([v.row('Closing check', closing, None, 'warn')]
+              if (closing := tl.closing_said(model)) else []),
+            *(v.row('Abrupt step', said, None, 'warn') for said in tl.abrupt_said(model, level)),
             v.row('Valid', str(low_to_high(digits(low), digits(high))), 'Hz', 'info')]
     rows += _brought_rows(model)
     if model.imported_by is not None:
@@ -772,7 +779,8 @@ def _model_reading(name: str, model: ArticleModel, later: Sequence[str] = ()
     if later:
         rows.append(v.row('Superseded by', ', '.join(later), None, 'warn'))
     rows += [v.row(f'Level {k}', (f'{db:.2f} dB' if db is not None else 'not stated')
-                   + f', {lasting(seconds)} on the article'
+                   + f', {_AT_LEAST[model.levels[k]["time_basis"] != "measured"]}{lasting(seconds)} '
+                   'on the article'
                    + (', the one read' if k == model.highest_level else ''), None, 'info')
              for k, seconds, db in model.exposure()]
     rows.append(v.row('Response limits held', '; '.join(_limits_held(model)) or 'None', None,
@@ -896,14 +904,17 @@ def attach_article_model(project: Any, params: dict[str, Any]) -> list[dict]:
         findings = tl.model_findings(model, name, project[spec], level)
         low = '' if [f for f in findings if f.kind == 'model_band'] else tl.low_coherence(
             model, level, project[spec])
-        check = model.last_check
-        (held,) = tl.as_quality(name, findings, [low] if low else []) or [{'record': name}]
+        check, above = model.last_check, tl.above_said(model, project[spec], level)
+        (held,) = tl.as_quality(name, findings, [
+            *([low] if low else []), *tl.rests_on(model, project[spec], level)]) or [{'record': name}]
         step.quality = [{**held, 'model_hash': model.model_hash, 'level': level,
                          'check': check.seq, 'verdict': check.verdict}]
         step.note = (f'{_model_said(name, model)}, level '
                      f'{level}, {check.describe()}')
-    view = _model_reading(name, model, am.refreshed_as(project, model.model_hash))
-    view['rows'] += [*_said(findings), *v.notes([low])]
+        if closing := tl.closing_said(model).split('. ')[0].rstrip('.'):
+            step.note += f'; {closing[:1].lower()}{closing[1:]}'
+    view = _model_reading(name, model, am.refreshed_as(project, model.model_hash), level)
+    view['rows'] += [*_said(findings), *v.notes([low]), *v.notes([above], 'warn')]
     if model.source == SIM:
         view['rows'] += v.notes(_not_agreed(project, params), 'warn')
     return [view]
@@ -963,7 +974,8 @@ def tailor_notches(project: Any, params: dict[str, Any]) -> list[dict]:
         why += [*_limits_not_used(project, params), *enforced]
         step.note = '; '.join(why)
     rows = [v.row('Made', added, None, 'info'), _policy_row(project, params, outside),
-            *v.notes(why), *_said(findings)]
+            *v.notes(why), *_said(findings),
+            *v.notes(tl.rests_on(model, spec, _level(params)), 'warn')]
     lines = [v.series(label, role, np.asarray(data.abscissa),
                       np.abs(np.asarray(data.ordinate)[0]))
              for label, role, data in ((name, 'other', spec), (added, 'reference', out))]
@@ -1303,6 +1315,8 @@ def tailor_response(project: Any, params: dict[str, Any]) -> list[dict]:
                                                  each.effect.rstrip('.') for each in over]),
                                              *_said(findings),
                                              *v.notes(predicted.notes),
+                                             *v.notes([tl.above_said(
+                                                 model, project[name], _level(params))], 'warn'),
                                              *v.notes(_not_agreed(project, params), 'warn')]),
             _asked_table('Rms at the gauges, against their rms limits', gauges, 'No rms limit'),
             *_density_table(project, params, predicted)]
@@ -1576,7 +1590,8 @@ def _series_views(project: Any, name: str) -> list[dict]:
     signed = [_signature_row(project, series, phase, what) for phase, what in PHASES.items()]
     policy = project.get(series.policy['name']) if series.policy else None
     apart = policy.not_standing if isinstance(policy, TailoringPolicy) else ''
-    return [*_tailored_tests(project, series), v.table(f'{name}, for {series.environment}', (
+    return [*_tailored_tests(project, series), *_models_rest_on(project, series),
+            v.table(f'{name}, for {series.environment}', (
         'Order', 'Test', 'Event', 'Specification', 'Axis or configuration', 'Levels, in order',
         'Event lasts [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
         'Not said yet', 'Since added', 'Tailored setup', 'Note'), rows),
@@ -1627,6 +1642,23 @@ def _tailored_tests(project: Any, series: TestSeries) -> list[dict]:
                 for each in said['outside']) or 'Nothing'])
     return [v.table('Tailored Setups', ('Test', 'Tailored revision', 'Setup it is run with',
                                         'Tailoring', 'Outside the policy'), rows)] if rows else []
+
+
+def _models_rest_on(project: Any, series: TestSeries) -> list[dict]:
+    """What a person reads of each test's article model before signing: how its closing check read,
+    an abrupt step of its climb, and a specification over what was measured. Nothing where there
+    is none of it, or where the model is not the test's any more, which is said of the test."""
+    rows = []
+    for test in series.tests:
+        named = test['article_model']
+        model = None if named is None else project.get(named['name'])
+        if not isinstance(model, ArticleModel) or model.model_hash != named['model_hash'] \
+                or model.refusal is not None:
+            continue
+        rows += [v.row(f'{test["name"]}, {named["name"]}', said, None, 'warn')
+                 for said in tl.rests_on(model, project.get(test['specification']['object']),
+                                         named['level'])]
+    return [v.reading('Before Relying on the Article Models', rows)] if rows else []
 
 
 def _times_apart(series: TestSeries) -> list[dict]:
@@ -2038,14 +2070,17 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                      'event lasts')
     return [v.table('Pretest Exposure', ('Control', 'Level', 'Time [s]', 'Share of the test\'s damage'),
                     [row for each in rows for row in (
-                        *([each['dof'], str(level['level']), digits(level['seconds']),
-                           digits(level['share'])] for level in each['levels']),
-                        [each['dof'], 'All, together', '',
-                         f'{digits(each["share"])} at {hertz(each["frequency"])}'])]),
+                        *([each['dof'], str(level['level']) if level['what'] == 'level' else
+                           f'{level["what"].capitalize()} survey, at level {level["level"]}',
+                           _AT_LEAST[level['at_least']] + digits(level['seconds']),
+                           _AT_LEAST[level['at_least']] + digits(level['share'])]
+                          for level in each['levels']),
+                        [each['dof'], 'All, together', '', _AT_LEAST[each['at_least']]
+                         + f'{digits(each["share"])} at {hertz(each["frequency"])}'])]),
             v.reading('Counted With', [
                 v.row('Exponent on the rms and Q', f'b = {b:g}, Q = {q:g}, {whose}', None, 'info'),
                 v.row('With the pretest', ', '.join(
-                    f'{digits(1 + each["share"])} of the test\'s damage at {each["dof"]}'
+                    f'{_AT_LEAST[each["at_least"]]}{digits(1 + each["share"])} of the test\'s damage at {each["dof"]}'
                     for each in rows) or 'Not counted', None, 'info'),
                 v.row('Effect', 'Reported only: no test is shortened, and its owner decides '
                       'whether it counts', None, 'info'), *v.notes(notes)])]

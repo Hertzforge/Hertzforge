@@ -159,7 +159,7 @@
 			<span class="grow"></span>
 			<ConfigureButton onclick={() => tests.toConfigure()} />
 		</div>
-		<RunBar acq={mimo} onoverride={() => (mimo.step = 'predict')} {abortKeys} />
+		<RunBar acq={mimo} onoverride={() => (mimo.step = 'predict')} {abortKeys} origin={step !== 'setup'} />
 		<Notices acq={mimo} />
 	</div>
 

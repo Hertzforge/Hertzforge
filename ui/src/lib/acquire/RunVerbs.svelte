@@ -29,8 +29,10 @@
 		layout?: 'bar' | 'card';
 		/** Verbs drawn elsewhere on the screen, left out here. */
 		omit?: ActionId[];
+		/** Say where the setup came from, unless the setup's own bar beside this says it. */
+		origin?: boolean;
 	}
-	let { acq, onoverride, abortKeys, compact = false, verbs, layout = 'bar', omit = [] }: Props = $props();
+	let { acq, onoverride, abortKeys, compact = false, verbs, layout = 'bar', omit = [], origin = true }: Props = $props();
 
 	const run = $derived(acq.run);
 	const a = $derived(acq.actions);
@@ -107,7 +109,7 @@
 		{@render verb('proceed', 'Proceed', 'play', () => acq.proceed(), 'act-proceed')}
 		{@render verb('reset', 'New Run', 'reset', () => acq.reset(), 'act-reset')}
 	</div>
-	<SetupOriginNote host={acq} />
+	{#if origin}<SetupOriginNote host={acq} />{/if}
 	{#if tableState}<RestoredTable acq={tableState} compact />{/if}
 
 	{#if verbs}{@render verbs()}{/if}

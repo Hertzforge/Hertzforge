@@ -696,7 +696,7 @@ def test_a_source_the_derivation_changed_in_place_is_said_to_be():
 
 @pytest.mark.parametrize('kind', ['environment', 'derivation'])
 def test_a_file_with_an_environment_or_a_record_says_it_needs_this_schema(tmp_path, kind):
-    """A build that reads no later than schema 8 would otherwise open it and not know them."""
+    """A build that reads no later than schema 9 would otherwise open it and not know them."""
     import h5py
 
     p = Project()
@@ -706,7 +706,7 @@ def test_a_file_with_an_environment_or_a_record_says_it_needs_this_schema(tmp_pa
         p.add('Record', DerivationRecord())
     p.save(tmp_path / 'p.hforge')
     with h5py.File(tmp_path / 'p.hforge') as f:
-        assert f.attrs['hertzforge_schema'] == 9
+        assert f.attrs['hertzforge_schema'] == 10
 
 
 def change(p, kind):

@@ -1,8 +1,19 @@
 # The Test Series and Tailoring Policy Files
 
-Two JSON files that Specify writes and a runner reads: a test series, `hertzforge-test-series/2`, and the
+Two JSON files that Specify writes for a runner: a test series, `hertzforge-test-series/2`, and the
 tailoring policy it is held to, `hertzforge-tailoring-policy/3`. This page gives every field, who writes it, and
 which signature covers it. Frequencies are in Hz, times in seconds, levels in dB of spectral density.
+
+**Today's runner does not read them.** It refuses both formats by name and reads its own, `hertzforge-series-run/1`
+([Test Series](series.md#what-a-series-holds)). Until it reads these, a series Specify writes is a record and a plan,
+and not something the runner plays. Where this page says what a runner does, it is what one that reads these files is
+to do. Two differences between the formats are easy to trip on:
+
+- **The key of the revision tailored from.** It is `issued` here
+  ([What Is Given of a Tailored Revision](#what-is-given-of-a-tailored-revision)) and `issued_sha256` in the
+  runner's format.
+- **The envelope.** A series here may hold one in `envelope`. The runner refuses a series that states one
+  (`envelope_not_held`), since it does not hold its tests to an envelope yet.
 
 ## Hashes and Signatures
 

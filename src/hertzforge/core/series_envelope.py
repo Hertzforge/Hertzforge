@@ -27,7 +27,7 @@ from .derivation import DerivationRecord
 from .ranges import hertz
 from .tailoring_classes import carried, controls_of
 from .tailoring_policy import ROUNDING, TailoringPolicy
-from .wording import kind_said
+from .wording import count_of, kind_said
 
 #: how far to either side of a step a point is put, as a ratio
 _BESIDE = 1e-6
@@ -260,23 +260,52 @@ def pretest_share(model: Any, spec: Psd, levels: Sequence[Mapping[str, float]], 
     """What measuring the model put on the article against what the test will,
     in damage (`core.mission.damage_index`), at each control of the
     specification: `dof`, the largest `share` over the lines, the `frequency`
-    it is at, and `levels`, each level's own `level`, `seconds` and largest
-    `share`. The lines are the model's, inside the specification's band.
-    Notes say what was not counted. It is reported; no duration is changed.
+    it is at, `at_least`, and `levels`: for each level, and for the opening and
+    the closing surveys no level holds, `what` it was, its `level` (a survey's
+    is the one at whose response it ran), `seconds`, largest `share` and
+    `at_least`. The lines are the model's, inside the specification's band. The
+    time is as `core.article_model_reading.exposure` counts it. `at_least` is
+    True where a time is a lower bound or part of the measurement has no
+    response spectrum to count, which the notes say. It is reported; no
+    duration is changed.
 
     `levels` are the test's, each `db` and `duration_s`."""
     from ..units import si_factor
     from .article_model import dof_of
+    from .article_model_reading import exposure, time_words
     from .mission import damage_index
 
     lines, there = model.frequency, model.valid
     f = lines[there]
     places = {dof_of(model.gauges[k]): k for k in model.placed()}
     random, out, notes = set(model.random_levels), [], []
-    times = {k: seconds for k, seconds, _db in model.exposure()}
-    left = [str(k) for k in times if k not in random]
+    driven = exposure(model.read())
+    counted: dict[tuple[str, int], tuple[float, bool]] = {}
+    without = []
+    for row in driven['rows']:
+        if row['level'] not in random:
+            without.append(row)
+            continue
+        before, bound = counted.get((row['what'], row['level']), (0.0, False))
+        counted[row['what'], row['level']] = (before + float(row['time_at_level_s']),
+                                              bound or row['lower_bound'])
+    left = [str(row['level']) for row in without if row['what'] == 'level']
     if left:
         notes.append(f'level {", ".join(left)} has no response spectrum and is not counted')
+    bursts = [row for row in without if row['what'] == 'burst']
+    if bursts:
+        asked = ', '.join(f'{row["asked_db"]:+.1f} dB' for row in bursts)
+        took = time_words(sum(row['time_at_level_s'] for row in bursts))
+        notes.append(f'{count_of(len(bursts), "burst")} of the climb that no level holds (asked '
+                     f'for {asked}; {took} on the article) left no response spectrum, and '
+                     f'{"is" if len(bursts) == 1 else "are"} not counted')
+    bounds = [str(k) for (what, k), (_s, bound) in counted.items() if bound]
+    if bounds:
+        notes.append(f'the time at level {", ".join(bounds)} is worked out from the averaged record '
+                     'alone, a lower bound')
+    at_least = bool(without or bounds)
+    if at_least:
+        notes.append('for these reasons the share is at least what is given, and may be more')
     for dof in controls_of(spec):
         if dof not in places:
             notes.append(f'{dof} is not a gauge of the model and is not counted')
@@ -286,17 +315,18 @@ def pretest_share(model: Any, spec: Psd, levels: Sequence[Mapping[str, float]], 
         test = sum((damage_index(asked * 10.0 ** (each['db'] / 10.0), f, each['duration_s'],
                                  b=b, q=q) for each in levels), np.zeros(len(f)))
         whole, each_level = np.zeros(len(f)), []
-        for k in sorted(random):
+        for (what, k), (seconds, bound) in counted.items():
             autos = model.autospectra(k)
             assert autos is not None
-            put = damage_index(autos[there][:, places[dof]] * scale, f, times[k], b=b, q=q)
+            put = damage_index(autos[there][:, places[dof]] * scale, f, seconds, b=b, q=q)
             share = np.where(np.isfinite(test) & np.isfinite(put), put / test, 0.0)
             whole += share
-            each_level.append({'level': k, 'seconds': times[k], 'share': float(share.max())})
+            each_level.append({'what': what, 'level': k, 'seconds': seconds,
+                               'share': float(share.max()), 'at_least': bound})
         if not np.isfinite(test).any():
             notes.append(f'the model holds no line {dof} is specified at')
             continue
         at = int(np.argmax(whole))
         out.append({'dof': dof, 'share': float(whole[at]), 'frequency': float(f[at]),
-                    'levels': each_level})
+                    'at_least': at_least, 'levels': each_level})
     return out, notes

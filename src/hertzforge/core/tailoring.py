@@ -34,7 +34,7 @@ from typing import Any
 
 import numpy as np
 
-from .article_model import ArticleModel, Resonance, dof_of
+from .article_model import CURRENT, ArticleModel, Resonance, dof_of
 from .canonical import plain
 from .data import Psd
 from .drive_prediction import DURATION, DrivePrediction, predict_drives
@@ -57,6 +57,10 @@ SAME_DB = 0.01
 #: the multiple coherence at a control gauge under which a line is counted as
 #: one to be careful of. This project's own
 COHERENCE = 0.9
+
+#: how far over the highest response measured a specification is before it is
+#: said, in dB: no measurement is known better. This project's own
+ABOVE_DB = 0.1
 
 
 # ---- the prediction ------------------------------------------------------------------------
@@ -523,6 +527,115 @@ def model_findings(model: ArticleModel, name: str, specification: Psd | None = N
                    f'does not hold {said}{", and more" if len(bands) > 3 else ""}, where nothing '
                    'is predicted and nothing tailored.'))
     return out
+
+
+def closing_said(model: ArticleModel) -> str:
+    """How the closing check of the measurement read, when it was not Current,
+    or that a climb made none; '' for a model with nothing to say of it. A
+    later check in the ledger does not change it. A model that no climb made
+    has no closing check to miss."""
+    from ..io.article_model import _judged
+    from .article_model_reading import VERDICTS, climb
+
+    held = model.read()
+    surveys = held.header['surveys']
+    if 'closing_reading' not in surveys:
+        return ('' if held.header['provenance']['made_by'] != 'model_finder' else
+                "The model's closing check was not made, so the article was not shown to be after "
+                'the climb what it was before it.')
+    verdict = _judged(surveys['closing_reading'], surveys['gates'])
+    closing = (climb(held) or {}).get('closing')
+    if verdict == CURRENT and (closing is None or closing['state'] == 'unchanged'):
+        return ''
+    if closing is None:
+        return f"The model's closing check was not Current: {VERDICTS[verdict]}."
+    return (f"The model's closing check was not Current: {closing['label']}. "
+            f"{closing['message']}").rstrip()
+
+
+def abrupt_said(model: ArticleModel, level: int | None = None) -> list[str]:
+    """The warning of each abrupt step of the climb at or below the level
+    read, the highest when none is given, in the words of the model's page."""
+    from .article_model_reading import climb
+
+    level = model.level(level)
+    held = climb(model.read())
+    if held is None:
+        return []
+    reached = model.levels[level]['reached']['overall_db']
+    asked = model.levels[level].get('asked_db', reached)
+    out = []
+    for step in held['abrupt']:
+        k = step['level']
+        if k is None:
+            if step['asked_db'] <= asked:
+                out.append(f'The burst asked for {step["asked_db"]:+.1f} dB: '
+                           f'{held["abrupt_words"]}')
+        elif (at := model.levels[k]['reached']['overall_db']) <= reached:
+            out.append(f'Level {k}, {at:+.1f} dB: {held["abrupt_words"]}')
+    return out
+
+
+def over_measured(model: ArticleModel, specification: Psd) -> dict[str, float | None]:
+    """How far the specification is over the highest response measured at each
+    of its controls the model has, in dB (below 0 is under it), as the rms
+    over the lines both have; None where no response spectrum was kept."""
+    from ..units import dimension_of, si_factor
+    from .compliance import record_at
+    from .data import autospectrum
+
+    there = model.valid
+    places = {dof_of(model.gauges[k]): k for k in model.placed()}
+    measured = [autos[there] for level in model.random_levels
+                if (autos := model.autospectra(level)) is not None]
+    out: dict[str, float | None] = {}
+    for row in range(specification.num_records):
+        dof = str(specification.response_dof[row])
+        if dof not in places or not autospectrum(specification, row):
+            continue
+        unit = model.gauges[places[dof]]['units']
+        if f'{dimension_of(unit)}**2/frequency' != specification.known_dim(row):
+            continue                                     # which the prediction refuses
+        asked = np.real(record_at(specification, row, model.frequency[there]))
+        shares = []
+        for autos in measured:
+            put = autos[:, places[dof]] * si_factor(unit) ** 2
+            both = np.isfinite(asked) & (asked > 0.0) & np.isfinite(put)
+            if put[both].sum() > 0.0:
+                shares.append(float(asked[both].sum() / put[both].sum()))
+        out[dof] = 10.0 * math.log10(min(shares)) if shares else None
+    return out
+
+
+def above_said(model: ArticleModel, specification: Psd | None, level: int | None = None) -> str:
+    """That the specification asks for more response than was measured, by how
+    much and at which control; '' when it does not. Above that level the model
+    is held as it was and not extended."""
+    if not isinstance(specification, Psd) or getattr(specification, 'narrowbands', ()):
+        return ''
+    held = over_measured(model, specification)
+    over = [f'{db:.1f} dB at {dof}' for dof, db in held.items()
+            if db is not None and db >= ABOVE_DB]
+    unknown = [dof for dof, db in held.items() if db is None]
+    said = []
+    if over:
+        said.append(f'The specification is over the highest response measured, by '
+                    f'{", ".join(over)} (rms over the lines both have). The prediction above that '
+                    f'level is the model held as it was at level {model.level(level)}, not '
+                    'measured.')
+    if unknown:
+        said.append(f'No response spectrum was kept at {", ".join(unknown)}, so whether the '
+                    'specification is over what was measured there is not known.')
+    return ' '.join(said)
+
+
+def rests_on(model: ArticleModel, specification: Psd | None = None, level: int | None = None
+             ) -> list[str]:
+    """What a person is told before relying on the model at this level, a
+    sentence or two each: its closing check, an abrupt step of its climb, and
+    a specification over what was measured. Nothing waits for these."""
+    return [said for said in (closing_said(model), *abrupt_said(model, level),
+                              above_said(model, specification, level)) if said]
 
 
 def policy_finding(outside: Sequence[str], name: str, **facts: Any) -> SpecifyFinding:

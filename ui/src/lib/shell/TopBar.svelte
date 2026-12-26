@@ -130,7 +130,7 @@
 	}
 
 	.topbar {
-		/* The workspace's name gives way first, then the names in the pills; the search keeps a width it can be read at. */
+		/* The workspace's name gives way first, then the names in the pills; the search gives way before anything is drawn over it. */
 		display: flex;
 		min-width: 0;
 		align-items: center;
@@ -173,7 +173,8 @@
 	}
 
 	.trigger {
-		flex: 1000 0 170px;
+		flex: 1000 1000 170px;
+		min-width: 36px;
 		max-width: 400px;
 		display: flex;
 		align-items: center;
@@ -370,6 +371,21 @@
 		.sep,
 		.ws {
 			display: none;
+		}
+	}
+
+	/* the file buttons, the units and the person keep their words, so a connection that is up keeps its mark alone */
+	@media (max-width: 1350px) {
+		.right :global(.pill.open .word),
+		.keys {
+			display: none;
+		}
+	}
+
+	/* the product's name is gone here (below): its room is the search's */
+	@media (max-width: 1180px) {
+		.brand {
+			min-width: 60px;
 		}
 	}
 

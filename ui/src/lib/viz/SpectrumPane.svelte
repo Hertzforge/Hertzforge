@@ -2261,13 +2261,16 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 2px var(--sp-4);
-		flex: 0 1 auto;
-		min-height: 0;
+		/* never squeezed under its cap by the plot's least height, or a second row went with no sign of it */
+		flex: none;
 		/* about six rows, a level with its four limits in one column, and never more than a third of
-		   the pane, though two rows always show: the rest scrolls, so a plot of many records keeps
+		   the pane, though four rows always show: the rest scrolls, so a plot of many records keeps
 		   its room */
-		max-height: max(min(33%, 7.5rem), 3.75rem);
+		max-height: max(min(33%, 7.5rem), 5.75rem);
 		overflow-y: auto;
+		/* the bar base.css draws, which stays in sight: a thin one hides on a Mac until it is moved */
+		scrollbar-width: auto;
+		scrollbar-color: auto;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-1) 0;
 		list-style: none;

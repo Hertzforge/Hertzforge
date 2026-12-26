@@ -4640,7 +4640,7 @@ fn report_record(r: &MimoReport) -> Value {
 }
 
 /// A trip as the protocol's `trip` object.
-fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
+pub(crate) fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
     let at_level_db = if t.at_level_db.is_finite() {
         t.at_level_db
     } else {

@@ -215,7 +215,13 @@ an article model's `refresh_of`, and of a derivation `accepted[].void` and `acce
 it is accepted by leaves out a unit); `report.editor`'s `no_issue`; the param `history` of
 `project.rms_check`; and the refusal `persons_file`. The control
 service's `2.4` added the refusal `station_folder`, which the analysis service's `1.6` has too, with
-`agent_kept`, the names it refuses.
+`agent_kept`, the names it refuses; `rate_hz` in the simulator's structure list; `reference.views` in
+a dry run of `mimo_random.setup`; `start_waits` in the answers of `mimo_twr.configure`;
+`start_outside` in the `prediction` of a MIMO Mixed review; and the warnings `record_too_long` of
+Classical Shock, a refusal alone before, and `schedule_before_end` of MIMO Sine. In MIMO Sine's
+identification `trusted_frac` is null where no line of the band was judged. It also titles a view of
+MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Shock's
+`identification.nfft` is 8192 where it is not given, which was 2048.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on

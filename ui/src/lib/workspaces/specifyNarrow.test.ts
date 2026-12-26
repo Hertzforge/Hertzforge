@@ -82,9 +82,11 @@ describe('Specify at 1100 px', () => {
 	});
 
 	it('shows the product name whole beside the search box', () => {
+		expect(styles('shell/TopBar.svelte', 1200).of('.brand')['min-width']).toBe('170px');
 		const bar = styles('shell/TopBar.svelte', 1100);
-		expect(bar.of('.brand')['min-width']).toBe('170px');
 		expect(bar.of('.ws').display).toBe('none');
+		// the name is off the bar there, and holds no room the search could have
+		expect(parseInt(bar.of('.brand')['min-width'])).toBeLessThanOrEqual(60);
 		expect(styles('shell/TopBar.svelte', 1600).of('.ws').display).not.toBe('none');
 	});
 });
@@ -100,6 +102,29 @@ describe('a low or narrow window', () => {
 		expect(styles('viz/SpectrumPane.svelte', 1366).of('.val')['white-space']).toBe('nowrap');
 		const holds = styles('project/ProjectTree.svelte', 1366).of('.holds');
 		expect([holds['text-overflow'], holds['overflow'], holds['white-space']]).toEqual([undefined, undefined, 'normal']);
+	});
+});
+
+describe('the top bar from 1024 px up', () => {
+	it('lets the search give way before the file buttons are drawn over it, and a connection that is up its word', () => {
+		for (const width of [1024, 1100, 1250, 1440]) {
+			const bar = styles('shell/TopBar.svelte', width);
+			const [, shrink] = bar.of('.trigger').flex.split(' ').map(Number);
+			// far ahead of the right side, whose buttons do not shrink and would run out of its box
+			expect(shrink, `${width}`).toBeGreaterThanOrEqual(1000);
+			expect(bar.of('.trigger')['min-width'], `${width}`).toBe('36px');
+			expect(bar.of('.right :global(.pill.open .word)').display, `${width}`).toBe(width > 1350 ? undefined : 'none');
+		}
+	});
+});
+
+describe('a legend under a plot', () => {
+	it('is never squeezed under its cap, which shows four rows, and has a bar in sight where it scrolls', () => {
+		const legend = styles('viz/SpectrumPane.svelte', 1440).of('.legend');
+		expect(legend.flex).toBe('none');
+		// a row is 18 px and the root 14 px
+		expect(Number(/, ([\d.]+)rem\)$/.exec(legend['max-height'])?.[1]) * 14).toBeGreaterThanOrEqual(4 * 18);
+		expect(legend).toMatchObject({ 'overflow-y': 'auto', 'scrollbar-width': 'auto', 'scrollbar-color': 'auto' });
 	});
 });
 

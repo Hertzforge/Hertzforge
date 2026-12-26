@@ -6,18 +6,21 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import NumberField from '$lib/acquire/NumberField.svelte';
 import RestoredTable from '$lib/acquire/RestoredTable.svelte';
 import MmixPrediction from '$lib/acquire/mimomixed/MmixPrediction.svelte';
 import MtwrStartWaits from '$lib/acquire/mimotwr/MtwrStartWaits.svelte';
 import RunVerbs from '$lib/acquire/RunVerbs.svelte';
 import { runActions } from '$lib/acquire/actions';
+import MimoRandomScreen from '$lib/acquire/mimo/MimoRandomScreen.svelte';
 import MimoReferencePreview from '$lib/acquire/mimo/MimoReferencePreview.svelte';
 import SeedPanel from '$lib/acquire/setupFiles/SeedPanel.svelte';
 import type { SeedAnswer } from '$lib/acquire/setupFiles/seed';
 import { bothSides } from '$lib/acquire/plots/present';
 import { newRow } from '$lib/acquire/table';
+import { readConfig } from '$lib/app/config';
+import { AppState } from '$lib/app/state.svelte';
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(`./acquire/${path}`, import.meta.url)), 'utf8');
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -199,5 +202,19 @@ describe('a time history the service sends as an envelope', () => {
 		for (const file of ['twr/TwrReference', 'twr/TwrPlayTable', 'shock/ShockPulseEditor', 'srs/SrsSynthesis', 'mimoshock/MsTargets', 'mimomixed/MmixReference']) {
 			for (const drawn of read(`${file}.svelte`).match(/<ViewRenderer view=\{v\}[^>]*>/g) ?? ['none']) expect(drawn, file).toContain('lowLine={bothSides(v)}');
 		}
+	});
+});
+
+describe('where a setup came from', () => {
+	it('is said once on MIMO Random\'s Setup step, and on coming back to it, and beside the verbs on its other steps', () => {
+		vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const said = () => [...render(MimoRandomScreen, { props: { app } }).body.matchAll(/data-testid="(setup-origin|arm-origin)"/g)].map((m) => m[1]);
+		expect(said()).toEqual(['setup-origin']);
+		// the bar has made the origin by now, so the verbs over it know it too
+		expect(said()).toEqual(['setup-origin']);
+		app.mimo.step = 'run';
+		expect(said()).toEqual(['arm-origin']);
+		vi.unstubAllGlobals();
 	});
 });
