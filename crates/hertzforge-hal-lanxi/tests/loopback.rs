@@ -42,6 +42,20 @@ fn both(generators: [GeneratorParams; 2]) -> [Report; 2] {
         .map(|t| t.join().unwrap())
 }
 
+/// How many times the module started its outputs. A start is refused until the module has read
+/// its samples, and is sent again, so the ones sent are more on a busy computer.
+fn starts(e: &Emulator) -> usize {
+    let obeyed = e.obeyed();
+    let start = |c: &&String| c.ends_with("generator/start");
+    obeyed.iter().filter(start).count()
+}
+
+/// The loudest an output was since it was last started, volts.
+fn peak(e: &Emulator, output: u32) -> f32 {
+    let out = e.output_of(output);
+    out.iter().fold(0f32, |m, v| m.max(v.abs()))
+}
+
 fn near(what: &serde_json::Value, wanted: f64, within: f64) {
     let v = what.as_f64().unwrap_or_else(|| panic!("no figure: {what}"));
     assert!(
@@ -203,10 +217,8 @@ fn with_the_cable_off_it_ends_and_says_where_to_look() {
     );
     let why = run(&settings(&e), &mut |_| {}).unwrap_err();
     assert!(why.contains("Look at the cable"), "{why}");
-    let sent = e.commands();
-    let starts = sent.iter().filter(|c| c.ends_with("generator/start"));
-    assert_eq!(starts.count(), 5);
-    assert_eq!(sent.last().unwrap(), "PUT /rest/rec/close");
+    assert_eq!(starts(&e), 5);
+    assert_eq!(e.commands().last().unwrap(), "PUT /rest/rec/close");
 }
 
 /// A module that plays the samples at twice their rate: something comes back, and it is not
@@ -222,9 +234,33 @@ fn what_comes_back_and_is_not_the_signal_is_not_sent_louder() {
     );
     let why = run(&settings(&e), &mut |_| {}).unwrap_err();
     assert!(why.contains("not the signal that was sent"), "{why}");
+    assert_eq!(starts(&e), 4);
+    let peak = peak(&e, 1);
+    assert!((peak - 0.05).abs() < 1e-4, "{peak}");
+}
+
+/// The module refuses the first start, as one that has not read its samples does. The same
+/// signal is started again, once, and the test goes no further up for it.
+/// RED-MUTATION: give up at the first refusal in `told`, and this reds.
+#[test]
+fn a_start_that_is_refused_is_sent_again_and_is_no_louder() {
+    let e = emulator(
+        GeneratorParams {
+            clock_ppm: 1e6,
+            ..GeneratorParams::default()
+        },
+        |_| {},
+    );
+    e.inject(Fault::Refuse("generator/start"));
+    let why = run(&settings(&e), &mut |_| {}).unwrap_err();
+    assert!(why.contains("not the signal that was sent"), "{why}");
     let sent = e.commands();
-    let starts = sent.iter().filter(|c| c.ends_with("generator/start"));
-    assert_eq!(starts.count(), 4);
+    let count = |what: &str| sent.iter().filter(|c| c.ends_with(what)).count();
+    assert!(count("generator/start") > 4, "{sent:?}");
+    assert_eq!(count("generator/prepare"), 4);
+    assert_eq!(starts(&e), 4);
+    let peak = peak(&e, 1);
+    assert!((peak - 0.05).abs() < 1e-4, "{peak}");
 }
 
 /// RED-MUTATION: take the check of what is read out of `pump`, and this reds.
@@ -514,7 +550,7 @@ fn two_chassis_with_crossed_cables_are_measured_from_one_start_command() {
     assert!(r.lines[0].starts_with("SIMULATED"), "{:?}", r.lines);
     // The slave is told to start before the master, and only the master begins them.
     let on_the_wire: Vec<_> = wire
-        .commands()
+        .obeyed()
         .into_iter()
         .filter(|(_, c)| c.ends_with("generator/start") || c.ends_with("rec/apply"))
         .collect();
@@ -529,7 +565,7 @@ fn two_chassis_with_crossed_cables_are_measured_from_one_start_command() {
     assert_eq!(count(master, "rec/apply"), plays);
     assert_eq!(count(slave, "rec/apply"), 0);
     for e in &modules {
-        assert_eq!(count(e, "generator/start"), plays);
+        assert_eq!(starts(e), plays);
         assert_eq!(e.state(), "Idle", "a module was not put back");
     }
 }
@@ -621,12 +657,6 @@ fn a_cable_in_the_wrong_place_is_named_and_nothing_louder_is_sent() {
         let (modules, set) = crossed([default(), default()], edit);
         let why = run(&set, &mut |_| {}).unwrap_err();
         assert!(why.contains(wanted), "{why}");
-        let starts = |e: &Emulator| {
-            let sent = e.commands();
-            sent.iter()
-                .filter(|c| c.ends_with("generator/start"))
-                .count()
-        };
         // At 10 V full scale the first signal is 1 mV, and is read.
         assert_eq!(modules.each_ref().map(starts), [1, 1]);
     }
@@ -647,7 +677,6 @@ fn one_cable_off_is_named_and_the_others_get_no_louder() {
         why.contains("Look at the cable from output 2 of module 2 to input 2 of module 1."),
         "{why}"
     );
-    let peak = |e: &Emulator, n: u32| e.output_of(n).iter().fold(0f32, |m, v| m.max(v.abs()));
     let [first, second] = &modules;
     for quiet in [peak(first, 1), peak(first, 2), peak(second, 1)] {
         assert!((quiet - 0.001).abs() < 1e-4, "{quiet}");
@@ -693,9 +722,7 @@ fn a_signal_on_an_input_with_no_cable_ends_the_test_before_it_is_louder() {
         why.contains("input 3 of module 2 read 0.030 V and has no output wired to it"),
         "{why}"
     );
-    let sent = modules[0].commands();
-    let starts = sent.iter().filter(|c| c.ends_with("generator/start"));
-    assert_eq!(starts.count(), 1);
+    assert_eq!(starts(&modules[0]), 1);
 }
 
 /// One module gone in the middle of the tone: the other is still told to stop.

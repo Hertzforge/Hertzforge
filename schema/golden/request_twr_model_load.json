@@ -1,0 +1,32 @@
+{
+ "type": "request",
+ "id": 54,
+ "method": "twr.model.load",
+ "params": {
+  "path": "/home/operator/hertzforge/models/bracket",
+  "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+  "mode": "step",
+  "identity": {
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "fixture": {
+    "name": "Plate"
+   },
+   "mounting": {
+    "torque": "12 N m"
+   },
+   "amplifier_gains": [
+    {
+     "channel": 3,
+     "setting": "80 %"
+    }
+   ]
+  }
+ }
+}

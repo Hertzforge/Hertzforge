@@ -2,6 +2,7 @@
 //! configuration and its run beside the other test types, under the same run
 //! exclusion and the same controller rules.
 
+use super::stored_model_methods::hold_words;
 use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
@@ -13,7 +14,7 @@ use crate::mixed::{refuse, wrong_state, MixedRun};
 use crate::protocol::{self, num, MethodError};
 use crate::random::run::LevelTarget;
 use crate::session::Signed;
-use crate::station::{self, Selection, StationPlan};
+use crate::station::{self, Selection};
 use crate::table;
 use crate::views::{self, Axis, Role, Scale, Series};
 use hertzforge_mixed::{MixedConfig, PartBody, ToneAmplitude};
@@ -29,7 +30,7 @@ pub struct MixedDisplay {
     last: Option<Instant>,
 }
 
-fn not_configured() -> MethodError {
+pub(super) fn not_configured() -> MethodError {
     refuse(
         "not_configured",
         "Mixed Mode is not configured; configure a test first.",
@@ -138,6 +139,7 @@ impl Service {
                 arrays,
             ));
         }
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -150,7 +152,7 @@ impl Service {
         let (Some(derived), Some(facts), Some(core)) = (derived, facts, core) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core)?;
+        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core, open)?;
         let v = run.view();
         Ok((
             json!({
@@ -170,6 +172,7 @@ impl Service {
         derived: &Derived,
         facts: LawFacts,
         core: MixedConfig,
+        open_holds: Vec<Value>,
     ) -> Result<Arc<MixedRun>, MethodError> {
         inner.mixed_runs += 1;
         let run_id = format!("mixed-{:04}", inner.mixed_runs);
@@ -209,7 +212,7 @@ impl Service {
             built: false,
         };
         let reference_rms_g = derived_total_rms(derived);
-        let initial = view::configured_view(
+        let mut initial = view::configured_view(
             &run_id,
             &w,
             derived.grid,
@@ -218,6 +221,7 @@ impl Service {
             Some(law),
             Some(derived.feasibility.clone()),
         );
+        initial.open_holds = open_holds;
         let raw = w.raw.clone();
         let title = w.title.clone();
         let shared = Arc::new(RunShared::new(initial.clone(), self.mixed_notify.clone()));
@@ -240,6 +244,7 @@ impl Service {
         let run = Arc::new(MixedRun::new(
             run_id.clone(),
             raw,
+            inner.table.table.clone(),
             derived.to_json(),
             wire,
             core,
@@ -252,6 +257,9 @@ impl Service {
             "state",
             format!("configured \"{title}\" on {}", initial.station.class),
         );
+        for h in &initial.open_holds {
+            run.add_log("model", hold_words(h));
+        }
         let _ = self.mixed_notify.send((run_id, Arc::new(initial)));
         Ok(run)
     }
@@ -334,17 +342,21 @@ impl Service {
                     "This run has finished; reset or configure again to run.",
                 ));
             }
-            inner.run_active()?;
+            // An armed run is the one its start is for: no other can be live beside it.
+            let armed = start && v.state == State::Armed;
+            if !armed {
+                inner.run_active()?;
+            }
             if inner.sim_running() {
                 return Err(refuse(
                     "run_active",
                     "A simulation is running; stop it first.",
                 ));
             }
-            if !(v.state == State::Configured || (v.state == State::Blocked && !start)) {
+            if !(armed || v.state == State::Configured || (v.state == State::Blocked && !start)) {
                 return Err(wrong_state(&v, if start { "Starting" } else { "Arming" }));
             }
-            inner.table.arm_gate()?;
+            self.drive_gate(&inner)?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -354,10 +366,14 @@ impl Service {
             }
             let fs_hz = run.wire.fs_hz();
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => {
-                    inner.stations.no_given_plant("Mixed Mode")?;
-                    (StationPlan::sim(fs_hz), false)
-                }
+                Selection::Sim => (
+                    (inner.stations).sim_plan_or_refusal(
+                        "Mixed Mode",
+                        fs_hz,
+                        &inner.table.table,
+                    )?,
+                    false,
+                ),
                 selected @ (Selection::Ni { .. }
                 | Selection::Dt9837 { .. }
                 | Selection::Lanxi { .. }) => (
@@ -513,7 +529,7 @@ impl Service {
         let state = || view::state_json(Some(&run.view()));
         match method {
             "mixed.proceed" => {
-                if v.state != State::Review {
+                if v.phase != "awaiting_review" {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
                 let by = self.sender(conn).await;
@@ -664,13 +680,14 @@ impl Service {
             run.config.clone()
         };
         let (w, report, derived, facts, core) = self.mixed_check(&raw).await?;
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
         let (Some(derived), Some(facts), Some(core)) = (derived, facts, core) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core)?;
+        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core, open)?;
         let v = run.view();
         Ok(view::state_json(Some(&v)))
     }
@@ -809,6 +826,10 @@ impl Service {
         if key != inner.mixed_state_key {
             inner.mixed_state_key = key;
             self.emit("mixed.state", view::state_json(Some(&shown)));
+            let told = self.model_to_tell(&mut inner, "mixed.model", &run.id, shown.model.as_ref());
+            if let Some(model) = told {
+                self.emit("mixed.model", model);
+            }
         }
         let since = if inner.mixed_log_sent.0 == run.id {
             inner.mixed_log_sent.1

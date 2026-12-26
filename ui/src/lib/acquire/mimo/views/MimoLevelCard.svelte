@@ -41,6 +41,8 @@
 		const total = status.remaining_at_level_s !== null ? status.at_level_s + status.remaining_at_level_s : null;
 		return { at: status.at_level_s, total, left: status.remaining_at_level_s, frac: total && total > 0 ? Math.min(1, status.at_level_s / total) : null };
 	});
+	/** Full level with no time set: the service gives the time left whenever there is one. */
+	const untilStopped = $derived(status?.phase === 'full_level' && status.remaining_at_level_s === null);
 	const names = $derived(status?.shape?.labels ?? []);
 	const gates = $derived(status?.gates ?? null);
 </script>
@@ -101,7 +103,7 @@
 				</div>
 				<p class="num">{clock(progress.at)} of {clock(progress.total)} at this level{progress.left !== null ? `, ${clock(progress.left)} left` : ''}</p>
 			{:else}
-				<p class="num">{clock(progress.at)} at this level</p>
+				<p class="num">{clock(progress.at)} at this level{untilStopped ? ', runs until stopped' : ''}</p>
 			{/if}
 		</div>
 	{/if}

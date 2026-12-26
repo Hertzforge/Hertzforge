@@ -8,7 +8,7 @@ import type { ShockPulseRow, ShockState } from '$lib/protocol/shock';
 import type { View } from '$lib/protocol/types';
 import { PAGE_QUANTITIES, toggleOverlay, withOverlay, pulseViewOf } from './shockLayout';
 import { shockBarActions, shockModuleVerbs, shockPrimary, type ShockVerbContext } from './shockVerbs';
-import { lastPulseWords, nextPulseWords, plannedPulses, pulseWords, shockLevelStatus, shockTripFacts } from './shockWords';
+import { lastPulseWords, nextPulseWords, plannedPulses, pulseWords, shockLevelStatus, SHOCK_TRIP_WORDS, shockTripFacts } from './shockWords';
 
 function state(over: Partial<ShockState> = {}): ShockState {
 	return {
@@ -152,6 +152,9 @@ describe("the level card's words", () => {
 	});
 
 	it("give a trip's facts, a predicted one said so", () => {
+		expect(SHOCK_TRIP_WORDS.input_overload).toBe('Input Overload');
+		const over = shockTripFacts({ kind: 'input_overload', pulse: 0, at_level_db: null, channel: 2, value: 9.91, limit: 9.8 });
+		expect(over.slice(2).map((f) => f.value)).toEqual(['2', '9.91', '9.8']);
 		const facts = shockTripFacts({ kind: 'drive_vpk', pulse: 0, at_level_db: 0, vpk: 0.92, abort_vpk: 0.8, predicted: true });
 		expect(facts.map((f) => f.value)).toEqual(['Before the first pulse', '0.0 dB', '0.92 V pk', '0.8 V pk', 'On the prediction, before the pulse fired']);
 		expect(shockTripFacts({ kind: 'not_converged', pulse: 5, at_level_db: -12, limit: 'per_level', pulses: 5 })[2].value).toBe('Pulses at one level without a pass');

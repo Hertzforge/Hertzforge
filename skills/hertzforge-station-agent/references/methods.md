@@ -34,12 +34,14 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 1, plan
 
+- random: `random.model.preview`
 - mimo_random: `mimo_random.validate`, `mimo_random.model.preview`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
 - shock: `shock.preview`
 - srs: `srs.preview`, `srs.target.import`, `srs.table.import`
 - mimo_mixed: `mimo_mixed.reference.build_breakpoints`, `mimo_mixed.reference.build_rigid_body`, `mimo_mixed.reference.validate`, `mimo_mixed.reference.import`
 - sine: `sine.profile.import`, `sine.profile.validate`
-- twr: `twr.reference.preview`
+- mixed: `mixed.model.preview`
+- twr: `twr.reference.preview`, `twr.model.preview`
 - laws: `laws.check`
 - sequence: `sequence.validate`
 - calibrate: `calibrate.plan`
@@ -47,7 +49,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 ## Level 2, prepare
 
 - channels: `channels.set`
-- random: `random.configure`, `random.reset`, `random.clear`
+- random: `random.configure`, `random.reset`, `random.clear`, `random.model.store`, `random.model.load`
 - mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`, `mimo_random.model.store`, `mimo_random.model.load`
 - shock: `shock.configure`, `shock.reset`, `shock.clear`
 - srs: `srs.configure`, `srs.reset`, `srs.clear`
@@ -56,8 +58,8 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - mimo_twr: `mimo_twr.configure`, `mimo_twr.reference.import`, `mimo_twr.reset`, `mimo_twr.clear`
 - mimo_mixed: `mimo_mixed.configure`, `mimo_mixed.reset`, `mimo_mixed.clear`, `mimo_mixed.identification.save`, `mimo_mixed.identification.load`
 - sine: `sine.configure`, `sine.reset`, `sine.clear`
-- mixed: `mixed.configure`, `mixed.reset`, `mixed.clear`
-- twr: `twr.configure`, `twr.reference.import`, `twr.reset`, `twr.clear`
+- mixed: `mixed.configure`, `mixed.reset`, `mixed.clear`, `mixed.model.store`, `mixed.model.load`
+- twr: `twr.configure`, `twr.reference.import`, `twr.reset`, `twr.clear`, `twr.model.store`, `twr.model.load`
 - explorer: `explorer.configure`, `explorer.survey.clear`, `explorer.reset`, `explorer.clear`
 - recorder: `recorder.configure`, `recorder.reset`, `recorder.clear`
 - playback: `playback.configure`, `playback.reset`, `playback.clear`
@@ -67,7 +69,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 3, run
 
-- random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`
+- random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`, `random.model.check`
 - mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`, `mimo_random.model.check`
 - shock: `shock.arm`, `shock.start`, `shock.proceed`, `shock.fire`, `shock.level`, `shock.train`, `shock.burst`
 - srs: `srs.arm`, `srs.start`, `srs.proceed`, `srs.fire`, `srs.level`
@@ -76,8 +78,8 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - mimo_twr: `mimo_twr.arm`, `mimo_twr.start`, `mimo_twr.proceed`, `mimo_twr.iterate`, `mimo_twr.play`, `mimo_twr.level`
 - mimo_mixed: `mimo_mixed.arm`, `mimo_mixed.start`, `mimo_mixed.proceed`, `mimo_mixed.level`, `mimo_mixed.mode`, `mimo_mixed.hold`, `mimo_mixed.resume`, `mimo_mixed.part`, `mimo_mixed.adjust`
 - sine: `sine.arm`, `sine.start`, `sine.proceed`, `sine.level`, `sine.mode`, `sine.hold`, `sine.resume`, `sine.reverse`, `sine.jog`, `sine.goto`, `sine.adjust`
-- mixed: `mixed.arm`, `mixed.start`, `mixed.proceed`, `mixed.level`, `mixed.mode`, `mixed.hold`, `mixed.resume`, `mixed.part`, `mixed.adjust`
-- twr: `twr.arm`, `twr.start`, `twr.proceed`, `twr.iterate`, `twr.play`, `twr.level`, `twr.freeze`
+- mixed: `mixed.arm`, `mixed.start`, `mixed.proceed`, `mixed.level`, `mixed.mode`, `mixed.hold`, `mixed.resume`, `mixed.part`, `mixed.adjust`, `mixed.model.check`
+- twr: `twr.arm`, `twr.start`, `twr.proceed`, `twr.iterate`, `twr.play`, `twr.level`, `twr.freeze`, `twr.model.check`
 - explorer: `explorer.start`, `explorer.steer`, `explorer.sweep`, `explorer.hold`
 - recorder: `recorder.start`, `recorder.arm`, `recorder.record`, `recorder.cut`
 - playback: `playback.start`
@@ -116,9 +118,12 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - session: `session.claim`
 - station: `station.addresses`, `station.select`
 - channels: `channels.apply`
+- random: `random.model.acknowledge`
 - mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
+- mixed: `mixed.model.acknowledge`
+- twr: `twr.model.acknowledge`
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`

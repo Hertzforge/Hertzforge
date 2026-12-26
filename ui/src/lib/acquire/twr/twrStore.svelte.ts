@@ -17,7 +17,7 @@ import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LogEntry, RunRecordRef, View, StationClass } from '$lib/protocol/types';
-import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
+import type { LawEntry, LawsListResult, RandomModelStatus } from '$lib/protocol/mimo';
 import {
 	TWR_TOPICS,
 	type TwrConfig,
@@ -47,6 +47,7 @@ import { lawParamErrors, lawsOfWorld, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
+import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import {
@@ -190,6 +191,9 @@ export class TwrStore {
 	/** The setup this screen applied: the run it made and the setup's key. */
 	held = $state.raw<{ runId: string | null; key: string } | null>(null);
 
+	/** A run started from a stored model: what is entered, what the service said, and its verbs. */
+	readonly model: StoredModel;
+
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
@@ -220,6 +224,7 @@ export class TwrStore {
 				this.held = null;
 			}
 		}
+		this.model = new StoredModel(this.modelHost());
 		this.control.on(TWR_TOPICS.state, (d) => this.onStatus(d as unknown as TwrState));
 		const onFrame = (d: Record<string, unknown>) => {
 			const f = d as unknown as TwrFrame;
@@ -235,6 +240,71 @@ export class TwrStore {
 			const have = new Set(this.log.map((x) => x.seq));
 			this.log = [...this.log, ...e.entries.filter((x) => !have.has(x.seq))].slice(-LOG_LIMIT);
 		});
+	}
+
+
+	/** What a stored model needs of this store (`model/storedModel.svelte.ts`). */
+	private modelHost(): ModelHost {
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
+		return {
+			prefix: 'twr',
+			draftKey: 'hertzforge.acquire.twr.model.v1',
+			storage: self.localStore,
+			drafts: self.drafts,
+			acq: self.acq,
+			startAtLevel: false,
+			afterInCompare: true,
+			takesRecent: true,
+			storeWhy: null,
+			modeNote: null,
+			places: { source: 'in the Identification section', article: 'in the Run Record section' },
+			get status() {
+				return self.status;
+			},
+			get connected() {
+				return self.connected;
+			},
+			get isController() {
+				return self.isController;
+			},
+			get locked() {
+				return self.locked;
+			},
+			get busy() {
+				return self.busy;
+			},
+			get refusal() {
+				return self.refusal;
+			},
+			get setupDiffers() {
+				return self.setupStatus !== 'applied' || self.acq.tableDirty;
+			},
+			get applyWhy() {
+				const n = self.setupErrorCount;
+				return self.pending ?? (n > 0 ? `Fix the ${n === 1 ? 'error' : `${n} errors`} in the setup first.` : null);
+			},
+			get article() {
+				return self.setup.record.article;
+			},
+			get drives() {
+				return self.rows.filter((r) => r.enabled && r.role === 'drive').slice(0, 1).map((r) => ({ index: r.index, description: r.description }));
+			},
+			get manual() {
+				return self.setup.schedule.mode === 'manual';
+			},
+			get review() {
+				return self.setup.identification.review;
+			},
+			oneControl: true,
+			stop: () => self.stop(),
+			act: (verb, method, params) => self.act(verb, method, params),
+			applyForModel: () => self.send(),
+			take: (s) => self.onStatus(s as TwrState),
+			setModel: (model) => {
+				if (self.status) self.status = { ...self.status, model: model as RandomModelStatus };
+			}
+		};
 	}
 
 	// =========================================================================================
@@ -376,7 +446,8 @@ export class TwrStore {
 			setup: this.setupStatus,
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
-			pending: this.pending
+			pending: this.pending,
+			model: this.model.gate
 		};
 	}
 
@@ -422,7 +493,8 @@ export class TwrStore {
 			at_level_s: null,
 			remaining_at_level_s: null,
 			end: s.end as unknown as RunHead['end'],
-			record: s.record ?? null
+			record: s.record ?? null,
+			model: s.model ?? null
 		};
 	}
 
@@ -516,6 +588,7 @@ export class TwrStore {
 					if (this.drafts && key && key !== this.previewKey) this.schedulePreview();
 				});
 			});
+			this.model.watch();
 			recheckOnChange(this, this.drafts);
 		});
 	}
@@ -551,6 +624,7 @@ export class TwrStore {
 		if (was?.run_id !== s.run_id && s.run_id) void this.readServed();
 		// The run went live from this screen or another: the run is the next thing to watch.
 		if (twrIsLive(s) && !twrIsLive(was) && this.step === 'setup' && s.state !== 'armed') this.step = 'run';
+		this.model.onState(was, s);
 	}
 
 	/** The run's play rows and log from the start, after a new run or a reconnection. */
@@ -736,7 +810,11 @@ export class TwrStore {
 
 	/** Send the setup. A table with edits is applied first, since the run uses its rows. */
 	async apply(): Promise<boolean> {
-		if (!this.actions.apply.enabled) return false;
+		return this.actions.apply.enabled && this.send();
+	}
+
+	/** The table's edits, then the setup, which replaces what the service held and any model with it. */
+	private async send(): Promise<boolean> {
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -754,6 +832,7 @@ export class TwrStore {
 			return false;
 		}
 		this.status = res.state;
+		this.model.onState(null, res.state);
 		this.live = null;
 		this.setHeld({ runId: res.state.run_id, key });
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
@@ -775,6 +854,7 @@ export class TwrStore {
 		const res = await this.act<TwrState>('Start', 'twr.start');
 		if (res) {
 			this.onStatus(res);
+			this.model.started();
 			this.step = 'run';
 		}
 		return res !== null;

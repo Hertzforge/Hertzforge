@@ -11,7 +11,7 @@ use super::status::{
     MixedStatus, MixedTotals, MixedTrip, MixedTripKind, RoleTally,
 };
 use super::{LawRole, MixedAdjustRefusal, MixedError, MixedReport, MixedService};
-use crate::parts::{PartBody, PartSchedule, SweepLaw};
+use crate::parts::{MixedConfig, PartBody, PartSchedule, SweepLaw};
 use hertzforge_capture::Mark;
 use hertzforge_random::RunMode;
 use std::path::PathBuf;
@@ -89,8 +89,30 @@ fn db(g: f64) -> f64 {
     }
 }
 
+/// The control's rms the identification is played at, g; that level against the
+/// floor's reference, dB; and the most drive it may take, V rms.
+pub(super) fn identification_level(cfg: &MixedConfig) -> (f64, f64, f64) {
+    let id = &cfg.identification;
+    let grms = cfg
+        .floor()
+        .and_then(|f| f.breakpoints.grms_of_table().ok())
+        .unwrap_or(1.0);
+    // The identification's level is a response level: the floor's
+    // reference rms, `db` under it. The drive that reaches it depends on
+    // the article, so it is found by probing up from a small drive on the
+    // gain each probe reads (Random's referenced identification), never set
+    // from the reference's g as if they were volts.
+    let db = id.pretest_reference_db.unwrap_or(id.sysid_level_db);
+    let target_g = grms * 10f64.powf(db / 20.0);
+    let mut cap = cfg.limits.drive_vpk_ceiling / 5.0;
+    if let Some(m) = id.pretest_max_vrms {
+        cap = cap.min(m);
+    }
+    (target_g, db, cap)
+}
+
 impl MixedService {
-    fn set_state(&mut self, to: MixedState) {
+    pub(super) fn set_state(&mut self, to: MixedState) {
         if self.state != to {
             let t = self.t_s();
             self.log.push(
@@ -117,12 +139,12 @@ impl MixedService {
         self.rt.as_ref().map_or(0, |r| r.step.frames)
     }
 
-    fn t_s(&self) -> f64 {
+    pub(super) fn t_s(&self) -> f64 {
         self.frames().saturating_sub(self.engaged_at) as f64 / self.sample_rate_hz
     }
 
     fn start_gain(&self) -> f64 {
-        10f64.powf(self.cfg.schedule.start_db / 20.0)
+        10f64.powf(self.start_level_db() / 20.0)
     }
 
     fn full_db_range(&self) -> (f64, f64) {
@@ -177,27 +199,14 @@ impl MixedService {
     /// [`Self::sysid_cancel_flag`].
     pub fn run_sysid(&mut self, pretest_frames: usize) -> Result<(), MixedError> {
         let _ = pretest_frames;
-        if self.rt.is_none() || self.state != MixedState::Idle {
+        // After a stored model's check bursts, when none of them was one to go on by.
+        let checked = self.state == MixedState::SysId && self.burst.is_none();
+        if self.rt.is_none() || !(self.state == MixedState::Idle || checked) {
             return Err(MixedError::BadState("identify after arm".into()));
         }
         self.set_state(MixedState::SysId);
+        let (target_g, db, cap) = identification_level(&self.cfg);
         let id = &self.cfg.identification;
-        let grms = self
-            .cfg
-            .floor()
-            .and_then(|f| f.breakpoints.grms_of_table().ok())
-            .unwrap_or(1.0);
-        // The identification's level is a response level: the floor's
-        // reference rms, `db` under it. The drive that reaches it depends on
-        // the article, so it is found by probing up from a small drive on the
-        // gain each probe reads (Random's referenced identification), never set
-        // from the reference's g as if they were volts.
-        let db = id.pretest_reference_db.unwrap_or(id.sysid_level_db);
-        let target_g = grms * 10f64.powf(db / 20.0);
-        let mut cap = self.cfg.limits.drive_vpk_ceiling / 5.0;
-        if let Some(m) = id.pretest_max_vrms {
-            cap = cap.min(m);
-        }
         let floor_v = id.pretest_min_vrms.unwrap_or(0.0).min(cap);
         let start = id
             .pretest_start_vrms
@@ -212,11 +221,7 @@ impl MixedService {
             let rt = self.rt.as_mut().expect("armed");
             let got = match rt.probe(v, &weights, trust, &cancel) {
                 Ok(g) => g,
-                Err(e) => {
-                    self.set_state(MixedState::Aborted);
-                    self.outcome = Some(MixedOutcome::Aborted);
-                    return Err(e);
-                }
+                Err(e) => return Err(self.sysid_failed(e)),
             };
             probes.push(format!("{v:.3e} V rms read {got:.3e} g"));
             let off_db = 20.0 * (got.max(f64::MIN_POSITIVE) / target_g).log10();
@@ -263,12 +268,20 @@ impl MixedService {
                 self.set_state(MixedState::CoherenceGate);
                 Ok(())
             }
-            Err(e) => {
-                self.set_state(MixedState::Aborted);
-                self.outcome = Some(MixedOutcome::Aborted);
-                Err(e)
-            }
+            Err(e) => Err(self.sysid_failed(e)),
         }
+    }
+
+    /// The identification ended on `e`: the run is aborted, on the protection that
+    /// tripped when one did.
+    fn sysid_failed(&mut self, e: MixedError) -> MixedError {
+        if let Some(t) = self.rt.as_mut().and_then(|rt| rt.take_step_trip()) {
+            let part = t.part.map(|i| self.cfg.parts[i].id.clone());
+            self.latch_trip(t.kind, part);
+        }
+        self.set_state(MixedState::Aborted);
+        self.outcome = Some(MixedOutcome::Aborted);
+        e
     }
 
     /// Judge the identification's band coherence against
@@ -408,7 +421,7 @@ impl MixedService {
             let dt = (TICKS_PER_BATCH_F * rt.actual.block_frames.max(1) as f64) / rt.fs;
             if self.ladder.started && !rt.step.clock.held() && rt.step.level.settled() {
                 self.ladder.level_s += dt;
-                if self.at_full() {
+                if self.at_full() && !self.start_waits() {
                     self.ladder.full_s += dt;
                 }
             }
@@ -446,6 +459,7 @@ impl MixedService {
                     abort,
                 );
             }
+            self.check_start();
             self.advance_phase();
             self.flush_law_records();
             if self.ending.is_some() && self.drive_is_zero() {
@@ -472,7 +486,7 @@ impl MixedService {
         Ok(self.state.is_running())
     }
 
-    fn latch_trip(&mut self, kind: MixedTripKind, part: Option<String>) {
+    pub(super) fn latch_trip(&mut self, kind: MixedTripKind, part: Option<String>) {
         if self.trip.is_none() {
             let trip = MixedTrip {
                 kind,
@@ -568,6 +582,7 @@ impl MixedService {
             return;
         }
         let start = self.start_gain();
+        let waits = self.start_waits();
         let fs = self.sample_rate_hz;
         let in_phase_s = self.frames().saturating_sub(self.phase_at) as f64 / fs;
         let has_parts = self.cfg.tones().next().is_some() || self.cfg.bands().next().is_some();
@@ -604,7 +619,7 @@ impl MixedService {
                     .map(|f| rt.step.frames.saturating_sub(f) as f64 / fs);
                 let timeout = in_phase_s >= self.cfg.floor_settle_s
                     && since_start_s.is_some_and(|s| s >= grid_s + rt.loop_s(&self.cfg));
-                if equalized || timeout {
+                if (equalized || timeout) && !waits {
                     if timeout && !equalized {
                         let t = self.t_s();
                         self.log.push(
@@ -640,8 +655,7 @@ impl MixedService {
             }
             MixedPhase::Running => {
                 if !self.ladder.started {
-                    self.ladder =
-                        Ladder::at(&self.cfg.schedule.table_db, self.cfg.schedule.start_db);
+                    self.ladder = Ladder::at(&self.cfg.schedule.table_db, self.start_level_db());
                     self.ladder.started = true;
                 }
                 self.climb();
@@ -659,6 +673,7 @@ impl MixedService {
         }
         if self.state == MixedState::Engaged
             && self.phase == MixedPhase::Running
+            && !self.start_waits()
             && self
                 .rt
                 .as_ref()
@@ -669,7 +684,7 @@ impl MixedService {
     }
 
     /// Whether the level in force is the schedule's last rung.
-    fn at_full(&self) -> bool {
+    pub(super) fn at_full(&self) -> bool {
         let t = &self.cfg.schedule.table_db;
         self.ladder.on_rung && self.ladder.rung + 1 == t.len()
     }
@@ -681,6 +696,10 @@ impl MixedService {
         if self.run_mode != RunMode::Auto || self.at_full() {
             return;
         }
+        let short = self.starting_short();
+        if short && (self.start_waits() || self.is_held()) {
+            return;
+        }
         let sch = &self.cfg.schedule;
         let l = self.ladder;
         let dwell = sch.dwell_for(if l.on_rung {
@@ -688,10 +707,16 @@ impl MixedService {
         } else {
             l.rung.saturating_sub(1)
         });
-        if l.level_s < dwell {
+        if l.level_s < dwell && !short {
             return;
         }
-        let next = if l.on_rung { l.rung + 1 } else { l.rung };
+        let next = if short {
+            sch.table_db.len().saturating_sub(1)
+        } else if l.on_rung {
+            l.rung + 1
+        } else {
+            l.rung
+        };
         let Some(&db_) = sch.table_db.get(next) else {
             return;
         };
@@ -707,6 +732,9 @@ impl MixedService {
             started: true,
         };
         self.log.push(t, MixedEventKind::Level { level_db: db_ });
+        if short {
+            self.start_level_left();
+        }
     }
 
     fn sample_histories(&mut self) {
@@ -869,6 +897,10 @@ impl MixedService {
             return Err(MixedError::BadState("the run has ended".into()));
         }
         self.run_mode = mode;
+        // A person who takes the level over ends a start at level.
+        if mode != RunMode::Auto {
+            self.own_schedule_back();
+        }
         Ok(())
     }
 
@@ -1390,6 +1422,13 @@ impl MixedService {
     pub fn clear_ident_preview(&mut self) {
         if let Some(rt) = self.rt.as_mut() {
             rt.ident_preview = None;
+        }
+    }
+
+    /// Have each check burst wait for `pacer` (see [`super::BurstPacer`]). Set after arm.
+    pub fn set_burst_pacer(&mut self, pacer: super::BurstPacer) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.burst_pacer = Some(pacer);
         }
     }
 

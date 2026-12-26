@@ -22,7 +22,7 @@
 		layout?: 'list' | 'strip';
 		showTitle?: boolean;
 		minHeight?: number;
-		/** A time history: a decimated series' smallest values drawn as a second line. */
+		/** A decimated series' smallest values drawn as a second line. Not given, a view against time does. */
 		lowLine?: boolean;
 		/** Selected mode for shape3d views. */
 		mode?: number;
@@ -76,7 +76,7 @@
 		onelementmax?: (max: ElementMax) => void;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = false, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online, chosenColors = null, onelementcolor, onelementmax }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online, chosenColors = null, onelementcolor, onelementmax }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');

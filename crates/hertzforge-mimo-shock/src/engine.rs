@@ -32,7 +32,7 @@ use crate::setup::{PlantStack, Setup, SetupError, SetupRule, Target, Timing};
 use crate::targets::{BuiltTarget, Judging, TargetSpec, DEFAULT_ENVELOPE_TOL};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::shock::pulse_kinematics;
-use hertzforge_hal::Backend;
+use hertzforge_hal::{Backend, InputOverload};
 use hertzforge_mimo_shock_law_math::check::reachable_fraction;
 use hertzforge_mimo_shock_law_math::spectrum::{rfft, rows_irfft, rows_rfft};
 use hertzforge_module_abi::StationClass;
@@ -620,6 +620,11 @@ pub trait ShotPath: Send {
         cancel: Option<&'a AtomicBool>,
         hooks: Option<&'a mut dyn ShotHooks>,
     ) -> Result<PulseRows, ShotError>;
+    /// The first input overload of the last record, once: a sample at the end of its
+    /// channel's range. `None` on a path that cannot see its inputs' ranges.
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        None
+    }
     /// Park the station and release it.
     fn stop(&mut self) -> Result<(), String>;
     /// Take every drive down at once.
@@ -669,6 +674,10 @@ impl<B: Backend + Send> ShotPath for FirerShot<B> {
             ServiceError::Cancelled { .. } => ShotError::Cancelled,
             other => ShotError::Failed(other.to_string()),
         })
+    }
+
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.firer.as_mut()?.take_input_overload()
     }
 
     fn stop(&mut self) -> Result<(), String> {
@@ -1232,6 +1241,10 @@ impl MimoShockEngine {
         shot.fire(&inter, n_d, cancel, hooks)
     }
 
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.shot.as_mut()?.take_input_overload()
+    }
+
     /// Play the identification shot and form the plant on the pulse grid. A
     /// hold (low coherence, a target outside the trusted band) ends the run
     /// `held` with its reason.
@@ -1457,6 +1470,15 @@ impl MimoShockEngine {
                 return Err(Err(EngineError::Station(detail)));
             }
         };
+        // Before the plant is read off the record: an overloaded one is not the response.
+        if let Some(o) = self.take_input_overload() {
+            self.finish(
+                EndOutcome::Aborted,
+                "input_overload",
+                format!("{o}, in identification"),
+            );
+            return Err(Ok(()));
+        }
         let outputs = match self.rows_of_channels(&rows, &self.input_channels()) {
             Ok(o) => o,
             Err(e) => {
@@ -2195,55 +2217,57 @@ impl MimoShockEngine {
                 && report.global_srs_error_db.is_some_and(|g| g <= tol)
                 && !judgements.iter().any(over_line);
         }
-        let measured_breach =
-            if let Some((c, j)) = judgements.iter().enumerate().find(|(_, j)| over_line(j)) {
-                Some((
-                    EndOutcome::Aborted,
-                    "control_abort_absolute",
-                    format!(
-                        "control {} measured {:.2} dB over its full-level target's peak; its \
+        // The overload first: no other line reads true off an overloaded record.
+        let measured_breach = if let Some(o) = self.take_input_overload() {
+            Some((EndOutcome::Aborted, "input_overload", o.to_string()))
+        } else if let Some((c, j)) = judgements.iter().enumerate().find(|(_, j)| over_line(j)) {
+            Some((
+                EndOutcome::Aborted,
+                "control_abort_absolute",
+                format!(
+                    "control {} measured {:.2} dB over its full-level target's peak; its \
                          absolute abort line is {:.2} dB",
-                        self.config.controls[c],
-                        20.0 * (j.verdict.peak_ratio * s_level).log10(),
-                        line_db
-                    ),
-                ))
-            } else if let Some(r) = report
-                .controls
-                .iter()
-                .find(|r| r.scaled_margin_db > 0.0)
-                .filter(|_| self.config.guards.scaled_aborts)
-            {
-                Some((
-                    EndOutcome::SafeStop,
-                    "control_abort_scaled",
-                    format!(
-                        "control {} measured {:.2} dB over its target's peak at {level} dB; its \
+                    self.config.controls[c],
+                    20.0 * (j.verdict.peak_ratio * s_level).log10(),
+                    line_db
+                ),
+            ))
+        } else if let Some(r) = report
+            .controls
+            .iter()
+            .find(|r| r.scaled_margin_db > 0.0)
+            .filter(|_| self.config.guards.scaled_aborts)
+        {
+            Some((
+                EndOutcome::SafeStop,
+                "control_abort_scaled",
+                format!(
+                    "control {} measured {:.2} dB over its target's peak at {level} dB; its \
                          abort line scaled to the level is {:.2} dB",
-                        r.channel,
-                        r.scaled_margin_db + line_db,
-                        line_db
-                    ),
-                ))
-            } else if let Some((lim, pk)) = self
-                .config
-                .limits
-                .iter()
-                .zip(limits.iter().map(|r| peak(r)))
-                .find(|(l, pk)| *pk > l.abort_peak)
-            {
-                Some((
-                    EndOutcome::Aborted,
-                    "limit_abort",
-                    format!(
-                        "limit {} measured {pk:.3}, over its abort of {}",
-                        lim.channel, lim.abort_peak
-                    ),
-                ))
-            } else {
-                self.kinematics_breach(&responses)
-                    .map(|m| (EndOutcome::Aborted, "kinematics", m))
-            };
+                    r.channel,
+                    r.scaled_margin_db + line_db,
+                    line_db
+                ),
+            ))
+        } else if let Some((lim, pk)) = self
+            .config
+            .limits
+            .iter()
+            .zip(limits.iter().map(|r| peak(r)))
+            .find(|(l, pk)| *pk > l.abort_peak)
+        {
+            Some((
+                EndOutcome::Aborted,
+                "limit_abort",
+                format!(
+                    "limit {} measured {pk:.3}, over its abort of {}",
+                    lim.channel, lim.abort_peak
+                ),
+            ))
+        } else {
+            self.kinematics_breach(&responses)
+                .map(|m| (EndOutcome::Aborted, "kinematics", m))
+        };
         let verdicts: Vec<ControlVerdict> = judgements.iter().map(|j| j.verdict).collect();
         self.pulses.push(report.clone());
         if let Some((o, r, m)) = measured_breach {

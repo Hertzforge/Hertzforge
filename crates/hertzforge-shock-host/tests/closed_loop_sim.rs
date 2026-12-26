@@ -61,7 +61,9 @@ fn service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str) -> Svc {
 /// [`service`] with `noise` EU rms per sample on the measured response.
 fn noisy_service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str, noise: f64) -> Svc {
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let backend = plant
         .sample_rate_hz(FS)
         .noise_level(noise)
@@ -279,7 +281,9 @@ fn a_negative_pulse_is_driven_negative_and_judged_sign_corrected() {
 fn identification_holds_when_coherence_is_under_the_floor() {
     // Noise far over the identification drive.
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let noisy = SimConfig::new()
         .resonances(Vec::new())
         .feedthrough(1.0)
@@ -352,7 +356,9 @@ fn the_bench_pulse_is_predicted_at_0_4_volts_and_its_stroke_is_stated() {
     control.review_hold = false;
     cfg.control = Some(control);
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let backend = SimConfig::new()
         .resonances(Vec::new())
         .feedthrough(1.0)
@@ -410,7 +416,9 @@ fn bins_the_identification_did_not_excite_do_not_shrink_the_seed() {
         c.min_band_energy = 0.5;
         c.review_hold = false;
         #[allow(deprecated)]
-        let table = ChannelTable::nonuniform_default_8ch();
+        let mut table = ChannelTable::nonuniform_default_8ch();
+        // The seed's 5 g control input cannot read these pulses.
+        table.channels[0].range_max = 100.0;
         let backend = SimConfig::new()
             .resonances(Vec::new())
             .feedthrough(1.0)
@@ -539,7 +547,9 @@ fn heard_late(late: usize, holds: bool) -> (RunState, f64, Option<f64>, Option<S
     sysid.nfft = 512;
     cfg.control.as_mut().unwrap().review_hold = false;
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let inner = SimConfig::new()
         .resonances(Vec::new())
         .feedthrough(1.0)

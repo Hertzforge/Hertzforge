@@ -329,6 +329,7 @@ the run has not earned.
 | The absolute abort line | A measured peak over the full-level line, at any level |
 | A drive went over its abort | A drive's peak past its abort voltage |
 | A limit channel, or a kinematic limit | A monitored peak, or a control's velocity or displacement, over its limit |
+| An input overload | A sample of any input reached 98 % of its channel's range, in identification or on a pulse; the end names the channel. Raise the range or lower the level |
 | The control law gave no usable drives | The law's answers were unusable (late, failed, or refused by a guard) too many times in a row, or it failed outright; the reason is named |
 | Stopped at identification | Too little coherence, or too little of a target on trusted lines |
 | Stopped or aborted on command | Stop finishes the pulse in flight; Abort takes every drive down at once |

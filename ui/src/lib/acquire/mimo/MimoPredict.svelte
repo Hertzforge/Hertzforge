@@ -2,7 +2,7 @@
 	/**
 	 * The prediction, after identification and before anything drives at test level: what the
 	 * chosen law would ask of each drive against its ceiling, and the error it would leave on
-	 * each control against the tolerances, computed by the service from the identified plant.
+	 * each control against the tolerances, computed by the service from the FRF identified.
 	 * The operator can predict again (the predicted response fed back as if measured, so a
 	 * closed-loop law shows where it would settle), choose another law or other parameters, and
 	 * then engage; after a failed gate, only an override in the operator's own words engages.
@@ -17,9 +17,9 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import { db } from '../words';
 	import { controlOf, lawParamDescriptor } from './mimoSetup';
-	import MimoModelCheck from './MimoModelCheck.svelte';
+	import ModelCheck from '../model/ModelCheck.svelte';
+	import ModelStore from '../model/ModelStore.svelte';
 	import MimoSetupHold from './MimoSetupHold.svelte';
-	import MimoModelStore from './MimoModelStore.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -116,7 +116,7 @@
 
 <div class="predict" data-testid="mimo-predict" data-state={s?.state ?? 'none'} data-phase={s?.phase ?? ''}>
 	<MimoSetupHold {mimo} />
-	<MimoModelCheck {mimo} />
+	<ModelCheck model={mimo.model} />
 	{#if !p && !gateFailed}
 		<section class="aq-panel">
 			<div class="aq-head"><h2>Prediction</h2></div>
@@ -154,7 +154,7 @@
 						</dl>
 					{/if}
 					{#if gateFailed}
-						<p class="aq-small warnline">A gate failed: some controls are not explained by the drives, or the plant is nearly singular on some lines. Exclude a control (it stays measured, as a monitor), override in your own words, or change the setup and run again.</p>
+						<p class="aq-small warnline">A gate failed: some controls are not explained by the drives, or on some lines two drives move the controls nearly alike. Exclude a control (it stays measured, as a monitor), override in your own words, or change the setup and run again.</p>
 					{/if}
 					{#if gates?.coherence?.length}
 						<table class="aq-table compact" data-testid="predict-gate-controls">
@@ -219,7 +219,7 @@
 					<section class="aq-panel" aria-labelledby="pa-title" data-testid="predict-accel">
 						<div class="aq-head">
 							<h2 id="pa-title">Shaker Acceleration</h2>
-							<span class="aq-sub">Predicted at full level from the identified plant and the predicted drive</span>
+							<span class="aq-sub">Predicted at full level from the FRF identified and the predicted drive</span>
 						</div>
 						<table class="aq-table">
 							<thead><tr><th>Drive</th><th>Read at</th><th class="num">Predicted</th><th>Shaker</th></tr></thead>
@@ -273,7 +273,7 @@
 					</p>
 					{#if moreControls && !p.has_achievable}
 						<p class="aq-small note" data-testid="predict-achievable">
-							There are more controls than drives, so the shakers can reach only part of the reference: what the drives can produce at the controls, through the identified plant. The error above is measured against the whole reference, so a control the drives cannot reach shows the part left over. Coherence and phase between controls follow from the drives, and may not match the reference's.
+							There are more controls than drives, so the shakers can reach only part of the reference: what the drives can produce at the controls, through the FRF identified. The error above is measured against the whole reference, so a control the drives cannot reach shows the part left over. Coherence and phase between controls follow from the drives, and may not match the reference's.
 						</p>
 					{/if}
 				</section>
@@ -282,7 +282,7 @@
 					<section class="aq-panel" aria-labelledby="ar-title" data-testid="predict-achievable">
 						<div class="aq-head">
 							<h2 id="ar-title">Achievable Reference</h2>
-							<span class="aq-sub">What the drives can reach of the reference, through the identified plant</span>
+							<span class="aq-sub">What the drives can reach of the reference, through the FRF identified</span>
 							<span class="aq-spacer"></span>
 							{#if labels.length > 8}
 								<button class="btn ghost" disabled={achFirst === 0} onclick={() => (mimo.predictFirst = Math.max(0, achFirst - 8))}>Previous Eight</button>
@@ -319,7 +319,7 @@
 				<section class="aq-panel" aria-labelledby="pl-title" data-testid="predict-law">
 					<div class="aq-head">
 						<h2 id="pl-title">The Law</h2>
-						<span class="aq-sub num">Prediction {p.iteration}, {p.law.name} {p.law.version}</span>
+						<span class="aq-sub num">{p.iteration > 1 ? `Predicted ${p.iteration} times, ` : ''}{p.law.name} {p.law.version}</span>
 					</div>
 					<div class="sel">
 						<label for="pl-law" class="lbl">Law</label>
@@ -363,7 +363,7 @@
 					{/if}
 				</section>
 
-				<MimoModelStore {mimo} />
+				<ModelStore model={mimo.model} />
 			</div>
 		</div>
 	{/if}

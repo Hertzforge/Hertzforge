@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod law_check;
+pub mod model;
 pub mod record;
 pub mod run;
 pub mod subscribe;
@@ -12,6 +13,8 @@ pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};
 use crate::random::run::LogEntry;
+use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use run::{Cmd, RunShared};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Mutex};
@@ -28,6 +31,8 @@ pub struct MixedRun {
     pub id: String,
     /// The configuration as accepted, for `mixed.reset` and `mixed.config`.
     pub config: Value,
+    /// The channel table as it was when the run was configured.
+    table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: Value,
     /// The configuration as parsed.
@@ -45,6 +50,7 @@ impl MixedRun {
     pub fn new(
         id: String,
         config: Value,
+        table: ChannelTable,
         derived: Value,
         wire: Arc<config::WireMixed>,
         core: Arc<hertzforge_mixed::MixedConfig>,
@@ -55,6 +61,7 @@ impl MixedRun {
         MixedRun {
             id,
             config,
+            table,
             derived,
             wire,
             core,
@@ -108,6 +115,57 @@ impl MixedRun {
         };
         tx.send(cmd)
             .map_err(|_| MethodError::internal(format!("run {} is no longer running", self.id)))
+    }
+}
+
+impl ModelSlot for MixedRun {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
+        Arc::new(model::Setup {
+            article: self.wire.article.clone(),
+            core: self.core.clone(),
+            fs_hz: self.wire.fs_hz(),
+        })
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
+    }
+
+    fn own(&self) -> Option<Arc<stored_model::Own>> {
+        self.shared.own()
+    }
+
+    fn model(&self) -> Option<Arc<Value>> {
+        self.view().model.clone()
+    }
+
+    fn may_load(&self) -> bool {
+        use crate::random::view::State;
+        matches!(self.view().state, State::Configured | State::Blocked)
+    }
+
+    fn wrong_state(&self, verb: &str) -> MethodError {
+        wrong_state(&self.view(), verb)
+    }
+
+    fn state_json(&self) -> Value {
+        view::state_json(Some(&self.view()))
+    }
+
+    fn send_model(&self, cmd: ModelCmd) -> Result<(), MethodError> {
+        self.send(Cmd::Model(cmd))
+    }
+
+    fn log(&self) -> &dyn RunLog {
+        &*self.shared
+    }
+
+    fn tell(&self) {
+        self.shared.tell();
     }
 }
 

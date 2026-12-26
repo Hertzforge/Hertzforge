@@ -31,6 +31,7 @@ pub mod record;
 pub mod reference;
 pub mod setup;
 pub mod sim;
+pub mod stored;
 pub mod view;
 
 use crate::protocol::MethodError;

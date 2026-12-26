@@ -55,6 +55,8 @@ import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, 
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
 import { toRefusal, type Refusal } from './words';
+import { StoredModel, type ModelHost } from './model/storedModel.svelte';
+import type { RandomModelStatus } from '$lib/protocol/mimo';
 import type { ChannelsApplyResult, ProjectChannelTable, ProjectSummary, RestoredTable, TableSource } from '$lib/protocol/types';
 import { fileSource, whatChanges } from './tableHome';
 
@@ -307,6 +309,9 @@ export class AcquireState {
 	live = $state.raw<RandomLiveHead | null>(null);
 	log = $state.raw<LogEntry[]>([]);
 
+	/** A run started from a stored model: what is entered, what the service said, and its verbs. */
+	readonly model: StoredModel;
+
 	// ---- view -------------------------------------------------------------------------------
 	/** The workspace's open section; kept here so it survives moving between workspaces. */
 	tab = $state<AcquireTab>('station');
@@ -367,6 +372,7 @@ export class AcquireState {
 			// under it, and a reconnect reads the session before it would present it.
 			adoptSession: (s) => this.setSession(s)
 		});
+		this.model = new StoredModel(this.modelHost());
 		control.on(T.session, (d) => this.onSession(d as unknown as SessionChanged));
 		control.on(T.station, (d) => this.onStations(d as unknown as StationList));
 		control.on(T.channels, (d) => this.onTable(d as unknown as ChannelTable));
@@ -374,6 +380,71 @@ export class AcquireState {
 		control.on(T.live, (d) => this.onLive(d as unknown as RandomLiveHead));
 		control.on(T.data, (d) => this.onLive(d as unknown as RandomLiveHead));
 		control.on(T.log, (d) => this.onLog(d as unknown as RandomLogEvent));
+	}
+
+
+	/** What a stored model needs of this store (`model/storedModel.svelte.ts`). */
+	private modelHost(): ModelHost {
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
+		return {
+			prefix: 'random',
+			draftKey: 'hertzforge.acquire.random.model.v1',
+			storage: self.localStore,
+			drafts: self.drafts,
+			acq: self,
+			startAtLevel: true,
+			afterInCompare: true,
+			takesRecent: true,
+			storeWhy: null,
+			modeNote: null,
+			places: { source: 'on the Control & Limits tab', article: 'on the Profile & Schedule tab' },
+			get status() {
+				return self.run;
+			},
+			get connected() {
+				return self.connected;
+			},
+			get isController() {
+				return self.isController;
+			},
+			get locked() {
+				return self.locked;
+			},
+			get busy() {
+				return self.busy;
+			},
+			get refusal() {
+				return self.refusal;
+			},
+			get setupDiffers() {
+				return self.setupStatus !== 'applied' || self.tableDirty;
+			},
+			get applyWhy() {
+				const n = self.setupErrorCount;
+				return self.pending ?? (n > 0 ? `Fix the ${n === 1 ? 'error' : `${n} errors`} in the setup first.` : null);
+			},
+			get article() {
+				return self.setup.record.article;
+			},
+			get drives() {
+				return self.rows.filter((r) => r.enabled && r.role === 'drive').slice(0, 1).map((r) => ({ index: r.index, description: r.description }));
+			},
+			get manual() {
+				return self.setup.schedule.mode === 'manual';
+			},
+			get review() {
+				return self.setup.control.review_after_sysid;
+			},
+			oneControl: false,
+			stop: () => self.stop(),
+			act: (verb, method, params) => self.act(verb, method, params),
+			applyForModel: async () => (!self.tableDirty || (await self.applyTable())) && (await self.apply()),
+			take: (s) => self.onState(s as RandomState),
+			setModel: (model) => {
+				if (self.run) self.run = { ...self.run, model: model as RandomModelStatus };
+			}
+		};
 	}
 
 	// =========================================================================================
@@ -548,7 +619,8 @@ export class AcquireState {
 			setup: this.setupStatus,
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
-			pending: this.pending
+			pending: this.pending,
+			model: this.model.gate
 		};
 	}
 
@@ -591,6 +663,7 @@ export class AcquireState {
 				void JSON.stringify($state.snapshot(this.rows));
 				untrack(() => this.scheduleTableCheck());
 			});
+			this.model.watch();
 			$effect(() => {
 				void this.setupKey;
 				const snapshot = $state.snapshot(this.setup);
@@ -1546,6 +1619,7 @@ export class AcquireState {
 		// When a run starts driving, the live view comes forward once.
 		const driving = (x: RandomState | null) => !!x && (x.state === 'running' || x.state === 'review' || x.state === 'stopping');
 		if (driving(s) && (!driving(prev) || prev?.run_id !== s.run_id)) this.tab = 'live';
+		this.model.onState(prev, s);
 	}
 
 	private onLive(l: RandomLiveHead) {
@@ -1579,7 +1653,10 @@ export class AcquireState {
 
 	async start(): Promise<boolean> {
 		const res = await this.act<RandomState>('Start', 'random.start');
-		if (res) this.onState(res);
+		if (res) {
+			this.onState(res);
+			this.model.started();
+		}
 		return !!res;
 	}
 

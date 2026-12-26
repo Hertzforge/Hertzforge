@@ -69,7 +69,8 @@ export const EXPLORER_STOP_WORDS: Record<ExplorerStopCause, string> = {
 export const EXPLORER_TRIP_WORDS: Record<ExplorerTrip['kind'], string> = {
 	watchdog: 'Input Abort Limit',
 	drive_vpk: 'Drive Over the Ceiling',
-	limit: 'Motion Limit'
+	limit: 'Motion Limit',
+	input_overload: 'Input Overload'
 };
 
 const AXIS_UNIT: Record<string, string> = { accel: 'g', velocity: 'in/s', displacement: 'mil' };
@@ -171,6 +172,8 @@ export function explorerTripFacts(trip: ExplorerTrip): { label: string; value: s
 			const unit = AXIS_UNIT[trip.axis] ?? '';
 			return [at, { label: 'Channel', value: String(trip.channel) }, { label: AXIS_WORD[trip.axis] ?? trip.axis, value: `${num(trip.value)} ${unit}`.trim() }, { label: 'Limit', value: `${num(trip.limit)} ${unit}`.trim() }];
 		}
+		case 'input_overload':
+			return [at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: num(trip.value) }, { label: 'Overloads at', value: num(trip.limit) }];
 		case 'drive_vpk':
 			return [at, { label: 'Sample', value: vpk(trip.vpk) }, { label: 'Ceiling', value: vpk(trip.ceiling_vpk) }];
 	}

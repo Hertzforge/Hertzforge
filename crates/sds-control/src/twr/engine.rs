@@ -22,12 +22,16 @@ use crate::shock::config::LawFacts;
 use crate::shock::record::{IdentRecord, ShotRecording, StationFacts};
 use crate::shock::view::sig;
 use crate::station::{self, class_name, NiScanner, StationPlan};
+use hertzforge_article_model::{delay, C64};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
+use hertzforge_dsp::check_burst::{self, BurstEnd, BurstNow, CheckBurst, StoredResponse};
 use hertzforge_twr::control::PlayKind;
 use hertzforge_twr::grid::rfft_half;
 use hertzforge_twr::player::{BackendReferencePlayer, LagSource, PlayProgress, SampleRing};
 use hertzforge_twr::service::Advanced;
-use hertzforge_twr::{TripKind, TwrError, TwrLawFactory, TwrService, TwrState, TwrTrip};
+use hertzforge_twr::{
+    Excitation, TripKind, TwrError, TwrLawFactory, TwrService, TwrState, TwrTrip,
+};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -110,6 +114,15 @@ pub enum Identified {
     },
 }
 
+/// What one part of a check burst came to.
+pub enum BurstPart {
+    /// Played; there is more to play.
+    On,
+    Over(BurstEnd),
+    /// The run went no further: held, or ended by a protection.
+    Stopped(Identified),
+}
+
 /// How proceeding ended.
 pub enum Proceeded {
     Ready(Option<Prediction>),
@@ -164,6 +177,31 @@ pub trait TwrEngine: Send {
     fn arm(&mut self, plan: ArmPlan) -> Result<ArmOutcome, MethodError>;
     /// Identification: one cancellable play.
     fn identify(&mut self) -> Result<Identified, MethodError>;
+    /// What the identification measured, for a model to be stored from.
+    fn identified(&self) -> Option<Arc<check_burst::Identified>> {
+        None
+    }
+    /// Set up a check burst from a stored model's response. Nothing is driven.
+    fn begin_check_burst(&mut self, _model: &StoredResponse) -> Result<(), MethodError> {
+        Err(fault("this engine plays no check burst"))
+    }
+    /// Where the burst that is playing has come to.
+    fn burst_now(&self) -> Option<BurstNow> {
+        None
+    }
+    /// The burst's next part: one cancellable play.
+    fn check_burst_step(&mut self) -> Result<BurstPart, MethodError> {
+        Err(fault("this engine plays no check burst"))
+    }
+    /// Take a stored model's response in place of the identification, by what `burst`
+    /// measured of the setup.
+    fn adopt_model(
+        &mut self,
+        _model: &StoredResponse,
+        _burst: &CheckBurst,
+    ) -> Result<Identified, MethodError> {
+        Err(fault("this engine takes no stored model"))
+    }
     /// Build the law and seed it.
     fn proceed(&mut self) -> Result<Proceeded, MethodError>;
     /// One play at the present level: a correction play, or a playback play once
@@ -410,15 +448,85 @@ impl ServiceEngine {
         }
     }
 
+    /// What an identification, a check burst or a model taken came to, by the state the
+    /// controller is left in.
+    fn came_of(&mut self, r: Result<Advanced, TwrError>) -> Result<Identified, MethodError> {
+        self.forward_log();
+        let review = self
+            .cfg
+            .as_deref()
+            .ok_or_else(|| fault("the run is not armed"))?
+            .review;
+        let state = self.svc()?.state();
+        match (r, state) {
+            (r, TwrState::CoherenceHold) => {
+                let min = self
+                    .svc
+                    .as_ref()
+                    .map_or(0.0, |s| s.config().sysid.min_mean_coherence);
+                // The core keeps no estimate at the hold; its refusal says the mean
+                // it measured, which the hold's facts carry.
+                let mut facts = self.ident_facts(false);
+                if let (Some(f), Err(e)) = (facts.as_mut(), &r) {
+                    if f.coherence_mean.is_nan() {
+                        if let Some(m) = held_coherence(&e.to_string()) {
+                            f.coherence_mean = m;
+                        }
+                    }
+                }
+                Ok(Identified::Held {
+                    facts,
+                    message: if self.svc()?.burst_drive().is_some() {
+                        format!(
+                            "The stored model and its check burst did not reach the \
+                             identification's coherence ({} in-band mean); check the response \
+                             path, then reset.",
+                            num(min)
+                        )
+                    } else {
+                        format!(
+                            "Identification did not reach its coherence ({} in-band mean); raise \
+                             its drive or its length, or check the response path, then reset.",
+                            num(min)
+                        )
+                    },
+                })
+            }
+            (Err(TwrError::Cancelled { .. }), _) | (_, TwrState::Stopped) => {
+                // The run thread ends the run on its signal.
+                Err(fault("identification was stopped"))
+            }
+            (_, TwrState::Aborted) => Ok(Identified::Ended {
+                facts: self.ident_facts(false),
+                end: self
+                    .ended()
+                    .ok_or_else(|| fault("the run ended without a reason"))?,
+            }),
+            (Err(e), _) => Err(fault(e)),
+            (Ok(Advanced::SysId { .. }), _) => Ok(Identified::Done {
+                facts: self
+                    .ident_facts(true)
+                    .ok_or_else(|| fault("identification left no facts"))?,
+                review,
+            }),
+            (Ok(other), s) => Err(fault(format!("identification ended in {s:?} ({other:?})"))),
+        }
+    }
+
     fn ident_facts(&self, passed: bool) -> Option<IdentFacts> {
         let svc = self.svc.as_ref()?;
         let cfg = svc.config();
         let st = svc.status();
         let fs = st.actual_fs_hz.unwrap_or(svc.grid().fs_hz);
-        let peak = {
-            let mut x = cfg.sysid.build_excitation(fs);
-            cfg.limits.apply_drive_clip(&mut x);
-            x.iter().fold(0.0f64, |m, &v| m.max(v.abs()))
+        // With a stored model, what its check burst played.
+        let (excitation, drive_rms, peak) = match svc.burst_drive() {
+            Some((rms, peak)) => (Excitation::Random, rms, peak),
+            None => {
+                let mut x = cfg.sysid.build_excitation(fs);
+                cfg.limits.apply_drive_clip(&mut x);
+                let peak = x.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
+                (cfg.sysid.excitation, cfg.sysid.drive_rms, peak)
+            }
         };
         let lag = svc.lag_frames();
         let source = match svc.lag_provenance() {
@@ -426,8 +534,8 @@ impl ServiceEngine {
             _ => "derived",
         };
         Some(IdentFacts {
-            excitation: excitation_name(cfg.sysid.excitation),
-            drive_vrms: cfg.sysid.drive_rms,
+            excitation: excitation_name(excitation),
+            drive_vrms: drive_rms,
             drive_vpk: peak,
             coherence_mean: st.sysid_mean_coherence.unwrap_or(f64::NAN),
             min_mean_coherence: cfg.sysid.min_mean_coherence,
@@ -663,6 +771,14 @@ pub fn end_of_trip(t: &TwrTrip, message: String) -> EngineEnd {
                 consecutive: 1,
             }),
         ),
+        TripKind::InputOverload(o) => (
+            "aborted",
+            trip(TripFacts::InputOverload {
+                channel: o.channel,
+                value: o.value,
+                limit: o.limit,
+            }),
+        ),
         TripKind::NoResponse => ("fault", None),
     };
     EngineEnd {
@@ -888,60 +1004,77 @@ impl TwrEngine for ServiceEngine {
     }
 
     fn identify(&mut self) -> Result<Identified, MethodError> {
-        let review = self
-            .cfg
-            .as_deref()
-            .ok_or_else(|| fault("the run is not armed"))?
-            .review;
         self.ctx.progress.start(0);
         let r = self.svc()?.advance();
         self.ctx.progress.end();
+        self.came_of(r)
+    }
+
+    fn identified(&self) -> Option<Arc<check_burst::Identified>> {
+        self.svc.as_ref()?.identified().cloned()
+    }
+
+    fn begin_check_burst(&mut self, model: &StoredResponse) -> Result<(), MethodError> {
+        let r = self.svc()?.begin_check_burst(model);
         self.forward_log();
-        let state = self.svc()?.state();
-        match (r, state) {
-            (r, TwrState::CoherenceHold) => {
-                let min = self
-                    .svc
-                    .as_ref()
-                    .map_or(0.0, |s| s.config().sysid.min_mean_coherence);
-                // The core keeps no estimate at the hold; its refusal says the mean
-                // it measured, which the hold's facts carry.
-                let mut facts = self.ident_facts(false);
-                if let (Some(f), Err(e)) = (facts.as_mut(), &r) {
-                    if f.coherence_mean.is_nan() {
-                        if let Some(m) = held_coherence(&e.to_string()) {
-                            f.coherence_mean = m;
-                        }
-                    }
-                }
-                Ok(Identified::Held {
-                    facts,
-                    message: format!(
-                        "Identification did not reach its coherence ({} in-band mean); raise its \
-                         drive or its length, or check the response path, then reset.",
-                        num(min)
-                    ),
-                })
+        r.map_err(|e| {
+            let words = format!(
+                "The check burst was not played: {}.",
+                crate::stored_model::not_begun(e)
+            );
+            MethodError::named(ErrorCode::Refused, "wrong_state", words)
+        })
+    }
+
+    fn burst_now(&self) -> Option<BurstNow> {
+        self.svc.as_ref()?.burst_now()
+    }
+
+    fn check_burst_step(&mut self) -> Result<BurstPart, MethodError> {
+        self.ctx.progress.start(0);
+        let r = self.svc()?.check_burst_step();
+        self.ctx.progress.end();
+        self.forward_log();
+        match r {
+            Ok(Some(end)) => Ok(BurstPart::Over(end)),
+            Ok(None)
+                if matches!(
+                    self.svc()?.state(),
+                    TwrState::Configured | TwrState::Complete
+                ) =>
+            {
+                Ok(BurstPart::On)
             }
-            (Err(TwrError::Cancelled { .. }), _) | (_, TwrState::Stopped) => {
-                // The run thread ends the run on its signal.
-                Err(fault("identification was stopped"))
+            Ok(None) => {
+                let ended = Advanced::Terminal(self.svc()?.state());
+                self.came_of(Ok(ended)).map(BurstPart::Stopped)
             }
-            (_, TwrState::Aborted) => Ok(Identified::Ended {
-                facts: self.ident_facts(false),
-                end: self
-                    .ended()
-                    .ok_or_else(|| fault("the run ended without a reason"))?,
-            }),
-            (Err(e), _) => Err(fault(e)),
-            (Ok(Advanced::SysId { .. }), _) => Ok(Identified::Done {
-                facts: self
-                    .ident_facts(true)
-                    .ok_or_else(|| fault("identification left no facts"))?,
-                review,
-            }),
-            (Ok(other), s) => Err(fault(format!("identification ended in {s:?} ({other:?})"))),
+            Err(e) => self.came_of(Err(e)).map(BurstPart::Stopped),
         }
+    }
+
+    fn adopt_model(
+        &mut self,
+        model: &StoredResponse,
+        burst: &CheckBurst,
+    ) -> Result<Identified, MethodError> {
+        let svc = self.svc()?;
+        let (lo, hi) = svc.identification_band();
+        let df = burst.spectra.df_hz;
+        let freqs: Vec<f64> = (lo..hi).map(|l| l as f64 * df).collect();
+        let band = |h: &[(f64, f64)]| -> Vec<C64> {
+            h[lo..hi].iter().map(|v| C64::new(v.0, v.1)).collect()
+        };
+        let later = delay::fit(
+            &freqs,
+            df,
+            &band(&model.h[0]),
+            &band(&burst.spectra.response(0).0),
+            1,
+        )
+        .map_or(0.0, |f| f.fitted_s);
+        let r = svc.adopt_model(model, burst, later);
+        self.came_of(r)
     }
 
     fn proceed(&mut self) -> Result<Proceeded, MethodError> {

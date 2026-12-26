@@ -74,12 +74,12 @@ impl Backend for Recording {
     }
 }
 
-fn table() -> ChannelTable {
+fn table(range: f64) -> ChannelTable {
     let mut t = ChannelTable::new();
     let mut c = Channel::new(1);
     c.role = ChannelRole::Control;
     c.units = Units::AccelG;
-    c.range_max = 10.0;
+    c.range_max = range;
     t.channels.push(c);
     let mut d = Channel::new(2);
     d.role = ChannelRole::Drive;
@@ -94,6 +94,10 @@ struct Rig {
 }
 
 fn rig(freq_oct_per_s: f64, drive_db_per_s: f64) -> Rig {
+    rig_in_range(freq_oct_per_s, drive_db_per_s, 10.0)
+}
+
+fn rig_in_range(freq_oct_per_s: f64, drive_db_per_s: f64, range: f64) -> Rig {
     let drive = Arc::new(Mutex::new(Vec::new()));
     let plant = hertzforge_hal_sim::SimConfig::new()
         .sample_rate_hz(FS)
@@ -117,7 +121,7 @@ fn rig(freq_oct_per_s: f64, drive_db_per_s: f64) -> Rig {
     };
     let mut svc = ExplorerHostService::new(
         cfg,
-        table(),
+        table(range),
         Box::new(Recording {
             inner: Box::new(plant),
             drive: drive.clone(),
@@ -272,6 +276,31 @@ fn explorer_a_sample_over_the_ceiling_aborts_drive_vpk() {
     assert!(end.reason.contains("ceiling"), "{}", end.reason);
     // It ends before the drive could reach 0.8 V: at the first sample past 0.5 V.
     assert!(trip.vpk < 0.52, "{trip:?}");
+}
+
+/// The station gives 1 g per volt, and the control row's range is 0.3 g.
+#[test]
+fn explorer_an_input_overload_aborts_and_names_the_channel() {
+    let mut r = rig_in_range(1.0, 60.0, 0.3);
+    r.at_level(0.28);
+    r.passes(20);
+    assert!(!r.passes(1).state.is_terminal(), "under 98 % of the range");
+    r.svc.set_amplitude_vpk(0.5).unwrap();
+    let st = r.until(2_000, |st| st.state.is_terminal());
+    assert_eq!(st.state, RunState::Aborted);
+    let end = st.end.expect("an end record");
+    let o = end.overload.expect("the overload");
+    assert_eq!(o.channel, 1);
+    assert!(
+        (o.limit - 0.294).abs() < 1e-9 && o.value >= o.limit,
+        "{o:?}"
+    );
+    assert!(o.value < 0.31, "at the first sample over: {o:?}");
+    assert!(end.reason.contains("channel 1"), "{}", end.reason);
+    // Nothing is played after it.
+    let played = r.drive().len();
+    r.passes(5);
+    assert_eq!(r.drive().len(), played);
 }
 
 #[test]

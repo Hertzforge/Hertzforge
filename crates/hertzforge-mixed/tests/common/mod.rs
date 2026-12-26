@@ -3,7 +3,10 @@
 
 use hertzforge_breakpoints::{BreakpointRow, BreakpointTable};
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
-use hertzforge_hal_sim::SimConfig;
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+};
+use hertzforge_hal_sim::{SimBackend, SimConfig};
 use hertzforge_mixed::{
     parts::{
         BandWidth, FloorPart, MixedIdentification, MixedLawChoice, MixedLimits, NarrowbandPart,
@@ -12,6 +15,8 @@ use hertzforge_mixed::{
     MixedConfig, MixedService,
 };
 use hertzforge_random::service::config::{ControlSet, LevelSchedule};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// The run's rate, Hz.
 pub const FS: f64 = 4096.0;
@@ -39,18 +44,25 @@ pub fn table() -> ChannelTable {
 /// The lagged resonant plant every closed-loop test states: one mode at
 /// [`FN`] Hz, Q [`Q`], feedthrough 1, noise 1e-4, [`DELAY`] frames of
 /// transport delay.
-pub fn station(delay: usize) -> Box<dyn hertzforge_hal::Backend> {
-    Box::new(
-        SimConfig::new()
-            .sample_rate_hz(FS)
-            .resonance(FN, Q)
-            .feedthrough(1.0)
-            .noise_level(1e-4)
-            .transport_delay_samples(delay)
-            .shared_clock(true)
-            .seed(0x4D49_5845)
-            .build(),
-    )
+pub fn station(delay: usize) -> Box<dyn Backend> {
+    Box::new(sim(delay))
+}
+
+fn sim(delay: usize) -> SimBackend {
+    SimConfig::new()
+        .sample_rate_hz(FS)
+        .resonance(FN, Q)
+        .feedthrough(1.0)
+        .noise_level(1e-4)
+        .transport_delay_samples(delay)
+        .shared_clock(true)
+        .seed(0x4D49_5845)
+        .build()
+}
+
+/// [`station`], tapped.
+pub fn tapped(spike_at: Option<usize>) -> (Tapped, Taps) {
+    Tapped::new(sim(DELAY), spike_at)
 }
 
 pub fn floor(level: f64) -> Part {
@@ -191,4 +203,99 @@ pub fn run_for(s: &mut MixedService, seconds: f64) -> bool {
         }
     }
     true
+}
+
+/// Every sample of drive a station takes, in order, how many frames it has given, and the
+/// frame it takes no more drive after (0: it always does).
+#[derive(Clone, Default)]
+pub struct Taps {
+    pub drive: Arc<Mutex<Vec<f32>>>,
+    pub read: Arc<AtomicUsize>,
+    pub gone_at: Arc<AtomicUsize>,
+}
+
+/// A simulated station whose drive is recorded, with a spike on its input
+/// at one frame when asked.
+pub struct Tapped {
+    inner: SimBackend,
+    taps: Taps,
+    spike_at: Option<usize>,
+}
+
+impl Tapped {
+    pub fn new(inner: SimBackend, spike_at: Option<usize>) -> (Self, Taps) {
+        let taps = Taps::default();
+        let tapped = Tapped {
+            inner,
+            taps: taps.clone(),
+            spike_at,
+        };
+        (tapped, taps)
+    }
+}
+
+impl Backend for Tapped {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let gone_at = self.taps.gone_at.load(Ordering::Relaxed);
+        if gone_at > 0 && self.taps.read.load(Ordering::Relaxed) >= gone_at {
+            return Err(HalError::NotConnected);
+        }
+        let n = self.inner.write_drive(drive)?;
+        self.taps
+            .drive
+            .lock()
+            .unwrap()
+            .extend_from_slice(&drive[..n]);
+        Ok(n)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        let r = self.inner.read_input(out)?;
+        if let InputRead::Frames(n) = r {
+            let at = self
+                .spike_at
+                .and_then(|at| at.checked_sub(self.taps.read.load(Ordering::Relaxed)));
+            if let Some(at) = at.filter(|at| *at < n) {
+                out[at] = f32::MAX;
+            }
+            self.taps.read.fetch_add(n, Ordering::Relaxed);
+        }
+        Ok(r)
+    }
 }

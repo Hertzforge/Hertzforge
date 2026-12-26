@@ -49,6 +49,7 @@ export const MSINE_TRIP_WORDS: Record<MimoSineTrip['kind'], string> = {
 	limit_channel: 'Limit Channel Abort',
 	drive_vpk: 'Drive Abort',
 	watchdog: 'Input Watchdog',
+	input_overload: 'Input Overload',
 	oscillator_range: 'Frequency Out of Range',
 	divergence: 'A Guard Bound Without a Break',
 	law_fault: 'Control Law Stop'
@@ -73,9 +74,10 @@ const num = (v: number, sig = 4) => formatNumber(v, sig);
 
 /** The trip's facts as labeled values. */
 export function msineTripFacts(trip: MimoSineTrip): { label: string; value: string }[] {
+	// An identification that an overload ended was at no frequency or level yet.
 	const at = [
-		{ label: 'At', value: hz(trip.at_hz) },
-		{ label: 'Level', value: db(trip.at_level_db) }
+		...(trip.at_hz === null ? [] : [{ label: 'At', value: hz(trip.at_hz) }]),
+		...(trip.at_level_db === null ? [] : [{ label: 'Level', value: db(trip.at_level_db) }])
 	];
 	switch (trip.kind) {
 		case 'abort_band':
@@ -90,6 +92,8 @@ export function msineTripFacts(trip: MimoSineTrip): { label: string; value: stri
 			return [...at, { label: 'Drive', value: String(trip.channel) }, { label: 'Played', value: `${num(trip.vpk)} V pk` }, { label: 'Drive abort', value: `${num(trip.abort_vpk)} V pk` }];
 		case 'watchdog':
 			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: `${num(trip.value)} ${trip.axis}`.trim() }, { label: 'Limit', value: `${num(trip.limit)} ${trip.axis}`.trim() }];
+		case 'input_overload':
+			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: num(trip.value) }, { label: 'Overloads at', value: num(trip.limit) }];
 		case 'oscillator_range':
 			return [...at, { label: 'Asked for', value: hz(trip.requested_hz) }, { label: 'Rate', value: `${num(trip.fs_hz, 6)} Hz` }];
 		case 'divergence':

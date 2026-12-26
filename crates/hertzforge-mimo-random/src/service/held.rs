@@ -7,22 +7,13 @@
 //! identification has. A held model is never updated by the loop, and it changes no
 //! limit: the ceilings, the aborts, the gates and the change caps read the setup.
 
+use super::burst::{band_rms, burst_frames, burst_plan, limit_reached, BurstPlan};
 use super::*;
+pub(super) use hertzforge_dsp::check_burst::CHECK_BURST_MIN_FRAMES;
+use hertzforge_dsp::check_burst::{peak_of, BurstLimit, BurstNow};
 
-/// How long the check burst records, seconds.
-pub const CHECK_BURST_S: f64 = 40.0;
-/// The fewest Welch frames the burst records, and the fewest for each drive.
-pub const CHECK_BURST_MIN_FRAMES: usize = 16;
+/// The fewest Welch frames the burst records for each drive, beyond the fewest of any burst.
 pub const CHECK_BURST_FRAMES_PER_DRIVE: usize = 4;
-/// The burst rises to its level in these steps, dB below it, one segment each. The
-/// response is looked at after each step before the next one. On a station that holds a
-/// segment or more, a step is played until a segment is a response to it.
-pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
-/// A response this many dB over what the model predicts at a step and its own noise floor
-/// together ends the burst, whichever of the two is larger. The floor is what the channel,
-/// a control or a limit, read over the band with the drives off, right after the run was
-/// armed, so noise by itself does not end one.
-pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
 
 /// The level a start at level begins at, dB.
 pub const START_AT_LEVEL_DB: f64 = -6.0;
@@ -50,8 +41,10 @@ fn worst_share(
     (worst.0 as f64 / (band.1 - band.0).max(1) as f64, worst.1)
 }
 
-/// Whether a response ends the burst: see [`CHECK_BURST_MARGIN_DB`]. All three are rms over
-/// the band.
+/// Whether a response ends the burst: it is [`CHECK_BURST_MARGIN_DB`] over what the model
+/// predicts at a step and its own noise floor together. The floor is what the channel read
+/// over the band with the drives off, right after the run was armed, so noise by itself does
+/// not end one. All three are rms over the band.
 fn over_prediction(measured: f64, predicted: f64, noise: f64) -> bool {
     let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
     measured > margin * predicted.hypot(noise)
@@ -73,6 +66,9 @@ pub struct CheckBurst {
     pub drive_rms: Vec<f64>,
     /// Each response's rms over the band at the burst's level, its own units.
     pub response_rms: Vec<f64>,
+    /// The largest value of each drive, volts, and of each response, its own units.
+    pub drive_peak: Vec<f64>,
+    pub response_peak: Vec<f64>,
     /// How long the drives played, the steps included, seconds.
     pub seconds: f64,
     /// The channels that clipped during the burst.
@@ -92,6 +88,19 @@ pub enum BurstEnd {
         step_db: f64,
         drive_rms: Vec<f64>,
         response_rms: Vec<f64>,
+        /// The largest value of each while the burst was at this step.
+        drive_peak: Vec<f64>,
+        response_peak: Vec<f64>,
+        seconds: f64,
+    },
+    /// A response reached a limit of the test, so the burst was cut there.
+    LimitReached {
+        limit: BurstLimit,
+        /// What the drives and each response were over the part that was cut, rms.
+        drive_rms: Vec<f64>,
+        response_rms: Vec<f64>,
+        drive_peak: Vec<f64>,
+        response_peak: Vec<f64>,
         seconds: f64,
     },
 }
@@ -105,6 +114,13 @@ pub(super) struct BurstRun {
     /// Segments left to play before one is a response to this step.
     unheard: usize,
     acc: Option<Estimate>,
+    /// What was measured at the present step or in the record so far, for the test's limits.
+    here: Option<Estimate>,
+    /// The largest values of the drives and the responses there.
+    drive_peak: Vec<f64>,
+    response_peak: Vec<f64>,
+    /// Each response's rms over the band in the last segment.
+    latest: Vec<f64>,
     /// How long the drives played, and how long of it is in the record.
     seconds: f64,
     recorded_s: f64,
@@ -162,12 +178,23 @@ impl MimoRandomService {
         }
     }
 
-    /// Set up a check burst. `frf` is the model's response, the controls then the
-    /// limit channels by the drives, a number on every line of the band; `vrms` is
-    /// what each drive played over the band when the model was measured. The burst
-    /// plays that, or less: the level is lowered until the model predicts the controls
-    /// no higher than the setup's identification level and each drive is within its
-    /// identification limit. It is never raised.
+    /// How loud a check burst from the model's response is: [`burst_plan`].
+    pub fn check_burst_plan(
+        &self,
+        frf: &MatrixStack,
+        vrms: &[f64],
+    ) -> Result<BurstPlan, MimoError> {
+        burst_plan(&self.cfg, &self.loop_cfg, frf, vrms)
+    }
+
+    /// The drive this station holds ahead of its inputs, frames; 0 before the run is armed.
+    pub fn held_frames(&self) -> usize {
+        self.plant_loop.as_ref().map_or(0, |p| p.held_frames())
+    }
+
+    /// Set up a check burst, as loud as [`burst_plan`] says. `frf` is the model's response,
+    /// the controls then the limit channels by the drives, a number on every line of the
+    /// band; `vrms` is what each drive played over the band when the model was measured.
     pub fn begin_check_burst(&mut self, frf: &MatrixStack, vrms: &[f64]) -> Result<(), MimoError> {
         if !self.burst_may_play() {
             return Err(MimoError::BadState(format!(
@@ -176,84 +203,53 @@ impl MimoRandomService {
                 self.state
             )));
         }
-        let n = self.n_c + self.n_l;
-        if frf.dims() != (self.lines, n, self.n_d) || vrms.len() != self.n_d {
-            return Err(MimoError::Blocked(
-                "the model does not fit this test's grid or channels".into(),
-            ));
-        }
-        let mut g_dd = HermitianStack::zeros(self.lines, self.n_d);
-        let bw = (self.band.1 - self.band.0) as f64 * self.df_hz;
-        for line in self.band.0..self.band.1 {
-            for (k, v) in vrms.iter().enumerate() {
-                g_dd.set(line, k, k, C64::new(v * v / bw, 0.0));
-            }
-        }
-        let g_rr = la(pool::response_from_drive(frf, &g_dd, self.band))?;
-        let mut g_cc = HermitianStack::zeros(self.lines, self.n_c);
-        for line in self.band.0..self.band.1 {
-            for i in 0..self.n_c {
-                for j in i..self.n_c {
-                    g_cc.set(line, i, j, g_rr.get(line, i, j));
-                }
-            }
-        }
-        let level = self.level_vs_reference(&g_cc)?;
-        if !level.is_finite() {
-            return Err(MimoError::Blocked(
-                "the model predicts no response to its own drive, so no check burst can be made \
-                 from it"
-                    .into(),
-            ));
-        }
-        let mut gain =
-            10f64.powf((-self.cfg.identification.below_reference_db - level).min(0.0) / 20.0);
-        for (v, d) in vrms.iter().zip(&self.cfg.drives) {
-            if *v > 0.0 {
-                gain = gain.min(d.pretest_max_vrms / v);
-            }
-        }
-        let auto = hertzforge_sdm::linalg::diagonals(&g_rr);
-        let predicted = self.band_rms(&auto, n).iter().map(|r| r * gain).collect();
+        let plan = self.check_burst_plan(frf, vrms)?;
         // Clipping is judged for this burst alone.
         for o in &mut self.overloads {
             o.2 = false;
         }
         self.drive_discontinuity();
+        self.burst_s = 0.0;
         self.burst = Some(BurstRun {
-            vrms: vrms.iter().map(|v| v * gain).collect(),
-            predicted,
+            vrms: plan.drives.iter().map(|d| d.rms).collect(),
+            predicted: plan.burst.iter().map(|b| b.rms).collect(),
             step: 0,
             unheard: self.burst_behind(),
             acc: None,
+            here: None,
+            drive_peak: vec![0.0; self.n_d],
+            response_peak: vec![0.0; self.n_c + self.n_l],
+            latest: Vec::new(),
             seconds: 0.0,
             recorded_s: 0.0,
         });
         Ok(())
     }
 
+    /// Where the burst that is playing has come to, by its last segment.
+    pub fn burst_now(&self) -> Option<BurstNow> {
+        let run = self.burst.as_ref()?;
+        Some(BurstNow {
+            part: run.step,
+            seconds: run.seconds,
+            response_rms: run.latest.clone(),
+        })
+    }
+
+    /// What the last check burst begun has driven so far, seconds, also when it was cut short.
+    pub fn check_burst_seconds(&self) -> f64 {
+        self.burst_s
+    }
+
     /// Each column's rms over the band, from line-major spectral densities.
     pub(super) fn band_rms(&self, auto: &[f64], n: usize) -> Vec<f64> {
-        (0..n)
-            .map(|i| {
-                let p: f64 = (self.band.0..self.band.1)
-                    .map(|l| auto[l * n + i].max(0.0))
-                    .sum();
-                (p * self.df_hz).sqrt()
-            })
-            .collect()
+        band_rms(auto, n, self.band, self.df_hz)
     }
 
     /// The segments of a step that play before one is a response to it: by the lag, and by
     /// what the station says it holds, since the lag is not measured yet at the first step.
     fn burst_behind(&self) -> usize {
-        let held = self.plant_loop.as_ref().map_or(0, |p| p.held_frames());
-        self.segments_behind(held.max(self.lag_frames))
-    }
-
-    /// The Welch frames a burst records.
-    fn burst_frames(&self) -> usize {
-        CHECK_BURST_MIN_FRAMES.max(CHECK_BURST_FRAMES_PER_DRIVE * self.n_d)
+        self.segments_behind(self.held_frames().max(self.lag_frames))
     }
 
     /// Play one segment of the burst: a rising step, or a segment of the record.
@@ -275,18 +271,46 @@ impl MimoRandomService {
         }
         let factor = self.ident_factor(&vrms);
         let (seg, drives) = self.play(&factor, None)?;
-        run.seconds += self.loop_cfg.segment_seconds();
+        // One that was cut drove for what was read of it.
+        run.seconds += if seg.faulted.is_some() || seg.watchdog_trip.is_some() {
+            seg.frames_in as f64 / self.loop_cfg.fs_hz
+        } else {
+            self.loop_cfg.segment_seconds()
+        };
+        self.burst_s = run.seconds;
         let rms = Self::record_rms(&drives);
         if !self.segment_protections(&seg, &rms) {
             return Ok(None);
         }
         let e = self.estimate(&seg, &drives);
+        let n = self.n_c + self.n_l;
+        for (peak, x) in run.drive_peak.iter_mut().zip(&drives) {
+            *peak = peak.max(peak_of(x));
+        }
+        for (peak, x) in run.response_peak.iter_mut().zip(self.responses(&seg)) {
+            *peak = peak.max(peak_of(&x));
+        }
+        run.latest = self.band_rms(&e.auto, n);
+        // The level is under the test's, so the limits are read as at full level, and the
+        // burst is cut before it could end the run.
+        let here = merge(run.here.take(), e.clone());
+        if let Some(limit) = limit_reached(&self.cfg, &here, self.df_hz)? {
+            self.drive_discontinuity();
+            return Ok(Some(BurstEnd::LimitReached {
+                limit,
+                drive_rms: rms,
+                response_rms: self.band_rms(&here.auto, n),
+                drive_peak: run.drive_peak,
+                response_peak: run.response_peak,
+                seconds: run.seconds,
+            }));
+        }
+        run.here = Some(here);
         if !self.limit_aborts(&e, 0.0) {
             return Ok(None);
         }
-        let n = self.n_c + self.n_l;
         if let Some(step_db) = step_db {
-            let measured = self.band_rms(&e.auto, n);
+            let measured = run.latest.clone();
             let over = (0..n).find(|&i| {
                 let noise = self.noise_rms.get(i).copied().unwrap_or(0.0);
                 over_prediction(measured[i], run.predicted[i] * gain, noise)
@@ -306,6 +330,8 @@ impl MimoRandomService {
                     step_db,
                     drive_rms: rms,
                     response_rms: measured,
+                    drive_peak: run.drive_peak,
+                    response_peak: run.response_peak,
                     seconds: run.seconds,
                 }));
             }
@@ -313,6 +339,9 @@ impl MimoRandomService {
                 run.unheard -= 1;
             } else {
                 run.step += 1;
+                run.here = None;
+                run.drive_peak.fill(0.0);
+                run.response_peak.fill(0.0);
                 if run.step < CHECK_BURST_STEPS_DB.len() {
                     run.unheard = self.burst_behind();
                 }
@@ -322,7 +351,7 @@ impl MimoRandomService {
         }
         let acc = merge(run.acc.take(), e);
         run.recorded_s += self.loop_cfg.segment_seconds();
-        if acc.frames < self.burst_frames() || run.recorded_s < CHECK_BURST_S {
+        if acc.frames < burst_frames(self.n_d) || run.recorded_s < CHECK_BURST_S - 1e-6 {
             run.acc = Some(acc);
             self.burst = Some(run);
             return Ok(None);
@@ -359,6 +388,8 @@ impl MimoRandomService {
             lag_frames: self.lag_frames,
             drive_rms: rms,
             response_rms: self.band_rms(&acc.auto, n),
+            drive_peak: run.drive_peak,
+            response_peak: run.response_peak,
             seconds: run.seconds,
             overloaded,
             estimate: acc,

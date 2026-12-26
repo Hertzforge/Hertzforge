@@ -60,7 +60,9 @@ fn sim_host_path_drives_compensated_composite_and_passes_tolerance() {
         .build();
     // Fixture table: channel 0 is its Control row (deprecated outside tests).
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     backend.open().unwrap();
     let acq = hertzforge_hal::AcquisitionConfig::new(backend.caps().sample_rate_hz, 1);
     backend.configure(&table, &acq).unwrap();

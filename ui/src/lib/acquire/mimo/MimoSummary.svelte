@@ -29,7 +29,7 @@
 			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
 			counts: mimo.counts,
 			setupStatus: mimo.setupStatus,
-			model: mimo.model.source === 'model' ? { ready: mimo.modelReady || mimo.isLive } : null
+			model: mimo.model.draft.source === 'model' ? { ready: mimo.model.missing === null || mimo.isLive } : null
 		})
 	);
 	const missing = $derived(missingList(sections));

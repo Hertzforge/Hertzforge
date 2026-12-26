@@ -351,6 +351,7 @@ export type SrsTrip = { pulse: number; at_level_db: number | null } & (
 	| { kind: 'drive_vpk'; vpk: number; abort_vpk: number; predicted: boolean }
 	| { kind: 'accel'; predicted_g: number; limit_g: number }
 	| { kind: 'monitor'; channel: number; value: number; limit: number }
+	| { kind: 'input_overload'; channel: number; value: number; limit: number }
 	| { kind: 'not_converged'; limit: 'per_level' | 'run'; pulses: number }
 	| { kind: 'law_fault'; reason: SrsLawFaultReason; consecutive: number }
 );

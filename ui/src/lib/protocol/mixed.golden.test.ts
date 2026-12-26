@@ -8,8 +8,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { MimoModelEvent, MimoModelStoreParams, RandomModelAcknowledgeParams, RandomModelLoadParams } from './mimo';
 import { decodeFrame, encodeFrame, withShape } from './codec';
-import type { Dtype, Request, ResponseOk } from './types';
+import type { Dtype, Event, Request, ResponseOk } from './types';
 import type { MixedConfigureParams, MixedConfigureResult, MixedData, MixedLive, MixedState, MixedSubscribeParams } from './mixed';
 import { fromMixedConfig, mixedByKey, toMixedConfig } from '$lib/acquire/mixed/mixedSetup';
 import { MIXED_PLOT_TYPES, MIXED_QUANTITIES } from '$lib/acquire/mixed/mixedLayout';
@@ -41,6 +42,20 @@ function toTyped(node: unknown): unknown {
 	if (node !== null && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, toTyped(v)]));
 	return node;
 }
+
+describe('the stored-model messages of a Mixed Mode test match their types', () => {
+	it("they are a Random test's, under this module's names", () => {
+		const load = readJson('request_mixed_model_load.json') as Request<RandomModelLoadParams>;
+		const store = readJson('request_mixed_model_store.json') as Request<MimoModelStoreParams>;
+		const ack = readJson('request_mixed_model_acknowledge.json') as Request<RandomModelAcknowledgeParams>;
+		expect([load.method, load.params.mode, 'check_after' in load.params]).toEqual(['mixed.model.load', 'step', false]);
+		expect([store.method, store.params.path]).toEqual(['mixed.model.store', load.params.path]);
+		expect([ack.method, ack.params.reason.length > 0]).toEqual(['mixed.model.acknowledge', true]);
+		const ev = readJson('event_mixed_model.json') as Event<MimoModelEvent>;
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['mixed.model', false, null]);
+		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
+	});
+});
 
 describe('Mixed Mode goldens in the folder', () => {
 	it('are text frames or binary frames with their expected form', () => {

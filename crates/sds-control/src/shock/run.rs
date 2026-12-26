@@ -638,6 +638,7 @@ impl Actor {
         }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
+            Ok(Identified::Ended(end)) => self.end_engine(end),
             Ok(Identified::Held { facts, message }) => {
                 self.view.identification = facts;
                 // The identified system stays on screen, so the person can see the

@@ -4,12 +4,15 @@
 
 pub mod backend;
 pub mod config;
+pub mod model;
 pub mod record;
 pub mod run;
 pub mod subscribe;
 pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};
+use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use run::{Cmd, LogEntry, RunShared};
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
@@ -25,6 +28,9 @@ pub struct RandomRun {
     pub shared: Arc<RunShared>,
     /// The configuration as accepted, for `random.reset` and `random.config`.
     pub config: serde_json::Value,
+    setup: config::WireConfig,
+    /// The channel table as it was when the run was configured.
+    table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: serde_json::Value,
     /// Its reference and bands on the requested grid, for the reference view.
@@ -37,14 +43,17 @@ impl RandomRun {
         id: String,
         shared: Arc<RunShared>,
         tx: mpsc::Sender<Cmd>,
-        config: serde_json::Value,
+        setup: config::WireConfig,
+        table: ChannelTable,
         derived: serde_json::Value,
         reference: Arc<view::Lines>,
     ) -> RandomRun {
         RandomRun {
             id,
             shared,
-            config,
+            config: setup.raw.clone(),
+            setup,
+            table,
             derived,
             reference,
             tx: Mutex::new(tx),
@@ -203,5 +212,54 @@ impl RandomRun {
         };
         tx.send(cmd)
             .map_err(|_| MethodError::internal(format!("run {} is no longer running", self.id)))
+    }
+}
+
+impl ModelSlot for RandomRun {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
+        Arc::new(model::Setup::asked(&self.setup))
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
+    }
+
+    fn own(&self) -> Option<Arc<stored_model::Own>> {
+        self.shared.own.lock().ok().and_then(|o| o.clone())
+    }
+
+    fn model(&self) -> Option<Arc<serde_json::Value>> {
+        self.view().model.clone()
+    }
+
+    fn may_load(&self) -> bool {
+        matches!(
+            self.view().state,
+            view::State::Configured | view::State::Blocked
+        )
+    }
+
+    fn wrong_state(&self, verb: &str) -> MethodError {
+        run::wrong_state(&self.view(), verb)
+    }
+
+    fn state_json(&self) -> serde_json::Value {
+        view::state_json(Some(&self.view()))
+    }
+
+    fn send_model(&self, cmd: ModelCmd) -> Result<(), MethodError> {
+        self.send(Cmd::Model(cmd))
+    }
+
+    fn log(&self) -> &dyn RunLog {
+        &*self.shared
+    }
+
+    fn tell(&self) {
+        let _ = self.shared.notify.send((self.id.clone(), self.view()));
     }
 }

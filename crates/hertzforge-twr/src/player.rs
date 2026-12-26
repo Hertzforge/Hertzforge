@@ -86,10 +86,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_hal::{Backend, HalError, StreamError};
+use hertzforge_hal::{Backend, HalError, InputOverload, InputRanges, StreamError};
 use serde::{Deserialize, Serialize};
 
 use crate::TwrError;
+use hertzforge_dsp::check_burst::{peak_of, Loudness};
 
 /// Which delivery path a TWR run drives. TWR-local (deliberately NOT
 /// `hertzforge_shock_common::path::DrivePath`: shock's capability table is
@@ -168,6 +169,15 @@ pub trait ReferencePlayer {
     /// wrong speed with nothing refusing.
     fn set_reference_rate_hz(&mut self, _hz: f64) {}
 
+    /// Keep each enabled monitor's record of the next play too, for [`Self::take_monitors`].
+    fn keep_monitors(&mut self) {}
+
+    /// The monitors' records of the play they were asked for, in table order and in step with
+    /// its response. None from a player that reads the control alone.
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        Vec::new()
+    }
+
     /// The channel table the player plays and acquires with, for the run's
     /// records. `None`: this player holds no table.
     fn channel_table(&self) -> Option<&ChannelTable> {
@@ -201,6 +211,15 @@ pub trait ReferencePlayer {
     fn lag_frames(&self) -> Option<usize> {
         None
     }
+
+    /// Measure the alignment again at the next play instead of keeping the one the first
+    /// play measured. The plays before a run is identified call for it; a path that does
+    /// not align host-side has nothing to measure.
+    fn measure_lag_afresh(&mut self) {}
+
+    /// Keep `frames` as the alignment of the plays that follow, measured on this station
+    /// by a play of a stored model's check.
+    fn hold_lag(&mut self, _frames: usize) {}
 
     /// Frames the device ACCEPTED before `start()` on the last play - the
     /// commit depth. `None` = this path does not commit ahead of the clock.
@@ -252,6 +271,13 @@ pub trait ReferencePlayer {
     /// What the watch found on the play it cut short, once. `None` when the
     /// last watched play was not cut short.
     fn take_watch_trip(&mut self) -> Option<WatchTrip> {
+        None
+    }
+
+    /// The input overload that cut the last play short, once: that play returned
+    /// [`TwrError::Aborted`]. `None` for a play none ended, and for a path that cannot
+    /// see its inputs' ranges.
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
         None
     }
 
@@ -322,6 +348,9 @@ pub struct PlayWatch<'a> {
     pub debounce: usize,
     /// The target's peak, for the worst fraction.
     pub peak: f64,
+    /// The most the whole record's rms may be, control units: the play is cut once what was
+    /// read alone brings it there.
+    pub rms_limit: Option<f64>,
 }
 
 /// Where a watched play was cut short.
@@ -333,10 +362,20 @@ pub struct WatchTrip {
     pub samples: usize,
     /// The worst `|response - target| / peak` over what was read.
     pub worst_frac: f64,
+    /// The response's rms and peak over what was read, when its rms is what reached its limit.
+    pub read: Option<Loudness>,
 }
 
 fn hal_err(e: HalError) -> TwrError {
     TwrError::Play(e.to_string())
+}
+
+/// What a trip says besides, when the station it stopped did not stop cleanly; the trip is
+/// still what ended the play.
+fn not_stopped(stopped: Result<(), HalError>) -> String {
+    stopped.err().map_or_else(String::new, |e| {
+        format!(" (and the station did not stop cleanly: {e})")
+    })
 }
 
 /// Default quiet frames appended AFTER each record so the plant rings down
@@ -362,6 +401,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     station: hertzforge_module_abi::StationClass,
     /// Interleaved input frame width: enabled non-Drive channels, table order.
     n_inputs: usize,
+    /// The slots of the enabled monitors, and their records while they are asked for.
+    monitor_slots: Vec<usize>,
+    monitors: Option<Vec<Vec<f64>>>,
     /// Slot (within the input frame) of the first enabled Control channel.
     control_slot: usize,
     /// Quiet ring-down frames appended after each record.
@@ -396,6 +438,8 @@ pub struct BackendReferencePlayer<B: Backend> {
     configured: bool,
     /// The rate the backend answered at configure. `None` until then.
     actual_fs_hz: Option<f64>,
+    /// Whether this player holds the station open, playing or stopped.
+    opened: bool,
     /// Frames the response trails the drive by on this delivery path. Set to
     /// the DERIVED baseline at configure and replaced by the xcorr measurement
     /// off the first (sysid) record; see [`LagSource`].
@@ -432,6 +476,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     last_played: usize,
     /// Where the last watched play was cut short.
     watch_trip: Option<WatchTrip>,
+    /// Each input's range, and the overload that cut the last play short.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// The display tap (off unless a caller asks for one).
     ///
     /// SHARED since the daemon host landed, and that is what makes daemon-side time streaming
@@ -511,6 +558,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let mut n_inputs = 0usize;
         let mut n_drive = 0usize;
         let mut control_slot = None;
+        let mut monitor_slots = Vec::new();
         for ch in table.channels.iter().filter(|c| c.enabled) {
             if ch.role == ChannelRole::Drive {
                 n_drive += 1;
@@ -518,6 +566,9 @@ impl<B: Backend> BackendReferencePlayer<B> {
             }
             if ch.role == ChannelRole::Control && control_slot.is_none() {
                 control_slot = Some(n_inputs);
+            }
+            if ch.role == ChannelRole::Monitor {
+                monitor_slots.push(n_inputs);
             }
             n_inputs += 1;
         }
@@ -533,11 +584,14 @@ impl<B: Backend> BackendReferencePlayer<B> {
                     .into(),
             ));
         }
+        let ranges = InputRanges::of(&table);
         Ok(BackendReferencePlayer {
             backend,
             table,
             station,
             n_inputs,
+            monitor_slots,
+            monitors: None,
             control_slot: control_slot.unwrap_or(0),
             quiet_frames: DEFAULT_QUIET_FRAMES,
             n_drive,
@@ -545,6 +599,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
             reference_rate_hz: None,
             configured: false,
             actual_fs_hz: None,
+            opened: false,
             pipeline_lag_frames: 0,
             lag_source: LagSource::Derived,
             lookahead_frames: 0,
@@ -556,6 +611,8 @@ impl<B: Backend> BackendReferencePlayer<B> {
             last_committed: 0,
             last_played: 0,
             watch_trip: None,
+            ranges,
+            overload: None,
             tap: None,
             play_observer: None,
         })
@@ -793,13 +850,19 @@ impl<B: Backend> BackendReferencePlayer<B> {
     /// refusal (the rate policy's, the width, the driver's) closes the backend
     /// before it returns, so a refused run holds nothing open and the same arm
     /// asked again meets the same refusal, not "already open".
+    ///
+    /// Armed again after a stop, it closes the station it left stopped and opens it anew.
     pub fn open_and_configure(&mut self) -> Result<(), TwrError> {
+        if std::mem::take(&mut self.opened) {
+            self.backend.close().map_err(hal_err)?;
+        }
         self.backend.open().map_err(hal_err)?;
         let up = self.configure_gate_and_park();
         if up.is_err() {
             self.configured = false;
             let _ = self.backend.close();
         }
+        self.opened = up.is_ok();
         up
     }
 
@@ -919,6 +982,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
     ) -> Result<Option<Vec<f64>>, TwrError> {
         self.last_played = 0;
         self.watch_trip = None;
+        self.overload = None;
         if !self.configured {
             return Err(TwrError::State("play() before arm()".into()));
         }
@@ -949,6 +1013,11 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         let play = hertzforge_hal::BlockPlay::new(self.block_frames);
         let mut raw: Vec<f64> = Vec::with_capacity(total);
+        let monitor_slots = &self.monitor_slots;
+        let mut monitors = self
+            .monitors
+            .as_ref()
+            .map(|_| vec![Vec::with_capacity(total); monitor_slots.len()]);
         // The tap and the observer are CLONED HANDLES, not moved fields: both
         // are shared with a host that may be reading them on another thread
         // while this play runs. The clones are two `Arc` bumps per play.
@@ -962,7 +1031,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let cancel = Arc::clone(&self.cancel);
         let mut consec = 0usize;
         let mut worst = 0.0f64;
+        let mut square = 0.0f64;
         let mut tripped: Option<WatchTrip> = None;
+        let ranges = &self.ranges;
+        let mut overload: Option<InputOverload> = None;
         let played = hertzforge_hal::play_block_wise(
             &mut self.backend,
             &self.drive_scratch,
@@ -977,6 +1049,19 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 for f in 0..frames {
                     raw.push(block[f * n_inputs + control_slot] as f64);
                 }
+                for (rec, slot) in monitors.iter_mut().flatten().zip(monitor_slots) {
+                    let of = |f: usize| f64::from(block[f * n_inputs + slot]);
+                    rec.extend((0..frames).map(of));
+                }
+                if overload.is_none() {
+                    overload = ranges.in_block(&block[..frames * n_inputs]).map(|o| {
+                        cancel.store(true, Ordering::Relaxed);
+                        InputOverload {
+                            at_frame: first + o.at_frame,
+                            ..o
+                        }
+                    });
+                }
                 // ONE lock for the whole block. See `BackendReferencePlayer::tap`
                 // for why per-sample locking is the thing being avoided; a
                 // POISONED ring is skipped rather than panicking, because a
@@ -986,6 +1071,21 @@ impl<B: Backend> BackendReferencePlayer<B> {
                         for y in &raw[first..] {
                             ring.push(*y);
                         }
+                    }
+                }
+                if let Some(limit) = watch.and_then(|w| w.rms_limit) {
+                    square += raw[first..].iter().map(|y| y * y).sum::<f64>();
+                    if tripped.is_none() && square > limit * limit * drive.len() as f64 {
+                        tripped = Some(WatchTrip {
+                            at_sample: raw.len(),
+                            samples: 0,
+                            worst_frac: 0.0,
+                            read: Some(Loudness {
+                                rms: (square / raw.len().max(1) as f64).sqrt(),
+                                peak: peak_of(&raw),
+                            }),
+                        });
+                        cancel.store(true, Ordering::Relaxed);
                     }
                 }
                 if let Some(w) = watch {
@@ -1007,6 +1107,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
                                     at_sample: j,
                                     samples: consec,
                                     worst_frac: 0.0,
+                                    read: None,
                                 });
                                 cancel.store(true, Ordering::Relaxed);
                             }
@@ -1029,6 +1130,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         // What the station clocked, on every path: the frames read back.
         self.last_played = raw.len();
+        self.monitors = monitors;
 
         // PARK, on every path including cancel. A cancelled play must not leave
         // a started task behind it, and on the cancel path this call IS the
@@ -1038,21 +1140,33 @@ impl<B: Backend> BackendReferencePlayer<B> {
         // DAQmx queue - mid-record preemption is refused by the hardware
         // (-200289), so the honest stop arithmetic is
         // `(frames_committed - frames_done)/fs + the taper`.
-        let stopped = if tripped.is_some() {
-            // Cut short by the watch: the immediate teardown, as an abort.
+        let stopped = if tripped.is_some() || overload.is_some() {
+            // Cut short by the watch or an overload: the immediate teardown, as an abort.
             self.configured = false;
             self.backend.emergency_stop()
         } else {
             self.backend.pause().map(drop)
         };
+        // An overload is the end of the play even when it came in the last block.
+        if let Some(o) =
+            overload.filter(|_| matches!(played, Ok(_) | Err(StreamError::Cancelled { .. })))
+        {
+            self.overload = Some(o);
+            return Err(TwrError::Aborted(format!("{o}{}", not_stopped(stopped))));
+        }
         match played {
             Err(StreamError::Cancelled { .. }) if tripped.is_some() => {
-                stopped.map_err(hal_err)?;
+                let stopped = not_stopped(stopped);
                 let t = tripped.expect("checked");
                 self.watch_trip = Some(t);
+                if let Some(Loudness { rms, .. }) = t.read {
+                    return Err(TwrError::Aborted(format!(
+                        "response rms {rms:.4} over the limit during the play{stopped}"
+                    )));
+                }
                 return Err(TwrError::Aborted(format!(
                     "response envelope abort during the play: |error| over the abort band for \
-                     {} consecutive samples (at sample {})",
+                     {} consecutive samples (at sample {}){stopped}",
                     t.samples, t.at_sample
                 )));
             }
@@ -1096,8 +1210,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
             )));
         }
         let mut response = raw;
-        response.drain(..lag);
-        response.truncate(drive.len());
+        for rec in self.monitors.iter_mut().flatten().chain([&mut response]) {
+            rec.drain(..lag);
+            rec.truncate(drive.len());
+        }
         Ok(Some(response))
     }
 }
@@ -1279,6 +1395,14 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
         TwrPath::HostBackend
     }
 
+    fn keep_monitors(&mut self) {
+        self.monitors = Some(Vec::new());
+    }
+
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        self.monitors.take().unwrap_or_default()
+    }
+
     fn channel_table(&self) -> Option<&ChannelTable> {
         Some(&self.table)
     }
@@ -1296,6 +1420,15 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
 
     fn lag_frames(&self) -> Option<usize> {
         Some(self.pipeline_lag_frames)
+    }
+
+    fn measure_lag_afresh(&mut self) {
+        self.lag_source = LagSource::Derived;
+    }
+
+    fn hold_lag(&mut self, frames: usize) {
+        self.pipeline_lag_frames = frames;
+        self.lag_source = LagSource::Measured;
     }
 
     fn committed_frames(&self) -> Option<usize> {
@@ -1348,6 +1481,10 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
 
     fn take_watch_trip(&mut self) -> Option<WatchTrip> {
         self.watch_trip.take()
+    }
+
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.overload.take()
     }
 
     fn request_cancel(&self) {

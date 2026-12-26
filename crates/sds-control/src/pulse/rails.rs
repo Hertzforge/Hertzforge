@@ -183,6 +183,11 @@ impl<V> Shared<V> {
         let _ = self.notify.send((run_id.to_owned(), view));
     }
 
+    /// Tell the service of the view as it stands, for the log lines written since.
+    pub fn tell(&self, run_id: &str) {
+        let _ = self.notify.send((run_id.to_owned(), self.view()));
+    }
+
     pub fn add_log(&self, kind: &'static str, text: impl Into<String>) {
         self.add_log_data(kind, text, None);
     }

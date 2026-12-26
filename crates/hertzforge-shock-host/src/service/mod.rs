@@ -1569,7 +1569,8 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             velocity_change_ratio: None,
             law: None,
         };
-        let mut abort_after: Option<TripKind> = None;
+        // An overloaded input is judged first: no other verdict on its record holds.
+        let mut abort_after = (self.firer.take_input_overload()).map(TripKind::InputOverload);
         let mut played = PlayedPulse {
             pulse: pulse_no,
             commanded_db,
@@ -1650,7 +1651,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 }
 
                 // 5. Kinematic breach vs the shaker record (run-time check).
-                if let Some(shaker) = &self.cfg.shaker {
+                if let Some(shaker) = self.cfg.shaker.as_ref().filter(|_| abort_after.is_none()) {
                     if let Some(v) = &shaker.max_velocity_ips {
                         if peak_velocity_ips > v.value {
                             abort_after = Some(TripKind::Kinematic {

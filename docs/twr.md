@@ -107,6 +107,112 @@ share, by its coherence.
   coherence and the bins the correction trusts on the Identification page; **Proceed** in the run
   bar goes on.
 
+### Starting From a Stored Model
+
+A stored model ([article-model.md](article-model.md)) can stand in for the identification, on
+the simulator: on the screen in the Identification section, and through the control service's
+`twr.model` messages. On a hardware station a TWR test can store a model and compare with one, and it identifies for itself.
+Storing, loading, the check, its verdicts, the holds, the check after the run, the one check that
+serves between two tests of a series, and what only a person may do are Random's: see
+[random.md](random.md), "Starting From a Stored Model".
+
+| Mode | What the Test Does |
+|---|---|
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run: the run's page says so. One gauge that disagrees by itself does, before the first play, until a person goes on with a name and a reason. |
+| Step | Makes the first drive from the model in place of the identification: the reference through the model's inverse, on the lines the model trusts. The plays, the corrections, the gate and the level schedule are the test's own. |
+
+**Compare is what a load gets when it names no mode**, because the check burst takes longer than the
+identification of nearly every TWR test. No burst is then played unless a check after the run is
+asked for. Step costs time in such a test. What it is for is a verdict on the test article before the
+test, and a person can ask for it. The load and the preview say both times.
+
+**Start at Level is not offered**, and a load that asks for it is refused by name
+(`start_at_level_not_offered`). In Random it leaves out levels that are only climbed. A TWR level is
+not climbed: the drive is corrected at each until a play meets the gate, so leaving levels out would
+play the whole record near full level on a drive no play has judged. What a comparison at level would
+be for a transient is a design question that is still open.
+
+**The test's own identification can be louder than the test.** Its drive is set in volts, not
+against the test, so how the article answers is not known before it is measured. A stored model knows:
+once one is previewed, the Identification section warns where the drive is set when the
+identification answers above the test at full level, in rms or in peak, and by how much.
+
+**The check burst** plays the identification's band-limited random, also in a test that identifies
+with a chirp. It is planned to be no louder than the identification, in rms and in peak, the drive the
+model was measured with, the limit on the drive, or the test's peak: the stored model says how large the response will
+be, and its peak is held to the largest value of the reference at full level, at the control and at
+every channel with a limit. **The cap is on the peak, not on the rms or the length.** A TWR reference is short
+and noise is not, so at the same peak the burst's rms can be above the test's, and it is far longer than
+a play. The table below has the figures of one test. An article that has changed can answer louder than
+the model says, up to where the burst is ended. The load and the card say so
+before it is played: its rms and peak, both against the test in dB, how long it takes, and how many
+plays of the test it is in rms squared times seconds. Each of its four plays (three steps and the recording) is one start and one stop of the
+station, so each measures the output lag again. A TWR drive has to be right in time, and a model has
+the delay of the day it was measured: the delay between the model and the burst is fitted, and the
+model's phase is turned by it.
+
+A burst held under a quiet test may be too near the noise to judge. It is not raised and not
+repeated. The run holds, and a person lets it identify in its own way or stops it.
+
+A recording in which the control's response has no peak above the noise gives no delay, so it cannot be
+read: Not Judged (Burst). It is played once more, and then the run holds. The record and the
+ledger have each of them, and the next load on the model shows the last one.
+
+**The check reads the control and every monitor the model holds.** A dead, reversed or miscalibrated
+one is named, and the run holds for a person. A monitor goes into the model when it has a node and
+direction of its own and answered. A monitor the model does not hold is not read, and the card and
+the record say which. With the control as the only gauge, a wrong gain on it cannot be told from a
+wrong gain on the drive: both ask for the setup to be corrected and checked again.
+
+Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
+their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
+refused.
+
+**The response limit** holds for the burst too. The burst is cut as soon as the control's rms must go
+over it, and the run holds for a person. It is planned about 1.5 dB under that limit, so that an
+unchanged article is not cut. A play's abort band follows the target, so a burst has none.
+
+**The lines** are the identification's own, set by its block length, and need not be the model's.
+Lines closer than the model's are read between them where every resonance is wide enough for the
+model's lines to hold it, and refused where one is not. Lines farther apart are averages of the
+model's, so the band has to lie inside the model's by about half of this test's line spacing at each
+end: a model whose band is exactly the test's is refused for a shorter block. A block of the length
+the model was stored with always fits it.
+
+On the simulator, a structure with resonances that soften as it responds, one shaker and one control
+replicated a record of 1 s (two decaying tones, 1 g peak) at -12 and -6 dB and then full level, with
+an identification of 4 s at 0.1 V rms. The times are the station's own and leave out the time a run
+waited for a person. They are given with the check burst and without it: in a series the burst is the
+check after the test before, and it is spent either way.
+
+| Start | To First Play, With the Burst | Without It | First Drive, Peak | First Play, -12 dB | Second Play, -6 dB | First Play at Full Level |
+|---|---|---|---|---|---|---|
+| From scratch | 4.25 s | 4.25 s | 0.111 V | 5.72 % | 1.44 % | 1.42 % |
+| Step | 53.75 s | 1.00 s | 0.111 V | 1.62 % | 1.46 % | 1.42 % |
+
+The percentages are each play's rms error, read by the test's own gate in both. The drive is as good
+as an identification's here, not better: the gate reads the whole record with its quiet lead-in, and on
+the first play from scratch the structure still rings there from the identification that ended a moment
+before. A start from the model has no identification to ring from. By the second play the two agree.
+
+**A model costs a single TWR test time**, about 50 s here. What it gives is a verdict on the article
+before the test, and a first drive from a model that was checked against the structure. This is how
+hard each drives the article, at the control:
+
+| What Plays | rms | Peak | For | rms Squared Times Seconds |
+|---|---|---|---|---|
+| One play of the test at full level | 0.081 g | 0.689 g | 1 s of record, 2.25 s in all | 0.0065 g²s |
+| The check burst, as planned from the model | 0.120 g | 0.689 g | 53 s, 44 s of it at this level | 0.65 g²s, as much as 99 plays |
+| The test's own identification, as measured | 0.503 g | 2.18 g | 4.25 s | 1.07 g²s, as much as 165 plays |
+
+So the burst stands at the test's peak, 3.5 dB over its rms, and drives for 53 s where a play takes 2.25 s.
+Against the identification it is the gentler one, 12.4 dB lower in rms, 10.0 dB lower in peak and about
+0.6 times in rms squared times seconds, and it lasts 12 times as long. Compare plays only the
+identification. Another setup has other figures: the identification's drive is set in volts, and the
+card gives the burst and the identification against the test before either is played. These are
+simulator figures; no hardware has run them. The other modules' are in [random.md](random.md), "What a
+Start From a Model Costs".
+
 ## Control
 
 The **control law** panel lists the laws of the TWR world from the control service: the built-in law
@@ -273,6 +379,7 @@ the stop's taper and the run ends. The same holds at the review hold and at the 
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | The envelope's abort band, the drive ceiling (on a play, or predicted at full level before any play), the drive or response rms limit, a play's lag drifting past its allowance, the trusted bins covering too little of the reference, or a diverging error |
+| Aborted: an input overload | A sample of any input reached 98 % of its channel's range, while identifying or on a play. What it read is not the response, so nothing more plays on it; the end names the channel, its reading and its range. Raise the range or lower the level |
 | Stopped: a level did not meet its gate | A level spent its correction plays without meeting the gate, under the policy that ends the run |
 | Stopped: no usable drive from the control law | The law missed too many calls in a row, or could not be built or seeded; the drive in force played through the misses, then the run stopped |
 | Stopped on a fault | The run or the station failed |

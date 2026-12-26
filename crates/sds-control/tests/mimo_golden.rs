@@ -780,18 +780,31 @@ fn the_identification_goldens_name_a_folder_and_describe_the_set() {
     );
 }
 
+/// A golden's full path as this platform writes one: Windows takes no path without a drive for
+/// a full one.
+fn full_here(path: &str) -> String {
+    assert!(path.starts_with('/'), "{path}");
+    match cfg!(windows) {
+        true => format!("C:{path}"),
+        false => path.to_owned(),
+    }
+}
+
 #[test]
 fn the_model_load_golden_is_read_whole() {
     use sds_control::mimo::model::{LoadRequest, Mode, LOAD_PARAMS};
-    let parsed =
-        sds_control::protocol::parse_request(&golden("request_mimo_random_model_load.json"))
-            .unwrap();
+    let mut request = golden("request_mimo_random_model_load.json");
+    let path = full_here(request["params"]["path"].as_str().unwrap());
+    request["params"]["path"] = serde_json::json!(path);
+    let parsed = sds_control::protocol::parse_request(&request).unwrap();
     assert_eq!(parsed.method, "mimo_random.model.load");
     assert!(parsed
         .params
         .keys()
         .all(|k| LOAD_PARAMS.contains(&k.as_str())));
     let r = LoadRequest::parse(&parsed.params, "", "Shell").unwrap();
+    assert_eq!(r.path, std::path::Path::new(&path));
+    assert_eq!(r.content_hash, request["params"]["content_hash"]);
     assert_eq!(r.mode, Mode::StartAtLevel);
     assert_eq!(r.level_db, Some(-18.5));
     assert_eq!(

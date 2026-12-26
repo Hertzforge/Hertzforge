@@ -33,20 +33,24 @@ use super::driver::{
 };
 use super::holds::{channels_of, Holds};
 use super::limits;
-use super::model::{self, Judged, LoadRequest, LoadedModel, Measured, Mode, SetupHold};
+use super::model::{self, LoadRequest, SetupHold};
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
+use super::stored;
 use crate::protocol::{ErrorCode, MethodError};
 use crate::random::backend::{Interruptible, ABORT, STOP};
 use crate::random::record as rrec;
 use crate::random::view::{End, RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::sim_pace::Pace;
 use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
+use crate::stored_model::{self, Do, Loaded, Part, Signed, TestSetup};
 use crate::table::{Item, Report};
 use crate::views::Role;
-use hertzforge_article_model::ledger::{Action, ActionKind, CheckKind, Verdict};
+use hertzforge_article_model::hold::{self, Decision, Released};
+use hertzforge_article_model::ledger::ActionKind;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
@@ -656,16 +660,16 @@ pub fn sim_size_words(inputs: usize, drives: usize) -> String {
 /// the service dropping the run). Every call is forwarded explicitly.
 struct RunStation {
     inner: Box<dyn Backend>,
-    /// `(fs_hz, speed, started, frames)` when the simulator is paced.
-    pace: Option<(f64, f64, Instant, Arc<AtomicU64>)>,
+    /// `(fs_hz, frames, pace)` on the simulator.
+    pace: Option<(f64, u64, Arc<Mutex<Pace>>)>,
     zeroed: bool,
 }
 
 impl RunStation {
-    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, f64)>) -> Box<dyn Backend> {
+    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, Arc<Mutex<Pace>>)>) -> Box<dyn Backend> {
         Box::new(RunStation {
             inner,
-            pace: pace.map(|(fs, s)| (fs, s, Instant::now(), Arc::new(AtomicU64::new(0)))),
+            pace: pace.map(|(fs, p)| (fs, 0, p)),
             zeroed: false,
         })
     }
@@ -717,14 +721,10 @@ impl Backend for RunStation {
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out);
-        if let (Ok(InputRead::Frames(n)), Some((fs, speed, t0, frames))) = (&r, &self.pace) {
-            let total = frames.fetch_add(*n as u64, Ordering::Relaxed) + *n as u64;
-            if *speed > 0.0 {
-                let ahead = total as f64 / fs / speed - t0.elapsed().as_secs_f64();
-                if ahead > 0.005 {
-                    std::thread::sleep(Duration::from_secs_f64(ahead.min(0.25)));
-                }
-            }
+        if let (Ok(InputRead::Frames(n)), Some((fs, frames, pace))) = (&r, &mut self.pace) {
+            *frames += *n as u64;
+            let wait = lock(pace).wait(*frames as f64 / *fs, Instant::now());
+            std::thread::sleep(wait);
         }
         r
     }
@@ -920,7 +920,7 @@ enum Cmd {
     },
     AcknowledgeModel {
         reason: String,
-        by: String,
+        by: Signed,
         reply: Reply<()>,
     },
     Stop,
@@ -940,12 +940,14 @@ pub struct ServiceDriver {
     /// An identification set to load when the run starts.
     pending_ident: Option<PathBuf>,
     /// A stored model to give the run when it starts.
-    pending_model: Option<Arc<LoadedModel>>,
+    pending_model: Option<Arc<Loaded>>,
     /// Each model stored so far: what was measured, and the folder.
     stored: Vec<(Holds, PathBuf)>,
     /// On the simulator, the plant given as a file (when the station holds one) and
     /// the channel table, for the setup's check; `None` on hardware.
     sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
+    /// The station the setup is checked on.
+    front: Option<StartContext>,
 }
 
 /// The run's [`MimoRunHandle`]: the published state and a sender on the run thread's
@@ -1189,6 +1191,7 @@ impl ServiceDriver {
             pending_model: None,
             stored: Vec::new(),
             sim: None,
+            front: None,
         }
     }
 
@@ -1198,6 +1201,7 @@ impl ServiceDriver {
         self.sim = (ctx.kind == "sim")
             .then(|| ctx.table.clone().map(|table| (ctx.plant.clone(), table)))
             .flatten();
+        self.front = Some(ctx.clone());
         self
     }
 
@@ -1349,7 +1353,16 @@ impl MimoRunDriver for ServiceDriver {
         if let Some(l) = law {
             self.law = l;
         }
-        lock(&self.shared.published).status.law = self.law.clone();
+        let on = self.front.as_ref();
+        let hold = on.and_then(|ctx| {
+            let table = ctx.table.as_ref()?;
+            setup_hold(&self.opts, &setup, table, ctx, None)
+        });
+        {
+            let mut p = lock(&self.shared.published);
+            p.status.law = self.law.clone();
+            p.status.setup_hold = hold.map(|h| h.json());
+        }
         self.setup = Some(setup);
         v
     }
@@ -1386,8 +1399,10 @@ impl MimoRunDriver for ServiceDriver {
             pending_ident: self.pending_ident.clone(),
             pending_model: self.pending_model.clone(),
             model: None,
+            checked_after: false,
             setup_hold: None,
             kept: None,
+            pace: Arc::new(Mutex::new(Pace::new(0.0))),
             keep: None,
         };
         std::thread::Builder::new()
@@ -1659,7 +1674,15 @@ impl MimoRunDriver for ServiceDriver {
                 format!("The model was not stored: {e}."),
             )
         })?;
-        let m = model::store(path, &setup, &run, &set, &reference.spec, &stated)?;
+        let m = model::store(
+            path,
+            &setup,
+            &run,
+            (&*set).into(),
+            &reference.spec,
+            &stated,
+            None,
+        )?;
         self.shared.log_line_data(
             "model",
             format!("model stored by {by} in {}", path.display()),
@@ -1688,8 +1711,9 @@ impl MimoRunDriver for ServiceDriver {
             return Err(e);
         }
         let request = LoadRequest::parse(params, &setup.record.article, &ctx.by)?;
-        let front = in_front(setup, ctx, &request.stated)?;
-        let loaded = Arc::new(model::load(request, &front, &self.opts.data_root)?);
+        let place = place_of(&self.opts.data_root, Some(&setup), ctx);
+        let test = in_front(setup.clone(), ctx)?.test(&request.stated)?;
+        let loaded = Arc::new(Loaded::open(request, test, &place)?);
         let shown = ModelRun::new(loaded.clone()).json();
         self.pending_ident = None;
         self.shared.log_line_data(
@@ -1703,10 +1727,13 @@ impl MimoRunDriver for ServiceDriver {
             ),
             Some(json!({"action": "load_model", "by": ctx.by, "model": shown})),
         );
+        let compares = loaded.request.mode == model::Mode::Compare;
         self.pending_model = Some(loaded);
+        let table = ctx.table.as_ref().filter(|_| compares);
+        let hold = table.and_then(|t| setup_hold(&self.opts, &setup, t, ctx, None));
         let mut p = lock(&self.shared.published);
         p.status.model = Some(shown.clone());
-        p.status.setup_hold = None;
+        p.status.setup_hold = hold.map(|h| h.json());
         drop(p);
         Ok(shown)
     }
@@ -1728,8 +1755,8 @@ impl MimoRunDriver for ServiceDriver {
         self.ask(|reply| Cmd::CheckModel { by, reply }, "Checking a model")
     }
 
-    fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
-        let (reason, by) = (reason.to_owned(), by.to_owned());
+    fn acknowledge_model(&mut self, reason: &str, by: &Signed) -> Result<(), MethodError> {
+        let (reason, by) = (reason.to_owned(), by.clone());
         self.ask(
             |reply| Cmd::AcknowledgeModel { reason, by, reply },
             "Acknowledging a check",
@@ -1737,36 +1764,43 @@ impl MimoRunDriver for ServiceDriver {
     }
 }
 
-/// The test a model is loaded onto: the setup, its reference on the run's grid, and the
-/// identity of what is on the station. Nothing is opened.
+/// The test a model is loaded onto: the setup, the table and what is on the station. Nothing
+/// is opened.
 fn in_front(
     setup: Arc<MimoSetup>,
     ctx: &StartContext,
-    stated: &model::Stated,
-) -> Result<model::InFront, MethodError> {
-    let invalid = |e: String| {
-        refused(
-            "setup_invalid",
-            format!("The setup could not be used: {e}."),
-        )
-    };
-    let reference = reference_on_grid(&setup).map_err(invalid)?.spec;
-    let table = ctx
-        .table
-        .as_ref()
-        .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?;
-    // The station's calibration is known once the station is built, so it is
-    // compared again as the run arms.
-    let station = station_before_arm(ctx).map_err(invalid)?;
-    let mut blocks = hertzforge_article_model::Blocks::new();
-    let test = model::identity_of(&setup, table, station, stated, &mut blocks).map_err(invalid)?;
-    Ok(model::InFront {
-        channels: channels_of(&setup, table, ctx),
+) -> Result<stored_model::InFront, MethodError> {
+    Ok(stored_model::InFront {
         run_id: ctx.run_id.clone(),
-        setup,
-        reference,
-        test,
+        setup: Arc::new(stored::Setup {
+            setup,
+            held_frames: 0,
+        }),
+        table: (ctx.table.clone())
+            .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?,
+        // A MIMO setup names its channels, and is read on the table as it is.
+        table_changed: false,
+        // The station's calibration is known once the station is built, so it is
+        // compared again as the run arms.
+        station: station_before_arm(ctx),
     })
+}
+
+/// What is held on the channels a setup uses.
+fn place_of(root: &Path, setup: Option<&MimoSetup>, ctx: &StartContext) -> Holds {
+    let used = setup.zip(ctx.table.as_ref());
+    Holds::on(
+        root,
+        used.map_or_else(Vec::new, |(s, t)| setup_channels(s, t, ctx)),
+    )
+}
+
+/// The station's channels the setup uses ([`channels_of`]).
+fn setup_channels(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -> Vec<String> {
+    let used = (setup.controls.iter().map(|c| c.channel))
+        .chain(setup.limits.iter().map(|l| l.channel))
+        .chain(setup.drives.iter().map(|d| d.channel));
+    channels_of(ctx.kind, ctx.selection.devices(), used, table)
 }
 
 /// What is held on the setup of a run that uses no stored model; `set` is the folder of the
@@ -1778,7 +1812,7 @@ fn setup_hold(
     ctx: &StartContext,
     set: Option<&Path>,
 ) -> Option<SetupHold> {
-    let on = Holds::on(&opts.data_root, channels_of(setup, table, ctx));
+    let on = Holds::on(&opts.data_root, setup_channels(setup, table, ctx));
     SetupHold::met(on, set.map(Path::to_owned))
 }
 
@@ -1791,18 +1825,10 @@ pub fn preview_model(
     ctx: &StartContext,
     target: Result<(Arc<MimoSetup>, Option<MethodError>), MethodError>,
 ) -> Result<Value, MethodError> {
-    let article = target
-        .as_ref()
-        .map_or("", |(s, _)| s.record.article.as_str());
-    let seen = model::Previewed::open(params, article, &ctx.by, root)?;
-    let (not_now, front) = match target {
-        Ok((setup, not_now)) => {
-            let front = seen.stated().and_then(|s| in_front(setup, ctx, s));
-            (not_now, front)
-        }
-        Err(e) => (Some(e.clone()), Err(e)),
-    };
-    seen.json(not_now, front)
+    let setup = target.as_ref().ok().map(|t| t.0.clone());
+    let place = place_of(root, setup.as_deref(), ctx);
+    let front = target.and_then(|(setup, not_now)| Ok((in_front(setup, ctx)?, not_now)));
+    stored_model::preview(params, &ctx.by, &place, front)
 }
 
 pub(crate) fn not_configured() -> MethodError {
@@ -2241,13 +2267,17 @@ struct Actor {
     /// An identification set to load once armed.
     pending_ident: Option<PathBuf>,
     /// A stored model to give the run once armed, and the run's use of it.
-    pending_model: Option<Arc<LoadedModel>>,
+    pending_model: Option<Arc<Loaded>>,
     model: Option<ModelRun>,
+    /// The check after the run was begun.
+    checked_after: bool,
     /// A hold that is open on the setup of a run that uses no stored model.
     setup_hold: Option<SetupHold>,
     /// The setup's control positions the run still controls, after some were
     /// excluded at the gate (`None`: every one).
     kept: Option<Vec<usize>>,
+    /// The simulator's clock against the one on the wall.
+    pace: Arc<Mutex<Pace>>,
     /// The run's record, from arm until the run ends.
     keep: Option<Keeping>,
 }
@@ -2285,105 +2315,12 @@ struct Keeping {
     loop_fs_hz: f64,
 }
 
-/// A burst that was asked for.
-#[derive(Clone, Copy)]
-struct BurstAsk {
-    /// The check after the run.
-    after: bool,
-    /// The one repeat of a burst that could not be judged.
-    repeat: bool,
-}
+/// The run's use of a stored model, taken by the burst that was judged.
+type ModelRun = stored_model::ModelRun<Box<CheckBurst>>;
 
-/// The most check bursts one run plays, the repeats and the check after the run among
-/// them: each drives the test article again.
-const MOST_BURSTS: u32 = 3;
-
-/// The run's use of a stored model.
-struct ModelRun {
-    loaded: Arc<LoadedModel>,
-    /// The mode in force: the one asked for, or `step` with the reason.
-    in_force: Mode,
-    why: Option<String>,
-    /// What the run holds for before it goes on: `check`, `acknowledge`, or `identify`
-    /// once its bursts are spent without a reading that could be judged.
-    waiting: Option<&'static str>,
-    /// Why the last check left the run holding, in words, and whether the ledger has it.
-    hold: Option<(Vec<&'static str>, String, bool)>,
-    burst: Option<BurstAsk>,
-    /// Check bursts begun.
-    bursts: u32,
-    checks: Vec<Value>,
-    /// The run's own identification was compared with the model.
-    compared: bool,
-    last: Option<model::CheckResult>,
-    /// The burst a person's acknowledgment is awaited on.
-    changed: Option<Box<CheckBurst>>,
-    acknowledged: Option<Value>,
-    /// The comparisons of a start at level.
-    starts: Vec<Value>,
-    /// The check after the run was begun.
-    after: bool,
-}
-
-impl ModelRun {
-    fn new(loaded: Arc<LoadedModel>) -> ModelRun {
-        let mode = loaded.request.mode;
-        ModelRun {
-            in_force: mode,
-            why: None,
-            waiting: (mode != Mode::Compare).then_some("check"),
-            hold: None,
-            burst: None,
-            bursts: 0,
-            checks: Vec::new(),
-            compared: false,
-            last: None,
-            changed: None,
-            acknowledged: None,
-            starts: Vec::new(),
-            after: false,
-            loaded,
-        }
-    }
-
-    /// Whether the state after the noise floor has something to play: the test's own
-    /// identification, or a burst that was asked for.
-    fn plays(&self) -> bool {
-        self.waiting.is_none() || self.burst.is_some()
-    }
-
-    fn bursts_left(&self) -> u32 {
-        MOST_BURSTS.saturating_sub(self.bursts)
-    }
-
-    fn force(&mut self, mode: Mode, why: &str) {
-        if self.in_force != mode {
-            self.in_force = mode;
-            self.why = Some(why.to_owned());
-        }
-    }
-
-    fn json(&self) -> Value {
-        let mut v = self.loaded.json();
-        let seconds = self
-            .checks
-            .iter()
-            .filter_map(|c| c["exposure"]["seconds"].as_f64())
-            .sum::<f64>();
-        v["mode_in_force"] = Value::from(self.in_force.name());
-        v["held"] = json!(self.in_force != Mode::Compare);
-        v["mode_reason"] = json!(self.why);
-        v["waiting"] = json!(self.waiting);
-        v["hold"] = json!(self.hold.as_ref().map(|(because, message, recorded)| {
-            json!({"because": because, "message": message, "recorded": recorded})
-        }));
-        v["bursts"] = json!({"played": self.bursts, "left": self.bursts_left()});
-        v["checks"] = Value::from(self.checks.clone());
-        v["check_seconds"] = json!(seconds);
-        v["acknowledged"] = json!(self.acknowledged);
-        v["start_checks"] = Value::from(self.starts.clone());
-        v
-    }
+/// Whether a check burst is being played.
+fn checking(m: &ModelRun) -> bool {
+    m.hold.state() == hold::State::Checking
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -2409,8 +2346,10 @@ impl Actor {
                     self.publish();
                 }
             } else {
+                let since = Instant::now();
                 match rx.recv() {
                     Ok(cmd) => {
+                        lock(&self.pace).held(since.elapsed());
                         self.handle(cmd);
                         self.record_tick();
                     }
@@ -2425,8 +2364,10 @@ impl Actor {
         if self.svc.is_some() {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
         }
+        let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         self.svc = None;
         self.lock = None;
+        self.burst_ended(None, driven_s);
     }
 
     /// Call the service, contained. A panic ends the run: the station signal goes to
@@ -2443,9 +2384,12 @@ impl Actor {
             Ok(v) => Ok(Some(v)),
             Err(_) => {
                 self.shared.signal.store(ABORT, Ordering::SeqCst);
+                let trip = (self.svc.as_ref()).and_then(|s| s.trip().map(|t| t.kind.words()));
+                let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
                 let svc = self.svc.take();
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(svc)));
                 self.lock = None;
+                self.burst_ended(trip.as_deref(), driven_s);
                 self.finish_now(
                     "fault",
                     "The run failed while computing; the drive was taken to zero.".into(),
@@ -2469,7 +2413,7 @@ impl Actor {
         };
         match svc.state() {
             // A run given a model plays nothing here until its check is asked for.
-            MimoState::SysId => self.model.as_ref().is_none_or(ModelRun::plays),
+            MimoState::SysId => (self.model.as_ref()).is_none_or(|m| m.hold.waiting().is_none()),
             MimoState::NoiseFloor
             | MimoState::Engaged
             | MimoState::FullLevel
@@ -2489,8 +2433,8 @@ impl Actor {
 
     /// Whether the run holds for a person by how its own identification compared with the model.
     fn comparison_waits(&self) -> bool {
-        let waits = |m: &ModelRun| m.compared && m.waiting == Some("acknowledge");
-        self.model.as_ref().is_some_and(waits)
+        let m = self.model.as_ref();
+        m.is_some_and(|m| m.hold.waits_compared())
     }
 
     /// Nothing but a person's acknowledgment takes a run past one of these holds.
@@ -2533,7 +2477,7 @@ impl Actor {
             // One segment a step, so the plots fill in and a stop is answered as the
             // noise floor and the identification are measured.
             MimoState::NoiseFloor => self.call(|s| s.noise_floor_step()),
-            MimoState::SysId if self.model.as_ref().is_some_and(|m| m.burst.is_some()) => {
+            MimoState::SysId if self.model.as_ref().is_some_and(checking) => {
                 return self.burst_step();
             }
             MimoState::SysId => {
@@ -2811,7 +2755,12 @@ impl Actor {
             self.finish_now(r.outcome, request_words(&r), None);
             return Ok(());
         }
-        let pace = (!hardware && self.opts.sim_speed > 0.0).then_some((fs, self.opts.sim_speed));
+        let pace = (!hardware).then(|| {
+            let mut pace = Pace::new(self.opts.sim_speed);
+            pace.wait(0.0, Instant::now());
+            *lock(&self.pace) = pace;
+            (fs, self.pace.clone())
+        });
         // The streams are taken where the station's blocks pass (record::tap): every
         // enabled input as read and every drive as the device accepted it, the noise
         // floor and the identification included. Their buffers are made here, before
@@ -2936,7 +2885,7 @@ impl Actor {
                 if self
                     .model
                     .as_ref()
-                    .is_none_or(|m| m.in_force == Mode::Compare)
+                    .is_none_or(|m| m.hold.mode().0 == hold::Mode::Compare)
                 {
                     let set = pending.as_deref();
                     self.setup_hold = setup_hold(&self.opts, &setup, &table_armed, ctx, set);
@@ -3421,22 +3370,22 @@ impl Actor {
             a.caps,
         ));
         if let Some(loaded) = &self.pending_model {
-            let could = |e: String| {
-                refused(
-                    "arm_refused",
-                    format!("The model could not be compared with this station: {e}."),
-                )
+            // What the station holds ahead is known now, and is part of a burst's length.
+            let on = stored::Setup {
+                setup: self.setup.clone(),
+                held_frames: self.svc.as_ref().map_or(0, |s| s.held_frames()),
             };
-            let mut blocks = hertzforge_article_model::Blocks::new();
-            let armed = model::identity_of(
-                &self.setup,
-                a.table,
-                station.clone().map_err(could)?,
-                &loaded.request.stated,
-                &mut blocks,
-            )
-            .map_err(could)?;
-            let channels = channels_of(&self.setup, a.table, a.ctx);
+            let stated = &loaded.request.stated;
+            let armed = station
+                .clone()
+                .and_then(|s| on.test(&a.ctx.run_id, a.table, s, stated))
+                .map_err(|e| {
+                    refused(
+                        "arm_refused",
+                        format!("The model could not be compared with this station: {e}."),
+                    )
+                })?;
+            let channels = setup_channels(&self.setup, a.table, a.ctx);
             let loaded = loaded.at_arm(armed, channels)?;
             loaded.begin()?;
             self.model = Some(ModelRun::new(Arc::new(loaded)));
@@ -3446,35 +3395,13 @@ impl Actor {
 
     fn check_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         let phase = self.review_phase();
-        let Some(m) = self.model.as_ref() else {
-            return Err(refused(
-                "no_model",
-                "This run was given no stored model; load one before it starts.",
-            ));
-        };
-        if m.loaded.request.mode == Mode::Compare {
-            return Err(refused(
-                "wrong_state",
-                "In compare mode the test's own identification is what the model is compared \
-                 with, so there is no check burst to play.",
-            ));
-        }
-        if self.svc_state() != Some(MimoState::SysId) || m.plays() {
+        let holding = self.svc_state() == Some(MimoState::SysId);
+        let m = self.model.as_ref().ok_or_else(stored_model::no_model)?;
+        m.hold.may_check().map_err(stored_model::refusal)?;
+        if !holding {
             return Err(wrong_state("Checking the model", phase));
         }
-        // A later burst would read the same article with other noise: near a gate, some
-        // would pass.
-        if m.waiting == Some("acknowledge") {
-            return Err(refused(
-                "acknowledgment_awaited",
-                "This check's reading waits for a person's acknowledgment, and another check does \
-                 not take its place. Go on with a reason, or stop the run.",
-            ));
-        }
-        self.begin_burst(BurstAsk {
-            after: false,
-            repeat: false,
-        })?;
+        self.begin_burst(false)?;
         self.shared.log_line_data(
             "model",
             format!("check burst asked by {by}"),
@@ -3483,32 +3410,30 @@ impl Actor {
         Ok(())
     }
 
-    fn begin_burst(&mut self, ask: BurstAsk) -> Result<(), MethodError> {
+    /// Begin the burst the run's hold allows; `after` is the first one after the run.
+    fn begin_burst(&mut self, after: bool) -> Result<(), MethodError> {
         let Some(loaded) = self.model.as_ref().map(|m| m.loaded.clone()) else {
             return Err(MethodError::internal("no model to check"));
         };
-        if self.model.as_ref().is_some_and(|m| m.bursts_left() == 0) {
-            return Err(refused(
-                "no_check_left",
-                format!(
-                    "This run has played its {MOST_BURSTS} check bursts, and each one drives the \
-                     test article. A person may let the run identify in its own way, with a \
-                     reason; or stop the run and find out why the check gives no verdict."
-                ),
-            ));
-        }
-        match self.call(|s| s.begin_check_burst(&loaded.frf, &loaded.drive_vrms)) {
+        let on = loaded.newest();
+        match self.call(|s| s.begin_check_burst(&on.frf, &on.drive_vrms)) {
             Ok(Some(Ok(()))) => {
                 if let Some(m) = self.model.as_mut() {
-                    m.burst = Some(ask);
-                    m.bursts += 1;
-                    m.hold = None;
+                    if after {
+                        m.hold.begun_after();
+                    } else {
+                        m.hold.begun();
+                    }
+                    m.plays(Some(&stored_model::BEGUN));
                 }
                 Ok(())
             }
             Ok(Some(Err(e))) => Err(refused(
                 "wrong_state",
-                format!("The check burst was not played: {e}."),
+                format!(
+                    "The check burst was not played: {}.",
+                    stored_model::not_begun(e)
+                ),
             )),
             _ => Err(MethodError::internal("the run failed before the burst")),
         }
@@ -3520,23 +3445,45 @@ impl Actor {
             Ok(Some(r)) => r,
             _ => return,
         };
-        match r {
-            Ok(Some(end)) => self.burst_over(end),
-            Ok(None) => {
-                if self.svc_state().is_some_and(|s| s == MimoState::Aborted) {
-                    self.finish_from_service();
+        let mut failed = None;
+        let aborted = self.svc_state() == Some(MimoState::Aborted);
+        let came = match r {
+            Ok(Some(end)) => Part::Over(end),
+            _ if aborted && self.svc.as_ref().is_some_and(|s| s.trip().is_some()) => Part::Tripped,
+            Ok(None) if aborted => Part::Failed("the station ended the burst".into()),
+            Ok(None) => Part::On,
+            Err(e) => {
+                let words = e.to_string();
+                failed = Some(e);
+                Part::Failed(words)
+            }
+        };
+        #[cfg(debug_assertions)]
+        {
+            let after = self.model.as_ref().is_some_and(|m| m.hold.checking_after());
+            let run = lock(&self.shared.armed).clone();
+            stored_model::fault_injection::at(&self.setup.title, run.as_ref(), after, &came);
+        }
+        match came.then(self.leaving()) {
+            Do::Judge(end) => self.burst_over(end),
+            Do::Trip => self.finish_from_service(),
+            Do::Leave => self.leave(),
+            Do::On => {
+                let now = self.svc.as_ref().and_then(|s| s.burst_now());
+                if let (Some(m), Some(now)) = (self.model.as_mut(), now) {
+                    m.plays(Some(&now));
                 }
             }
-            Err(e) if self.svc_state() == Some(MimoState::Stopped) => {
-                // The run itself had completed.
-                self.shared.log_line(
-                    "model",
-                    format!("the check after the run was not finished: {e}"),
-                );
-                self.finish_from_service();
-            }
-            Err(e) => {
-                self.after_error(e);
+            Do::Fail(words) => {
+                if self.svc_state() == Some(MimoState::Stopped) {
+                    // The run itself had completed.
+                    self.shared.log_line(
+                        "model",
+                        format!("the check after the run was not finished: {words}"),
+                    );
+                } else if let Some(e) = failed {
+                    self.after_error(e);
+                }
                 if self.svc_state().is_some_and(|s| s.is_terminal()) {
                     self.finish_from_service();
                 }
@@ -3544,27 +3491,40 @@ impl Actor {
         }
     }
 
+    /// Whether a stop or an abort was asked for from the socket's thread.
+    fn leaving(&self) -> bool {
+        lock(&self.shared.end_request).is_some()
+    }
+
+    /// End the run as it was asked to, from a check burst.
+    fn leave(&mut self) {
+        let request = lock(&self.shared.end_request).clone();
+        let aborted = request.as_ref().filter(|r| r.outcome == "operator_abort");
+        let by = aborted.map(|r| format!("aborted by {}", r.by));
+        let _ = self.call(|s| match by {
+            _ if s.state().is_terminal() => {}
+            Some(why) => s.abort_now(&why),
+            None => s.stop(),
+        });
+        self.finish_from_service();
+    }
+
     /// Whether the check after the run is due or being played. It begins here, once,
     /// when the run came to its end by itself.
     fn checks_after(&mut self) -> bool {
-        let Some(m) = self.model.as_ref() else {
-            return false;
-        };
-        if m.burst.is_some() {
-            return true;
-        }
         let clean = self.svc.as_ref().is_some_and(|s| s.trip().is_none())
             && lock(&self.shared.end_request).is_none();
-        if m.after || !m.loaded.request.check_after || !clean {
+        let Some(m) = self.model.as_mut() else {
+            return false;
+        };
+        if checking(m) {
+            return true;
+        }
+        if !clean || !m.hold.after_due() {
             return false;
         }
-        if let Some(m) = self.model.as_mut() {
-            m.after = true;
-        }
-        let begun = self.begin_burst(BurstAsk {
-            after: true,
-            repeat: false,
-        });
+        self.checked_after = true;
+        let begun = self.begin_burst(true);
         if let Err(e) = &begun {
             self.shared
                 .log_line("model", format!("no check after the run: {}", e.message));
@@ -3572,379 +3532,76 @@ impl Actor {
         begun.is_ok()
     }
 
-    /// A burst is over: judge it, write it down, and go on as its verdict says.
-    fn burst_over(&mut self, end: BurstEnd) {
-        let Some((loaded, ask, left)) = self
-            .model
-            .as_mut()
-            .and_then(|m| Some((m.loaded.clone(), m.burst.take()?, m.bursts_left())))
-        else {
-            return;
-        };
-        let (judged, exposure, burst, over) = match end {
-            BurstEnd::Recorded(b) => {
-                let measured = Measured::from_burst(&b, &self.setup);
-                let exposure = model::Exposure {
-                    seconds: b.seconds,
-                    drive_rms: b.drive_rms.clone(),
-                    response_rms: b.response_rms.clone(),
-                };
-                let judged = loaded.judge(&self.setup, &measured);
-                (judged, exposure, Some(b), None)
-            }
-            BurstEnd::OverPrediction {
-                channel_index,
-                measured_rms,
-                predicted_rms,
-                drive_rms,
-                response_rms,
-                seconds,
-                ..
-            } => {
-                let words = format!(
-                    "channel {channel_index} read {measured_rms:.4} rms where the model predicts \
-                     {predicted_rms:.4}, so the burst was ended early"
-                );
-                let exposure = model::Exposure {
-                    seconds,
-                    drive_rms,
-                    response_rms,
-                };
-                let ratio = measured_rms / predicted_rms;
-                let j = loaded.over_prediction(&self.setup, channel_index, ratio, &words);
-                (Ok(j.into()), exposure, None, Some(words))
-            }
-        };
-        let (judged, failed) = match judged {
-            Ok(j) => (j, None),
-            Err(e) => {
-                let mut j = loaded.not_judged();
-                j.verdict = Verdict::NotJudgedBurst;
-                (j.into(), Some(e))
-            }
-        };
-        let verdict = judged.judgment.verdict;
-        let again = !ask.after && !ask.repeat && left > 0 && verdict == Verdict::NotJudgedBurst;
-        // The setup named in a verdict of not judged is corrected and checked again;
-        // anything else to be looked at takes a person's word, on any setup. A response far
-        // over the prediction is that too, though its burst gave no reading.
-        let mut reasons = loaded.hold_reasons(&judged);
-        let ended_early = over.is_some();
-        reasons.extend(over.map(|why| ("over_prediction", why)));
-        let not_judged =
-            !ended_early && matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
-        if !ask.after && !not_judged {
-            reasons.extend(loaded.carried(&self.run_uid()));
-        }
-        let awaits_person = !reasons.is_empty() && !ask.after && !not_judged;
-        let no_ledger = reasons.iter().any(|r| r.0 == "ledger_unusable");
-        let earlier = |r: &model::HoldReason| matches!(r.0, "earlier_hold" | "ledger_unusable");
-        let only_earlier = !reasons.is_empty() && reasons.iter().all(earlier);
-        let as_the_model = loaded.reads_as_the_model(&judged);
-        let would_read = judged.would_read.map(|v| {
-            let v = json!(v).as_str().unwrap_or_default().replace('_', " ");
-            format!("on the model's own setup it would have read {v}")
-        });
-        let asked = loaded.request.mode;
-        let (kind, action, message) = match verdict {
-            _ if ask.after => (
-                CheckKind::AfterTest,
-                ActionKind::Recorded,
-                "Checked after the run and recorded.",
-            ),
-            Verdict::ComparedOnly if awaits_person && only_earlier => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                if no_ledger {
-                    "The setup is not the model's own, so the reading is not judged, and the \
-                     record of the model's earlier checks cannot be used. The run holds until a \
-                     person acknowledges it with a reason, or stops it."
-                } else {
-                    "The setup is not the model's own, so the reading is not judged, and an \
-                     earlier hold is still open. The run holds until a person acknowledges it \
-                     with a reason, or stops it."
-                },
-            ),
-            Verdict::ComparedOnly if awaits_person => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "The setup is not the model's own, so the reading is not judged, but it is not \
-                 one to go on with unseen. The run holds until a person acknowledges it with a \
-                 reason, or stops it.",
-            ),
-            Verdict::Current if awaits_person => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                if no_ledger {
-                    "The response reads as the model does, but the record of the model's earlier \
-                     checks cannot be used. The run holds until a person acknowledges it with a \
-                     reason, or stops it."
-                } else {
-                    "The response reads as the model does, but an earlier hold is still open. The \
-                     run holds until a person acknowledges it with a reason, or stops it."
-                },
-            ),
-            Verdict::Drifted if awaits_person && as_the_model => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "What could be judged reads as the model does, but not every gauge could be. The \
-                 run holds until a person acknowledges it with a reason, or stops it.",
-            ),
-            Verdict::Drifted if awaits_person => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "The response has drifted from the model. The run holds until a person \
-                 acknowledges it with a reason, or stops it.",
-            ),
-            Verdict::Current if asked == Mode::StartAtLevel => (
-                CheckKind::BeforeTest,
-                ActionKind::ModelUsed,
-                "The model still describes the test article. It is held, and the start-up is \
-                 shortened.",
-            ),
-            Verdict::Current => (
-                CheckKind::BeforeTest,
-                ActionKind::ModelUsed,
-                "The model still describes the test article. It is held, and the setup's own \
-                 schedule is kept.",
-            ),
-            Verdict::Drifted if as_the_model => (
-                CheckKind::BeforeTest,
-                ActionKind::LadderRun,
-                "What could be judged reads as the model does, but not every gauge could be. The \
-                 model is held, and the setup's own schedule is kept.",
-            ),
-            Verdict::Drifted => (
-                CheckKind::BeforeTest,
-                ActionKind::LadderRun,
-                "The response has drifted from the model. The model is held, and the setup's own \
-                 schedule is kept.",
-            ),
-            Verdict::ComparedOnly => (
-                CheckKind::BeforeTest,
-                ActionKind::LadderRun,
-                "The setup is not the model's own, so the reading is not judged. The model is \
-                 held, and the setup's own schedule is kept.",
-            ),
-            Verdict::Changed => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "The response has changed from the model. The run holds until a person \
-                 acknowledges it with a reason, or stops it.",
-            ),
-            Verdict::NotJudgedSetup if ended_early => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "A response read far over what the model predicts, so the burst was ended early \
-                 and nothing was judged. A person must look at the setup. The run holds until a \
-                 person acknowledges it with a reason, or stops it.",
-            ),
-            Verdict::NotJudgedSetup => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "The check points at the setup and not at the test article. Correct it and check \
-                 again, or stop the run.",
-            ),
-            Verdict::NotJudgedBurst if again => (
-                CheckKind::BeforeTest,
-                ActionKind::BurstRepeated,
-                "The burst could not be judged, so it is played once more.",
-            ),
-            Verdict::NotJudgedBurst => (
-                CheckKind::BeforeTest,
-                ActionKind::StoppedForPerson,
-                "The burst could not be judged. Look at the setup and check again, or stop the run.",
-            ),
-        };
-        let mut message = message.to_owned();
-        match (verdict, failed) {
-            _ if ended_early => {}
-            (Verdict::NotJudgedBurst, why) => {
-                let why = why.unwrap_or_else(|| "the burst was too short or too noisy".into());
-                reasons = vec![("burst_not_judged", why)];
-            }
-            (Verdict::NotJudgedSetup, ..) if reasons.iter().all(|r| r.0 != "common_gain") => {
-                reasons.push(("setup_fault", "a gauge could not be used".into()));
-            }
-            _ => {}
-        }
-        if let Some(names) = loaded.not_judged_gauges(&judged) {
-            message = format!("{message} Too few lines could be judged at {names}.");
-        }
-        if !reasons.is_empty() {
-            let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
-            message = format!("{message} Here, {}.", words.join(", and "));
-        }
-        let holds = action == ActionKind::StoppedForPerson;
-        if let Some(words) = would_read.as_ref().filter(|_| awaits_person) {
-            message = format!("{message} {}{}.", words[..1].to_uppercase(), &words[1..]);
-        }
-        let spent = holds && !awaits_person && left == 0;
-        if ended_early && awaits_person {
-            message = match left {
-                0 => format!(
-                    "{message} No check burst is left in this run, so after that the run \
-                     identifies in its own way, and the model is only compared."
-                ),
-                _ => format!("{message} After that the check can be played again."),
-            };
-        }
-        if spent {
-            message = format!(
-                "{message} No check burst is left in this run. A person may let the run identify \
-                 in its own way, with a reason; the model is then only compared."
-            );
-        }
-        let because: Vec<&'static str> = reasons.iter().map(|r| r.0).collect();
-        let held_for = message.clone();
-        // The ledger says why a run held in the entry itself.
-        let action = Action {
-            note: holds.then(|| {
-                let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
-                let why = words.join(", and ");
-                match would_read.filter(|_| awaits_person) {
-                    Some(would) => format!("{why}; {would}"),
-                    None => why,
-                }
-            }),
-            ..model::action(action)
-        };
-        let kept = self.write_check(
-            &loaded, kind, &exposure, judged, action, ask.repeat, message,
-        );
-        let recorded = kept.as_ref().is_some_and(model::Kept::anywhere);
-        let in_ledger = kept.as_ref().is_some_and(|k| k.ledger.is_ok());
-        let opens = kept.as_ref().is_some_and(|k| k.register.is_some());
-        let hold = holds.then(|| {
-            let words = match recorded {
-                true if in_ledger => held_for,
-                true => format!(
-                    "{held_for} The model's ledger could not take the hold, so the service's own \
-                     register of holds keeps it."
-                ),
-                false if no_ledger => format!(
-                    "{held_for} The hold could not be recorded; a person's acknowledgment starts \
-                     a new ledger."
-                ),
-                false if opens => format!(
-                    "{held_for} The hold could not be recorded, in the model's ledger or in the \
-                     service's register of holds, and nothing starts from a stored model until it \
-                     can be."
-                ),
-                false => format!("{held_for} This could not be recorded in the model's ledger."),
-            };
-            (because, words, recorded)
-        });
-        if ask.after {
-            self.finish_from_service();
-            return;
-        }
-        let Some(m) = self.model.as_mut() else {
-            return;
-        };
-        m.hold = hold;
-        match (verdict, burst) {
-            (_, Some(b)) if awaits_person => {
-                m.waiting = Some("acknowledge");
-                m.changed = Some(b);
-            }
-            (_, None) if awaits_person => {
-                m.waiting = Some("acknowledge");
-                m.changed = None;
-            }
-            (Verdict::Current, Some(b)) => {
-                self.hold_model(&b);
-            }
-            (Verdict::Drifted, Some(b)) => {
-                let why = if as_the_model {
-                    "a gauge could not be judged"
-                } else {
-                    "the check read drifted"
-                };
-                m.force(Mode::Step, why);
-                self.hold_model(&b);
-            }
-            (Verdict::ComparedOnly, Some(b)) => {
-                m.force(Mode::Step, "the setup is not the model's own");
-                self.hold_model(&b);
-            }
-            _ if again => {
-                let r = self.begin_burst(BurstAsk {
-                    repeat: true,
-                    ..ask
-                });
-                if let Err(e) = r {
-                    self.shared
-                        .log_line("model", format!("no second burst: {}", e.message));
-                }
-            }
-            _ => {
-                m.waiting = Some(if spent { "identify" } else { "check" });
-                m.changed = None;
-            }
-        }
-    }
-
-    /// Keep a check: in the model's ledger, the run's record and the status. Nothing
-    /// is being driven when it is called, so the ledger's file is written here; when
-    /// it cannot be, the run says so. Answers where it was kept.
-    #[allow(clippy::too_many_arguments)]
-    fn write_check(
-        &mut self,
-        loaded: &LoadedModel,
-        kind: CheckKind,
-        exposure: &model::Exposure,
-        judged: Judged,
-        action: Action,
-        repeat: bool,
-        message: String,
-    ) -> Option<model::Kept> {
-        let run = lock(&self.shared.armed).clone()?;
-        let entry = loaded.entry(kind, &run, exposure, judged.judgment, action);
-        let band_lines = self.svc.as_ref().map_or(0, |s| s.band().1 - s.band().0);
-        let result = model::CheckResult {
-            entry,
-            lines: judged.lines,
-            by_gauge: judged.gauges,
-            band_lines,
-            repeat,
-            message,
-            would_read: judged.would_read,
-            gauges: loaded.test_gauges(),
-            response_rms: exposure.response_rms.clone(),
-        };
-        let mut shown = result.json();
-        let kept = model::record(loaded, &result.entry);
-        shown["ledger_seq"] = json!(kept.ledger.as_ref().ok().map(|(seq, _)| seq));
-        let fault = match &kept.ledger {
-            Ok((_, None)) => None,
-            Ok((_, Some(e))) => Some(format!(
-                "The model's folder could not be marked as checked, so a ledger that is lost \
-                 would not be missed: {e}"
-            )),
-            Err(e) => Some(format!("The model's ledger was not written: {e}")),
-        };
-        let unregistered = match &kept.register {
-            Some(Err(e)) => Some(format!(
-                "The service's register of holds was not written: {e}"
-            )),
-            _ => None,
-        };
-        self.faults
-            .extend(fault.into_iter().chain(unregistered).map(|message| Fault {
-                kind: "records",
-                message,
-            }));
+    /// A check that was written down: in the log, the run's record and, when the ledger or
+    /// the register of holds did not take it, among the run's faults.
+    fn written(&mut self, w: Option<stored_model::Written>) {
+        let Some(w) = w else { return };
         self.shared.log_line_data(
             "model",
-            format!("model check: {}", result.message),
-            Some(shown.clone()),
+            format!("model check: {}", w.message),
+            Some(w.shown),
         );
-        if let Some(m) = self.model.as_mut() {
-            m.checks.push(shown);
-            m.last = Some(result);
+        self.not_kept(w.problem);
+    }
+
+    fn not_kept(&mut self, problem: Option<String>) {
+        self.faults.extend(problem.map(|message| Fault {
+            kind: "records",
+            message,
+        }));
+    }
+
+    /// A burst is over: judge it, write it down, and go on as its verdict says.
+    fn burst_over(&mut self, end: BurstEnd) {
+        let run = lock(&self.shared.armed).clone();
+        let (Some(m), Some(run)) = (self.model.as_mut(), run) else {
+            return;
+        };
+        let after = m.hold.checking_after();
+        let burst = stored::burst_over(&end, &m.loaded);
+        let recorded = match end {
+            BurstEnd::Recorded(b) => Some(b),
+            _ => None,
+        };
+        let kept = recorded.clone().filter(|_| after);
+        let leaving = lock(&self.shared.end_request).is_some();
+        if leaving {
+            m.leave();
         }
-        Some(kept)
+        match m.over(burst, recorded, &run) {
+            Decision::Take(b) => {
+                self.take_model(&b);
+            }
+            Decision::Repeat(out) => {
+                let w = m.write(&out, &run);
+                self.written(w);
+                if let Err(e) = self.begin_burst(false) {
+                    self.shared
+                        .log_line("model", format!("no second burst: {}", e.message));
+                    if let Some(m) = self.model.as_mut() {
+                        m.hold.not_played();
+                    }
+                    if after {
+                        self.finish_from_service();
+                    }
+                }
+            }
+            Decision::Write(mut out) => {
+                if out.action.kind == ActionKind::BurstRefresh {
+                    let burst = kept.ok_or_else(|| "the burst was not kept".to_owned());
+                    let refresh =
+                        burst.and_then(|b| stored::renew(&b, &m.loaded, &self.setup, &run));
+                    stored_model::renewed(m, refresh, &mut out);
+                }
+                let w = m.write(&out, &run);
+                self.written(w);
+                if leaving {
+                    self.leave();
+                } else if after {
+                    self.finish_from_service();
+                }
+            }
+        }
     }
 
     /// The run's own name, as its record and a ledger have it.
@@ -3956,101 +3613,42 @@ impl Actor {
     }
 
     /// Take the model in place of an identification and hold it, by what the burst
-    /// measured of this setup. Whether the run took it; one that did not has ended.
-    fn hold_model(&mut self, burst: &CheckBurst) -> bool {
-        let Some(m) = self.model.as_mut() else {
+    /// measured of this setup. Whether the run took it; one that did not has ended. The
+    /// ledger and the run say the model is used only once the run has taken it.
+    fn take_model(&mut self, burst: &CheckBurst) -> bool {
+        let Some(m) = self.model.as_ref() else {
             return false;
         };
-        m.waiting = None;
-        m.hold = None;
-        m.changed = None;
-        let (loaded, at_level) = (m.loaded.clone(), m.in_force == Mode::StartAtLevel);
+        let at_level = m.hold.taking() == Some(hold::Mode::StartAtLevel);
+        let loaded = m.loaded.clone();
+        let on = loaded.newest();
+        let coherence = stored::control_coherence(on);
         let r = self.call(|s| {
-            s.adopt_model(loaded.frf.clone(), Some(&loaded.coherence), burst)?;
+            s.adopt_model(on.frf.clone(), Some(&coherence), burst)?;
             if at_level {
                 s.start_at_level()?;
             }
             Ok(())
         });
-        match r {
-            Ok(Some(Ok(()))) => {
-                loaded.went_on();
-                true
-            }
-            Ok(Some(Err(e))) => {
-                self.after_error(e);
-                false
-            }
-            _ => false,
+        let took = matches!(r, Ok(Some(Ok(()))));
+        let run = lock(&self.shared.armed).clone();
+        if let (Some(m), Some(run)) = (self.model.as_mut(), run) {
+            let w = m.taken(took, &run);
+            let back = if took { Ok(()) } else { m.take_back() };
+            self.written(w);
+            self.not_kept(back.err());
         }
-    }
-
-    /// A person lets a run whose bursts are spent identify in its own way. The model is
-    /// only compared with that identification, so the ledger has nobody accept it and an
-    /// earlier hold stays open.
-    fn identify_instead(
-        &mut self,
-        reason: &str,
-        by: &str,
-        recorded_in: Vec<PathBuf>,
-    ) -> Result<(), MethodError> {
-        let Some(m) = self.model.as_mut() else {
-            return Err(MethodError::internal("no model to set aside"));
-        };
-        m.waiting = None;
-        m.hold = None;
-        m.changed = None;
-        m.force(
-            Mode::Compare,
-            "no check could be judged, and a person let the run identify in its own way",
-        );
-        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": recorded_in}));
-        self.shared.log_line_data(
-            "model",
-            format!("{by} let the run identify in its own way: {reason}"),
-            Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
-        );
-        Ok(())
-    }
-
-    /// Whether the run holds for a person after a reading that leaves it nothing of the model to
-    /// go on with: a burst that was ended early, or a comparison with its own identification.
-    fn model_waits_unused(&self) -> bool {
-        let Some(m) = self.model.as_ref() else {
-            return false;
-        };
-        m.waiting == Some("acknowledge")
-            && m.changed.is_none()
-            && (self.svc_state() == Some(MimoState::SysId) || self.comparison_waits())
-    }
-
-    /// A person answers such a hold. The model is not taken, so the ledger has nobody accept it;
-    /// the service's register has the answer.
-    fn acknowledge_unused(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
-        let run_uid = self.run_uid();
-        let compared = self.comparison_waits();
-        let Some(m) = self.model.as_mut() else {
-            return Err(MethodError::internal("no model to answer for"));
-        };
-        let kept_in = m.loaded.answered(by, reason, &run_uid)?.paths();
-        if !compared && m.bursts_left() == 0 {
-            return self.identify_instead(reason, by, kept_in);
+        if let Ok(Some(Err(e))) = r {
+            self.after_error(e);
         }
-        m.waiting = (!compared).then_some("check");
-        m.hold = None;
-        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": kept_in}));
-        // The answer is for every hold on the setup, the one a run that identifies speaks of too.
-        self.setup_hold = None;
-        self.shared.log_line_data(
-            "model",
-            format!("{by} answered the hold of the check: {reason}"),
-            Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
-        );
-        Ok(())
+        if self.svc_state().is_some_and(|s| s.is_terminal()) {
+            self.finish_from_service();
+        }
+        took
     }
 
     /// A person lets a run use its loaded identification set past a hold on the setup.
-    fn acknowledge_setup(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+    fn acknowledge_setup(&mut self, reason: &str, by: &Signed) -> Result<(), MethodError> {
         let run_uid = self.run_uid();
         let Some(h) = self.setup_hold.as_mut() else {
             return Err(MethodError::internal("no hold on the setup"));
@@ -4059,228 +3657,69 @@ impl Actor {
         self.shared.log_line_data(
             "model",
             format!("{by} went on past a hold on this setup: {reason}"),
-            Some(json!({"action": "acknowledge", "by": by, "reason": reason, "hold": h.json()})),
+            Some(
+                json!({"action": "acknowledge", "by": by.name, "seat": by.seat,
+                       "at_unix": by.at_unix, "reason": reason, "hold": h.json()}),
+            ),
         );
         Ok(())
     }
 
-    fn acknowledge_cmd(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+    fn acknowledge_cmd(&mut self, reason: &str, by: &Signed) -> Result<(), MethodError> {
         if self.setup_waits() {
             return self.acknowledge_setup(reason, by);
         }
         let phase = self.review_phase();
-        if self.model.as_ref().is_some_and(|m| m.burst.is_some()) {
-            return Err(refused(
-                "check_playing",
-                "A check burst is playing, so there is no reading to acknowledge yet.",
-            ));
-        }
-        let holding = self.svc_state() == Some(MimoState::SysId);
-        if let Some(m) = self.model.as_mut() {
-            if holding && m.waiting == Some("identify") {
-                return self.identify_instead(reason, by, Vec::new());
-            }
-        }
-        if self.model_waits_unused() {
-            return self.acknowledge_unused(reason, by);
-        }
-        let awaited = self
-            .model
-            .as_ref()
-            .filter(|m| holding && m.waiting == Some("acknowledge") && m.changed.is_some());
-        let no_ledger = awaited.is_some_and(|m| {
-            let because = m.hold.as_ref().map(|h| &h.0);
-            because.is_some_and(|b| b.contains(&"ledger_unusable"))
-        });
-        // A word that is not kept is not taken, so the register has it before the run goes on.
-        let before = match awaited {
-            Some(m) => Some(m.loaded.answered(by, reason, &self.run_uid())?),
-            None => None,
-        };
-        let taken = self
+        let holding = self.svc_state() == Some(MimoState::SysId) || self.comparison_waits();
+        let run_uid = self.run_uid();
+        let Some(m) = self
             .model
             .as_mut()
-            .filter(|m| holding && m.waiting == Some("acknowledge"))
-            .and_then(|m| Some((m.loaded.clone(), m.last.clone()?, m.changed.take()?)));
-        let Some((loaded, last, burst)) = taken else {
-            return Err(if phase == "model_check" {
-                refused(
-                    "wrong_state",
-                    "Only a reading that waits for a person is acknowledged; this check is played \
-                     again, or the run is stopped.",
-                )
-            } else {
-                wrong_state("Acknowledging a check", phase)
-            });
+            .filter(|m| holding && (m.hold.waiting().is_some() || checking(m)))
+        else {
+            return Err(wrong_state("Acknowledging a check", phase));
         };
-        if let Some(m) = self.model.as_mut() {
-            m.force(Mode::Step, "a person acknowledged the check's reading");
+        let (action, words) = match m.acknowledge(by, reason, &run_uid)? {
+            Released::Take(burst) => {
+                return match self.take_model(&burst) {
+                    true => Ok(()),
+                    false => Err(stored_model::not_acknowledged()),
+                };
+            }
+            Released::CheckAgain => ("acknowledge", "answered for the burst that was ended early"),
+            Released::GoOn => (
+                "acknowledge",
+                "answered for how the identification compares",
+            ),
+            Released::Identify => ("identify_instead", "let the run identify in its own way"),
+        };
+        // The answer is for every hold it closed, the one a run that identifies speaks of too.
+        if m.closed().next().is_some() {
+            self.setup_hold = None;
         }
-        // The ledger and the run say accepted only once the run has taken the model.
-        if !self.hold_model(&burst) {
-            if let Some(Err(e)) = before.as_ref().map(Holds::put_back) {
-                self.faults.push(Fault {
-                    kind: "records",
-                    message: format!("The service's register of holds was not written: {e}"),
-                });
-            }
-            if self.svc_state().is_some_and(|s| s.is_terminal()) {
-                self.finish_from_service();
-            }
-            return Err(refused(
-                "wrong_state",
-                "The run ended before it took the model, so nothing was acknowledged.",
-            ));
-        }
-        if let Some(m) = self.model.as_mut() {
-            m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": []}));
-        }
-        let judged = Judged {
-            judgment: last.entry.judgment(),
-            lines: last.lines,
-            gauges: last.by_gauge,
-            would_read: last.would_read,
-        };
-        // Only a person who was told that the ledger cannot be used starts a new one.
-        let aside = match no_ledger {
-            true => model::set_aside(&loaded.request.path, &loaded.content_hash),
-            false => Ok(None),
-        };
-        let lost = before.as_ref().and_then(|r| r.lost());
-        let note = match aside {
-            Ok(None) => lost.map_or_else(|| reason.to_owned(), |why| format!("{reason} ({why})")),
-            Ok(Some((why, kept))) => {
-                let kept =
-                    kept.map_or_else(String::new, |p| format!(" It is kept as {}.", p.display()));
-                format!(
-                    "{reason} (The model's earlier history could not be read, and a new ledger \
-                     starts here. {why}{kept})"
-                )
-            }
-            Err(e) => {
-                self.faults.push(Fault {
-                    kind: "records",
-                    message: format!("The model's ledger could not be set aside: {e}"),
-                });
-                reason.to_owned()
-            }
-        };
-        let action = Action {
-            person: Some(by.to_owned()),
-            note: Some(note),
-            ..model::action(ActionKind::AcceptedByPerson)
-        };
-        // Nothing was driven for this entry: the burst's own holds its exposure.
-        let exposure = model::Exposure {
-            response_rms: last.response_rms,
-            drive_rms: burst.drive_rms.clone(),
-            seconds: 0.0,
-        };
-        let mut kept_in = before.map_or(Vec::new(), |r| r.paths());
-        // Not in a ledger that is still not to be used: the next run holds for it again.
-        let kept = self.write_check(
-            &loaded,
-            CheckKind::BeforeTest,
-            &exposure,
-            judged,
-            action,
-            false,
-            format!("{by} went on after this reading: {reason}"),
+        self.shared.log_line_data(
+            "model",
+            format!("{by} {words}: {reason}"),
+            Some(json!({"action": action, "by": by.name, "seat": by.seat,
+                        "at_unix": by.at_unix, "reason": reason})),
         );
-        if kept.is_some_and(|k| k.ledger.is_ok()) {
-            kept_in.insert(0, model::ledger_path(&loaded.request.path));
-        }
-        if let Some(a) = self.model.as_mut().and_then(|m| m.acknowledged.as_mut()) {
-            a["recorded_in"] = json!(kept_in);
-        }
-        if self.svc_state().is_some_and(|s| s.is_terminal()) {
-            self.finish_from_service();
-        }
         Ok(())
     }
 
     /// In a run that uses nothing of the model, compare the identification it just
     /// measured with the model, once.
     fn compare_identification(&mut self) {
-        let Some(m) = self.model.as_mut() else {
+        let (Some(m), Some(svc)) = (self.model.as_mut(), self.svc.as_ref()) else {
             return;
         };
-        if m.in_force != Mode::Compare || m.compared {
-            return;
-        }
-        let loaded = m.loaded.clone();
-        let Some(svc) = self.svc.as_ref() else {
+        let Some(set) = svc.identification().filter(|_| m.compares()) else {
             return;
         };
-        let Some(set) = svc.identification().cloned() else {
+        let Some(run) = lock(&self.shared.armed).clone() else {
             return;
         };
-        m.compared = true;
-        let (band, df) = (svc.band(), svc.df_hz());
-        let judged = Measured::from_identification(&set, &self.setup, band, df)
-            .map_err(|e| e.message)
-            .and_then(|m| Ok((loaded.judge(&self.setup, &m)?, m.response_rms)));
-        // A person who let the run identify after its checks has looked at the setup already.
-        let reasons = match &judged {
-            Ok((j, _)) if loaded.request.mode == Mode::Compare => loaded.compare_reasons(j),
-            _ => Vec::new(),
-        };
-        let (judged, response_rms, mut message) = match judged {
-            Ok((j, rms)) => (
-                j,
-                rms,
-                "The test's own identification was compared with the model. Nothing of the model \
-                 is used."
-                    .to_owned(),
-            ),
-            Err(e) => {
-                let mut j = loaded.not_judged();
-                j.verdict = Verdict::NotJudgedBurst;
-                (
-                    j.into(),
-                    Vec::new(),
-                    format!("The test's own identification could not be compared: {e}."),
-                )
-            }
-        };
-        let exposure = model::Exposure {
-            seconds: 0.0,
-            drive_rms: set.drive_vrms.clone(),
-            response_rms,
-        };
-        let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
-        let why = words.join(", and ");
-        let mut action = model::action(ActionKind::Recorded);
-        if !reasons.is_empty() {
-            message = format!(
-                "{message} The change is at a gauge or its row in the channel table, and this \
-                 identification was measured through it. The run holds until a person acknowledges \
-                 it with a reason, or stops it. Here, {why}."
-            );
-            action = Action {
-                note: Some(why),
-                ..model::action(ActionKind::StoppedForPerson)
-            };
-        }
-        let held_for = message.clone();
-        let kept = self.write_check(
-            &loaded,
-            CheckKind::BeforeTest,
-            &exposure,
-            judged,
-            action,
-            false,
-            message,
-        );
-        if reasons.is_empty() {
-            return;
-        }
-        if let Some(m) = self.model.as_mut() {
-            let because = reasons.iter().map(|r| r.0).collect();
-            let recorded = kept.as_ref().is_some_and(model::Kept::anywhere);
-            m.waiting = Some("acknowledge");
-            m.hold = Some((because, held_for, recorded));
-        }
+        let w = m.compare(stored::identified(set, svc.band(), svc.df_hz()), &run);
+        self.written(w);
     }
 
     /// Follow a start at level: its comparisons, and the setup's own schedule once
@@ -4289,26 +3728,45 @@ impl Actor {
         let (Some(m), Some(svc)) = (self.model.as_mut(), self.svc.as_ref()) else {
             return;
         };
-        let made = svc.start_checks();
-        if made.len() == m.starts.len() {
+        if m.hold.state() != hold::State::Adopted {
             return;
         }
-        m.starts = made
-            .iter()
-            .map(|c| json!({"level_db": c.level_db, "lines_out": c.lines_out, "passed": c.passed}))
+        let made: Vec<(f64, f64, bool)> = (svc.start_checks().iter())
+            .map(|c| (c.level_db, c.lines_out, c.passed))
             .collect();
-        if !svc.starts_at_level() {
-            m.force(
-                Mode::Step,
-                "the response on the way up was not what the model predicts",
+        if let Some(last) = m.starts(&made, svc.starts_at_level()) {
+            self.shared.record_entry(
+                "model",
+                "the response was compared with the model's prediction on the way to full level"
+                    .into(),
+                Some(last),
             );
         }
-        let last = m.starts.last().cloned();
-        self.shared.record_entry(
-            "model",
-            "the response was compared with the model's prediction on the way to full level".into(),
-            last,
-        );
+    }
+
+    /// The run ends: a protection that ended it while a burst played is written and holds the
+    /// next run, and a burst that was cut short is written as one. Answers what the run's end
+    /// says of a hold it leaves.
+    fn model_ended(&mut self, trip: Option<&str>) -> String {
+        let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
+        self.burst_ended(trip, driven_s)
+    }
+
+    fn burst_ended(&mut self, trip: Option<&str>, driven_s: f64) -> String {
+        let run = lock(&self.shared.armed).clone();
+        let Some(m) = self.model.as_mut() else {
+            return String::new();
+        };
+        let mut w = None;
+        if let Some(run) = &run {
+            w = trip.and_then(|words| m.tripped(words, driven_s, run));
+            w = w.or_else(|| m.cut_short(driven_s, run));
+        }
+        m.hold.ended();
+        m.plays(None);
+        let leaves = m.leaves();
+        self.written(w);
+        leaves
     }
 
     fn review_phase(&self) -> &'static str {
@@ -4663,8 +4121,8 @@ impl Actor {
             MimoState::Idle | MimoState::Feasibility => (State::Armed, "armed"),
             MimoState::NoiseFloor => (State::Running, "sysid_noise"),
             MimoState::SysId => match &self.model {
-                Some(m) if m.burst.is_some() => (State::Running, "check_burst"),
-                Some(m) if !m.plays() => (State::Review, "model_check"),
+                Some(m) if checking(m) => (State::Running, "check_burst"),
+                Some(m) if m.hold.waiting().is_some() => (State::Review, "model_check"),
                 _ => (State::Running, "sysid"),
             },
             MimoState::Gate | MimoState::Predict if self.setup_waits() => {
@@ -4703,7 +4161,7 @@ impl Actor {
                     (State::Running, "full_level")
                 }
             }
-            MimoState::Stopped if self.model.as_ref().is_some_and(|m| m.burst.is_some()) => {
+            MimoState::Stopped if self.model.as_ref().is_some_and(checking) => {
                 (State::Stopping, "check_burst")
             }
             MimoState::Stopped => (State::Stopping, "ramping_down"),
@@ -4836,14 +4294,19 @@ impl Actor {
             ),
             // A stop during the check after the run ends that check, not the run,
             // which had completed.
-            (None, Some(_)) if self.model.as_ref().is_some_and(|m| m.after) => (
+            (None, Some(_)) if self.checked_after => (
                 "completed",
                 "The run completed its time at full level and stopped.".to_owned(),
                 None,
                 Some(0.0),
             ),
-            (_, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
-            (Some(t), None) => match &t.kind {
+            (None, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
+            // The station that was told to stop may say so as a fault of its own.
+            (Some(t), Some(r)) if matches!(t.kind, MimoTripKind::Plant { .. }) => {
+                (r.outcome, request_words(r), None, r.level_db)
+            }
+            // A protection that tripped is what ended the drive, whoever asked for a stop.
+            (Some(t), _) => match &t.kind {
                 MimoTripKind::Plant { message } => (
                     "fault",
                     format!("The station faulted: {message}; the drive was taken to zero."),
@@ -4871,6 +4334,10 @@ impl Actor {
             }
         };
         let _ = level;
+        let echo = |t: &MimoTripKind| request.is_some() && matches!(t, MimoTripKind::Plant { .. });
+        if let Some(t) = trip.filter(|t| !echo(&t.kind)) {
+            self.model_ended(Some(&t.kind.words()));
+        }
         self.finish_now(outcome, message, trip_json.map(|t| (t, level_db)));
     }
 
@@ -4885,6 +4352,7 @@ impl Actor {
         if self.ended {
             return;
         }
+        let message = format!("{message}{}", self.model_ended(None));
         // The last state the service reached, published before it goes.
         if self.svc.is_some() {
             self.publish();

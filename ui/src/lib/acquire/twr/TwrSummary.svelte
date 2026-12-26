@@ -28,6 +28,7 @@
 	<h2>Summary</h2>
 	<dl>
 		<div><dt>Reference</dt><dd>{facts ? `${facts.name}, ${formatNumber(facts.duration_s, 4)} s at ${formatNumber(facts.fs_hz, 6)} Hz` : d.reference.sha256 ? 'A stored reference' : 'None yet'}</dd></div>
+		<div><dt>Identification</dt><dd data-testid="twr-summary-source">{twr.model.sourceWords}</dd></div>
 		<div><dt>Schedule</dt><dd>{d.schedule.mode === 'auto' ? 'Automatic' : 'Manual'}, {d.schedule.levels_db.length} {d.schedule.levels_db.length === 1 ? 'level' : 'levels'} from {db(d.schedule.levels_db[0])}, gate {num(d.schedule.gate_pct, '%')}</dd></div>
 		<div><dt>Playback</dt><dd>{playback}{d.adaptation.during_playback ? ', correcting' : ''}</dd></div>
 		<div><dt>Control law</dt><dd>{twr.law ? `${twr.law.name} ${twr.law.version}` : '-'}</dd></div>
@@ -48,10 +49,11 @@
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}
 
-	<div class="ready" data-testid="twr-ready" data-ready={todo.length === 0 && !!dry}>
-		{#if todo.length}
+	<div class="ready" data-testid="twr-ready" data-ready={todo.length === 0 && !twr.model.missing && !!dry}>
+		{#if todo.length || twr.model.missing}
 			<h3>To Fix</h3>
 			<ul>
+				{#if twr.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('identification')} data-testid="twr-todo-model">Load the stored model</button></li>{/if}
 				{#each todo as s (s.id)}
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)}>{s.label}: {twr.counts[s.id].errors} {twr.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>
 				{/each}
