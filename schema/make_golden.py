@@ -535,7 +535,7 @@ TEXT_GOLDENS = {
             ],
             'report': {'errors': [], 'warnings': [
                 {'reason': 'drive_channel_present', 'channel': 3,
-                 'message': 'channel 3 is a drive output (sensitivity/range are advisory)'},
+                 'message': 'channel 3 is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms'},
             ]},
         },
     },

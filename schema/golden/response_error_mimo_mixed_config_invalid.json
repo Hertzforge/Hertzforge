@@ -17,22 +17,22 @@
     {
      "reason": "drive_channel_present",
      "channel": 5,
-     "message": "channel 5 is a drive output (sensitivity/range are advisory)"
+     "message": "channel 5 is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms"
     },
     {
      "reason": "drive_channel_present",
      "channel": 6,
-     "message": "channel 6 is a drive output (sensitivity/range are advisory)"
+     "message": "channel 6 is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms"
     },
     {
      "reason": "drive_channel_present",
      "channel": 7,
-     "message": "channel 7 is a drive output (sensitivity/range are advisory)"
+     "message": "channel 7 is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms"
     },
     {
      "reason": "drive_channel_present",
      "channel": 8,
-     "message": "channel 8 is a drive output (sensitivity/range are advisory)"
+     "message": "channel 8 is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms"
     }
    ]
   }
