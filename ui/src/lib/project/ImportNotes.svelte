@@ -6,7 +6,7 @@
 	let { project }: { project: ProjectState } = $props();
 
 	/** The ones in sight; the service gives what has to be looked at first, and the last file read leads. */
-	const FEW = 3;
+	const FEW = 2;
 	const notes = $derived(foldedNotes(project.importNotes));
 	// one line folded away takes the room it would have
 	const shown = $derived(notes.length > FEW + 1 ? FEW : notes.length);
@@ -42,9 +42,12 @@
 		overflow-wrap: anywhere;
 	}
 	ul {
-		max-height: 14em;
 		margin: 4px 0;
 		padding-left: 16px;
+	}
+	/* the ones in sight are whole; those opened scroll */
+	details ul {
+		max-height: 14em;
 		overflow-y: auto;
 	}
 	summary {

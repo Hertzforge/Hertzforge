@@ -649,7 +649,8 @@ def _model_differences(record: DerivationRecord, objects: Mapping[str, Any] | No
         return []
     of_level = ('The specification is over the highest response', 'No response spectrum was kept')
     notes = list(map(str, held.get('notes') or ()))
-    out = [each for each in notes if not each.startswith(of_level)]
+    out = [f'In the climb that measured the model, level{each[5:]}' if each.startswith('Level ')
+           else each for each in notes if not each.startswith(of_level)]
     model = next((each for each in (objects or {}).values() if isinstance(each, ArticleModel)
                   and each.model_hash == held.get('model_hash')), None)
     name = record.specification['name']
@@ -670,10 +671,10 @@ def _one_point(record: DerivationRecord, inputs: Sequence[Mapping[str, Any]], ki
     most = max((each.get('locations', 0) for each in inputs if not each['role']), default=0)
     if len(controls) != 1 or most < 2:
         return []
-    return ['A simulated study found that replicating one reference point, one axis at a time, gives '
-            "a component's peak stress low, by about 7 dB on a box and about 6 dB on frames. Most of "
-            'that is from the rotations and the non-rigid motion that one point leaves out. The '
-            f'source here was measured at {most} locations, and the specification has one control.']
+    return [(f'This replicates one reference point of a source measured at {most} locations, one axis at '
+             "a time, which in a simulated study gave a component's peak stress low: by about 7 dB "
+             'on a box and about 6 dB on frames. Most of that is from the rotations and the '
+             'non-rigid motion that one point leaves out.')]
 
 
 def known_differences(record: DerivationRecord, objects: Mapping[str, Any] | None,
