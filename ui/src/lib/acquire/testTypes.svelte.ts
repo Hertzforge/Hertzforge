@@ -281,6 +281,15 @@ export class TestTypeView {
 		this.view = 'configure';
 	}
 
+	/** The screen an address names (Back and Forward), by the same rules as the control that opens it. */
+	go(screen: AcquireView): void {
+		if (screen === 'chooser') this.toChooser();
+		else if (screen === 'configure' || screen === 'calibrate') {
+			this.toConfigure();
+			if (screen === 'calibrate') this.toCalibrate();
+		} else this.choose(screen);
+	}
+
 	/** Back from Configure to where it was opened. */
 	fromConfigure(): void {
 		if (this.view !== 'configure') return;
