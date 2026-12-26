@@ -140,6 +140,23 @@ pub struct AoAssign {
     pub physical: String,
     /// The channel-table row this came from. `None` when hand-built.
     pub table_index: Option<u32>,
+    /// The row's range in volts, `Range x Sensitivity`. `None` when hand-built.
+    pub row_v: Option<f64>,
+    /// `+/-` volts the output is opened with: [`DEFAULT_AO_RANGE_V`] until
+    /// [`NiConfig::choose_ao_ranges`] has the device's own ranges to choose from.
+    pub range_v: f64,
+}
+
+impl AoAssign {
+    /// An output no table row speaks for, at the default range.
+    pub fn new(physical: impl Into<String>) -> Self {
+        AoAssign {
+            physical: physical.into(),
+            table_index: None,
+            row_v: None,
+            range_v: DEFAULT_AO_RANGE_V,
+        }
+    }
 }
 
 /// Everything the NI backend needs to build its tasks, EXCEPT the acquisition
@@ -168,18 +185,15 @@ pub struct NiConfig {
     /// independent clocks. Never set on a normal run - an unrouted AO forfeits
     /// the shared-clock claim by construction.
     pub force_unrouted_ao: bool,
-    /// `+/-` volts for every drive channel. NI AO modules differ (the common
-    /// small ones are +/-10 V); this is the requested range, and DAQmx coerces
-    /// with a warning if the device cannot deliver it.
-    pub ao_range_v: f64,
     /// IEPE excitation CURRENT in amps, applied to every `AiInterface::Iepe`
     /// row. A backend policy value, never read from the channel table (see the
     /// module note on `iepe_bias_v`).
     pub excitation_a: f64,
 }
 
-/// Default drive range. `+/-10 V` is the most common NI AO full scale; a device
-/// that cannot do it coerces with a WARNING, which is logged, not fatal.
+/// The drive range where neither the table nor the device names one. `+/-10 V` is the most
+/// common NI AO full scale; a device that cannot do it coerces with a WARNING, which is
+/// logged, not fatal.
 pub const DEFAULT_AO_RANGE_V: f64 = 10.0;
 
 impl NiConfig {
@@ -191,7 +205,6 @@ impl NiConfig {
             ai_buffer_blocks: DEFAULT_AI_BUFFER_BLOCKS,
             lookahead_blocks: DEFAULT_LOOKAHEAD_BLOCKS,
             force_unrouted_ao: false,
-            ao_range_v: DEFAULT_AO_RANGE_V,
             excitation_a: crate::ffi::val::IEPE_EXCITATION_AMPS,
         }
     }
@@ -424,6 +437,56 @@ impl NiConfig {
         Ok(())
     }
 
+    /// Give every output row the narrowest range of its device that covers the row, and
+    /// refuse a row that none covers.
+    ///
+    /// The device's range is the most the output can play, and it may be wider than the
+    /// row: a device with one range has only that one. A device missing from `ranges` is
+    /// not chosen for (no knowledge, no refusal): its rows are opened at the default, or at
+    /// their own range when that is wider, and the driver has the last word.
+    pub fn choose_ao_ranges(&mut self, ranges: &[AoDeviceRanges]) -> Result<(), NiError> {
+        for a in &mut self.ao_assignments {
+            let asked = a.row_v.unwrap_or(DEFAULT_AO_RANGE_V);
+            let dev = crate::ffi::device_of(&a.physical);
+            let Some(has) = ranges.iter().find(|r| r.device == dev) else {
+                a.range_v = asked.max(DEFAULT_AO_RANGE_V);
+                continue;
+            };
+            let covers = |v: &f64| asked <= v * (1.0 + 1e-9);
+            let widest = has.volts.iter().copied().fold(0.0, f64::max);
+            if let Some(v) = has.volts.iter().copied().filter(covers).reduce(f64::min) {
+                a.range_v = v;
+                continue;
+            }
+            // One no row speaks for has nothing to refuse: the most the device has.
+            if a.row_v.is_none() && widest > 0.0 {
+                a.range_v = widest;
+                continue;
+            }
+            let row = a
+                .table_index
+                .map(|i| format!("Drive channel {i}"))
+                .unwrap_or_else(|| format!("Output {}", a.physical));
+            let product = match has.product.as_str() {
+                "" => String::new(),
+                p => format!(" ({p})"),
+            };
+            return Err(NiError::config(match widest > 0.0 {
+                true => format!(
+                    "{row} is set to +/-{} V (Range x Sensitivity), but {dev}{product} plays at \
+                     most +/-{} V. Set the row's Range to that or less.",
+                    short(asked),
+                    short(widest),
+                ),
+                false => format!(
+                    "{row} cannot be driven: {dev}{product} has no output range that goes both \
+                     above and below 0 V."
+                ),
+            }));
+        }
+        Ok(())
+    }
+
     /// Distinct devices named by the OUTPUT assignments only.
     pub fn output_devices(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -461,6 +524,32 @@ impl AiDeviceLimit {
             device: device.to_string(),
             product: product.to_string(),
             max_volts,
+        })
+    }
+}
+
+/// The output ranges one device offers, from the driver.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AoDeviceRanges {
+    /// The DAQmx device name (`cDAQ2Mod2`).
+    pub device: String,
+    /// The product name, for the message; may be empty.
+    pub product: String,
+    /// Each `v` for which the device offers a range covering `-v..v`.
+    pub volts: Vec<f64>,
+}
+
+impl AoDeviceRanges {
+    /// The ranges from the driver's `(min, max)` pairs, or `None` when it reported none.
+    pub fn from_ranges(device: &str, product: &str, ranges: &[(f64, f64)]) -> Option<Self> {
+        if ranges.is_empty() {
+            return None;
+        }
+        let both = ranges.iter().map(|&(lo, hi)| hi.min(-lo));
+        Some(AoDeviceRanges {
+            device: device.to_string(),
+            product: product.to_string(),
+            volts: both.filter(|v| v.is_finite() && *v > 0.0).collect(),
         })
     }
 }
@@ -524,8 +613,9 @@ pub fn plan_from_table(
                     ))
                 })?;
                 ao_assignments.push(AoAssign {
-                    physical: physical.clone(),
                     table_index: Some(ch.index),
+                    row_v: Some(ch.range_max * ch.sensitivity_mv_per_eu / 1000.0),
+                    ..AoAssign::new(physical.clone())
                 });
             }
             ChannelRole::Control | ChannelRole::Monitor | ChannelRole::Reference => {
@@ -565,7 +655,6 @@ pub fn plan_from_table(
         ai_buffer_blocks: DEFAULT_AI_BUFFER_BLOCKS,
         lookahead_blocks: DEFAULT_LOOKAHEAD_BLOCKS,
         force_unrouted_ao: false,
-        ao_range_v: DEFAULT_AO_RANGE_V,
         excitation_a: crate::ffi::val::IEPE_EXCITATION_AMPS,
     };
     cfg.validate()?;
@@ -1041,15 +1130,82 @@ mod tests {
             "an input-only task needs no lookahead"
         );
 
-        let mut with_drive = NiConfig::new(
-            ai,
-            vec![AoAssign {
-                physical: "Mod2/ao0".into(),
-                table_index: None,
-            }],
-        );
+        let mut with_drive = NiConfig::new(ai, vec![AoAssign::new("Mod2/ao0")]);
         with_drive.lookahead_blocks = 0;
         assert!(with_drive.validate().is_err(), "drive needs a lookahead");
+    }
+
+    // --- output ranges ---------------------------------------------------------
+
+    /// A plan with one drive row of `volts`, on `Mod2/ao0`.
+    fn drive_of(volts: f64) -> NiConfig {
+        let ao = AoAssign {
+            table_index: Some(3),
+            row_v: Some(volts),
+            ..AoAssign::new("Mod2/ao0")
+        };
+        NiConfig::new(vec![], vec![ao])
+    }
+
+    fn device(ranges: &[(f64, f64)]) -> Vec<AoDeviceRanges> {
+        AoDeviceRanges::from_ranges("Mod2", "NI 0000", ranges)
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn an_output_is_opened_at_the_narrowest_range_that_covers_its_row() {
+        let two = device(&[(-10.0, 10.0), (-5.0, 5.0), (0.0, 1.0)]);
+        for (row, opened) in [(0.5, 5.0), (5.0, 5.0), (5.1, 10.0), (10.0, 10.0)] {
+            let mut c = drive_of(row);
+            c.choose_ao_ranges(&two).unwrap();
+            assert_eq!(c.ao_assignments[0].range_v, opened, "a row of {row} V");
+        }
+        // Each row on its own, though they share a device.
+        let mut c = drive_of(2.0);
+        let mut other = drive_of(8.0).ao_assignments.remove(0);
+        other.physical = "Mod2/ao1".into();
+        c.ao_assignments.push(other);
+        c.choose_ao_ranges(&two).unwrap();
+        let opened: Vec<f64> = c.ao_assignments.iter().map(|a| a.range_v).collect();
+        assert_eq!(opened, [5.0, 10.0]);
+    }
+
+    #[test]
+    fn an_output_row_its_device_can_not_play_is_refused_by_name() {
+        let m = |row: f64, ranges: &[(f64, f64)]| {
+            let e = drive_of(row).choose_ao_ranges(&device(ranges));
+            e.unwrap_err().to_string()
+        };
+        let over = m(12.0, &[(-10.0, 10.0), (-5.0, 5.0)]);
+        for part in ["Drive channel 3", "+/-12 V", "Mod2 (NI 0000)", "+/-10 V"] {
+            assert!(over.contains(part), "{over}");
+        }
+        let one_way = m(4.0, &[(0.0, 5.0)]);
+        assert!(one_way.contains("both above and below 0 V"), "{one_way}");
+    }
+
+    #[test]
+    fn an_output_whose_ranges_are_not_known_is_left_to_the_driver() {
+        assert!(device(&[]).is_empty());
+        for (row, opened) in [(4.0, DEFAULT_AO_RANGE_V), (12.0, 12.0)] {
+            let mut c = drive_of(row);
+            c.choose_ao_ranges(&[]).unwrap();
+            assert_eq!(c.ao_assignments[0].range_v, opened);
+        }
+        // No row speaks for it: the default, or the most the device has.
+        let mut c = NiConfig::new(vec![], vec![AoAssign::new("Mod2/ao0")]);
+        c.choose_ao_ranges(&device(&[(-3.0, 3.0)])).unwrap();
+        assert_eq!(c.ao_assignments[0].range_v, 3.0);
+    }
+
+    #[test]
+    fn a_drive_row_carries_its_range_in_volts_into_the_plan() {
+        let mut drive = row(2, ChannelRole::Drive);
+        (drive.range_max, drive.sensitivity_mv_per_eu) = (4.0, 500.0);
+        let t = table(vec![row(1, ChannelRole::Control), drive]);
+        let c = plan_from_table(&t, &ins(1), &outs(1)).unwrap();
+        assert_eq!(c.ao_assignments[0].row_v, Some(2.0));
     }
 
     // --- timing families (milestone finding 1) --------------------------------
