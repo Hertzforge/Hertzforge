@@ -2,7 +2,9 @@
 another (Compare Stress).
 
 Each draws its result on the model as its form opens and again as a setting changes, and adds it to
-the project on Apply. The band is dragged on the density's own plot. The numbers are the core's
+the project on Apply. RMS Stress is offered with the model selected; Compare Stress needs only the
+two stresses, whose scatter and scores need no model, and draws the map on a geometry selected with
+them. The band is dragged on the density's own plot. The numbers are the core's
 (`core.element_stress`), and the drawing `element_maps`'.
 """
 
@@ -18,15 +20,19 @@ from .protocol import core_refusals, refused
 
 SHAPES = Param('source', 'Strain/Stress', 'enum', options_from='objects:element_shape_set')
 RESPONSE = Param('response', 'CPSD', 'enum', options_from='objects:psd')
-LOW = Param('low', 'Band from, 0 for the lowest line', 'number', default=0.0, unit='Hz', min=0.0)
-HIGH = Param('high', 'Band to, 0 for the highest line', 'number', default=0.0, unit='Hz', min=0.0)
+LOW = Param('low', 'Band from (0: lowest line)', 'number', default=0.0, unit='Hz', min=0.0)
+HIGH = Param('high', 'Band to (0: highest line)', 'number', default=0.0, unit='Hz', min=0.0)
 TEST = Param('test', 'Test', 'enum', options_from='objects:element_stress')
 FIELD = Param('field', 'Field', 'enum', options_from='objects:element_stress')
+GEOMETRY = Param('geometry', 'Geometry (blank: no map)', 'enum', options_from='objects:geometry',
+                 default='')
 TOLERANCE = Param('tolerance', 'Tolerance', 'number', default=3.0, unit='dB', min=0.0)
 KEEP = Param('keep', 'Add to the project', 'boolean', default=False)
 
 #: the most autospectra drawn behind the band
 DRAWN = 12
+#: the most elements a stress selected without its model lists
+LISTED = 200
 
 
 def _band(density: Any, low: float, high: float) -> tuple[float, float] | None:
@@ -37,26 +43,44 @@ def _band(density: Any, low: float, high: float) -> tuple[float, float] | None:
     return (low or max(float(left[0]), 0.0), high or float(right[-1]))
 
 
-def _stage(project: Any, holders: list[str], drawn: Any) -> dict:
-    """A stress or a comparison on the first model `holders` are linked with that has its
-    elements: a test read in another project has no model here, and its field's holds the same
-    component."""
+def _stage(project: Any, name: str, drawn: Any, geometry: str) -> dict:
+    """The stress or comparison `drawn`, called `name`, on `geometry`."""
     from .element_maps import map_view
     from .show import _home
 
-    models = list(dict.fromkeys(found[0] for found in map(project.geometry_for, holders) if found))
-    if not models:
-        raise refused(f'{holders[0]} has no geometry to be drawn on: link it with its model')
-    why = ''
-    for name in models:
-        try:
-            view = map_view(project[name], name, drawn)
-        except ValueError as error:
-            why = why or str(error)
-            continue
-        _home(project, [view], [name])
-        return view
-    raise refused(f'{holders[0]} cannot be drawn: {why}')
+    try:
+        view = map_view(project[geometry], geometry, drawn)
+    except ValueError as error:
+        raise refused(f'{name} cannot be drawn: {error}') from None
+    _home(project, [view], [geometry])
+    return view
+
+
+def read_from(project: Any, name: str) -> list[str]:
+    """The objects whose geometry a stress or a comparison can be drawn on: itself, and for a
+    comparison the field's stress, whose model holds the same component."""
+    field = (project.provenance.get(name) or {}).get('params', {}).get('field')
+    return [name, *([field] if field in project else [])]
+
+
+def not_its_model(project: Any, names: list[str], geometry: str) -> str:
+    """Why nothing read from `names` is drawn on `geometry`: every one is linked with another.
+    '' when one is linked with it, or with none, as a stress read in another project is; its
+    elements are then found by place."""
+    from .selection import linked_geometry
+
+    homes = [linked_geometry(project, name) for name in names]
+    return '' if geometry in homes or None in homes else f'{names[0]} goes with {homes[0]}, not {geometry}'
+
+
+def _highest(name: str, stress: Any) -> dict:
+    """The elements of a stress by their RMS stress, the highest first."""
+    order = np.argsort(-stress.rms, kind='stable')[:LISTED]
+    title = f'{name}: ' + (f'the {LISTED} highest of {len(stress.rms):,} elements'
+                           if len(stress.rms) > LISTED else 'its elements, the highest first')
+    return v.table(title, ['Element', 'RMS von Mises stress [Pa]', 'X [m]', 'Y [m]', 'Z [m]'],
+                   [[str(int(stress.element[i])), f'{stress.rms[i]:.6g}',
+                     *(f'{x:.6g}' for x in stress.xyz[i])] for i in order])
 
 
 def _stress_rows(stress: Any) -> list[dict]:
@@ -106,18 +130,19 @@ def _comparison_rows(compared: Any) -> list[dict]:
     return rows
 
 
-def stress_views(project: Any, name: str) -> list[dict]:
-    """A stress or a comparison of the project as it is drawn when it is picked."""
+def stress_views(project: Any, name: str, geometry: str = '') -> list[dict]:
+    """A stress or a comparison of the project as it is drawn when it is selected: mapped on the
+    `geometry` selected with it. Without one a stress is the table of its elements, and a
+    comparison its scatter plot."""
     from hertzforge.core.element_stress import StressComparison
 
     from .element_maps import stress_scatter
 
     held = project[name]
-    if not isinstance(held, StressComparison):
-        return [_stage(project, [name], held), v.reading(name, _stress_rows(held))]
-    field = (project.provenance.get(name) or {}).get('params', {}).get('field')
-    return [_stage(project, [name, *([field] if field in project else [])], held),
-            stress_scatter(held), v.reading(name, _comparison_rows(held))]
+    stage = [_stage(project, name, held, geometry)] if geometry else []
+    if isinstance(held, StressComparison):
+        return [*stage, stress_scatter(held), v.reading(name, _comparison_rows(held))]
+    return [*(stage or [_highest(name, held)]), v.reading(name, _stress_rows(held))]
 
 
 def _density_plot(name: str, density: Any, project: Any, band: tuple[float, float]) -> dict | None:
@@ -157,17 +182,23 @@ def compute_element_stress(project: Any, params: dict[str, Any]) -> list[dict]:
     if added:
         rows.insert(0, v.row('Added', added, None, 'info'))
     plotted = _density_plot(response, density, project, stress.band)
-    return [_stage(project, [source], stress), *([plotted] if plotted else []),
+    found = project.geometry_for(source)
+    if found is None:
+        raise refused(f'{source} has no geometry to be drawn on: link it with its model')
+    return [_stage(project, source, stress, found[0]), *([plotted] if plotted else []),
             v.reading(added or f'{source} under {response}', rows)]
 
 
 def compare_element_stresses(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.compare_element_stresses`: one element stress over another in dB, drawn on the
-    test's model beside the test's stress against the field's and the scores; with `keep`, added to the project
-    (`Project.compare_element_stresses`)."""
+    """`project.compare_element_stresses`: one element stress over another in dB: the test's
+    stress against the field's and the scores, and the ratio on `geometry` when one is given;
+    with `keep`, added to the project (`Project.compare_element_stresses`)."""
     from .element_maps import stress_scatter
 
     test, field, tolerance = params['test'], params['field'], params['tolerance']
+    geometry = params['geometry']
+    if geometry and (said := not_its_model(project, [test, field], geometry)):
+        raise refused(said)
     with core_refusals():
         if params['keep']:
             added = project.compare_element_stresses(test, field, tolerance_db=tolerance)
@@ -178,7 +209,8 @@ def compare_element_stresses(project: Any, params: dict[str, Any]) -> list[dict]
     rows = _comparison_rows(compared)
     if added:
         rows.insert(0, v.row('Added', added, None, 'info'))
-    return [_stage(project, [test, field], compared), stress_scatter(compared),
+    stage = [_stage(project, f'{test} over {field}', compared, geometry)] if geometry else []
+    return [*stage, stress_scatter(compared),
             v.reading(added or f'{test} over {field}', rows)]
 
 
@@ -197,7 +229,7 @@ OPERATIONS = (
         id='project.compare_element_stresses', title='Compare Stress', workspace='modal',
         summary='The first stress picked over the second on each element, in dB, with the RMS '
                 'error, the mean and the share within the tolerance, by volume, and a plot of one '
-                'against the other.',
-        params=(TEST, FIELD, TOLERANCE, KEEP), outputs=('shape3d', 'scatter', 'reading'),
+                'against the other. Select a geometry too to see it on the model.',
+        params=(TEST, FIELD, GEOMETRY, TOLERANCE, KEEP), outputs=('shape3d', 'scatter', 'reading'),
         run=compare_element_stresses, edits_when=_kept, commits='keep', opens_previewed=True),
 )

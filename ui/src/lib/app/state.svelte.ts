@@ -52,7 +52,7 @@ import { createAnalysisServer } from '$lib/protocol/mock/analysis';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { openerMock, shareMock } from '$lib/protocol/mock/shared';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ActionColumn, ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
+import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
 	Catalog,
 	DisplayEvent,
 	OperationDescriptor,
@@ -101,10 +101,11 @@ function objectsKey(objects: string[]): string {
 
 /**
  * Whether a row holds a param so that its form does not ask it: an object the tree's selection
- * names, a field the row leaves out, the solid a form that applies as it goes is editing.
+ * names, a field the row leaves out, the solid a form that applies as it goes is editing. A row's
+ * `roles` are asked: the objects are picked, and which plays which part is not.
  */
 function heldByRow(row: ActionRow | null, p: ParamDescriptor): boolean {
-	if (!row) return false;
+	if (!row || row.roles?.includes(p.name)) return false;
 	return (!!p.options_from && !!row.fill && p.name in row.fill) || (!!row.live && p.name === 'solid') || !!row.omit?.includes(p.name);
 }
 
@@ -155,9 +156,7 @@ class AnalyzeState {
 	shapeView = $state<ShapeView | null>(null);
 	/** The reading drawn in place of what the selection shows, by its row's id. */
 	readingId = $state<string | null>(null);
-	/** A combination waiting on its last pick in the tree: an object of `kind`, or with `part`, another part of that kind. */
-	picking = $state<{ verb: string; kind: string; row: ActionRow; part?: string } | null>(null);
-	/** The row to run once the object it needed has joined the selection. */
+	/** The row to run once the selection it is for has been answered: a shape just added, whose form opens on it. */
 	private joined: string | null = null;
 	private showSeq = 0;
 	private actionSeq = 0;
@@ -267,6 +266,7 @@ class AnalyzeState {
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
+			.map((p) => (row?.roles?.includes(p.name) ? this.amongPicked(p) : p))
 			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p))
 			.map((p) => {
 				// the row's own words for a param's options, and the options it offers: DOF Mapping's
@@ -275,6 +275,12 @@ class AnalyzeState {
 				if (words && !p.options) return { ...p, type: 'enum' as const, options: offered(p, words) };
 				return words && p.options ? { ...p, options: p.options.filter((o) => String(o.value) in words).map((o) => ({ ...o, label: words[String(o.value)] })) } : p;
 			});
+	}
+
+	/** An object param that takes one of the objects picked, or none: a form lists no object that is not picked. */
+	private amongPicked(p: ParamDescriptor): ParamDescriptor {
+		const picked = this.app.project.selection.objects;
+		return { ...p, options: (p.options ?? []).filter((o) => o.value === '' || picked.includes(String(o.value))) };
 	}
 
 	get currentValues(): ParamValues {
@@ -516,11 +522,7 @@ class AnalyzeState {
 
 	/** The row of the action table that runs the operation `id` on the selection, when it offers one. */
 	private rowOf(id: string): ActionRow | null {
-		for (const column of this.actions?.table.columns ?? []) {
-			const row = column.current ? column.rows.find((r) => r.id === id) : undefined;
-			if (row) return row;
-		}
-		return null;
+		return this.actions?.table.rows.find((r) => r.id === id) ?? null;
 	}
 
 	/** What the selection can take; the current tool stays when it still applies, else the first reading. */
@@ -541,18 +543,18 @@ class AnalyzeState {
 			this.actions = res;
 			this.actionsError = null;
 			if (!this.onProject) return;
-			const current = res.table.columns.find((column) => column.current);
+			const rows = res.table.rows;
 			if (this.joined) {
-				const row = current?.rows.find((r) => r.id === this.joined);
+				const row = rows.find((r) => r.id === this.joined);
 				this.joined = null;
-				if (row?.ready && current) void this.perform(row, current);
+				if (row?.ready) void this.perform(row);
 				return;
 			}
 			// an open form follows picks under the objects it opened on (records, modes, parts;
 			// `showSelection` closes it when others are picked) while the selection can still take
 			// it; only what the selection now fills differently is filled again, so a value typed stays
 			if (this.formOpen) {
-				const row = current?.rows.find((r) => r.id === this.opId && r.ready);
+				const row = rows.find((r) => r.id === this.opId && r.ready);
 				if (row) this.followRow(row);
 				else this.closeForm();
 			}
@@ -561,8 +563,8 @@ class AnalyzeState {
 			const picked = JSON.stringify(selection.objects);
 			if (picked !== this.openedFor) {
 				this.openedFor = picked;
-				const opens = current?.rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
-				if (opens && current && !this.formOpen) void this.perform(opens, current);
+				const opens = rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
+				if (opens && !this.formOpen) void this.perform(opens);
 			}
 		} catch (err) {
 			if (seq !== this.actionSeq) return;
@@ -580,7 +582,7 @@ class AnalyzeState {
 	}
 
 	/** A row of the action table, clicked. */
-	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
+	async perform(row: ActionRow): Promise<void> {
 		if (!row.ready) return;
 		if (row.picks) {
 			// an act that picks (Drive Points): what it picks is shown, and stays picked; one that
@@ -596,21 +598,6 @@ class AnalyzeState {
 			// made at once with its defaults; what it adds is picked in the tree
 			this.openRow(row);
 			await this.run();
-			return;
-		}
-		if (!column.current && column.parts) {
-			const part = column.parts[column.parts.length - 1];
-			const picked = this.app.project.selection.part;
-			const candidates = row.candidates ?? [];
-			if (picked && candidates.length === 1) this.joinPart(picked.name, part, Number(candidates[0]), row);
-			else this.picking = { verb: row.verb, kind: part === 'group' ? 'element_group' : part, row, part };
-			return;
-		}
-		if (!column.current) {
-			const partner = column.kinds[column.kinds.length - 1];
-			const candidates = row.candidates ?? [];
-			if (candidates.length === 1) this.join(candidates[0], row);
-			else this.picking = { verb: row.verb, kind: partner, row };
 			return;
 		}
 		if (row.kind === 'default') {
@@ -636,7 +623,7 @@ class AnalyzeState {
 		// a field the row fills is asked for nothing only when the form hides it: an object, or
 		// one the row omits. A value it opens on, such as a projection's distance, is still asked
 		const fill = row.fill ?? {};
-		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && (p.options_from || row.omit?.includes(p.name))));
+		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && !row.roles?.includes(p.name) && (p.options_from || row.omit?.includes(p.name))));
 		// a form that applies as it goes is filled in full and opens all the same
 		if (asks.length || row.live) this.openForm();
 		else await this.run();
@@ -751,21 +738,6 @@ class AnalyzeState {
 		}
 		await this.run();
 		await this.loadActions();
-	}
-
-	/** The object a combination needed was chosen: it joins the selection, and the row runs once the table has caught up. */
-	join(name: string, row: ActionRow): void {
-		this.picking = null;
-		this.joined = row.kind === 'default' ? null : row.id;
-		const p = this.app.project;
-		p.clickObject(name, p.summary?.objects.map((o) => o.name) ?? [], { toggle: true });
-	}
-
-	/** The part a combination of parts needed was chosen: it is picked with the others, and the row runs once the table has caught up. */
-	joinPart(name: string, kind: string, id: string | number, row: ActionRow): void {
-		this.picking = null;
-		this.joined = row.id;
-		this.app.project.clickPart(name, kind, id, { toggle: true });
 	}
 
 	/** The current operation's form takes the action pane, on the objects picked now. */
@@ -1828,7 +1800,7 @@ export class ReportState {
 		const name = this.name;
 		if (!name) return;
 		this.held = null;
-		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Cancelling the issue' }[step];
+		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Canceling the issue' }[step];
 		await this.act(doing, async () => {
 			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',

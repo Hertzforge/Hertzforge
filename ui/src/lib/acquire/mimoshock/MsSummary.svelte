@@ -50,7 +50,7 @@
 
 	<div class="ready" data-testid="ms-ready" data-ready={todo.length === 0 && !!dry}>
 		{#if todo.length}
-			<h3>To Fix</h3>
+			<h3>Left to Fix</h3>
 			<ul>
 				{#each todo as s (s.id)}
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)}>{s.label}: {ms.counts[s.id].errors} {ms.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>

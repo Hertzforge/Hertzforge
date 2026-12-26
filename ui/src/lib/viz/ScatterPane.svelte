@@ -11,7 +11,7 @@
 	import { niceTicks } from './axes';
 	import { place } from './coherenceMap';
 	import { copyCanvas, plotBackground } from './copyImage';
-	import { formatFixed, formatTick } from './format';
+	import { formatFixed, formatTick, titled } from './format';
 	import { decadeStride, logTicks, mantissasFor } from './logTicks';
 	import { haloText } from './paneDraw';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
@@ -27,7 +27,7 @@
 
 	let { view, showTitle = true, minHeight = 240, controls = true }: Props = $props();
 
-	const LEFT = 62;
+	const LEFT = 72;
 	const BOTTOM = 40;
 	const TOP = 8;
 	const RIGHT = 14;
@@ -132,15 +132,14 @@
 		ctx.strokeRect(Math.round(left) + 0.5, TOP + 0.5, Math.round(side), Math.round(side));
 		ctx.font = `12px ${cssVar('--font-ui')}`;
 		ctx.fillStyle = cssVar('--text-2');
-		const named = (label: string, u: string | null) => (u ? `${label} (${u})` : label);
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'bottom';
-		ctx.fillText(named(view.x.label, view.x.unit), left + side / 2, TOP + side + BOTTOM - 2);
+		ctx.fillText(titled(view.x.label, view.x.unit), left + side / 2, TOP + side + BOTTOM - 2);
 		ctx.save();
 		ctx.translate(left - LEFT + 2, TOP + side / 2);
 		ctx.rotate(-Math.PI / 2);
 		ctx.textBaseline = 'top';
-		ctx.fillText(named(view.y.label, view.y.unit), 0, 0);
+		ctx.fillText(titled(view.y.label, view.y.unit), 0, 0);
 		ctx.restore();
 
 		ctx.save();

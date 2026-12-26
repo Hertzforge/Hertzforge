@@ -71,17 +71,3 @@
 	background: var(--line-1);
 	border: 0;
 }
-
-.ws-confirm {
-	display: flex;
-	flex-direction: column;
-	gap: var(--sp-2);
-	padding: 6px 8px;
-	font-size: var(--text-sm);
-	color: var(--text-1);
-}
-
-.ws-confirm .ws-row {
-	display: flex;
-	gap: 6px;
-}

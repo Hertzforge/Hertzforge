@@ -16,7 +16,7 @@ A structural dynamics test is a sequence of steps: acquire or import a run, mark
 
 ### 3. Show only what applies
 
-The interface offers what the current selection can do, and nothing else. Select a time history and the averaging, shock and filter tools appear; select a spectrum and they are gone, not grayed out. An option that cannot be used is a question the user has to answer before they can carry on, and even a grayed control costs a glance. Three rules follow from this: say a thing once, refuse invalid input when it is entered instead of reporting it afterwards, and make every table work the same way.
+The interface offers what the current selection can do, and nothing else. Select a time history and the averaging, shock and filter tools appear; select a spectrum and they are gone, not grayed out. The selection is also explicit: everything a plot or an operation uses is selected, so mode shapes alone offer their MAC and their values, and are animated when a geometry is selected with them. The software does not reach for a geometry nobody selected, because then the picture depends on something that is not on the screen. The edge case is the scripting interface, where a call may default to the linked geometry, since a script names what it wants in its arguments. An option that cannot be used is a question the user has to answer before they can carry on, and even a grayed control costs a glance. Three rules follow from this: say a thing once, refuse invalid input when it is entered instead of reporting it afterwards, and make every table work the same way.
 
 ### 4. Anything the interface can do, code can do
 

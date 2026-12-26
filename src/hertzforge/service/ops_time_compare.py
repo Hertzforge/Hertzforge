@@ -69,7 +69,7 @@ STATIONS = Param('records', 'Records (blank: all)', 'string', default='')
 #: a station's node, from a click on the geometry: its station is drawn, and a node that holds
 #: more than one steps to the next on each click
 NODE = Param('node', 'Station node', 'string', default='', in_view=True)
-#: how the scores are drawn on the geometry the comparison is linked with
+#: how the scores are drawn on the test's geometry
 CORRELATIONS = (Option('off', 'Off'),
                 Option('trac_points', 'TRAC points'), Option('strac_points', 'sTRAC points'),
                 Option('trac_contour', 'TRAC contour'), Option('strac_contour', 'sTRAC contour'),
@@ -77,7 +77,12 @@ CORRELATIONS = (Option('off', 'Off'),
                 Option('strac_smooth', 'sTRAC smooth contour'))
 CORRELATION = Param('correlation', 'Geometry correlation', 'enum', default='trac_points',
                     options=CORRELATIONS)
-FEM = Param('fem', 'FEM overlay', 'enum', options_from='objects:geometry', default='')
+#: the test's geometry the scores are drawn on, and the finite element model drawn under them:
+#: the geometries selected with the comparison (`test_and_model`)
+SCORED_ON = Param('geometry', 'Test geometry (blank: scores not drawn)', 'enum', default='',
+                  options_from='objects:geometry')
+FEM = Param('fem', 'FEM overlay (blank: none)', 'enum', options_from='objects:geometry',
+            default='')
 
 #: the stations a saved comparison overlays at once when several are picked
 DRAWN = 6
@@ -294,7 +299,7 @@ def compare_time_histories(project: Any, params: dict[str, Any]) -> list[dict]:
             name = project.compare_time_histories(*histories, records=records or None,
                                                   pairs=pairs, **window)
         return time_comparison(project, {'comparison': name, 'station': params['station'],
-                                         'records': '', 'node': '',
+                                         'records': '', 'node': '', 'geometry': '',
                                          'correlation': CORRELATION.default, 'fem': ''})
     with core_refusals():
         made = compare(histories, records=records or None, pairs=pairs, **window)
@@ -318,18 +323,17 @@ def _node_of(data: Any, k: int) -> int | None:
     return parse_dof(data.response_dof[2 * k])[0]
 
 
-def linked_geometry(project: Any, name: str) -> str | None:
-    """The geometry a comparison's scores are drawn on: the first in its
-    group that holds a station's node, else None."""
-    from hertzforge.core.geometry import Geometry
+def test_and_model(project: Any, name: str, picked: list[str]) -> tuple[str, str]:
+    """(the test's geometry, the model drawn under it) of the geometries selected with a
+    comparison: the test's is the one in the comparison's group that holds a station's node,
+    or the first that holds one when none is linked."""
     from hertzforge.core.time_compare import station_positions
 
     data = project[name]
-    for member in project.object_group_of(name) or ():
-        held = project.get(member)
-        if isinstance(held, Geometry) and station_positions(data, held)[1]:
-            return member
-    return None
+    holding = [one for one in picked if station_positions(data, project[one])[1]]
+    group = project.object_group_of(name) or ()
+    test = next((one for one in holding if one in group), next(iter(holding), picked[0]))
+    return test, next((one for one in picked if one != test), '')
 
 
 def _picked_node(data: Any, node: str, station: int) -> int:
@@ -348,11 +352,12 @@ def _picked_node(data: Any, node: str, station: int) -> int:
 
 def scores_reading(project: Any, name: str, params: dict[str, Any], op: str,
                    base: dict[str, Any]) -> list[dict]:
-    """A saved comparison's Scores: its scores on the geometry it is
-    linked with as `params['correlation']` says (`score_map`), over the
-    FEM overlay when one is picked, then its reading (`comparison_views`),
-    without the summary when the scores are drawn, since the map's title
-    and note give the mean and the stations scored.
+    """A saved comparison's Scores: its scores on the test's geometry
+    selected with it (`params['geometry']`) as `params['correlation']` says
+    (`score_map`), over the FEM overlay when one is selected too, then its
+    reading (`comparison_views`), without the summary when the scores are
+    drawn, since the map's title and note give the mean and the stations
+    scored.
     `op` with `base` is what a row picked in the table, a station clicked
     on the geometry and the window dragged on the plot run, so each keeps
     the settings the reading was drawn with."""
@@ -364,27 +369,27 @@ def scores_reading(project: Any, name: str, params: dict[str, Any], op: str,
         stations = [_picked_node(data, params['node'], stations[0])]
     current = stations[0] if 0 <= stations[0] < len(data.pairs) else 0
     correlation, fem = params['correlation'], params['fem']
-    geometry = linked_geometry(project, name)
+    geometry = params['geometry']
     if fem and correlation == 'off':
         raise refused('the FEM overlay is drawn under the scores: pick a Geometry correlation, '
                       'or set FEM overlay to none')
-    if fem and geometry is None:
+    if fem and not geometry:
         raise refused('the FEM overlay is drawn under the stations on the test\'s geometry: '
-                      'link the comparison with that geometry first')
+                      'select that geometry too')
     held = {**base, 'station': current + 1, 'node': ''}
     with core_refusals():
         views = comparison_views(
             name, data, stations, labels_of(project, data),
             select={'op': op, 'params': {**base, 'node': ''}},
             drag=v.dragging('project.set_time_comparison_window',
-                            {'source': name, 'correlation': correlation, 'fem': fem,
-                             'station': current + 1}, 'start', 'stop'))
+                            {'source': name, 'correlation': correlation,
+                             'geometry': geometry, 'fem': fem, 'station': current + 1}, 'start', 'stop'))
     if correlation == 'off':
         return views
-    if geometry is None:
+    if not geometry:
         summary = views[-1]['rows']
-        summary.insert(-1, v.row('Geometry correlation', 'not drawn: link the comparison with '
-                                 'the test\'s geometry to draw its scores on it', None, 'info'))
+        summary.insert(-1, v.row('Geometry correlation', 'not drawn: select the test\'s '
+                                 'geometry too to draw its scores on it', None, 'info'))
         return views
     score, draw = correlation.split('_')
     shown = score_map(project, name, geometry, score,
@@ -403,7 +408,8 @@ def time_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
     table or on its geometry, or the stations picked under it in the tree,
     drawn (each station is two records, the test's and the model's)."""
     name = params['comparison']
-    base = {'comparison': name, 'correlation': params['correlation'], 'fem': params['fem']}
+    base = {'comparison': name, 'geometry': params['geometry'],
+            'correlation': params['correlation'], 'fem': params['fem']}
     return scores_reading(project, name, params, 'project.time_comparison', base)
 
 
@@ -582,8 +588,8 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
     test = project[geometry_name]
     where, found = station_positions(data, test)
     if not found:
-        raise refused(f'none of the stations\' nodes is in {geometry_name}: link the '
-                      f'comparison with the test\'s geometry')
+        raise refused(f'none of the stations\' nodes is in {geometry_name}: select the '
+                      f'test\'s geometry')
     values = np.array([np.nan if rows[k][key] is None else rows[k][key] for k in found])
     scored = np.isfinite(values)
     low, high = score_scale(key, values)
@@ -611,8 +617,8 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
             tinted = _viridis(held[triangles].mean(axis=1), low, high)
         if not len(triangles):
             raise refused(f'{drawn_on} has no faces to draw a contour on' if fem else
-                          f'{drawn_on} has no faces to draw a contour on: pick the FEM '
-                          f'overlay the contour is drawn on')
+                          f'{drawn_on} has no faces to draw a contour on: select the '
+                          f'finite element model too')
         view['element_colors'] = {
             'triangles': triangles.astype(np.uint32), 'triangle_colors': tinted,
             'lines': np.zeros((0, 2), np.uint32), 'line_colors': np.zeros((0, 3), np.uint8)}
@@ -682,7 +688,8 @@ def set_time_comparison_window(project: Any, params: dict[str, Any]) -> list[dic
         with core_refusals():
             project.set_time_comparison_window(name, params['start'], params['stop'])
     base = {'source': name, 'start': data.start, 'stop': data.stop,
-            'correlation': params['correlation'], 'fem': params['fem']}
+            'geometry': params['geometry'], 'correlation': params['correlation'],
+            'fem': params['fem']}
     return scores_reading(project, name, params, 'project.set_time_comparison_window', base)
 
 
@@ -700,21 +707,21 @@ OPERATIONS = (
         opens_previewed=True),
     Operation(
         id='project.time_comparison', title='Time Comparison', workspace='transient',
-        summary='A saved time comparison: its scores on the geometry it is linked with, the '
+        summary='A saved time comparison: its scores on the test\'s geometry selected with it, the '
                 'stations picked drawn over each other, every station on the stage, and the '
                 'score table.',
-        params=(COMPARISON, STATION, STATIONS, NODE, CORRELATION, FEM),
+        params=(COMPARISON, SCORED_ON, STATION, STATIONS, NODE, CORRELATION, FEM),
         outputs=('shape3d', 'spectrum', 'waterfall', 'table', 'reading'),
         run=time_comparison),
     Operation(
         id='project.set_time_comparison_window', title='Scores', workspace='transient',
         summary='A saved time comparison\'s scores: the window they are scored over, in '
                 'seconds inside its shared clock, typed or dragged on the plot; how they are '
-                'drawn on the geometry the comparison is linked with, as points or a contour; '
-                'and the finite element model drawn under them. A station is picked by its '
+                'drawn on the test\'s geometry selected with it, as points or a contour, over the '
+                'finite element model selected too. A station is picked by its '
                 'row or by clicking it on the geometry.',
-        params=(WINDOWED, WINDOW_START, WINDOW_STOP, CORRELATION, FEM, STATION, STATIONS,
-                NODE),
+        params=(WINDOWED, SCORED_ON, WINDOW_START, WINDOW_STOP, CORRELATION, FEM, STATION,
+                STATIONS, NODE),
         outputs=('shape3d', 'spectrum', 'waterfall', 'table', 'reading'),
         run=set_time_comparison_window),
     Operation(

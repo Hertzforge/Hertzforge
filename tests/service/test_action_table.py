@@ -1,6 +1,5 @@
-"""The action table beside the tree: its first column is the selection, each
-other column the selection with one more object, and what a selection draws by
-itself is declared so the shell can name it before anything is drawn."""
+"""The action table beside the tree: what the objects picked can do together, and
+what they draw by themselves, declared so the shell can name it before anything is drawn."""
 
 from __future__ import annotations
 
@@ -12,6 +11,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core.data import Psd, Specification, TimeHistory
+from hertzforge.core.geometry import Geometry
 from hertzforge.core.shapes import ShapeSet
 from hertzforge.service import action_table, projects, show, verbs
 from hertzforge.service.protocol import ProtocolError
@@ -37,11 +37,7 @@ def table(state, *objects, records=None, part=None, validate=None):
     out = projects.actions(state, {'objects': list(objects), 'records': records or {}, 'part': part})
     if validate:
         validate(out, 'actions')
-    return out['table']['columns']
-
-
-def column(columns, *kinds):
-    return next(c for c in columns if c['kinds'] == list(kinds))
+    return out['table']
 
 
 def row(col, verb):
@@ -101,20 +97,18 @@ def test_modules_narrow_what_was_offered_everywhere():
 
 def test_a_geometry_alone(plate, validate):
     geometry = named(plate, 'geometry')
-    first, *rest = table(plate, geometry, validate=validate)
-    assert first['current'] and first['kinds'] == ['geometry']
+    first = table(plate, geometry, validate=validate)
+    assert first['kinds'] == ['geometry']
     plot = first['rows'][0]
     assert (plot['verb'], plot['kind'], plot['ready']) == ('Plot', 'default', True)
     assert geometry in row(first, 'Export')['fill'].values()
     assert row(first, 'Unlink')['ready'] is False and row(first, 'Unlink')['reason']
     assert 'View Geometry' not in verbs_in(first), 'what it draws by itself is the default row'
-    animate = row(column(rest, 'geometry', 'time_history'), 'Animate')
-    assert animate['kind'] == 'default' and animate['ready']
-    assert set(animate['candidates']) == {n for n, o in plate.project.items()
-                                          if projects.kind_of(o) == 'time_history'}
-    missing = row(column(rest, 'geometry', 'specification'), 'Animate')
-    assert not missing['ready'] and missing['candidates'] == [] and 'specification' in missing['reason']
-    assert 'Link' in verbs_in(column(rest, 'geometry', '*'))
+    # what else could be picked with it is said as kinds the project holds, never as an action
+    assert 'Animate' not in verbs_in(first) and 'Infer Geometry' not in verbs_in(first)
+    held = {projects.kind_of(o) for _n, o in plate.project.items()}
+    assert {'time_history', 'channel_table'} <= set(first['more']) <= held
+    assert 'geometry' not in first['more'], 'there is no second one to pick'
 
 
 def test_each_object_goes_on_the_param_that_takes_it_whichever_was_picked_first(plate):
@@ -122,7 +116,7 @@ def test_each_object_goes_on_the_param_that_takes_it_whichever_was_picked_first(
     project.add('Measured', Psd(**_psd()))
     project.add('Spec', Specification(**_psd()))
     try:
-        first = table(plate, 'Spec', 'Measured')[0]
+        first = table(plate, 'Spec', 'Measured')
         # nothing picked under either: every record of each
         assert row(first, 'RMS Error')['fill'] == {'spectrum': 'Measured', 'specification': 'Spec',
                                                    'spectrum_records': '',
@@ -133,33 +127,85 @@ def test_each_object_goes_on_the_param_that_takes_it_whichever_was_picked_first(
         project.remove('Spec')
 
 
-def test_the_stage_rule_makes_no_false_combinations(plate):
-    """A geometry stands by beside data as the stage, so Averaging fills from a
-    time history alone; it is not something the two do together. Infer Geometry is:
-    the geometry holds the nodes already placed. So is Rigid Check: the geometry is
-    what the history is checked against."""
-    col = column(table(plate, named(plate, 'geometry')), 'geometry', 'time_history')
-    assert verbs_in(col) == ['Animate', 'Infer Geometry', 'Rigid Check']
+def test_an_action_uses_every_object_picked(plate):
+    """A geometry picked beside a time history is there to be used: the pair offers what reads
+    both, and not Averaging, which reads the history alone."""
+    both = table(plate, named(plate, 'geometry'), named(plate, 'time_history'))
+    ready = [r['verb'] for r in both['rows'] if r['ready']]
+    assert {'Animate', 'Infer Geometry', 'Rigid Check'} <= set(ready)
+    alone = verbs_in(table(plate, named(plate, 'time_history')))
+    for verb in ('Averaging', 'Compute PSDs', 'Filter', 'Integrate'):
+        assert verb in alone and verb not in verbs_in(both), verb
+
+
+def test_a_geometry_that_could_be_either_of_two_roles_is_asked_about(plate, validate):
+    """Infer Geometry takes a geometry as the nodes already placed or as the model drawn
+    behind: only the person knows which, so the form asks, and asks nothing with none picked."""
+    history, geometry = named(plate, 'time_history'), named(plate, 'geometry')
+    alone = row(table(plate, history), 'Infer Geometry')
+    assert 'roles' not in alone and {'known', 'model'} <= set(alone['omit'])
+    assert alone['fill']['known'] == alone['fill']['model'] == ''
+    both = row(table(plate, history, geometry, validate=validate), 'Infer Geometry')
+    assert both['roles'] == ['known', 'model'] and not {'known', 'model'} & set(both['omit'])
+    assert (both['fill']['known'], both['fill']['model']) == (geometry, '')
+
+
+def test_no_row_names_an_object_that_is_not_picked(rich):
+    """The rule the table is for: whatever is picked, an action that can run is filled with
+    the objects picked and no others."""
+    project = rich.project
+    projects.import_file(rich, {'path': str(PLATE / 'frfs.unv')})
+    project.add('Shapes', _shapes())
+    project.link(named(rich, 'geometry'), 'Shapes')
+    names = list(project)
+    object_params = {op.id: [p.name for p in action_table._object_params(op)]
+                     for op in OPERATIONS}
+    for count in (1, 2, 3):
+        for picked in itertools.combinations(names, count):
+            for found in table(rich, *picked)['rows']:
+                if not found['ready'] or found['id'] not in object_params:
+                    continue
+                named_ = {found['fill'].get(p) for p in object_params[found['id']]} - {None, ''}
+                assert named_ <= set(picked), (picked, found['id'])
+                asked = set(object_params[found['id']]) - set(found['fill'])
+                assert not asked, (picked, found['id'], 'a form would list every object')
+
+
+def test_an_action_that_reads_a_linked_object_waits_for_it_to_be_picked(rich):
+    """Sensors reads the table's geometry and Partial Coherence the history its coherence was
+    computed from: neither is taken through a link, so each says what to pick."""
+    project = rich.project
+    geometry, history = named(rich, 'geometry'), named(rich, 'time_history')
+    channels = named(rich, 'channel_table')
+    alone = row(table(rich, channels), 'Sensors')
+    assert not alone['ready'] and alone['reason'] == f'It needs {geometry} picked too'
+    made = project.compute_multiple_coherence(history)
+    alone = row(table(rich, made), 'Partial Coherence')
+    assert not alone['ready'] and alone['reason'] == f'It needs {history} picked too'
+    both = row(table(rich, made, history), 'Partial Coherence')
+    assert both['ready'] and both['fill']['coherence'] == made
+    # another history is not the one it came from, and is said not to be
+    project.add('Another', _forces())
+    other = row(table(rich, made, 'Another'), 'Partial Coherence')
+    assert not other['ready'] and other['reason'] == f'{made} goes with {history}, not Another'
 
 
 def test_two_geometries_default_to_the_overlay(plate):
     project = plate.project
     project.add('Second', project[named(plate, 'geometry')])
     try:
-        columns = table(plate, named(plate, 'geometry'), 'Second')
-        first = columns[0]
+        first = table(plate, named(plate, 'geometry'), 'Second')
         assert first['rows'][0]['verb'] == 'Overlay' and first['rows'][0]['kind'] == 'default'
         assert 'Merge' in verbs_in(first) and 'Link' in verbs_in(first)
         assert not row(first, 'Rename')['ready']
-        assert not [c for c in columns if c['kinds'][-1] == '*'], 'Link is already in the first column'
     finally:
         project.remove('Second')
 
 
 def test_a_merge_only_pairs_objects_of_one_type(plate):
-    columns = table(plate, named(plate, 'geometry'))
-    assert 'Merge' in verbs_in(column(columns, 'geometry', 'geometry'))
-    assert 'Merge' not in verbs_in(column(columns, 'geometry', 'time_history'))
+    geometry, history = named(plate, 'geometry'), named(plate, 'time_history')
+    assert 'Merge' not in verbs_in(table(plate, geometry))
+    assert 'Merge' not in verbs_in(table(plate, geometry, history))
 
 
 def test_three_frfs_picked_merge_in_one_row(plate):
@@ -170,7 +216,7 @@ def test_three_frfs_picked_merge_in_one_row(plate):
     for i, name in enumerate(('A', 'B', 'C')):
         project.add(name, frf.kept([i]))
     try:
-        first = table(plate, 'A', 'B', 'C')[0]
+        first = table(plate, 'A', 'B', 'C')
         merge = row(first, 'Merge')
         assert merge['ready'], merge.get('reason')
         assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': 'C', 'name': ''}
@@ -190,7 +236,7 @@ def test_three_picked_that_do_not_merge_say_why(plate):
     for name in ('A', 'B', 'C'):
         project.add(name, frf.kept([0]))
     try:
-        merge = row(table(plate, 'A', 'B', 'C')[0], 'Merge')
+        merge = row(table(plate, 'A', 'B', 'C'), 'Merge')
         assert not merge['ready'] and merge['reason'] == (
             'The same response/reference pair appears more than once')
     finally:
@@ -204,7 +250,7 @@ def test_two_picked_merge_at_once(plate):
     project.add('A', frf.kept([0]))
     project.add('B', frf.kept([1]))
     try:
-        merge = row(table(plate, 'A', 'B')[0], 'Merge')
+        merge = row(table(plate, 'A', 'B'), 'Merge')
         assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': '', 'name': ''}
         assert {'first', 'second', 'more', 'name'} <= set(merge['omit'])
         assert merge['instant'] is True
@@ -214,36 +260,41 @@ def test_two_picked_merge_at_once(plate):
 
 
 def test_a_verb_that_cannot_run_says_why(plate):
-    first = table(plate, named(plate, 'geometry'))[0]
+    first = table(plate, named(plate, 'geometry'))
     solve = row(first, 'Solve')
     assert not solve['ready'] and 'properties' in solve['reason'] and solve['modules'] == ['geometry']
 
 
 def test_an_frf_starts_a_fit_in_modal_only(plate):
-    first = table(plate, named(plate, 'frf'))[0]
+    first = table(plate, named(plate, 'frf'))
     # one Fit Modes, the fitting screen: the band fit is not offered (Brandon, 2026-11-14)
     fit = row(first, 'Fit Modes')
     assert fit['id'] == 'self.fit' and fit['modules'] == ['modal']
     assert [r['id'] for r in first['rows']].count('self.fit') == 1
     assert 'project.fit_modes' not in [r['id'] for r in first['rows']]
-    edit = row(column(table(plate, named(plate, 'frf')), 'frf', 'shape_set'), 'Edit Fit')
-    assert edit['modules'] == ['modal']
+    assert 'Edit Fit' not in verbs_in(first), 'it needs the shape set to go on editing'
+    plate.project.add('Shapes', _shapes())
+    try:
+        edit = row(table(plate, named(plate, 'frf'), 'Shapes'), 'Edit Fit')
+        assert edit['modules'] == ['modal']
+    finally:
+        plate.project.remove('Shapes')
 
 
 def test_picks_fill_the_records(plate):
     frf = named(plate, 'frf')
-    first = table(plate, frf, records={frf: [0, 1, 2, 6]})[0]
+    first = table(plate, frf, records={frf: [0, 1, 2, 6]})
     assert frf in row(first, 'Mode Indicators')['fill'].values()
     assert row(first, 'Export')['fill'].get('records', '1-3, 7') == '1-3, 7'
 
 
 def test_a_part_of_a_geometry_brings_its_own_verbs(plate):
     geometry = named(plate, 'geometry')
-    assert 'Add Node' not in verbs_in(table(plate, geometry)[0])
-    with_part = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})[0]
+    assert 'Add Node' not in verbs_in(table(plate, geometry))
+    with_part = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})
     assert row(with_part, 'Add Node')['part'] is True
     assert 'Rotate' not in verbs_in(with_part)
-    systems = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'coordinate_systems'})[0]
+    systems = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'coordinate_systems'})
     # a system is slid and turned in its Edit, by its row or its arrows and rings
     assert verbs_in(systems) == ['Plot', 'Edit', 'Add System']
     edit = row(systems, 'Edit')
@@ -256,7 +307,7 @@ SHAPES = ['Add Block', 'Add Cylinder', 'Add Cone', 'Add Sphere', 'Add Section', 
 
 def test_the_geometry_row_leaves_its_parts_verbs_to_its_parts(plate):
     geometry = named(plate, 'geometry')
-    own = verbs_in(table(plate, geometry)[0])
+    own = verbs_in(table(plate, geometry))
     assert {'Export', 'Set View'} <= set(own)
     # a part picked in the tree shows its entities' table, and Delete takes its rows
     assert not {'Show Entities', 'Delete Picks'} & set(own)
@@ -269,19 +320,19 @@ def test_the_geometry_row_leaves_its_parts_verbs_to_its_parts(plate):
 
 def test_a_part_offers_its_own_verbs_alone(plate):
     geometry = named(plate, 'geometry')
-    solids = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'solids', 'id': 0})[0])
+    solids = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'solids', 'id': 0}))
     assert set(SHAPES) <= set(solids)
     assert 'Mesh' not in solids, 'Mesh meshes the solids picked'
     assert not {'Add Hole', 'Export', 'Add Node', 'Rename', 'Duplicate', 'Boolean'} & set(solids)
     assert 'Reorder' not in solids, 'a solid is reordered by dragging it in the tree'
     assert 'Show Solids' not in solids, 'picking the row shows them'
-    nodes = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})[0])
+    nodes = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'}))
     assert 'Add Node' in nodes and 'Add Block' not in nodes and 'Merge Nodes' not in nodes
 
 
 def test_a_family_opens_its_edit_which_adds_its_elements(plate):
     geometry = named(plate, 'geometry')
-    family = table(plate, geometry, part={'name': geometry, 'kind': 'family', 'id': 'hexes'})[0]
+    family = table(plate, geometry, part={'name': geometry, 'kind': 'family', 'id': 'hexes'})
     # an element is added in Edit's Add mode, which the family fills
     assert row(family, 'Edit')['fill']['family'] == 'hexes'
     assert row(family, 'Edit')['part'] is True and 'Add Group' in verbs_in(family)
@@ -290,21 +341,17 @@ def test_a_family_opens_its_edit_which_adds_its_elements(plate):
 
 def test_element_groups_picked_together_fill_what_ties_them(plate):
     geometry = named(plate, 'geometry')
-    one, together = table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': 1})
-    assert one['parts'] == ['group'] and together['parts'] == ['group', 'group']
+    one = table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': 1})
+    assert one['parts'] == ['group']
     assert row(one, 'Merge Nodes')['fill']['groups'] == '1'
-    others = [str(g) for g in plate.project[geometry].group_id if g != 1]
     for verb in ('Merge Groups', 'Align', 'Mate'):
         assert verb not in verbs_in(one)
-        assert row(together, verb)['candidates'] == others
-        assert row(together, verb)['ready'] is bool(others)
-    columns = table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': 1, 'ids': [1, 2]})
-    both = columns[0]
+    assert one['more'] == (['group'] if len(plate.project[geometry].group_id) > 1 else [])
+    both = table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': 1, 'ids': [1, 2]})
     assert both['parts'] == ['group', 'group']
     for verb in ('Merge Nodes', 'Merge Groups', 'Align', 'Mate', 'Set Properties'):
         assert row(both, verb)['fill']['groups'] == '1, 2'
         assert row(both, verb)['ready'] is True
-    assert len(columns) == 1, 'nothing more for a third group to add'
 
 
 def test_solids_picked_together_combine(validate):
@@ -314,42 +361,40 @@ def test_solids_picked_together_combine(validate):
     for _ in range(3):
         OPS['project.add_solid_block'].run(project, OPS['project.add_solid_block'].resolve(
             {'geometry': 'Part'}, objects={'Part': 'geometry'}, verbs={'Part': []}))
-    one, together = table(state, 'Part', part={'name': 'Part', 'kind': 'solid', 'id': 1},
-                          validate=validate)
+    one = table(state, 'Part', part={'name': 'Part', 'kind': 'solid', 'id': 1},
+                validate=validate)
     assert one['parts'] == ['solid'] and 'Boolean' not in verbs_in(one)
     # a block is edited in its own Add form, which takes the place of Edit Solid
     assert row(one, 'Edit')['fill']['solid'] == '1' and 'Edit Solid' not in verbs_in(one)
     # Mesh on the Solids row meshes every part; on solids picked, those
     assert row(one, 'Mesh')['fill']['solids'] == '1' and 'geometry' in row(one, 'Mesh')['modules']
-    assert row(together, 'Boolean')['candidates'] == ['2', '3']
+    assert one['more'] == ['solid']
     picked = {'name': 'Part', 'kind': 'solid', 'id': 1, 'ids': [1, 3]}
-    columns = table(state, 'Part', part=picked, validate=validate)
-    both = columns[0]
+    both = table(state, 'Part', part=picked, validate=validate)
     assert both['parts'] == ['solid', 'solid']
     for verb in ('Boolean', 'Move Part', 'Pattern', 'Delete Solids'):
         assert row(both, verb)['fill']['solids'] == '1, 3' and row(both, verb)['ready'], verb
     assert row(both, 'Edit Solid')['reason'] == 'Pick one solid in the tree'
-    assert len(columns) == 1
     assert row(one, 'Take Apart')['reason'] == 'It is not a boolean or a pattern'
     combine = OPS['project.combine_solids']
     combine.run(state.project, combine.resolve(
         {'geometry': 'Part', 'operation': 'union', 'solids': '1, 2'},
         objects={'Part': 'geometry'}, verbs={'Part': []}))
     union = int(state.project['Part'].solids[-1].id)
-    made = table(state, 'Part', part={'name': 'Part', 'kind': 'solid', 'id': union})[0]
+    made = table(state, 'Part', part={'name': 'Part', 'kind': 'solid', 'id': union})
     assert row(made, 'Take Apart')['ready'] and row(made, 'Take Apart')['fill']['solids'] == str(union)
 
 
 def test_a_part_pairs_only_with_its_own_kind(plate):
     geometry = named(plate, 'geometry')
-    columns = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})
-    assert len(columns) == 1 and columns[0]['parts'] == ['part:nodes']
+    found = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})
+    assert found['parts'] == ['part:nodes'] and found['more'] == []
 
 
 def test_nothing_selected_is_the_project_alone(plate, validate):
-    columns = table(plate, validate=validate)
-    assert len(columns) == 1 and columns[0]['kinds'] == []
-    assert {'New Geometry', 'New Table'} <= set(verbs_in(columns[0]))
+    found = table(plate, validate=validate)
+    assert found['kinds'] == [] and found['more'] == []
+    assert {'New Geometry', 'New Table'} <= set(verbs_in(found))
 
 
 def _shapes():
@@ -397,43 +442,52 @@ def test_a_lone_shape_set_animates_only_on_a_geometry(plate):
     project = plate.project
     project.add('Shapes', _shapes())
     try:
-        kinds = ['shape_set']
-        assert action_table.defaults(project, kinds, []) == ['Table']
+        geometry = named(plate, 'geometry')
+        assert action_table.defaults(project, ['shape_set'], ['Shapes']) == ['Table']
+        assert action_table.defaults(project, ['geometry', 'shape_set'],
+                                     [geometry, 'Shapes']) == ['Animate']
+        alone = table(plate, 'Shapes')
+        assert 'Animate' not in verbs_in(alone) and 'geometry' in alone['more']
     finally:
         project.remove('Shapes')
     assert action_table.defaults(project, ['geometry'], []) == ['Plot']
     assert action_table.defaults(project, ['report'], []) == []
 
 
+def test_a_set_with_another_geometrys_table_is_not_read_together(plate):
+    """A set and a channel table on two geometries share no nodes: neither view is drawn as
+    a reading of both, no action claims one is, and the note says why. Its own geometry is
+    what the hint line names, though a geometry is picked already."""
+    project = plate.project
+    geometry, channels = named(plate, 'geometry'), named(plate, 'channel_table')
+    assert project.geometry_for(channels)[0] == geometry
+    project.add('Shapes', _shapes())
+    project.add('Other', Geometry(node_id=[1, 2], node_xyz=np.eye(3)[:2], length_unit='m'))
+    try:
+        project.link('Other', 'Shapes')
+        found = table(plate, 'Shapes', channels)
+        assert not [r for r in found['rows'] if r['kind'] == 'default']
+        said = show.show(project, ['Shapes', channels], {}, None)['note']
+        assert said == (f'Shapes is on Other and {channels} on {geometry}, so the channels '
+                        'are not at its nodes')
+        assert 'geometry' in table(plate, 'Shapes', geometry)['more']
+        assert 'geometry' not in table(plate, 'Shapes', 'Other')['more']
+    finally:
+        project.remove('Shapes')
+        project.remove('Other')
+
+
 def test_export_lists_the_formats_of_the_object_it_was_reached_from(plate, validate):
     from hertzforge.io import exporters
 
     name = named(plate, 'geometry')
-    first = table(plate, name, validate=validate)[0]
+    first = table(plate, name, validate=validate)
     row = next(r for r in first['rows'] if r['id'] == 'project.save_as')
-    assert row['fill'] == {'object': name, 'object_records': ''}
+    assert row['fill'] == {'object': name, 'geometry': '', 'object_records': ''}
     values = [f['value'] for f in row['formats']]
     assert values == ['hforge', *(e.name for e in exporters(plate.project[name]))]
     assert 'unv' in values and 'delimited' not in values and 'sdynpy_shapes' not in values
     assert row['formats'][0]['suffix'] == '.hforge'
-
-
-def test_adding_a_geometry_to_shape_sets_is_not_offered(plate):
-    project = plate.project
-    project.add('Shapes', _shapes())
-    project.add('Shapes B', _shapes())
-    try:
-        for selected in (['Shapes'], ['Shapes', 'Shapes B']):
-            with_geometry = [c for c in table(plate, *selected)[1:] if 'geometry' in c['kinds']]
-            assert not [r for c in with_geometry for r in c['rows'] if r['kind'] == 'default']
-        with_shapes = [c for c in table(plate, named(plate, 'geometry'))[1:]
-                       if c['kinds'] == ['geometry', 'shape_set']]
-        assert not [r for c in with_shapes for r in c['rows'] if r['kind'] == 'default']
-        # selected by hand they still draw together
-        assert action_table.defaults(project, ['geometry', 'shape_set'], []) == ['Animate']
-    finally:
-        project.remove('Shapes')
-        project.remove('Shapes B')
 
 
 def test_a_mate_picked_in_the_tree_fills_the_rows_that_act_on_it(plate, validate):
@@ -446,7 +500,7 @@ def test_a_mate_picked_in_the_tree_fills_the_rows_that_act_on_it(plate, validate
         apart=True))
     found = project.mate_surfaces('Part')
     picked = {'name': 'Part', 'kind': 'mate', 'id': found[0]}
-    (current, *_rest) = table(plate, 'Part', part=picked, validate=validate)
+    current = table(plate, 'Part', part=picked, validate=validate)
     edit = row(current, 'Edit')
     assert edit['id'] == 'project.mate_surfaces' and edit['fill']['mate'] == str(found[0])
     assert edit['fill']['name'] == 'base on lid' and edit['fill']['normal'] == 'rigid'
@@ -458,12 +512,16 @@ def test_a_lone_shape_sets_views_are_a_verb_each(plate, validate):
     project = plate.project
     project.add('Shapes', _shapes())
     try:
-        first = table(plate, 'Shapes', validate=validate)[0]
+        first = table(plate, 'Shapes', validate=validate)
         default = first['rows'][0]
-        assert (default['id'], default['kind'], default['ready']) == ('show.animate', 'default', True)
+        assert (default['id'], default['kind'], default['ready']) == ('show.table', 'default', True)
         views = [r for r in first['rows'] if r['id'].startswith('show.') and r['kind'] == 'run']
         assert [(r['id'], r['verb'], r['ready']) for r in views] == [
-            ('show.table', 'Table', True), ('show.mac', 'MAC', True), ('show.values', 'Values', True)]
+            ('show.mac', 'MAC', True), ('show.values', 'Values', True)]
+        # on its geometry: the modes animated, and the MAC whose squares animate
+        both = table(plate, named(plate, 'geometry'), 'Shapes', validate=validate)
+        assert [(r['id'], r['kind']) for r in both['rows'] if r['id'].startswith('show.')] == [
+            ('show.animate', 'default'), ('show.mac', 'run')]
     finally:
         project.remove('Shapes')
 
@@ -494,7 +552,7 @@ def rich():
 
 def _offered(state, name, verb, op_id, part=None):
     """The row with the words its operation would refuse on, for the same state."""
-    found = row(table(state, name, part=part)[0], verb)
+    found = row(table(state, name, part=part), verb)
     assert found['id'] == op_id
     return found
 
@@ -572,7 +630,7 @@ def test_transmissibility_says_an_frf_not_computed_here_has_nothing_behind_it(ri
     assert 'not an FRF computed' in _refusal(rich.project, found['id'], {'frf': outside})
     made = rich.project.compute_frfs(named(rich, 'time_history'))
     held = {str(dof) for dof in rich.project[made].reference_dof}
-    computed = _offered(rich, made, 'Transmissibility', 'project.transmissibility')
+    computed = row(table(rich, made, named(rich, 'time_history')), 'Transmissibility')
     assert computed['ready'] == (len(held) == 1)
     assert _refusal(rich.project, found['id'], {'frf': made}) if len(held) > 1 else True
 
@@ -580,7 +638,7 @@ def test_transmissibility_says_an_frf_not_computed_here_has_nothing_behind_it(ri
 def test_partial_coherence_says_a_coherence_not_computed_here_has_nothing_behind_it(rich):
     project = rich.project
     made = project.compute_multiple_coherence(named(rich, 'time_history'))
-    assert _offered(rich, made, 'Partial Coherence', 'project.partial_coherence')['ready']
+    assert row(table(rich, made, named(rich, 'time_history')), 'Partial Coherence')['ready']
     project.add('Outside', project[made])
     found = _offered(rich, 'Outside', 'Partial Coherence', 'project.partial_coherence')
     assert not found['ready'] and 'not computed' in found['reason']
@@ -589,7 +647,8 @@ def test_partial_coherence_says_a_coherence_not_computed_here_has_nothing_behind
 
 def test_sensors_says_a_table_names_no_sensor_model(rich):
     name = named(rich, 'channel_table')
-    found = _offered(rich, name, 'Sensors', 'project.sensors')
+    assert row(table(rich, name), 'Sensors')['reason'] == 'It needs Geometry picked too'
+    found = row(table(rich, name, named(rich, 'geometry')), 'Sensors')
     assert not found['ready'] and 'no sensor model' in found['reason']
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})
 
@@ -603,7 +662,7 @@ def test_the_filter_form_opens_on_a_filter_the_history_can_take(rich):
     history = named(rich, 'time_history')
     held = rich.project[history]
     rate = held.sample_rate
-    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    rows = {r['id']: r for r in table(rich, history)['rows']}
     assert 'project.filter_response' not in rows, 'drawn under a drag, never an action'
     fill = rows['project.set_filter']['fill']
     assert (fill['kind'], float(fill['high']), float(fill['low']), fill['order']) == (
@@ -630,7 +689,7 @@ def test_truncation_is_one_action_that_opens_on_the_historys_own_span(rich):
     form opens on the span the history holds, or on its whole record when it has none, to the
     last digit, so the span drawn on the plot starts at the record's ends and can be applied."""
     history = named(rich, 'time_history')
-    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    rows = {r['id']: r for r in table(rich, history)['rows']}
     assert 'project.truncate_data' not in rows
     found = rows['project.set_truncation']
     assert found['ready'] and found['live'] and 'under' not in found
@@ -651,7 +710,7 @@ def test_a_set_with_no_mass_unit_says_so_for_a_state_space_model(rich):
     project = rich.project
     project.add('Unscaled', _shapes())
     table_name = named(rich, 'channel_table')
-    found = row(table(rich, 'Unscaled', table_name)[0], 'Export Model')
+    found = row(table(rich, 'Unscaled', table_name), 'Export Model')
     assert not found['ready'] and 'mass unit' in found['reason']
 
 
@@ -660,18 +719,18 @@ def _forces():
     return TimeHistory(time, np.sin(time)[None, :], ['1Z+'], ordinate_dim='force')
 
 
-def test_modal_responses_need_a_force_channel_and_the_partner_column_lists_only_those(rich):
+def test_modal_responses_need_a_force_channel(rich):
     project = rich.project
     project.add('Shapes', _shapes())
     project.add('Forces', _forces())
     project.add('Quiet', TimeHistory(np.arange(50) / 100.0, np.zeros((1, 50)), ['1Z+'],
                                      ordinate_dim='acceleration'))
     words = 'Modal Responses'
-    quiet = row(table(rich, 'Shapes', 'Quiet')[0], words)
+    quiet = row(table(rich, 'Shapes', 'Quiet'), words)
     assert not quiet['ready'] and 'force channel' in quiet['reason']
-    assert row(table(rich, 'Shapes', 'Forces')[0], words)['ready']
-    partner = row(column(table(rich, 'Shapes'), 'shape_set', 'time_history'), words)
-    assert 'Forces' in partner['candidates'] and 'Quiet' not in partner['candidates']
+    assert row(table(rich, 'Shapes', 'Forces'), words)['ready']
+    alone = table(rich, 'Shapes')
+    assert words not in verbs_in(alone) and 'time_history' in alone['more']
 
 
 def test_the_table_and_the_core_agree_on_every_pair(rich):
@@ -687,7 +746,7 @@ def test_the_table_and_the_core_agree_on_every_pair(rich):
     names = list(project)
     for first, second in itertools.permutations(names, 2):
         core = {verb for verb, _ in project.selection_verbs(first, second)} & set(PARTNER_VERBS)
-        rows = table(rich, first, second)[0]['rows']
+        rows = table(rich, first, second)['rows']
         here = {r['id'].removeprefix('project.') for r in rows
                 if r['id'].startswith('project.') and r['ready']} & set(PARTNER_VERBS)
         assert here == core, (first, second)
@@ -707,7 +766,7 @@ def _played(state):
 
 def test_animate_is_promised_only_for_a_history_that_plays(rich):
     """A geometry, a shape set and modal coordinates play; a physical history beside the two
-    draws each on its own, so it has no default row and is no candidate for one."""
+    draws each on its own, so it has no default row."""
     shapes = _played(rich)
     geometry = named(rich, 'geometry')
     physical = next(n for n, o in rich.project.items()
@@ -717,14 +776,10 @@ def test_animate_is_promised_only_for_a_history_that_plays(rich):
     played = projects.show(rich, {'objects': [geometry, shapes, 'Responses'], 'records': {}, 'prefs': {}})
     assert 'motion' in played['views'][0]
 
-    assert 'Animate' not in verbs_in(table(rich, geometry, shapes, physical)[0])
-    assert 'Animate' in verbs_in(table(rich, geometry, shapes, 'Responses')[0])
-    offered = row(column(table(rich, geometry, shapes), 'geometry', 'shape_set', 'time_history'),
-                  'Animate')
-    assert offered['candidates'] == ['Responses']
-    added = [c for c in table(rich, shapes, physical)
-             if c['kinds'] == ['shape_set', 'time_history', 'geometry']]
-    assert not added or 'Animate' not in verbs_in(added[0])
+    assert 'Animate' not in verbs_in(table(rich, geometry, shapes, physical))
+    assert 'Animate' in verbs_in(table(rich, geometry, shapes, 'Responses'))
+    # the shape set is what turns modal coordinates into motion, so it is picked too
+    assert 'Animate' not in verbs_in(table(rich, geometry, 'Responses'))
 
 
 def test_a_group_with_no_shells_is_not_asked_for_a_thickness(plate):
@@ -735,7 +790,7 @@ def test_a_group_with_no_shells_is_not_asked_for_a_thickness(plate):
     held = plate.project[geometry]
     group = int(held.group_id[0])
     face = ELEMENT_TYPES[int(held.elem_type[0])][2] == 'face'
-    found = row(table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': group})[0],
+    found = row(table(plate, geometry, part={'name': geometry, 'kind': 'group', 'id': group}),
                 'Set Properties')
     assert ('thickness' in found['omit']) is not face and 'groups' in found['omit']
     solid = projects.new({'title': 'x'})
@@ -744,7 +799,7 @@ def test_a_group_with_no_shells_is_not_asked_for_a_thickness(plate):
                          ('project.mesh_solids', {'size': 0.5})):
         OPS[op_id].run(solid.project, OPS[op_id].resolve(
             {'geometry': 'Part', **given}, objects={'Part': 'geometry'}, verbs={'Part': []}))
-    hexes = row(table(solid, 'Part', part={'name': 'Part', 'kind': 'group', 'id': 1})[0],
+    hexes = row(table(solid, 'Part', part={'name': 'Part', 'kind': 'group', 'id': 1}),
                 'Set Properties')
     # nor for the groups: the ones picked in the tree are the ones it sets
     assert hexes['omit'] == ['groups', 'thickness'] and hexes['fill']['groups'] == '1'
@@ -753,7 +808,7 @@ def test_a_group_with_no_shells_is_not_asked_for_a_thickness(plate):
 def test_cmif_plots_the_whole_frf_with_no_form(plate):
     """Nothing picked is every record, so the row runs at once (Brandon, 2026-11-14)."""
     frf = named(plate, 'frf')
-    cmif = next(r for r in table(plate, frf)[0]['rows'] if r['id'] == 'project.cmif')
+    cmif = next(r for r in table(plate, frf)['rows'] if r['id'] == 'project.cmif')
     assert cmif['ready'] and cmif['fill']['records'] == '' and cmif['fill']['frf'] == frf
     # drawn as it opens and again as its CMIF/QMIF toggle changes, the toggle in its form
     assert cmif['live'] and cmif['shows'] and 'indicator' not in cmif.get('omit', [])
@@ -763,7 +818,7 @@ def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
     from hertzforge.service.action_table import NESTS, OBJECT_GROUP, OBJECT_ROWS, nested
 
     history = named(plate, 'time_history')
-    rows = {r['id']: r for r in table(plate, history)[0]['rows']}
+    rows = {r['id']: r for r in table(plate, history)['rows']}
     # what is computed from the averaging is under it, and it opens showing them
     for child in ('project.compute_psds', 'project.compute_cpsds', 'project.compute_frfs'):
         assert rows[child]['under'] == 'project.set_averaging'
@@ -813,7 +868,7 @@ def test_the_averaging_form_opens_on_each_historys_own_frames(plate):
     try:
         project['Held'].averaging = Averaging(frame_length=512, overlap=0.25, window='hamming',
                                               frames=30, start=1.5, start_set=True)
-        fills = {name: next(r for r in table(plate, name)[0]['rows']
+        fills = {name: next(r for r in table(plate, name)['rows']
                             if r['id'] == 'project.set_averaging')['fill']
                  for name in ('Held', 'Unset')}
         assert fills['Held'] == {'source': 'Held', 'frame_length': '512', 'overlap': '0.25',
@@ -833,7 +888,7 @@ def test_the_projects_own_actions_are_grouped(validate):
     from hertzforge.service.action_table import HEADS
 
     held = projects.new({'title': 'Empty'})
-    rows = table(held, validate=validate)[0]['rows']
+    rows = table(held, validate=validate)['rows']
     by_id = {r['id']: r for r in rows}
     order = [r['id'] for r in rows]
     # the six computations by kind of test are under one row, which stands where they did
@@ -855,8 +910,8 @@ def test_the_projects_own_actions_are_grouped(validate):
 
 def test_an_action_runs_on_what_is_picked_in_the_tree_and_asks_for_no_channel(plate):
     history = named(plate, 'time_history')
-    whole = {r['id']: r for r in table(plate, history)[0]['rows']}
-    picked = {r['id']: r for r in table(plate, history, records={history: [1, 2]})[0]['rows']}
+    whole = {r['id']: r for r in table(plate, history)['rows']}
+    picked = {r['id']: r for r in table(plate, history, records={history: [1, 2]})['rows']}
     # an action on one channel takes every channel picked, or every channel of the object
     role = picked['project.set_channel_role']
     assert role['fill']['picked'] == '2-3' and {'record', 'picked'} <= set(role['omit'])
@@ -935,15 +990,15 @@ def test_drive_points_picks_the_drive_point_records_and_asks_nothing(plate, vali
     frf = plate.project[name]
     found = drive_point_records(frf)
     assert 0 < len(found) < int(frf.num_records)
-    current = column(table(plate, name, validate=validate), 'frf')
+    current = table(plate, name, validate=validate)
     drive = next(r for r in current['rows'] if r['id'] == 'project.drive_points')
     assert drive['ready'] and drive['picks'] == {name: found}
     others = [r for r in range(int(frf.num_records)) if r not in found]
     among = [found[0], others[0]]
-    picked = column(table(plate, name, records={name: among}), 'frf')
+    picked = table(plate, name, records={name: among})
     drive = next(r for r in picked['rows'] if r['id'] == 'project.drive_points')
     assert drive['picks'] == {name: [found[0]]}, 'only those among the records picked'
-    none = column(table(plate, name, records={name: others[:2]}), 'frf')
+    none = table(plate, name, records={name: others[:2]})
     drive = next(r for r in none['rows'] if r['id'] == 'project.drive_points')
     assert not drive['ready'] and 'picks' not in drive
     assert drive['reason'] == 'It has no drive points among the records picked'
@@ -958,11 +1013,11 @@ def test_reciprocal_pairs_picks_the_pairs_and_draws_them(plate, validate):
     frf = plate.project[name]
     found = sorted(r for a, b, _sign in reciprocal_pairs(frf) for r in (a, b))
     assert 0 < len(found) < int(frf.num_records)
-    current = column(table(plate, name, validate=validate), 'frf')
+    current = table(plate, name, validate=validate)
     pairs = next(r for r in current['rows'] if r['id'] == 'project.reciprocal_pairs')
     assert pairs['ready'] and pairs['picks'] == {name: found} and pairs['shows']
     others = [r for r in range(int(frf.num_records)) if r not in found]
-    none = column(table(plate, name, records={name: [found[0], *others[:2]]}), 'frf')
+    none = table(plate, name, records={name: [found[0], *others[:2]]})
     pairs = next(r for r in none['rows'] if r['id'] == 'project.reciprocal_pairs')
     assert not pairs['ready'] and 'picks' not in pairs
     assert pairs['reason'] == 'It has no reciprocal pairs among the records picked'
@@ -973,7 +1028,7 @@ def test_drive_points_of_a_density_with_no_references_says_why(plate):
     plate.project.add('Autos', Psd(f, np.ones((2, len(f))), response_dof=['1X+', '2X+'],
                                    ordinate_dim='acceleration**2/frequency'))
     try:
-        current = column(table(plate, 'Autos'), projects.kind_of(plate.project['Autos']))
+        current = table(plate, 'Autos')
         drive = next(r for r in current['rows'] if r['id'] == 'project.drive_points')
         assert not drive['ready'] and drive['reason'] == 'It has no references'
         assert 'picks' not in drive
@@ -1018,11 +1073,11 @@ def test_autospectra_picks_a_specifications_autospectra_and_edit_spec_edits_them
 
     plate.project.add('Measured', _measured_specification())
     try:
-        whole = column(table(plate, 'Measured'), 'specification')
+        whole = table(plate, 'Measured')
         pick = next(r for r in whole['rows'] if r['id'] == 'project.drive_points')
         assert pick['verb'] == 'Autospectra' and pick['ready']
         assert pick['picks'] == {'Measured': [0, 4, 8]}
-        picked = column(table(plate, 'Measured', records=pick['picks']), 'specification')
+        picked = table(plate, 'Measured', records=pick['picks'])
         edit = row(picked, 'Edit Spec')
         # a sheet is of channels: the autospectra picked, by name, the first of them drawn
         assert edit['ready'] and edit['fill']['channels'] == '1X+, 2X+, 3X+'
@@ -1039,12 +1094,12 @@ def test_autospectra_picks_a_specifications_autospectra_and_edit_spec_edits_them
             assert np.allclose(after.limits['abort_upper'][record],
                                np.real(after.ordinate[record]) * 1e3)
         # the later autospectra alone: their channels by name, not their record numbers
-        two = column(table(plate, 'Measured', records={'Measured': [4, 8]}), 'specification')
+        two = table(plate, 'Measured', records={'Measured': [4, 8]})
         edit = row(two, 'Edit Spec')
         assert edit['fill']['channels'] == '2X+, 3X+' and edit['fill']['drawn'] == '1'
         assert _refusal(plate.project, edit['id'], typed(edit['fill'])) is None
         # cross terms alone name no channel of a sheet
-        cross = column(table(plate, 'Measured', records={'Measured': [1, 2]}), 'specification')
+        cross = table(plate, 'Measured', records={'Measured': [1, 2]})
         edit = row(cross, 'Edit Spec')
         assert not edit['ready']
         assert edit['reason'] == 'It needs an autospectrum among the records picked'
@@ -1061,20 +1116,20 @@ def test_remove_internal_nodes_is_offered_on_a_geometry_of_solids_alone(plate):
     state = copy.copy(plate)
     state.project = copy.copy(plate.project)
     state.project.add('Cube', block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'cube'))
-    first = table(state, 'Cube')[0]
+    first = table(state, 'Cube')
     keep = row(first, 'Remove Internal Nodes')
-    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube', 'modes': ''}
+    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube', 'shapes': '', 'modes': ''}
     assert {'shapes', 'groups'} <= set(keep['omit']), 'only what is picked in the tree is reduced'
     dofs = [f'{n}{d}+' for n in state.project['Cube'].node_id for d in 'XYZ']
     state.project.add('Cube Modes', ShapeSet([10.0], [0.01], dofs, np.ones((1, len(dofs)))))
     state.project.link('Cube', 'Cube Modes')
-    both = row(table(state, 'Cube Modes', 'Cube')[0], 'Remove Internal Nodes')
+    both = row(table(state, 'Cube Modes', 'Cube'), 'Remove Internal Nodes')
     assert both['ready'] and both['fill'] == {'geometry': 'Cube', 'shapes': 'Cube Modes',
                                             'modes': ''}
-    some = row(table(state, 'Cube Modes', 'Cube', records={'Cube Modes': [0]})[0],
+    some = row(table(state, 'Cube Modes', 'Cube', records={'Cube Modes': [0]}),
                'Remove Internal Nodes')
     assert some['fill']['modes'] == '1' and 'modes' in some['omit']
-    plates = row(table(state, named(plate, 'geometry'))[0], 'Remove Internal Nodes')
+    plates = row(table(state, named(plate, 'geometry')), 'Remove Internal Nodes')
     assert not plates['ready'] and plates['reason'] == 'It has no solid elements'
 
 
@@ -1094,14 +1149,13 @@ def test_remove_internal_nodes_acts_on_the_element_groups_picked(plate):
                                           np.ones((2, len(dofs)))))
     state.project.link('M', 'M Modes')
     a, b, p = (int(model.group_id[list(model.group_name).index(n)]) for n in 'ABP')
-    two = row(table(state, 'M', part={'kind': 'group', 'id': a, 'ids': [a, b]})[0],
+    two = row(table(state, 'M', part={'kind': 'group', 'id': a, 'ids': [a, b]}),
               'Remove Internal Nodes')
     assert two['ready'] and two['fill']['groups'] == f'{a}, {b}'
     assert {'groups', 'shapes'} <= set(two['omit'])
-    shell = row(table(state, 'M', part={'kind': 'group', 'id': p})[0], 'Remove Internal Nodes')
+    shell = row(table(state, 'M', part={'kind': 'group', 'id': p}), 'Remove Internal Nodes')
     assert not shell['ready'] and shell['reason'] == 'It has no solid elements'
-    with_set = row(column(table(state, 'M', 'M Modes', records={'M Modes': [1]},
-                                part={'kind': 'group', 'id': b}), 'geometry', 'shape_set'),
-                   'Remove Internal Nodes')
+    with_set = row(table(state, 'M', 'M Modes', records={'M Modes': [1]},
+                         part={'kind': 'group', 'id': b}), 'Remove Internal Nodes')
     assert with_set['ready'] and with_set['fill'] == {
         'geometry': 'M', 'shapes': 'M Modes', 'groups': str(b), 'modes': '2'}

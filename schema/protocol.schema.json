@@ -893,18 +893,14 @@
       "type": "object", "required": ["table"], "additionalProperties": false,
       "properties": {
         "table": {
-          "type": "object", "required": ["columns"], "additionalProperties": false,
-          "properties": {"columns": {"type": "array", "items": {"$ref": "#/$defs/actionColumn"}}}
+          "type": "object", "required": ["kinds", "rows", "more"], "additionalProperties": false,
+          "properties": {
+            "kinds": {"type": "array", "items": {"type": "string"}},
+            "parts": {"type": "array", "items": {"type": "string"}},
+            "rows": {"type": "array", "items": {"$ref": "#/$defs/actionRow"}},
+            "more": {"type": "array", "items": {"type": "string"}}
+          }
         }
-      }
-    },
-    "actionColumn": {
-      "type": "object", "required": ["kinds", "rows"], "additionalProperties": false,
-      "properties": {
-        "kinds": {"type": "array", "items": {"type": "string"}},
-        "current": {"const": true},
-        "parts": {"type": "array", "items": {"type": "string"}},
-        "rows": {"type": "array", "items": {"$ref": "#/$defs/actionRow"}}
       }
     },
     "actionRow": {
@@ -919,9 +915,9 @@
         "reason": {"type": "string"},
         "modules": {"type": "array", "items": {"$ref": "#/$defs/workspace"}},
         "fill": {"type": "object", "additionalProperties": {"type": "string"}},
-        "candidates": {"type": "array", "items": {"type": "string"}},
         "part": {"const": true},
         "omit": {"type": "array", "items": {"type": "string"}},
+        "roles": {"type": "array", "items": {"type": "string"}},
         "instant": {"const": true},
         "picks": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "integer", "minimum": 0}}},
         "live": {"const": true},

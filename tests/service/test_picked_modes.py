@@ -60,7 +60,7 @@ def shown(state, *objects, records=None, validate=None):
 def rows(state, *objects, records=None):
     out = projects.actions(state, {'objects': list(objects), 'records': records or {},
                                    'part': None})
-    return [row for column in out['table']['columns'] for row in column['rows']]
+    return out['table']['rows']
 
 
 def row(state, op, *objects, records=None):
@@ -70,7 +70,7 @@ def row(state, op, *objects, records=None):
 def test_the_mac_of_two_sets_is_of_the_modes_picked_under_each(state, validate):
     project = state.project
     whole = cross_mac(project['A'], project['B'])
-    out = shown(state, 'A', 'B', records={'A': [0, 2], 'B': [1, 3]}, validate=validate)
+    out = shown(state, 'A', 'B', 'Cube', records={'A': [0, 2], 'B': [1, 3]}, validate=validate)
     matrix, stage = out['views'][:2]
     assert matrix['rows']['ticks'] == ['10.0 Hz', '30.0 Hz']
     assert matrix['columns']['ticks'] == ['21.0 Hz', '41.0 Hz']
@@ -172,7 +172,7 @@ def apart():
 def test_reduce_projects_the_modes_picked(apart):
     project = apart.project
     filled = row(apart, 'project.project_onto_basis', 'FEM Shapes', 'Test Shapes',
-                 records={'FEM Shapes': [1]})
+                 'FEM Geometry', 'Test Geometry', records={'FEM Shapes': [1]})
     assert filled['fill']['source'] == 'FEM Shapes' and filled['fill']['modes'] == '2'
     _run(project, 'project.project_onto_basis', source='FEM Shapes', onto='Test Shapes',
          modes='2')
@@ -185,7 +185,8 @@ def test_the_projection_overlay_is_of_the_modes_picked(apart):
     views = _run(apart.project, 'project.projection_overlay', first='FEM Shapes',
                  second='Test Shapes', first_modes='2', second_modes='')
     assert views[0]['rows']['indices'] == [1] and np.asarray(views[0]['values']).shape == (1, 2)
-    shown_out = projects.show(apart, {'objects': ['FEM Shapes', 'Test Shapes'],
+    shown_out = projects.show(apart, {'objects': ['FEM Shapes', 'Test Shapes', 'FEM Geometry',
+                                                  'Test Geometry'],
                                       'records': {'Test Shapes': [0]}, 'part': None,
                                       'prefs': {'projection': True}})
     assert shown_out['views'][0]['columns']['indices'] == [0]

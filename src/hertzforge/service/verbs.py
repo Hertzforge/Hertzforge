@@ -245,7 +245,7 @@ TWO_GROUPS = frozenset({'project.merge_element_groups', 'project.align_meshes',
 TWO_SOLIDS = frozenset({'project.combine_solids'})
 
 #: a part kind picked in the tree, and what two or more of it picked together
-#: offer: the selection's column without them, a column of its own with them
+#: offer: offered only once two are picked
 #: (Brandon, 2026-11-10)
 TOGETHER = {'group': TWO_GROUPS, 'solid': TWO_SOLIDS}
 

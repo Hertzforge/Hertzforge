@@ -7696,6 +7696,7 @@
         "workspace": "signals",
         "params": [
           "history",
+          "table",
           "record"
         ],
         "min_level": 1
@@ -7776,6 +7777,7 @@
         "params": [
           "spectrum",
           "specification",
+          "table",
           "spectrum_records",
           "specification_records",
           "strategy",
@@ -7994,6 +7996,7 @@
         "workspace": "signals",
         "params": [
           "object",
+          "geometry",
           "format",
           "path",
           "units",
@@ -10058,6 +10061,7 @@
         "workspace": "transient",
         "params": [
           "comparison",
+          "geometry",
           "station",
           "records",
           "node",
@@ -10071,6 +10075,7 @@
         "workspace": "transient",
         "params": [
           "source",
+          "geometry",
           "start",
           "stop",
           "correlation",

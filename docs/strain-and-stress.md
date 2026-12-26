@@ -7,8 +7,8 @@ element variables, and keeps them as an element shape set beside the shape set t
 
 ## Reading a set
 
-In the app, pick a shape set solved on a model of solids (Solve Modes) and click Strain/Stress. It
-asks nothing: it reads what is picked in the project tree and adds the set to the shape set's group,
+In the app, select a shape set solved on a model of solids (Solve Modes) and the model's geometry
+together, and click Strain/Stress. It asks nothing: it reads what is picked in the project tree and adds the set to the shape set's group,
 named RC Plate Modes Strain/Stress for a shape set named RC Plate Modes. That is every mode, unless
 some are picked under the shape set, and every group of solids, unless element groups are picked
 beside it. To pick groups, Cmd-click (Ctrl-click on Windows and Linux) each one under the model's
@@ -102,7 +102,7 @@ values, dofs, report = project.gauge_strains('RC Plate Modes', 'RC Plate Channel
 
 ## The view
 
-Pick the set on its own. It opens on its model, animated in the modes picked, with each element read
+Select the set and its geometry. The model is animated in the modes picked, with each element read
 drawn in its own flat color at its centroid; the rest of the model is drawn gray. The menu at the
 top of the view chooses the color: von Mises, Tresca, a principal stress or one component of the
 stress, or one component of the strain. It opens on von Mises, and remembers what was chosen for the
@@ -119,9 +119,9 @@ gone, the modes are drawn still, and the note says so.
 
 ## Stress as the model moves
 
-Pick the set and a time history of modal displacements together, and the clip plays on the model,
-colored the same way and with the same menu. The geometry and the shape set do not need to be picked
-too. At every frame each element's tensor is the sum over the played modes of its shape times the
+Select the geometry, the set and a time history of modal displacements together, and the clip plays on
+the model, colored the same way and with the same menu. The shape set does not need to be selected:
+the element shape set names the one it was read from. At every frame each element's tensor is the sum over the played modes of its shape times the
 mode's coordinate at that instant, and the color is the scalar of that sum: the service sends each
 mode's tensors once, and the 3-D view sums them as it sums the displacement, so a long clip on a large
 model is never stored element by element in time. The scale is the clip's largest value of the scalar
@@ -147,19 +147,19 @@ the clip at `--at` seconds, or of a mode at `--at` of its cycle, to a PNG.
 
 ## RMS stress under a random response
 
-RMS Stress finds each element's RMS von Mises stress over a frequency band. In the app, pick the
-element shape set and a CPSD together and click RMS Stress. It opens drawn, over every line of the
-CPSD. Drag the band on the CPSD's plot, or type its ends, and it is drawn again; Apply adds the
-stress to the project beside the element shape set.
+RMS Stress finds each element's RMS von Mises stress over a frequency band. In the app, select the
+element shape set, the model's geometry and a CPSD together and click RMS Stress. It opens drawn,
+over every line of the CPSD. Drag the band on the CPSD's plot, or type its ends, and it is drawn
+again; Apply adds the stress to the project beside the element shape set.
 
 The CPSD is one of two kinds. A force CPSD at DOFs on the model is the usual one: the forces are
 applied to the modes the strain was read from, with those modes' frequencies, damping and modal
-masses. Forces measured on a test geometry are applied at the model's nearest nodes, and a force
-with no node near it is refused by its DOF. The other kind is the CPSD of the modal displacements,
-which Compute Modal Responses makes with its quantity set to displacement. Both need every cross
-term, because stress depends on how the forces or the modes move together. A drive that is
-uncorrelated with another has a cross term of zero, and the zero has to be there. Modes at 0 Hz
-strain nothing and are left out.
+masses. Forces measured on a test geometry are applied at the model's nearest nodes, so in the app
+that geometry is selected too, and a force with no node near it is refused by its DOF. The other
+kind is the CPSD of the modal displacements, which Compute Modal Responses makes with its quantity
+set to displacement. Both need every cross term, because stress depends on how the forces or the
+modes move together. A drive that is uncorrelated with another has a cross term of zero, and the
+zero has to be there. Modes at 0 Hz strain nothing and are left out.
 
 The mean square of von Mises stress at a point comes from the covariance of the modal displacements
 over the band and the modes' stress components at the point (Segalman, Fulcher, Reese and Field,
@@ -170,14 +170,16 @@ the size of the model costs little.
 
 The model is drawn still, with the elements read in color and the rest gray, on a scale from zero to
 the largest RMS stress. The reading beside it says which element that is and the RMS stress over the
-whole volume.
+whole volume. Select the stress and the model's geometry to see it this way again. The stress on its
+own opens as a table of its elements, the highest first.
 
 ## Comparing two RMS stresses
 
 Compare Stress divides one RMS stress by another on each element, in dB. It is made for a component
-that is on its service structure in one model and on a test fixture in the other. Pick the test's
-stress first and the field's second, and click Compare Stress. From Python, a stress read in another
-project can be added to this one first, as below.
+that is on its service structure in one model and on a test fixture in the other. Select the test's
+stress first and the field's second, and click Compare Stress. The two stresses give the scatter
+plot and the scores; select a geometry with them to see the ratio on that model too. From Python, a
+stress read in another project can be added to this one first, as below.
 
 The two models number their elements differently, so elements are matched by their place and volume:
 the centroids within 1 % of the element's size, and the volumes within 1 %. The component has to
@@ -186,7 +188,7 @@ left out, and the reading says how many there were.
 
 On the model, an element within the tolerance is gray, one where the test is higher is red and one
 where it is lower is blue. The tolerance is 3 dB unless another is typed, and each step of color is
-as wide as the tolerance. The scatter plot beside the model has a dot for each element, the test's
+as wide as the tolerance. The scatter plot has a dot for each element, the test's
 RMS stress against the field's, with a solid line where they are equal and a dashed line at each
 side of the tolerance. Pointing at a dot gives its element, both stresses and the ratio. Both axes
 have one range and one Lin/Log choice. A log axis has no place for an element with zero stress, and

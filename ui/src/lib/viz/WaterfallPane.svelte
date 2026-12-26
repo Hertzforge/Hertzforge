@@ -67,7 +67,7 @@
 	import { heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
 	import type { Region } from '$lib/protocol/types';
 	import { colormap, colormapGradient } from './colormap';
-	import { formatCount, formatNumber, formatTick, withUnit } from './format';
+	import { formatCount, formatNumber, formatTick, titled } from './format';
 	import { ROLE_STYLES } from './roles';
 	import { MARK_ALPHA, stackedAlpha, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 	import {
@@ -1065,7 +1065,7 @@
 			{#each zTicks as t (t)}
 				<span class="tick z num" data-at={zAt(t)}>{tickText(t)}</span>
 			{/each}
-			<span class="title level" data-testid="waterfall-level-title" data-at={levelAt(LEVEL_TITLE).join(',')}>{withUnit(view.z.label, view.z.unit)}</span>
+			<span class="title level" data-testid="waterfall-level-title" data-at={levelAt(LEVEL_TITLE).join(',')}>{titled(view.z.label, view.z.unit)}</span>
 		{/if}
 		{#if pathed}
 			{#each yTicks as t (t)}
@@ -1075,7 +1075,7 @@
 				{@const at = pathStart(r)}
 				{#if at}<span class="tick rec" data-at={at}>{label}</span>{/if}
 			{/each}
-			{#if view.y}<span class="tick rec low" data-at="{-0.03},{STAGE.y * 1.08},0">{withUnit(view.y.label, view.y.unit)}</span>{/if}
+			{#if view.y}<span class="tick rec low" data-at="{-0.03},{STAGE.y * 1.08},0">{titled(view.y.label, view.y.unit)}</span>{/if}
 		{:else}
 			{#each named as r (r)}
 				<span class="tick rec low" data-at={recordAt(r)}>{depthLabels[r]}</span>
@@ -1085,7 +1085,7 @@
 			<!-- a frame with its window, and a span with handles, say what they are by how they are drawn -->
 			{#if r.label && !r.window && !r.drag}<span class="tick region" data-at="{((fraction(r.x0, xRange, logX) + fraction(r.x1, xRange, logX)) / 2) * STAGE.x},{STAGE.y},{STAGE.z * 1.04}">{r.label}</span>{/if}
 		{/each}
-		<span class="title" data-at="{STAGE.x / 2},-0.11,0">{withUnit(view.x.label, view.x.unit)}</span>
+		<span class="title" data-at="{STAGE.x / 2},-0.11,0">{titled(view.x.label, view.x.unit)}</span>
 	</div>
 
 	{#if dragCount}
@@ -1133,7 +1133,7 @@
 
 	<div class="bottom">
 		<div class="legend" aria-label="Color legend">
-			<div class="ltitle">{withUnit(view.z.label, view.z.unit)}{logZ ? ', log' : ''}</div>
+			<div class="ltitle">{titled(view.z.label, view.z.unit)}{logZ ? ', log' : ''}</div>
 			<div class="bar" style:background={colormapGradient()}></div>
 			<div class="ticks num">
 				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
