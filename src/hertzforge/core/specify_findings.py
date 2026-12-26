@@ -133,7 +133,8 @@ ACTIONS: dict[str, str] = {
     'leave_free': 'Leave the motion free.',
     'accept_by_name': 'Accept it by name.',
     'specify_resolved': 'Specify the motions that are resolved.',
-    'accept_side_file': 'Accept that nothing enforces the ceiling, by name.',
+    'accept_side_file': 'Accept, by name, that the ceiling is held only where the setup asks for '
+                        'it.',
     'use_random_module': 'Run it in the random module for several shakers.',
     'stop_model': 'Stop using the model there.',
     'map_first': 'Map each measured matrix to the control points, then derive the '
@@ -433,7 +434,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'motions_poorly_resolved': ('Motions poorly resolved', 'leave_free',
                                 ('add_gauges', 'accept_by_name'), True),
     'motions_unresolved': ('Motions not resolved', 'specify_resolved', ('add_gauges',), False),
-    'limit_in_side_file': ('Limited motion nothing enforces', 'accept_side_file',
+    'limit_in_side_file': ('Limited motion held only if asked', 'accept_side_file',
                            ('leave_free',), True),
     'limits_refused_by_controller': ('Limited motions the controller will refuse', 'add_gauges',
                                      ('leave_free',), True),

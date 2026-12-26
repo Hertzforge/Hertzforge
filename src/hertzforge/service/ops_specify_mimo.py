@@ -106,10 +106,9 @@ CHECK_LIMITS = (
     'channel; every-gauge rule 0 of 35.'))
 MEASURED_ON = 'Measured on one simulated structure, with exact shapes and no noise:'
 
-SIDE_FILE = ('A limited motion is not enforced in the test: the random module for several shakers '
-             'does not read its ceiling, which is written with its weights and unit in a side '
-             'file beside the reference. Watch it on a measured channel, or '
-             'specify the motion.')
+SIDE_FILE = ('A limited motion is held in the test only when the setup asks for it. Its ceiling is '
+             'written in a side file beside the reference, which MIMO Random reads. Switch it on '
+             'there, under Limits on Combinations of Controls. It is off until then.')
 ONE_READER = ('Only the random module for several shakers reads a response transformation today; '
               'the sine, shock, replication and mixed modules for several shakers do not.')
 
@@ -2268,7 +2267,7 @@ def _level_from(table: tc.TableReference, motion: str) -> str:
     ref = table.reference
     if motion not in ref.settings.get('levels_entered', []):
         return 'From the data'
-    return 'As entered' if ref.autospectra[:, ref.channels.index(motion)].any() else 'Zero'
+    return 'As entered' if ref.autospectra[:, ref.channels.index(motion)].any() else 'Zero, not controlled'
 
 
 def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
@@ -2436,6 +2435,8 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Data', SIMULATED, None, 'warn'))
     rows += _rests_on(project, [name])
     if isinstance(built, tc.TableReference):
+        rows += [v.row('Not controlled', f'{", ".join(built.at_zero)}, entered as zero. '
+                       f'{tc.NOT_CONTROLLED}', None, 'warn')] if built.at_zero else []
         rows += v.notes([ONE_READER, *([SIDE_FILE] if built.ceilings else [])], 'warn')
     return [v.reading(f'{name} written', rows)]
 

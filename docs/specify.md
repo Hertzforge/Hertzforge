@@ -1219,13 +1219,21 @@ writes the reference in X, Y, Z and the three rotations. Each motion is one of:
 
 - **Specified**: in the reference, and controlled.
 - **Limited**: not in the reference. It has a ceiling, which goes to a side file beside the reference
-  folder. Nothing in this version enforces it during a run.
+  folder. MIMO Random reads that file, and holds the motion under its ceiling where the setup asks for it, under
+  **Limits on Combinations of Controls**. It is off until switched on there.
 - **Free**: neither. It is reported and not held.
 
 The level of each specified motion, a rotation or a translation, is from the data, one you enter, or zero. A level
-entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. Zero asks for none
-of the motion. The step records which of the three it was, and who chose. With no reference point typed, the motions
-are those of the centroid of the control points, and the preview gives its coordinates.
+entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. The
+step records which of the three it was, and who chose.
+
+A motion entered as zero is not controlled. No controller can hold a level of zero, which has no decibels. The
+reference folder leaves the motion out of the reference and of its response transformation, and its side file marks the
+motion free and names it as entered at zero. Nothing holds it down in the test, so it moves as the fixture and the
+shakers make it. The result, What Will Be Issued, the sheet and the written folder all say so. To control it near
+nothing, enter a small level. To hold it under a level, mark it limited and give it a ceiling.
+
+With no reference point typed, the motions are those of the centroid of the control points, and the preview gives its coordinates.
 
 A specification in all six motions does not give back everything one in three translations loses. It adds the
 rotations and holds only rigid motion. Of the component stress lost by replacing the field's boundary with three
@@ -1249,7 +1257,7 @@ can be used.
 | Part not rigid | Limit the band, leave a gauge out, specify at the gauges, or accept the fit. The share asked for is 0.9, this project's own |
 | Rigid fit nothing checks, Gauge nothing checks | Add gauges, or accept it. Six sensors fit six motions exactly, so nothing is left to check them with |
 | Motions poorly resolved, Motions not resolved | Leave them free or add gauges. The condition number allowed is 25, this project's own. A reference point far from the gauges is found too, where it raises their noise in a translation over 16 times, also this project's own: take a nearer point, or spread the gauges |
-| Limited motion nothing enforces, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is not enforced |
+| Limited motion held only if asked, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is held only where the setup asks for it |
 | Transformation only the random module reads | Run it in MIMO Random, or specify at the gauges |
 
 **From field gauges to lab controls.** The points gauged in the field are often not the points the lab
@@ -1927,7 +1935,7 @@ What you may meet:
 - **Several shakers.** Seeds were checked by reading them back and by runs on the simulator. No range is given for how coherence and phase vary between records. Force is not checked with
   several controls.
 - **Table coordinates.** They run only in MIMO Random, and only the reference folder carries the transformation.
-  Limited motions are not enforced. The folders this workspace wrote were read back by the Python reader and not by
+  Limited motions are held only where the setup asks for it. The folders this workspace wrote were read back by the Python reader and not by
   the controller's own.
 - **Mapping.** The check was measured on one simulated structure, with exact shapes and no noise. A model built from a
   test has errors that were not tried. The averages a mapped matrix inherits say nothing of the model's error. Mode
