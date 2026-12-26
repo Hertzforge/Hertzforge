@@ -132,6 +132,10 @@ class RecentModels {
 		this.list = remember(this.list, m);
 		writeKey(this.storage, RECENT_KEY, JSON.stringify(this.list));
 	}
+	/** A model met again on every reading of the run that stored it: it keeps its place in the list. */
+	meet(m: RecentModel) {
+		if (!this.list.some((x) => x.path === m.path)) this.add(m);
+	}
 	/** A test type's own list, of before there was one. */
 	take(old: RecentModel[]) {
 		for (const r of old.toReversed()) if (!this.list.some((x) => x.path === r.path)) this.add(r);
@@ -141,7 +145,7 @@ class RecentModels {
 const RECENT_KEY = 'hertzforge.acquire.models.recent.v1';
 const RECENT = new WeakMap<Storage, RecentModels>();
 
-function recentModels(storage: Storage | null): RecentModels {
+export function recentModels(storage: Storage | null): RecentModels {
 	if (!storage) return new RecentModels(null);
 	const have = RECENT.get(storage) ?? new RecentModels(storage);
 	RECENT.set(storage, have);

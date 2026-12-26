@@ -141,7 +141,7 @@ export function remember(recent: RecentModel[], m: RecentModel): RecentModel[] {
 }
 
 /** A model's design and unit in a line: "Bracket, B-1, revision A, serial SN 1". */
-export function modelName(m: Pick<ModelStatus, 'design' | 'unit'>): string {
+export function modelName(m: { design: { name?: string | null; part_number?: string | null; revision?: string | null }; unit?: { serial?: string | null } | null }): string {
 	const d = m.design;
 	return [d.name, d.part_number, d.revision ? `revision ${d.revision}` : '', m.unit?.serial ? `serial ${m.unit.serial}` : ''].filter(Boolean).join(', ') || 'Design not stated';
 }

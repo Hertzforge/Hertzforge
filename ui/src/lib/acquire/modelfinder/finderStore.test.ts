@@ -12,6 +12,7 @@ import { createControlServer, type ControlServerOptions } from '$lib/protocol/mo
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { MimoReference } from '$lib/protocol/mimo';
 import type { ChannelRow } from '$lib/protocol/types';
+import { recentModels } from '../model/storedModel.svelte';
 import { AcquireState } from '../store.svelte';
 import { ModelFinderStore } from './finderStore.svelte';
 import { CEILING_FIRST } from './finderVerbs';
@@ -75,6 +76,26 @@ describe('the Model Finder store', () => {
 		mf.setup.levels = { ...mf.setup.levels, ladder_db: [-6, 0], ceiling_percent: 90 };
 		await mf.checkSetup();
 		expect(mf.fieldErrors['levels.ceiling_percent'][0]).toMatch(/person/);
+	});
+
+	it('puts the model a run stored among the recent models of every test type, once and by its own folder', async () => {
+		const { acq, mf } = await screen();
+		const kept = new Map<string, string>();
+		const local = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } as unknown as Storage;
+		await applied(mf);
+		await mf.arm();
+		await mf.start();
+		await until(() => mf.now?.state === 'finished');
+		const stored = mf.now!.model!;
+		const again = new ModelFinderStore(acq, { local, checkDelayMs: 0 });
+		recentModels(local).add({ path: '/models/later', name: 'Later' });
+		await again.sync();
+		await again.sync();
+		expect(recentModels(local).list.map((r) => r.path)).toEqual([stored.folder, '/models/later']);
+		expect(recentModels(local).list[0].name).toMatch(/^Bracket/);
+		recentModels(local).add({ path: '/models/later', name: 'Later' });
+		await again.sync();
+		expect(recentModels(local).list[0].path).toBe('/models/later');
 	});
 
 	it('counts the time driven on through a survey, with its frame', async () => {

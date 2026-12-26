@@ -36,6 +36,8 @@ import {
 import type { ChannelRow, ReportItem, RunRecordRef, StationClass } from '$lib/protocol/types';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
+import { modelName } from '../model/model';
+import { recentModels } from '../model/storedModel.svelte';
 import { recheckOnChange } from '../recheck.svelte';
 import { regresses } from '../runOrder';
 import { errorCount, type FieldErrors } from '../setup';
@@ -513,6 +515,8 @@ export class ModelFinderStore {
 		if (!again && regresses(was, s)) return;
 		this.status = s;
 		const id = s.run_id;
+		// The model a run stored is there to be chosen on every test type's screen.
+		if (this.drafts && isFinderRun(s) && s.model) recentModels(this.localStore).meet({ path: s.model.folder, name: modelName(s.model) });
 		this.countFrom(isFinderRun(s) ? s : null, was);
 		if (was?.run_id !== id) {
 			this.frf = null;
