@@ -79,6 +79,7 @@ from .made_names import after, of_several
 from .op_progress import Passed
 from .ops_environment import INSIDE, _op_title, step_of
 from .ops_project import MORE_RECORDS, RECORDS
+from .ops_sheets import breakpoint_table
 from .ops_specify import (
     ADDERS,
     BAND_RULE,
@@ -104,6 +105,7 @@ from .ops_specify import (
 )
 from .ops_specify_names import said_of_spellings
 from .protocol import bad_request, core_refusals, of_param, refused
+from .spec_lines import sig
 from .stated_terms import alone, applied, below_zero, cannot_apply, unequal
 from .waterfalls import unit_text
 from .whole_steps import all_whole
@@ -1434,6 +1436,11 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     slopes = steep(f'{name} Profile', spec, params['max_slope'])
     steepest = float(np.max(np.abs(segment_slopes(spec.abscissa, levels))))
     rows.append(v.row('Steepest slope', steepest, 'dB/octave', 'warn' if slopes else 'pass'))
+    with core_refusals():
+        draft = SpecificationDraft.from_specification(spec)
+    if limit.kind == 'psd':
+        rows.insert(1, v.row('Overall rms', sig(draft.reading(0).rms), unit_text(draft.dims[0]),
+                             'info'))
     said = f'{count_of(fit.breakpoints, "breakpoint")} over {name}, at most {fit.overshoot_db:.2f} dB over it'
     title = after(name, 'Profile')
     how = fitting_said(limit, params['band_rule'],
@@ -1441,8 +1448,7 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     if params['keep']:
         with step_of(project, SHAPE, params, 'shape', {'limit': [name]}) as step:
             with core_refusals():
-                title = project.author_specification(
-                    name, SpecificationDraft.from_specification(spec), name=title)
+                title = project.author_specification(name, draft, name=title)
             step.produced.append(title)
             step.note = (f'{said}. {area_said(fit.added_db, limit.fieldset.area_read, rule)}.'
                          + (f' {cut}.' if cut else '')
@@ -1480,6 +1486,8 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
                        for low, high, most, at in ranges]),
               *([trade.slopes()] if params['shape'] == 'plateau' else []), trade.table(),
               v.reading('Shaped Profile', rows)]
+    shown = breakpoint_table(title, draft)
+    views.insert(1, v.table(shown['title'], shown['columns'], shown['rows']))
     return views
 
 
@@ -1584,6 +1592,7 @@ class Trade:
     def __init__(self, limit: FieldLimit, params: Mapping[str, Any], at: _ReadAt, fit: Any = None,
                  progress: Any = None) -> None:
         self.limit, self.at, self.b, self.q = limit, at, at.b, at.q
+        self.chosen = fit is not None
         self.shape, self.wanted = params.get('shape') or '', params['max_overshoot_db']
         self.none: str | None = damage_refusal(limit) or (
             'state a fatigue exponent and a Q to have it' if at.b is None or at.q is None else None)
@@ -1646,11 +1655,17 @@ class Trade:
         return '. '.join(said)
 
     def table(self) -> dict[str, Any]:
-        """A row a count."""
-        return v.table(f'Breakpoints against what they add, {SHAPED_AS[self.shape]}',
+        """A row a count; once a count is chosen, a row for each profile there is to have, at the
+        fewest that give it."""
+        return v.table(f'Breakpoints against what they add, {SHAPED_AS[self.shape]}'
+                       + (', each profile once' if self.chosen else ''),
                        ('Breakpoints allowed', 'Used', *self.columns),
                        [[f'{count}', f'{fit.breakpoints}', *self.costs(k)]
-                        for k, (count, fit) in enumerate(self.rows)])
+                        for k, (count, fit) in enumerate(self.rows)
+                        if not self.chosen or not k or self._told(k) != self._told(k - 1)])
+
+    def _told(self, k: int) -> list[str]:
+        return [f'{self.rows[k][1].breakpoints}', *self.costs(k)]
 
     def slopes(self) -> dict[str, Any]:
         """The profile held to the slopes given beside straight lines of any slope with the same
