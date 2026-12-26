@@ -67,6 +67,7 @@ describe('choosing and loading', () => {
 		const { acq, model, sent } = await screen(LOAD);
 		fill(model);
 		expect(acq.actions.start.reason).toBe('Load the stored model first, on the Control & Limits tab.');
+		expect(acq.model.host.places.article).toBe('on the Run Record tab');
 		model.draft.mode = 'step';
 		expect(await model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['random.model.load']);

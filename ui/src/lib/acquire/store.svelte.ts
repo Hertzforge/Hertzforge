@@ -399,7 +399,7 @@ export class AcquireState {
 			takesRecent: true,
 			storeWhy: null,
 			modeNote: null,
-			places: { source: 'on the Control & Limits tab', article: 'on the Profile & Schedule tab' },
+			places: { source: 'on the Control & Limits tab', article: 'on the Run Record tab' },
 			get status() {
 				return self.run;
 			},
