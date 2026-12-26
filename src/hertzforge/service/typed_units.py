@@ -171,12 +171,9 @@ def short_label(label: str) -> str:
 
 def in_words(value: float, dimension: str, system: str) -> str:
     """A value in SI in the display unit, with SI beside it where that is another."""
-    from hertzforge.units import SI, SYSTEMS
+    from hertzforge.units import SI, as_read
 
-    shown = SYSTEMS[system]
-    if shown.label_text(dimension) == 'slinch':
-        # the coherent unit of the system, which nobody weighs a part in
-        return f'{_figures(value / 0.45359237)} lb ({_figures(value)} kg)'
+    shown = as_read(system)
     words = f'{_figures(float(shown.from_si(value, dimension)))} {shown.label_text(dimension)}'
     si = SI.label_text(dimension)
     return words if shown.label_text(dimension) == si else f'{words} ({_figures(value)} {si})'
@@ -195,9 +192,9 @@ def reads(param: Param) -> str:
         return 'a share of one, 0.95, or a percentage, "95 %" or 95'
     dimension = param.dimension
     if dimension is not None:
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
-        start = SYSTEMS[display_units.START].label_text(dimension)
+        start = as_read(display_units.START).label_text(dimension)
         also = f'; or type the unit, "100 {param.unit}"' if param.type == 'number' else (
             f'; {param.reads}' if param.reads else '')
         return (f'a bare number is in the project\'s display unit of {dimension}, {start} unless '
@@ -327,7 +324,7 @@ def _point(text: str, display: str, defined: bool) -> tuple[str, list[str]]:
 
 def _changes(text: str, system: str) -> tuple[str, list[str]]:
     """'100 in/s', or '1Z+ 100 in/s, 2Z+ -1', each with its unit (`_as_typed`)."""
-    from hertzforge.units import SYSTEMS
+    from hertzforge.units import as_read
 
     out, said = [], []
     for piece in text.replace('\n', ',').split(','):
@@ -337,7 +334,7 @@ def _changes(text: str, system: str) -> tuple[str, list[str]]:
         if not re.match(rf'{_NUMBER}(\s|$)', number) or re.match(rf'\S+\s+{_NUMBER}', number):
             name, _space, number = number.partition(' ')
         value = _shown(number, 'velocity', system, 'Velocity change')
-        unit = SYSTEMS[system].label_text('velocity')
+        unit = as_read(system).label_text('velocity')
         out.append(f'{name} {_as_typed(number, unit)}'.strip())
         said.append(f'{name} {in_words(value, "velocity", system)}'.strip())
     return ', '.join(out), said
@@ -345,21 +342,21 @@ def _changes(text: str, system: str) -> tuple[str, list[str]]:
 
 def _rests(text: str, system: str) -> tuple[str, list[str]]:
     """'Drop: 0.2 g' entries, each with its unit, as `_changes`."""
-    from hertzforge.units import SYSTEMS
+    from hertzforge.units import as_read
 
     typed = entries(text, 'Level at rest', '"Event: level"')
     out = [(event, _shown(number, 'acceleration', system, f'Level at rest, {event}'))
            for event, number in typed]
-    unit = SYSTEMS[system].label_text('acceleration')
+    unit = as_read(system).label_text('acceleration')
     return ('; '.join(f'{event}: {_as_typed(number, unit)}' for event, number in typed),
             [f'{event}: {in_words(value, "acceleration", system)}' for event, value in out])
 
 
 def _shown(text: str, dimension: str, system: str, what: str) -> float:
     """A number of a text in SI, typed with its unit or bare in the display unit."""
-    from hertzforge.units import SYSTEMS
+    from hertzforge.units import as_read
 
-    unit = SYSTEMS[system].label_text(dimension)
+    unit = as_read(system).label_text(dimension)
     return quantity(text, unit, what) * _scale(unit, unit, what)
 
 
@@ -468,7 +465,7 @@ class Typed:
                 self._bare(param, self.given.get(param.name))
 
     def _number(self, param: Param, text: str) -> Any:
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
         held, what = _split(text), f'param "{param.name}" ({param.label})'
         _unmarked(text, what)
@@ -486,8 +483,8 @@ class Typed:
             return self._exact[param.name]
         if dimension is not None:
             self._exact[param.name] = number * _scale(
-                unit, SYSTEMS[self.system].label_text(dimension), what)
-            return float(SYSTEMS[self.system].from_si(self._exact[param.name], dimension))
+                unit, as_read(self.system).label_text(dimension), what)
+            return float(as_read(self.system).from_si(self._exact[param.name], dimension))
         if param.name == 'drive_limit':
             return self._drive(number, unit, what)
         if param.unit in _FIXED:
@@ -512,11 +509,11 @@ class Typed:
         """Refuse a number typed bare where the unit beside the field is not the one it would be
         read in: the range of a record that holds no acceleration, and the limit of a drive that
         is a force where forces are shown in another unit than the newton."""
-        from hertzforge.units import SI, SYSTEMS
+        from hertzforge.units import SI, as_read
 
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not value:
             return
-        shown, what = SYSTEMS[self.system], f'param "{param.name}" ({param.label})'
+        shown, what = as_read(self.system), f'param "{param.name}" ({param.label})'
         if param.name == 'full_scale' and param.quantity and self._of_another():
             raise bad_request(f'{what}: the record is not an acceleration, so type the range with '
                               f'its unit, such as {value:g} {self._record_unit("source")}')
@@ -558,7 +555,7 @@ class Typed:
         """The resolved params in SI, as `display_units.typed_lengths` takes them there, with
         each unit written honored; the geometry's own numbers, where its units are not defined,
         are its lengths and nothing else."""
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
         out = values.with_values(values)
         for name in ('known_change', 'rest_levels', 'ceilings', 'limits', 'breakpoints', 'value', 'events',
@@ -569,7 +566,7 @@ class Typed:
         if isinstance(out.get('reference_point'), str):
             defined = geometry is None or geometry.units_defined
             point, _said = _point(out['reference_point'],
-                                  SYSTEMS[self.system].label_text('length'), defined)
+                                  as_read(self.system).label_text('length'), defined)
             point = None if point == out['reference_point'] else point
         if any(param.length or param.quantity for param in self.op.params):
             out = display_units.typed_lengths(self.op.params, out, self.system, geometry)
@@ -720,10 +717,10 @@ class Typed:
 
     def _shown_as(self, density: str) -> str:
         """The unit a level held in `density` is shown in."""
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
         dimension = display_units.dimension_of(density)
-        return density if dimension is None else str(SYSTEMS[self.system].label_text(dimension))
+        return density if dimension is None else str(as_read(self.system).label_text(dimension))
 
     def _gauges(self, out: Mapping[str, Any]) -> dict[str, str]:
         """The unit of a limit at each gauge of the article model: its own squared per hertz."""

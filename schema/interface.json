@@ -14898,25 +14898,25 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, as \"40 lb\" (0: none)",
+              "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
-              "label": "Body mass, as \"2000 lb\" (0: none)",
+              "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "response",
@@ -15984,25 +15984,25 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, as \"40 lb\" (0: none)",
+              "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
-              "label": "Body mass, as \"2000 lb\" (0: none)",
+              "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "force_is",
@@ -21460,25 +21460,25 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, as \"40 lb\" (0: none)",
+              "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
-              "label": "Body mass, as \"2000 lb\" (0: none)",
+              "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "dofs",

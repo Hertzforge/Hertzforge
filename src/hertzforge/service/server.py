@@ -1442,9 +1442,9 @@ class Connection:
     @property
     def system(self) -> Any:
         """The `UnitSystem` this connection draws in."""
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
-        return SYSTEMS[self.units]
+        return as_read(self.units)
 
     def fit_state(self, fit: fitting.Fit) -> dict[str, Any]:
         """The fit's state with its CMIF drawn in this connection's units."""

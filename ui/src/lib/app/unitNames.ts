@@ -11,5 +11,5 @@ export function unitsSaid(name: string): string {
 	return system ? `${system}${IN_G.test(name) ? ', acceleration in g' : ''}` : name;
 }
 
-/** The same with the units it is made of. */
-export const unitsLong = (name: string): string => (unitsSaid(name) === name ? name : `${unitsSaid(name)}: ${name.replace(IN_G, '').split('-').join(', ')}`);
+/** The same with the units it is made of; a mass in pounds, as the inch and foot systems show one. */
+export const unitsLong = (name: string): string => (unitsSaid(name) === name ? name : `${unitsSaid(name)}: ${name.replace(IN_G, '').replace(/slinch|slug/, 'lb').split('-').join(', ')}`);

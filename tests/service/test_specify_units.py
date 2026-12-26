@@ -248,6 +248,24 @@ def test_a_mass_is_said_back_in_pounds_where_the_system_has_slinches():
     assert in_words(2.0, 'mass', 'm-kg-N-s') == '2 kg'
 
 
+def test_a_mass_is_typed_and_shown_in_pounds_under_the_inch_system(walk):
+    walk.open(station())
+    walk.client.call('units.system', {'name': 'in-slinch-lbf-s (g)'})
+    # by hand: 40 lb x 0.45359237 kg/lb = 18.1437 kg, typed bare or with its unit
+    for typed in (40, '40 lb', '18.143695 kg'):
+        views = walk.look('check_feasibility', specification='Spec', force='600 lbf', moving_mass=typed)
+        assert understood(views)['Moving mass'] == '40 lb (18.14 kg)'
+    held = walk.client.call('units.system', {})['quantities']['mass']
+    assert (held['unit'], held['to_si']) == ('lb', pytest.approx(0.45359237))
+
+
+@pytest.mark.parametrize('name', display_units.systems())
+def test_no_quantity_a_form_asks_for_is_in_slinches_or_slugs(name):
+    asked = {param.dimension for op in OPERATIONS for param in op.params if param.dimension}
+    held = display_units.quantities_of(name, asked)
+    assert not [each for each in held.values() if re.search('slinch|slug', each['unit'])]
+
+
 def test_the_bands_of_a_policy_take_their_units():
     from hertzforge.service.ops_specify_tailor import _policy_bands
 
@@ -292,7 +310,7 @@ def test_the_status_says_the_display_units(walk):
     held = walk.client.call('project.derivation_status', asked)['units']
     assert held == {'system': display_units.START, 'bare_numbers_in': {
         'acceleration': 'g', 'velocity': 'in/s', 'length': 'in', 'force': 'lbf',
-        'mass': 'slinch'}}
+        'mass': 'lb'}}
     walk.client.call('units.system', {'name': 'm-kg-N-s'})
     held = walk.client.call('project.derivation_status', asked)['units']
     assert held['bare_numbers_in']['acceleration'] == 'm/s²'

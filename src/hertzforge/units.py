@@ -22,7 +22,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cache, lru_cache
 from typing import Any
 
 from numpy.typing import ArrayLike
@@ -1075,6 +1075,21 @@ SYSTEMS = {s.name: s for s in _COHERENT + _IN_G}
 # only: most exports still write the coherent system's in/s**2, since
 # most file formats cannot record "g" as a unit.
 DEFAULT_SYSTEM = SYSTEMS['in-slinch-lbf-s (g)']
+
+
+#: the coherent units of mass of the inch and the foot systems, and the length each is with
+_NO_WEIGHT = {'slinch': 'in', 'slug': 'ft'}
+
+
+@cache
+def as_read(name: str) -> UnitSystem:
+    """The system `name` as a person reads and types it: a mass in pounds, and a density in pounds
+    to a volume, where the coherent unit is one nobody weighs a part in. The system itself stays
+    coherent (a force is its mass times its acceleration), for what is computed and exported."""
+    system = SYSTEMS[name]
+    length = _NO_WEIGHT.get(system.units['mass'])
+    return system if length is None else system.with_units(
+        name, mass='lb', density=f'lb/{length}**3')
 
 
 def signed(value: float, unit: str = '', places: int = 1, missing: str = 'not read') -> str:

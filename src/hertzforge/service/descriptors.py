@@ -214,9 +214,9 @@ class Param:
         param's default."""
         unit, label = self.unit, self.label
         if self.dimension is not None:
-            from hertzforge.units import DEFAULT_SYSTEM, SYSTEMS
+            from hertzforge.units import DEFAULT_SYSTEM, as_read
 
-            shown = SYSTEMS[system or DEFAULT_SYSTEM.name].label_text(self.dimension)
+            shown = as_read(system or DEFAULT_SYSTEM.name).label_text(self.dimension)
             unit = None if unit is None else shown
             label = label.replace('[m]', f'[{shown}]')
         out: dict[str, Any] = {'name': self.name, 'label': label, 'type': self.type}

@@ -105,9 +105,9 @@ def dimension_of(unit: str | None) -> str | None:
 
 
 def _system(name: str) -> Any:
-    from hertzforge.units import SYSTEMS
+    from hertzforge.units import as_read
 
-    return SYSTEMS[name]
+    return as_read(name)
 
 
 def running_in(name: str, call: Callable[..., Any], *args: Any) -> Any:

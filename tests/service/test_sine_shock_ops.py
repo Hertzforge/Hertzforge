@@ -729,11 +729,10 @@ def test_pulse_check_is_typed_and_said_in_the_display_units():
 
 
 def test_stroke_ratings_are_typed_and_said_in_the_display_units():
-    # a 2.5 in stroke and 100 lb moving on a 400 lb body, typed in inches and lbf s^2/in
+    # a 2.5 in stroke and 100 lb moving on a 400 lb body, typed in inches and pounds
     project = _half_sine_project()
-    slinch = 1 / 386.0886
     views = _in_display_units(project, 'project.stroke', 'in-slinch-lbf-s (g)', history='R',
-                              stroke=2.5, moving_mass=100 * slinch, body_mass=400 * slinch)
+                              stroke=2.5, moving_mass=100, body_mass=400)
     in_si = run(project, 'project.stroke', history='R', stroke=2.5 * 0.0254,
                 moving_mass=100 * 0.45359237, body_mass=400 * 0.45359237)
     said = rows_of(reading(views))
@@ -746,8 +745,7 @@ def test_stroke_ratings_are_typed_and_said_in_the_display_units():
 def test_replication_fit_is_typed_and_said_in_the_display_units():
     # the starting shaker typed in inches and lbf: 4,000 lbf, 2 in of stroke, 70 in/s, 150 lb
     project = _half_sine_project()
-    slinch = 1 / 386.0886
-    typed = {'force': 4000.0, 'stroke': 2.0, 'velocity': 70.0, 'moving_mass': 150 * slinch}
+    typed = {'force': 4000.0, 'stroke': 2.0, 'velocity': 70.0, 'moving_mass': 150}
     views = _in_display_units(project, 'project.replication_fit', 'in-slinch-lbf-s (g)',
                               history='R', **typed)
     in_si = run(project, 'project.replication_fit', history='R')
