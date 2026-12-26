@@ -192,7 +192,8 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
              *answers.get(each.finding, ('', '', '')), alike.get(each.finding, ''), each.id,
              each.words, ', '.join(str(k + 1) for k in each.steps), why_not,
              json.dumps(offers) if (offers := offers_of(name, each, held_as_one)) else '',
-             json.dumps(opens) if (opens := opens_of(name, record, each)) else '',
+             json.dumps(opens) if (opens := opens_of(
+                 name, record, each, '' if event is None else event['kind'])) else '',
              json.dumps(field) if (field := field_of(record, each)) else '']
             for each in found
             for accepts, why_not in [accepting(project, record, all_open, each)]]

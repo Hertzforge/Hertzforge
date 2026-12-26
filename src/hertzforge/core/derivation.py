@@ -3743,6 +3743,21 @@ def _nobody_screened(name: str) -> SpecifyFinding:
                'in the specification.')
 
 
+def unscreened_sources(objects: Mapping[str, Any], event: Mapping[str, Any] | None,
+                       record: DerivationRecord | None = None) -> list[str]:
+    """The time histories an event lists that nobody screened, in any derivation or on import, and
+    that nobody accepted as they are in `record`."""
+    from .screen_record import screen_of
+
+    screened = _looked_at(objects)
+    return [name for name in dict.fromkeys(
+                source['object'] for source in (() if event is None else event['sources']))
+            if type(objects.get(name)).__name__ == 'TimeHistory' and name not in screened
+            and screen_of(objects[name]) is None and not any(
+                accepts(given, _nobody_screened(name).name, (content_hash(objects[name]),))
+                for given in (() if record is None else record.acceptances))]
+
+
 def _stands_of_a_source(objects: Mapping[str, Any], event: Mapping[str, Any] | None,
                         finding: str) -> bool:
     """Whether `finding` is that nobody screened a record the event lists, which is so before
@@ -3833,10 +3848,10 @@ def _sources_unseen(objects: Mapping[str, Any], record: DerivationRecord, enviro
         contents = {each.kind: (of[each.kind],) if each.kind in of else () for each in found}
         out += [OpenFinding(
             'screen', each.name,
-            ('Screen it and do the step again from the screened copy'
+            ('Screen it with Screen Data, and do the step again from the screened copy'
              if each.kind == 'not_screened' else 'Look at where it came from'), True, each.severity,
             k if held is record else None, each.effect, contents[each.kind], kind=each.kind,
-            said=each.in_words(each.name))
+            about=behind if each.kind == 'not_screened' else '', said=each.in_words(each.name))
             for each in found if not any(accepts(given, each.name, contents[each.kind])
                                          for given in held.acceptances)]
     return list(dict.fromkeys(out))

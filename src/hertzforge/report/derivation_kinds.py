@@ -593,6 +593,12 @@ def _waveform(held: Mapping[str, Any], entries: Entries, spec: Any) -> list[tupl
     taper = last(entries, 'taper_s')
     taper = (done.get('taper') or {}).get('taper_s') if taper is None else taper
     out.append(('Taper', f'{lasting_whole(taper)} at each end' if taper else 'none'))
+    if changed := [each for each in last(entries, 'level_kept') or () if isinstance(each, Mapping)]:
+        out += [(f'{what}, measured and conditioned', '; '.join(
+            f'{exactly(each["channel"])} {_accel(each[f"{what.lower()}_before"])} to '
+            f'{_accel(each[f"{what.lower()}_after"])}' for each in changed[:4])
+            + (f' and {len(changed) - 4} more' if len(changed) > 4 else ''))
+            for what in ('Peak', 'Rms')]
     scale = last(entries, 'scale')
     if scale not in (None, 1.0):
         out.append(('Scaled by', f'{scale:g}'))
@@ -618,6 +624,10 @@ def _part(start: float, stop: float) -> str:
     size = 10.0 ** (math.floor(math.log10(stop - start)) - 2) if stop > start else 0.0
     return _range(*((round(each / size) * size for each in (start, stop)) if size else
                     (start, stop)), 9)
+
+
+def _accel(value: float) -> str:
+    return shown.held(value, 'acceleration', full=True)
 
 
 def _of_unit(value: float, row: Mapping[str, Any]) -> str:

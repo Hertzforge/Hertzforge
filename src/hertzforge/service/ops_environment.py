@@ -567,11 +567,16 @@ def offers_of(derivation: str, found: OpenFinding, held: Sequence[OpenFinding] =
             for source in sources for use, label in CHANGED_SOURCE.items()]
 
 
-def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding
+def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding, kind: str = ''
              ) -> list[dict[str, Any]]:
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
-    uneven for names Octave Bands, on the first spectrum the limit was taken over."""
+    uneven for names Octave Bands, on the first spectrum the limit was taken over. A record nobody
+    screened names what screens one for the `kind` of event."""
+    if found.kind == 'not_screened' and found.about:
+        screens = 'project.screen_shocks' if kind == 'shock' else 'project.screen_data'
+        return [{'label': _op_title(screens), 'operation': screens, 'stage': 'screen',
+                 'params': {'derivation': derivation, 'source': found.about}}]
     if found.kind != 'profile_overshoot' or found.step is None:
         return []
     limits = [entry['record'] for entry in record.steps[found.step].get('quality', ())
@@ -1338,6 +1343,8 @@ for _stage, _offers in STAGE_OPERATIONS.items():
 #: what stands in the place of `DONE` for an issued derivation whose event says something else now
 INPUTS_CHANGED = 'Inputs changed since issue'
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
+#: a stage a replication passes by: it plays one record again, so there is no spectrum to make
+NOT_NEEDED = 'Not needed'
 
 
 def offered_at(stage: str, kind: str) -> list[str]:
@@ -1350,6 +1357,28 @@ def _said_of_steps(steps: Sequence[Mapping[str, Any]]) -> str:
     said = '; '.join(dict.fromkeys(_op_title(step['operation']) for step in steps))
     made = dict.fromkeys(entry['name'] for step in steps for entry in step['produced'])
     return said + (f' made {", ".join(made)}' if made else '')
+
+
+def _of_a_replication(project: Any, event: Mapping[str, Any], record: DerivationRecord | None,
+                      at: Mapping[str, Sequence[Any]]) -> dict[str, str]:
+    """What each stage of a replication not begun yet is for, in words: it is screened, and its
+    reference is made at Check and issue. A stage it does not need is left out, and one that is
+    issued has nothing left to begin."""
+    from hertzforge.core.derivation import unscreened_sources
+
+    begins = _op_title('project.replication_reference')
+    then = f'{begins}, at {STAGE_LABELS["check_issue"]}'
+    out = {}
+    unseen = unscreened_sources(project, event, record)
+    if record is not None and record.frozen:
+        return {'screen': ''} if unseen else {}
+    if unseen:
+        out['screen'] = (f'Start here: nobody has screened {", ".join(unseen)}, and that blocks the '
+                         f'issue. Then make the waveform from the screened copy with {then}')
+    if not at['check_issue']:
+        out['check_issue'] = (f'{begins} makes the waveform the test plays'
+                              + ('. Screen the record first' if unseen else ''))
+    return out
 
 
 def _op_title(op_id: str) -> str:
@@ -1568,6 +1597,9 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     issued = record is not None and record.frozen
     since = since_issue(record, project) if issued else []
     files_changed = [] if issued else _files_changed(project, sources)
+    # what a replication needs is said of each stage, since most of them are not for it
+    needs = None if kind != 'replication' else _of_a_replication(
+        project, event, record, at)
     rows = []
     for k, stage in enumerate(STAGES):
         begun = bool(at[stage]) or (stage == 'sources' and bool(sources))
@@ -1577,6 +1609,16 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                  (INPUTS_CHANGED if since else DONE) if issued and (begun or stage == 'check_issue') else
                  NOT_STARTED if not begun else DONE if later else IN_WORK)
         said = [_said_of_steps(at[stage])] if at[stage] else []
+        if needs is not None and not begun and stage != 'sources':
+            if stage in needs:
+                said += [needs[stage]] if needs[stage] else []
+            elif state == NOT_STARTED:
+                state = NOT_NEEDED
+                said.append('Its records are screened already, or accepted as they are'
+                            if stage == 'screen' else
+                            'A replication does not need this stage. Its waveform is made with '
+                            f'{_op_title("project.replication_reference")}, at '
+                            f'{STAGE_LABELS["check_issue"]}')
         if stage == 'sources' and sources:
             said.insert(0, f'{count_of(len(sources), "source")}: '
                         + ', '.join(each['object'] for each in sources))

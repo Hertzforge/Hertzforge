@@ -4,10 +4,15 @@ import json
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
 from hertzforge.core.derivation import open_findings
+from hertzforge.core.ranges import figures
 from hertzforge.core.screening import check_gaps, check_missing
 from hertzforge.core.time_mask import TimeMask
+from hertzforge.report import derivation as told
+from hertzforge.report.shown import in_units
+from hertzforge.units import SYSTEMS
 
 from . import test_specify_screen as screened
 from . import test_specify_shock as shocks
@@ -139,7 +144,10 @@ def test_a_replication_reference_ends_at_rest_without_being_asked(form):
     step = p['Record'].steps[-1]
     (entry,) = step['quality']
     assert ends(p[step['produced'][0]['name']]).max() <= 1e-3
-    assert entry['at_rest'] and entry['taper_s'] > 0.0 and entry['findings'] == []
+    assert entry['at_rest'] and entry['taper_s'] > 0.0
+    # a slower record holds less of the peak, which is said; its ends are what they should be
+    assert {each['kind'] for each in entry['findings']} == (
+        {'level_conditioned'} if form.get('sample_rate') else set())
     assert any('taper' in note and 'none was stated' in note for note in entry['notes'])
 
 
@@ -162,3 +170,92 @@ def test_a_replicated_shock_without_a_taper_says_its_ends_are_not_at_rest():
     made = p[p['Record'].steps[-1]['produced'][0]['name']]
     assert ('ends_not_at_rest' in [each['kind'] for each in entry['findings']]) \
         == bool(ends(made).max() > 1e-3)
+
+
+def _stages(p):
+    (table, *_more) = run(p, 'project.derivation_stages', derivation='Record')
+    return {row[0]: dict(zip(table['columns'], row, strict=True)) for row in table['rows']}
+
+
+def _table(views, title):
+    (table,) = [each for each in views if each.get('title') == title]
+    return [dict(zip(table['columns'], row, strict=True)) for row in table['rows']]
+
+
+def test_the_stages_say_from_the_start_that_a_replicated_record_is_screened_first():
+    p = life({'Flight': peaky()}, kind='replication')
+    at = _stages(p)
+    assert at['Screen']['State'] == 'Not started' and 'Flight' in at['Screen']['Summary']
+    assert at['Screen']['Opens on'] == 'project.screen_data'
+    assert {at[name]['State'] for name in ('Reduce', 'Combine', 'Shape', 'Margin and duration')} \
+        == {'Not needed'}
+    for name in ('Screen', 'Reduce', 'Shape', 'Check and issue'):
+        assert 'Replication Reference' in at[name]['Summary']
+    run(p, 'project.screen_data', source='Flight', derivation='Record')
+    run(p, 'project.replication_reference', source='Flight Screened', taper_s=0.5,
+        derivation='Record')
+    assert not [each for each in severity(p) if each == 'not_screened']
+    for found in _table(run(p, 'project.open_findings', derivation='Record'), 'Open findings'):
+        run(p, 'project.accept_derivation_finding', derivation='Record', by='A. Person',
+            text='Seen', finding=found['Finding'])
+    run(p, 'project.issue_derivation', derivation='Record', with_open=True, by='A. Person')
+    at = _stages(p)
+    assert p['Record'].frozen and at['Screen']['State'] == at['Check and issue']['State'] == 'Done'
+    assert {at[name]['State'] for name in ('Reduce', 'Combine', 'Shape', 'Margin and duration')} \
+        == {'Not needed'}, 'issued, it still needed none of them'
+    # another event's record that was accepted as it is needs no screening here
+    q = life({'Flight': peaky()}, kind='replication')
+    run(q, 'project.replication_reference', source='Flight', taper_s=0.5, derivation='Record')
+    (row,) = [row for row in _table(run(q, 'project.open_findings', derivation='Record'),
+                                    'Open findings') if 'not screened' in row['Finding']]
+    (form,) = json.loads(row['Opens'])
+    assert form['operation'] == 'project.screen_data' and form['params']['source'] == 'Flight'
+    run(q, 'project.accept_derivation_finding', derivation='Record', by='A. Person', text='Seen',
+        finding=row['Finding'])
+    assert _stages(q)['Screen']['State'] == 'Not needed'
+
+
+def test_what_will_be_issued_says_the_length_the_sheet_says():
+    p = life({'Flight': peaky()}, kind='replication')
+    run(p, 'project.replication_reference', source='Flight', trim='2-10', taper_s=0.5,
+        derivation='Record')
+    (row,) = _table(run(p, 'project.derivation_stages', derivation='Record'),
+                    'What will be issued')
+    assert row['Duration'] == '8 s, the length of the waveform'
+
+
+def test_a_reference_says_what_its_filters_did_to_the_peak_and_the_rms():
+    p = life({'Flight': peaky()}, kind='replication')
+    views = run(p, 'project.replication_reference', source='Flight', trim='2-12', taper_s=0.5,
+                low_pass=200.0, derivation='Record')
+    x = np.real(p['Flight'].ordinate[0, 2 * RATE:12 * RATE + 1])
+    made = np.real(p[p['Record'].steps[-1]['produced'][0]['name']].ordinate[0])
+    (entry,) = p['Record'].steps[-1]['quality']
+    (kept,) = entry['level_kept']
+    assert kept['peak_before'] == pytest.approx(np.max(np.abs(x - x.mean())))
+    assert kept['peak_after'] == pytest.approx(np.max(np.abs(made - made.mean())))
+    assert kept['peak_after'] < 0.9 * kept['peak_before']
+    # said, and in nobody's way
+    assert severity(p)['level_conditioned'] == 'look'
+    rows = {row['label']: row['value'] for row in views[1]['rows']}
+    assert rows['Peak about the mean, 1Z+, as measured'] == kept['peak_before']
+    # and the printed sheet says both, in the reader's unit
+    accept_no_check(p)
+    for each in open_findings(p, p['Record'], p['Life'], p['Life'].event('Cruise')):
+        if each.severity == 'blocks':
+            run(p, 'project.accept_derivation_finding', derivation='Record', by='A. Person',
+                text='Seen', finding=each.finding)
+    run(p, 'project.issue_derivation', with_open=True, by='A. Person')
+    said = '\n'.join(in_units(block['text'], SYSTEMS['m-kg-N-s (g)'])
+                     for block in told.derivation_blocks(p) if block['kind'] == 'text')
+    for what in ('Peak', 'Rms'):
+        was, now = (figures(kept[f'{what.lower()}_{when}'] / 9.80665)
+                    for when in ('before', 'after'))
+        assert f'| {what}, measured and conditioned | `1Z+` {was} g to {now} g |' in said, said
+
+
+def test_conditioning_that_keeps_the_level_is_no_finding():
+    p = life({'Flight': peaky()}, kind='replication')
+    run(p, 'project.replication_reference', source='Flight', trim='2-12', taper_s=0.05,
+        derivation='Record')
+    assert 'level_conditioned' not in severity(p)

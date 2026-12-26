@@ -308,6 +308,8 @@ and who took it, and the share of the record left valid.
 | Timing between channels not specified | A note |
 | Pulse longer than a several-shaker shock test holds | Raise the lowest frequency, or lower the highest so that the test runs at a lower sample rate; or a person accepts it. The longest record of MIMO Shock does not hold the pulse, and the finding says from which frequency up it would |
 | Waveform does not start and end at rest | Put both ends at rest, with a taper long enough for it, or a person accepts it |
+| Level changed by the conditioning | A look: the filters, the taper or the sample rate changed the peak or the rms by 5 % or more, and the finding gives both. Widen the filters, take another part of the record, or issue it as it is |
+| Part of the waveform outside what TWR corrects | A look, given when TWR is seeded: the waveform has energy TWR cannot correct at its rate, and the finding says what error that leaves against the draft's gate. Make the reference again with the high-pass and the low-pass the finding names |
 | Record ends while still ringing | The channel is left out for that event, or a person keeps it. A longer record settles it |
 
 ![Simulated: the Screen stage after Screen Data, with two findings that block the issue and the actions each allows](screenshots/specify-stage-screen.png)
@@ -813,7 +815,7 @@ operator before the draft takes it.
 | Shock response spectrum | SRS | Target, grid, Q, tolerance and abort bands | |
 | Shock response spectrum | MIMO Shock | Target of each control, grid, Q, tolerance band | Timing and polarity between the controls: timing is free and every polarity positive, as a finding. The abort band, as a finding: MIMO Shock aborts on a margin over the peak of the waveform, which is another number |
 | Waveform | Classical Shock | Shape, peak and duration | |
-| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted | A waveform has no tolerance or abort band |
+| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted. TWR is also given its rate, and the band it identifies and corrects in, from where the waveform's own energy is | A waveform has no tolerance or abort band |
 | Waveform in volts | Playback | Every sample, in volts as they are | The output each drive goes to, the level and the ceiling are the operator's. The drive file is written when the draft takes the seed |
 
 Besides what is said of the timing, the findings a seed carries are *Phase between channels not specified* and *Coherence between channels not
@@ -1015,10 +1017,18 @@ quantity, the way the Sine test writes it. A stretch that follows a slope, a not
 
 Some events should not be turned into a spectrum: one that is not Gaussian, or whose order in time
 matters. Replication Reference takes one unbroken part of a record as the waveform to follow, with the
-offset, filters, taper and sample rate asked for. It keeps the level, the length and the peaks. A gap
+offset, filters, taper and sample rate asked for. What you do not ask for is left as measured: the level, the
+length and the order in time. A filter, a taper or a lower sample rate can take from the peak, and a high-frequency
+peak loses most. The result gives each channel's peak and rms about the mean, as measured and in the reference, and
+where either changed by 5 % or more a finding says so (*Level changed by the conditioning*). It does not block the
+issue, and the sheet carries both numbers. A gap
 makes a part unusable, whether samples are missing or Screen Data masked them. It is refused, with where the
 gaps are and the longest part clear of them, until you state a part that has none. A scale takes a reason, and a level under the one measured needs
 a person's acceptance (*Reference not at its measured level*).
+
+An event that is replicated is not reduced, combined, shaped or given a margin, and those stages say *Not
+needed*. Begin at Screen, which is needed as for any record; the step that makes the reference, Replication
+Reference, is at Check and issue.
 
 The taper is made before the high-pass, because a high-pass over an untapered end makes a drift that
 double integration turns into travel. The suggested taper, ten periods of the high-pass corner or 5 %

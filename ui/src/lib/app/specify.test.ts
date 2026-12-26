@@ -2597,11 +2597,12 @@ describe('what a form of Specify opens with, and who signs', () => {
 });
 
 describe('a replication', () => {
-	it('says of the stages it has no use for that they are not needed, and not that they are not started', async () => {
+	it('shows each stage as the service says it stands', async () => {
 		const shaken = { ...life, events: life.events.map((each) => ({ ...each, kind: 'replication' })) };
-		const { s } = await make(project(shaken, psd('Flight 1'), psd('Flight 2'), psd('Model')), undefined, [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting', 'Opens on'], ['Sources', 'Done', '', '', '', ''], ['Reduce', 'Not started', '', '', '', ''], ['Combine', 'Done', '', '', '', ''], ['Check and issue', 'Not started', '', 'project.replication_reference', '', ''])] as never);
-		expect(s.stages.map((each) => each.state)).toEqual(['Done', 'Not needed', 'Done', 'Not started']);
+		const { s } = await make(project(shaken, psd('Flight 1'), psd('Flight 2'), psd('Model')), undefined, [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting', 'Opens on'], ['Sources', 'Done', '', '', '', ''], ['Screen', 'Not started', 'Start here', 'project.screen_data', '', 'project.screen_data'], ['Reduce', 'Not needed', '', '', '', ''], ['Check and issue', 'Not started', '', 'project.replication_reference', '', ''])] as never);
+		expect(s.stages.map((each) => each.state)).toEqual(['Done', 'Not started', 'Not needed', 'Not started']);
 	});
+
 });
 
 describe('what the service says after a revision and a suggestion', () => {

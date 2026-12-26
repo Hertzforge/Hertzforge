@@ -86,6 +86,7 @@ ACTIONS: dict[str, str] = {
     'scale': 'Play the record at a lower level.',
     'use_another_station': 'Run it on a station with more reach.',
     # a waveform for replication (`core.replication_condition`)
+    'widen_filters': 'Keep a wider band in the filters.',
     'put_at_rest': 'Put both ends at rest, with a taper long enough for it.',
     # a shock specification no several-shaker test holds (`io.shock_record`)
     'raise_lowest': 'Raise the lowest frequency of the specification.',
@@ -194,6 +195,9 @@ SEVERITY_OF: dict[str, str] = {
     'pseudo_velocity': 'note', 'timing_open': 'note',
     # a check before issue against one station (`core.specify_check`)
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
+    # what the filters and the taper did to a waveform, which a person asked for
+    'level_conditioned': 'look',
+    'waveform_outside_band': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
@@ -325,6 +329,11 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'reference_scaled': ('Reference not at its measured level', 'review',
                          ('keep', 'choose_another_segment',
                           'use_another_station'), True),
+    'level_conditioned': ('Level changed by the conditioning', 'keep',
+                          ('widen_filters', 'choose_another_segment'), False),
+    # a seed for TWR (`io.seeds`)
+    'waveform_outside_band': ('Part of the waveform outside what TWR corrects', 'keep',
+                              ('high_pass',), False),
     'ends_not_at_rest': ('Waveform does not start and end at rest', 'review',
                          ('put_at_rest', 'accept_by_name'), True),
     # a shortened test

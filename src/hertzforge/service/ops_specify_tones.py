@@ -1679,6 +1679,8 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.replication_condition import (
         condition,
         ends_findings,
+        level_changes,
+        level_findings,
         peak_check,
         unrested,
         valid_segments,
@@ -1751,15 +1753,17 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             checked = peak_check(ready.history, **{
                 quantity: params[f'most_{quantity}'] or None for quantity in _PEAKS})
             made = ready.specification()
+        kept = _span_of(chosen, ready.history)
+        changes = level_changes(made.response_dof, chosen.ordinate[:, kept], ready.history.ordinate)
         findings = [*left, *(replace(each, record_name=name) for each in checked.findings),
-                    *ends_findings(made, name)]
+                    *level_findings(changes, name, scale), *ends_findings(made, name)]
         if scale != 1.0:
             findings.insert(0, SpecifyFinding.of(
                 'reference_scaled', record_name=name, measured=scale, facts={'why': reason},
                 measure='times the measured level', limit=1.0,
                 effect=f'The article sees {20.0 * np.log10(scale):+.2f} dB of what was measured. '
                        f'The reason stated: {reason}.'))
-        before, after = _kurtosis(np.real(chosen.ordinate[:, _span_of(chosen, ready.history)])), \
+        before, after = _kurtosis(np.real(chosen.ordinate[:, kept])), \
             _kurtosis(np.real(ready.history.ordinate))
         span = float(ready.history.abscissa[-1] - ready.history.abscissa[0])
         whole = float(chosen.abscissa[-1] - chosen.abscissa[0])
@@ -1785,7 +1789,8 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             **({'repairs': [{'kind': 'return_to_rest', 'method': next(
                 each.settings['method'] for each in ready.steps if each.name == 'at_rest')}]}
                if params['at_rest'] else {}),
-            'peaks': checked.peaks, 'kurtosis': {'measured': before, 'reference': after},
+            'level_kept': changes, 'peaks': checked.peaks,
+            'kurtosis': {'measured': before, 'reference': after},
             'findings': [each.as_dict() for each in findings]})
         step.produced += _added(project, 'project.replication_reference', params,
                                 [(made_names.after(name, 'Reference'), made)], lambda added: [[name, *added]])
@@ -1799,6 +1804,11 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                           'Not given, so not judged', None, 'info') if each['limit'] is None else
                     v.row(f'Limit on {each["quantity"]}, {each["channel"]}',
                           float(each['limit']), _PEAKS[each['quantity']], 'info'))
+    for each in changes:
+        rows += [v.row(f'{what} about the mean, {each["channel"]}, {said}',
+                       each[f'{what.lower()}_{when}'], _PEAKS['acceleration'], 'info')
+                 for what in ('Peak', 'Rms')
+                 for when, said in (('before', 'as measured'), ('after', 'in the reference'))]
     for k, (was, now) in enumerate(zip(before, after, strict=True)):
         rows.append(v.row(f'Kurtosis, {made.response_dof[k]}, 3 for Gaussian',
                           f'{was:.4g} as measured, {now:.4g} in the reference', None, 'info'))

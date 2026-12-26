@@ -564,7 +564,8 @@ def test_the_reference_is_the_conditioned_record_and_seeds_replication(flown, va
                        at_rest=True)
     np.testing.assert_array_equal(made.ordinate, direct.history.ordinate)
     (step,) = flown['Record'].steps
-    assert step['stage'] == 'check_issue' and kinds_of(step) == []
+    # half the sample rate takes the upper half of the noise, and the level with it
+    assert step['stage'] == 'check_issue' and kinds_of(step) == ['level_conditioned']
     entry = step['quality'][0]
     assert entry['share_used'] == pytest.approx(1 / 3, abs=1e-3)
     assert [each['step'] for each in entry['conditioning']] == [
@@ -629,8 +630,8 @@ def test_a_peak_past_the_station_is_a_finding(flown):
                 most_velocity=1e-4, most_displacement=1e-7)
     assert kinds_of(flown['Record'].steps[0]) == [
         'peak_acceleration', 'peak_velocity', 'peak_displacement']
-    assert [row['status'] for row in views[1]['rows'] if row['label'].startswith('Peak')] \
-        == ['fail'] * 3
+    assert [row['status'] for row in views[1]['rows'] if row['label'].startswith('Peak')
+            and 'about the mean' not in row['label']] == ['fail'] * 3
 
 
 # ---- suggestions ------------------------------------------------------------------------------

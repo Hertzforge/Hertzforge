@@ -93,7 +93,6 @@ const FLAT_CURVES = 24;
 const SIGN_SERIES = 'project.sign_test_series';
 /** The operations a person signs, and whether what they sign keeps the station's name beside theirs. */
 const SIGNS: Record<string, string> = { [SIGN_SERIES]: ' The signature is taken as {signer}\'s, in words of their own, and the record keeps both names.', 'project.new_tailoring_policy': ' The policy is signed as {signer}, and keeps both names.', [ISSUE]: ' It is issued as {signer}, and the revision keeps both names.' };
-const REPLICATE = 'project.replication_reference';
 
 /** What each kind of event is derived into, said under the kind as it is picked. Several channels are
  * not a kind of their own: the kind says what is specified, and its sources how many channels. */
@@ -384,9 +383,7 @@ export class SpecifyState {
 	}
 
 	get stages(): Stage[] {
-		// a replication is one record played again: only the stage that makes its reference is still to be done
-		if (this.event?.kind !== 'replication') return this.read.stages;
-		return this.read.stages.map((each) => (each.state === 'Not started' && !each.operations.includes(REPLICATE) ? { ...each, state: 'Not needed' } : each));
+		return this.read.stages;
 	}
 
 	get steps(): Step[] {

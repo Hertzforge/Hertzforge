@@ -76,7 +76,7 @@ _ELSEWHERE = frozenset((
     'level_db', 'source', 'service_duration_unit', 'area_added_db', 'limit_area_read',
     'band_rule', 'damage_added_db', 'damage_b', 'damage_q', 'damage_read_from', 'reads_as', 'steady_tests',
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
-    'sum_excess', 'left_out_check', 'peaks_over_s'))
+    'sum_excess', 'left_out_check', 'peaks_over_s', 'level_kept'))
 #: of an event a step counted, what its note does not say
 _OF_EVENT = ('kurtosis', 'kurtosis_from')
 #: the readings of a row that are in the unit the row says
