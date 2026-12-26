@@ -1099,7 +1099,7 @@ OPERATIONS = (
                 Param('name', 'Name', 'string', default='Report')),
         outputs=('reading',), run=generate_from_template),
     Operation(
-        id='project.series_report', title='Report of a Test Series', workspace='report',
+        id='project.series_report', title='Report from a Series', workspace='report',
         summary='The report of a test series run by rules, from the folder the control service '
                 'keeps the series in: what was signed and by whom, the curves, steps, checks, '
                 'runs and stops. A folder that was edited is refused.',
