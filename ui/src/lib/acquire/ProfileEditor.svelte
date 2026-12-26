@@ -18,8 +18,6 @@
 		/** The panel's heading and the line under it (Random: "Profile"). */
 		heading?: string;
 		sub?: string;
-		/** The test's title field (Random's profile carries it). */
-		showTitle?: boolean;
 		/** Each row's own bands (Random's envelope); off where the bands are the channel's. */
 		rowBands?: boolean;
 		/** The bands group under the table. */
@@ -28,10 +26,8 @@
 		unit?: string;
 		/** What the table is called in the file dialogs and as a new file's name. */
 		fileName?: string;
-		/** The title the setup gives, shown in the empty title field; the title follows it until one is typed. */
-		titleHint?: string;
 	}
-	let { acq, heading = 'Profile', sub = 'The reference PSD the run controls to, at full level.', showTitle = true, rowBands = true, showBands = true, unit = 'g²/Hz', fileName = 'Random Profile', titleHint = '' }: Props = $props();
+	let { acq, heading = 'Profile', sub = 'The reference PSD the run controls to, at full level.', rowBands = true, showBands = true, unit = 'g²/Hz', fileName = 'Random Profile' }: Props = $props();
 
 	const d = $derived(acq.setup);
 	const locked = $derived(acq.locked);
@@ -104,14 +100,6 @@
 		<h2 id="profile-title">{heading}</h2>
 		<span class="aq-sub">{sub}</span>
 	</div>
-
-	{#if showTitle}
-		<div class="title-row">
-			<label for="setup-title" class="lbl">Test title</label>
-			<input id="setup-title" class="field" bind:value={d.title} placeholder={titleHint} disabled={locked} aria-invalid={at(E, 'title').length > 0} data-testid="setup-title" />
-			<Findings items={at(E, 'title').map((message) => ({ level: 'error' as const, message }))} />
-		</div>
-	{/if}
 
 	<Findings items={at(E, 'profile.breakpoints').map((message) => ({ level: 'error' as const, message }))} />
 
@@ -204,18 +192,6 @@
 </section>
 
 <style>
-	.title-row {
-		display: grid;
-		grid-template-columns: auto minmax(0, 420px);
-		align-items: center;
-		gap: 4px var(--sp-3);
-		margin-bottom: var(--sp-3);
-	}
-
-	.title-row :global(.aq-findings) {
-		grid-column: 2;
-	}
-
 	.lbl {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);

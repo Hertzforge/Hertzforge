@@ -133,6 +133,16 @@ describe('the default layouts', () => {
 		expect(named('My Drives')).toBe('My Drives');
 	});
 
+	it('a layout saved before it had a dock opens with every card; a dock keeps what it can offer', () => {
+		const pages = [{ id: 'mp-3', name: 'D', kind: 'plant' }];
+		const kinds = (dock?: unknown) => mimoLayoutFromSaved(JSON.stringify({ version: 1, pages, dock }))!.dock;
+		expect(kinds()).toEqual(defaultMimoLayout(1).layout.dock);
+		expect(kinds().cards.map((c) => c.kind)).toEqual(['run', 'level', 'drives', 'limits']);
+		const kept = kinds({ side: 'bottom', restore: 'bottom', size: 300, cards: [{ kind: 'limits', open: false, shown: true }, { kind: 'station', open: true, shown: true }] });
+		expect([kept.side, kept.cards[0].kind, kept.cards[0].open]).toEqual(['bottom', 'limits', false]);
+		expect(kept.cards.map((c) => c.kind).sort()).toEqual(['drives', 'level', 'limits', 'run']);
+	});
+
 	it('a layout saves and reads back checked', () => {
 		const d = defaultMimoLayout(1).layout;
 		d.pages[1].settings = { window: { pinned: ['A2'], offset: 3, size: 8 } };
@@ -254,6 +264,30 @@ describe('one window of MIMO run views', () => {
 		views.openInGrid(5);
 		expect(views.page.kind).toBe('grid');
 		expect(views.page.name).toBe('Matrix Grid');
+	});
+
+	it('the Run card is in view only while the dock shows it, which is when the header leaves out Stop and Abort', () => {
+		const { s } = server();
+		const views = new MimoViewsState(new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(s, 1) }), { setupTitle: () => 'T', showing: () => true, storage: null, session: null, events: null });
+		expect(views.cardInView('run')).toBe(true);
+		views.setDockSide('collapsed');
+		expect(views.cardInView('run')).toBe(false);
+		views.setDockSide('bottom');
+		expect(views.cardInView('run')).toBe(true);
+		views.showCard('run', false);
+		expect(views.cardInView('run')).toBe(false);
+	});
+
+	it('pages move among the tabs, and each kind is offered as a new page', () => {
+		const { s } = server();
+		const views = new MimoViewsState(new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(s, 1) }), { setupTitle: () => 'T', showing: () => true, storage: null, session: null, events: null });
+		views.movePage('mp-1', -1);
+		views.movePage('mp-1', 1);
+		expect(views.pages.slice(0, 2).map((p) => p.id)).toEqual(['mp-2', 'mp-1']);
+		for (const k of views.pageKinds) {
+			views.addPage(k.id);
+			expect(views.page.kind).toBe(k.id);
+		}
 	});
 
 	it('two windows share one layout through storage, each on its own page', async () => {

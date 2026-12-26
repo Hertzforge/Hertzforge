@@ -368,16 +368,17 @@ export function fromMtwrConfig(c: MimoTwrConfig): MtwrDraft {
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type MtwrSection = 'channels' | 'reference' | 'identification' | 'prediction' | 'tolerances' | 'ladder' | 'law';
+export type MtwrSection = 'channels' | 'reference' | 'identification' | 'prediction' | 'tolerances' | 'ladder' | 'law' | 'record';
 
 export const MTWR_SECTIONS: { id: MtwrSection; label: string }[] = [
 	{ id: 'channels', label: 'Channels' },
 	{ id: 'reference', label: 'Reference & Conditioning' },
 	{ id: 'identification', label: 'Identification' },
 	{ id: 'prediction', label: 'Prediction' },
-	{ id: 'tolerances', label: 'Tolerances & Limits' },
-	{ id: 'ladder', label: 'Ladder & Repeats' },
-	{ id: 'law', label: 'Control Law' }
+	{ id: 'ladder', label: 'Schedule' },
+	{ id: 'law', label: 'Control' },
+	{ id: 'tolerances', label: 'Limits' },
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /**
@@ -386,9 +387,9 @@ export const MTWR_SECTIONS: { id: MtwrSection; label: string }[] = [
  * channel 7 is `drives.<i>.ceiling_vpk`), found through the configuration sent; a column's goes to
  * the reference.
  */
-export function mtwrItemKey(item: Pick<ReportItem, 'field'> & { reason: string }, sent: MimoTwrConfig | null): string {
+export function mtwrItemKey(item: Pick<ReportItem, 'field' | 'channel'> & { reason: string }, sent: MimoTwrConfig | null): string {
 	const f = item.field;
-	if (!f) return 'title';
+	if (!f) return item.channel !== undefined && item.channel !== null ? 'channels' : 'setup';
 	const path = f.replace(/^config\./, '').replace(/\[(\d+)\]/g, '.$1');
 	if (path.startsWith('station')) return 'channels';
 	const m = /^channels\.(\d+)(?:\.(.*))?$/.exec(path);
@@ -425,7 +426,8 @@ export function mtwrByKey(items: { field?: string | null; reason: string; messag
 
 /** The section a key belongs to. */
 export function mtwrSectionOf(key: string): MtwrSection {
-	if (/^(channels|controls|drives|inputs|station|table|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'channels';
+	if (/^(channels|controls|drives|inputs|station|table)(\.|$)/.test(key)) return 'channels';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	if (/^(reference|conditioning|fs_hz)(\.|$)/.test(key)) return 'reference';
 	if (/^identification(\.|$)/.test(key)) return 'identification';
 	if (/^prediction(\.|$)/.test(key)) return 'prediction';
@@ -531,12 +533,12 @@ export function localErrors(d: MtwrDraft, set: MimoTwrReferenceFacts | null = nu
 		if (a !== null && s !== null && ok(a) && ok(s) && a > s) add(out, `limits.${ak}`, `The unseen drive's ${what} alarm is at most its stop.`);
 	}
 	const l = d.ladder;
-	if (!l.rungs_db.length) add(out, 'ladder.rungs_db', 'Give at least one rung.');
-	else if (l.rungs_db.some((v) => !Number.isFinite(v))) add(out, 'ladder.rungs_db', 'Every rung is a number, in dB.');
-	else if (l.rungs_db.some((v, i) => i > 0 && v <= l.rungs_db[i - 1])) add(out, 'ladder.rungs_db', 'The rungs rise from one to the next.');
-	else if (Math.abs(l.rungs_db[l.rungs_db.length - 1]) > 1e-9) add(out, 'ladder.rungs_db', 'The last rung is full level, 0 dB.');
+	if (!l.rungs_db.length) add(out, 'ladder.rungs_db', 'Give at least one level.');
+	else if (l.rungs_db.some((v) => !Number.isFinite(v))) add(out, 'ladder.rungs_db', 'Every level is a number, in dB.');
+	else if (l.rungs_db.some((v, i) => i > 0 && v <= l.rungs_db[i - 1])) add(out, 'ladder.rungs_db', 'The levels rise from one to the next.');
+	else if (Math.abs(l.rungs_db[l.rungs_db.length - 1]) > 1e-9) add(out, 'ladder.rungs_db', 'The last level is full level, 0 dB.');
 	need(out, 'ladder.max_plays_per_rung', l.max_plays_per_rung, true);
-	if (Number.isInteger(l.max_plays_per_rung) && (l.max_plays_per_rung < 1 || l.max_plays_per_rung > 8)) add(out, 'ladder.max_plays_per_rung', 'From 1 to 8 plays a rung.');
+	if (Number.isInteger(l.max_plays_per_rung) && (l.max_plays_per_rung < 1 || l.max_plays_per_rung > 8)) add(out, 'ladder.max_plays_per_rung', 'From 1 to 8 plays a level.');
 	if (l.repeats.kind === 'count') need(out, 'ladder.repeats', l.repeats.count, true);
 	if (l.repeats.kind === 'duration') need(out, 'ladder.repeats', l.repeats.duration_s);
 	if (d.record.clause.trim() && !d.record.document.trim()) add(out, 'specification.document', 'Name the document this clause is from.');

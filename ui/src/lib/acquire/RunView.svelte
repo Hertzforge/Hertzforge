@@ -69,6 +69,7 @@
 	/** Verbs the Run card draws as its hold and end lines, so not twice. */
 	const omit = $derived<ActionId[]>(['apply', ...(review ? (['proceed'] as const) : []), ...(end ? (['reset'] as const) : [])]);
 	const reset = $derived(acq.actions.reset);
+	const proceed = $derived(acq.actions.proceed);
 	const record = $derived(run?.record ?? null);
 
 	function empty(p: PlotPanel): string {
@@ -108,6 +109,7 @@
 							{#if end.at_s !== null}<span class="when num">at {clock(end.at_s)}{end.level_db !== null ? `, ${db(end.level_db)}` : ''}</span>{/if}
 						</p>
 						<p class="msg" data-testid="run-end-message">{end.message}</p>
+						{#if !compact && !reset.enabled && reset.reason}<p class="msg" data-testid="reset-why">{reset.reason}</p>{/if}
 						{#if end.trip}
 							<dl class="trip" data-testid="trip">
 								{#each tripFacts(end.trip) as t (t.label)}
@@ -133,6 +135,7 @@
 					<div class="what">
 						<p class="head"><strong>System Identification Passed</strong></p>
 						<p class="msg">Nothing drives at test level until you proceed.{gate ? ' ' + gate.text.replace(/^./, (c) => c.toUpperCase()) + '.' : ''}</p>
+						{#if !compact && !proceed.enabled && proceed.reason}<p class="msg" data-testid="proceed-why">{proceed.reason}</p>{/if}
 						<PreRunChecks feasibility={run?.feasibility} />
 					</div>
 					{#if !compact}

@@ -19,6 +19,7 @@
 <svelte:window onkeydown={snapTurns} onkeyup={snapTurns} />
 
 <script lang="ts">
+	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { download, fileName } from './saveFile';
 	/**
@@ -78,6 +79,7 @@
 	import type { ElementColors, ElementMax, Shape3DView } from '$lib/protocol/types';
 	import { AXIS_COLORS, AXIS_HEX } from './pick';
 	import { arrowMatrices, arrowMesh, arrowPicked, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, nodeNow, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
+	import { PICKED } from './roles';
 	import type { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 	import { fixedWideLines, wideLines } from './wideLines';
@@ -275,24 +277,22 @@
 	let square = $state(false);
 	const TURNS = [1, -1] as const;
 
-	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The view as it stands, as an image on the clipboard: drawn and copied in one task. */
-	async function copyImage() {
+	function copyImage() {
 		const drawer = renderer;
-		if (!drawer) return;
+		if (!drawer) return null;
 		const pane = drawer.domElement.closest('[data-testid="view-shape3d"]');
 		// the axes' tick labels, node numbers, DOF labels, the mode's caption and the color legend are
 		// page elements over the canvas: drawn into the copy too
 		const over = pane ? { roots: [...pane.querySelectorAll('.canvas svg.axes, .modetag, .note, .legend')], within: pane } : undefined;
-		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
-		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
+		return copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 	}
 
 	/** The gray a geometry is drawn in when nothing moves. */
 	const REST_GRAY = 0.62;
 
 	/** Okabe-Ito orange: apart from every viridis color, and for every color vision. */
-	const OVERLAY_COLOR = 0xe69f00;
+	const OVERLAY_COLOR = Number.parseInt(PICKED.slice(1), 16);
 	/** The elements' edges over the surface: dark, so they read on a gray or colored face in either theme. */
 	const EDGE_COLOR = 0x000000;
 
@@ -2149,9 +2149,9 @@
 	{#if twoModes || pick}
 		<div class="pickbar" data-testid="shape3d-pick" role="status">
 			{#if twoModes}
-				<span class="seg" role="radiogroup" aria-label="What a click does">
-					<button role="radio" data-testid="shape3d-select-mode" aria-checked={!pick} class:on={!pick} onclick={() => { setAdding(false); picked = []; }} title="Click elements to select them">Select</button>
-					<button role="radio" data-testid="shape3d-add-mode" aria-checked={!!pick} class:on={!!pick} onclick={() => setAdding(true)} title="Click nodes to make elements">Add</button>
+				<span class="aq-seg sm" role="radiogroup" aria-label="What a click does">
+					<button role="radio" data-testid="shape3d-select-mode" aria-checked={!pick} onclick={() => { setAdding(false); picked = []; }} title="Click elements to select them">Select</button>
+					<button role="radio" data-testid="shape3d-add-mode" aria-checked={!!pick} onclick={() => setAdding(true)} title="Click nodes to make elements">Add</button>
 				</span>
 			{/if}
 			{#if pick}
@@ -2220,9 +2220,9 @@
 				</label>
 			{/if}
 			{/if}
-			<div class="seg" role="radiogroup" aria-label="Surface style">
-				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} class:on={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
-				<button role="radio" data-testid="shape3d-wireframe" aria-checked={wireframe} class:on={wireframe} onclick={() => (wireframe = true)} title="Wireframe (W)">Wireframe</button>
+			<div class="aq-seg sm" role="radiogroup" aria-label="Surface style">
+				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
+				<button role="radio" data-testid="shape3d-wireframe" aria-checked={wireframe} onclick={() => (wireframe = true)} title="Wireframe (W)">Wireframe</button>
 			</div>
 			{#if !wireframe}
 				<label class="amp opacity" title="How solid the surface is drawn; lower it to see through to what is inside">
@@ -2257,10 +2257,8 @@
 			{/if}
 {#if moves}<button class="btn ghost sm copyimg" data-testid="shape3d-record" onclick={record} disabled={recording}
 				title="Record {RECORD_S.toFixed(1)} s of the animation as a video">{recording ? 'Recording' : 'Record'}</button>{/if}
-			<button class="btn ghost sm copyimg" data-testid="shape3d-copy-image" onclick={copyImage} title="Copy the 3-D view as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
-			<button class="btn icon sm" data-testid="shape3d-reset" onclick={resetView} title="Reset view (R)" aria-label="Reset view">
-				<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8a5 5 0 105-5H5.5M5.5 1.2V5H9.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-			</button>
+			<button class="btn ghost sm" data-testid="shape3d-view-all" onclick={resetView} title="Show the whole view as it opened (R)">View All</button>
+			<CopyImage copy={copyImage} testid="shape3d-copy-image" what="3-D view" />
 			{#if motion}
 				<span class="speed">
 					<button class="btn icon sm" data-testid="shape3d-slower" disabled={speedIndex <= 0} onclick={() => speedIndex--} title="Slower" aria-label="Slower">
@@ -2602,30 +2600,6 @@
 		text-align: right;
 	}
 
-	.seg {
-		display: inline-flex;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
 	.toggle.on {
 		color: var(--text-1);
 		background: var(--blue-weak);
@@ -2696,7 +2670,7 @@
 		align-self: center;
 		width: 10px;
 		height: 10px;
-		background: #e69f00;
+		background: var(--series-picked);
 		border-radius: 2px;
 	}
 

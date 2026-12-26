@@ -124,8 +124,10 @@ describe('no test type holds the station', () => {
 		expect(using(/import RecorderSimSource from/)).toEqual(['acquire/ConfigureScreen.svelte']);
 		expect(using(/ProvenanceBadge/)).toEqual([]);
 		expect(using(/Station &amp; Channels|Station & Channels/)).toEqual([]);
-		// the Configure button is on the chooser, the screen header, and MIMO Random's and the Series board's headers
-		expect(using(/import ConfigureButton from/).sort()).toEqual(['acquire/TestTypeChooser.svelte', 'acquire/mimo/MimoRandomScreen.svelte', 'acquire/screen/ScreenHeader.svelte', 'acquire/series/SeriesScreen.svelte']);
+		// one header line and one Run card for every test; the Modal Test's Measure screen is one fixed layout
+		expect(using(/import RunBar from/)).toEqual(['acquire/modal_test/ModalMeasure.svelte']);
+		// the Configure button is on the chooser, the screen header and the Series board's header
+		expect(using(/import ConfigureButton from/).sort()).toEqual(['acquire/TestTypeChooser.svelte', 'acquire/screen/ScreenHeader.svelte', 'acquire/series/SeriesScreen.svelte']);
 	});
 
 	it('opens a layout kept with the old station card, without it', () => {

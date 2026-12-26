@@ -69,7 +69,7 @@
 		await sleep(80);
 	}
 	async function tab(id) {
-		if (tid('back-to-setup')) await click('back-to-setup');
+		if (!visible(tid(`tab-${id}`))) await click('flow-setup');
 		await click(`tab-${id}`);
 	}
 

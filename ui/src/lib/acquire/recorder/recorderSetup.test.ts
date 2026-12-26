@@ -153,7 +153,7 @@ describe('the Recorder setup draft', () => {
 		const e = defaultRecorderSetup();
 		e.record.clause = '4.2';
 		expect(localErrors(e)).toEqual({ 'specification.document': ['Name the document this clause is from.'] });
-		for (const k of ['operator', 'article', 'notes', 'specification.document']) expect(recorderSectionOf(k)).toBe('capture');
+		for (const k of ['operator', 'article', 'notes', 'specification.document']) expect(recorderSectionOf(k)).toBe('record');
 	});
 
 	it("lands each Recorder finding on its field and section: an item's field, a refusal's param, the table's own", () => {
@@ -169,12 +169,12 @@ describe('the Recorder setup draft', () => {
 			['trigger.level', 'trigger'],
 			['analysis.block', 'analysis'],
 			['analysis.frf', 'analysis'],
-			['capture.keep_free_gb', 'capture'],
-			['metadata', 'capture'],
-			['title', 'capture']
+			['capture.keep_free_gb', 'record'],
+			['metadata', 'record'],
+			['title', 'record']
 		];
 		for (const [k, s] of where) expect(recorderSectionOf(k)).toBe(s);
-		expect(RECORDER_SECTIONS.map((s) => s.id)).toEqual(['station', 'trigger', 'analysis', 'capture']);
+		expect(RECORDER_SECTIONS.map((s) => s.id)).toEqual(['station', 'trigger', 'analysis', 'record']);
 		expect(recorderByKey([{ reason: 'not_power_of_two', field: 'analysis.block', message: 'm' }, { reason: 'not_power_of_two', field: 'analysis.block', message: 'm' }])).toEqual({ 'analysis.block': ['m'] });
 	});
 

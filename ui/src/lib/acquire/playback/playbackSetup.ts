@@ -146,14 +146,14 @@ export function fitMap(map: (number | null)[], channels: number, drives: Channel
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type PlaybackSection = 'station' | 'drive' | 'check' | 'level' | 'capture';
+export type PlaybackSection = 'station' | 'drive' | 'check' | 'level' | 'record';
 
 export const PLAYBACK_SECTIONS: { id: PlaybackSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
 	{ id: 'drive', label: 'Drive File' },
 	{ id: 'check', label: 'Check' },
 	{ id: 'level', label: 'Level & Limits' },
-	{ id: 'capture', label: 'Records' }
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /** The table's findings, located on the station's section. */
@@ -194,7 +194,7 @@ export function playbackSectionOf(key: string): PlaybackSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
 	if (/^check$/.test(key)) return 'check';
 	if (/^(drive|map)(\.|$)/.test(key)) return 'drive';
-	if (/^(capture|metadata|title|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'capture';
+	if (/^(capture|metadata|title|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
 	return 'level';
 }
 

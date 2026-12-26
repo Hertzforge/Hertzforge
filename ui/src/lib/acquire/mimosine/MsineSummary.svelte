@@ -34,7 +34,7 @@
 		<div><dt>Channels</dt><dd>{d.controls.length} {d.controls.length === 1 ? 'control' : 'controls'}, {d.drives.length} {d.drives.length === 1 ? 'drive' : 'drives'}{d.limits.channels.length ? `, ${d.limits.channels.length} limit` : ''}</dd></div>
 		<div><dt>References</dt><dd>{d.phase_specified ? 'Amplitude and phase per control' : 'Amplitudes only'}</dd></div>
 		<div><dt>Test</dt><dd>{TEST_KINDS.find((k) => k.id === d.test.kind)?.label}</dd></div>
-		<div><dt>Schedule</dt><dd>{levels.length} {levels.length === 1 ? 'level' : 'levels'} from {db(levels[0])}, {d.schedule.mode === 'auto' ? 'automatic' : 'by hand'}</dd></div>
+		<div><dt>Schedule</dt><dd>{levels.length} {levels.length === 1 ? 'level' : 'levels'} from {db(levels[0])}, {d.schedule.mode === 'auto' ? 'automatic' : 'manual'}</dd></div>
 		<div><dt>Control law</dt><dd data-testid="msine-summary-law">{ms.law ? `${ms.law.name} ${ms.law.version}` : '-'}</dd></div>
 		<div><dt>Requests</dt><dd>{d.requests.honour ? 'Acted on' : 'Shown only'}</dd></div>
 	</dl>

@@ -17,7 +17,7 @@
 	import TableFileMenu from '$lib/tables/TableFileMenu.svelte';
 	import { pathName, type FileResult } from '$lib/tables/tableFiles';
 	import { rolesFor, type RowEdit } from '../table';
-	import { assignRole, MIMO_ROLES, roleOf, type MimoRole } from './mimoSetup';
+	import { assignRole, MIMO_ROLES, roleOf, UNIT_CHOICES, type MimoRole } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -32,7 +32,6 @@
 	const W = $derived(mimo.fieldWarnings);
 	const t = $derived(mimo.channels);
 	const sized = $derived(acq.sized);
-	const UNITS = ['g', 'm/s²', 'in/s', 'mil', 'lbf', 'N', 'V'];
 
 	let open = $state<Record<number, boolean>>({});
 	let fileInput = $state<HTMLInputElement | null>(null);
@@ -147,7 +146,7 @@
 			/>
 		</div>
 	</div>
-	<p class="aq-muted aq-small lead">
+	<p class="aq-lead aq-small">
 		A drive is an output to one shaker amplifier. A control is a response the reference is written on. A limit is a response the controller holds under its own ceiling. A monitor is recorded and shown only.
 	</p>
 
@@ -297,7 +296,7 @@
 			</tbody>
 		</table>
 	</div>
-	<datalist id="mimo-units">{#each UNITS as u (u)}<option value={u}></option>{/each}</datalist>
+	<datalist id="mimo-units">{#each UNIT_CHOICES as u (u)}<option value={u}></option>{/each}</datalist>
 
 	<div class="aq-group mass">
 		<NumberField id="mc-article" label="Test article mass" unit="lb" bind:value={d.article_mass_lb} errors={at('channels.article_mass_lb')} disabled={locked} help="Split equally across the shakers when feasibility is checked." />
@@ -305,11 +304,6 @@
 </section>
 
 <style>
-	.lead {
-		margin: -6px 0 var(--sp-3);
-		max-width: 90ch;
-	}
-
 	.fileresults {
 		display: flex;
 		align-items: flex-start;

@@ -6,6 +6,7 @@
 	 * what would change in the project's table and only then sends the service's table, with every
 	 * analysis column. A refusal is shown in the service's own words.
 	 */
+	import Icon from '$lib/shell/Icon.svelte';
 	import type { AcquireState } from './store.svelte';
 
 	interface Props {
@@ -37,7 +38,7 @@
 {#if acq.homeProblem}
 	<div class="aq-notice warn" role="alert" data-testid="table-home-problem">
 		<p class="grow"><strong>Not done:</strong> {acq.homeProblem}</p>
-		<button class="btn ghost sm" onclick={() => acq.cancelHome()}>Dismiss</button>
+		<button class="btn ghost icon sm" onclick={() => acq.cancelHome()} aria-label="Dismiss"><Icon name="close" size={14} /></button>
 	</div>
 {/if}
 

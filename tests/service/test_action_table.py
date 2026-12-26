@@ -653,6 +653,19 @@ def test_sensors_says_a_table_names_no_sensor_model(rich):
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})
 
 
+def test_generate_offers_the_signals_its_source_can_make(rich):
+    """A spectrum makes the random kinds at its own band and level; a channel table makes
+    those and the pulses, to a band and level typed."""
+    of_table = row(table(rich, named(rich, 'channel_table')), 'Generate')
+    assert list(of_table['labels']['kind']) == ['random', 'burst', 'periodic', 'impulse', 'pulse']
+    assert not {'low', 'high', 'level', 'kind'} & set(of_table.get('omit', ()))
+    made = rich.project.compute_psds(named(rich, 'time_history'))
+    of_spectrum = row(table(rich, made), 'Generate')
+    assert list(of_spectrum['labels']['kind']) == ['random', 'burst', 'periodic']
+    assert {'low', 'high', 'level'} <= set(of_spectrum['omit'])
+    assert of_spectrum['fill']['kind'] == 'random'
+
+
 def test_the_filter_form_opens_on_a_filter_the_history_can_take(rich):
     """Its form previews as it opens, so what it opens on has to be a filter: the history's
     own, or the one suggested for its sample rate, never a default above half the rate. The

@@ -43,7 +43,6 @@
 <form class="units" onsubmit={apply} data-testid="units-editor" aria-label="Units of {tables.name}">
 	<div class="uhead">
 		<span class="utitle">Imported units of {tables.name}</span>
-		<button type="button" class="btn ghost sm" onclick={() => (project.units = null)}>Close</button>
 	</div>
 	{#each tables.tables as t (t.side)}
 		{#if HEADINGS[t.side]}<p class="side">{HEADINGS[t.side]}</p>{/if}
@@ -76,7 +75,7 @@
 	{/each}
 	<div class="uactions">
 		<span class="hint">A record converts once each of its channels has a unit.</span>
-		<button class="btn primary sm" type="submit" data-testid="units-apply" disabled={!changes.length || project.busy !== null}>Declare</button>
+		<button class="btn primary sm" type="submit" data-testid="units-apply" disabled={!changes.length || project.busy !== null}>Apply</button>
 	</div>
 </form>
 

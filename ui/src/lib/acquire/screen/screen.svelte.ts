@@ -19,11 +19,11 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelSelector, View } from '$lib/protocol/types';
 import { newPlotSpec, type PartChoice, type PlotPanelSpec, type PlotType } from '../plots/types';
 import { toRefusal } from '../words';
+import * as docks from './dock';
 import * as grid from './grid';
 import {
 	cleanName,
 	DEFAULT_ASPECT,
-	DOCK_SIZE,
 	freePageName,
 	fromSaved,
 	GRID_SIZES,
@@ -256,7 +256,7 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	cardInView(kind: CardKind): boolean {
 		const place = this.cardPlace(kind);
 		if (place) return place.page.id === this.page.id && (this.maximized === null || this.maximized === place.panel.id);
-		return this.dock.side !== 'collapsed' && this.dock.cards.some((c) => c.kind === kind && c.shown);
+		return docks.inDock(this.dock, kind);
 	}
 
 	// =========================================================================================
@@ -299,13 +299,8 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		return true;
 	}
 
-	/** Move a page one place earlier (-1) or later (+1) among the tabs. */
 	movePage(id: string, by: -1 | 1): void {
-		const pages = this.layout.pages;
-		const i = pages.findIndex((p) => p.id === id);
-		const j = i + by;
-		if (i < 0 || j < 0 || j >= pages.length) return;
-		[pages[i], pages[j]] = [pages[j], pages[i]];
+		docks.stepPage(this.layout.pages, id, by);
 	}
 
 	setGrid(n: number, pageId = this.pageId): void {
@@ -428,37 +423,22 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	// =========================================================================================
 	// The dock
 
-	private dockCard(kind: CardKind) {
-		return this.layout.dock.cards.find((c) => c.kind === kind) ?? null;
-	}
-
-	/** Put the dock on the right or at the bottom, or fold it to a rail (and open it again). */
 	setDockSide(side: Dock['side']): void {
-		const d = this.layout.dock;
-		if (side === d.side) return;
-		if (side === 'collapsed') {
-			d.side = 'collapsed';
-			return;
-		}
-		if (side !== d.restore) d.size = DOCK_SIZE[side].start;
-		d.side = side;
-		d.restore = side;
+		docks.setSide(this.dock, side);
 	}
 
 	setDockSize(px: number): void {
-		const d = this.layout.dock;
-		const b = DOCK_SIZE[d.restore];
-		d.size = Math.round(Math.min(b.max, Math.max(b.min, px)));
+		docks.setSize(this.dock, px);
 	}
 
 	setCardOpen(kind: CardKind, open: boolean): void {
-		const c = this.dockCard(kind);
+		const c = docks.cardOf(this.dock, kind);
 		if (c) c.open = open;
 	}
 
 	/** Show a card in the dock (taking it off a page), or hide it. */
 	showCard(kind: CardKind, shown: boolean): void {
-		const c = this.dockCard(kind);
+		const c = docks.cardOf(this.dock, kind);
 		if (!c) return;
 		if (shown) {
 			const place = this.cardPlace(kind);
@@ -470,20 +450,13 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		c.shown = shown;
 	}
 
-	/** Move a card to `index` in the dock's order. */
 	moveCard(kind: CardKind, index: number): void {
-		const cards = this.layout.dock.cards;
-		const i = cards.findIndex((c) => c.kind === kind);
-		if (i < 0) return;
-		const to = Math.max(0, Math.min(cards.length - 1, index));
-		if (to === i) return;
-		const [c] = cards.splice(i, 1);
-		cards.splice(to, 0, c);
+		docks.moveCard(this.dock, kind, index);
 	}
 
 	/** Place a card on the page on screen, out of the dock; its panel's id, or null. */
 	cardToPage(kind: CardKind): string | null {
-		const c = this.dockCard(kind);
+		const c = docks.cardOf(this.dock, kind);
 		const page = this.page;
 		if (!c || this.cardPlace(kind) || page.panels.length >= MAX_PANELS) return null;
 		const id = nextId(this.layout, 'cd');

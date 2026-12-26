@@ -86,11 +86,6 @@ On the simulator, the simulated structure the run is played on is chosen in Conf
 Channel Table", which takes the standard model of the table's size. A run set up and then given
 other simulator models in Configure is refused at arm until it is set up again.
 
-The **Run Record** panel below the channels is the one every test type shares: who runs the test,
-on what, the document and clause it is run to, and notes, all optional, and whether the run's
-folder keeps the time histories. Every run is recorded, on the simulator and on hardware: see
-"What a Run Leaves Behind".
-
 ### Targets
 
 Choose the kind of target for every control: **Classical pulse** or **Shock response spectrum**.
@@ -117,11 +112,11 @@ computation, never a measurement.
   error over every control is inside the tolerance and no control is over its abort line. The
   global error is shown with every SRS pulse either way.
 
-### Ladder and Identification
+### Schedule and Identification
 
 - **Levels.** The ladder climbs from its first level to full level, 0 dB. The usual ladder is
   -12, -9, -6, -3, -1.5 and 0 dB: 3 dB steps with a half step before full level.
-- **Firing.** Automatic fires each pulse once the time between pulses has passed; On Fire waits for
+- **Firing.** Automatic fires each pulse once the time between pulses has passed; Manual waits for
   you to press **Fire**. In both, the ladder alone sets the level.
 - **Pulses a level.** A level below full level moves on at its first passing pulse; a level that
   fires this many pulses (3 unless you change it) without a pass ends the run. Full level completes
@@ -136,7 +131,7 @@ computation, never a measurement.
 - **Identification.** The most each drive plays in the shot, the records averaged, the coherence
   floor under which a line is not trusted, and whether the run holds for review afterwards.
 
-### Control Law
+### Control
 
 The law panel lists every MIMO Shock law the control service's catalog holds that accepts the kind
 of target you chose, built-in laws first. Choosing a law shows its summary, who wrote it, its check
@@ -152,10 +147,17 @@ level step; how many pulses in a row with the error rising, and how far a drive 
 level, before the divergence watch stops the run; the bound on the first drives; the law's time a
 call; the misses in a row that stop the run; and the pulses in the run at most.
 
-### Limits and Aborts
+### Limits
 
 The abort lines and the kinematic limits at every control (see "Abort Lines: Absolute and
 Scaled").
+
+### Run Record
+
+The section every test type ends with: the test's title, who runs it, on what, the document and
+clause it is run to, and notes, and whether the run's folder keeps the time histories. The title is
+required, the rest optional. Every run is recorded, on the simulator and on hardware: see "What a
+Run Leaves Behind".
 
 ## The Control Laws
 
@@ -351,7 +353,7 @@ draws, and the control dock beside them. Its pages to start with:
   coherence, and the reachable floors.
 - **Law**: the law's named values on its last call.
 
-The dock holds the Run card (the verbs, Fire in On Fire mode, and the acknowledgement when the run
+The dock holds the Run card (the verbs, Fire in the manual mode, and the acknowledgement when the run
 holds for one), the level card (the law, the ladder, the floors before the first pulse, the end),
 the verdict grid, the pulse in detail and the station. A page opens in a window of its own for
 another monitor; every window keeps Stop and Abort.

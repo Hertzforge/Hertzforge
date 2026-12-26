@@ -32,6 +32,8 @@
 		Vector3,
 		WebGLRenderer
 	} from 'three';
+	import CopyImage from './CopyImage.svelte';
+	import { copyCanvas, plotBackground } from './copyImage';
 	import { TrackballControls } from './trackball';
 	import { StageCamera } from './projection';
 	import type { MatrixView } from '$lib/protocol/types';
@@ -54,6 +56,7 @@
 		PICK_BLUE
 	} from './macBars';
 	import { cellText } from './matrix';
+	import { PICKED } from './roles';
 
 	interface Props {
 		view: MatrixView;
@@ -66,9 +69,6 @@
 	}
 
 	let { view, showTitle = true, selected = null, picks = [], onselect }: Props = $props();
-
-	/** The overlay's orange: the active pair reads as the pair the shape view draws. */
-	const ACTIVE = '#e69f00';
 
 	const ROWS = $derived(view.rows.ticks.length);
 	const COLUMNS = $derived(view.columns.ticks.length);
@@ -149,6 +149,17 @@
 		return checker;
 	}
 
+	/** The camera where the view opens. */
+	function resetView() {
+		if (!renderer) return;
+		const home = homeCamera(ROWS, COLUMNS);
+		camera.position.fromArray(home.position);
+		camera.up.set(0, 0, 1);
+		controls.target.fromArray(home.target);
+		controls.update();
+		dirty = true;
+	}
+
 	/** The bars themselves: one instanced box, each instance placed in its cell and scaled to its height. */
 	function build() {
 		if (!renderer) return;
@@ -192,11 +203,7 @@
 		scene.add(axisLine);
 		const key = `${view.title}\u0000${ROWS}\u0000${COLUMNS}`;
 		if (placedFor !== key) {
-			const home = homeCamera(ROWS, COLUMNS);
-			camera.position.fromArray(home.position);
-			camera.up.set(0, 0, 1);
-			controls.target.fromArray(home.target);
-			controls.update();
+			resetView();
 			placedFor = key;
 		}
 		mark();
@@ -215,7 +222,7 @@
 		if (pickLines) scene.add(pickLines);
 		const active = selected && selected.row < ROWS && selected.column < COLUMNS ? [selected] : [];
 		activeLines = active.length
-			? lines(new Float32Array([...outlineSegments(active, height, MARK_LIFT), ...outlineSegments(active, height, MARK_LIFT * 2)]), ACTIVE, MARK_LIFT)
+			? lines(new Float32Array([...outlineSegments(active, height, MARK_LIFT), ...outlineSegments(active, height, MARK_LIFT * 2)]), PICKED, MARK_LIFT)
 			: null;
 		if (activeLines) scene.add(activeLines);
 		const matched = (view.matched ?? []).filter(([r, c]) => r < ROWS && c < COLUMNS);
@@ -363,10 +370,24 @@
 		checker?.dispose();
 		renderer.dispose();
 	});
+
+	/** The bars with their names and color legend, as an image on the clipboard. */
+	async function copyImage() {
+		const drawer = renderer;
+		const pane = canvasHost?.closest('[data-testid="view-mac-bars"]');
+		if (!drawer || !pane) return null;
+		return copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, { roots: [...pane.querySelectorAll('.overlay, .legend')], within: pane });
+	}
 </script>
 
 <section class="bars" data-testid="view-mac-bars" aria-label={view.title}>
-	{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+	<div class="head">
+		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+		<span class="plot-tools">
+			<button class="btn ghost sm" data-testid="mac-bars-view-all" onclick={resetView} title="Show the whole view as it opened">View All</button>
+			<CopyImage copy={copyImage} testid="mac-bars-copy-image" what="bars" />
+		</span>
+	</div>
 	<div class="stage">
 		<div
 			class="canvas"
@@ -418,6 +439,11 @@
 		flex-direction: column;
 		min-height: 0;
 		height: 100%;
+		gap: var(--sp-2);
+	}
+	.head {
+		display: flex;
+		align-items: center;
 		gap: var(--sp-2);
 	}
 	.title {

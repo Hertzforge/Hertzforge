@@ -129,6 +129,9 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' |
 	return looks;
 }
 
+/** What is picked or dragged on a plot, where it is drawn on a canvas: `--series-picked`. */
+export const PICKED = '#e69f00';
+
 /**
  * Colours a person may give a line: the Okabe and Ito set, chosen to stay apart under the common
  * colour-vision deficiencies. Each has a name for the menu and the legend, and a line given one

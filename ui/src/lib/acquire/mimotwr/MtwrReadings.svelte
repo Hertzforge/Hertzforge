@@ -23,7 +23,7 @@
 
 	const COLUMNS: { key: ReadingKey; words: string; help: string; num: boolean }[] = $derived([
 		{ key: 'play', words: 'Play', help: 'The play, in order.', num: true },
-		{ key: 'rung_db', words: 'Rung', help: 'The rung it played at.', num: true },
+		{ key: 'rung_db', words: 'Level', help: 'The level it played at.', num: true },
 		{ key: 'global_rms_error_pct', words: 'Error', help: "The run-wide rms error, % of the references' rms.", num: true },
 		{ key: 'opposition_ratio', words: 'Opposition', help: 'How much the drives work against each other: 0 is none.', num: true },
 		{ key: 'max_drive_share_pct', words: 'Largest share', help: "The largest drive's share of the drives' total.", num: true },

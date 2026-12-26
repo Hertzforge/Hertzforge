@@ -212,6 +212,7 @@
 					onkeydown={(e) => e.key === 'Escape' && (asking = null)}
 				/>
 				<button class="btn primary sm" type="submit" disabled={!typed.trim() || busy} data-testid="{testid}-path-go">{VERB[asking.act]}</button>
+				<button class="btn ghost sm" type="button" onclick={() => (asking = null)}>Cancel</button>
 			</div>
 		</form>
 	{/if}

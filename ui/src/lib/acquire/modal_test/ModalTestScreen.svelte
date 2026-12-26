@@ -12,7 +12,7 @@
 	import type { ScreenState } from '../screen/screen.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import ModalAcquisition from './ModalAcquisition.svelte';
-	import ModalCapture from './ModalCapture.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import ModalDofs from './ModalDofs.svelte';
 	import ModalExcitation from './ModalExcitation.svelte';
 	import ModalMeasure from './ModalMeasure.svelte';
@@ -64,7 +64,7 @@
 	{:else if section === 'excitation'}
 		<ModalExcitation {modal} />
 	{:else}
-		<ModalCapture {modal} />
+		<RunRecord host={modal} kept="The setup with its check, the channel table with every DOF, the FRFs and the outcome are still kept." holds="The run folder holds the inputs as the station read them (in shaker mode the drives as played too), a line for every hit or frame taken and each change of its status, the FRFs and coherence of every point, the setup with its check, the channel table with every DOF, and how the test ended." />
 	{/if}
 {/snippet}
 

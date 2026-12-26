@@ -18,8 +18,8 @@ judges by. Nothing here drives the controller: every check is a reminder.
 
 Beside what is read, the window shows the predictions drawn for the project
 open on the connection:
-the notch Notch Prediction cut (`core.limit_prediction`) beside a notch entry,
-and the drives Drive Prediction asked for (`core.drive_prediction`) beside the
+the notch Predict Notch cut (`core.limit_prediction`) beside a notch entry,
+and the drives Predict Drive asked for (`core.drive_prediction`) beside the
 level row's drive. Each tool hands its prediction over as it draws it (`offer`);
 with none drawn, which is always so for a log kept with no project, the place
 it would be shown says so.

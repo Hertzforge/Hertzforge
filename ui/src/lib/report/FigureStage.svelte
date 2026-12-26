@@ -220,22 +220,22 @@
 	}
 
 	.swatch.warning {
-		background: color-mix(in srgb, #d9a441 40%, transparent);
+		background: color-mix(in srgb, var(--series-tolerance) 40%, transparent);
 	}
 
 	.swatch.above {
-		background: color-mix(in srgb, #d6453d 40%, transparent);
+		background: color-mix(in srgb, var(--series-abort) 40%, transparent);
 	}
 
 	.swatch.below {
-		background: color-mix(in srgb, #3d7fd6 40%, transparent);
+		background: color-mix(in srgb, var(--series-abort-low) 40%, transparent);
 	}
 
 	.swatch.exceed_over {
-		background: #d6453d;
+		background: var(--series-abort);
 	}
 
 	.swatch.exceed_under {
-		background: #3d7fd6;
+		background: var(--series-abort-low);
 	}
 </style>

@@ -581,7 +581,7 @@ def solid_project(size: float = SIZE, solved: bool = False) -> Any:
     DOFs'). The study goes on to the specification the RC test replicates,
     which a person makes in the app in a few seconds: Compute Modal Responses
     from the force CPSD and the first, Expand them through the second, and
-    Convert to Specification. The example leaves it out, since its 48 x 48
+    Make Specification. The example leaves it out, since its 48 x 48
     CPSD and limits would make the file 600 MB instead of about 50 (Brandon,
     2026-11-10).
 
@@ -651,7 +651,7 @@ def specification(project: Any) -> str:
     """The band-average study's specification, made in `project` (a solved
     `solid_project`) the way a person makes it in the app: Compute Modal
     Responses from the force CPSD through the modes at the drives, Expand them
-    through the modes at the accelerometers, and Convert to Specification,
+    through the modes at the accelerometers, and Make Specification,
     with warning and abort limits `WARNING_DB` and `ABORT_DB` about each ASD
     and none on the cross terms. The modal responses are left in the project.
 

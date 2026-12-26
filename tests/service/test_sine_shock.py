@@ -332,7 +332,7 @@ def test_a_shock_window_is_typed_added_and_removed():
 
 def test_the_shock_windows_drag_on_the_record_and_on_its_stage(validate):
     """The shock windows: spans on the record and on the 3-D
-    stage, each dragged to move it through Shock Window."""
+    stage, each dragged to move it through Mark Shock."""
     from .conftest import wire_views
 
     state, _ = projects.import_file(None, {'path': str(PLATE / 'random.nc4')})

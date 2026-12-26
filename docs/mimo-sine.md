@@ -94,7 +94,7 @@ amplitudes only.
 
 Then the sample rate asked of the station and the control tick.
 
-### Schedule and Identification
+### Schedule
 
 The levels in dB under the references, rising to full level; the level the run starts at; and in
 the automatic mode how long each level is held (one-way sweeps in a sweep, else seconds). In the
@@ -117,6 +117,12 @@ over, the release rate (10 dB a second by default), the release hysteresis (0 to
 default) and how near its bound a limit channel must be for a law's own lowered reference to be
 taken (see "Limit Channels and the Backstop Notch"); and optionally each shaker's rating record and
 moving masses for the feasibility check and the kinematic monitor.
+
+### Run Record
+
+The test's title (the one the references and the test give, until you type one), who runs it, on
+what, the document and clause it is run to, and notes, and whether the run's folder keeps the time
+histories.
 
 ## The Control Laws
 

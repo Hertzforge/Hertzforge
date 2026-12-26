@@ -571,7 +571,7 @@ def copy_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     return _result(into, project[into], f'Copied into {into}', [])
 
 
-WITHIN = Param('within', 'Within (a boolean\'s or pattern\'s id; 0 for the parts)',
+WITHIN = Param('within', 'Within a boolean or pattern, by its id (0: the parts)',
                'integer', default=0, min=0, step=1)
 
 
@@ -880,14 +880,14 @@ def mesh_solids(project: Any, params: dict[str, Any]) -> list[dict]:
 # either side picked in the view with how the mate holds; Edit Mates and
 # Edit Sides were folded into it.
 
-MATE_PICKED = Param('mate', 'Mated surfaces (id, 0 for a new mate)', 'integer', default=0,
+MATE_PICKED = Param('mate', 'Mated surfaces (0: a new mate)', 'integer', default=0,
                     min=0, step=1)
 GROUPS = Param('groups', 'Element groups (empty for every group of plates or solids)',
                'string', default='', shown_with=('mate', 0))
-MATE_TOLERANCE = Param('tolerance', 'Tolerance (0 for a quarter of the finest spacing)',
+MATE_TOLERANCE = Param('tolerance', 'Tolerance (0: a quarter of the finest spacing)',
                        'number', default=0.0, unit='m', min=0.0, step=0.0001, length=True,
                        shown_with=('mate', 0))
-PATCH = Param('patch', 'Patch (0 keeps every patch found as it is)', 'integer', default=0,
+PATCH = Param('patch', 'Patch (0: every patch as found)', 'integer', default=0,
               min=0, step=1, shown_with=('mate', 0))
 MATE_NAME = Param('name', 'Name (empty for "<first group> on <second group>")', 'string',
                   default='')
@@ -1203,8 +1203,8 @@ OPERATIONS = (
         summary='A hole entering at its center and running down its own Z, a depth of 0 '
                 'through the part, a counterbore diameter of 0 none; subtract it from a part.',
         params=(GEOMETRY, *CENTER, _length('diameter', 'Diameter', 0.25, 0.0),
-                _length('depth', 'Depth (0 through)', 0.0, 0.0),
-                _length('counterbore_diameter', 'Counterbore diameter (0 none)', 0.0, 0.0),
+                _length('depth', 'Depth (0: through)', 0.0, 0.0),
+                _length('counterbore_diameter', 'Counterbore diameter (0: none)', 0.0, 0.0),
                 _length('counterbore_depth', 'Counterbore depth', 0.0, 0.0), *ANGLES, NAME),
         outputs=('reading', 'shape3d'), run=add_solid_hole, edits=True, previews=True),
     Operation(
@@ -1275,7 +1275,7 @@ OPERATIONS = (
         outputs=('reading', 'table', 'shape3d', 'table'), run=mate_surfaces, edits=True,
         edits_when=lambda params: params['keep'], previews=True, commits='keep'),
     Operation(
-        id='project.delete_mated_surfaces', title='Delete Mated Surfaces', workspace='geometry', summary='Delete kept sets of mated surfaces, by id.',
+        id='project.delete_mated_surfaces', title='Delete Mates', workspace='geometry', summary='Delete kept sets of mated surfaces, by id.',
         params=(GEOMETRY, MATES), outputs=('reading', 'table'), run=delete_mated_surfaces,
         edits=True),
     Operation(

@@ -155,7 +155,7 @@
 							</dl>
 						{/if}
 					{/if}
-					<p class="aq-small">{now_?.after ? 'The test itself is over. ' : ''}The reading appears here when the burst is over. Stop and Abort are in the run bar.</p>
+					<p class="aq-small">{now_?.after ? 'The test itself is over. ' : ''}The reading appears here when the burst is over. Stop and Abort stay in reach.</p>
 				</div>
 			{:else if over && !c}
 				<p class="aq-small message">The run ended before a check was read.</p>

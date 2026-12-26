@@ -138,7 +138,7 @@
 					{/if}
 				</div>
 				<p class="aq-small aq-muted">The controls are independent of each other here. Coherence and phase between them come with a reference already made.</p>
-				{#key `${k}-${key}`}<ProfileEditor acq={host} heading={t.same || !shownControl ? 'Profile at Every Control' : `Profile at ${rowName(shownControl)}`} sub="The PSD at full level." showTitle={false} rowBands={false} showBands={false} fileName={t.name || 'Reference'} />{/key}
+				{#key `${k}-${key}`}<ProfileEditor acq={host} heading={t.same || !shownControl ? 'Profile at Every Control' : `Profile at ${rowName(shownControl)}`} sub="The PSD at full level." rowBands={false} showBands={false} fileName={t.name || 'Reference'} />{/key}
 			{/if}
 		</section>
 	{/if}

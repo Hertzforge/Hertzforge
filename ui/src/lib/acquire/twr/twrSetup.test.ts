@@ -199,7 +199,7 @@ describe("where the service's TWR findings land", () => {
 			['title', 'reference', 'prep.scale', 'section.len', 'pads.pre', 'acquisition.fs_hz', 'identification.nfft', 'law.params.beta', 'control.law_budget', 'inverse.tikhonov_floor', 'correction.band_hz', 'schedule.gate_pct', 'run.count', 'adaptation.during_playback', 'limits.drive_vpk_ceiling', 'feasibility.disp_pkpk_in', 'operator', 'specification.document', 'record.streams', 'metadata', 'station.channels'].map((k) => [k, twrSectionOf(k)])
 		);
 		expect(sections).toEqual({
-			title: 'reference',
+			title: 'record',
 			reference: 'reference',
 			'prep.scale': 'reference',
 			'section.len': 'reference',

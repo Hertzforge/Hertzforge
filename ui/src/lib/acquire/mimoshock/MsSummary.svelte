@@ -30,7 +30,7 @@
 		<div><dt>Targets</dt><dd>{d.kind === 'waveform' ? 'A classical pulse at every control' : 'An SRS at every control'}</dd></div>
 		<div><dt>Timing</dt><dd>{d.timing.mode === 'free' ? 'Free' : 'Held'}, window {formatNumber(d.timing.window_ms, 3)} ms</dd></div>
 		<div><dt>Verdict</dt><dd>{VERDICT_WORDS[d.verdict].label}</dd></div>
-		<div><dt>Ladder</dt><dd>{levels.length} levels from {db(levels[0])}, {d.schedule.mode === 'auto' ? 'automatic' : 'on Fire'}</dd></div>
+		<div><dt>Ladder</dt><dd>{levels.length} levels from {db(levels[0])}, {d.schedule.mode === 'auto' ? 'automatic' : 'manual'}</dd></div>
 		<div><dt>Control law</dt><dd data-testid="ms-summary-law">{ms.law ? `${ms.law.name} ${ms.law.version}` : '-'}</dd></div>
 		<div><dt>Abort lines</dt><dd data-testid="ms-summary-aborts">Absolute always; scaled {d.control.scaled_aborts ? 'on' : 'off, flagged only'}</dd></div>
 	</dl>

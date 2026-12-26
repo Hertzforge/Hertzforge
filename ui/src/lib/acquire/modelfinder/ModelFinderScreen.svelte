@@ -7,7 +7,7 @@
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import RunRecordEditor from '../RunRecordEditor.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import type { ScreenState } from '../screen/screen.svelte';
 	import FinderArticle from './FinderArticle.svelte';
@@ -43,7 +43,7 @@
 	{:else if section === 'article'}<FinderArticle {finder} />
 	{:else if section === 'tests'}<FinderTests {finder} />
 	{:else if section === 'levels'}<FinderLevels {finder} />
-	{:else}<RunRecordEditor acq={finder} kept="The setup, the channel table, the log, every burst's results and the model are still kept." />{/if}
+	{:else}<RunRecord host={finder} kept="The setup, the channel table, the log, every burst's results and the model are still kept." />{/if}
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}

@@ -376,6 +376,7 @@ const MODULES = {
 			await fillId(a, 'mimo-fs', 4096);
 			await a.locator('#mc-npts').selectOption('1024');
 			await fillId(a, 'mimo-frames_per_loop', 8);
+			await section(a, 'identification');
 			await fillId(a, 'mimo-frames', 32);
 			await fillId(a, 'mimo-noise_frames', 16);
 			await section(a, 'schedule');

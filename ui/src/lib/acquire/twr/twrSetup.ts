@@ -313,8 +313,8 @@ export const TWR_SECTIONS: { id: TwrSetupSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
 	{ id: 'reference', label: 'Reference' },
 	{ id: 'identification', label: 'Identification' },
-	{ id: 'control', label: 'Control' },
 	{ id: 'schedule', label: 'Schedule' },
+	{ id: 'control', label: 'Control' },
 	{ id: 'limits', label: 'Limits' },
 	{ id: 'record', label: 'Run Record' }
 ];
@@ -359,7 +359,7 @@ export function twrItemKey(item: Pick<ReportItem, 'field' | 'channel'> & { reaso
 	}
 	if (BY_REASON[item.reason]) return BY_REASON[item.reason];
 	if (item.channel !== undefined && item.channel !== null) return 'station.channels';
-	return 'title';
+	return 'setup';
 }
 
 export function twrByKey(items: { field?: string | null; channel?: number | null; reason: string; message: string }[]): FieldErrors {
@@ -374,12 +374,12 @@ export function twrByKey(items: { field?: string | null; channel?: number | null
 /** The section a key belongs to. */
 export function twrSectionOf(key: string): TwrSetupSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(title|reference|prep|section|pads|acquisition)(\.|$)/.test(key)) return 'reference';
+	if (/^(reference|prep|section|pads|acquisition)(\.|$)/.test(key)) return 'reference';
 	if (/^identification(\.|$)/.test(key)) return 'identification';
 	if (/^(law|control|inverse|correction)(\.|$)/.test(key)) return 'control';
 	if (/^(schedule|run|adaptation)(\.|$)/.test(key)) return 'schedule';
 	if (/^(limits|feasibility)(\.|$)/.test(key)) return 'limits';
-	if (/^(metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
+	if (/^(title|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
 	return 'reference';
 }
 

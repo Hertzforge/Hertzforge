@@ -413,19 +413,19 @@ try {
 	for (let k = 0; k < 8 && !wentUp; k++) {
 		await until(a, 'the play judged', async (p) => (await runState(p)) !== 'running' || (await ownOn(p, 'act-iterate')), 120_000);
 		if ((await runState(a)) !== 'running') break;
-		if (await ownOn(a, 'act-rung_up')) {
-			await tid(a, 'act-rung_up').click();
+		if (await ownOn(a, 'act-level-up')) {
+			await tid(a, 'act-level-up').click();
 			wentUp = true;
 		} else await tid(a, 'act-iterate').click();
 	}
 	if (wentUp) await until(a, 'the second rung', async (p) => /^Rung 2 of 3/.test(await text(p, 'run-rung')), 20_000);
 	check('the first rung passes and the operator goes up a rung', wentUp, `${await runState(a)}; ${await text(a, 'run-rung')}`);
-	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-rung_down'), 20_000);
+	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-level-down'), 20_000);
 	await shot(a, 'manual_second_rung');
-	await tid(a, 'act-rung_down').click();
+	await tid(a, 'act-level-down').click();
 	await until(a, 'the first rung again', async (p) => /^Rung 1 of 3/.test(await text(p, 'run-rung')), 20_000);
 	check('Rung Down takes the run back to the first rung between plays', /^Rung 1 of 3, -12 dB/.test(await text(a, 'run-rung')), await text(a, 'run-rung'));
-	check('Rung Down is not offered at the first rung', (await attr(a, 'act-rung_down', 'aria-disabled')) === 'true');
+	check('Rung Down is not offered at the first rung', (await attr(a, 'act-level-down', 'aria-disabled')) === 'true');
 	const plotsDrawn = async (p) =>
 		p.locator('[data-testid="page-view"] [data-testid="plot-body"]').evaluateAll((els) =>
 			els.map((e) => ({ q: e.dataset.quantity, drawn: !e.querySelector('p.empty') && e.querySelectorAll('[data-testid="plot-pane"], .tables > *').length > 0 }))

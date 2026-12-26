@@ -109,7 +109,7 @@
 			<h2 id="msine-gd-title">Guards on Any Law</h2>
 			<span class="aq-sub">Held whatever the law answers.</span>
 			<span class="aq-spacer"></span>
-			<button class="btn sm ghost" disabled={locked} onclick={usual}>Usual Values</button>
+			<button class="btn sm ghost" disabled={locked} onclick={usual} title="Put every setting back to its usual value">Defaults</button>
 		</div>
 		<div class="aq-fields">
 			{#each GUARDS as g (g.key)}

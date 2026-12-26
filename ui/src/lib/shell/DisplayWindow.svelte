@@ -8,7 +8,6 @@
 	import { isMac } from '$lib/platform';
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import RunBar from '$lib/acquire/RunBar.svelte';
 	import RunView from '$lib/acquire/RunView.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import MimoRunView from '$lib/acquire/mimo/views/MimoRunView.svelte';
@@ -23,7 +22,6 @@
 	import TwrRunView from '$lib/acquire/twr/TwrRunView.svelte';
 	import ExplorerRunView from '$lib/acquire/explorer/ExplorerRunView.svelte';
 	import RecorderRunView from '$lib/acquire/recorder/RecorderRunView.svelte';
-	import { runBandsOf, runGeometryOf } from '$lib/acquire/mimo/runFrame';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
@@ -63,10 +61,8 @@
 	const acq = $derived(app.acquire);
 	const display = $derived(app.display);
 	const testName = $derived(mimoRun ? 'MIMO Random' : shockRun ? 'Classical Shock' : srsRun ? 'SRS' : sineRun ? 'Sine' : mixedRun ? 'Mixed Mode' : twrRun ? 'TWR' : explorerRun ? 'Explorer' : recorderRun ? 'Recorder' : mimoShockRun ? 'MIMO Shock' : mimoSineRun ? 'MIMO Sine' : mimoMixedRun ? 'MIMO Mixed Mode' : mimoTwrRun ? 'MIMO TWR' : 'Random');
-	/** The test types on the test screen's frame: one header line, and their run's own dock. */
-	const framed = $derived(sineRun || mixedRun || shockRun || srsRun || twrRun || explorerRun || recorderRun || mimoShockRun || mimoSineRun || mimoMixedRun || mimoTwrRun);
-	const framedHost = $derived(mimoTwrRun ? mimoTwr : mimoMixedRun ? mimoMixed : mimoSineRun ? mimoSine : mimoShockRun ? mimoShock : shockRun ? shock : srsRun ? srs : twrRun ? twr : explorerRun ? explorer : recorderRun ? recorder : mixedRun ? mixed : sine);
-	const framedScreen = $derived(mimoTwrRun ? app.mimoTwrViews : mimoMixedRun ? app.mimoMixedViews : mimoSineRun ? app.mimoSineViews : mimoShockRun ? app.mimoShockViews : shockRun ? app.shockViews : srsRun ? app.srsViews : twrRun ? app.twrViews : explorerRun ? app.explorerViews : recorderRun ? app.recorderViews : mixedRun ? app.mixedViews : app.sineViews);
+	const framedHost = $derived(mimoRun ? mimo : mimoTwrRun ? mimoTwr : mimoMixedRun ? mimoMixed : mimoSineRun ? mimoSine : mimoShockRun ? mimoShock : shockRun ? shock : srsRun ? srs : twrRun ? twr : explorerRun ? explorer : recorderRun ? recorder : mixedRun ? mixed : sine);
+	const framedScreen = $derived(mimoRun ? views : mimoTwrRun ? app.mimoTwrViews : mimoMixedRun ? app.mimoMixedViews : mimoSineRun ? app.mimoSineViews : mimoShockRun ? app.mimoShockViews : shockRun ? app.shockViews : srsRun ? app.srsViews : twrRun ? app.twrViews : explorerRun ? app.explorerViews : recorderRun ? app.recorderViews : mixedRun ? app.mixedViews : app.sineViews);
 	const pageName = $derived(mimoRun ? views.page.name : shockRun ? app.shockViews.page.name : srsRun ? app.srsViews.page.name : sineRun ? app.sineViews.page.name : mixedRun ? app.mixedViews.page.name : twrRun ? app.twrViews.page.name : explorerRun ? app.explorerViews.page.name : recorderRun ? app.recorderViews.page.name : mimoShockRun ? app.mimoShockViews.page.name : mimoSineRun ? app.mimoSineViews.page.name : mimoMixedRun ? app.mimoMixedViews.page.name : mimoTwrRun ? app.mimoTwrViews.page.name : display.page.name);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
@@ -171,16 +167,12 @@
 	</header>
 	{#if randomRun}
 		<ScreenHeader {acq} name="Random" {abortKeys} compact ends={acq.isLive && !display.cardInView('run')} />
-	{:else if framed}
-		<ScreenHeader acq={framedHost} name={testName} {abortKeys} compact ends={framedHost.isLive && !framedScreen.cardInView('run')} />
 	{:else}
-		<div class="top">
-			<RunBar acq={mimo} onoverride={() => {}} {abortKeys} compact />
-		</div>
+		<ScreenHeader acq={framedHost} name={testName} {abortKeys} compact ends={framedHost.isLive && !framedScreen.cardInView('run')} />
 	{/if}
-	<div class="body" class:screen={randomRun || framed}>
+	<div class="body">
 		{#if mimoRun}
-			<MimoRunView {views} compact onpopout={(id) => app.openDisplayWindow(id, 'mimo_random')} geometry={runGeometryOf(mimo.setup, mimo.status)} bands={runBandsOf(mimo.status)} diagnostics={mimo.law?.diagnostics ?? []} limits={mimo.heldCheck} model={mimo.model} />
+			<MimoRunView {mimo} {views} compact {abortKeys} onpopout={(id) => app.openDisplayWindow(id, 'mimo_random')} />
 		{:else if shockRun}
 			<ShockRunView {shock} views={app.shockViews} compact {abortKeys} onpopout={(id) => app.openDisplayWindow(id, 'shock')}>
 			</ShockRunView>
@@ -265,19 +257,11 @@
 		gap: var(--sp-2);
 	}
 
-	.top {
-		padding: var(--sp-2) var(--sp-3) 0;
-	}
-
 	.body {
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
-		padding: var(--sp-2) var(--sp-3) var(--sp-3);
-		overflow: hidden;
-	}
-
-	.body.screen {
 		padding: 6px 6px 4px var(--sp-3);
+		overflow: hidden;
 	}
 </style>

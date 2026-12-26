@@ -5,6 +5,7 @@
 	 * carries an Off switch with its own words ("No clip"). Errors and warnings are words with a
 	 * symbol beside the field, never a color alone.
 	 */
+	import FindingMark from '$lib/forms/FindingMark.svelte';
 	import { parseNumber } from '$lib/forms/params';
 
 	interface Props {
@@ -133,9 +134,9 @@
 		{#if compact && (invalid || warnings.length)}
 			<span class="cellmark" title={[...errors, ...warnings].join('\n')} aria-hidden="true">
 				{#if invalid}
-					<svg viewBox="0 0 14 14" width="12" height="12"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /><path d="M5 5l4 4M9 5l-4 4" stroke="var(--status-fail-text)" stroke-width="1.7" stroke-linecap="round" /></svg>
+					<FindingMark level="error" size={12} />
 				{:else}
-					<svg viewBox="0 0 14 14" width="12" height="12"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+					<FindingMark level="warning" size={12} />
 				{/if}
 			</span>
 		{/if}
@@ -144,13 +145,13 @@
 		<ul class="msg" id="{id}-msg" class:visually-hidden={compact} aria-live="polite">
 			{#each errors as m, i (i)}
 				<li class="err">
-					<svg viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /><path d="M5 5l4 4M9 5l-4 4" stroke="var(--status-fail-text)" stroke-width="1.7" stroke-linecap="round" /></svg>
+					<FindingMark level="error" />
 					<span class="visually-hidden">Error:</span>{m}
 				</li>
 			{/each}
 			{#each warnings as m, i (i)}
 				<li class="warn">
-					<svg viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+					<FindingMark level="warning" />
 					<span class="visually-hidden">Warning:</span>{m}
 				</li>
 			{/each}
@@ -251,7 +252,7 @@
 		line-height: 1.35;
 	}
 
-	.msg svg {
+	.msg :global(svg) {
 		flex: none;
 		transform: translateY(1px);
 	}
@@ -264,7 +265,7 @@
 		color: var(--text-2);
 	}
 
-	.warn svg {
+	.warn :global(svg) {
 		color: var(--amber-2);
 	}
 

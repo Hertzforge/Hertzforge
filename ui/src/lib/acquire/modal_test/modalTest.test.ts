@@ -218,7 +218,7 @@ describe('modal test setup', () => {
 		expect(modalItemKey({ reason: 'out_of_range', field: 'config.shaker.drives[1].level_vrms' })).toBe('shaker.drives.1.level_vrms');
 		expect(modalSectionOf('impact.force_window')).toBe('excitation');
 		expect(modalSectionOf('roving.points')).toBe('roving');
-		expect(modalSectionOf('capture.run_name')).toBe('capture');
+		expect(modalSectionOf('capture.run_name')).toBe('record');
 		expect(modalSectionOf('block')).toBe('acquisition');
 		expect(modalSections('shaker').find((s) => s.id === 'excitation')?.label).toBe('Shaker');
 	});

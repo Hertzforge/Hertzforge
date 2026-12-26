@@ -42,6 +42,7 @@
 			<div class="row">
 				<input id="project-path" use:focused bind:value={typed} class="field mono" data-testid="project-path" placeholder={p.asking === 'save' ? '/path/to/project.hforge' : '/path/to/file'} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Escape' && (p.asking = null)} />
 				<button class="btn primary sm" type="submit" disabled={!typed.trim() || p.busy !== null}>{VERBS[p.asking]}</button>
+				<button class="btn ghost sm" type="button" onclick={() => (p.asking = null)}>Cancel</button>
 			</div>
 		</form>
 	{/if}

@@ -720,13 +720,12 @@ try {
 	await tid(a, 'setup-save-go').click();
 	await until(a, 'the setup saved', async (p) => (await text(p, 'setup-origin')).includes('Bracket Life A'), 30_000);
 	await tid(a, 'proceed-to-run').click();
-	await tid(a, 'act-apply').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	await tid(a, 'act-start').click();
 	await until(a, 'the prediction', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'mimo-predict', 'data-phase')) === 'awaiting_review', 120_000);
 	await tid(a, 'predict-engage-go').click();
 	await until(a, 'the end of the test', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 120_000);
-	await tid(a, 'to-model-store').click();
+	await tid(a, 'model-show-store').click();
 	await fill(tid(a, 'model-store-path'), path.join(SERVICE_ROOT, 'models-bracket-by-hand'));
 	await fill(tid(a, 'store-design'), 'Bracket by Hand');
 	await fill(tid(a, 'store-serial'), 'SN 3');

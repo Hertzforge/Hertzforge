@@ -10,7 +10,6 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import RunRecordEditor from '../RunRecordEditor.svelte';
 	import { MAX_CONTROLS, MAX_DRIVES, MAX_LIMITS, setControl, setInputRole, type MtwrInputRole } from './mtwrSetup';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 
@@ -159,7 +158,6 @@
 		</div>
 		<Findings items={errs('channels').map((message) => ({ level: 'error' as const, message }))} />
 	</section>
-	<RunRecordEditor acq={mt} kept="The setup, the channel table, the log, the reference set's digest, the identification, the prediction, every play's results and the law's calls are still kept." />
 </div>
 
 <style>

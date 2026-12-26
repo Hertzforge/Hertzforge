@@ -41,8 +41,8 @@ describe('the Explorer setup draft', () => {
 		// a clause with no document is said before anything is sent, on the record's section
 		bare.record.clause = '4.2';
 		expect(localErrors(bare)['specification.document']).toEqual(['Name the document this clause is from.']);
-		expect(['operator', 'article', 'notes', 'specification.document', 'record.streams'].map(explorerSectionOf)).toEqual(['capture', 'capture', 'capture', 'capture', 'capture']);
-		expect(EXPLORER_SECTIONS.find((s) => s.id === 'capture')?.label).toBe('Run Record');
+		expect(['operator', 'article', 'notes', 'specification.document', 'record.streams'].map(explorerSectionOf)).toEqual(['record', 'record', 'record', 'record', 'record']);
+		expect(EXPLORER_SECTIONS.find((s) => s.id === 'record')?.label).toBe('Run Record');
 		// a draft saved before the record existed reads back with it
 		const old = { ...defaultExplorerSetup() } as Partial<ReturnType<typeof defaultExplorerSetup>>;
 		delete old.record;
@@ -108,10 +108,10 @@ describe('the Explorer setup draft', () => {
 		expect(explorerItemKey({ reason: 'out_of_range', field: 'metadata[0].key' })).toBe('metadata');
 		for (const reason of ['no_drive_channel', 'extra_drive_channels', 'no_input_channel']) expect(explorerItemKey({ reason })).toBe('station.channels');
 		expect(explorerSectionOf('station.channels')).toBe('station');
-		expect(explorerSectionOf('capture.run_name')).toBe('capture');
-		expect(explorerSectionOf('metadata')).toBe('capture');
-		for (const k of ['band_hz', 'start_hz', 'max_drive_vpk', 'slew.drive_db_per_s', 'display.nfft', 'acquisition.fs_hz', 'steps.fine_db', 'title']) expect(explorerSectionOf(k)).toBe('test');
-		expect(EXPLORER_SECTIONS.map((s) => s.id)).toEqual(['station', 'test', 'capture']);
+		expect(explorerSectionOf('capture.run_name')).toBe('record');
+		expect(explorerSectionOf('metadata')).toBe('record');
+		for (const k of ['band_hz', 'start_hz', 'max_drive_vpk', 'slew.drive_db_per_s', 'display.nfft', 'acquisition.fs_hz', 'steps.fine_db']) expect(explorerSectionOf(k)).toBe('test');
+		expect(EXPLORER_SECTIONS.map((s) => s.id)).toEqual(['station', 'test', 'record']);
 		expect(explorerByKey([{ reason: 'safe_stop_budget', field: 'slew.drive_db_per_s', message: 'm' }, { reason: 'safe_stop_budget', field: 'slew.drive_db_per_s', message: 'm' }])).toEqual({ 'slew.drive_db_per_s': ['m'] });
 	});
 

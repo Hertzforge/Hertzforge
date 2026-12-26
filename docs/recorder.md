@@ -128,9 +128,9 @@ At 12,800 Hz with a block of 2048, Hann and decimation 1: lines every 6.25 Hz, 8
 5000 Hz; 8 averages are complete 0.72 s after start, 16 after 1.36 s. The summary shows the
 service's own numbers for the setup as it stands.
 
-## Run Records
+## Run Record
 
-- **Title:** the run's name.
+- **Test title:** the run's name.
 - **Run folder:** a plain name, under the program's local data folder (the folder named by
   `HERTZFORGE_DATA_ROOT`, else `Hertzforge_Data` in your home folder). A name already taken gets the
   first free `<name>-<n>`, so no run writes over another. The run's state names the folder from start

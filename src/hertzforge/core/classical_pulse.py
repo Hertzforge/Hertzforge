@@ -517,7 +517,7 @@ def suggest_pulse(time: ArrayLike, acceleration: ArrayLike,
     from it by `measure_pulse`.
 
     A starting point for a reading that has no nominal yet, as the app's
-    Pulse Check opens on a record; the nominal a test is judged against
+    Check Pulse opens on a record; the nominal a test is judged against
     is the one its document states, never one read off the record being
     judged.
 

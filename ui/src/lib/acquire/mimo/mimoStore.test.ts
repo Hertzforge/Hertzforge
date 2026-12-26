@@ -238,7 +238,7 @@ describe('the MIMO Random store', () => {
 		const channels = () => (sent.filter((s) => s.method === 'mimo_random.setup').at(-1)!.params.setup as { channels: Record<string, unknown> }).channels;
 		expect('reference_limits' in channels()).toBe(false);
 		expect(mimo.fieldWarnings['channels.reference_limits']).toEqual([said]);
-		expect(mimo.counts.channels.warnings).toBe(1);
+		expect(mimo.counts.limits.warnings).toBe(1);
 		mimo.holdMotions(true);
 		await mimo.checkSetup();
 		expect(channels().reference_limits).toEqual({ sha256, abort_margin_db: 3 });
@@ -262,7 +262,7 @@ describe('the MIMO Random store', () => {
 		await mimo.checkSetup();
 		expect(mimo.fieldWarnings['channels.virtual_limits.0']).toEqual([under]);
 		expect(mimo.fieldWarnings['channels.virtual_limits.1']).toEqual([far]);
-		expect(mimo.counts.channels.warnings).toBe(2);
+		expect(mimo.counts.limits.warnings).toBe(2);
 		expect(mimo.setupErrorCount).toBe(0);
 	});
 
@@ -296,6 +296,42 @@ describe('the MIMO Random store', () => {
 		mimo.status = { ...mimo.status!, state: 'finished', phase: 'stopped' } as MimoStatus;
 		expect(mimo.primary).toBe('apply');
 		expect(mimo.actions.apply.enabled).toBe(true);
+	});
+
+	it('offers New Run once a run has ended, for the setup that run had and no other', async () => {
+		const { acq, mimo, sent } = await screen();
+		await acq.claim();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		acq.baseRows = JSON.parse(JSON.stringify(acq.rows)) as ChannelRow[];
+		mimo.held = { runId: 'm-0001', key: mimo.key };
+		mimo.status = { ...(mimo.status ?? {}), run_id: 'm-0001', state: 'running', phase: 'full_level' } as MimoStatus;
+		expect(mimo.actions.reset.visible).toBe(false);
+		mimo.status = { ...mimo.status!, state: 'finished', phase: 'stopped' } as MimoStatus;
+		expect(mimo.actions.reset).toEqual({ visible: true, enabled: true, reason: null });
+		// Edited since, or another screen's: applying it would replace the run's setup without a word.
+		const before = sent.length;
+		mimo.setup.schedule.full_level_s += 1;
+		expect(mimo.actions.reset.reason).toMatch(/^The setup changed/);
+		mimo.held = null;
+		expect(mimo.actions.reset.reason).toMatch(/^The run had another setup/);
+		expect(await mimo.reset()).toBe(false);
+		expect(sent.slice(before).filter((s) => s.method === 'mimo_random.setup')).toEqual([]);
+	});
+
+	it('says in the Run card what a hold waits for, whoever has control', async () => {
+		const { mimo } = await screen();
+		const at = (phase: string, more: object = {}) => {
+			mimo.status = { ...(mimo.status ?? {}), run_id: 'm-0001', state: 'review', phase, prediction: null, ...more } as MimoStatus;
+			return mimo.reviewWords;
+		};
+		expect(mimo.isController).toBe(false);
+		expect(at('awaiting_review')).toBe('Identification passed. Nothing drives at test level until you proceed.');
+		expect(at('gate_failed')).toMatch(/^A gate failed/);
+		expect(at('prediction_exceeded')).toMatch(/more than its ceiling/);
+		expect(at('awaiting_review', { prediction: { drives_pass: false } })).toMatch(/more than its ceiling/);
+		// the stored model's own card says what its check waits for
+		expect(at('model_check')).toBeNull();
 	});
 
 	it("sends the run record's words with the setup, and sizes an hour of its streams", async () => {

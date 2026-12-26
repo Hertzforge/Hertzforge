@@ -600,13 +600,13 @@ export function sineByKey(items: { field?: string | null; channel?: number | nul
 /** The section a key belongs to. */
 export function sineSectionOf(key: string): SineSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(title|profile)(\.|$)/.test(key)) return 'profile';
+	if (/^profile(\.|$)/.test(key)) return 'profile';
 	if (/^(test|acquisition\.fs_hz)(\.|$)/.test(key)) return 'test';
 	if (/^identification\.(trust_coherence|trust_h_floor_frac)$/.test(key)) return 'control';
 	if (/^(schedule|identification)(\.|$)/.test(key)) return 'schedule';
 	if (/^(law|control|acquisition)(\.|$)/.test(key)) return 'control';
 	if (/^(limits|cola|feasibility)(\.|$)/.test(key)) return 'limits';
-	if (/^(operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	return 'profile';
 }
 

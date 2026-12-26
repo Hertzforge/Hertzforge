@@ -821,7 +821,7 @@ QUANTITY = Param('predicted', 'Quantity', 'enum', default='asd', options=(
     Option('transmissibility', 'Transmissibility')))
 PEAKS = Param('peaks', 'Peaks: "Hz, level, Q, band low, band high" per line (Q and band '
               'optional)', 'string', default='')
-UNIT = Param('unit', 'Unit of the quantity (g for g²/Hz; blank for a transmissibility)',
+UNIT = Param('unit', 'Unit of the quantity, as g for g²/Hz (blank: a transmissibility)',
              'string', default='')
 LEVEL = Param('level_db', 'Input level predicted at (not for a transmissibility)', 'number',
               default=0.0, unit='dB', step=1.0)

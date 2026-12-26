@@ -100,7 +100,7 @@
 			<button class="btn sm ghost" disabled={locked || labels.length < 2} onclick={copyToAll} data-testid="mmix-ref-copy-all">Copy This Table to All</button>
 		</div>
 		{#key qi}
-			<ProfileEditor acq={host} heading={`Floor PSD at ${labels[qi]}`} sub="Breakpoints at full level, with this control's alarm and abort bands." rowBands={false} unit={`${r.unit}²/Hz`} fileName="Floor Profile" titleHint={mmixTitle(d)} />
+			<ProfileEditor acq={host} heading={`Floor PSD at ${labels[qi]}`} sub="Breakpoints at full level, with this control's alarm and abort bands." rowBands={false} unit={`${r.unit}²/Hz`} fileName="Floor Profile" />
 		{/key}
 		<section class="aq-panel" aria-labelledby="mmix-pairs" data-testid="mmix-ref-pairs">
 			<div class="aq-head"><h2 id="mmix-pairs">Between the Controls</h2><span class="aq-sub">One squared coherence and one phase for every pair. A coherence of 0 makes the controls independent.</span></div>

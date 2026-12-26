@@ -280,11 +280,11 @@ def overload(project: Any, params: dict[str, Any]) -> list[dict]:
 
 CURVE = Param('source', 'Curve', 'enum', options_from='objects:frf|spectrum')
 CURVE_RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
-NEAR = Param('near', 'Near, 0 for the tallest peak', 'number', default=0.0, min=0.0, step=1.0,
+NEAR = Param('near', 'Near (0: the tallest peak)', 'number', default=0.0, min=0.0, step=1.0,
              unit='Hz')
-BAND_LOW = Param('low', 'Band from, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+BAND_LOW = Param('low', 'Band from (0: none)', 'number', default=0.0, min=0.0, step=1.0,
                  unit='Hz')
-BAND_HIGH = Param('high', 'Band to, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+BAND_HIGH = Param('high', 'Band to (0: none)', 'number', default=0.0, min=0.0, step=1.0,
                   unit='Hz')
 
 
@@ -353,7 +353,7 @@ def half_power(project: Any, params: dict[str, Any]) -> list[dict]:
 
 OPERATIONS = (
     Operation(
-        id='project.rms_check', title='RMS Check', workspace='signals',
+        id='project.rms_check', title='Check RMS', workspace='signals',
         summary='One record of an autospectrum against the time history it came '
                 'from: the RMS from the area under the spectrum beside the record\'s '
                 'own, and the gap in dB.',
@@ -366,7 +366,7 @@ OPERATIONS = (
         params=(HISTORY, RANGES, RECORD), outputs=('spectrum', 'reading'),
         run=time_statistics),
     Operation(
-        id='project.overload', title='Overload', workspace='signals',
+        id='project.overload', title='Check Overload', workspace='signals',
         summary='Each channel of a time history against the range its linked channel '
                 'table gives it: the headroom over its largest peak, its samples on '
                 'the rail, and that peak at the next level of the test. Channel 0 '

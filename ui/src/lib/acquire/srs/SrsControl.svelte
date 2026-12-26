@@ -70,7 +70,7 @@
 			<h2 id="rc-guards">Guards</h2>
 			<span class="aq-sub">Every field starts at the service's usual value.</span>
 			<span class="aq-spacer"></span>
-			<button class="btn ghost sm" onclick={usual} disabled={locked}>Usual Values</button>
+			<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 		</div>
 		<p class="aq-lead">The core holds every law to these, whichever law it is. A law gives a gain for each component, finite and above zero; the core caps it where a limit channel needs room, synthesizes the drive and checks it in volts before it plays.</p>
 		<div class="aq-fields">

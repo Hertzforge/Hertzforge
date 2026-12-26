@@ -33,6 +33,15 @@ describe('the home view', () => {
 		expect(target[2]).toBeCloseTo(0.72, 9);
 		expect(position[1]).toBeLessThan(0);
 	});
+
+	it('stands farther from a few bars, whose names take the same room', () => {
+		const from = (n: number) => {
+			const { position, target } = homeCamera(n, n);
+			return Math.hypot(...position.map((at, i) => at - target[i])) / n;
+		};
+		expect(from(2) / from(4)).toBeCloseTo(2, 9);
+		expect(from(12) / from(4)).toBeCloseTo(1, 9);
+	});
 });
 
 describe('instances and labels', () => {

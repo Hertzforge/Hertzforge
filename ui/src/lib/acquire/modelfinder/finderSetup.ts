@@ -332,8 +332,8 @@ export function keyOf(item: Pick<ReportItem, 'field' | 'channel'>, rows: Channel
 }
 
 export function finderSectionOf(key: string): FinderSection {
-	if (/^(operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
-	if (/^(title|identity)(\.|$)/.test(key)) return 'article';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
+	if (/^identity(\.|$)/.test(key)) return 'article';
 	if (/^(series|estimation)(\.|$)/.test(key)) return 'tests';
 	if (/^(levels|seed|law)(\.|$)/.test(key)) return 'levels';
 	return 'channels';

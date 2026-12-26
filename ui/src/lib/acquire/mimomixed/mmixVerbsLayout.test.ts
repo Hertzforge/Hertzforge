@@ -93,7 +93,7 @@ describe('words', () => {
 
 	it("says a refusal's detail in words, naming channels by the table", () => {
 		const names = { channel: (c: number) => `ch ${c}`, part: (id: string) => (id === 't1' ? 'Tone 1' : id) };
-		expect(mmixRefusalFacts('wrong_state', { state: 'review', phase: 'gate_failed' }, names)).toEqual(['The run is waiting for review: coherence gate not passed, waiting for you']);
+		expect(mmixRefusalFacts('wrong_state', { state: 'review', phase: 'gate_failed' }, names)).toEqual(['The run is holding for review: coherence gate not passed, waiting for you']);
 		expect(mmixRefusalFacts('override_not_needed', { holds: 'prediction_exceeded' }, names)[0]).toMatch(/prediction is over a drive ceiling/);
 		expect(mmixRefusalFacts('not_a_rung', { levels_db: [-6, -3, 0] }, names)).toEqual(['The levels of the schedule: -6 dB, -3 dB, 0 dB']);
 		expect(mmixRefusalFacts('budget_cannot_fit', { drive: 5, time_s: 2, need_v: 3.2, ceiling_v: 3 }, names)).toEqual(['Drive ch 5 needs 3.2 V against its 3 V ceiling at 2 s']);

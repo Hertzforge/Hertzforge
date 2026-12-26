@@ -10,6 +10,7 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import { clock } from '../words';
 	import ShockControl from './ShockControl.svelte';
@@ -21,7 +22,7 @@
 	import ShockStandard from './ShockStandard.svelte';
 	import ShockSummary from './ShockSummary.svelte';
 	import ShockTrains from './ShockTrains.svelte';
-	import { runChannels, SHOCK_SECTIONS, type ShockSection } from './shockSetup';
+	import { runChannels, SHOCK_SECTIONS, shockTitle, type ShockSection } from './shockSetup';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 
 	interface Props {
@@ -84,8 +85,10 @@
 		<ShockControl {shock} />
 	{:else if section === 'limits'}
 		<ShockLimits {shock} />
-	{:else}
+	{:else if section === 'trains'}
 		<ShockTrains {shock} />
+	{:else}
+		<RunRecord host={shock} titleHint={shockTitle(shock.setup)} kept="The setup, the channel table, the log and every pulse's results are still kept." />
 	{/if}
 {/snippet}
 

@@ -1,12 +1,12 @@
 <script lang="ts">
 	/**
 	 * A test screen's one header line: the way back to the test types, the test's name, its Setup
-	 * and Run steps, the run's state (its reason on hover), the clock and the level, who holds
+	 * and Run steps (with Predict between them on a test that holds for its prediction), the run's state (its reason on hover), the clock and the level, who holds
 	 * control, and the way to Configure (the station). Stop and Abort join it only while a run is live and the
 	 * Run card is out of view, so they are always in reach.
 	 */
 	import type { Snippet } from 'svelte';
-	import type { RunBarHost } from '../actions';
+	import type { RunBarHost, ScreenStep } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import SeatControls from '$lib/agent/SeatControls.svelte';
@@ -20,8 +20,10 @@
 		/** The test's name. */
 		name: string;
 		/** The step on show; null in a window with no steps (another monitor's). */
-		step?: 'setup' | 'run' | null;
+		step?: ScreenStep | null;
 		onsetup?: () => void;
+		/** Show the prediction; absent on a test with no such step. */
+		onpredict?: (() => void) | null;
 		onrun?: () => void;
 		/** Why the Run step waits, or null. */
 		runWhy?: string | null;
@@ -41,7 +43,7 @@
 		/** The test's name, for the keyboard to land on. */
 		heading?: HTMLElement | null;
 	}
-	let { acq, name, step = null, onsetup, onrun, runWhy = null, onleave = null, onconfigure = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
+	let { acq, name, step = null, onsetup, onpredict = null, onrun, runWhy = null, onleave = null, onconfigure = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
 
 	const run = $derived(acq.run);
 	const frame = $derived(acq.frame);
@@ -86,6 +88,12 @@
 	const seatFeed = agentSeatFeed();
 </script>
 
+{#snippet arrow()}
+	<li aria-hidden="true" class="arrow">
+		<svg viewBox="0 0 12 12" width="10" height="10"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+	</li>
+{/snippet}
+
 <header class="head" data-testid="screen-header">
 	<div class="where">
 		{#if onleave}
@@ -102,12 +110,18 @@
 				<li>
 					<button class="step" class:on={step === 'setup'} aria-current={step === 'setup' ? 'step' : undefined} data-testid="flow-setup" onclick={() => onsetup?.()}><span class="n">1</span>Setup</button>
 				</li>
-				<li aria-hidden="true" class="arrow">
-					<svg viewBox="0 0 12 12" width="10" height="10"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				</li>
+				{#if onpredict}
+					{@render arrow()}
+					<li>
+						<button class="step" class:on={step === 'predict'} aria-current={step === 'predict' ? 'step' : undefined} data-testid="flow-predict" onclick={() => onpredict()}>
+							<span class="n">2</span>Predict{#if run?.state === 'review'}<span class="wait" role="img" aria-label="waiting for you"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><rect x="1.5" y="1" width="2.4" height="8" rx="0.6" fill="currentColor" /><rect x="6.1" y="1" width="2.4" height="8" rx="0.6" fill="currentColor" /></svg></span>{/if}
+						</button>
+					</li>
+				{/if}
+				{@render arrow()}
 				<li>
 					<button class="step" class:on={step === 'run'} aria-current={step === 'run' ? 'step' : undefined} data-testid="flow-run" aria-disabled={step !== 'run' && !!runWhy} title={step !== 'run' && runWhy ? runWhy : undefined} onclick={() => (step === 'run' ? null : onrun?.())}>
-						<span class="n">2</span>Run{#if liveDot}<span class="dot" aria-label="running"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg></span>{/if}
+						<span class="n">{onpredict ? 3 : 2}</span>Run{#if liveDot}<span class="dot" aria-label="running"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg></span>{/if}
 					</button>
 				</li>
 			</ol>
@@ -213,9 +227,11 @@
 		gap: var(--sp-1);
 	}
 
+	/* Never narrower than the chip and one number: the line wraps rather than run under the seat. */
 	.state {
 		flex: 1;
 		gap: var(--sp-3);
+		min-width: min-content;
 	}
 
 	.back {
@@ -299,6 +315,11 @@
 
 	.step[aria-disabled='true'] {
 		cursor: default;
+	}
+
+	.wait {
+		display: inline-flex;
+		color: var(--blue-2);
 	}
 
 	.dot {

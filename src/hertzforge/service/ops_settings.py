@@ -58,9 +58,11 @@ PASS = Param('kind', 'Filter', 'enum', default='low-pass', setting='filtering.ki
              options=(Option('low-pass', 'Low-pass'), Option('high-pass', 'High-pass'),
                       Option('band-pass', 'Band-pass')))
 LOW = Param('low', 'Low edge', 'number', default=10.0, unit='Hz', min=0.0, step=10.0,
-            setting='filtering.low')
+            setting='filtering.low',
+            shown_with=('kind', 'high-pass', 'band-pass'))
 HIGH = Param('high', 'High edge', 'number', default=1000.0, unit='Hz', min=0.0,
-             step=10.0, setting='filtering.high')
+             step=10.0, setting='filtering.high',
+             shown_with=('kind', 'low-pass', 'band-pass'))
 ORDER = Param('order', 'Order', 'integer', default=4, min=1, max=12, step=1,
               setting='filtering.order')
 FILTER_KEEP = Param('keep', 'Add the filtered record (else the preview)', 'boolean',

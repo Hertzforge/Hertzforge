@@ -2,7 +2,7 @@
  * One window's MIMO run views: the layout's pages, the page this window shows, the run's status,
  * and the feed that keeps this window's subscription equal to what the page on screen draws.
  *
- * The pages are the four views (matrix grid, error heatmap, drives and FRF, geometry); the
+ * The pages are whole views (matrix grid, error heatmap, error spread, drives and FRF, geometry); the
  * operator adds, removes and renames them during a run, and opens one in a window of its own for
  * another monitor. Each window asks the service for its own page only (`MimoFeed`), so a page
  * that is removed or switched away from stops costing anything at once. The layout is saved per
@@ -18,6 +18,7 @@ import { MimoFeed } from '$lib/acquire/display/mimoFeed.svelte';
 import {
 	defaultMimoLayout,
 	MAX_MIMO_PAGES,
+	MIMO_PAGE_KINDS,
 	MIMO_PAGE_WORDS,
 	mimoLayoutFromSaved,
 	mimoLayoutToSaved,
@@ -26,6 +27,9 @@ import {
 	type MimoPageSpec,
 	type MimoPlotSpec
 } from '$lib/acquire/display/mimoLayout';
+import * as docks from '../../screen/dock';
+import type { DockHost, ViewPagesHost } from '../../screen/dock';
+import type { CardKind, Dock } from '../../screen/types';
 import { revealControl, shownWindow } from '$lib/viz/matrixGrid';
 import { gridSettings, pagePlots, type PageContext } from './pages';
 import { withModel } from '../../model/model';
@@ -78,7 +82,9 @@ function write(storage: Storage | null, key: string, value: string) {
 	}
 }
 
-export class MimoViewsState {
+export class MimoViewsState implements DockHost, ViewPagesHost {
+	/** The kinds of page the tabs' `+` offers. */
+	readonly pageKinds = MIMO_PAGE_KINDS.map((id) => ({ id, words: MIMO_PAGE_WORDS[id] }));
 	readonly control: ServiceClient;
 	readonly feed: MimoFeed;
 	private readonly opts: MimoViewsOptions;
@@ -215,6 +221,10 @@ export class MimoViewsState {
 		return true;
 	}
 
+	movePage(id: string, by: -1 | 1): void {
+		docks.stepPage(this.layout.pages, id, by);
+	}
+
 	removePage(id: string): boolean {
 		if (!this.canRemovePage) return false;
 		const i = this.layout.pages.findIndex((p) => p.id === id);
@@ -261,6 +271,40 @@ export class MimoViewsState {
 		const shown = revealControl(this.labels, shownWindow(s.window, s.off), position);
 		this.patch(id, { window: { ...s.window, offset: shown.offset } });
 		this.selectPage(id);
+	}
+
+	// =========================================================================================
+	// The dock
+
+	get dock(): Dock {
+		return this.layout.dock;
+	}
+
+	setDockSide(side: Dock['side']): void {
+		docks.setSide(this.dock, side);
+	}
+
+	setDockSize(px: number): void {
+		docks.setSize(this.dock, px);
+	}
+
+	setCardOpen(kind: CardKind, open: boolean): void {
+		const c = docks.cardOf(this.dock, kind);
+		if (c) c.open = open;
+	}
+
+	showCard(kind: CardKind, shown: boolean): void {
+		const c = docks.cardOf(this.dock, kind);
+		if (c) c.shown = shown;
+	}
+
+	moveCard(kind: CardKind, index: number): void {
+		docks.moveCard(this.dock, kind, index);
+	}
+
+	/** The card is in view in this window. Its pages are whole views, so a card is only ever in the dock. */
+	cardInView(kind: CardKind): boolean {
+		return docks.inDock(this.dock, kind);
 	}
 
 	// =========================================================================================

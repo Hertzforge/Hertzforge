@@ -13,7 +13,7 @@
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import ShockSchedule from '../shock/ShockSchedule.svelte';
 	import { clock } from '../words';
-	import SrsRecord from './SrsRecord.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import SrsControl from './SrsControl.svelte';
 	import SrsEnvelope from './SrsEnvelope.svelte';
 	import SrsIdentification from './SrsIdentification.svelte';
@@ -23,7 +23,7 @@
 	import SrsSummary from './SrsSummary.svelte';
 	import SrsSynthesis from './SrsSynthesis.svelte';
 	import SrsTarget from './SrsTarget.svelte';
-	import { runChannels, SRS_SECTIONS, type SrsSection } from './srsSetup';
+	import { runChannels, SRS_SECTIONS, srsTitle, type SrsSection } from './srsSetup';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 
 	interface Props {
@@ -91,7 +91,7 @@
 	{:else if section === 'limit_channels'}
 		<SrsLimitChannels {srs} />
 	{:else}
-		<SrsRecord {srs} />
+		<RunRecord host={srs} titleHint={srsTitle(srs.setup)} kept="The setup, the channel table, the log, the target, the synthesis, the identification and every pulse's results are still kept." />
 	{/if}
 {/snippet}
 

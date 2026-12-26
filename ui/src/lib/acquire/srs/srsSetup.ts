@@ -462,8 +462,8 @@ export const SRS_SECTIONS: { id: SrsSection; label: string }[] = [
 	{ id: 'target', label: 'Target' },
 	{ id: 'synthesis', label: 'Synthesis' },
 	{ id: 'envelope', label: 'Envelope' },
-	{ id: 'schedule', label: 'Schedule' },
 	{ id: 'identification', label: 'Identification' },
+	{ id: 'schedule', label: 'Schedule' },
 	{ id: 'control', label: 'Control' },
 	{ id: 'limits', label: 'Limits' },
 	{ id: 'limit_channels', label: 'Limit Channels' },
@@ -512,7 +512,7 @@ export function srsByKey(items: { field?: string | null; channel?: number | null
 /** The section a key belongs to. */
 export function srsSectionOf(key: string): SrsSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(title|target|bands)(\.|$)/.test(key)) return 'target';
+	if (/^(target|bands)(\.|$)/.test(key)) return 'target';
 	if (/^(synthesis|acquisition)(\.|$)/.test(key)) return 'synthesis';
 	if (/^envelope(\.|$)/.test(key)) return 'envelope';
 	if (/^(schedule|spacing)(\.|$)/.test(key)) return 'schedule';
@@ -520,7 +520,7 @@ export function srsSectionOf(key: string): SrsSection {
 	if (/^(law|control)(\.|$)/.test(key)) return 'control';
 	if (/^(limits|feasibility)(\.|$)/.test(key)) return 'limits';
 	if (/^limit_channels(\.|$)/.test(key)) return 'limit_channels';
-	if (/^(metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
+	if (/^(title|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
 	return 'target';
 }
 

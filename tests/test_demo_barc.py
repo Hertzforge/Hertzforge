@@ -306,7 +306,7 @@ def test_every_part_has_a_color_of_its_own():
 def test_the_solved_example_is_the_studys_barc():
     """About 15 s: the study's 59 modes to 10 kHz at 1 % damping and their
     projections; the study's response specification follows from them in
-    the app (Compute Modal Responses, Expand, Convert to Specification)."""
+    the app (Compute Modal Responses, Expand, Make Specification)."""
     solved = barc.solid_project(solved=True)
     shapes = solved['BARC Modes']
     assert shapes.num_shapes == 59 and int(np.sum(shapes.frequency < 1.0)) == 6

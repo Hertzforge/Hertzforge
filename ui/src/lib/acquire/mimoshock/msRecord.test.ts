@@ -110,8 +110,8 @@ describe("a MIMO Shock run's record", () => {
 		expect(ms.wire.record).toEqual({ streams: true });
 		expect(ms.recordChannels).toBe(ms.rows.filter((r) => r.enabled).length);
 		expect(ms.recordRateHz).toBe(ms.setup.acquisition.fs_hz);
-		// the record's findings belong with the channels, where the panel is
-		expect(msSectionOf('specification.document')).toBe('channels');
+		// the record's findings are on the section that edits it
+		expect(msSectionOf('specification.document')).toBe('record');
 		ms.setup.record.clause = '4.2';
 		expect(localErrors(ms.setup)['specification.document']).toEqual(['Name the document this clause is from.']);
 	});

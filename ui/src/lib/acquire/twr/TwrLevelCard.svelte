@@ -32,7 +32,7 @@
 	const pred = $derived(status?.prediction ?? null);
 	const id = $derived(status?.identification ?? null);
 	const trip = $derived(status?.end?.trip ?? null);
-	const rungWords = $derived(status?.rung !== null && status?.rung !== undefined && status.levels_db ? `rung ${status.rung + 1} of ${status.levels_db.length}` : null);
+	const rungWords = $derived(status?.rung !== null && status?.rung !== undefined && status.levels_db ? `level ${status.rung + 1} of ${status.levels_db.length}` : null);
 </script>
 
 <section class="levelcard" class:compact aria-label="Level" data-testid="twr-level-card">

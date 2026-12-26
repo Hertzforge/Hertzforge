@@ -11,7 +11,6 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import MsineRecord from './MsineRecord.svelte';
 	import { MAX_CONTROLS, MAX_DRIVES, setControl } from './msineSetup';
 	import type { MimoSineStore } from './msineStore.svelte';
 
@@ -86,7 +85,6 @@
 		{/if}
 	</section>
 
-	<MsineRecord {ms} />
 </div>
 
 <style>

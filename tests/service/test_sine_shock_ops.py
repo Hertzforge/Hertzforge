@@ -421,7 +421,7 @@ def test_detect_is_refused_on_a_record_a_file_cut_into_captures():
     assert not project['H'].shocks
 
 
-# ---- Pulse Check, Stroke, SRS Synthesis ------------------------------------------------------
+# ---- Check Pulse, Stroke, Synthesize to an SRS ------------------------------------------------------
 
 @pytest.mark.parametrize('shape,edge', [('sawtooth', 0.0005), ('trapezoid', 0.001)])
 def test_pulse_check_opens_on_the_shape_it_was_asked_for(shape, edge):
@@ -455,7 +455,7 @@ def test_an_edge_of_zero_means_one_thing_in_pulse_check_and_generate(shape):
     assert made['edge'] == pytest.approx(0.0005)
     labels = {next(p for p in OPS[op_id].params if p.name == 'edge').label
               for op_id in ('project.generate_signal', 'project.pulse_check')}
-    assert labels == {'Edge, 0 for a twentieth of the duration'}
+    assert labels == {'Edge (0: a twentieth of the duration)'}
 
 
 def test_a_force_rating_with_no_moving_mass_says_so():
@@ -677,7 +677,7 @@ def _action_rows(project, name):
 
 def test_shocks_is_drawn_as_its_form_opens_and_shock_window_opens_on_the_first_window():
     """Shocks asks nothing, so it is drawn as it opens and has no Apply: its windows are there
-    to be dragged at one click. Shock Window, the typed way in, opens on the first window as
+    to be dragged at one click. Mark Shock, the typed way in, opens on the first window as
     it stands, on the record's own clock, so running it unchanged moves nothing."""
     origin = 10.0
     project, t = _three_marked(origin)

@@ -202,19 +202,19 @@
 		<div class="bar" role="toolbar" aria-label="Fit">
 			<button class="btn sm" data-testid="fit-find" onclick={findMode} disabled={fit.busy !== null}>Find Mode</button>
 			<button class="btn primary sm" data-testid="fit-confirm" onclick={confirm} disabled={fit.busy !== null}>Confirm Mode</button>
-			<div class="seg" role="radiogroup" aria-label="Mode indicator" data-testid="fit-indicator">
+			<div class="aq-seg sm" role="radiogroup" aria-label="Mode indicator" data-testid="fit-indicator">
 				{#each INDICATORS as [value, label, title] (value)}
 					<button type="button" role="radio" data-testid="fit-indicator-{value}" {title}
-						aria-checked={(s.indicator ?? 'cmif') === value} class:on={(s.indicator ?? 'cmif') === value}
+						aria-checked={(s.indicator ?? 'cmif') === value}
 						disabled={fit.busy !== null} onclick={() => fit.showIndicator(value)}>{label}</button>
 				{/each}
 			</div>
 			<!-- one set holds one kind of mode, so the kind is chosen before the first confirm -->
-			<div class="seg" role="radiogroup" aria-label="Mode kind" data-testid="fit-kind">
+			<div class="aq-seg sm" role="radiogroup" aria-label="Mode kind" data-testid="fit-kind">
 				{#each KINDS as [value, label, title] (label)}
 					<button type="button" role="radio" data-testid="fit-kind-{label.toLowerCase()}"
 						title={s.modes.length ? `${title}. Take back the confirmed modes to change the kind: one set holds one kind` : title}
-						aria-checked={(s.complex ?? false) === value} class:on={(s.complex ?? false) === value}
+						aria-checked={(s.complex ?? false) === value}
 						disabled={fit.busy !== null || s.modes.length > 0} onclick={() => fit.fitComplex(value)}>{label}</button>
 				{/each}
 			</div>
@@ -223,14 +223,16 @@
 				<button class="btn ghost sm" data-testid="fit-refine" onclick={() => fit.refine()} disabled={fit.busy !== null}>Refine</button>
 			{/if}
 			{#if s.modes.length}
-				<label class="toggle" title="Draw the residual's own {(s.indicator ?? 'cmif').toUpperCase()}: what is left after the confirmed modes, the curve Find Mode hunts">
-					<input type="checkbox" data-testid="fit-residual" checked={s.residual ?? false} onchange={(e) => fit.showResidual(e.currentTarget.checked)} disabled={fit.busy !== null} />
+				<label class="aq-switch" title="Draw the residual's own {(s.indicator ?? 'cmif').toUpperCase()}: what is left after the confirmed modes, the curve Find Mode hunts">
+					<input type="checkbox" role="switch" data-testid="fit-residual" checked={s.residual ?? false} onchange={(e) => fit.showResidual(e.currentTarget.checked)} disabled={fit.busy !== null} />
+					<span class="track" aria-hidden="true"><span class="thumb"></span></span>
 					Residual
 				</label>
 			{/if}
 			{#if s.shapes && s.modes.length}
-				<label class="toggle" title={SAVED_TITLE}>
-					<input type="checkbox" data-testid="fit-saved-set" checked={s.saved_set ?? false} onchange={(e) => fit.showSavedSet(e.currentTarget.checked)} disabled={fit.busy !== null} />
+				<label class="aq-switch" title={SAVED_TITLE}>
+					<input type="checkbox" role="switch" data-testid="fit-saved-set" checked={s.saved_set ?? false} onchange={(e) => fit.showSavedSet(e.currentTarget.checked)} disabled={fit.busy !== null} />
+					<span class="track" aria-hidden="true"><span class="thumb"></span></span>
 					Saved Set
 				</label>
 			{/if}
@@ -264,6 +266,8 @@
 			<SpectrumPane
 				view={s.view}
 				minHeight={320}
+				scaleToggle
+				scaleOf="project.fit_modes"
 				marker={s.pending.frequency}
 				guides={crossings}
 				marks={modeLines}
@@ -350,30 +354,6 @@
 
 	.sep {
 		flex: 1;
-	}
-
-	.seg {
-		display: flex;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg button {
-		height: 22px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
 	}
 
 	.readout {
@@ -539,13 +519,6 @@
 		font-size: var(--text-xs);
 	}
 
-	.toggle {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-	}
 
 	.icon {
 		background: none;

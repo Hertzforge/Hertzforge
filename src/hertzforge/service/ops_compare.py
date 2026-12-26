@@ -36,7 +36,7 @@ SECOND = Param('second', 'Second PSD', 'enum', options_from='objects:psd')
 # the level the run was at, as the report states it: -6 for a run at -6 dB, which
 # the comparison lifts by 6 dB. The field took that 6 and a -6 typed there sank the
 # run 6 dB further (Brandon, 2026-11-18)
-LEVEL = Param('level', 'Test level (blank detects it)', 'string', default='', unit='dB')
+LEVEL = Param('level', 'Test level (blank: detected)', 'string', default='', unit='dB')
 
 TIME = v.axis('Time', 's', 'linear')
 #: the points a time trace is drawn with, every extreme kept
@@ -259,7 +259,7 @@ def spec_lines_out(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 COMBINE = Param('combine', 'Combine lines', 'integer', default=1, min=1, max=64, step=1)
-DOF = Param('dof', 'DOF per line (0 reads the PSD\'s own)', 'number', default=0.0, min=0.0,
+DOF = Param('dof', 'DOF per line (0: the PSD\'s own)', 'number', default=0.0, min=0.0,
             step=10.0)
 
 
@@ -341,20 +341,25 @@ STRATEGY = Param('strategy', 'Strategy', 'enum', default='average',
                  options=tuple(Option(key, label) for key, label in (
                      ('average', 'Average'), ('weighted', 'Weighted'),
                      ('maximum', 'Maximum'), ('minimum', 'Minimum'))))
-WEIGHTS = Param('weights', 'Weights (weighted only)', 'string', default='')
+WEIGHTS = Param('weights', 'Weights', 'string', default='',
+                shown_with=('strategy', 'weighted'))
 BANDS = tuple(Option(key, label) for key, label in (
     ('warning', 'Spec alarm limits'), ('abort', 'Spec abort limits'), ('db', 'dB band')))
 COMPOSITE_BAND = Param('composite_band', 'Composite band', 'enum', default='warning',
                        options=BANDS)
 COMPOSITE_LOW = Param('composite_low', 'Composite band, below', 'number', default=-3.0,
-                      unit='dB', min=-40.0, max=0.0, step=0.5)
+                      unit='dB', min=-40.0, max=0.0, step=0.5,
+                      shown_with=('composite_band', 'db'))
 COMPOSITE_HIGH = Param('composite_high', 'Composite band, above', 'number', default=3.0,
-                       unit='dB', min=0.0, max=40.0, step=0.5)
+                       unit='dB', min=0.0, max=40.0, step=0.5,
+                       shown_with=('composite_band', 'db'))
 INDIVIDUAL_BAND = Param('individual_band', 'Channel band', 'enum', default='db', options=BANDS)
 INDIVIDUAL_LOW = Param('individual_low', 'Channel band, below', 'number', default=-6.0,
-                       unit='dB', min=-40.0, max=0.0, step=0.5)
+                       unit='dB', min=-40.0, max=0.0, step=0.5,
+                       shown_with=('individual_band', 'db'))
 INDIVIDUAL_HIGH = Param('individual_high', 'Channel band, above', 'number', default=6.0,
-                        unit='dB', min=0.0, max=40.0, step=0.5)
+                        unit='dB', min=0.0, max=40.0, step=0.5,
+                        shown_with=('individual_band', 'db'))
 
 
 CONTROL_TABLE = Param('table', 'Channel table (blank: every channel that pairs)', 'enum',
@@ -618,7 +623,7 @@ BEFORE = Param('before', 'Before', 'enum', options_from='objects:frf|spectrum')
 AFTER = Param('after', 'After', 'enum', options_from='objects:frf|spectrum')
 SIGNATURE_RECORD = Param('record', 'Record (of the one before)', 'integer', default=1, min=1,
                          step=1)
-MODES = Param('modes', 'Modes (blank finds them)', 'string', default='', unit='Hz')
+MODES = Param('modes', 'Modes (blank: found)', 'string', default='', unit='Hz')
 FIND = Param('find', 'Peaks found', 'integer', default=2, min=1, max=20, step=1)
 FREQUENCY_LIMIT = Param('frequency_limit', 'Frequency, either way', 'number', default=5.0,
                         unit='%', min=0.0, max=100.0, step=1.0)
@@ -865,7 +870,8 @@ SRS_POINT = Param('record', 'Measured record', 'integer', default=1, min=1, step
 RULE = Param('rule', 'Rule', 'enum', default='share',
              options=(Option('share', 'Share inside'), Option('above_lower', 'All above lower')))
 PERCENT = Param('percent', 'Share inside', 'number', default=90.0, unit='%', min=0.0, max=100.0,
-                step=5.0)
+                step=5.0,
+                shown_with=('rule', 'share'))
 LIMITS = Param('limits', 'Judge against the requirement\'s limits', 'boolean', default=True)
 INNER_LOW = Param('inner_low', 'Inner band, below', 'number', default=-1.5, unit='dB',
                   min=-40.0, max=0.0, step=0.5)
@@ -873,9 +879,11 @@ INNER_HIGH = Param('inner_high', 'Inner band, above', 'number', default=3.0, uni
                    max=40.0, step=0.5)
 OUTER = Param('outer', 'Outer band', 'boolean', default=False)
 OUTER_LOW = Param('outer_low', 'Outer band, below', 'number', default=-3.0, unit='dB',
-                  min=-40.0, max=0.0, step=0.5)
+                  min=-40.0, max=0.0, step=0.5,
+                  shown_with=('outer', True))
 OUTER_HIGH = Param('outer_high', 'Outer band, above', 'number', default=6.0, unit='dB', min=0.0,
-                   max=40.0, step=0.5)
+                   max=40.0, step=0.5,
+                   shown_with=('outer', True))
 
 
 def _edge(name: str, role: str, x: np.ndarray, target: np.ndarray, db: Any) -> dict:
@@ -1070,7 +1078,7 @@ SEGMENTS = Param('segments', 'Segments (start end kind [name]; ...)', 'string', 
                  unit='s')
 TAPER = Param('taper_percent', 'Taper', 'number', default=10.0, unit='%', min=0.0, max=100.0,
               step=5.0)
-BAND_LOW = Param('band_low', 'Test band, low (0 judges every line)', 'number', default=0.0,
+BAND_LOW = Param('band_low', 'Test band, low (0: every line judged)', 'number', default=0.0,
                  unit='Hz', min=0.0, step=1.0)
 BAND_HIGH = Param('band_high', 'Test band, high', 'number', default=0.0, unit='Hz', min=0.0,
                   step=10.0)
@@ -1080,7 +1088,7 @@ VARIANCE = Param('variance_percent', 'Mean square, over', 'number', default=10.0
                  min=0.0, max=1000.0, step=1.0)
 ENVELOPE = Param('envelope_db', 'Envelope, either way', 'number', default=1.0, unit='dB',
                  min=0.1, max=40.0, step=0.5)
-WINDOW = Param('window', 'Envelope window (0 is one percent of the record)', 'number',
+WINDOW = Param('window', 'Envelope window (0: one percent of the record)', 'number',
                default=0.0, unit='s', min=0.0, step=0.1)
 SRS_BELOW = Param('srs_low', 'Shock SRS, below', 'number', default=-6.0, unit='dB', min=-40.0,
                   max=0.0, step=0.5)
@@ -1233,13 +1241,13 @@ OPERATIONS = (
                 'and the quieter dashed.',
         params=(FIRST, SECOND, *TWO_PICKS), outputs=('spectrum',), run=psd_overlay),
     Operation(
-        id='project.signal_to_noise', title='Signal to Noise (dB)', workspace='random',
+        id='project.signal_to_noise', title='Signal to Noise (SNR)', workspace='random',
         summary='The louder density over the quieter, line by line in dB: the louder less '
                 'the quieter, over the quieter.',
         params=(FIRST, SECOND, *TWO_PICKS), outputs=('spectrum', 'reading'),
         run=signal_to_noise),
     Operation(
-        id='project.rms_signal_to_noise', title='RMS Signal to Noise', workspace='random',
+        id='project.rms_signal_to_noise', title='RMS Signal to Noise (SNR)', workspace='random',
         summary='Each channel\'s signal over its noise across the whole band, from the RMS '
                 'of the two densities, against a floor.',
         params=(FIRST, SECOND, FLOOR, *TWO_PICKS), outputs=('reading',),

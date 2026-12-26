@@ -344,7 +344,7 @@ export function setModalMode(d: ModalDraft, mode: ModalMode, rows: ChannelRow[])
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type ModalSection = 'station' | 'dofs' | 'acquisition' | 'roving' | 'excitation' | 'capture';
+export type ModalSection = 'station' | 'dofs' | 'acquisition' | 'roving' | 'excitation' | 'record';
 
 export const MODAL_SECTIONS: { id: ModalSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
@@ -352,7 +352,7 @@ export const MODAL_SECTIONS: { id: ModalSection; label: string }[] = [
 	{ id: 'acquisition', label: 'Mode & Acquisition' },
 	{ id: 'roving', label: 'Roving' },
 	{ id: 'excitation', label: 'Impact' },
-	{ id: 'capture', label: 'Records' }
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /** The sections, the excitation one named for the mode. */
@@ -394,7 +394,7 @@ export function modalSectionOf(key: string): ModalSection {
 	if (/^dofs/.test(key)) return 'dofs';
 	if (/^roving(\.|$)/.test(key)) return 'roving';
 	if (/^(impact|shaker)(\.|$)/.test(key)) return 'excitation';
-	if (/^(capture|metadata|title|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'capture';
+	if (/^(capture|metadata|title|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
 	return 'acquisition';
 }
 

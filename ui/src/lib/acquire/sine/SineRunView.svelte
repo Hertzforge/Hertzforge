@@ -12,7 +12,7 @@
 	import type { RunOpen } from '../runOpen.svelte';
 	import SineLevelCard from './SineLevelCard.svelte';
 	import SineLiveParams from './SineLiveParams.svelte';
-	import SineRunVerbs from './SineRunVerbs.svelte';
+	import SineVerbs from '../verbs/SineVerbs.svelte';
 	import type { SineStore } from './sineStore.svelte';
 	import type { SineViewsState } from './sineViews.svelte';
 
@@ -61,7 +61,7 @@
 	}
 </script>
 
-{#snippet verbs()}<SineRunVerbs {sine} />{/snippet}
+{#snippet verbs()}<SineVerbs host={sine} />{/snippet}
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}

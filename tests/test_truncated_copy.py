@@ -9,7 +9,7 @@ Pinned: the copy against the run, field by field, on the plate's real
 controller files; importing the copy is importing the window; each
 stream on its own clock; the refusals; a stopped copy leaves nothing;
 and the two doors in the app — Save Truncated Copy in the import
-window, and File → Truncate Rattlesnake File.
+window, and Trim Run in the service.
 """
 
 import netCDF4

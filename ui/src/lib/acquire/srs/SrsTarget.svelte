@@ -48,11 +48,6 @@
 			<div class="aq-head"><h2 id="rt-title">Target</h2><span class="aq-sub">The shock response spectrum the control point should see at full level.</span></div>
 			<div class="aq-fields">
 				<div class="sel wide">
-					<label for="rt-name" class="lbl">Test title</label>
-					<input id="rt-name" class="field" bind:value={d.title} placeholder={srsTitle(d)} title="Follows the target and the bands until a title is typed" disabled={locked} aria-invalid={errs('title').length > 0} data-testid="srs-title" />
-					<Findings items={errs('title').map((message) => ({ level: 'error' as const, message }))} />
-				</div>
-				<div class="sel wide">
 					<span class="lbl" id="rt-kind-l">Target</span>
 					<div class="aq-seg" role="radiogroup" aria-labelledby="rt-kind-l">
 						<button type="button" role="radio" aria-checked={t.kind === 'breakpoints'} disabled={locked} onclick={() => (t.kind = 'breakpoints')} data-testid="srs-target-breakpoints">Breakpoints</button>

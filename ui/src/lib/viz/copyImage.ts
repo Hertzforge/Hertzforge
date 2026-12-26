@@ -29,6 +29,42 @@ export async function copyCanvas(
 	}
 }
 
+/** Canvases one under another, as the page shows a map over its axis. */
+export function stacked(parts: readonly HTMLCanvasElement[]): HTMLCanvasElement {
+	const out = document.createElement('canvas');
+	out.width = Math.max(...parts.map((c) => c.width));
+	out.height = parts.reduce((h, c) => h + c.height, 0);
+	const ctx = out.getContext('2d');
+	let y = 0;
+	for (const c of parts) {
+		ctx?.drawImage(c, 0, y);
+		y += c.height;
+	}
+	return out;
+}
+
+/** The properties a drawing's shapes and words are styled with, which its copy must carry itself. */
+const SVG_STYLE = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-anchor'];
+
+/** An SVG drawing copied as `copyCanvas` copies a canvas, drawn at twice its size. */
+export async function copySvg(svg: SVGSVGElement, background: string, name: string): Promise<'copied' | 'saved' | null> {
+	const copy = svg.cloneNode(true) as SVGSVGElement;
+	const from = [svg, ...svg.querySelectorAll('*')];
+	[copy, ...copy.querySelectorAll('*')].forEach((el, i) => {
+		const style = getComputedStyle(from[i]);
+		el.setAttribute('style', SVG_STYLE.map((p) => `${p}:${style.getPropertyValue(p)}`).join(';'));
+	});
+	copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+	const image = new Image();
+	image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+	await image.decode();
+	const canvas = document.createElement('canvas');
+	canvas.width = svg.clientWidth * 2;
+	canvas.height = svg.clientHeight * 2;
+	canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+	return copyCanvas(canvas, background, undefined, name);
+}
+
 /** The page's plot background, read from the theme. */
 export function plotBackground(from: Element): string {
 	return getComputedStyle(from).getPropertyValue('--bg-plot').trim() || getComputedStyle(from).backgroundColor || '#ffffff';
@@ -57,10 +93,16 @@ export interface Box {
 	bottom: number;
 }
 
+/** Where a canvas is on the page; one drawn only to be copied is nowhere on it, and stands at its own size. */
+export function shownBox(rect: Box & { width: number; height: number }, size: { width: number; height: number }): Box & { width: number; height: number } {
+	if (rect.width > 0 && rect.height > 0) return rect;
+	return { left: 0, top: 0, right: size.width, bottom: size.height, width: size.width, height: size.height };
+}
+
 /** The canvas flattened onto `background`, grown to hold what `over` names, with that drawn on it. */
 function flatten(canvas: HTMLCanvasElement, background: string, over?: Over): HTMLCanvasElement | null {
-	const shown = canvas.getBoundingClientRect();
-	const scale = shown.width > 0 ? canvas.width / shown.width : 1;
+	const shown = shownBox(canvas.getBoundingClientRect(), canvas);
+	const scale = canvas.width / shown.width;
 	const seen = over ? marksOver(over.roots) : [];
 	const bounds = over ? copyBounds(shown, seen, over.within.getBoundingClientRect()) : shown;
 	const flat = document.createElement('canvas');

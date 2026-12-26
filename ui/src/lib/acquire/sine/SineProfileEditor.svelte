@@ -60,11 +60,6 @@
 		<section class="aq-panel" aria-labelledby="np-title">
 			<div class="aq-head"><h2 id="np-title">Profile</h2><span class="aq-sub">The amplitude the control point should see at each frequency, at full level.</span></div>
 			<div class="aq-fields">
-				<div class="sel wide">
-					<label for="np-name" class="lbl">Test title</label>
-					<input id="np-name" class="field" bind:value={d.title} placeholder={sineTitle(d)} title="Follows the profile and the test until a title is typed" disabled={locked} aria-invalid={errs('title').length > 0} data-testid="sine-title" />
-					<Findings items={errs('title').map((message) => ({ level: 'error' as const, message }))} />
-				</div>
 				<div class="sel">
 					<label for="np-label" class="lbl">Profile name</label>
 					<input id="np-label" class="field" bind:value={p.label} disabled={locked} placeholder="Optional" data-testid="sine-profile-label" />
@@ -144,10 +139,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-	}
-
-	.sel.wide {
-		grid-column: span 2;
 	}
 
 	.lbl {

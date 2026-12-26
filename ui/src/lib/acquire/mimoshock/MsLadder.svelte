@@ -56,7 +56,7 @@
 				<span class="lbl" id="ms-mode-l">Firing</span>
 				<div class="aq-seg sm" role="radiogroup" aria-labelledby="ms-mode-l">
 					<button type="button" role="radio" aria-checked={d.schedule.mode === 'auto'} disabled={locked} onclick={() => (d.schedule.mode = 'auto')}>Automatic</button>
-					<button type="button" role="radio" aria-checked={d.schedule.mode === 'manual'} disabled={locked} onclick={() => (d.schedule.mode = 'manual')} data-testid="ms-manual">On Fire</button>
+					<button type="button" role="radio" aria-checked={d.schedule.mode === 'manual'} disabled={locked} onclick={() => (d.schedule.mode = 'manual')} data-testid="ms-manual">Manual</button>
 				</div>
 				<span class="aq-small aq-muted">{d.schedule.mode === 'auto' ? 'Each pulse fires once the time between pulses has passed.' : 'Each pulse waits for you to press Fire. The ladder still sets the level.'}</span>
 			</div>

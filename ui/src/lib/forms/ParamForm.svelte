@@ -5,6 +5,7 @@
 	 * decides when to run. Errors are words beside the field, never a color alone.
 	 */
 	import type { ParamDescriptor } from '$lib/protocol/types';
+	import FindingMark from './FindingMark.svelte';
 	import { optionsFor, parseNumber, rangeHint, validate, type ParamValues } from './params';
 
 	interface Props {
@@ -127,7 +128,7 @@
 		{@const tid = `${testidPrefix}-${p.name}`}
 		<div class="param" class:invalid={!!err} class:boolean={p.type === 'boolean'}>
 			{#if p.type === 'boolean'}
-				<label class="switch" for={id}>
+				<label class="aq-switch" for={id}>
 					<input
 						{id}
 						type="checkbox"
@@ -139,7 +140,7 @@
 					/>
 					<span class="track" aria-hidden="true"><span class="thumb"></span></span>
 					<span class="label">{p.label}</span>
-					<span class="state">{values[p.name] === true ? 'On' : 'Off'}</span>
+					<span class="word">{values[p.name] === true ? 'On' : 'Off'}</span>
 				</label>
 			{:else}
 				<label class="label" for={id}>
@@ -180,14 +181,13 @@
 				{:else if p.type === 'enum'}
 					{@const opts = optionsFor(p)}
 					{#if segmented(p)}
-						<div class="seg" role="radiogroup" aria-labelledby={id} {id} data-testid={tid}>
+						<div class="aq-seg" role="radiogroup" aria-labelledby={id} {id} data-testid={tid}>
 							{#each opts as o (o.value)}
 								<button
 									type="button"
 									role="radio"
 									data-testid="{tid}-{o.value}"
 									aria-checked={values[p.name] === o.value}
-									class:on={values[p.name] === o.value}
 									{disabled}
 									onclick={() => ((values[p.name] = o.value), (touched[p.name] = true))}>{o.label}</button
 								>
@@ -231,7 +231,7 @@
 			{/if}
 			<div class="err" id="{id}-err" aria-live="polite">
 				{#if err}
-					<svg viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M7 5.4v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+					<FindingMark level="error" />
 					{err}
 				{/if}
 			</div>
@@ -329,98 +329,31 @@
 		background: var(--bg-4);
 	}
 
-	.seg {
+	/* the choices share the field's width */
+	.param .aq-seg {
 		display: flex;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
 	}
 
-	.seg button {
+	.param .aq-seg button {
 		flex: 1;
-		height: 24px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
 	}
 
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
-	.switch {
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
+	.param .aq-switch {
 		height: var(--control-height);
 		margin-top: 18px;
-		cursor: pointer;
-		font-size: var(--text-sm);
 	}
 
-	.form.stack .switch {
+	.form.stack .aq-switch {
 		margin-top: 4px;
 	}
 
-	.switch input {
-		position: absolute;
-		opacity: 0;
-		width: 1px;
-		height: 1px;
-	}
-
-	.track {
-		position: relative;
-		flex: none;
-		width: 28px;
-		height: 16px;
-		background: var(--bg-4);
-		border: 1px solid var(--line-3);
-		border-radius: 9px;
-		transition: background var(--dur-fast) var(--ease);
-	}
-
-	.thumb {
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 10px;
-		height: 10px;
-		background: var(--text-2);
-		border-radius: 50%;
-		transition: transform var(--dur-fast) var(--ease);
-	}
-
-	.switch input:checked + .track {
-		background: var(--blue-2);
-		border-color: var(--blue-2);
-	}
-
-	.switch input:checked + .track .thumb {
-		transform: translateX(12px);
-		background: var(--text-on-accent);
-	}
-
-	.switch input:focus-visible + .track {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
-	}
-
-	.switch .label {
+	.aq-switch .label {
 		font-size: var(--text-sm);
 		color: var(--text-1);
 	}
 
-	.switch .state {
+	.aq-switch .word {
 		margin-left: auto;
-		font-size: var(--text-xs);
-		color: var(--text-3);
 	}
 
 	.err {
@@ -428,7 +361,7 @@
 		align-items: center;
 		gap: 4px;
 		min-height: 16px;
-		font-size: var(--text-2xs);
-		color: var(--amber-2);
+		font-size: var(--text-xs);
+		color: var(--amber-1);
 	}
 </style>

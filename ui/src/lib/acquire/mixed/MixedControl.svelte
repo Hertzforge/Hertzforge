@@ -207,7 +207,7 @@
 				<span class="aq-sub">The core holds each law to these, whichever law it is.</span>
 				<span class="aq-spacer"></span>
 				<button class="btn ghost sm" aria-expanded={guardsOpen} onclick={() => (guardsOpen = !guardsOpen)} data-testid="mixed-guards-open">{guardsOpen ? 'Hide' : 'Show'}</button>
-				<button class="btn ghost sm" onclick={usual} disabled={locked}>Usual Values</button>
+				<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 			</div>
 			{#if guardsOpen || guardFindings}
 				<h3>The Floor Law</h3>

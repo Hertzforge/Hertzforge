@@ -61,9 +61,9 @@ export const MTWR_PAGES: PulsePageSet<MtwrPageKind, MimoTwrQuantity> = {
 export const MTWR_SCREEN: PulseScreenSpec<MtwrPageKind, MimoTwrQuantity> = {
 	pages: MTWR_PAGES,
 	plots: [
-		['envelope', { words: 'Envelope', help: "Each control's measured record over its reference at the rung played, with the envelope's alarm and abort bands.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'], allWords: 'every control' }],
+		['envelope', { words: 'Envelope', help: "Each control's measured record over its reference at the level played, with the envelope's alarm and abort bands.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'], allWords: 'every control' }],
 		['response', { words: 'Response', help: "A control's or a monitor's measured record over its reference.", group: 'time', families: ['measured', 'reference'], allWords: 'every control' }],
-		['reference', { words: 'Reference', help: "A control's or a monitor's reference at the rung.", group: 'time', families: ['reference'], allWords: 'every control' }],
+		['reference', { words: 'Reference', help: "A control's or a monitor's reference at the level played.", group: 'time', families: ['reference'], allWords: 'every control' }],
 		['error', { words: 'Error', help: 'The last play\'s response less its reference.', group: 'time', families: ['measured'], allWords: 'every control' }],
 		['error_by_play', { words: 'Convergence', help: "Each control's rms error against the play, with the gate.", group: 'numbers', families: ['measured', 'tolerance'] }],
 		['drive', { words: 'Drive', help: 'Each drive as played, in volts.', group: 'time', families: ['drive'], allWords: 'every drive' }],

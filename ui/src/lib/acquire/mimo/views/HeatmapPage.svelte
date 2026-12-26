@@ -50,14 +50,14 @@
 <div class="heatpage" data-testid="mimo-heatmap-page">
 	<div class="tools" role="toolbar" aria-label="Error heatmap">
 		{#if offered}
-			<div class="seg" role="radiogroup" aria-label="What the map shows">
-				<button role="radio" aria-checked={mode === 'error'} class:on={mode === 'error'} onclick={() => views.patch(page.id, { mode: 'error' })}>Spectrum Error</button>
-				<button role="radio" aria-checked={mode === 'coherence'} class:on={mode === 'coherence'} onclick={() => views.patch(page.id, { mode: 'coherence' })}>Coherence Error</button>
+			<div class="aq-seg sm" role="radiogroup" aria-label="What the map shows">
+				<button role="radio" aria-checked={mode === 'error'} onclick={() => views.patch(page.id, { mode: 'error' })}>Spectrum Error</button>
+				<button role="radio" aria-checked={mode === 'coherence'} onclick={() => views.patch(page.id, { mode: 'coherence' })}>Coherence Error</button>
 			</div>
 		{/if}
-		<div class="seg" role="radiogroup" aria-label="Row order">
-			<button role="radio" aria-checked={s.order === 'setup'} class:on={s.order === 'setup'} data-testid="heat-order-setup" onclick={() => views.patch(page.id, { order: 'setup' })}>Setup Order</button>
-			<button role="radio" aria-checked={s.order === 'worst'} class:on={s.order === 'worst'} data-testid="heat-order-worst" onclick={() => views.patch(page.id, { order: 'worst' })}>Largest Error First</button>
+		<div class="aq-seg sm" role="radiogroup" aria-label="Row order">
+			<button role="radio" aria-checked={s.order === 'setup'} data-testid="heat-order-setup" onclick={() => views.patch(page.id, { order: 'setup' })}>Setup Order</button>
+			<button role="radio" aria-checked={s.order === 'worst'} data-testid="heat-order-worst" onclick={() => views.patch(page.id, { order: 'worst' })}>Largest Error First</button>
 		</div>
 		{#if worstCount && mode === 'error'}
 			<span class="counts num" data-testid="heat-counts">
@@ -85,29 +85,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--sp-2) var(--sp-4);
-	}
-
-	.seg {
-		display: inline-flex;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-		overflow: hidden;
-	}
-
-	.seg button {
-		padding: 4px 10px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		cursor: pointer;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		font-weight: var(--weight-strong);
-		background: var(--accent-weak);
-		box-shadow: inset 0 -2px 0 var(--accent);
 	}
 
 	.counts {

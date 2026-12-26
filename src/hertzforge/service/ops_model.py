@@ -493,7 +493,7 @@ OPERATIONS = (
         id='project.view_geometry', title='View Geometry', workspace='geometry', everywhere=True, summary='A geometry on its own: its nodes and elements.',
         params=(GEOMETRY,), outputs=('shape3d',), run=view_geometry),
     Operation(
-        id='project.group_properties', title='Element Group Properties',
+        id='project.group_properties', title='Set Element Group Properties',
         workspace='geometry',
         summary='What element groups are made of, for Solve Modes: a library '
                 'material or a custom one, and for plates a thickness. Every group '
@@ -519,7 +519,7 @@ OPERATIONS = (
         outputs=('reading', 'shape3d'), run=remove_internal_nodes,
         edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
-        id='project.element_groups', title='Element Groups', workspace='geometry',
+        id='project.element_groups', title='Show Element Groups', workspace='geometry',
         summary='A geometry\'s element groups: each one\'s name, what its elements are, '
                 'how many, and what it is made of.',
         params=(GEOMETRY,), outputs=('table',), run=element_groups),
