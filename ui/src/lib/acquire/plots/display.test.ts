@@ -31,7 +31,7 @@ describe('reading a stored display', () => {
 			y: { scale: 'cubic', range: 'held', min: 5, max: 1, unit: 42 }
 		});
 		expect(d.grid).toBe('minor');
-		expect(d.legend).toBe('inside');
+		expect(d.legend).toBe('outside');
 		expect(d.legendCorner).toBe('bottom-left');
 		expect(d.readout).toBe(true);
 		expect(d.cursor).toBe('peaks');

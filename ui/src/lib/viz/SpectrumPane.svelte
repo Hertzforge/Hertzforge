@@ -1901,7 +1901,7 @@
 	const ownFirst = $derived(named ? [...apartEntries.filter((e) => !isSource(e)), ...apartEntries.filter(isSource)] : apartEntries);
 	const listed = $derived(named && !listAll && ownFirst.length > LISTED ? ownFirst.slice(0, Math.max(FEW, ownFirst.filter((e) => !isSource(e)).length)) : ownFirst);
 	/**
-	 * A legend inside the plot with more entries than this folds to one line until opened: MIMO
+	 * A legend of a run's plot, or one inside a plot, with more entries than this folds to one line until opened: MIMO
 	 * Mixed's 24 entries covered the plot (HMI pass, 2026-12-14). Opened, it scrolls within the plot.
 	 */
 	const LEGEND_FOLD = 8;
@@ -1912,7 +1912,7 @@
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
 
-	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout) || !!view.groups?.length);
+	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout && !live) || !!view.groups?.length);
 
 	/** A note being dragged: where it is, as fractions of the plot area. */
 	let dragNote = $state<{ id: string; fx: number; fy: number } | null>(null);
@@ -1979,7 +1979,7 @@
 		{#if showTitle}
 			<h3 class="title">{view.title}</h3>
 		{/if}
-		{#if legend === 'outside' && readout}
+		{#if legend === 'outside' && readout && !live}
 		<div class="xread num" aria-live="off" class:active={xReadout !== null} class:linked={xReadout !== null && !cursorIsLocal}>
 			{#if view.link}
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
@@ -2101,11 +2101,17 @@
 			<span class="which" aria-live="off">{#if namedEntry}<b>{namedEntry.series.name}</b>{heldCurve !== null ? ', held' : ''}{:else}Or point at one; a click holds it.{/if}</span>
 		</div>
 	{/if}
-	<ul class="legend" aria-label="Legend">
+	{@const folds = live && legendFolds}
+	<ul class="legend" class:open={folds && legendOpen} aria-label="Legend" data-testid="spectrum-legend">
+		{#if live && readout}<li class="xline num" class:linked={xReadout !== null && !cursorIsLocal}>{view.x.label} <span class="xval">{xReadout ?? '-'}</span> {view.x.unit ?? ''}</li>{/if}
+		{#if folds}
+			<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
+			{#if !legendOpen}{@render limitsNamed()}{/if}
+		{/if}
 		{#each crowds as { what, all }, i (i)}
 			<li>{@render swatch(all[0])}<span class="name">{all.length} curves: {what}</span> <span class="style">{all[0].styleWords}</span></li>
 		{/each}
-		{#each listed as e (e.index)}
+		{#each folds && !legendOpen ? [] : listed as e (e.index)}
 			<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
 				{#if onlegend}
 					<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
@@ -2240,6 +2246,26 @@
 		padding: var(--sp-2) var(--sp-1) 0;
 		list-style: none;
 		font-size: var(--text-xs);
+	}
+
+	/* a run's plots are small and many: two rows, and the rest scrolls */
+	.live .legend {
+		gap: 0 var(--sp-3);
+		max-height: 42px;
+		padding: 2px var(--sp-2) 3px;
+		font-size: var(--text-2xs);
+	}
+
+	.live .legend.open {
+		max-height: 50%;
+	}
+
+	.live .legend .xline {
+		color: var(--text-2);
+	}
+
+	.legend .fold {
+		font-weight: var(--weight-strong);
 	}
 
 	/* named: nothing is cut or scrolled out of sight, and the plot keeps its height */
