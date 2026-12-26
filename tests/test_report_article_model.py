@@ -140,6 +140,24 @@ def test_the_typed_ceiling_and_what_the_levels_do_not_certify_are_told():
     assert 'does not certify any level as safe for another signal' in said['text']
 
 
+def test_a_model_with_a_typed_ceiling_and_reading_errors_has_both():
+    from hertzforge.io import article_model
+
+    climbed = article_model.read(GOLDEN / 'article_model_climb')
+    header = copy.deepcopy(climbed.header)
+    for level in header['levels']:
+        for found in level['resonances']:
+            found['f_error_hz'] = 1.0
+    header['content_hash'] = content_hash(header)
+    block = (GOLDEN / 'article_model_climb' / 'model.bin').read_bytes()
+    blocks = built(ArticleModel(header, block))
+    assert 'Ceiling typed by A. Person: ' in words(blocks)
+    (table,) = [b for b in blocks if b['kind'] == 'table' and 'Resonances' in b['caption']]
+    assert table['headers'][4:6] == ['Change', 'Smallest Change Told']
+    # 4 times the root sum square of two errors of 1 Hz, on 96 Hz: the 2 Hz are not told
+    assert table['rows'][1][4:6] == ['None told', '5.9%']
+
+
 def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
     from hertzforge.io import article_model
 

@@ -57,6 +57,9 @@ describe('the ceiling a person types for the article', () => {
 		const said = words(render(FinderEndCard, { props: { finder: finder(ended), opener: OPENER, modelOpener: OPENER } }).body);
 		expect(said).toContain('Ceiling typed by A. Person: 75% of the highest test, lowered to 60% by A. Person. Highest level played: 53.1%.');
 		expect(said).toContain('does not certify any level as safe for another signal');
+		// and beside it how far the resonances changed, with the smallest change told
+		expect(said).toContain('Resonance 1 fell 6.3% with level');
+		expect(said).toContain('The smallest change this measurement can tell there is 0.5%.');
 	});
 });
 
