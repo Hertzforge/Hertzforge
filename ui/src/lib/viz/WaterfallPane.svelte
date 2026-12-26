@@ -1099,14 +1099,13 @@
 	<div class="top">
 		<div class="toolbar" role="toolbar" aria-label="Waterfall display">
 			{#if view.quantities && onparams}
-				<div class="seg" role="radiogroup" aria-label="Quantity">
+				<div class="aq-seg sm" role="radiogroup" aria-label="Quantity">
 					<span class="lbl">Quantity</span>
 					{#each view.quantities as q (q.value)}
 						<button
 							role="radio"
 							data-testid="waterfall-quantity"
 							aria-checked={q.value === view.quantity}
-							class:on={q.value === view.quantity}
 							onclick={() => q.value !== view.quantity && onparams({ quantity: q.value, page: 1 })}
 							title="{formatCount(q.records)} records">{q.label}</button
 						>
@@ -1302,39 +1301,6 @@
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-md);
 		backdrop-filter: blur(6px);
-	}
-
-	.seg {
-		display: inline-flex;
-		flex-wrap: wrap;
-		max-width: 100%;
-		align-items: center;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg .lbl {
-		padding: 0 var(--sp-2) 0 var(--sp-1);
-		font-size: var(--text-xs);
-		color: var(--text-3);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
 	}
 
 	.note {

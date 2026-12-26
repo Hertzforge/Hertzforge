@@ -158,7 +158,7 @@
 				<span class="aq-sub">The core holds every law to these, whichever law it is.</span>
 				<span class="aq-spacer"></span>
 				<button class="btn ghost sm" aria-expanded={advanced} onclick={() => (advanced = !advanced)} data-testid="sine-guards-open">{advanced ? 'Hide' : 'Show'}</button>
-				<button class="btn ghost sm" onclick={usual} disabled={locked}>Usual Values</button>
+				<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 			</div>
 			<p class="aq-lead aq-small lead">A law gives one amplitude a tick, a number at or above zero. The core then limits how far it may move, keeps it under the limit channels and the drive ceiling, and stops the run when the law keeps failing.</p>
 			{#if advanced || guardFindings}

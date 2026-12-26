@@ -10295,7 +10295,7 @@ class Project(dict):
 
     def unindex_file(self, name: str) -> IndexEntry:
         """Take a file out of the data index (the report editor's
-        Insert, Remove from Index).
+        Insert, Detach File).
 
         For a document added by mistake, or one that no longer goes
         with the report. A file imported into the project leaves the

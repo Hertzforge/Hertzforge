@@ -534,7 +534,7 @@ def report_run_identity(project: Any, params: dict[str, Any]) -> list[dict]:
 def report_runs(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.report_runs`: repeat the report's Results for every run it
     does not draw on yet, each figure bound to that run's own objects
-    (`Project.report_runs`, Results for Every Run)."""
+    (`Project.report_runs`, Results for All Runs)."""
     name = params['report']
     lines = refusing(project.report_runs, name)
     return [v.reading(f'Results for every run of {name}',
@@ -629,7 +629,7 @@ def index_file(project: Any, params: dict[str, Any]) -> list[dict]:
 def unindex_file(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.unindex_file`: take a file out of the data index by the
     name the index prints, or its path when two share a name
-    (`Project.unindex_file`, Insert, Remove from Index)."""
+    (`Project.unindex_file`, Insert, Detach File)."""
     name = _words(params['file'])
     if not name:
         raise refused('name the file to take out of the index')
@@ -897,7 +897,8 @@ OPERATIONS = (
                       unit='%', min=0.0, step=1.0),
                 Param('rule', 'Decision rule', 'enum', default='any_line', options=(
                     Option('any_line', 'Any line'), Option('combined', 'Combined lines'))),
-                Param('combine', 'Lines combined', 'integer', default=1, min=1, step=1),
+                Param('combine', 'Lines combined', 'integer', default=1, min=1, step=1,
+                      shown_with=('rule', 'combined')),
                 Param('duration_run', 'Time at level', 'number', default=0.0, unit='s',
                       min=0.0, step=10.0)),
         outputs=('reading',), run=report_requirement, edits=True),
@@ -1010,7 +1011,7 @@ OPERATIONS = (
                 Param('value', 'Value', 'string', default='')),
         outputs=('table',), run=report_run_identity, edits=True),
     Operation(
-        id='project.report_runs', title='Results for Every Run', workspace='report',
+        id='project.report_runs', title='Results for All Runs', workspace='report',
         summary='Repeat the report\'s Results for every run it does not draw on yet, bound to '
                 'that run\'s own objects.',
         params=(REPORT,), outputs=('reading', 'table'), run=report_runs, edits=True),
@@ -1056,7 +1057,7 @@ OPERATIONS = (
                     Option('referenced', 'Referenced, kept in the archive')))),
         outputs=('table',), run=index_file, edits=True),
     Operation(
-        id='project.unindex_file', title='Remove from Index', workspace='report',
+        id='project.unindex_file', title='Detach File', workspace='report',
         summary='Take a file out of the data index, by the name the index prints.',
         params=(Param('file', 'File', 'string', default=''),),
         outputs=('table',), run=unindex_file, edits=True),

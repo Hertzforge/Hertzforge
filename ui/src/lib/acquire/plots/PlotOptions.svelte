@@ -286,7 +286,7 @@
 {#snippet seg<T extends string | number | null>(label: string, options: [T, string][], value: T, choose: (v: T) => void, testid = '')}
 	<div class="row">
 		<span class="lbl">{label}</span>
-		<div class="seg" role="radiogroup" aria-label={label} data-testid={testid || undefined}>
+		<div class="aq-seg sm" role="radiogroup" aria-label={label} data-testid={testid || undefined}>
 			{#each options as [v, words] (String(v))}
 				<button type="button" role="radio" aria-checked={value === v} onclick={() => choose(v)}>{words}</button>
 			{/each}
@@ -785,39 +785,6 @@
 		width: auto;
 		min-width: 110px;
 		justify-self: start;
-	}
-
-	.seg {
-		display: inline-flex;
-		flex-wrap: wrap;
-		justify-self: start;
-		padding: 2px;
-		background: var(--bg-1);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 7px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-		white-space: nowrap;
-		cursor: pointer;
-	}
-
-	.seg button[aria-checked='true'] {
-		color: var(--text-1);
-		font-weight: var(--weight-strong);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
-	.seg button:focus-visible {
-		outline: 1px solid var(--focus);
 	}
 
 	.pair {

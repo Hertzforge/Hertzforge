@@ -29,8 +29,8 @@ from .parsing import parse_id_runs, parse_optional_picks
 from .protocol import core_refusals, refused
 
 SOURCE = Param('source', 'Shape set', 'enum', options_from='verb:element_shapes')
-GROUPS = Param('groups', 'Element groups, blank for every solid group', 'string', default='')
-MODES = Param('modes', 'Modes, blank for all', 'string', default='')
+GROUPS = Param('groups', 'Element groups (blank: every solid group)', 'string', default='')
+MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 #: what each quantity is in, in SI: strain has no unit, stress is a pressure
 UNITS = {'strain': '', 'stress': 'Pa'}
 

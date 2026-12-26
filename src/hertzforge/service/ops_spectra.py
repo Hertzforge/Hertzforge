@@ -61,7 +61,7 @@ LEVEL = Param('level', 'Confidence', 'enum', default=0.9,
               options=(Option(0.9, '90 %'), Option(0.95, '95 %')))
 DOF = Param('dof', 'Equivalent DOF', 'number', default=0.0, min=0.0, max=1.0e6, step=1.0)
 BANDS = Param('per_octave', 'Spacing', 'enum', default=6, options=tuple(
-    Option(n, 'full octave' if n == 1 else f'1/{n} octave') for n in (1, 2, 3, 6, 12, 24)))
+    Option(n, 'Full octave' if n == 1 else f'1/{n} octave') for n in (1, 2, 3, 6, 12, 24)))
 TONE = Param('tone', 'Tone', 'string', default='')
 CONTROL = Param('control', 'Control channel', 'string', default='')
 SLOPE = Param('slope_tolerance', 'Slope within', 'number', default=0.3, unit='dB/oct',
@@ -536,7 +536,7 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     with core_refusals():
         banded = psd.to_octave(per_octave)
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
-    spacing = 'full octave' if per_octave == 1 else f'1/{per_octave} octave'
+    spacing = 'Full octave' if per_octave == 1 else f'1/{per_octave} octave'
     rows = [v.row('Spacing', spacing, None, 'info'),
             v.row('Bands', float(len(banded.abscissa)), '', 'info'),
             v.row('Grid', 'ANSI S1.11, base 10', None, 'info'),
@@ -777,7 +777,7 @@ def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
 
 RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
                       default='')
-RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
+RESYNTHESIZED_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
                   options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
 RESYNTHESIS = Param('resynthesis', 'Resynthesis', 'enum', default='set',

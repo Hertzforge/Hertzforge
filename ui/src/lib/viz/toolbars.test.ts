@@ -30,7 +30,7 @@ const PLOTS: [string, unknown, Record<string, unknown>, string[]][] = [
 	['spectrum', SpectrumPane, { scaleToggle: true, view: { view: 'spectrum', title: 'PSD', x, y, x_values: new Float32Array([1, 2]), series: [{ label: '1X+', role: 'measured', y: new Float32Array([1, 2]) }] } }, ['x-linear', 'x-log', 'y-linear', 'copy-image']],
 	['waterfall', WaterfallPane, { view: { view: 'waterfall', title: 'PSDs', x, z: y, records: ['1X+'], offsets: new Uint32Array([0, 2]), x_values: new Float32Array([1, 2]), z_values: new Float32Array([1, 2]), x_range: [1, 2] } }, ['x-linear', 'x-log', 'z-linear', 'view-all', 'copy-image']],
 	['matrix', MatrixPane, { view: { view: 'matrix', ...matrix } }, ['view-all', 'copy-image']],
-	['MAC bars', MacBarsPane, { view: { view: 'matrix', ...matrix } }, ['copy-image']],
+	['MAC bars', MacBarsPane, { view: { view: 'matrix', ...matrix } }, ['view-all', 'copy-image']],
 	['bars', BarsPane, { view: { view: 'bars', title: 'RMS Error', value: { label: 'Error', unit: 'dB' }, labels: ['1X+'], values: [1], states: [null] } }, ['copy-image']],
 	['matrix grid', MatrixGrid, { labels: ['1X+'], sdm: null, spectra: null }, ['copy-image']]
 ];

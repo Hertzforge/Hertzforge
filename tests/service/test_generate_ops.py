@@ -1,6 +1,6 @@
 """Tools that generate, convert and predict, on the project: Generate
-Signal, SRS Synthesis, Compute Modal Responses, Convert to PSD at a
-spacing, Sweep Rate, Fatigue, Drive Prediction, Notch Prediction,
+Signal, Synthesize to an SRS, Compute Modal Responses, Make PSD at a
+spacing, Sweep Rate, Fatigue, Predict Drive, Predict Notch,
 Conditioning and Realizability."""
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def test_the_rms_of_a_generated_record_is_the_cores(monkeypatch):
     assert np.isfinite(value) and value == pytest.approx(time_rms(made.ordinate[0]))
 
 
-# ---- SRS Synthesis ----------------------------------------------------------------
+# ---- Synthesize to an SRS ----------------------------------------------------------------
 
 def _shock_project():
     project = hertzforge.Project()
@@ -189,7 +189,7 @@ def test_modal_responses_are_added_as_the_core_computes_them(validate):
             modes='3')
 
 
-# ---- Convert to PSD ---------------------------------------------------------------
+# ---- Make PSD ---------------------------------------------------------------
 
 def _breakpoints():
     a = np.array([1e-3, 4e-3, 4e-3])
@@ -286,7 +286,7 @@ def test_the_exaggeration_drawn_is_judged_by_the_drawing_rule(monkeypatch):
     (line,) = [line for line in views_[2]['series'] if line['role'] == 'reference']
     assert any(values.size > 2 and set(line['x']) <= set(values) for values in seen)
 
-# ---- Drive Prediction -------------------------------------------------------------
+# ---- Predict Drive -------------------------------------------------------------
 
 def test_drives_are_predicted_through_the_frf(validate):
     from hertzforge.core.drive_prediction import predict_drives
@@ -330,7 +330,7 @@ def test_the_lines_a_prediction_misses_are_shaded_as_the_other_checks_shade_them
     assert len(regions) == 1 and regions[0]['x0'] > 0.0
 
 
-# ---- Notch Prediction -------------------------------------------------------------
+# ---- Predict Notch -------------------------------------------------------------
 
 F = np.arange(0.0, 2001.0, 1.0)
 

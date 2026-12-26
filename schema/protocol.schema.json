@@ -684,7 +684,7 @@
         "length": {"type": "boolean"},
         "quantity": {"type": "string"},
         "suggest": {"type": "string"},
-        "shown_with": {"type": "array", "prefixItems": [{"type": "string"}, {}], "minItems": 2, "maxItems": 2}
+        "shown_with": {"type": "array", "prefixItems": [{"type": "string"}, {}], "minItems": 2}
       }
     },
     "workspace": {"enum": ["acquire", "simulate", "signals", "sysid", "random", "shock", "transient", "sine", "modal", "geometry", "specify", "report"]},

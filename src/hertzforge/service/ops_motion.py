@@ -27,7 +27,7 @@ HIGH = Param('high', 'Band to (0 with from 0: chosen)', 'number', default=0.0, u
              min=0.0)
 KNOWN = Param('known', 'Geometry holding some of the nodes', 'enum', default='',
               options_from='objects:geometry')
-SPAN = Param('span', 'Span of the two farthest sensors [m] (0: not known)', 'number',
+SPAN = Param('span', 'Span of the two farthest sensors (0: not known)', 'number',
              default=0.0, unit='m', min=0.0, length=True)
 MIRROR = Param('mirror', 'The other mirror image', 'boolean', default=False)
 MODEL = Param('model', 'Model drawn behind the sensors', 'enum', default='',

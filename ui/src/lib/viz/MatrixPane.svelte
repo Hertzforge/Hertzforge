@@ -16,6 +16,7 @@
 	import type { MatrixView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { colormap, colormapGradient } from './colormap';
+	import { PICKED } from './roles';
 	import { CHECKER, MARK_RED, PICK_BLUE } from './macBars';
 	import { cellAt, cellText, inkOn, isZoomed, matrixLayout, panWindow, wholeWindow, zoomWindow, type MatrixLayout, type MatrixWindow } from './matrix';
 
@@ -72,12 +73,14 @@
 		// column keeps its tick until even tilted ones would overlap
 		ctx.font = `10.5px ${mono}`;
 		const widest = Math.max(...view.columns.ticks.map((t) => ctx.measureText(t).width), 1);
+		// the rows' names, with their title to the left of the longest
+		const left = Math.max(LEFT, Math.max(...view.rows.ticks.map((t) => ctx.measureText(t).width)) + 30);
 		// the cells are sized for the part shown: the whole matrix, or what a zoom leaves
 		const spanR = win.r1 - win.r0 || ROWS;
 		const spanC = win.c1 - win.c0 || COLUMNS;
-		let l = matrixLayout(size.width, size.height, spanR, spanC, LEFT, BOTTOM);
+		let l = matrixLayout(size.width, size.height, spanR, spanC, left, BOTTOM);
 		const tilted = widest + 8 > l.cellW;
-		if (tilted) l = matrixLayout(size.width, size.height, spanR, spanC, LEFT, widest * Math.SQRT1_2 + 34);
+		if (tilted) l = matrixLayout(size.width, size.height, spanR, spanC, left, widest * Math.SQRT1_2 + 34);
 		l = { ...l, rows: ROWS, columns: COLUMNS, shown: { ...win } };
 		layout = l;
 		const X = (column: number) => l.x0 + (column - win.c0) * l.cellW;
@@ -142,7 +145,7 @@
 		}
 		if (selected) {
 			// the overlay's orange, so the cell reads as the pair the shape view draws
-			ctx.strokeStyle = '#e69f00';
+			ctx.strokeStyle = PICKED;
 			ctx.lineWidth = 3;
 			ctx.strokeRect(X(selected.column) + 1.5, Y(selected.row) + 1.5, l.cellW - 3, l.cellH - 3);
 		}
@@ -183,7 +186,7 @@
 		ctx.textBaseline = 'top';
 		ctx.fillText(view.columns.label, l.x0 + (spanC * l.cellW) / 2, below + (tilted ? widest * Math.SQRT1_2 + 8 : 16));
 		ctx.save();
-		ctx.translate(12, l.y0 + (spanR * l.cellH) / 2);
+		ctx.translate(9, l.y0 + (spanR * l.cellH) / 2);
 		ctx.rotate(-Math.PI / 2);
 		ctx.textBaseline = 'middle';
 		ctx.fillText(view.rows.label, 0, 0);
@@ -318,8 +321,10 @@
 <section class="matrix" data-testid="view-matrix" aria-label={view.title}>
 	<div class="mhead">
 		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
-		{#if zoomed}<button class="btn ghost sm" data-testid="matrix-view-all" onclick={viewAll} title="Show the whole matrix (A, or a double-click)">View All</button>{/if}
-		<CopyImage copy={copyImage} testid="matrix-copy-image" what="matrix" />
+		<span class="plot-tools">
+			{#if zoomed}<button class="btn ghost sm" data-testid="matrix-view-all" onclick={viewAll} title="Show the whole matrix (A, or a double-click)">View All</button>{/if}
+			<CopyImage copy={copyImage} testid="matrix-copy-image" what="matrix" />
+		</span>
 	</div>
 	<div class="plot" bind:this={host}>
 		<canvas

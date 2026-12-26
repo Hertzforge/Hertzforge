@@ -25,6 +25,5 @@
 <style>
 	.copyimg {
 		flex: none;
-		font-size: var(--text-2xs, 11px);
 	}
 </style>

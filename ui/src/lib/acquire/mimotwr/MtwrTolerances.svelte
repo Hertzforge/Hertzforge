@@ -61,7 +61,7 @@
 			<h2 id="mtwr-tol-title">Tolerances</h2>
 			<span class="aq-sub">A play passes when every control's rms error is within its gate.</span>
 			<span class="aq-spacer"></span>
-			<button class="btn sm ghost" disabled={locked} onclick={usual} data-testid="mtwr-usual">Usual Values</button>
+			<button class="btn sm ghost" disabled={locked} onclick={usual} data-testid="mtwr-usual" title="Put every setting back to its usual value">Defaults</button>
 		</div>
 		<div class="aq-fields">
 			<NumberField id="mtwr-gate" label="Gate, every control" unit="% rms" step={1} min={0} max={100} bind:value={t.gate_pct} errors={errs('tolerances.gate_pct')} help="A control with its own gate in Channels uses that one. Usual: {DEF.tolerances.gate_pct}." disabled={locked} testid="mtwr-gate" />

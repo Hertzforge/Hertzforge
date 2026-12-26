@@ -1836,9 +1836,9 @@
 		</span>
 		{/if}
 		{#if onspacing}
-		<div class="seg" role="radiogroup" aria-label="Spectrum drawn on">
-			<button role="radio" aria-checked={spacing === 'lines'} class:on={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
-			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
+		<div class="aq-seg sm" role="radiogroup" aria-label="Spectrum drawn on">
+			<button role="radio" aria-checked={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
+			<button role="radio" aria-checked={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
 		</div>
 		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
 		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
@@ -1848,6 +1848,8 @@
 		</select>
 		{/if}
 		{/if}
+		{#if choosesX || choosesY || copyButton}
+		<span class="plot-tools">
 		{#if choosesX}
 		<LinLog label={view.x.label} log={logX} testid="spectrum-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
 		{/if}
@@ -1856,6 +1858,8 @@
 		{/if}
 		{#if copyButton}
 		<CopyImage copy={copyImage} testid="spectrum-copy-image" />
+		{/if}
+		</span>
 		{/if}
 	</div>
 	{/if}
@@ -1954,33 +1958,6 @@
 		min-width: 0;
 	}
 
-	.seg {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		align-self: center;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
 	.head {
 		display: flex;
 		flex: none;
@@ -1991,15 +1968,22 @@
 		min-height: 22px;
 	}
 
+	/* its own width first, so the toolbar goes to a line below before the title is cut */
 	.title {
-		flex: 1;
+		flex: 1 1 auto;
 		min-width: 0;
+		max-width: 100%;
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	/* the reading is what goes to the right, its tools beside it */
+	.xread ~ .plot-tools {
+		margin-left: 0;
 	}
 
 	.xread {
@@ -2099,7 +2083,7 @@
 	}
 
 	.plot :global(.playline) {
-		--handle: #e69f00;
+		--handle: var(--series-picked);
 		position: absolute;
 		top: 0;
 		bottom: 0;
@@ -2177,11 +2161,11 @@
 
 	/* a line outside an abort limit, across its bin: red over, blue under */
 	.plot :global(.region.over) {
-		background: color-mix(in srgb, #d6453d 45%, transparent);
+		background: color-mix(in srgb, var(--series-abort) 45%, transparent);
 	}
 
 	.plot :global(.region.under) {
-		background: color-mix(in srgb, #3d7fd6 45%, transparent);
+		background: color-mix(in srgb, var(--series-abort-low) 45%, transparent);
 	}
 
 	/* a segment judged on its own: shaded, both edges drawn, its name and verdict written in it */

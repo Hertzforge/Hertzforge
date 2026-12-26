@@ -130,7 +130,7 @@
 			<h2 id="loop-title">The Loop</h2>
 			<span class="aq-sub">Every field starts at the service's usual value.</span>
 			<span class="aq-spacer"></span>
-			<button class="btn ghost sm" onclick={usual} disabled={locked}>Usual Values</button>
+			<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 		</div>
 
 		<div class="aq-group">

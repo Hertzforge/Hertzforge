@@ -42,7 +42,7 @@
 <div class="bars" data-testid="view-bars">
 	<div class="head">
 		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
-		<CopyImage copy={copyImage} testid="bars-copy-image" what="bars" />
+		<span class="plot-tools"><CopyImage copy={copyImage} testid="bars-copy-image" what="bars" /></span>
 	</div>
 	<p class="summary" aria-live="polite">
 		{barsSummary(view)}
@@ -172,10 +172,10 @@
 	}
 
 	.over .state {
-		fill: #e5534b;
+		fill: var(--series-abort);
 	}
 
 	.under .state {
-		fill: #4c92d9;
+		fill: var(--series-abort-low);
 	}
 </style>

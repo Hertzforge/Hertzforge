@@ -79,6 +79,7 @@
 	import type { ElementColors, ElementMax, Shape3DView } from '$lib/protocol/types';
 	import { AXIS_COLORS, AXIS_HEX } from './pick';
 	import { arrowMatrices, arrowMesh, arrowPicked, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, nodeNow, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
+	import { PICKED } from './roles';
 	import type { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 	import { fixedWideLines, wideLines } from './wideLines';
@@ -291,7 +292,7 @@
 	const REST_GRAY = 0.62;
 
 	/** Okabe-Ito orange: apart from every viridis color, and for every color vision. */
-	const OVERLAY_COLOR = 0xe69f00;
+	const OVERLAY_COLOR = Number.parseInt(PICKED.slice(1), 16);
 	/** The elements' edges over the surface: dark, so they read on a gray or colored face in either theme. */
 	const EDGE_COLOR = 0x000000;
 
@@ -2148,9 +2149,9 @@
 	{#if twoModes || pick}
 		<div class="pickbar" data-testid="shape3d-pick" role="status">
 			{#if twoModes}
-				<span class="seg" role="radiogroup" aria-label="What a click does">
-					<button role="radio" data-testid="shape3d-select-mode" aria-checked={!pick} class:on={!pick} onclick={() => { setAdding(false); picked = []; }} title="Click elements to select them">Select</button>
-					<button role="radio" data-testid="shape3d-add-mode" aria-checked={!!pick} class:on={!!pick} onclick={() => setAdding(true)} title="Click nodes to make elements">Add</button>
+				<span class="aq-seg sm" role="radiogroup" aria-label="What a click does">
+					<button role="radio" data-testid="shape3d-select-mode" aria-checked={!pick} onclick={() => { setAdding(false); picked = []; }} title="Click elements to select them">Select</button>
+					<button role="radio" data-testid="shape3d-add-mode" aria-checked={!!pick} onclick={() => setAdding(true)} title="Click nodes to make elements">Add</button>
 				</span>
 			{/if}
 			{#if pick}
@@ -2219,9 +2220,9 @@
 				</label>
 			{/if}
 			{/if}
-			<div class="seg" role="radiogroup" aria-label="Surface style">
-				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} class:on={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
-				<button role="radio" data-testid="shape3d-wireframe" aria-checked={wireframe} class:on={wireframe} onclick={() => (wireframe = true)} title="Wireframe (W)">Wireframe</button>
+			<div class="aq-seg sm" role="radiogroup" aria-label="Surface style">
+				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
+				<button role="radio" data-testid="shape3d-wireframe" aria-checked={wireframe} onclick={() => (wireframe = true)} title="Wireframe (W)">Wireframe</button>
 			</div>
 			{#if !wireframe}
 				<label class="amp opacity" title="How solid the surface is drawn; lower it to see through to what is inside">
@@ -2599,30 +2600,6 @@
 		text-align: right;
 	}
 
-	.seg {
-		display: inline-flex;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
 	.toggle.on {
 		color: var(--text-1);
 		background: var(--blue-weak);
@@ -2693,7 +2670,7 @@
 		align-self: center;
 		width: 10px;
 		height: 10px;
-		background: #e69f00;
+		background: var(--series-picked);
 		border-radius: 2px;
 	}
 
