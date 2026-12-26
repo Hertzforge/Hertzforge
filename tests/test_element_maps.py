@@ -15,13 +15,14 @@ import jsonschema
 import numpy as np
 import pytest
 from test_element_shapes import _cells
+from test_record_stress import _chrome, _pixels
 
 import hertzforge as hz
 from hertzforge.core import element_shapes as es
 from hertzforge.core import element_stress as est
 from hertzforge.core.fem import Model
 from hertzforge.service import element_maps, frames
-from hertzforge.still import Still, StillError, still_view
+from hertzforge.still import Still, StillError, still_view, write_still
 
 BAND = (20.0, 2000.0)
 PSI = 6894.757293168
@@ -242,6 +243,37 @@ def test_the_still_command_takes_a_stress(model, tmp_path, capsys, monkeypatch):
         assert main([*base, *extra]) == 1
         assert said in capsys.readouterr().out, extra
     assert len(asked) == 2
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(_chrome() is None, reason='needs Chrome')
+@pytest.mark.parametrize('compared', [False, True])
+def test_a_still_keeps_its_model_out_from_under_the_legend(model, tmp_path, compared):
+    """A bar drawn from the bottom left corner to the top right runs under the legend, so it is
+    drawn above it, in a picture of the size asked for; one from the top left to the bottom right
+    is clear of the legend and keeps the whole height."""
+    _project, geometry, stress = model
+    project = hz.Project('cells')
+    project.add('Bar', geometry)
+    drawn = est.compare(_scaled(stress, 3.0), stress) if compared else stress
+    name = project.add('Drawn', drawn)
+    # the legend's height: a line of text for the title, and one for each score above it
+    strip = 95 if compared else 64
+    lowest = {}
+    for way, up in (('under', (1.0, 0.0, 1.0)), ('clear', (-1.0, 0.0, 1.0))):
+        image = _pixels(write_still(project, Still(
+            'Bar', stress=name, eye=(0.0, -1.0, 0.0), up=up, width=640, height=360,
+            theme='light'), tmp_path / f'{way}.png'))
+        assert image.shape == (360, 640, 3)
+        ground = image[0, 0]
+        other = np.any(np.abs(image - ground) > 3, axis=2)
+        # right of the legend only the model is drawn; left of it, both
+        lowest[way] = int(np.flatnonzero(other[:, 260:].any(axis=1))[-1])
+        assert other[:360 - strip].any(), 'the model is drawn above the legend'
+        if way == 'under':
+            assert not other[360 - strip:360 - strip + 5].any(), 'a clear line over the legend'
+            assert not other[360 - strip:, 260:].any()
+    assert lowest['under'] < 360 - strip < lowest['clear']
 
 
 def test_the_view_is_one_the_protocol_allows(model):

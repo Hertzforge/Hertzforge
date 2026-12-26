@@ -89,6 +89,7 @@
 	import { playheadGroup, playheads } from './cursor';
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
 	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
+	import { drawnOn, legendBox } from './legendStrip';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
 	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
@@ -371,6 +372,8 @@
 	let dofLabels = $state(readDofLabels());
 	/** A recording's frames carry the DOF labels drawn into them (`recordSetup`). */
 	let recordLabels = false;
+	/** The pixels under the model kept for the legend of a recorded map, 0 when the model leaves it room; null before the first frame says which. */
+	let legendStrip: number | null = null;
 	function readDofLabels(): boolean {
 		try {
 			return localStorage.getItem(LABELS_KEY) === '1';
@@ -1659,6 +1662,7 @@
 		if (!renderer) throw new Error('the 3-D view is not drawn yet');
 		playing = false;
 		recordLabels = !!o.labels;
+		legendStrip = null;
 		resizeObs?.disconnect();
 		renderer.setPixelRatio(1);
 		renderer.setSize(o.width, o.height, false);
@@ -1698,13 +1702,16 @@
 		// the labels and the legend are written over the canvas in the pane, so a frame draws them
 		// in itself, as the pane writes them: bold, in the text color, edged in the background's
 		const picture = renderer.domElement;
+		const css = getComputedStyle(canvasHost);
+		const size = Math.max(11, Math.round((picture.height + (legendStrip ?? 0)) / 60));
+		if (map && writeLegend && legendStrip === null) legendStrip = standClear(size, css.fontFamily);
 		const out = document.createElement('canvas');
 		out.width = picture.width;
-		out.height = picture.height;
+		out.height = picture.height + (legendStrip ?? 0);
 		const g = out.getContext('2d')!;
+		g.fillStyle = plotBackground(picture);
+		g.fillRect(0, 0, out.width, out.height);
 		g.drawImage(picture, 0, 0);
-		const css = getComputedStyle(canvasHost);
-		const size = Math.max(11, Math.round(out.height / 60));
 		const ink = css.getPropertyValue('--text-1').trim() || css.color;
 		g.lineJoin = 'round';
 		g.lineWidth = Math.max(3, size / 4);
@@ -1714,13 +1721,43 @@
 			g.font = `600 ${size}px ${css.fontFamily}`;
 			g.textAlign = 'center';
 			g.textBaseline = 'middle';
-			for (const { x, y, text } of labelPlaces(labelAt!, labels!, toScreen, out.width, out.height)) {
+			for (const { x, y, text } of labelPlaces(labelAt!, labels!, toScreen, picture.width, picture.height)) {
 				g.strokeText(text, x, y);
 				g.fillText(text, x, y);
 			}
 		}
 		if (writeLegend) drawLegend(g, size, css.fontFamily, out.height, ink);
 		return out.toDataURL('image/png');
+	}
+
+	/**
+	 * Draw the model of a map again above a strip that holds its legend, when it is drawn where the
+	 * legend goes; the strip's height, or 0 when the model is clear of it or the picture is too
+	 * short to give up a strip. A map stands still, so one frame says it for all of them.
+	 */
+	function standClear(size: number, family: string): number {
+		if (!renderer) return 0;
+		const picture = renderer.domElement;
+		const probe = document.createElement('canvas');
+		const g = probe.getContext('2d')!;
+		g.font = `600 ${size}px ${family}`;
+		const lines = [legendTitle, ...(map?.scores ?? [])];
+		const box = legendBox(size, lines.length, Math.max(...lines.map((text) => g.measureText(text).width)));
+		if (box.height > picture.height / 2) return 0;
+		const across = Math.min(box.width, picture.width);
+		probe.width = across;
+		probe.height = box.height + 1;
+		// a row of the bare background under the part of the picture, to compare it with
+		g.fillStyle = plotBackground(picture);
+		g.fillRect(0, 0, across, box.height + 1);
+		g.drawImage(picture, 0, picture.height - box.height, across, box.height, 0, 0, across, box.height);
+		if (!drawnOn(g.getImageData(0, 0, across, box.height).data, g.getImageData(0, box.height, 1, 1).data)) return 0;
+		renderer.setSize(picture.width, picture.height - box.height, false);
+		camera.aspect = picture.width / picture.height;
+		camera.updateProjectionMatrix();
+		resetView();
+		renderer.render(scene, camera);
+		return box.height;
 	}
 
 	/**

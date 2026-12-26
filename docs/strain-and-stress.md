@@ -252,6 +252,7 @@ hertzforge figure tests.hforge -o scatter.png --data 'Drive Forces RMS Stress ov
 `--color-max` is the top of a stress's color scale, in the pressure of `--units`, so that pictures of
 several tests can have one scale. A comparison's scale is set by its tolerance and takes no maximum.
 `--alone` draws the elements that have a value and leaves out the rest of the model.
+A model that would run under the picture's legend is drawn smaller, above it.
 
 What "Reading it with care" says applies here as well. The RMS stress also depends on the damping of
 the modes. Where the force CPSD is about flat across a lightly damped resonance, the mean square
