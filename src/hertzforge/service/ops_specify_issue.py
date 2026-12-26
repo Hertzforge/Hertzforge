@@ -378,8 +378,8 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
     missing = any(each.kind == 'cannot_check' for each in found)
     # a peak within every limit is no word on the drive, which stops more tests than any of them
     unread = [] if at_drives else [
-        'The drive in volts: it takes an FRF measured on the test article. Without one, the '
-        'test\'s own identification says the volts before the first level']
+        ('The drive in volts: it takes an FRF measured on the test article. Without one, the '
+         'test\'s own identification says the volts before the first level')]
     if isinstance(spec, ShockSpecification):
         unread.append('Whether the pulses of an SRS test reach this spectrum: the SRS setup says '
                       'so, band by band, when it takes the seed')
