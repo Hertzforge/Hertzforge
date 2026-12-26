@@ -479,3 +479,37 @@ fn lost(v: &Value, why: &str) {
         .contains(why));
     assert_eq!(read("run.json")["complete"], false);
 }
+
+/// A model whose channels have no place starts no test, and was measured without a word of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_model_no_test_can_start_from_says_so_before_it_drives() {
+    let noted = |r: &Value| -> Vec<String> {
+        let warnings = r["check"]["warnings"].as_array().unwrap().iter();
+        warnings
+            .filter(|w| w["field"] == "config.channels")
+            .map(|w| w["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (plant, mut rows, config) = two_modes();
+    let ask = json!({"config": config, "dry_run": true});
+    let mut b = Bench::on("edge-placed", &plant, rows.clone(), 0.0, LONG).await;
+    let r = b.person.ok("model_finder.configure", ask.clone()).await;
+    assert_eq!(noted(&r), Vec::<String>::new(), "{r}");
+
+    rows[2].as_object_mut().unwrap().remove("node");
+    rows[2].as_object_mut().unwrap().remove("direction");
+    let rev = b.person.ok("channels.get", json!({})).await["revision"].clone();
+    b.person
+        .ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let r = b.person.ok("model_finder.configure", ask).await;
+    let said = noted(&r);
+    assert_eq!(said.len(), 1, "{r}");
+    for words in [
+        "No test can start from the model",
+        "channel 3 (",
+        "a node and a direction",
+    ] {
+        assert!(said[0].contains(words), "{said:?}");
+    }
+}

@@ -19,6 +19,7 @@ import type {
 	MimoModelMode,
 	MimoModelPreview,
 	MimoModelPreviewParams,
+	MimoModelRow,
 	MimoModelSetupState,
 	MimoModelSorting,
 	MimoModelStatus,
@@ -871,8 +872,17 @@ function otherRole(row: { channel: number; label: string }, rows: TableRow[]): T
 
 /** The channels only one side has, each in a sentence that says what to do. */
 export function channelWords(i: Pick<Compared['identity'], 'only_in_model' | 'only_in_test'>, rows: TableRow[], oneControl: boolean): string[] {
+	const placeless = (side: MimoModelRow[]) => side.filter((r) => r.has_place === false).map((r) => r.label || `channel ${r.channel}`);
+	const [inModel, inTest] = [placeless(i.only_in_model), placeless(i.only_in_test)];
+	const place = 'a node and direction, and a gauge a channel type';
+	const fix = [
+		inModel.length ? `The model was stored with no whole place for ${inModel.join(', ')}, so no test can match it. Give each channel ${place} in the channel table, then measure the model again.` : '',
+		inTest.length ? `This test has no whole place for ${inTest.join(', ')}. Give each channel ${place} in the channel table.` : ''
+	].filter(Boolean);
+	if (fix.length) return fix;
 	const model = i.only_in_model.map((r) => {
 		const here = otherRole(r, rows);
+		if (here?.role === 'control') return `The model's ${r.label} is at another node or direction, or is another channel type, than this test's channel of that name.`;
 		if (!here) return `The model's ${r.label || `channel ${r.channel}`} is not among the control and limit channels of this test.`;
 		return `${r.label} is a control or limit channel in the model and ${ROLE_WORDS[here.role] ?? here.role} in this test.${oneControl ? ' This test type takes a model stored with one control.' : ''}`;
 	});

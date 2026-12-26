@@ -20,8 +20,9 @@ use crate::model_finder::{self, view};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::pulse::rails::{now_unix, Shared};
 use crate::station;
-use crate::stored_model::Signed;
+use crate::stored_model::{no_place, row_of, Signed};
 use crate::table::{self, Item, Report};
+use hertzforge_article_model::header::Role;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_module_abi::StationClass;
 use serde_json::{json, Map, Value};
@@ -191,6 +192,26 @@ impl Service {
                     .iter()
                     .map(|w| Item::field("plan_note", "config", config::sentence(w))),
             );
+            // The run would store a model that no test's channels are found in.
+            let c = &r.finder;
+            let drives = c.drives.iter().map(|d| (d.channel_index, Role::Drive));
+            let rows: Vec<_> = (c.controls.iter().map(|&x| (x, Role::Control)))
+                .chain(c.limits.iter().map(|x| (x.channel_index, Role::Limit)))
+                .chain(drives)
+                .filter_map(|(channel, role)| {
+                    let row = table.channels.iter().find(|x| x.index == channel);
+                    row.map(|x| row_of(x, role))
+                })
+                .collect();
+            if let Some(words) = no_place(&rows) {
+                report.warnings.push(Item::field(
+                    "plan_note",
+                    "config.channels",
+                    config::sentence(&format!(
+                        "no test can start from the model this run stores: {words}"
+                    )),
+                ));
+            }
         }
         Ok(Checked {
             wire,

@@ -20,7 +20,7 @@ use hertzforge_article_model::check::{
     gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition, GaugeReading,
     Resonance, Uncertainty, MIN_JUDGED,
 };
-use hertzforge_article_model::compare::compare;
+use hertzforge_article_model::compare::{compare, IdentityComparison};
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{
     Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, Released, State, NO_LEDGER,
@@ -317,6 +317,22 @@ pub fn no_place(rows: &[ChannelRow]) -> Option<String> {
             missing.join(", ")
         )
     })
+}
+
+/// `said`, that a channel has no match, with what to do about it when the reason is a
+/// channel with no whole place: it matches nothing.
+pub fn with_places(said: String, c: &IdentityComparison) -> String {
+    let what = "a node and a direction, and a gauge a channel type too";
+    if c.only_in_model.iter().any(|r| !r.has_place) {
+        format!(
+            "{said} (the model was stored with no whole place for its channels: give each \
+             {what}, in the channel table, and measure the model again)"
+        )
+    } else if c.only_in_other.iter().any(|r| !r.has_place) {
+        format!("{said} (give each channel of this test {what}, in the channel table)")
+    } else {
+        said
+    }
 }
 
 /// 10 log10 of the mean of each rms over its reference, squared.
@@ -652,7 +668,8 @@ impl Loaded {
         let mut drive_from = Vec::new();
         for &d in &test.drives {
             drive_from.push(at(&drives, d).ok_or_else(|| {
-                unusable(format!("drive {d} has no match in the model")).with_detail(detail.clone())
+                let said = format!("drive {d} has no match in the model");
+                unusable(with_places(said, &st.comparison)).with_detail(detail.clone())
             })?);
         }
         if drives.len() != drive_from.len() {
@@ -664,7 +681,9 @@ impl Loaded {
             .with_detail(detail));
         }
         if from.iter().all(Option::is_none) {
-            return Err(unusable("no gauge of this test is in the model").with_detail(detail));
+            let said = "no gauge of this test is in the model".to_owned();
+            let said = with_places(said, &st.comparison);
+            return Err(unusable(said).with_detail(detail));
         }
 
         let (n, nd) = (from.len(), drive_from.len());

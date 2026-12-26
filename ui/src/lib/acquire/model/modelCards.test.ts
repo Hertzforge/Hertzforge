@@ -297,6 +297,31 @@ describe('choosing the model', () => {
 		expect(html.indexOf('model-would-refuse')).toBeLessThan(html.indexOf('data-testid="model-compare-again"'));
 	});
 
+	it('says that a channel has no place, whose it is and what to do, and never one role against the same', () => {
+		const row = (channel: number, label: string, has_place: boolean) => ({ channel, label, has_place });
+		const table = [{ index: 1, enabled: true, role: 'control', description: 'Base' }];
+		const c = structuredClone(PREVIEW.comparison!);
+		c.cannot_stand_in_because = ["the model's channel 1 (Base) has no match in this test"];
+		c.identity.only_in_model = [row(1, 'Base', false), row(3, 'Shaker', false)];
+		c.identity.only_in_test = [row(1, 'Base', true)];
+		expect(refusedWords(c, table, true)).toMatch(/^The model was stored with no whole place for Base, Shaker, .*measure the model again\.$/);
+		c.identity.only_in_model = [row(1, 'Base', true)];
+		c.identity.only_in_test = [row(1, 'Base', false)];
+		expect(refusedWords(c, table, true)).toMatch(/^This test has no whole place for Base\. Give each channel a node and direction/);
+		c.identity.only_in_test = [row(1, 'Base', true)];
+		expect(refusedWords(c, table, true)).toMatch(/^The model's Base is at another node or direction/);
+	});
+
+	it('says before the run that a model with under half of the lines gives no verdict', () => {
+		const shown = (known: number) => {
+			const c = structuredClone(PREVIEW.comparison!);
+			c.lines = { known, band: 496 };
+			return text(render(ModelSource, { props: { model: choosing({ comparison: c }).model } }).body);
+		};
+		expect(shown(244)).toMatch(/244 of the test's 496 lines\. A check needs half of them for a verdict, so it would read Not Judged/);
+		expect(shown(248)).not.toMatch(/needs half/);
+	});
+
 	it('asks for the serial number, not for a declaration, when the unit is not known', () => {
 		expect(setupWords('remounted', { outcome: 'not_stated' } as never)).toMatchObject({ word: 'Unit Not Known', text: expect.stringMatching(/serial number/) });
 		expect(setupWords('remounted', { outcome: 'same' } as never).word).not.toBe('Unit Not Known');
