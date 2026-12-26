@@ -259,6 +259,45 @@ def test_a_velocity_accepted_lets_its_record_be_used():
     assert replay(p, p['Record'])['identical']
 
 
+def test_a_flat_top_accepted_lets_its_record_be_used_without_being_named_again():
+    """What rejects the record is accepted by its name once: the spectra, the limit and what is
+    made of it use the record from then on, and nothing else has to be typed."""
+    a = record(1.0, change=clip)
+    a.shocks = WINDOWS[:1]
+    p = service(a=a)
+    given = {**READ, 'more': '', 'dofs': '1Z+', 'derivation': 'Record'}
+    run(p, 'screen_shocks', **given)
+    rejecting = [f for f in p['Record'].steps[0]['quality'][0]['findings']
+                 if f['default_action'] == 'reject_channel']
+    assert {f['kind'] for f in rejecting} == {'flat_top', 'net_velocity'}
+    way = 'every record is rejected.*Where a record is right as it is, accept its Flat top at the peak'
+    with pytest.raises(ProtocolError, match=way) as error:
+        run(p, 'reduce_shocks', **given)
+    assert error.value.detail['param'] == 'known_change'
+    with pytest.raises(ProtocolError, match=way) as error:
+        run(p, 'limit_shocks', **given, statistic='envelope')
+    assert error.value.detail['param'] == 'restore'
+    names = {SpecifyFinding.from_dict(f).name for f in rejecting}
+    *most, velocity = sorted(names, key=lambda name: 'Velocity' in name)
+    for name in most:
+        accept(p, name)
+    with pytest.raises(ProtocolError, match='every record is rejected.*Velocity') as error:
+        run(p, 'reduce_shocks', **given)
+    assert 'still left out for Velocity' in str(error.value) or 'Flat top' not in str(error.value)
+    accept(p, velocity)
+    added, _ = made_by(p, 'reduce_shocks', **given)
+    assert list(p[added].response_dof) == ['1Z+']
+    # named as well, as it had to be before, it is the same limit
+    limits = [made_by(p, 'limit_shocks', **given, statistic='envelope', restore=each)[0]
+              for each in ('', 'Drop A event 1, 1Z+')]
+    np.testing.assert_array_equal(p[limits[0]].ordinate, p[limits[-1]].ordinate)
+    assert 'used as it is, "Flat top at the peak" accepted by A. Reviewer' in str(
+        p['Record'].steps[-1])
+    run(p, 'shape_shock', limit=limits[-1], tolerance='MIL-STD-810H', dof='1Z+',
+        derivation='Record')
+    assert replay(p, p['Record'])['identical']
+
+
 def test_a_band_with_one_end_typed_takes_the_limits_own_other_or_names_the_field(project):
     limit, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope')
     top = float(project[limit].abscissa[-1])

@@ -297,7 +297,7 @@ and who took it, and the share of the record left valid.
 | Record not screened, Check not made | Screen it, or accept that it was not |
 | Cannot be screened | It is a spectrum with no time history behind it. A look: read where it came from |
 | Samples missing inside the event | The channel is left out for that event |
-| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name |
+| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name. Accepted, the record is used from the next step on, unless something else rejects it; the same holds for a flat top, a record that ends while ringing and a velocity that does not come back |
 | Flat top at the peak, Velocity that does not come back, Positive and negative spectra apart, No quiet stretch to read noise from | A person leaves the channel out, states what the event did, or accepts it |
 | Event touches samples that are not data, Event longer than a shock, Proposed event not marked | A look: a person lists the events to mark |
 | Event takes up most of its record | A note. A record cut to its shock, as a triggered one is, is marked by the rule all the same |

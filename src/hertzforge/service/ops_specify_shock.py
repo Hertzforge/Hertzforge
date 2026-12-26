@@ -191,11 +191,12 @@ def _accepted(project: Any, params: Mapping[str, Any], condition: str) -> Accept
     return None if held is None else Acceptance(held['by'], held['text'])
 
 
-def _asked(what: str, conditions: Iterable[str]) -> Exception:
+def _asked(what: str, conditions: Iterable[str], field: str = '') -> Exception:
     """The refusal of what only a person's acceptance allows, naming what clears it."""
     return refused(f'{what}. Run it as a step of a derivation in which a person accepted, by '
                    'name with Accept a Finding: '
-                   + '; '.join(f'"{unmarked(each)}"' for each in conditions))
+                   + '; '.join(f'"{unmarked(each)}"' for each in conditions),
+                   detail=of_param(field) if field else None)
 
 
 def _hash(project: Any, name: str) -> str:
@@ -358,30 +359,51 @@ def _was_taken(found: SpecifyFinding) -> bool:
     return any(f.key == found.key and f.default_action == 'keep' for f in held)
 
 
-def _velocities_taken(project: Any, held: dict[str, Any], params: Mapping[str, Any] | None,
-                      reads: Sequence[Read]) -> list[str]:
-    """A velocity that does not come back rejects its record until somebody says that the event
-    had it. A person who accepts the finding by name says so, and the record is used from then on.
-    Which ones is kept in `held`, by record, event and channel, for what reads the events again
-    by a limit's recipe, which gives no `params`. What to say of them."""
-    taken, notes = {tuple(at): by for *at, by in held.get('velocities', ())}, []
+def _put_back(project: Any, held: dict[str, Any], params: Mapping[str, Any] | None,
+              reads: Sequence[Read]) -> list[str]:
+    """What rejects a record until somebody says that the record is right with it: a velocity the
+    event had, a shift or a flat top that is the article's. A person who accepts the finding by
+    name says so, and the record is used from then on, unless another finding rejects it still.
+    Which ones is kept in `held`, by record, event and channel, and its kind where it is no
+    velocity, for what reads the events again by a limit's recipe, which gives no `params`. What
+    to say of them."""
+    taken = {(*at, 'net_velocity'): by for *at, by in held.get('velocities', ())}
+    taken |= {tuple(at): by for *at, by in held.get('taken', ())}
+    put, notes = [], []
     for each in reads:
-        if each.source not in held['sources']:          # a table has no velocity
+        if each.source not in held['sources']:          # a table has no fault of its own
             continue
         for k, found in enumerate(each.event.findings):
-            if found.kind != 'net_velocity':
+            if found.default_action != 'reject_channel' or not _may_be_right(found):
                 continue
-            at = (held['sources'].index(each.source), each.number, found.channel_name)
+            at = (held['sources'].index(each.source), each.number, found.channel_name, found.kind)
             if params is not None and (who := _accepted(project, params, found.name)) \
                     and _was_taken(found):
                 taken[at] = who.by
             if at in taken:
-                each.event.findings[k] = replace(found, default_action='keep')
-                notes.append(f'{se.at_dof(each.event.name, found.channel_name)} is used with the '
-                             f'velocity it ends at, accepted by {taken[at]}')
-    if taken:
-        held['velocities'] = [[*at, by] for at, by in taken.items()]
-    return notes
+                each.event.findings[k] = replace(found, default_action='keep', actions=tuple(
+                    action for action in found.actions if action != 'keep'))
+                put.append((each.event, found, taken[at]))
+    for event, found, by in put:
+        of = se.at_dof(event.name, found.channel_name)
+        notes.append(
+            f'{of}: "{found.title}" is accepted by {by}, and the record is still left out for '
+            f'{_titles(event, found.channel_name)}' if found.channel_name in event.rejected else
+            f'{of} is used with the velocity it ends at, accepted by {by}'
+            if found.kind == 'net_velocity' else
+            f'{of} is used as it is, "{found.title}" accepted by {by}')
+    for key, those in (('velocities', [[*at[:3], by] for at, by in taken.items()
+                                       if at[3] == 'net_velocity']),
+                       ('taken', [[*at, by] for at, by in taken.items()
+                                  if at[3] != 'net_velocity'])):
+        if those:
+            held[key] = those
+    return list(dict.fromkeys(notes))
+
+
+def _may_be_right(found: SpecifyFinding) -> bool:
+    """Whether a finding that rejects a record may be of the event and not of the measurement."""
+    return found.kind == 'net_velocity' or bool({'keep', 'accept_by_name'} & set(found.actions))
 
 
 def _events(project: Any, held: dict[str, Any], params: Mapping[str, Any] | None = None
@@ -442,7 +464,7 @@ def _events(project: Any, held: dict[str, Any], params: Mapping[str, Any] | None
                 project[name], per_octave=held['per_octave'], q=held['q'], low=low, high=high,
                 name=name, dofs=held['dofs'] or None)))
     notes += [f'{each.event.name}, {said}' for each in out for said in each.event.not_judged]
-    notes += _velocities_taken(project, held, params, out)
+    notes += _put_back(project, held, params, out)
     return out, notes
 
 
@@ -455,7 +477,8 @@ def _held_against(event: se.ShockEvent, dof: str) -> list[str]:
     """What a person who uses a rejected record accepts: what rejects it, and what would hold
     an issue all the same."""
     return list(dict.fromkeys(f.title for f in event.findings if f.channel_name == dof and (
-        f.default_action == 'reject_channel' or f.severity == 'blocks')))
+        f.default_action == 'reject_channel' or f.severity == 'blocks'
+        and not (f.default_action == 'keep' and KINDS[f.kind][1] == 'reject_channel'))))
 
 
 def _use_although(project: Any, each: Read, dof: str) -> str:
@@ -1380,16 +1403,18 @@ def suggest_shock_settings(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def _way_out(reads: Sequence[Read]) -> str:
     """What answers each kind of rejection where every record is rejected: the velocity the event
-    had, stated or accepted, and for any other fault the record named at the limit."""
-    kinds = {f.kind for each in reads for f in each.event.findings
-             if f.default_action == 'reject_channel'}
+    had, stated or accepted, and any other fault accepted by name or its record left as it is at
+    the limit."""
+    found = [f for each in reads for f in each.event.findings
+             if f.default_action == 'reject_channel']
     out = ''
-    if 'net_velocity' in kinds:
+    if any(f.kind == 'net_velocity' for f in found):
         out += ('. Where the event had a velocity change of its own, as a drop has, state it under '
                 f'"{KNOWN_CHANGE.called}", or accept each finding of it by name')
-    if kinds - {'net_velocity'}:
-        out += ('. Accepting a finding of another fault does not put its record back: name the '
-                f'record under "{RESTORE.label}" at Limit Shocks')
+    if others := list(dict.fromkeys(f.title for f in found if f.kind != 'net_velocity'
+                                    and _may_be_right(f))):
+        out += (f'. Where a record is right as it is, accept its {" and ".join(others)} finding, '
+                'and it is used from then on')
     return out
 
 
@@ -1450,7 +1475,9 @@ def reduce_shocks(project: Any, params: Resolved) -> list[dict]:
         if not added:
             raise refused('every record is rejected: '
                           + '; '.join(note for note in notes if 'is not in the set' in note)
-                          + _way_out(reads), detail=of_param(KNOWN_CHANGE.name))
+                          + _way_out(reads), detail=of_param(KNOWN_CHANGE.name) if any(
+                              f.kind == 'net_velocity' for each in reads
+                              for f in each.event.findings) else None)
         # the maximax last: it is what the next step is given
         step.produced += [*signed, *added]
         step.quality, step.presets = _quality(reads, notes), _presets(held)
@@ -1583,7 +1610,8 @@ def _restoring(project: Any, params: Mapping[str, Any], reads: Sequence[Read],
     for name, dof in records:
         each = by_name[name]
         if dof not in each.event.rejected:
-            raise refused(f'{name}, {dof} is not rejected, so there is nothing to restore')
+            raise refused(f'{name}, {dof} is not rejected, so there is nothing to restore',
+                          detail=of_param(RESTORE.name))
         condition = _use_although(project, each, dof)
         who = _accepted(project, params, condition)
         if who is None:
@@ -1592,7 +1620,7 @@ def _restoring(project: Any, params: Mapping[str, Any], reads: Sequence[Read],
             found.append((se.at_dof(name, dof), who))
     if waiting:
         raise _asked('A record that a finding rejects is used only when a person accepts it',
-                     waiting)
+                     waiting, RESTORE.name)
     if len(found) == 1:
         return {'by': found[0][1].by, 'reason': found[0][1].reason}
     return {'by': ', '.join(dict.fromkeys(who.by for _record, who in found)),
@@ -1660,7 +1688,18 @@ def limit_shocks(project: Any, params: Resolved) -> list[dict]:
         reads, _notes = _events(project, held, params)
         known = {each.event.name: each.event.dofs for each in reads}
         at = {each.event.name: (order.index(each.source), each.number) for each in reads}
-        restore = _named_records(params['restore'], known, 'restore')
+        free = {(each.event.name, f.channel_name) for each in reads for f in each.event.findings
+                if f.default_action == 'keep' and KINDS[f.kind][1] == 'reject_channel'
+                and f.channel_name not in each.event.rejected}
+        # one whose findings were accepted since is used without being named
+        restore = [each for each in _named_records(params['restore'], known, 'restore')
+                   if each not in free]
+        if not restore and (rejected := [each for each in reads if each.event.rejected]) and all(
+                set(each.event.dofs) <= set(each.event.rejected) for each in reads):
+            raise refused('every record is rejected: ' + '; '.join(
+                f'{se.at_dof(each.event.name, dof)}: {_titles(each.event, dof)}'
+                for each in rejected for dof in each.event.rejected) + _way_out(reads)
+                + f'. Or name it under "{RESTORE.label}"', detail=of_param(RESTORE.name))
         left = _named_records(params['reject'], known, 'reject')
         held |= {
             'statistic': _statistic(params), 'floor': params['floor'],
