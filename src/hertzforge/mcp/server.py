@@ -305,9 +305,14 @@ class Adapter:
         return {'events': events, 'next': self.seq, 'connected': self.client.connected}
 
 
+#: what an array's place in an answer says: a host shows text, and a long array is not that
+READ_VALUES = ('not sent here; for a spectrum in the project, op.run "project.table" with its name '
+               'as "object" lists them')
+
+
 def _text(value: Any, error: bool = False) -> types.CallToolResult:
     return types.CallToolResult(
-        content=[types.TextContent(type='text', text=json.dumps(plain(value),
+        content=[types.TextContent(type='text', text=json.dumps(plain(value, READ_VALUES),
                                                                 ensure_ascii=False))],
         is_error=error)
 
