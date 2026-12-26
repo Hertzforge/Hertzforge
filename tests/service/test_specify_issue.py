@@ -258,7 +258,10 @@ def checked(spec, **given):
 def test_each_kind_is_held_to_every_limit(kind, validate):
     reading, peaks = checked(KINDS[kind](), **BIG)
     wire_views([reading], validate)
-    assert reading['rows'][0]['value'] == 'Within every limit given'
+    assert reading['rows'][0]['value'] == (
+        'Within every limit given; the drive in volts was not checked')
+    unread = [row['value'] for row in reading['rows'] if row['label'] == 'Not checked']
+    assert 'The drive in volts' in unread[0] and len(unread) == (2 if kind == 'shock' else 1)
     assert [row['Quantity'] for row in peaks] == [
         'Peak acceleration', 'Peak velocity', 'Peak travel each way', 'Peak force']
     assert {row['Verdict'] for row in peaks} == {'Within'}

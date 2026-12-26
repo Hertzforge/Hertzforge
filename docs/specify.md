@@ -1329,6 +1329,12 @@ is better, or how large the error at a control point is. The every-gauge rule is
 stop early: with the eight EI points it stops at 540 Hz, where the true rms error up to 800 Hz is
 2.02 dB.
 
+**What Check Feasibility does not check.** It holds peaks of acceleration, velocity, travel and force to the
+limits typed. The drive in volts takes an FRF measured on the test article; without one the verdict says the
+drive was not checked, and the test's own identification says the volts at its review. For a shock spectrum it
+says too that it did not check whether an SRS test's pulses can reach the spectrum, which the SRS setup says
+when it takes the seed.
+
 **The station's limits.** Check Feasibility and Preview Lab Test take a peak drive limit for every shaker,
 and **Limits by shaker**, one shaker to a line by its drive, each number with its unit:
 

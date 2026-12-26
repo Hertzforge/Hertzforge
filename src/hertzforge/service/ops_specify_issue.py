@@ -15,7 +15,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from hertzforge.core.data import Specification
+from hertzforge.core.data import ShockSpecification, Specification
 from hertzforge.core.derivation import (
     PEAKS_OVER,
     DerivationRecord,
@@ -376,8 +376,17 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
     found.sort(key=lambda each: (each.kind == 'cannot_check', each.kind != 'peak_drive'))
     over = any(each.kind != 'cannot_check' for each in found)
     missing = any(each.kind == 'cannot_check' for each in found)
+    # a peak within every limit is no word on the drive, which stops more tests than any of them
+    unread = [] if at_drives else [
+        'The drive in volts: it takes an FRF measured on the test article. Without one, the '
+        'test\'s own identification says the volts before the first level']
+    if isinstance(spec, ShockSpecification):
+        unread.append('Whether the pulses of an SRS test reach this spectrum: the SRS setup says '
+                      'so, band by band, when it takes the seed')
     verdict = ('Over a limit, or short of the target' if over else
-               'Not all of it could be checked' if missing else 'Within every limit given')
+               'Not all of it could be checked' if missing else
+               'Within every limit given; the drive in volts was not checked' if unread else
+               'Within every limit given')
     def row(channel: str, title: str, measure: str, value: Any, limit: Any, within: Any,
             rms: Any, peak: Any, written: Any) -> list[str]:
         return [channel, title, 'Cannot check' if value is None else written(value),
@@ -419,6 +428,7 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
                 *([v.row('Drive over the limit', f'{first}. No shaker given can play it', None,
                          'fail')] if first else []),
                 v.row('Verdict', verdict, None, 'fail' if over else 'warn' if missing else 'pass'),
+                *(v.row('Not checked', each, None, 'info') for each in unread),
                 *_finding_rows([each for each in found if not first or each.kind != 'peak_drive']),
                 *v.notes(said)]),
             v.table(f'What {name} asks of the station',
