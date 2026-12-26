@@ -2771,6 +2771,55 @@ async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_si
 
 /// The station faults with a test at full level: the drive is let go, the series says what
 /// happened and waits, and nothing plays until a person has let it check the article again.
+/// A number that turns into its neighbor and back for ever as it is written and read is taken as
+/// one of the two, whichever a file holds: it is what is signed, and what a restart reads back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reference_with_a_number_that_never_settles_is_signed_and_read_back_the_same() {
+    let b = Bench::new("neighbors", &["step"]).await;
+    let mut series = b.given();
+    let text = std::fs::read_to_string(b.prepared().join("revisions/1.json")).unwrap();
+    let mut revision: Value = serde_json::from_str(&text).unwrap();
+    // Between two gauges, at the first line. The files hold the digits themselves.
+    let mark = json!("the number");
+    series["tests"][0]["setup"]["reference"]["im"][1] = mark.clone();
+    revision["setup"]["reference"]["im"][1] = mark.clone();
+    let hold = |number: &str| {
+        for (name, v) in [("series.json", &series), ("revisions/1.json", &revision)] {
+            let text = v.to_string().replace(&mark.to_string(), number);
+            assert!(text.contains(number), "{name}");
+            std::fs::write(b.prepared().join(name), text).unwrap();
+        }
+    };
+    let (mut c, a) = b.service(9).await;
+    hold("-2.391738419532595e-9");
+    let one = b.load(&mut c).await;
+    hold("-2.3917384195325952e-9");
+    let s = b.load(&mut c).await;
+    assert!(one["digest"].is_string(), "{one}");
+    assert_eq!(s["digest"], one["digest"]);
+    assert_eq!(s["to_sign"]["digest"], one["to_sign"]["digest"]);
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    let second = s["to_sign"]["digest"].clone();
+    assert!(
+        second.is_string() && second != one["to_sign"]["digest"],
+        "{s}"
+    );
+    let folder = b.folder(&s);
+    written(&mut c, &folder).await;
+    copy(&folder, &b.dir.join("series/restarted"));
+    drop((c, a));
+
+    let (mut c, _a) = b.service(9).await;
+    let s = c.ok("series.load", json!({"resume": "restarted"})).await;
+    assert_eq!(s["digest"], one["digest"], "{s}");
+    assert_eq!(s["to_sign"]["digest"], second, "{s}");
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(&mut c, &s, untouched).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_station_fault_during_a_test_stops_the_series_for_a_person() {
     let mut b = Bench::new("fault", &["step"]).await;

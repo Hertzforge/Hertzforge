@@ -503,7 +503,9 @@ impl SeriesRecord {
         if named["sha256"] != hex(&bytes).as_str() {
             return Err(altered(format!("{} was changed.", file.display())));
         }
-        let state: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
+        let state = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
+        // As the series was read: the neighbor of a number that never settles is that number.
+        let state = settled(state).map_err(|e| unreadable(&file, e))?;
         let given = folder.join(GIVEN);
         if let Err(e) = free(&given, || File::open(&given)) {
             if e.kind() != ErrorKind::NotFound {
