@@ -2932,7 +2932,7 @@ fn every_value_of_the_policy_is_in_the_words_signed() {
             (
                 sheet::policy(&g),
                 g.terms(),
-                sheet::whole(&g, &json!([]), vec![]),
+                sheet::whole(&g, &json!([]), None, vec![]),
             )
         })
     };
@@ -3100,10 +3100,10 @@ fn a_term_left_out_is_read_as_the_cautious_one_and_said() {
         .map(|t| t["value"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(values, ["person", "person", "required", "step"]);
-    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), vec![]);
+    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), None, vec![]);
     assert_eq!(sheet["unsaid"].as_array().unwrap().len(), 4, "{sheet}");
     let r = Runner::new(&series(&["A"])).unwrap();
-    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), vec![]);
+    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), None, vec![]);
     assert_eq!(sheet["unsaid"], json!([]));
 }
 
