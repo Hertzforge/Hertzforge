@@ -5004,13 +5004,15 @@ mod tests {
             );
             assert!(by.starts_with(prefix), "{live}: refused by {by}");
             ok(end, json!({})).await;
+            // The armed run is looked at before a calibration, so the wait leaves it
+            // out: otherwise it ends at once, with the calibration still ending.
             let t0 = Instant::now();
             while svc
                 .inner
                 .lock()
                 .await
-                .run_active()
-                .is_err_and(|e| e.detail.unwrap()["run_id"] != armed)
+                .run_active_beside(Beside::Mixed)
+                .is_err()
             {
                 assert!(t0.elapsed() < Duration::from_secs(20), "{live} did not end");
                 tokio::time::sleep(Duration::from_millis(10)).await;
