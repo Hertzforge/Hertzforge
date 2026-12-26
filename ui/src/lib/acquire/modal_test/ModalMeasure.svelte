@@ -417,6 +417,11 @@
 		grid-area: left;
 	}
 
+	/* nothing but the points list is squeezed: what does not fit scrolls */
+	.left > :not(.points) {
+		flex: none;
+	}
+
 	.right {
 		grid-area: right;
 	}
@@ -519,9 +524,16 @@
 		gap: var(--sp-1);
 	}
 
+	/* End Test stays at the foot of the column, whatever has to scroll above it. */
 	.endtest {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
+		flex: none;
+		margin-top: auto;
+		background: var(--bg-1);
 	}
 
 	.plist {
@@ -773,6 +785,12 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: var(--sp-2);
+	}
+
+	/* a label over its key: the button is as tall as both */
+	.row2 .btn {
+		height: auto;
+		padding-block: 4px;
 	}
 
 	.row2 {
