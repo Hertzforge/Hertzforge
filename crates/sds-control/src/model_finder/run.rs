@@ -44,7 +44,7 @@ use hertzforge_station::lock::{LockError, LockGuard};
 use hertzforge_station::{BackendKind, StationBackend, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -127,6 +127,8 @@ enum Cmd {
         reply: Reply,
     },
     Release {
+        /// The hold it was given for, by its number.
+        hold: u64,
         action: Release,
         reason: String,
         by: Signed,
@@ -201,6 +203,8 @@ pub struct FinderRun {
     request: Mutex<Option<EndRequest>>,
     /// The hold the run waits at, as the state names it, and why.
     hold: Mutex<Option<(&'static str, String)>>,
+    /// The holds the run has come to so far: the number of the one it waits at, or of the last.
+    holds: AtomicU64,
     over: Mutex<Option<Over>>,
     /// The engine of a run whose survey may be taken again.
     kept: Mutex<Option<Kept>>,
@@ -305,6 +309,7 @@ impl FinderRun {
             answering: Mutex::new(()),
             request: Mutex::new(None),
             hold: Mutex::new(None),
+            holds: AtomicU64::new(0),
             over: Mutex::new(None),
             kept: Mutex::new(None),
             surveying: AtomicBool::new(false),
@@ -514,12 +519,35 @@ impl FinderRun {
     }
 
     pub fn release(&self, action: Release, reason: String, by: Signed) -> Result<(), MethodError> {
+        // Read before the state is: a hold that comes after it is not the one a person saw.
+        let hold = self.holds.load(Ordering::SeqCst);
         self.call("release", "held", |reply| Cmd::Release {
+            hold,
             action,
             reason,
             by,
             reply,
         })
+    }
+
+    /// The number of the hold the run waits at, or of the last.
+    #[cfg(test)]
+    pub(super) fn hold_number(&self) -> u64 {
+        self.holds.load(Ordering::SeqCst)
+    }
+
+    /// Queue a release for the hold of this number and wait for no answer: what is left of a
+    /// call that gave up.
+    #[cfg(test)]
+    pub(super) fn left_in_the_queue(&self, hold: u64, reason: &str, by: Signed) {
+        let sent = lock(&self.cmds).as_ref().unwrap().send(Cmd::Release {
+            hold,
+            action: Release::Continue,
+            reason: reason.into(),
+            by,
+            reply: mpsc::channel().0,
+        });
+        sent.unwrap();
     }
 
     /// `model_finder.frf` at two channels, by their places.
@@ -1199,6 +1227,7 @@ impl FinderRun {
             Some(json!({"hold": what, "reasons": reasons, "part": part})),
         );
         live.seen = None;
+        self.holds.fetch_add(1, Ordering::SeqCst);
         let hold_json = json!({"what": what, "message": message, "reasons": reasons, "part": part,
                                "since_unix": num(now_unix()),
                                "actions": actions.iter().map(|a| a.name()).collect::<Vec<_>>()});
@@ -1235,11 +1264,29 @@ impl FinderRun {
                 Ok(Cmd::Start { reply, .. }) => {
                     let _ = reply.send(Err(wrong_state("start", "held")));
                 }
+                // One that its caller gave up waiting for is still in the queue, and may be
+                // read at a later hold, which nobody has looked at.
+                Ok(Cmd::Release {
+                    hold, by, reply, ..
+                }) if hold != self.holds.load(Ordering::SeqCst) => {
+                    self.shared.add_log(
+                        "note",
+                        format!(
+                            "a release by {by} was given for an earlier hold and is not taken \
+                             for this one"
+                        ),
+                    );
+                    let _ = reply.send(Err(refuse(
+                        "wrong_state",
+                        "The hold this release was given for is over.",
+                    )));
+                }
                 Ok(Cmd::Release {
                     action,
                     reason,
                     by,
                     reply,
+                    ..
                 }) => {
                     if !actions.contains(&action) {
                         let _ = reply.send(Err(refuse(
