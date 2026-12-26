@@ -391,7 +391,8 @@ export class StoredModel {
 
 	/** Why Start at Level cannot be chosen, or null. The service decides it. */
 	get startAtLevelWhy(): string | null {
-		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused });
+		const unnamed = identityWhy(this.draft.identity, this.host.article, this.host.places.article);
+		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused, unnamed });
 	}
 
 	/** The setup on this screen, or the channel table, is not what the service would load onto. */

@@ -546,6 +546,30 @@ def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def time_words(seconds: float, lower_bound: bool = False) -> str:
+    """A time driven as the model's page writes it: seconds under two minutes,
+    then minutes and seconds.
+
+    Parameters
+    ----------
+    seconds : float
+        The time.
+    lower_bound : bool
+        The time is known only to be at least this.
+
+    Returns
+    -------
+    str
+        The words.
+    """
+    if seconds < 120.0:
+        words = f'{round(seconds, 1):g} s'
+    else:
+        whole = int(seconds + 0.5)
+        words = f'{whole // 60} min {whole % 60} s'
+    return f'at least {words}' if lower_bound else words
+
+
 def _percent(share: float) -> str:
     """A reading or a gate as the Model Finder's screen writes it."""
     return f'{100.0 * share:.1f}%'

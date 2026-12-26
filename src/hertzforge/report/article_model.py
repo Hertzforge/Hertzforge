@@ -172,7 +172,7 @@ def _identity(model: ReadModel, caption: str) -> dict[str, Any]:
         ('Band', f'{x[0]:.5g} to {x[-1]:.5g} Hz, a line every {df:.4g} Hz'),
         ('Levels Against', model.header['level_reference']['description']),
         ('Levels', _count(len(model.levels), 'level')),
-        ('Time Driven', f'{"at least " * cost["lower_bound"]}{cost["total_s"]:.1f} s'),
+        ('Time Driven', reading.time_words(cost['total_s'], cost['lower_bound'])),
         ('Content Hash', model.content_hash)]
     return {'kind': 'table', 'caption': caption, 'headers': ['Item', 'Value'],
             'rows': [[item, str(value or 'Not stated')] for item, value in rows]}

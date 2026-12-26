@@ -143,8 +143,8 @@
 
 <div class="acquire" data-testid={testid}>
 	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={proceed} runWhy={proceedWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
-	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices" class:clear={clearNotices}><div class="stack"><Notices acq={host} /></div></div>
+	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
+	<div class="notices" class:clear={clearNotices || step === 'setup'}><div class="stack"><Notices acq={host} /></div></div>
 
 	{#if step === 'setup'}
 		<div class="tabrow">

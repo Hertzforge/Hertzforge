@@ -282,3 +282,11 @@ def test_a_skeleton_counts_it_among_the_results(project):
     project.report_features('Report', enable=[skeleton.FEATURE])
     page = render_html(project['Report'], project)
     assert 'Example Bracket' in page and 'Checks of the model' in page
+
+
+def test_a_time_driven_reads_as_on_the_models_page():
+    from hertzforge.core.article_model_reading import time_words
+
+    assert [time_words(t) for t in (0.3, 47.25, 119.94, 332.4, 3600.0)] == [
+        '0.3 s', '47.2 s', '119.9 s', '5 min 32 s', '60 min 0 s']
+    assert time_words(332.4, lower_bound=True) == 'at least 5 min 32 s'

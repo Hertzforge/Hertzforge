@@ -1484,7 +1484,7 @@ pub async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_fro
     assert_eq!(check["against_refresh"]["decides"], true, "{m}");
     assert_eq!(check["action"]["kind"], "model_used", "{m}");
     let note = check["action"]["note"].as_str().unwrap();
-    assert!(note.contains("measured this reads drifted"), "{note}");
+    assert!(note.contains("measured this reads Drifted"), "{note}");
     b.assert_states(&c);
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;

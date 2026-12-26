@@ -138,7 +138,10 @@ impl Backend for Watched {
         done
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
-        let broken = std::mem::take(&mut self.seen.lock().unwrap().panic);
+        // The run's own thread is to break down. The one that feeds the output between two
+        // segments reads too, and a panic there is a fault of the station.
+        let feeds = std::thread::current().name() == Some("hertzforge-gap-feed");
+        let broken = !feeds && std::mem::take(&mut self.seen.lock().unwrap().panic);
         assert!(!broken, "the test breaks the run down");
         let read = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = read {

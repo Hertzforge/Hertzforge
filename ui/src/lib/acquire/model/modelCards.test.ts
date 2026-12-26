@@ -118,7 +118,7 @@ describe('Compare on a changed article', () => {
 	};
 
 	it('shows the number a verdict was decided on wherever one number stands beside it', () => {
-		for (const [c, shown, not] of [[split('changed', 0.0592, 0.104), '10.40%', '5.92%'], [split('drifted', 0.0321, 0.0598), '5.98%', '3.21%']] as const) {
+		for (const [c, shown, not] of [[split('changed', 0.0592, 0.104), '10.4%', '5.9%'], [split('drifted', 0.0321, 0.0598), '6.0%', '3.2%']] as const) {
 			const m = copy({ checks: [c], mode: 'step', mode_in_force: 'step', waiting: 'acknowledge' });
 			const entry = { ...HOLD, verdict: c.verdict, decided: c.decided, worst_third_octave: c.reading!.worst_third_octave };
 			const said = [
@@ -135,15 +135,21 @@ describe('Compare on a changed article', () => {
 				expect(s).not.toContain(not);
 			}
 			// The words of the reason dialog: the number, then the gates it is on the right side of.
-			expect(said[0]).toMatch(/channel 2.* 400 Hz\. Under 5% reads Current, over 10% reads Changed\.$/);
+			expect(said[0]).toMatch(/channel 2.* 400 Hz\. Under 5\.0% reads Current, over 10\.0% reads Changed\.$/);
 		}
 	});
 
 	it('says what decided when the number alone would read otherwise', () => {
-		expect(differsWords(split('changed', 0.02, 0.03, 'resonance'))).toMatch(/by 3\.00%.* and a resonance came or went, which reads Changed at any difference\./);
-		expect(differsWords(split('drifted', 0.02, 0.03, 'gauge_not_judged'))).toMatch(/by 3\.00%.* and a gauge could not be judged, so it does not read Current\./);
+		expect(differsWords(split('changed', 0.02, 0.03, 'resonance'))).toMatch(/by 3\.0%.* and a resonance came or went, which reads Changed at any difference\./);
+		expect(differsWords(split('drifted', 0.02, 0.03, 'gauge_not_judged'))).toMatch(/by 3\.0%.* and a gauge could not be judged, so it does not read Current\./);
 		const run = copy({ checks: [split('changed', 0.02, 0.03, 'resonance')], mode: 'step', mode_in_force: 'step' });
-		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.00%/);
+		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.0%/);
+	});
+
+	it('names no check burst in Compare, which plays none', () => {
+		const said = (mode: 'compare' | 'step') => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [{ ...split('drifted', 0.02, 0.03), verdict: 'not_judged_burst' }], mode, mode_in_force: mode }) }).model } }).body);
+		expect(said('compare')).toMatch(/Not Judged(?! \(Burst\))/);
+		expect(said('step')).toContain('Not Judged (Burst)');
 	});
 
 	it('is not called held while its check still plays', () => {

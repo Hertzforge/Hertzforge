@@ -291,7 +291,9 @@ describe('words, shapes and lines', () => {
 		expect(playingNow({ ...PLAYING, part: 'noise', playing: null })?.line).toContain('drives at zero');
 		expect([overWords(-7.5), overWords(1.25)]).toEqual(['7.5 dB under', '1.3 dB over']);
 		// not called the highest: a reading over fewer frames may be higher and further from a cut
-		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`)).toBe('Nearest to a cut while it played: 1, Base, 8.0 dB under its limit at 92 Hz, averaged over 5 frames so far.');
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`, true)).toBe('Nearest to a cut while it played: 1, Base, 8.0 dB under its limit at 92 Hz, averaged over 5 frames so far.');
+		// A burst that is over is not "so far".
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 32 }, () => 'Base')).toMatch(/averaged over 32 frames\.$/);
 		expect(nearestCut({ over_db: 2, channel: 1, hz: 92 }, () => 'Base')).toBe('Nearest to a cut while it played: Base, 2.0 dB over its limit at 92 Hz.');
 	});
 

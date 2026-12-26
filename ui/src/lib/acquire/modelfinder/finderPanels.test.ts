@@ -69,7 +69,7 @@ describe('the ceiling a person types for the article', () => {
 		expect(said).toContain('Ceiling typed by A. Person: 75% of the highest test, lowered to 60% by A. Person. Highest level played: 53.1%.');
 		expect(said).toContain('does not certify any level as safe for another signal');
 		// and beside it how far the resonances changed, with the smallest change told
-		expect(said).toContain('Resonance 1 fell 6.3% with level');
+		expect(said).toContain('Resonance 1 fell 6.25% with level');
 		expect(said).toContain('The smallest change this measurement can tell there is 0.5%.');
 	});
 });
@@ -435,7 +435,7 @@ describe('the panels', () => {
 	});
 
 	it('say how far the resonances moved with level, and whether they came back', () => {
-		expect(card(clean)).toContain('Resonance 1 fell 6.3% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The smallest change this measurement can tell there is 0.5%. The closing survey found it back where it was.');
+		expect(card(clean)).toContain('Resonance 1 fell 6.25% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The smallest change this measurement can tell there is 0.5%. The closing survey found it back where it was.');
 		expect(card(DONE)).not.toContain('back where it was');
 		// a change inside what the measurement can tell is not stated
 		const still = clean.resonances.map((r) => ({ ...r, told_percent: 8 }));

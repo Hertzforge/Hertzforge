@@ -514,6 +514,32 @@ fn a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state
     b.until("finished");
 }
 
+/// It stood still through a survey while the time driven went up beside it.
+#[test]
+fn the_drive_still_to_come_counts_down_through_a_survey() {
+    let read = Arc::new(Mutex::new(Vec::<(f64, f64)>::new()));
+    let kept = read.clone();
+    let b = Bench::started("left", configuration(), move |run| {
+        let (run, began) = (run.clone(), Instant::now());
+        Box::new(move |_, _| {
+            let v = run.view();
+            if v.json["part"] == "opening_survey_1" && began.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(20));
+                let of = |k: &str| v.json["clock"][k].as_f64().unwrap();
+                kept.lock().unwrap().push((of("driven_s"), of("left_s")));
+            }
+        })
+    });
+    b.until("finished");
+    let mut read = read.lock().unwrap().clone();
+    read.retain(|(driven, _)| *driven > 0.0);
+    read.dedup();
+    assert!(read.len() > 1, "{read:?}");
+    for w in read.windows(2) {
+        assert!(w[1].0 > w[0].0 && w[1].1 < w[0].1, "{read:?}");
+    }
+}
+
 #[test]
 fn a_step_that_can_not_be_judged_holds_the_climb_for_a_person() {
     let mut noise = noise();

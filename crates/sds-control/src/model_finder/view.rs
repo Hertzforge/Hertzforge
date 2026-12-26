@@ -673,6 +673,8 @@ pub fn measured_json(
         .map_or(0.0, |p| (f.planned_s.1 - p.time_s).max(0.0));
     let surveys_left = match over {
         true => 0.0,
+        // What is playing and is no burst is a survey, and its time is behind it.
+        false if playing.is_none() => (surveys_left_s(m, f) - m.playing_s()).max(0.0),
         false => surveys_left_s(m, f),
     };
     out.insert(

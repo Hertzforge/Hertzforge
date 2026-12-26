@@ -6,7 +6,7 @@ import type { MimoStatus } from '$lib/protocol/mimo';
 import type { SeriesLevel, SeriesStatus, SeriesStepKind } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
 
-type Run = Pick<MimoStatus, 'run_id' | 'state' | 'phase' | 'level_db' | 'remaining_at_level_s' | 'at_level_s' | 'alarm' | 'control_error_db'>;
+type Run = Pick<MimoStatus, 'run_id' | 'state' | 'phase' | 'level_db' | 'remaining_at_level_s' | 'at_level_s' | 'alarm' | 'control_error_db'> & { model?: MimoStatus['model'] };
 
 /** Seconds as a person says them. */
 export function span(s: number): string {
@@ -20,12 +20,22 @@ const sum = (levels: readonly SeriesLevel[]) => levels.reduce((a, [, s]) => a + 
 /** The place of `db` in a schedule. */
 const placeOf = (levels: readonly SeriesLevel[], db: number | null) => (db === null ? -1 : levels.findIndex(([l]) => Math.abs(l - db) < 0.05));
 
+/** What is left at level `i`. The service says it at full level only. */
+function atLevel(levels: readonly SeriesLevel[], i: number, run: Run): number | null {
+	if (run.remaining_at_level_s !== null) return run.remaining_at_level_s;
+	const whole = levels[i][1];
+	return whole === null ? null : Math.max(0, whole - (run.at_level_s ?? 0));
+}
+
 /** What is left of the test under way: at this level, and at those after it. */
 function rest(levels: readonly SeriesLevel[], run: Run | null): number {
 	const i = placeOf(levels, run?.level_db ?? null);
 	if (!run || i < 0) return sum(levels);
-	return (run.remaining_at_level_s ?? levels[i][1] ?? 0) + sum(levels.slice(i + 1));
+	return (atLevel(levels, i, run) ?? 0) + sum(levels.slice(i + 1));
 }
+
+/** What is left of the check under way: its burst says so while it plays. */
+const checkLeft = (status: SeriesStatus, run: Run | null) => Math.min(status.check_s, run?.model?.playing?.seconds_left ?? status.check_s);
 
 /** Seconds until the series' last check ends, by its setups; null when one is not known. */
 export function left(status: SeriesStatus, run: Run | null): number | null {
@@ -33,7 +43,7 @@ export function left(status: SeriesStatus, run: Run | null): number | null {
 	for (const step of status.steps) {
 		if (step.state === 'done' || step.state === 'left_out') continue;
 		const test = status.tests.find((t) => t.test === step.test);
-		if (step.step === 'check_before' || step.step === 'check_after') s += status.check_s;
+		if (step.step === 'check_before' || step.step === 'check_after') s += step.state === 'running' ? checkLeft(status, run) : status.check_s;
 		else if (step.step === 'run') {
 			if (!test?.levels) return null;
 			s += step.state === 'running' ? rest(test.levels, run) : sum(test.levels);
@@ -83,14 +93,14 @@ export function nowWords(status: SeriesStatus, run: Run | null, stopping = false
 			return null;
 		case 'check_before':
 		case 'check_after':
-			return { text: `Low-level check, about ${span(status.check_s)}${series}`, alarm: null };
+			return { text: `Low-level check, about ${span(checkLeft(status, live))}${live?.model?.playing ? ' left' : ''}${series}`, alarm: null };
 	}
 	if (over) return { text: 'The test has ended, and its record is being read and judged', alarm: null };
 	const levels = status.tests.find((t) => t.test === step.test)?.levels ?? null;
 	const i = levels ? placeOf(levels, live?.level_db ?? null) : -1;
 	if (live?.state === 'review') return { text: `The test is held before it goes on${series}`, alarm: null };
 	if (live?.state !== 'running' || live.level_db === null || !levels || i < 0) return { text: `The test is starting${series}`, alarm: null };
-	const here = live.remaining_at_level_s ?? levels[i][1];
+	const here = atLevel(levels, i, live);
 	const full = levels.at(-1)![1] ?? 0;
 	const last = i === levels.length - 1;
 	const level = live.level_db === 0 ? 'At full level' : `At ${formatNumber(live.level_db)} dB`;

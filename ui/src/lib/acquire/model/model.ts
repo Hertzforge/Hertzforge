@@ -247,9 +247,11 @@ export function saidByPreview(p: MimoModelPreview, key: string): ModelSaid | nul
  * comparison of this model with what is entered now, or its refusal. Until it has said the setup is
  * the same, the mode is not offered.
  */
-export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual: boolean; refused: { key: string; message: string } | null }): string | null {
+export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual: boolean; refused: { key: string; message: string } | null; unnamed?: string | null }): string | null {
 	if (x.manual) return 'Start at Level shortens an automatic schedule; this one is manual.';
 	if (x.refused && x.refused.key === x.key) return x.refused.message;
+	// Without the article's design the service compares nothing, applied setup or not.
+	if (!x.said && x.unnamed) return `${x.unnamed} Then preview the model again.`;
 	if (!x.said) return 'Preview the model with the setup applied first: the control service then says whether this setup allows it.';
 	if (x.said.key !== x.key) return 'What is entered has changed since the control service compared it. Preview the model again.';
 	if (x.said.setup !== 'same') return `Only for the same unit on a setup nobody has touched. ${x.said.because.length ? sentence(inFormWords(x.said.because[0])) : SETUP_WORDS[x.said.setup].text}`;
@@ -306,6 +308,10 @@ export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark;
 	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell. Compare, or the run\'s own identification, are the ways on.' },
 	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is given no verdict." }
 };
+
+/** A verdict as a run's own screen says it: Compare plays no check burst, so none is named there. */
+export const verdictOf = (verdict: MimoModelVerdict, m: Pick<MimoModelStatus, 'mode'> | null): { word: string; mark: Mark } =>
+	verdict === 'not_judged_burst' && m?.mode === 'compare' ? { ...VERDICT_WORDS[verdict], word: 'Not Judged' } : VERDICT_WORDS[verdict];
 
 export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark; text: string }> = {
 	same: { word: 'Same Setup', mark: 'pass', text: 'The same unit, on a setup declared untouched since the model was measured.' },
@@ -531,15 +537,15 @@ export function signed(v: number, digits: number): string {
 	return Number(t) === 0 ? (0).toFixed(digits) : `${v > 0 ? '+' : ''}${t}`;
 }
 
-/** A difference from the model as a share of the response. */
+/** A difference from the model as a share of the response, to a tenth of a percent wherever it is told: here, in a series, on the model's page and in its report. */
 export function change(v: number): string {
 	const p = v * 100;
-	return p > 0 && p < 0.01 ? 'under 0.01%' : `${p.toFixed(p < 20 ? 2 : 1)}%`;
+	return p > 0 && p < 0.05 ? 'under 0.1%' : `${p.toFixed(1)}%`;
 }
 
 /** A gate, as the readings beside it are written. */
 export function gateValue(v: number): string {
-	return `${formatNumber(v * 100, 3)}%`;
+	return `${(v * 100).toFixed(1)}%`;
 }
 
 /** A frequency, the same everywhere on the cards: to a tenth under 1 kHz. */

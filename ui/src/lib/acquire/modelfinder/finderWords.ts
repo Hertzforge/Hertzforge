@@ -228,7 +228,7 @@ export function leftOutFacts(o: FinderLeftOut, name: (channel: number) => string
 	const out: [string, string][] = [
 		['What', o.burst === null ? FINDER_PART_WORDS[o.part] : `Burst ${o.burst}, ${shortLevel(o.asked_db ?? 0)}`],
 		['Ended', `${ENDED_BY[o.ended_by]}${o.by ? ` by ${o.by}` : ''}`],
-		['Driven For', `${o.time_s.toFixed(1)} s`]
+		['Driven For', timeWords(o.time_s)]
 	];
 	if (o.highest) out.push(['Nearest to a Cut', `${name(o.highest.channel)}, ${overWords(o.highest.over_db)} its limit at ${o.highest.hz.toFixed(0)} Hz`]);
 	return out;
@@ -275,7 +275,7 @@ export function dependsWords(resonances: FinderResonance[], closing: Pick<Finder
 		return `No change with level that this measurement can tell. It can tell one of ${least} or more${moved.length > 1 ? ' in every resonance' : ''}.`;
 	}
 	const top = changed[0];
-	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(1)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${changed.length > 1 ? `, the most of ${changed.length} that changed` : ''}. The smallest change this measurement can tell there is ${percent(top.told_percent)}.${back}`;
+	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(2)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${changed.length > 1 ? `, the most of ${changed.length} that changed` : ''}. The smallest change this measurement can tell there is ${percent(top.told_percent)}.${back}`;
 }
 
 /** Where in its frame the drives stopped, or null when the run does not say. */
@@ -429,9 +429,9 @@ export const overLimitWords = (o: NonNullable<FinderBurst['over_limit']>): strin
 	`Over a limit for ${timeWords(o.time_s)}. By a fatigue curve that is as much as ${o.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}. Neither figure is a life estimate.`;
 
 /** The reading of a burst that came nearest to a cut. Fewer frames scatter more, which the service
- * allows for, so it need not be the highest reading. */
-export const nearestCut = (w: FinderWorst, name: (channel: number) => string): string =>
-	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'} so far` : ''}.`;
+ * allows for, so it need not be the highest reading. `playing` while the burst still is. */
+export const nearestCut = (w: FinderWorst, name: (channel: number) => string, playing = false): string =>
+	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'}${playing ? ' so far' : ''}` : ''}.`;
 
 /** What the exposure stands at against its budget. */
 export const budgetWords = (e: { ceiling_s: number; budget_s: number | null }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;
