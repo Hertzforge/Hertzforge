@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import hertzforge
-from hertzforge.service import display_units
+from hertzforge.service import display_units, projects
 from hertzforge.service.action_table import action_table
 from hertzforge.service.protocol import ProtocolError
 
@@ -42,9 +42,16 @@ def _project(defined=True):
     return project
 
 
+def _staged(project, names):
+    """The objects `names` and the geometries they are on: what an action on both reads."""
+    homes = [project.geometry_for(name)[0] for name in names
+             if projects.kind_of(project[name]) != 'geometry']
+    return list(dict.fromkeys([*names, *homes]))
+
+
 def _row(project, names, system=display_units.DEFAULT, op='project.project_onto_basis'):
-    table = display_units.running_in(system, action_table, project, names, {})
-    return next(row for row in table['columns'][0]['rows'] if row['id'] == op)
+    table = display_units.running_in(system, action_table, project, _staged(project, names), {})
+    return next(row for row in table['rows'] if row['id'] == op)
 
 
 def test_onto_a_geometry_dof_mapping_keeps_the_distance_reduce_uses_in_the_display_units():
@@ -82,8 +89,10 @@ def test_project_is_greyed_out_with_why_it_cannot_project():
         ('Test Shapes', 'FEM Geometry'):
             'Test Shapes has 2 nodes measured in fewer than three directions'}
     for names, why in said.items():
-        table = action_table(project, list(names), {})
-        row = next((r for r in table['columns'][0]['rows']
+        # two sets on one geometry are picked alone: that geometry has nothing to add to them
+        picked = list(names) if 'Other Modes' in names else _staged(project, names)
+        table = action_table(project, picked, {})
+        row = next((r for r in table['rows']
                     if r['id'] == 'project.project_onto_basis'), None)
         if why is None:
             # a set beside the geometry it is on: that geometry is only the stage
@@ -275,8 +284,8 @@ def test_onto_a_table_a_node_with_no_channel_is_neither_matched_nor_unmatched():
 
 
 def _row_for(project, names, op='project.project_onto_basis'):
-    table = action_table(project, names, {})
-    return next(row for row in table['columns'][0]['rows'] if row['id'] == op)
+    table = action_table(project, _staged(project, names), {})
+    return next(row for row in table['rows'] if row['id'] == op)
 
 
 def _way(row):
@@ -315,8 +324,8 @@ def test_two_sets_that_both_hold_every_direction_are_asked_which_way():
 
 def test_what_reads_the_projection_is_listed_under_project():
     project = _project()
-    rows = {row['id']: row for row in action_table(project, ['FEM Shapes', 'Test Shapes'],
-                                                   {})['columns'][0]['rows']}
+    rows = {row['id']: row for row in action_table(
+        project, _staged(project, ['FEM Shapes', 'Test Shapes']), {})['rows']}
     under = sorted(name for name, row in rows.items() if row.get('under') == 'project.set_projection')
     assert under == sorted(['show.mac', 'project.projection_overlay', 'project.match_modes',
                             'project.add_matches', 'project.project_onto_basis',
@@ -329,7 +338,7 @@ def test_what_reads_the_projection_is_listed_under_project():
     project.add('Other Modes', copy.deepcopy(project['FEM Shapes']))
     project.link('FEM Geometry', 'Other Modes')
     rows = {row['id']: row for row in action_table(project, ['FEM Shapes', 'Other Modes'],
-                                                   {})['columns'][0]['rows']}
+                                                   {})['rows']}
     assert not rows['project.set_projection']['ready']
     assert rows['project.set_projection']['reason'] == ('Both are on FEM Geometry, so there '
                                                         'is nothing to project')
@@ -429,9 +438,10 @@ def test_a_preview_of_project_draws_the_matches_and_keeps_nothing(tmp_path):
     previewed, actions = (got[-1] for got in asyncio.run(_exchange([
         ('project.open', {'path': path}), ('units.system', {'name': MM}),
         ('op.run', {'op': 'project.set_projection', 'params': params, 'preview': True}),
-        ('project.actions', {'objects': ['FEM Shapes', 'Test Shapes'], 'records': {}})]))[2:])
+        ('project.actions', {'objects': ['FEM Shapes', 'Test Shapes', 'FEM Geometry',
+                                         'Test Geometry'], 'records': {}})]))[2:])
     assert previewed['result']['views'][0]['title'] == 'Node matches: FEM Shapes onto Test Shapes'
-    row = next(r for r in actions['result']['table']['columns'][0]['rows']
+    row = next(r for r in actions['result']['table']['rows']
                if r['id'] == 'project.set_projection')
     assert row['fill']['distance'] == '0', 'the preview kept nothing'
 
@@ -455,8 +465,9 @@ def test_expand_is_filled_with_the_modes_picked_under_each_set():
         assert (whole['fill']['source'], whole['fill']['onto']) == ('Test Shapes', 'FEM Shapes')
         assert (whole['fill']['modes'], whole['fill']['basis']) == ('', '')
         assert {'modes', 'basis', 'distance'} <= set(whole['omit'])
-        table = action_table(project, names, {'Test Shapes': [1], 'FEM Shapes': [0]})
-        picked = next(r for r in table['columns'][0]['rows'] if r['id'] == 'project.expand_modes')
+        table = action_table(project, _staged(project, names),
+                             {'Test Shapes': [1], 'FEM Shapes': [0]})
+        picked = next(r for r in table['rows'] if r['id'] == 'project.expand_modes')
         assert (picked['fill']['modes'], picked['fill']['basis']) == ('2', '1'), names
 
 

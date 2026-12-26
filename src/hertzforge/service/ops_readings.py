@@ -20,6 +20,8 @@ SPECTRUM = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 RANGED = Param('history', 'Time history', 'enum', options_from='verb:overload_check')
+RANGES = Param('table', 'Channel table (blank: no range drawn)', 'enum', default='',
+               options_from='objects:channel_table')
 STEP = Param('step_db', 'Next level', 'number', default=6.0, unit='dB', min=0.0, max=40.0,
              step=1.0)
 MARGIN = Param('margin', 'Margin', 'number', default=0.1, unit='%', min=0.0, max=10.0,
@@ -64,13 +66,14 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
     domain, each judged against its band (`TimeHistory.time_statistics`):
     the moments, the crest factor, the tails and the kurtosis frame by
     frame, drawn as the trace, the histogram against the Gaussian and the
-    kurtosis of each frame against its band. When a linked channel table
-    gives the channel its range, the samples on the rail are counted and
+    kurtosis of each frame against its band. When the channel `table`
+    selected with it gives the channel its range, the samples on the rail are counted and
     the range is drawn on the trace (`TimeHistory.overload_check`)."""
     name = params['history']
     data = project[name]
     record = _record(data, params['record'], name)
-    stats, table_name = _ranged_statistics(project, name, data, record)
+    table_name = params['table']
+    stats = _ranged_statistics(project[table_name], data, record) if table_name else None
     if stats is None:
         with core_refusals():
             stats = data.time_statistics(record)
@@ -113,21 +116,15 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
 STATISTICS_POINTS = 8000
 
 
-def _ranged_statistics(project: Any, name: str, data: Any, record: int
-                       ) -> tuple[Any, str | None]:
-    """The record's statistics read against the range its linked channel
-    table gives it, and the table's name; (None, None) when no table is
-    linked or the table gives this channel no range."""
-    found = project.channel_table_for(name) if hasattr(project, 'channel_table_for') else None
-    if found is None:
-        return None, None
-    table_name, table = found
+def _ranged_statistics(table: Any, data: Any, record: int) -> Any:
+    """The record's statistics read against the range a channel table gives
+    it, or None when the table gives this channel none."""
     with core_refusals():
         check = data.overload_check(table)
     channel = next((c for c in check.channels if c.record == record), None)
     if channel is None or not channel.has_range or channel.statistics is None:
-        return None, None
-    return channel.statistics, table_name
+        return None
+    return channel.statistics
 
 
 def _statistics_plots(data: Any, record: int, stats: Any, unit: str | None,
@@ -366,7 +363,8 @@ OPERATIONS = (
         summary='One channel\'s statistics in the time domain, each judged against '
                 'its band: the moments, the crest factor and the kurtosis frame by '
                 'frame.',
-        params=(HISTORY, RECORD), outputs=('spectrum', 'reading'), run=time_statistics),
+        params=(HISTORY, RANGES, RECORD), outputs=('spectrum', 'reading'),
+        run=time_statistics),
     Operation(
         id='project.overload', title='Overload', workspace='signals',
         summary='Each channel of a time history against the range its linked channel '

@@ -151,7 +151,7 @@ def _measured_with_motion():
 def test_a_mode_moves_the_nodes_no_element_uses():
     """A mode on the geometry sends every node, so node 9, alone, is numbered and moves with
     it; the beams still join the nodes they did."""
-    (view,) = show.show(_measured_with_motion(), ['Modes'], {}, None)['views']
+    (view,) = show.show(_measured_with_motion(), ['Measured', 'Modes'], {}, None)['views']
     ids = [int(i) for i in view['node_ids']]
     assert sorted(ids) == list(range(1, 11)) and ids[:4] == [1, 2, 3, 4]
     shape = np.asarray(view['modes'][0]['shape']).reshape(len(ids), 3)

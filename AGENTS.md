@@ -76,12 +76,47 @@ Most of the work a pull request needs after it is opened comes from the same few
 - **Say a reading's limits where it is read.** If a result is unreliable in some range (a tone the window cannot resolve, the start of a sweep), the view says so for that result, not only the docstring.
 - **Refusals live in the Python code.** A rule that only the shell enforces is one the API skips. Put the check where both front ends reach it, and let the shell show its message. A setting that does nothing in some mode is refused in that mode, not ignored.
 - **Units are the display system's.** Values on screen and in a file with no place for units (SDynPy, Exodus, STL, MATLAB, CSV) are in the display system the user chose, g included; a format that declares its units writes ones it can declare (UNV the coherent system, Nastran and ADF SI, 3MF meters). The line after a save says which.
-- **The project tree and the action table follow the selection.** An object that holds items opens in the tree, and its items can be picked alone or together; a data object opens as its grid, a column wide when every record is its own reference. An action runs on what is picked in the tree: no form asks for channel, record or row numbers. Actions are nested under the setting or reading they work from, and a setting and its apply are one action.
+- **The interface follows its rules.** What is selected decides what is drawn and offered, and nothing is used that is not selected ("The interface", below).
 - **Plots read the way the data was computed.** A density per line is drawn flat across its bin, in 2-D as in 3-D; a specification shows its warning and abort limits, with a toggle; every axis has a Lin/Log toggle whose default and choice belong to the kind of object.
 - **A claim is a test.** What a docstring, the guide or the pull request says has a test that would fail if it were false, or it is reworded to what is tested.
 - **Views follow their inputs; slow work waits to be asked.** A view that depends on a selection or a record clears or redraws when that input changes. A computation runs when its result is needed, not on every redraw, and slow work never holds up the interface or a service's event loop.
 - **The branch is yours whole.** Rebase onto current `main` before asking for review. A test that fails on your branch and passes on `main` is your branch's, whatever else fails on your machine. Tests pass on every platform CI runs.
 - **Published text** is American English (color, labeled, analyze), cites the edition of a standard that was actually read, and carries no decision history or notes about the author's own machine. Comments and test docstrings say why, not who asked: no reviewer's name, and nothing that points outside the repository.
+
+## The interface
+
+### Selection is explicit
+
+What a person selects in the project tree is what the app works on, all of it and nothing else. The rules hold for every view, action and form, and live in the Python service (`service/selection.py`, `action_table.py`, `show.py`); the shell draws the answer.
+
+1. **An action is offered when it uses every object selected and needs no other.** Mode shapes alone offer their MAC, their values, their frequencies and damping, and the acts that need only them. Animating them needs a geometry, so Animate appears once the geometry is selected too. An action that would leave a selected object unused is not offered.
+2. **Every object that is drawn on or computed with is selected.** None is found through a link, the active geometry, where an object came from, or because it is the only one of its kind. Two exceptions: an object whose content is the names of others (matched modes, an element shape set, a time comparison, a report) brings what it names, though not its geometry; and a table may show a fact read from a linked object (a sensor's direction beside its channel).
+3. **A link says what goes together; it never stands in for selecting.** Objects selected together that are linked elsewhere are refused with the name of the one that belongs. An unlinked set is drawn on the one geometry selected with it.
+4. **Nothing is selected for the person, and no object that is not selected is offered by name.** When other kinds in the project would add actions, one line under the actions says which kinds.
+5. **A form lists no object that is not selected.** It asks about objects only when the ones selected could play more than one part, and then offers those alone. An optional object is added by selecting it.
+6. **The view opens on what the selected objects can draw alone, else on their table**, and its note says what to select too for more.
+7. **Items are selected as objects are.** An object that holds items opens in the tree, and its items can be picked alone or together; a data object opens as its grid, a column wide when every record is its own reference. No form asks for channel, record or row numbers.
+8. **Actions are nested** under the setting or reading they work from, and a setting and its apply are one action.
+9. **The Python API names its objects by argument** and may keep a default; the service passes the ones selected.
+
+A new operation that reads an object it has no parameter for is given a row in `selection.READS`, with a test that the action waits for that object.
+
+### One look, one set of words
+
+These hold for new and changed screens. A screen that differs is brought to them when it is next changed, unless a comment gives its reason.
+
+1. Buttons, tabs, menu items and headings are in Title Case; field labels, choices, help and messages are in sentence case.
+2. A field's unit is in its box, never in its label. On an axis or a table header it is `Name (unit)`.
+3. A form has one primary button, and Analysis commits with Apply. In a dialog Cancel comes before the primary button; in a one-line form it comes after.
+4. Delete and Remove act at once, with no question. Delete is for a stored object, Remove for a row or a member of a list. Delete Run asks, since it erases a test's record from the disk, and so does discarding unsaved work.
+5. Abort has one look on every screen (`.btn.abort`), and nothing that does not abort a run shares it. An act that destroys stored data is `.btn.danger`.
+6. What does not apply is not shown. A control left visible and off says why. Run controls stay in place while a run is live, off with their reason.
+7. Three or fewer short choices are a segmented control, more are a list; on and off is a switch.
+8. A plot's toolbar has the same controls in the same order: the reading, Lin and Log per axis, limits, View All, Copy Image.
+9. An empty field that means something says so in its label, as "(blank: all)"; a zero that does, as "(0: as found)".
+10. A working state is the "-ing" word with no ellipsis. An empty pane is a sentence saying what will fill it.
+11. Colors, sizes, weights and corners come from `ui/src/lib/theme/tokens.css`, and a test fails on a name that is not there. A control drawn in two places is one component or one shared class.
+12. A test type uses the shared frame, section names and order (Channels, its own sections, Identification, Schedule, Control, Limits, Run Record).
 
 ## Style
 

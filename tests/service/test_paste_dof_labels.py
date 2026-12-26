@@ -109,11 +109,11 @@ def test_labels_are_read_from_a_column_or_a_row_as_a_spreadsheet_copies_them():
 
 def test_the_action_is_under_rename_dof_and_takes_several_histories(project):
     rows = {row['id']: row for row in
-            action_table(project, ['Run 1', 'Run 2'], {'Run 2': [0, 1]})['columns'][0]['rows']}
+            action_table(project, ['Run 1', 'Run 2'], {'Run 2': [0, 1]})['rows']}
     paste = rows['project.rename_dofs']
     assert paste['fill'] == {'source': 'Run 1', 'more': 'Run 2', 'records': '',
                              'more_records': '1-2'}
     one = {row['id']: row for row in
-           action_table(project, ['Run 1'], {'Run 1': [2]})['columns'][0]['rows']}
+           action_table(project, ['Run 1'], {'Run 1': [2]})['rows']}
     assert one['project.rename_dofs']['under'] == 'project.rename_dof'
     assert one['project.rename_dofs']['fill']['records'] == '3'

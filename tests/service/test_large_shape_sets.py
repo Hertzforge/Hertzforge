@@ -54,7 +54,8 @@ def large():
 def test_the_modes_are_drawn_on_the_elements_nodes_with_their_own_values(large):
     state, bricks = large
     shapes = state.project['Modes']
-    view, = projects.show(state, {'objects': ['Modes'], 'records': {}})['views']
+    geometry = state.project.geometry_for('Modes')[0]
+    view, = projects.show(state, {'objects': [geometry, 'Modes'], 'records': {}})['views']
     assert view['view'] == 'shape3d'
     drawn = sorted({n for brick in bricks for n in brick})
     assert sorted(view['node_ids'].tolist()) == drawn, 'the bricks\' 14 nodes, no bare one'
@@ -69,10 +70,11 @@ def test_the_modes_are_drawn_on_the_elements_nodes_with_their_own_values(large):
 def test_showing_them_never_copies_the_shape_matrix(large):
     state, _ = large
     matrix = state.project['Modes'].shape_matrix
-    projects.show(state, {'objects': ['Modes'], 'records': {}})
+    geometry = state.project.geometry_for('Modes')[0]
+    projects.show(state, {'objects': [geometry, 'Modes'], 'records': {}})
     tracemalloc.start()
     try:
-        projects.show(state, {'objects': ['Modes'], 'records': {}})
+        projects.show(state, {'objects': [geometry, 'Modes'], 'records': {}})
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()

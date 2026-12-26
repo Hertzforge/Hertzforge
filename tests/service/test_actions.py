@@ -43,7 +43,7 @@ def test_unknown_objects_and_an_empty_project_are_refused(plate):
     with pytest.raises(ProtocolError, match='"objects"'):
         projects.actions(plate, {'objects': 'FRF'})
     state = projects.OpenProject(project=Project())
-    assert len(offered(state)['table']['columns']) == 1
+    assert offered(state)['table']['kinds'] == []
 
 
 def test_the_fill_places_each_object_on_a_distinct_param():

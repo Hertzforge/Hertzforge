@@ -47,7 +47,7 @@ def _files():
 
 def _rows(project, objects, records=None):
     return {row['id']: row for row in
-            action_table(project, objects, records or {})['columns'][0]['rows']}
+            action_table(project, objects, records or {})['rows']}
 
 
 def test_several_histories_picked_offer_filter_and_rescale_with_the_rest_as_more():

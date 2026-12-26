@@ -158,7 +158,8 @@ def test_apply_saves_the_comparison_and_draws_its_reading(project, validate):
     table = views[2]
     assert table['select'] == {'op': 'project.time_comparison',
                                'params': {'comparison': 'Time Response Comparison',
-                                          'correlation': 'trac_points', 'fem': '', 'node': ''},
+                                          'geometry': '', 'correlation': 'trac_points', 'fem': '',
+                                          'node': ''},
                                'param': 'station', 'column': 0, 'current': '1'}
 
 
@@ -172,7 +173,8 @@ def test_a_saved_comparison_picked_in_the_tree_draws_the_stations_picked_under_i
     assert len(table['rows']) == 2
     drag = plot['regions'][0]['drag']
     assert drag == {'op': 'project.set_time_comparison_window',
-                    'params': {'source': name, 'correlation': 'trac_points', 'fem': '',
+                    'params': {'source': name, 'geometry': '', 'correlation': 'trac_points',
+                               'fem': '',
                                'station': 2}, 'low': 'start', 'high': 'stop'}
     both, _notes = show._alone(project, name, [0, 3], PREFS)
     assert [s['name'] for s in both[0]['series']] == ['101X+ Test', '101X+ Model',
@@ -196,8 +198,8 @@ def test_scoring_window_is_kept_and_the_form_opens_on_it(project):
     assert (project[name].start, project[name].stop) == (0.25, 0.75)
 
 
-def _rows(table, column=0):
-    return {row['verb']: row for row in table['columns'][column]['rows']}
+def _rows(table):
+    return {row['verb']: row for row in table['rows']}
 
 
 def test_the_action_table_offers_trac_beside_two_histories_and_scores_for_a_comparison(
@@ -218,7 +220,7 @@ def test_the_action_table_offers_trac_beside_two_histories_and_scores_for_a_comp
         repr(held.start), repr(held.stop))
     # no geometry to draw the scores on: the form leaves those settings off
     assert {'correlation', 'fem'} <= set(rows['Scores']['omit'])
-    assert [row['verb'] for row in action_table(project, [name], {})['columns'][0]['rows']
+    assert [row['verb'] for row in action_table(project, [name], {})['rows']
             if row['kind'] == 'default'] == []
     assert 'Scoring Window' not in rows and 'Units' not in rows and 'Plot' not in rows
 
@@ -245,8 +247,8 @@ def test_the_stage_draws_every_station_with_its_trac_beside_the_overlay(project,
     assert stage['depths'] == [0, 0, 1, 1]
     assert stage['roles'] == ['reference', 'measured', 'reference', 'measured']
     assert stage['records'] == ['Model: 101X+', 'Test: 101X+', 'Model: 102Z-', 'Test: 102Z-']
-    assert table['select']['params'] == {'comparison': name, 'correlation': 'trac_points',
-                                         'fem': '', 'node': ''}
+    assert table['select']['params'] == {'comparison': name, 'geometry': '',
+                                         'correlation': 'trac_points', 'fem': '', 'node': ''}
 
 
 def test_a_station_not_scored_says_so_on_the_stage(project):
@@ -290,7 +292,7 @@ def _files():
 
 
 def _trac_row(project, objects, records=None):
-    rows = action_table(project, objects, records or {})['columns'][0]['rows']
+    rows = action_table(project, objects, records or {})['rows']
     return next(row for row in rows if row['id'] == 'project.compare_time_histories')
 
 
@@ -508,8 +510,8 @@ def test_the_map_refuses_what_cannot_be_drawn(mapped):
     from hertzforge.core.geometry import Geometry
 
     name = 'Time Response Comparison'
-    with pytest.raises(ProtocolError, match='Rig has no faces to draw a contour on: pick the '
-                                            'FEM overlay'):
+    with pytest.raises(ProtocolError, match='Rig has no faces to draw a contour on: select '
+                                            'the finite element model too'):
         run(mapped, 'project.time_comparison_map', comparison=name, geometry='Rig',
             draw='smooth')
     mapped.add('Elsewhere', Geometry(node_id=[90], node_xyz=[[0.0, 0.0, 0.0]]))
@@ -550,19 +552,19 @@ def scores(project, **given):
     """The Scores form run as the shell runs it, its window opened on the one kept."""
     data = project[NAME]
     return run(project, 'project.set_time_comparison_window',
-               **{'source': NAME, 'start': data.start, 'stop': data.stop, **given})
+               **{'source': NAME, 'start': data.start, 'stop': data.stop, 'geometry': 'Rig',
+                  **given})
 
 
-def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, validate):
-    mapped.link('Rig', NAME)
-    views, _notes = show._alone(mapped, NAME, [])
+def test_scores_draw_the_geometry_picked_first_its_stations_pickable(mapped, validate):
+    views, _notes = show._pair(mapped, 'Rig', NAME, {})
     wire_views(views, validate)
     # the map's title and note give the mean and the stations scored, so no summary
     assert [view['view'] for view in views] == ['shape3d', 'spectrum', 'waterfall', 'table']
     shown = views[0]
     assert shown['pick'] == {'op': 'project.time_comparison',
-                             'params': {'comparison': NAME, 'correlation': 'trac_points',
-                                        'fem': '', 'station': 1, 'node': ''},
+                             'params': {'comparison': NAME, 'geometry': 'Rig',
+                                        'correlation': 'trac_points', 'fem': '', 'station': 1, 'node': ''},
                              'target': 'nodes', 'hint': 'Click a station to draw its traces',
                              'ids': [1, 2], 'count': 1, 'param': 'node'}
     # the stations' nodes are the first rows a click picks among, and only they are captioned
@@ -574,12 +576,11 @@ def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, val
     # the scores are balls, not the squares a geometry's loose nodes are drawn as
     assert [layer.get('shape') for layer in shown['points'][-2:]] == ['sphere', 'sphere']
     np.testing.assert_array_equal(shown['points'][-1]['xyz'], [[0, 0, 0]])
-    second, _notes = show._alone(mapped, NAME, [2, 3])
+    second, _notes = show._pair(mapped, 'Rig', NAME, {NAME: [2, 3]})
     np.testing.assert_array_equal(second[0]['points'][-1]['xyz'], [[1, 0, 0]])
 
 
 def test_scores_name_their_panes_and_put_the_geometry_across_the_top(mapped):
-    mapped.link('Rig', NAME)
     views = scores(mapped)
     assert [view.get('pane') for view in views] == [
         'comparison.geometry', 'comparison.traces', 'comparison.stage', 'comparison.scores']
@@ -595,18 +596,17 @@ def test_scores_name_their_panes_and_put_the_geometry_across_the_top(mapped):
 
 
 def test_the_table_says_which_row_the_views_are_drawn_for(twice):
-    views = run(twice, 'project.time_comparison', comparison=NAME, node='2')
+    views = run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', node='2')
     assert views[3]['select']['current'] == '3'
-    first = run(twice, 'project.time_comparison', comparison=NAME, station=2)
+    first = run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', station=2)
     assert first[3]['select']['current'] == '2'
     # several stations drawn: no one row is the current one
-    several, _notes = show._alone(twice, NAME, [0, 2])
+    several, _notes = show._pair(twice, 'Rig', NAME, {NAME: [0, 2]})
     assert several[1]['title'].startswith('2 of 2 picked stations')
     assert 'current' not in several[3]['select']
 
 
 def test_each_geometry_correlation_draws_what_it_names(mapped):
-    mapped.link('Rig', NAME)
     drawn = {}
     for choice in ('trac_points', 'strac_points', 'trac_contour', 'strac_contour',
                    'trac_smooth', 'strac_smooth'):
@@ -646,11 +646,11 @@ def twice():
 
 
 def test_a_station_clicked_on_the_geometry_draws_it_and_a_node_held_twice_steps(twice):
-    views = run(twice, 'project.time_comparison', comparison=NAME, node='2')
+    views = run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', node='2')
     assert views[1]['title'].startswith('2Z+:')
     assert views[0]['pick']['params']['station'] == 3
     assert views[0]['pick']['ids'] == [1, 2]  # one row a node
-    first = run(twice, 'project.time_comparison', comparison=NAME, node='1', station=3)
+    first = run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', node='1', station=3)
     assert first[1]['title'].startswith('1Z+:')
     again = run(twice, 'project.time_comparison', **{**first[0]['pick']['params'], 'node': '1'})
     assert again[1]['title'].startswith('1X+:')
@@ -659,32 +659,33 @@ def test_a_station_clicked_on_the_geometry_draws_it_and_a_node_held_twice_steps(
     # the row picked next does not carry the click with it
     assert again[3]['select']['params']['node'] == ''
     with pytest.raises(ProtocolError, match='no station of the comparison is at node 9'):
-        run(twice, 'project.time_comparison', comparison=NAME, node='9')
+        run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', node='9')
     with pytest.raises(ProtocolError, match="'x' is not a node number"):
-        run(twice, 'project.time_comparison', comparison=NAME, node='x')
+        run(twice, 'project.time_comparison', comparison=NAME, geometry='Rig', node='x')
 
 
 def test_the_fem_overlay_is_refused_where_it_draws_nothing(mapped):
-    with pytest.raises(ProtocolError, match='link the comparison with that geometry first'):
-        scores(mapped, fem='Plate')
-    mapped.link('Rig', NAME)
+    with pytest.raises(ProtocolError, match='select that geometry too'):
+        scores(mapped, geometry='', fem='Plate')
     with pytest.raises(ProtocolError, match='pick a Geometry correlation, or set FEM overlay '
                                             'to none'):
         scores(mapped, correlation='off', fem='Plate')
 
 
-def test_a_comparison_linked_with_no_geometry_says_how_to_draw_its_scores(mapped):
-    views, _notes = show._alone(mapped, NAME, [])
-    assert views[0]['view'] == 'spectrum'
-    rows = {row['label']: row['value'] for row in views[-1]['rows']}
-    assert rows['Geometry correlation'] == ('not drawn: link the comparison with the test\'s '
-                                            'geometry to draw its scores on it')
-    off = scores(mapped, correlation='off')
-    assert 'Geometry correlation' not in {row['label'] for row in off[-1]['rows']}
+def test_a_comparison_alone_says_what_to_pick_to_draw_its_scores(mapped):
+    """Linked with its geometry or not, the scores are drawn on it only when it is picked."""
     mapped.link('Rig', NAME)
-    row = next(row for row in action_table(mapped, [NAME], {})['columns'][0]['rows']
-               if row['verb'] == 'Scores')
-    assert not {'correlation', 'fem'} & set(row.get('omit', []))
+    views, _notes = show._alone(mapped, NAME, [])
+    assert [view['view'] for view in views] == ['spectrum', 'waterfall', 'table', 'reading']
+    rows = {row['label']: row['value'] for row in views[-1]['rows']}
+    assert rows['Geometry correlation'] == ('not drawn: select the test\'s geometry too to '
+                                            'draw its scores on it')
+    off = scores(mapped, geometry='', correlation='off')
+    assert 'Geometry correlation' not in {row['label'] for row in off[-1]['rows']}
+    alone, both = (next(row for row in action_table(mapped, picked, {})['rows']
+                        if row['verb'] == 'Scores') for picked in ([NAME], [NAME, 'Rig']))
+    assert 'correlation' in alone['omit'] and 'correlation' not in both.get('omit', [])
+    assert both['fill']['geometry'] == 'Rig' and both['opens']
 
 
 def test_scores_keep_a_window_only_when_it_changes(mapped):
@@ -701,7 +702,7 @@ def test_the_map_says_how_many_of_its_stations_are_scored(mapped):
     mapped.compare_time_histories('Test', 'Model')
     name = list(mapped)[-1]
     mapped.link('Rig', name)
-    shown = run(mapped, 'project.time_comparison', comparison=name)[0]
+    shown = run(mapped, 'project.time_comparison', comparison=name, geometry='Rig')[0]
     assert shown['view'] == 'shape3d'
     assert shown['note'].startswith('Mean TRAC 1.000 over 1 of 2 stations;')
 

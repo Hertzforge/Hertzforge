@@ -791,7 +791,7 @@ def test_a_geometry_with_no_nodes_is_refused_in_words_and_the_row_is_off(op):
     run(project, 'project.add_solid_block')
     groups = {'name': 'Part', 'kind': 'group', 'id': 1, 'ids': [1, 2]}
     table = projects.actions(state, {'objects': ['Part'], 'part': groups})['table']
-    row = next(row for row in table['columns'][0]['rows'] if row['id'] == op)
+    row = next(row for row in table['rows'] if row['id'] == op)
     assert not row['ready'] and 'no nodes' in row['reason']
     by_id = {o.id: o for o in (*OPERATIONS, *MODEL)}
     values = by_id[op].resolve({}, objects={'Part': 'geometry'})
@@ -807,12 +807,11 @@ def test_picking_an_element_group_fills_merge_and_delete():
     run(project, 'project.add_solid_block')
     run(project, 'project.mesh_solids', size=0.5)
     table = projects.actions(state, {'objects': ['Part'], 'part': {'kind': 'group', 'id': 1}})
-    own, together = table['table']['columns']
+    own = table['table']
     assert {row['id']: row for row in own['rows']}['project.delete_element_groups']['fill'] == {
         'geometry': 'Part', 'groups': '1'}
-    merge = {row['id']: row for row in together['rows']}['project.merge_element_groups']
-    assert together['parts'] == ['group', 'group']
-    assert merge['candidates'] == [] and 'no other group' in merge['reason']
+    assert 'project.merge_element_groups' not in {row['id'] for row in own['rows']}
+    assert own['more'] == [], 'there is no other group to pick with it'
 
 
 def test_looking_at_a_view_first_operation_leaves_the_project_unmodified(tmp_path):
@@ -905,7 +904,7 @@ def _edit_row(state, solid_id, system):
 
     table = display_units.running_in(system, projects.actions, state, {
         'objects': ['Part'], 'part': {'kind': 'solid', 'id': solid_id}})
-    return next(row for row in table['table']['columns'][0]['rows'] if row['verb'] == 'Edit')
+    return next(row for row in table['table']['rows'] if row['verb'] == 'Edit')
 
 
 def _run_typed(project, op_id, fill, system):
@@ -953,7 +952,7 @@ def test_the_solids_row_adds_at_once_and_a_wrong_kind_is_refused():
     project = state.project
     project.new_geometry('Part', unit='m')
     rows = projects.actions(state, {'objects': ['Part'], 'part': {'kind': 'solids', 'id': 0}})
-    rows = rows['table']['columns'][0]['rows']
+    rows = rows['table']['rows']
     assert all(row.get('instant') for row in rows if row['id'] in SHAPES_ADDED)
     run(project, 'project.add_solid_block')
     with pytest.raises(ProtocolError, match='is a block, not a sphere'):
@@ -964,7 +963,7 @@ def test_a_new_geometry_asks_for_nothing_and_takes_the_display_length():
     from hertzforge.service.display_units import running_in
 
     state = projects.new({'title': 'x'})
-    rows = projects.actions(state, {'objects': []})['table']['columns'][0]['rows']
+    rows = projects.actions(state, {'objects': []})['table']['rows']
     for made in ('project.new_geometry', 'project.new_channel_table'):
         assert next(row for row in rows if row['id'] == made)['instant'], made
     op = OPS['project.new_geometry']
