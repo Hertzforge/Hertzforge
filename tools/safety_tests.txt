@@ -1335,3 +1335,4 @@ hertzforge-model-finder  src/engine.rs  lowering_the_typed_ceiling_takes_a_loude
 hertzforge-model-finder  src/engine.rs  a_survey_again_is_held_to_the_typed_ceiling  drive-ceiling  a survey taken again plays no higher than the typed ceiling
 hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_typed_ceiling  arm-gate  the engine drives no hardware without a typed ceiling
 hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises
+sds-control  src/model_finder/run_tests.rs  a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state  arm-gate  a second release of a Model Finder hold is refused and never answers the next hold

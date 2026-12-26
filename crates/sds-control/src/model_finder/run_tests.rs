@@ -6,6 +6,7 @@ use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
 use super::{simulator_only, view};
 use crate::mimo::holds::{channels_of, Holds};
+use crate::protocol::MethodError;
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
 use crate::station::{DriverScanner, Selection};
@@ -468,6 +469,49 @@ fn a_burst_far_over_its_limit_holds_and_no_higher_level_is_played() {
     assert!(b.log().contains("A burst read far over"), "{}", b.log());
     let kept = b.record(&v);
     assert!(kept.contains("\"far_over\"") && kept.contains("Take the closing survey"));
+}
+
+/// `call` from eight threads at once: how many were taken, and what the others were told.
+fn all_at_once(call: impl Fn() -> Result<(), MethodError> + Sync) -> (usize, Vec<String>) {
+    let together = std::sync::Barrier::new(8);
+    let one = || {
+        together.wait();
+        call()
+    };
+    let answers: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8).map(|_| s.spawn(one)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let told: Vec<String> = answers
+        .iter()
+        .filter_map(|r| r.as_ref().err().map(|e| e.message.clone()))
+        .collect();
+    (answers.len() - told.len(), told)
+}
+
+/// The ones beside the first waited unread through the climb. A start was then told that the run
+/// was ending, and a release answered the next hold, which nobody had seen.
+#[test]
+fn a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state() {
+    let louder = |_: &Seen, x: &mut [f32]| x.iter_mut().for_each(|v| *v *= 60.0);
+    let b = Bench::new("sent-twice", configuration(), once_climbed(1, louder));
+    b.run.arm(b.arm_context()).unwrap();
+    let not_now = |verb: &str, told: &[String]| {
+        let said = format!("model_finder.{verb} does not apply while the run is running.");
+        assert!(told.iter().all(|t| *t == said), "{told:?}");
+    };
+    let (taken, told) = all_at_once(|| b.run.start("Test".into()));
+    assert_eq!(taken, 1);
+    not_now("start", &told);
+    b.until("held");
+    let go_on = || {
+        let why = "Take the closing survey".into();
+        b.run.release(Release::Continue, why, person("A"))
+    };
+    let (taken, told) = all_at_once(go_on);
+    assert_eq!(taken, 1);
+    not_now("release", &told);
+    b.until("finished");
 }
 
 #[test]

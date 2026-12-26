@@ -686,6 +686,36 @@ async fn behind_the_gate_a_hardware_station_is_neither_opened_nor_locked() {
 }
 
 /// The gate's word for the simulator opens the simulator and nothing else.
+/// The word that no test can start from the model comes on a selected station as on the
+/// simulator: with the configuration, and with that of the armed run before it drives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_station_is_told_before_it_drives_that_no_test_can_start_from_the_model() {
+    let _one = ONE.lock().await;
+    let d = Desk::closed("no-place").await;
+    let mut table = d.ok("channels.get", json!({})).await;
+    let rows = table["channels"].take();
+    let mut rows: Vec<Value> = serde_json::from_value(rows).unwrap();
+    rows[1].as_object_mut().unwrap().remove("node");
+    rows[1].as_object_mut().unwrap().remove("direction");
+    let set = json!({"revision": table["revision"], "channels": rows});
+    d.ok("channels.set", set).await;
+    d.svc.clear_emulated().await;
+    let said = |v: &Value| {
+        let warnings = v["check"]["warnings"].to_string();
+        warnings.contains("No test can start from the model") && warnings.contains("channel 2 (")
+    };
+    let config = json!({"config": configuration()});
+    let v = d.ok("model_finder.configure", config).await;
+    assert!(said(&v), "{v:#}");
+    d.type_ceiling(50.0).await;
+    d.ok("model_finder.arm", json!({})).await;
+    assert_eq!(d.status().await["state"], "armed");
+    let v = d.ok("model_finder.config", json!({})).await;
+    assert!(said(&v), "{v:#}");
+    d.ok("model_finder.abort", json!({})).await;
+    d.finished().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_station_the_gate_did_not_pass_is_not_armed() {
     let _one = ONE.lock().await;

@@ -196,6 +196,8 @@ pub struct FinderRun {
     signal: Arc<AtomicU8>,
     ramp: Mutex<Option<Arc<DriveRamp>>>,
     cmds: Mutex<Option<mpsc::Sender<Cmd>>>,
+    /// Held by the start or release being answered, so the next one sees what it did.
+    answering: Mutex<()>,
     request: Mutex<Option<EndRequest>>,
     /// The hold the run waits at, as the state names it, and why.
     hold: Mutex<Option<(&'static str, String)>>,
@@ -300,6 +302,7 @@ impl FinderRun {
             signal: Arc::new(AtomicU8::new(backend::NONE)),
             ramp: Mutex::new(None),
             cmds: Mutex::new(None),
+            answering: Mutex::new(()),
             request: Mutex::new(None),
             hold: Mutex::new(None),
             over: Mutex::new(None),
@@ -470,9 +473,22 @@ impl FinderRun {
         self.publish((*self.view()).clone());
     }
 
-    fn call(&self, make: impl FnOnce(Reply) -> Cmd) -> Result<(), MethodError> {
+    /// Hand the run's thread a command that applies only in `state`. The state is looked at
+    /// again here: a second start or release sent beside the first one would else wait unread
+    /// while the climb goes on, and answer the next hold.
+    fn call(
+        &self,
+        verb: &str,
+        state: &str,
+        make: impl FnOnce(Reply) -> Cmd,
+    ) -> Result<(), MethodError> {
+        let _alone = lock(&self.answering);
         if self.requested().is_some() {
             return Err(refuse("ending", "The run is ending."));
+        }
+        let now = self.view();
+        if now.is_live() && now.state != state {
+            return Err(wrong_state(verb, now.state));
         }
         let (tx, rx) = mpsc::channel();
         let sent = lock(&self.cmds)
@@ -494,11 +510,11 @@ impl FinderRun {
     }
 
     pub fn start(&self, by: String) -> Result<(), MethodError> {
-        self.call(|reply| Cmd::Start { by, reply })
+        self.call("start", "armed", |reply| Cmd::Start { by, reply })
     }
 
     pub fn release(&self, action: Release, reason: String, by: Signed) -> Result<(), MethodError> {
-        self.call(|reply| Cmd::Release {
+        self.call("release", "held", |reply| Cmd::Release {
             action,
             reason,
             by,
