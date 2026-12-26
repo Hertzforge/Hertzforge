@@ -59,7 +59,7 @@ const ANOTHER_PAIR = 'name_another_pair';
 const ORDER_ASKED = /state the order of margin and floor/i;
 /** The title of the reading an answer ends with that says each value back with its unit. */
 const UNDERSTOOD = 'Values as understood';
-const NOTHING: Stages = { stages: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
+const NOTHING: Stages = { stages: [], accepted: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
 const APPLY_ACTION = 'project.apply_finding_action';
 /** The action of a finding that changes nothing: the record is used as it was measured. */
 const LEAVE = 'keep';
@@ -1826,7 +1826,10 @@ export class SpecifyState {
 
 	/** What was accepted in the derivation, by whom and in their words, the last first. */
 	get accepted(): Accepted[] {
-		return acceptances(this.record?.derives?.accepted ?? []);
+		const held = this.record?.derives?.accepted ?? [];
+		// in the units on show, once the stages are read with as many
+		const read = this.read.accepted.length === held.length ? this.read.accepted : [];
+		return acceptances(held.map((each, i) => (read[i] ? { ...each, shown: read[i] } : each)));
 	}
 
 	/** Make the specification sheet of one issued specification alone and open it in Report, where it is exported. */

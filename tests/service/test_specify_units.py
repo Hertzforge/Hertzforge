@@ -109,6 +109,23 @@ def test_a_reference_point_typed_with_its_unit_is_that_point(walk):
     assert bare[1].startswith('X 0.1 in (0.00254 m), Y -0.05 in')
 
 
+def test_what_was_accepted_is_read_in_the_units_on_show(walk):
+    """An acceptance is kept by a name in SI, and read in the display's unit beside the finding."""
+    def held(rows):
+        shock.shift(rows)
+    walk.open(shock.service(a=shock.record(1.0, change=held)))
+    walk.look('screen_shocks', source='Drop A', per_octave='12', low=25.0, high=2000.0,
+              derivation='Record')
+    stages = tables(walk.look('derivation_stages', derivation='Record'))
+    asked = next(row for row in stages['Waiting for a person'] if 'm/s' not in row['Shown']
+                 and ' in/s' in row['Shown'])
+    walk.look('accept_derivation_finding', derivation='Record', finding=asked['Id'], by='A. Person',
+              text='Looked at')
+    (read,) = tables(walk.look('derivation_stages', derivation='Record'))['What is accepted']
+    assert ' in/s' in read['As it is read'] and 'm/s' not in read['As it is read']
+    assert read['As it is read'].split(':')[0] == asked['Shown'].split(':')[0]
+
+
 # ---- every param says its unit -----------------------------------------------------------------
 
 #: a number or a text that is no physical quantity, by its name: a count, a ratio, an exponent, a

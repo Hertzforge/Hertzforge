@@ -248,6 +248,17 @@ def summary(state: OpenProject) -> dict[str, Any]:
     return out
 
 
+def accepted_as_read(record: DerivationRecord) -> list[str]:
+    """Each acceptance of a derivation as it is read, in SI, where the name the finding is accepted
+    by leaves out a unit."""
+    shown = {found.name: found.shown for step in record.steps for entry in step.get('quality', ())
+             for held in entry.get('findings') or ()
+             for found in [SpecifyFinding.from_dict(
+                 {**held, 'record_name': held.get('record_name') or entry['record']})]}
+    return [str(shown.get(each['finding']) or with_unit(each['finding']))
+            for each in record.acceptances]
+
+
 def _accepted(record: DerivationRecord, project: Any) -> list[dict[str, Any]]:
     """What people accepted in a derivation, each that no longer holds with `void`, why."""
     life = project.get(record.aliases.get(record.environment, record.environment))
@@ -255,16 +266,11 @@ def _accepted(record: DerivationRecord, project: Any) -> list[dict[str, Any]]:
     event = None if life is None else next(
         (each for each in life.events if each['name'] == record.event), None)
     void = void_acceptances(record, project, life, event)
-    # as each is read, where the name it is accepted by leaves out a unit
-    shown = {found.name: found.shown for step in record.steps for entry in step.get('quality', ())
-             for held in entry.get('findings') or ()
-             for found in [SpecifyFinding.from_dict(
-                 {**held, 'record_name': held.get('record_name') or entry['record']})]}
     out = []
-    for each in record.acceptances:
+    for each, as_read in zip(record.acceptances, accepted_as_read(record), strict=True):
         said = {key: each.get(key, '') for key in ('finding', 'by', 'text', 'at')}
-        if (as_read := shown.get(each['finding']) or with_unit(each['finding'])) != each['finding']:
-            said['shown'] = str(as_read)
+        if as_read != each['finding']:
+            said['shown'] = as_read
         why = next((one['why'] for one in void if one == {**each, 'why': one['why']}), None)
         out.append(said if why is None else {**said, 'void': f'No longer holds: {why}'})
     return out

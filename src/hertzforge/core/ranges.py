@@ -154,6 +154,12 @@ _SAID_QUANTITY = re.compile(
     + '|'.join(map(re.escape, sorted(SAID_IN_SI, key=len, reverse=True))) + r')(?![\w²^*/·])')
 
 
+#: the range of what several findings read, "(0.5 to 2) m/s"
+_SAID_SPAN = re.compile(
+    rf'\(({_SAID_NUMBER}) to ({_SAID_NUMBER})\) ('
+    + '|'.join(map(re.escape, sorted(SAID_IN_SI, key=len, reverse=True))) + r')(?![\w²^*/·])')
+
+
 def quantities_said(text: str, shown: Callable[[str, str, str], str]) -> str:
     """A sentence with each quantity it says in SI put as `shown` puts it, given the number and
     the unit as written and the dimension they are of. A record keeps its sentences in SI, and
@@ -167,4 +173,10 @@ def quantities_said(text: str, shown: Callable[[str, str, str], str]) -> str:
         return re.sub(_SAID_NUMBER, lambda each: shown(
             each[0], unit, SAID_IN_SI[unit]).removesuffix(after), before) + last
 
-    return names_said.outside(text, lambda said: _SAID_QUANTITY.sub(put, said))
+    def span(found: re.Match[str]) -> str:
+        low, high, unit = found.groups()
+        low, high = (shown(each, unit, SAID_IN_SI[unit]) for each in (low, high))
+        return f'({low.partition(" ")[0]} to {high.replace(" ", ") ", 1)}'
+
+    return names_said.outside(
+        text, lambda said: _SAID_QUANTITY.sub(put, _SAID_SPAN.sub(span, said)))

@@ -1529,6 +1529,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     from .ops_specify_flow import opens_on  # it reads this module
     from .ops_specify_names import no_unit, of_event, same_table
     from .ops_specify_redo import accepting, to_run, undoes
+    from .projects import accepted_as_read
 
     name = params['derivation']
     record: DerivationRecord | None = None
@@ -1616,6 +1617,9 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                   v.table('Who chose each value',
                           ('Step', 'Parameter', 'Value', 'Chosen by', 'Name', 'Param', 'Shown'),
                           _choices(record, kind)),
+                  # by its place, since the name it is accepted by is kept in SI
+                  v.table('What is accepted', ('Acceptance', 'As it is read'),
+                          [[str(k), said] for k, said in enumerate(accepted_as_read(record))]),
                   v.table('What each source became', ('Object', 'Of', 'Class', 'Step'),
                           [[made, source['object'], source['class'], str(step or '')]
                            for made, source, step in now]),
