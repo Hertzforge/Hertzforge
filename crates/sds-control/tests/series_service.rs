@@ -1379,7 +1379,10 @@ async fn a_check_ended_in_its_burst_is_not_a_check_that_read_nothing() {
         b.fault = Some(Arc::default());
         let (mut c, _a) = b.service(9).await;
         under_way(&b, &mut c).await;
-        run_until(&mut c, "a burst", |d| d["model"]["playing"].is_object()).await;
+        // Once some of it has driven: one that is ended before that is no check, and is written
+        // nowhere.
+        let drove = |d: &Value| d["model"]["playing"]["seconds"].as_f64() > Some(0.0);
+        run_until(&mut c, "a burst that drives", drove).await;
         if name == "late" {
             let svc = b.svc.lock().unwrap().upgrade().unwrap();
             svc.set_series_check_limit(Duration::ZERO);
