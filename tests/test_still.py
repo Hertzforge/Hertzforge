@@ -323,6 +323,30 @@ def test_labels_are_written_for_a_few_arrows_unless_told(plate):
         still_page(plate, Still('Geometry', labels=True))
 
 
+def test_a_still_of_a_geometry_that_holds_its_solids_is_framed_on_a_group():
+    """A geometry meshed from solids keeps them, and is drawn with their surfaces after its
+    nodes; that view named no nodes, so a frame was refused. Free nodes come first here, so
+    a drawn node's row is not its row in the geometry."""
+    project = hz.Project('solids')
+    project.new_geometry('Part', unit='m')
+    project['Part'].add_nodes([[50.0, 50.0, 50.0], [60.0, 60.0, 60.0]])
+    base = project.add_solid_block('Part', (0, 0, 0), (1, 1, 1), name='base')
+    tip = project.add_solid_block('Part', (3, 0, 0), (1, 1, 1), name='tip')
+    project.mesh_solids('Part', [base, tip], 0.5, parts_apart=True)
+    geometry = project['Part']
+    assert len(geometry.solids) == 2
+    project.add('Kick', TimeHistory(np.arange(8) / 8.0, np.ones((1, 8)),
+                                    [f'{int(geometry.node_id[-1])}X+'], ordinate_dim=['force']))
+    project.link('Part', 'Kick')
+    for dofs in ([], ['Kick']):
+        view = still_view(project, Still('Part', dofs=dofs, frame=['tip']))
+        assert view['home']['frame'] == {'lo': [2.5, -0.5, -0.5], 'hi': [3.5, 0.5, 0.5]}
+    where = {int(n): xyz for n, xyz in zip(geometry.node_id, geometry.node_xyz, strict=True)}
+    ids = view['node_ids']
+    assert 0 < len(ids) < len(view['nodes'])
+    np.testing.assert_allclose(view['nodes'][:len(ids)], [where[int(n)] for n in ids])
+
+
 def _frame_counts(project, still, count_js):
     """`count_js`, a JavaScript function of the frame's pixels (an ImageData), run on the still's
     one frame in headless Chrome."""

@@ -78,8 +78,13 @@ def figure_block(data: Any, *, specification: Any = None, channel: str | None = 
                                          name, caption, None, unit_system, False, channels,
                                          max_points, component, report_only=True)
         if grid:
+            from .report import WHOLE_SET_MODES
+
             if channel is not None:
                 raise FigureError('a grid draws every control channel; leave out the channel')
+            if mode in WHOLE_SET_MODES:
+                raise FigureError(f'a grid is a plot a channel, and mode {mode!r} draws '
+                                  'every channel in one; draw it without grid')
             # the report block's own Grid setting (`report._grid_block`)
             report.blocks[0]['grid'] = True
         blocks = page_blocks(report, dict(holder.items()), unit_system,
@@ -447,7 +452,9 @@ def save_figure(path: str | os.PathLike, data: Any, *, specification: Any = None
     specification : Specification, optional
         What `data` is drawn against.
     channel : str, optional
-        The one control channel of a comparison to draw.
+        The one channel to draw, by its DOF ('101Z+'), or the pair of a record between two
+        ('101Z+/1Z+'): of a comparison, a control channel. The modes that draw every channel
+        take none.
     mode : str, default 'curves'
         The plot's reading.
     name : str, optional

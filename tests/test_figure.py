@@ -181,6 +181,66 @@ def test_a_grid_lays_every_control_channel_out_by_node_and_direction():
     assert figure['grid'] == block['grid']
 
 
+def _autospectra(dofs):
+    """Autospectra with no limits, each flat at a level of its own: channel k at k + 1."""
+    level = np.repeat(np.arange(1.0, len(dofs) + 1)[:, None], 40, axis=1)
+    return Psd(np.arange(20.0, 60.0), level, response_dof=list(dofs), reference_dof=list(dofs),
+               ordinate_dim='acceleration**2/frequency', ordinate_unit='m/s**2')
+
+
+def _cells(block):
+    """Each plot of a grid as (its caption, the names of the curves it draws)."""
+    return [(p['caption'], [s['name'] for s in block['views'][p['view']]['series']])
+            for row in block['grid']['rows'] for cell in row['cells'] for p in cell]
+
+
+@pytest.mark.parametrize('nodes', [1, 16])
+def test_a_grid_of_plain_spectra_draws_each_channel_in_its_own_cell(nodes):
+    """With no specification every cell drew every channel under one channel's name, and past
+    `MAX_REPORT_CURVES` records the grid failed: 1 node is 3 records, 16 are 48."""
+    dofs = [f'{node}{axis}+' for node in range(101, 101 + nodes) for axis in 'XYZ']
+    block = figure_block(_autospectra(dofs), grid=True)
+    assert _cells(block) == [(dof, [f'{dof}/{dof}']) for dof in dofs]
+    levels = np.array([view['series'][0]['y'][0] for view in block['views']])
+    assert levels / levels[0] == pytest.approx(np.arange(1.0, len(dofs) + 1), rel=1e-4)
+
+
+def test_a_channel_of_more_records_than_a_figure_holds_fills_its_cell_with_several():
+    """Thirty shocks at each of two channels: a cell holds its own thirty, in two plots."""
+    from hertzforge.core.data import Srs
+
+    dofs = ['1X+'] * 30 + ['1Y+'] * 30
+    srs = Srs(np.geomspace(10.0, 1000.0, 20), np.ones((60, 20)), response_dof=dofs,
+              ordinate_dim='acceleration')
+    block = figure_block(srs, grid=True)
+    counts = [[len(block['views'][p['view']]['series']) for p in cell]
+              for cell in block['grid']['rows'][0]['cells']]
+    assert counts == [[24, 6], [24, 6]]
+    assert all(name.startswith(caption[:3]) for caption, names in _cells(block)
+               for name in names)
+
+
+def test_a_named_channel_of_plain_data_is_the_one_drawn():
+    psd = _autospectra(['101X+', '101Y+', '101Z+'])
+    (view,) = figure_block(psd, channel='101Y+')['views']
+    assert [s['name'] for s in view['series']] == ['101Y+/101Y+']
+    (view,) = figure_block(_history(), channel='3Z+')['views']
+    assert [s['name'] for s in view['series']] == ['3Z+']
+    with pytest.raises(FigureError, match='nothing in the figure could be drawn'):
+        figure_block(psd, channel='7X+')
+
+
+@pytest.mark.parametrize('mode', ['stage', 'cmif', 'map'])
+def test_a_mode_that_draws_every_channel_takes_no_channel_and_no_grid(mode):
+    """A stage's grid failed and a CMIF's drew the whole CMIF in every cell; a channel named
+    was ignored."""
+    psd = _autospectra(['101X+', '101Y+', '101Z+'])
+    with pytest.raises(FigureError, match='draw it without grid'):
+        figure_block(psd, mode=mode, grid=True)
+    with pytest.raises(FigureError, match='keep some of them with channels'):
+        figure_block(psd, mode=mode, channel='101Y+')
+
+
 def test_a_grid_with_one_channel_is_refused():
     psd, spec = _pair(dofs=('101X+', '101Y+'))
     with pytest.raises(FigureError, match='leave out the channel'):
