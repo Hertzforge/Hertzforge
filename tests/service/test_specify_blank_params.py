@@ -44,6 +44,8 @@ MORE = {
     ('apply_finding_action', 'corner_hz'): {'findings': '{offset}'},
     ('apply_finding_action', 'order'): {'data': 'Drifting Screened', 'findings': '{trend}'},
     ('choose_gauges_and_controls', 'factor'): {'factor': 1.2},
+    # one record has no scatter to estimate
+    ('derive_table_reference', 'statistic'): {'sigma_db': 3.0},
     ('expand_field', 'factor'): {'factor': 1.2},
     ('propose_shocks', 'events'): {'events': '1'},
     ('reference_from_levels', 'measured'): {'measured': 'Run 1'},

@@ -2203,7 +2203,7 @@ _AS_CALLED = (f'For a random event, cross terms are made for 2 to {MATRIX_CHANNE
               'for more: choose the cross-spectral matrix for a record of more channels that a '
               'test of several shakers is to read.')
 RECORD = Param('source', 'Record', 'enum', options_from='objects:time_history', default='')
-MORE = Param('more', 'With', 'string', default='')
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='')
 SCREENED = Param('data', 'Screened record', 'enum', options_from='objects:time_history')
 
 #: the kinds of event a shock's questions are of, and the others
@@ -2223,15 +2223,15 @@ OPERATIONS = all_whole((
                 Param('signal', 'Read as', 'enum', default='', options=(
                     Option('', 'By the event\'s kind'),
                     *(Option(key, label) for key, label in SIGNAL_LABELS.items()))),
-                Param('lowest_hz', 'Lowest frequency of interest', 'number', unit='Hz',
+                Param('lowest_hz', 'Lowest frequency of interest (0: not given)', 'number', unit='Hz',
                       default=0.0, min=0.0),
-                Param('highest_hz', 'Highest frequency of a shock', 'number', unit='Hz',
+                Param('highest_hz', 'Highest frequency of a shock (0: a tenth of the sample rate)', 'number', unit='Hz',
                       default=0.0, min=0.0, event_kinds=_SHOCK),
-                Param('quiet_from_s', 'Quiet from', 'number', unit='s', default=0.0),
-                Param('quiet_to_s', 'Quiet to', 'number', unit='s', default=0.0),
-                Param('full_scale', 'Range either way', 'number', default=0.0, min=0.0,
+                Param('quiet_from_s', 'Quiet from (0: none named)', 'number', unit='s', default=0.0),
+                Param('quiet_to_s', 'Quiet to (0: none named)', 'number', unit='s', default=0.0),
+                Param('full_scale', 'Range either way (0: not given)', 'number', default=0.0, min=0.0,
                       unit='m/s²', quantity='acceleration'),
-                Param('interval_s', 'Sample interval, if stated', 'number', unit='s',
+                Param('interval_s', 'Sample interval (0: as recorded)', 'number', unit='s',
                       default=0.0, min=0.0),
                 Param('shared', 'Channels with one signal ("1Z+, 2Z+" to a line)', 'string',
                       default='', multiline=True, columns=(

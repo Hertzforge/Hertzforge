@@ -137,7 +137,7 @@ FREQUENCY = v.axis('Frequency', 'Hz', 'log')
 SOURCE = Param('source', 'Cross-spectral matrix', 'enum', options_from='objects:psd')
 #: the first of several, which the events to combine may give in its place
 FIRST = replace(SOURCE, default='', required_when='no events are combined')
-MORE = Param('more', 'With', 'string', default='')
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='')
 QUANTITY = Param('quantity', 'Quantity', 'enum', default='acceleration',
                  options=tuple(Option(q, q.capitalize()) for q in UNITS))
 WEIGHTS = Param('weights', 'Weights, one per matrix (blank: the event\'s)', 'string', default='')
@@ -183,14 +183,16 @@ REPAIR = Param('repair', 'Repair', 'enum', default='reduced', options=(
 STATISTIC = Param('statistic', 'Limit', 'enum', default='tolerance', options=(
     Option('tolerance', 'Tolerance limit'), Option('distribution_free', 'Distribution-free'),
     Option('mean_k', 'Mean plus k sigma'), Option('envelope', 'Envelope')))
-COVERAGE = Param('coverage', 'Coverage', 'number', default=0.95, min=0.5, max=0.999, step=0.01)
+COVERAGE = Param('coverage', 'Coverage', 'number', default=0.95, min=0.5, max=0.999, step=0.01,
+                 shown_with=('statistic', 'tolerance', 'distribution_free'))
 LIMIT_CONFIDENCE = Param('confidence', 'Confidence', 'number', default=0.5, min=0.5, max=0.999,
-                         step=0.05)
+                         step=0.05, shown_with=('statistic', 'tolerance', 'distribution_free'))
 K = Param('k', 'k', 'number', default=2.0, min=0.0, max=20.0, step=0.1,
           shown_with=('statistic', 'mean_k'))
 SIGMA = Param('sigma_db', 'Std. dev. stated (0: from the records)', 'number', default=0.0,
               unit='dB', min=0.0, max=30.0, step=0.5,
-              required_when='a tolerance limit rests on one record')
+              required_when='a tolerance limit rests on one record',
+              shown_with=('statistic', 'tolerance', 'mean_k'))
 _CROSS_RULES = (CONFIDENCE, FLOOR, CROSS_BANDS, REPAIR)
 _LIMIT = (STATISTIC, COVERAGE, LIMIT_CONFIDENCE, K, SIGMA)
 _READ = (FIRST, MORE, QUANTITY, WEIGHTS, ADDERS, AVERAGES, LOW, HIGH)
@@ -3454,7 +3456,8 @@ OPERATIONS = all_whole((
                 + _PHASE_HELP + ' By the annex\'s method: ' + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP
                 + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER,
         params=(FIRST, MORE, COMBINE_EVENTS, GEOMETRY, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
-                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT, *_LIMIT, WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
+                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT,
+                replace(STATISTIC, shown_with=('method', 'limit_rebuild')), *_LIMIT[1:], WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_table_reference,
         previews=True, preview_reads=preview_reads),

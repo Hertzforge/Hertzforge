@@ -8,8 +8,8 @@ import { formatNumber } from '$lib/viz/format';
 const OWN_COVERAGE = new Set(['tolerance', 'distribution_free']);
 
 /** Whether a field stands for something with what is picked: a coverage beside "P99/90" is that choice's own. */
-export function belongs(p: ParamDescriptor, values: ParamValues): boolean {
-	if (!shownNow(p, values)) return false;
+export function belongs(p: ParamDescriptor, values: ParamValues, params: ParamDescriptor[] = []): boolean {
+	if (!shownNow(p, values, params)) return false;
 	if (p.shown_when_given && !String(values[p.shown_when_given] ?? '').trim()) return false;
 	const motion = motionOf(p);
 	if (motion && `state_${motion}` in values) return levelAsked(motion, values);

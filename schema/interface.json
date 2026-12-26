@@ -13721,7 +13721,7 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             }
@@ -13740,19 +13740,19 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more_records",
-              "label": "Records of the more",
+              "label": "Records of the more (blank: all)",
               "type": "string",
               "default": ""
             },
@@ -13826,7 +13826,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -13927,7 +13927,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the records are of more than one channel",
@@ -13935,7 +13935,7 @@
             },
             {
               "name": "weights",
-              "label": "Weight per source",
+              "label": "Weight per source (blank: the event's)",
               "type": "string",
               "default": "",
               "multiline": true,
@@ -13943,7 +13943,7 @@
             },
             {
               "name": "adders",
-              "label": "Uncertainty per source or class [dB]",
+              "label": "Uncertainty per source or class [dB] (blank: the event's)",
               "type": "string",
               "default": "",
               "reads": "a bare number is in dB; or type it, \"Run 1: 3 dB\"",
@@ -16522,7 +16522,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -16738,7 +16738,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -16844,7 +16844,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "confidence",
@@ -16854,7 +16859,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -16879,6 +16889,11 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -17180,7 +17195,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -17579,6 +17594,10 @@
                   "value": "envelope",
                   "label": "Envelope"
                 }
+              ],
+              "shown_with": [
+                "method",
+                "limit_rebuild"
               ]
             },
             {
@@ -17589,7 +17608,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "confidence",
@@ -17599,7 +17623,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -17624,6 +17653,11 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -18830,19 +18864,19 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more_records",
-              "label": "Records of the more",
+              "label": "Records of the more (blank: all)",
               "type": "string",
               "default": ""
             },
@@ -18947,7 +18981,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -18967,7 +19001,7 @@
             },
             {
               "name": "weights",
-              "label": "Weight per source",
+              "label": "Weight per source (blank: the event's)",
               "type": "string",
               "default": "",
               "multiline": true,
@@ -18975,7 +19009,7 @@
             },
             {
               "name": "adders",
-              "label": "Uncertainty per source or class [dB]",
+              "label": "Uncertainty per source or class [dB] (blank: the event's)",
               "type": "string",
               "default": "",
               "reads": "a bare number is in dB; or type it, \"Run 1: 3 dB\"",
@@ -19004,7 +19038,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the records are of more than one channel",
@@ -19185,7 +19219,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the records are of more than one channel",
@@ -19556,7 +19590,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -19598,7 +19632,7 @@
             },
             {
               "name": "lowest_hz",
-              "label": "Lowest frequency of interest",
+              "label": "Lowest frequency of interest (0: not given)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19607,7 +19641,7 @@
             },
             {
               "name": "highest_hz",
-              "label": "Highest frequency of a shock",
+              "label": "Highest frequency of a shock (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19619,7 +19653,7 @@
             },
             {
               "name": "quiet_from_s",
-              "label": "Quiet from",
+              "label": "Quiet from (0: none named)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -19627,7 +19661,7 @@
             },
             {
               "name": "quiet_to_s",
-              "label": "Quiet to",
+              "label": "Quiet to (0: none named)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -19635,7 +19669,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range either way",
+              "label": "Range either way (0: not given)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -19646,7 +19680,7 @@
             },
             {
               "name": "interval_s",
-              "label": "Sample interval, if stated",
+              "label": "Sample interval (0: as recorded)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -19881,7 +19915,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -19908,7 +19942,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -20379,7 +20413,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -20469,7 +20503,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -20653,7 +20687,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -20778,7 +20812,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
@@ -20961,7 +20995,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -21031,7 +21065,7 @@
             },
             {
               "name": "weights",
-              "label": "Weight per source",
+              "label": "Weight per source (blank: the event's)",
               "type": "string",
               "default": "",
               "multiline": true,
@@ -21039,7 +21073,7 @@
             },
             {
               "name": "adders",
-              "label": "Uncertainty per source or class [dB]",
+              "label": "Uncertainty per source or class [dB] (blank: the event's)",
               "type": "string",
               "default": "",
               "reads": "a bare number is in dB; or type it, \"Run 1: 3 dB\"",
@@ -21571,14 +21605,14 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": "",
               "multiline": true
             },
             {
               "name": "amplitude",
-              "label": "A table that does not say is",
+              "label": "Amplitudes of a table that does not say",
               "type": "enum",
               "default": "stated",
               "options": [
@@ -21670,7 +21704,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -21687,7 +21721,7 @@
             },
             {
               "name": "weights",
-              "label": "Weight per source",
+              "label": "Weight per source (blank: the event's)",
               "type": "string",
               "default": "",
               "multiline": true,
@@ -21695,7 +21729,7 @@
             },
             {
               "name": "adders",
-              "label": "Uncertainty per source or class [dB]",
+              "label": "Uncertainty per source or class [dB] (blank: the event's)",
               "type": "string",
               "default": "",
               "reads": "a bare number is in dB; or type it, \"Run 1: 3 dB\"",
@@ -22130,7 +22164,7 @@
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": "",
               "multiline": true
@@ -23667,25 +23701,25 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more_records",
-              "label": "Records of the more",
+              "label": "Records of the more (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "resolution",
-              "label": "Line spacing (0, the record's own, or one its length allows)",
+              "label": "Line spacing (0: the record's own, or one its length allows)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -23713,7 +23747,7 @@
             },
             {
               "name": "leave_out",
-              "label": "Leave out, s (\"2-2.5; 8-9\")",
+              "label": "Leave out, s (\"2-2.5; 8-9\"; blank: nothing)",
               "type": "string",
               "default": ""
             },
@@ -23778,7 +23812,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -23857,25 +23891,25 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more",
-              "label": "With",
+              "label": "With (blank: the first alone)",
               "type": "string",
               "default": ""
             },
             {
               "name": "more_records",
-              "label": "Records of the more",
+              "label": "Records of the more (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "resolution",
-              "label": "Line spacing (0, the record's own, or one its length allows)",
+              "label": "Line spacing (0: the record's own, or one its length allows)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -23903,7 +23937,7 @@
             },
             {
               "name": "leave_out",
-              "label": "Leave out, s (\"2-2.5; 8-9\")",
+              "label": "Leave out, s (\"2-2.5; 8-9\"; blank: nothing)",
               "type": "string",
               "default": ""
             },
@@ -23968,7 +24002,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -24020,7 +24054,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -24110,7 +24144,7 @@
             },
             {
               "name": "sweep_seconds",
-              "label": "One pass (0, the test time)",
+              "label": "One pass (0: the test time)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -24140,7 +24174,7 @@
             },
             {
               "name": "tolerance_db",
-              "label": "Tolerance on each sine, either way (0, none stated)",
+              "label": "Tolerance on each sine, either way (0: none stated)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -24211,19 +24245,19 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "trim",
-              "label": "Part kept, s (\"2-9.5\")",
+              "label": "Part kept, s (\"2-9.5\"; blank: all)",
               "type": "string",
               "default": ""
             },
             {
               "name": "leave_out",
-              "label": "Leave out, s (\"2-2.5; 8-9\")",
+              "label": "Leave out, s (\"2-2.5; 8-9\"; blank: nothing)",
               "type": "string",
               "default": ""
             },
@@ -24235,7 +24269,7 @@
             },
             {
               "name": "taper_s",
-              "label": "Taper at each end (0, what rest needs)",
+              "label": "Taper at each end (0: what rest needs)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -24246,7 +24280,7 @@
             },
             {
               "name": "high_pass",
-              "label": "High-pass (0, none)",
+              "label": "High-pass (0: none)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -24256,7 +24290,7 @@
             },
             {
               "name": "low_pass",
-              "label": "Low-pass (0, none)",
+              "label": "Low-pass (0: none)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -24275,7 +24309,7 @@
             },
             {
               "name": "sample_rate",
-              "label": "Controller's sample rate (0, the record's)",
+              "label": "Controller's sample rate (0: the record's)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -24307,7 +24341,7 @@
             },
             {
               "name": "most_acceleration",
-              "label": "Station's acceleration (0, not judged)",
+              "label": "Station's acceleration (0: not judged)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -24318,7 +24352,7 @@
             },
             {
               "name": "most_velocity",
-              "label": "Station's velocity (0, not judged)",
+              "label": "Station's velocity (0: not judged)",
               "type": "number",
               "unit": "in/s",
               "default": 0.0,
@@ -24329,7 +24363,7 @@
             },
             {
               "name": "most_displacement",
-              "label": "Station's displacement, one way (0, not judged)",
+              "label": "Station's displacement, one way (0: not judged)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -24361,7 +24395,7 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },
@@ -24435,7 +24469,7 @@
             },
             {
               "name": "sigma_db",
-              "label": "Std. dev. stated",
+              "label": "Std. dev. stated (0: from the records)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -24602,7 +24636,7 @@
             },
             {
               "name": "records",
-              "label": "Records",
+              "label": "Records (blank: all)",
               "type": "string",
               "default": ""
             },

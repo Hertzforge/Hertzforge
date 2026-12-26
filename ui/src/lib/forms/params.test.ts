@@ -465,6 +465,10 @@ describe('a field a choice governs', () => {
 	it('is in the form for each choice it is listed with, and no other', () => {
 		expect(['low', 'high', 'band'].map((k) => shownNow(edge, { kind: k }))).toEqual([false, true, true]);
 		expect(shownNow(kind, {})).toBe(true);
+		// what waits on a choice that is itself out of the form is out of it too
+		const width = { name: 'width', label: 'Width', type: 'number', shown_with: ['band', 'wide'] } as unknown as ParamDescriptor;
+		const band = { name: 'band', label: 'Band', type: 'enum', shown_with: ['kind', 'band'] } as unknown as ParamDescriptor;
+		expect(['band', 'low'].map((k) => shownNow(width, { kind: k, band: 'wide' }, [kind, band, width]))).toEqual([true, false]);
 	});
 	it('stops the form only while it can be seen, and goes as its default when it cannot be mended', () => {
 		expect(validateAll([kind, edge], { kind: 'band', edge: NaN })).toHaveProperty('edge');

@@ -105,14 +105,14 @@ MARK_WIDTH = 1.01
 SOURCE = Param('source', 'Record', 'enum', options_from='objects:time_history')
 BAND = Param('band', 'Band read, Hz ("20-2000")', 'string', default='',
              suggest='project.suggest_tone_band')
-LEAVE_OUT = Param('leave_out', 'Leave out, s ("2-2.5; 8-9")', 'string', default='')
+LEAVE_OUT = Param('leave_out', 'Leave out, s ("2-2.5; 8-9"; blank: nothing)', 'string', default='')
 CLASS_LIST = Param('classes', 'Classes ("142.3: sine; 310: narrowband")', 'string', default='',
                    suggest='project.suggest_tone_classes', reads=(
                        'a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband"'),
                    required_when='a tone found has no class yet')
 FINDER = (
     SOURCE, RECORDS, MORE, MORE_RECORDS,
-    Param('resolution', 'Line spacing (0, the record\'s own, or one its length allows)', 'number', default=0.0, unit='Hz',
+    Param('resolution', 'Line spacing (0: the record\'s own, or one its length allows)', 'number', default=0.0, unit='Hz',
           min=0.0, step=0.5),
     Param('rise_db', 'Over the floor', 'number', default=RISE_DB, unit='dB', min=1.0, max=40.0,
           step=1.0),
@@ -126,7 +126,7 @@ FINDER = (
           shown_with=('statistic', 'tolerance')),
     Param('confidence', 'Confidence', 'number', default=0.5, min=0.5, max=0.999, step=0.05,
           shown_with=('statistic', 'tolerance')),
-    Param('sigma_db', 'Std. dev. stated', 'number', default=0.0, unit='dB', min=0.0, max=30.0,
+    Param('sigma_db', 'Std. dev. stated (0: from the records)', 'number', default=0.0, unit='dB', min=0.0, max=30.0,
           step=0.5, shown_with=('statistic', 'tolerance'),
           required_when='a tolerance limit rests on one record'),
     Param('follow', 'Follow each tone through its record', 'boolean', default=False,
@@ -2035,7 +2035,7 @@ OPERATIONS = all_whole((
                 'left are combined and shaped as any random spectra; the sines and narrow bands '
                 'are kept for the mixed specification. Name several controls in Written at DOF, '
                 f'separated by commas, to write the tones at each, at its own level there. {IN_PHASE} {ACCURACY}',
-        params=(*FINDER, Param('dof', 'Written at DOF', 'string', default='', offers='source.dofs'),
+        params=(*FINDER, Param('dof', 'Written at DOF (blank: the source\'s)', 'string', default='', offers='source.dofs'),
                 Param('level_at', 'Level at each control', 'enum', default=OWN_LEVEL, options=(
                     Option(OWN_LEVEL, 'Its own, over the records there'),
                     Option(ONE_LEVEL, 'One at every control, over all the records'))), INSIDE),
@@ -2055,13 +2055,13 @@ OPERATIONS = all_whole((
                       step=10.0),
                 Param('sweep', 'Sweep', 'enum', default='linear',
                       options=(Option('linear', 'Linear'), Option('log', 'Logarithmic'))),
-                Param('sweep_seconds', 'One pass (0, the test time)', 'number', default=0.0,
+                Param('sweep_seconds', 'One pass (0: the test time)', 'number', default=0.0,
                       unit='s', min=0.0, step=10.0),
                 Param('fixed_hz', 'Fixed when it moves no more than', 'number', default=FIXED_HZ,
                       unit='Hz', min=0.0, step=0.5),
                 Param('exclusion', 'Left out of the floor beside a tone', 'number',
                       default=EXCLUSION, unit='Hz', min=0.0, step=0.5),
-                Param('tolerance_db', 'Tolerance on each sine, either way (0, none stated)',
+                Param('tolerance_db', 'Tolerance on each sine, either way (0: none stated)',
                       'number', default=0.0, unit='dB', min=0.0, max=20.0, step=0.5), INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=mixed_specification, previews=True),
     Operation(
@@ -2084,27 +2084,27 @@ OPERATIONS = all_whole((
                 'is not Gaussian, and this does. A scale needs a reason and a person\'s '
                 'acceptance. A gap is refused, never closed up. The peaks say whether a shaker '
                 'can follow it.',
-        params=(SOURCE, RECORDS, Param('trim', 'Part kept, s ("2-9.5")', 'string', default=''),
+        params=(SOURCE, RECORDS, Param('trim', 'Part kept, s ("2-9.5"; blank: all)', 'string', default=''),
                 LEAVE_OUT, Param('remove_mean', 'Remove the mean', 'boolean', default=False),
-                Param('taper_s', 'Taper at each end (0, what rest needs)', 'number', default=0.0, unit='s', min=0.0,
+                Param('taper_s', 'Taper at each end (0: what rest needs)', 'number', default=0.0, unit='s', min=0.0,
                       step=0.1, suggest='project.suggest_taper'),
-                Param('high_pass', 'High-pass (0, none)', 'number', default=0.0, unit='Hz',
+                Param('high_pass', 'High-pass (0: none)', 'number', default=0.0, unit='Hz',
                       min=0.0, step=1.0),
-                Param('low_pass', 'Low-pass (0, none)', 'number', default=0.0, unit='Hz',
+                Param('low_pass', 'Low-pass (0: none)', 'number', default=0.0, unit='Hz',
                       min=0.0, step=100.0),
                 Param('filter_order', 'Filter order', 'integer', default=4, min=1, max=12,
                       step=1),
-                Param('sample_rate', 'Controller\'s sample rate (0, the record\'s)', 'number',
+                Param('sample_rate', 'Controller\'s sample rate (0: the record\'s)', 'number',
                       default=0.0, unit='Hz', min=0.0, step=1024.0),
                 Param('at_rest', 'Put both ends at rest', 'boolean', default=True),
                 Param('scale', 'Scale', 'number', default=1.0, min=0.001, max=1000.0, step=0.1),
                 Param('scale_reason', 'Reason for a scale', 'string', default='',
                       required_when='the scale is not 1'),
-                Param('most_acceleration', 'Station\'s acceleration (0, not judged)', 'number',
+                Param('most_acceleration', 'Station\'s acceleration (0: not judged)', 'number',
                       default=0.0, min=0.0, unit='m/s²', quantity='acceleration'),
-                Param('most_velocity', 'Station\'s velocity (0, not judged)', 'number',
+                Param('most_velocity', 'Station\'s velocity (0: not judged)', 'number',
                       default=0.0, min=0.0, unit='m/s', quantity='velocity'),
-                Param('most_displacement', 'Station\'s displacement, one way (0, not judged)',
+                Param('most_displacement', 'Station\'s displacement, one way (0: not judged)',
                       'number', default=0.0, min=0.0, unit='m', quantity='length'), INSIDE),
         outputs=('spectrum', 'reading'), run=replication_reference, previews=True),
 ))

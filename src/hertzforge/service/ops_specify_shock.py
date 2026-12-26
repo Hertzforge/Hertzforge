@@ -99,7 +99,7 @@ from .whole_steps import all_whole
 
 SOURCE = Param('source', 'Measured shocks', 'enum', options_from='objects:time_history')
 #: the other records, a name to a line, read with the first as one set
-MORE = Param('more', 'With', 'string', default='')
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='')
 DOFS = Param('dofs', 'Channels (blank: all)', 'string', default='')
 TABLE = Param('table', 'With a table', 'enum', options_from='objects:shock_specification',
               default='')
