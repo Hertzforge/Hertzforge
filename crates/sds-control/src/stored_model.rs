@@ -205,15 +205,15 @@ impl Test {
         } else if mode == WireMode::Compare {
             format!(
                 "This test identifies in about {own:.0} s and a check burst takes about \
-                 {burst:.0} s, so step costs about {:.0} s here and saves none. What it is for is \
-                 a verdict on the test article before the test. Unless step is asked for, the \
+                 {burst:.0} s, so Step costs about {:.0} s here and saves none. What it is for is \
+                 a verdict on the test article before the test. Unless Step is asked for, the \
                  test identifies in its own way and the model is compared.",
                 burst - own
             )
         } else {
             format!(
                 "This test identifies in about {own:.0} s, and the check burst that takes its \
-                 place in step takes about {burst:.0} s. What step is for is a verdict on the test \
+                 place in Step takes about {burst:.0} s. What Step is for is a verdict on the test \
                  article before the test: the run also holds for the check, so it may start no \
                  sooner."
             )

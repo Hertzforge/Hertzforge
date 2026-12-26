@@ -442,7 +442,7 @@ export function openHoldsEffect(n: number): string {
 
 /** What a run that identifies by itself is told beside Start. */
 export function openHoldsBeside(n: number, started = false): string {
-	return `This run is not held. The next run from a stored model will be, until somebody gives a reason for ${n === 1 ? 'it' : 'them'} at its check.${started ? '' : ' Look at the article before you start.'}`;
+	return `This run is not held. The next run that starts from a stored model will be, until somebody gives a reason for ${n === 1 ? 'it' : 'them'} at its check.${started ? '' : ' Look at the article before you start.'}`;
 }
 
 /** A ledger that cannot be used, and what it does to the next run. */

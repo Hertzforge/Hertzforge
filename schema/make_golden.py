@@ -1054,7 +1054,7 @@ MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds unti
 MODEL_TIMES = {
     'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
     'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
-               'step takes about 54 s. What step is for is a verdict on the test article before the '
+               'Step takes about 54 s. What Step is for is a verdict on the test article before the '
                'test: the run also holds for the check, so it may start no sooner.'}
 
 #: How loud that burst is, beside the test.

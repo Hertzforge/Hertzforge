@@ -552,6 +552,16 @@ async function fromModelFinder() {
 		// it is offered once the service has compared the model with an applied setup nobody touched
 		await tid(a, 'act-apply').click();
 		await until(a, 'the setup applied', async () => !/Setup Not Applied/.test(await a.locator('body').innerText()), 30_000);
+		// at the narrowest width a notice makes room for itself and lies over no tab
+		await a.setViewportSize({ width: 1280, height: 800 });
+		const covered = await a.locator('[role="tab"]').evaluateAll((tabs) =>
+			tabs.filter((t) => {
+				const { left, top, width, height } = t.getBoundingClientRect();
+				return [0.1, 0.5, 0.9].some((x) => !t.contains(document.elementFromPoint(left + x * width, top + height / 2)));
+			}).map((t) => t.textContent.trim())
+		);
+		check('a notice in the setup covers no tab at 1280', covered.length === 0 && (await a.locator('.aq-notice').first().isVisible()), covered.join(', '));
+		await a.setViewportSize({ width: 1440, height: 900 });
 		await preview(a);
 		await until(a, 'Start at Level to be offered', () => tid(a, 'model-mode-start_at_level').isEnabled(), 30_000);
 	}

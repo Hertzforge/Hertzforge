@@ -389,10 +389,14 @@ export class StoredModel {
 		return this.seatWhy('apply the setup') ?? this.host.applyWhy;
 	}
 
+	/** What the article on the station lacks by name, or null: the service compares nothing without it. */
+	get unnamed(): string | null {
+		return identityWhy(this.draft.identity, this.host.article, this.host.places.article);
+	}
+
 	/** Why Start at Level cannot be chosen, or null. The service decides it. */
 	get startAtLevelWhy(): string | null {
-		const unnamed = identityWhy(this.draft.identity, this.host.article, this.host.places.article);
-		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused, unnamed });
+		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused, unnamed: this.unnamed });
 	}
 
 	/** The setup on this screen, or the channel table, is not what the service would load onto. */

@@ -200,7 +200,7 @@
 						{#if compared.lines && compared.lines.known < compared.lines.band}{@const half = compared.lines.known * 2 < compared.lines.band}<p class={half ? 'aq-notice warn aq-small' : 'aq-small'} data-testid="model-lines">The model has {compared.lines.known} of the test's {compared.lines.band} lines.{half ? ' A check needs half of them for a verdict, so it would read Not Judged. Use a test in the band the model was measured in, or measure the model over this band.' : ''}</p>{/if}
 					{:else}
 						<h4>Against This Setup</h4>
-						<p class="aq-small" data-testid="model-not-compared">Not compared yet: the model is compared with a setup the control service holds. {p.modes.step.refusal ? plainWords(p.modes.step.refusal.message) : ''}</p>
+						<p class="aq-small" data-testid="model-not-compared">{#if model.unnamed}Not compared yet. {model.unnamed} Then compare again.{:else}Not compared yet: the model is compared with a setup the control service holds. {p.modes.step.refusal ? plainWords(p.modes.step.refusal.message) : ''}{/if}</p>
 					{/if}
 					<div class="aq-actions">
 						<button class="btn sm" disabled={previewWhy !== null || previewing} title={previewWhy ?? undefined} onclick={() => model.preview()} data-testid="model-compare-again">Compare Again</button>

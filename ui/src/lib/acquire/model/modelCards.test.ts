@@ -58,7 +58,7 @@ describe('a hold nobody has answered', () => {
 		};
 		expect(beside('step')).toMatch(/2 Open Holds.*the next run from a stored model on this setup stops for a person/);
 		expect(beside('step')).not.toContain('This run is not held');
-		expect(beside('compare')).toContain('This run is not held');
+		expect(beside('compare')).toContain('This run is not held. The next run that starts from a stored model will be');
 		const ending = screen({ open_holds: two, state: 'running', phase: 'full_level' });
 		expect(text(render(ModelRun, { props: { model: ending.model } }).body)).not.toMatch(/before you start/);
 		expect(screen({ open_holds: two, model: copy({ mode: 'step' }) }).model.besideStart).toEqual([]);
@@ -292,6 +292,16 @@ describe('choosing the model', () => {
 		expect(at).toBeGreaterThan(-1);
 		expect(at).toBeLessThan(html.indexOf('data-testid="model-mode-step"'));
 		expect(text(html)).not.toMatch(/low-level|low level/);
+	});
+
+	it('asks for the design in the words of the form when nothing could be compared without it', () => {
+		const refusal = { reason: 'bad_params', message: 'A model names its design: give "identity.design.name", or the test article\'s name in the setup.' };
+		const modes = { ...PREVIEW.modes, step: { allowed: false, refusal } };
+		const { model } = choosing({ comparison: null, modes } as never);
+		model.draft.identity.design = '';
+		const out = text(render(ModelSource, { props: { model } }).body);
+		expect(out).toMatch(/Not compared yet\. Name the article's design.*Then compare again\./);
+		expect(out).not.toContain('identity.design');
 	});
 
 	it('says first, and in the form\'s words, why the model cannot stand in', () => {
