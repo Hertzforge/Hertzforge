@@ -525,9 +525,10 @@ export class SpecifyState {
 	private lastMadeFirst(p: ParamDescriptor): ParamDescriptor {
 		// a revision is listed by its standing
 		if (p.issued || p.type !== 'enum' || !/^(objects|verb):/.test(p.options_from ?? '') || !p.options) return p;
-		const made = this.steps.flatMap((step) => step.makes);
-		const at = (value: ParamValue) => made.lastIndexOf(String(value));
-		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || at(b.value) - at(a.value)) };
+		// several of one step stay in the order it made them
+		const made = this.steps.toReversed().flatMap((step) => step.makes);
+		const at = (value: ParamValue) => (made.includes(String(value)) ? -made.indexOf(String(value)) : -Infinity);
+		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || (at(b.value) === at(a.value) ? 0 : at(b.value) - at(a.value))) };
 	}
 
 	/** A record as it was measured holds no statistic: in a list of limits its name says so. */
@@ -1546,7 +1547,7 @@ export class SpecifyState {
 		const sources = this.event?.sources.map((s) => s.object) ?? [];
 		// what the open derivation would issue comes first, the last made of it before the rest: a later step may stand on what an earlier revision issued
 		const [own, read] = this.ofItself();
-		const made = [...this.toIssue.map((each) => each.specification).reverse(), ...this.steps.flatMap((s) => s.makes).reverse(), ...read].filter((name) => !own.has(name));
+		const made = [...this.toIssue.map((each) => each.specification).reverse(), ...this.unreadBeside(read), ...this.steps.toReversed().flatMap((s) => s.makes), ...read].filter((name) => !own.has(name));
 		// up to Combine an operation reads the sources; past it, what the last step made, but for one
 		// that reads a record, which is a source at any stage
 		const past = this.stage > this.stages.findIndex((s) => s.name === 'Combine');
@@ -1586,6 +1587,12 @@ export class SpecifyState {
 			for (const step of this.steps) if (step.reads.some((name) => own.has(name))) for (const name of step.makes) own.add(name);
 		}
 		return [own, mine.flatMap((step) => step.reads).reverse()];
+	}
+
+	/** What one step made beside the object this operation read last, and it has not read: three spectra are banded one after another, in their order. */
+	private unreadBeside(read: string[]): string[] {
+		const step = this.steps.findLast((each) => each.makes.includes(read[0]));
+		return (step?.makes ?? []).filter((name) => !read.includes(name));
 	}
 
 	private stageValue(): string | undefined {

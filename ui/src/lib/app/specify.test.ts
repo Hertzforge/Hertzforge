@@ -2600,6 +2600,18 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openAtSources(ADD.id);
 		expect(s.values).toMatchObject({ source_class: '', origin: '' });
 	});
+	it('opens on the first of several spectra a step made, and then on the next of them', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S3'), specOf('S1 Banded'), record('Spec')));
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification')] }] } as never;
+		const reduce = step('Reduce', [], ['S1', 'S2', 'S3']);
+		s['read'] = { ...s['read'], steps: [reduce], toIssue: [] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S1');
+		s['read'] = { ...s['read'], steps: [reduce, step('project.band', ['S1'], ['S1 Banded'])] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S2');
+	});
 	it('starts on what the open revision made and not on the revision issued before', async () => {
 		const { app, s } = await make(project(...FULL, specOf('Old'), specOf('New'), record('Spec')));
 		Object.assign(s, { read: { ...s['read'], steps: [{ ...s.steps[0], makes: ['New'] }, { ...s.steps[0], makes: ['Old'] }], toIssue: [{ specification: 'New', name: 'Spec', revision: 'B', level: '', duration: '', against: '' }] } });
