@@ -379,7 +379,7 @@ def test_a_revision_says_how_far_its_level_and_its_time_moved():
 @pytest.mark.parametrize(('kind', 'made', 'words'), [
     ('shock', lambda: (shock(), louder_shock()), 'largest level +6.02 dB'),
     ('random_and_tones', lambda: (tones(2.0), tones(4.0)), 'largest peak +6.02 dB'),
-    ('random', lambda: (matrix(4, 5), louder_matrix()), 'overall level +0.00 to +3.01 dB, by control')])
+    ('random', lambda: (matrix(4, 5), louder_matrix()), 'overall level +3.01 dB at 1Z+, unchanged at the other 3 controls')])
 def test_every_kind_says_its_change(kind, made, words):
     p = two_revisions(kind, *made())
     assert facts(p, 'Record 2')['Change'].startswith(f'Revision B against A: {words}')
