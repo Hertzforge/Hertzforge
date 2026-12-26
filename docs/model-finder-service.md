@@ -380,7 +380,9 @@ A climb that ends early has a name as well: `exposure_budget` or `most_bursts` f
 A run whose folder is deleted, or can no longer be written, ends `failed` with the reason
 `record_incomplete` at any point. Its drives are ramped down and no model is stored. `end.message` and
 `record.problem` say what failed, and `exposure` still has everything that was driven: note it by hand,
-since the folder may not have it.
+since the folder may not have it. The run looks for `table.json`, which is written once when the run arms.
+It looks before each result, at least every five seconds, and once more when the run ends. A folder that
+holds a new `run.json` but no `table.json` counts as deleted.
 
 ## Where It Runs
 

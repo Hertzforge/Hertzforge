@@ -461,6 +461,13 @@ pub fn folder_gone(folder: &Path) -> String {
     )
 }
 
+/// Whether a run's folder was deleted. `table.json` tells: it is written once, before the
+/// record is open, and never again. `run.json` cannot: a rewrite of it that a deletion
+/// overtakes makes the folder again, holding that file alone.
+pub fn folder_deleted(folder: &Path) -> bool {
+    matches!(folder.join("table.json").try_exists(), Ok(false))
+}
+
 /// The writer's answer to an open: the status, and which streams were made.
 type Answer = (Arc<RecordStatus>, Vec<bool>);
 
@@ -1219,7 +1226,7 @@ impl Writer {
     }
 
     /// Rewrite `run.json`. A folder that was deleted is made again by it, so the loss is
-    /// looked for first.
+    /// looked for first. One deleted between the look and the write is found at the next look.
     fn write_manifest(&mut self) {
         self.look_for_folder();
         self.pause();
@@ -1414,8 +1421,7 @@ impl Writer {
     /// the free space.
     /// Tell once of a folder that was deleted: writes into it go on without an error.
     fn look_for_folder(&mut self) {
-        let there = self.status.folder.join("run.json").try_exists();
-        if self.gone || !matches!(there, Ok(false)) {
+        if self.gone || !folder_deleted(&self.status.folder) {
             return;
         }
         self.gone = true;
@@ -1659,6 +1665,100 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// What a record with no streams opens with.
+    fn bare(root: &Path) -> Begin {
+        let mut manifest = Map::new();
+        manifest.insert("test".into(), json!("random"));
+        Begin {
+            root: root.to_path_buf(),
+            name: "run".into(),
+            manifest,
+            table: json!({"rows": []}),
+            setup: json!({"config": {}}),
+            law: None,
+            log: Vec::new(),
+            streams: Vec::new(),
+        }
+    }
+
+    /// A problem callback, and what it is told.
+    fn heard() -> (ProblemFn, Receiver<(String, Value)>) {
+        let (tx, rx) = mpsc::channel();
+        let tell: ProblemFn = Box::new(move |words, data| {
+            let _ = tx.send((words, data));
+        });
+        (tell, rx)
+    }
+
+    /// A folder that was deleted and is there again with only a new `run.json` is not the
+    /// run's: the next flush tells of the loss, once. Red when the writer looks for `run.json`.
+    #[test]
+    fn a_folder_made_again_with_only_its_manifest_is_told_as_gone() {
+        let root = scratch("made-again");
+        let (tell, problems) = heard();
+        let mut w = Writer::open(bare(&root), RecordOptions::default(), tell).unwrap();
+        w.flush(false);
+        assert!(problems.try_recv().is_err(), "a whole folder is no problem");
+        let folder = w.status.folder.clone();
+        // Windows deletes no folder with an open file in it.
+        w.log = None;
+        let manifest = std::fs::read(folder.join("run.json")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("run.json"), manifest).unwrap();
+        w.flush(false);
+        let (words, data) = problems.try_recv().expect("the loss is told");
+        assert_eq!(words, folder_gone(&folder));
+        assert_eq!(data["failed"], "folder");
+        assert_eq!(w.status.problem(), Some(words));
+        w.flush(false);
+        assert!(problems.try_recv().is_err(), "told once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder deleted after the writer looked for it and before it rewrote `run.json` is made
+    /// again by that write, and the loss is told at the next flush. The write delay holds the
+    /// writer between the two. Red when the writer looks for `run.json`.
+    #[test]
+    #[cfg_attr(windows, ignore = "Windows moves no folder with an open file in it")]
+    fn a_folder_deleted_just_before_a_manifest_write_is_told_as_gone() {
+        let root = scratch("between");
+        let (tell, problems) = heard();
+        let options = RecordOptions {
+            write_delay: Duration::from_secs(1),
+            flush_interval: Duration::from_millis(200),
+            ..RecordOptions::default()
+        };
+        let record = RunRecord::open(bare(&root), &options, tell).unwrap();
+        let folder = record.folder().to_path_buf();
+        let wait_for = |p: PathBuf| {
+            let t0 = Instant::now();
+            while !p.is_file() {
+                assert!(t0.elapsed() < Duration::from_secs(20), "{}", p.display());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        record.put_result("limits", Map::new(), Vec::new(), None);
+        // The result's last file: the writer looks for the folder next, then waits its delay.
+        wait_for(folder.join("results/limits.json"));
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::rename(&folder, root.join("away")).unwrap();
+        assert!(problems.try_recv().is_err(), "the writer had looked");
+        wait_for(folder.join("run.json"));
+        assert!(!folder.join("table.json").exists());
+        let told = problems.recv_timeout(Duration::from_secs(5));
+        let left: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        let (words, _) = told.unwrap_or_else(|e| panic!("nothing told ({e}); it holds {left:?}"));
+        assert_eq!(words, folder_gone(&folder));
+        let status = record.status();
+        drop(record);
+        wait_finished(&status);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A run that stops without ending (a killed service drops every handle) leaves

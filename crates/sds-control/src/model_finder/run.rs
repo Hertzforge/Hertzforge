@@ -21,7 +21,9 @@ use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::backend::{self, Interruptible};
 use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
-use crate::record::{folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{
+    folder_deleted, folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord,
+};
 use crate::server::note_methods::append_to_folder;
 use crate::station::{self, NiScanner, Selection};
 use crate::stored_model::Signed;
@@ -1798,9 +1800,7 @@ impl FinderRun {
         }
         self.settle_ceiling();
         // The drives are at zero: the folder may be looked at from here.
-        if live.lost.is_none()
-            && matches!(live.origin.folder.join("run.json").try_exists(), Ok(false))
-        {
+        if live.lost.is_none() && folder_deleted(&live.origin.folder) {
             live.lost = Some(folder_gone(&live.origin.folder));
         }
         self.record_lost(&mut live);

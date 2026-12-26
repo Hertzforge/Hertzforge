@@ -453,7 +453,12 @@ gives it as the run's "Against its tolerances" line.
   converted file needs again), stops that stream: its `stream.json` names the
   fault, the log has a `record` entry, and the state's `record.problem` says it
   in words. A log line or a result that cannot be written is reported the same
-  way. The run goes on: recording never stops, stalls or aborts a control run.
+  way. So is a folder that was deleted: the writer looks for `table.json`, which
+  it writes once at the opening, before each result, before each rewrite of
+  `run.json` and every five seconds. What is written after a deletion makes the
+  folder again, so one that holds `run.json` or `end.json` and no `table.json` is
+  what is left of a deleted run.
+  The run goes on: recording never stops, stalls or aborts a control run.
   Model Finder is the exception, since its record is what it is run for: when
   its folder is gone or a result cannot be written, it ramps its drives down and
   ends `record_incomplete`. Its `end.json` then has `record_problem`, and
