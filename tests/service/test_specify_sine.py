@@ -282,6 +282,20 @@ def test_an_agents_notch_waits_for_a_person():
     assert set(p) == before
 
 
+def test_an_agent_raises_no_level_of_a_sweep_a_person_notched():
+    p = service()
+    profile, _ = to_profile(p)
+    notched, _ = made_by(p, 'notch_sine', source=profile, how='hand', center_hz=100.0,
+                         width_hz=20.0, depth_db=6.0, why='Agreed', derivation='Record')
+    before = set(p)
+    with pytest.raises(ProtocolError, match='for a person to loosen') as no:
+        run(p, 'margin_sine', agent='Helper', source=notched, margin_db=3.0, derivation='Record')
+    assert no.value.reason == 'person_only' and set(p) == before
+    # what leaves the notch as deep goes, and a person may raise it
+    made_by(p, 'sweep_sine', agent='Helper', source=notched, rate='2 oct/min', derivation='Record')
+    made_by(p, 'margin_sine', source=notched, margin_db=3.0, derivation='Record')
+
+
 def test_a_margin_on_a_notch_that_holds_a_response_says_it_no_longer_does():
     p = service()
     profile, _ = to_profile(p)

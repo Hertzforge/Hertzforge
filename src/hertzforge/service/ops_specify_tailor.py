@@ -24,6 +24,7 @@ import numpy as np
 
 from hertzforge.core import article_model as am
 from hertzforge.core import series_envelope as se
+from hertzforge.core import sine_environment as sn
 from hertzforge.core import tailoring as tl
 from hertzforge.core import tailoring_classes as tc
 from hertzforge.core import test_series as ts
@@ -48,6 +49,7 @@ from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.ranges import digits, hertz, lasting, low_to_high
 from hertzforge.core.reference_matrix import CROSS_READING
 from hertzforge.core.series_setup import MODULES
+from hertzforge.core.sine import SineLevel, SineSweepSpecification
 from hertzforge.core.specify_check import compared_as, from_drives
 from hertzforge.core.tailored import tailoring_of
 from hertzforge.core.tailoring import TailoringPolicy
@@ -91,6 +93,8 @@ LEVELS = 'project.tailor_levels'
 #: what maps a field to the control points (`ops_specify_mimo`)
 MAPPING = 'project.expand_field'
 #: the steps of a tailoring, in order
+#: a swept sine profile's own notch (`ops_specify_sine`)
+SINE_NOTCH = 'project.notch_sine'
 STEPS = (ATTACH, NOTCHES, FEASIBILITY, RESPONSE)
 #: the ones a person or an agent takes beside them, between the model and the notches
 BESIDE = (CONTROLS, REFERENCE, LEVELS)
@@ -712,9 +716,10 @@ def _a_persons_to_loosen(undone: str, agent: str) -> ProtocolError:
                    'person_only')
 
 
-def _set_by_a_person(record: DerivationRecord, step: Mapping[str, Any]) -> bool:
+def _set_by_a_person(record: DerivationRecord, step: Mapping[str, Any],
+                     operation: str = NOTCHES) -> bool:
     """Whether a step is a notching a person did, approved or issued."""
-    return step['operation'] == NOTCHES and (record.frozen or any(
+    return step['operation'] == operation and (record.frozen or any(
         who['by'] == 'person' or who.get('approved_by') for who in step['chosen'].values()))
 
 
@@ -773,7 +778,7 @@ def _notched_from(project: Any, record: DerivationRecord, step: Mapping[str, Any
     return was, made
 
 
-def _notched_by_a_person(project: Any, sha256: str
+def _notched_by_a_person(project: Any, sha256: str, operation: str = NOTCHES
                          ) -> tuple[DerivationRecord, Mapping[str, Any]] | None:
     """The last notching of a person's that the object of this content comes of, by the steps of
     every derivation, with the record it is in. None for one that comes of none."""
@@ -786,7 +791,7 @@ def _notched_by_a_person(project: Any, sha256: str
         for record, step in steps:
             if not of & {entry['sha256'] for entry in step['produced']}:
                 continue
-            if _set_by_a_person(record, step):
+            if _set_by_a_person(record, step, operation):
                 if not any(step is each for _record, each in found):
                     found.append((record, step))
                 continue                                # what it was notched from is not notched
@@ -810,9 +815,10 @@ def keeps_notches(project: Any, op_id: str, names: Sequence[str]
         return lambda _made: None
     held = []
     for name in dict.fromkeys(names):
-        if not isinstance(project.get(name), Psd):
+        if not isinstance(of := project.get(name), (Psd, *_SINES)):
             continue
-        notching = _notched_by_a_person(project, content_hash(project[name]))
+        notching = _notched_by_a_person(project, content_hash(of),
+                                        NOTCHES if isinstance(of, Psd) else SINE_NOTCH)
         if notching is not None:
             # as it stands now: an edit in place writes over it
             held.append((*notching, copy.deepcopy(project[name])))
@@ -820,10 +826,40 @@ def keeps_notches(project: Any, op_id: str, names: Sequence[str]
     def made(products: Sequence[str]) -> None:
         for record, step, before in held:
             for name in products:
-                if isinstance(out := project.get(name), Psd) \
-                        and (undone := _raised(project, record, step, before, out)):
+                out = project.get(name)
+                if isinstance(before, Psd):
+                    undone = _raised(project, record, step, before, out) \
+                        if isinstance(out, Psd) else ''
+                else:
+                    undone = _sine_raised(step, before, out) if isinstance(out, _SINES) else ''
+                if undone:
                     raise _a_persons_to_loosen(undone, agent)
     return made
+
+
+_SINES = (SineLevel, SineSweepSpecification)
+
+
+def _sine_raised(step: Mapping[str, Any], before: Any, out: Any) -> str:
+    """What a swept sine level `out`, made from `before`, takes from a notch of a person's, in
+    words. The step that notched it says over which bands."""
+    was, now = (sn.curves_of(each, 'It') for each in (before, out))
+    lines = np.unique(np.concatenate([each.frequency for each in (*was, *now)]))
+    lines = lines[np.any([(lines >= notch['low_hz']) & (lines <= notch['high_hz'])
+                          for entry in step['quality'] for notch in entry.get('notches', ())],
+                         axis=0)]
+    low, high = (pick(end(each.frequency) for each in (*was, *now))
+                 for pick, end in ((max, np.min), (min, np.max)))
+    lines = lines[(lines >= low) & (lines <= high)]
+    if not len(lines):
+        return ''
+    then, after_ = (np.max([sn.between(lines, each.frequency, each.level) for each in curves],
+                           axis=0) for curves in (was, now))
+    up = 20.0 * np.log10(after_ / then)
+    at = int(np.argmax(up))
+    return ('' if up[at] <= tl.SAME_DB else
+            f'a person notched the profile at {hertz(lines[at])}, and this raises it there '
+            f'by {up[at]:.2f} dB')
 
 
 def _raised(project: Any, record: DerivationRecord, step: Mapping[str, Any], before: Psd,
