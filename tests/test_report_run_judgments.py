@@ -181,7 +181,7 @@ def test_the_levels_a_shock_run_climbed_are_listed(projects, name, levels):
 def test_a_mimo_shock_run_has_its_verdicts_and_its_ladder(projects):
     blocks, text = _page(projects['mimo_shock'])
     assert 'NOT YET WRITTEN' not in text.split('Each Control Against Its Target')[1].split(
-        'The Plant')[0]
+        'The Structure')[0]
     pulses = _of(blocks, 'Every pulse')
     assert [row[:3] for row in pulses['rows']] == [['1', '-6 dB', 'passed'], ['2', '0 dB', 'passed']]
     assert '1 pulse at -6 dB, 1 passed; 1 pulse at 0 dB, 1 passed' in text

@@ -2641,7 +2641,7 @@ def _of_transformed_rows(objects: Mapping[str, Any], name: str) -> bool:
 
 def sysid_template(objects: Mapping[str, Any],
                    object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
-    """A system identification report: the measured plant, and its quality.
+    """A system identification report: the measured structure, and its quality.
 
     The order is the one every report follows: the front matter
     (geometry, DOF scenes, photographs, channel table), then the time
@@ -2742,12 +2742,12 @@ def sysid_template(objects: Mapping[str, Any],
     return Report('System ID Report', [
         {'kind': 'text', 'text':
             '## Test Summary\n\n'
-            'A system identification was run to measure the plant — '
+            'A system identification was run to measure the structure — '
             'the frequency response of each control channel to each '
             'drive — that a subsequent test will be controlled '
             'through. This report documents the instrumentation, the '
             'two recordings the identification was made from, the '
-            'plant it produced, and the three readings that say '
+            'transfer functions it produced, and the three readings that say '
             'whether to believe it.\n\n'
             f'The identification measured {ref(frf, "num_records")} '
             f'frequency response functions over '
@@ -2768,7 +2768,7 @@ def sysid_template(objects: Mapping[str, Any],
                               'in which direction the article was driven',
                               'every measured direction')).lstrip()
             + (' Together they are the identification\'s reach, since '
-               'a plant is only measured where something was driven '
+               'a structure is only measured where something was driven '
                'and something was listening.' if excitation and response
                else '')
             + ' The photographs record the article as it '
@@ -2795,13 +2795,13 @@ def sysid_template(objects: Mapping[str, Any],
             'this report is computed from.'},
         *time_blocks,
         {'kind': 'text', 'text':
-            '## The Measured Plant\n\n'
+            '## The Measured Structure\n\n'
             'The densities of the two recordings are drawn together '
             'per channel, the driven level solid and the ambient one '
             'dashed in the same color: the distance between them at '
             'any frequency is the margin the identification had to '
             'work with there, and where they meet there was nothing '
-            'to measure. The plant itself follows, the magnitude of '
+            'to measure. The structure itself follows, the magnitude of '
             'every frequency response function, which is the '
             'deliverable of the run and what a controller will '
             'invert.'},
@@ -2813,7 +2813,7 @@ def sysid_template(objects: Mapping[str, Any],
         # flat, as every figure in this report is (Brandon,
         # 2026-10-05: the 3-D stage made the files too large)
         {'kind': 'plot', 'source': '@basis:Frf', 'mode': 'curves',
-         'caption': 'The measured plant: every FRF magnitude'},
+         'caption': 'The measured structure: every FRF magnitude'},
         {'kind': 'text', 'text':
             '## Whether To Believe It\n\n'
             'Two readings judge the identification, and they fail in '
@@ -2822,7 +2822,7 @@ def sysid_template(objects: Mapping[str, Any],
             'response the drives account for: at one, the channel '
             'moved because the shakers moved it; well below one, '
             'something else did, and the frequency response measured '
-            'there is a coincidence rather than a plant. A dark row '
+            'there is a coincidence rather than the structure. A dark row '
             'is a suspect channel and a dark band a poorly-driven '
             'frequency range.\n\n'
             'Signal to noise ({{figure:Signal to noise}}) says '
@@ -2872,20 +2872,20 @@ def sysid_template(objects: Mapping[str, Any],
             'connection, none of which the level alone would show. A '
             'drive that is not Gaussian is a drive carrying peaks its '
             'own spectrum does not predict, or one being clipped by '
-            'the amplifier — and a clipped drive makes a plant that '
-            'is not the article\'s.'},
+            'the amplifier — and a clipped drive gives transfer '
+            'functions that are not the test article\'s.'},
         *kurtosis_blocks,
         {'kind': 'text', 'text':
             '## Conclusions\n\n'
             'What this identification is good for is read off the '
             'three judgments above. The band it covers is the band '
-            'the plant was measured over, out to '
+            'the structure was measured over, out to '
             f'{ref(frf, "max_frequency")} at '
             f'{ref(frf, "frequency_resolution")}; within that band it '
             'resolves the channels whose coherence sits near one and '
             'whose signal-to-noise stands clear of zero, and it does '
-            'not resolve the rest. A controller inverting this plant '
-            'will be as good as the channels it was measured on, so '
+            'not resolve the rest. A controller inverting these functions '
+            'will be as good as the channels they were measured on, so '
             'any channel marked out by the coherence, the '
             'signal-to-noise or the kurtosis figures is one to fix '
             'before running the test this identification was made '
@@ -3716,7 +3716,7 @@ def mimo_template(objects: Mapping[str, Any],
     report follows the random report's order (`random_template`): the
     front matter and the record first, then what was asked for and
     whether the rig could give it (the transformation, the
-    specification's realizability, the plant's conditioning and the
+    specification's realizability, the structure's conditioning and the
     drives), then the result (the diagonal against its specification,
     the matrix grid and the cross-term verdicts), the data quality, and
     the conclusions.
@@ -3815,7 +3815,7 @@ def mimo_template(objects: Mapping[str, Any],
                 'matrix the Conditioning reading reads. Where the '
                 'smallest falls far under the largest, two drives reach '
                 'the control channels in nearly the same proportions, and '
-                "an inverse of the plant there, the controller's and the "
+                "an inverse of the matrix there, the controller's and the "
                 "drive prediction's alike, is mostly noise. The ratio of "
                 'the largest to the smallest is the condition number.\n\n'
                 + (f'From the run record: {_rec("condition")}. The effective '
@@ -3892,7 +3892,7 @@ def mimo_template(objects: Mapping[str, Any],
             'diagonal and, off it, how each pair of channels moves '
             'together. This report documents the instrumentation, the '
             'record the analysis was made from, the transformation and the '
-            'specification the run was controlled to, whether the plant '
+            'specification the run was controlled to, whether the structure '
             'and the specification allowed it, how closely the control '
             'matrix held it, and the checks that say whether those numbers '
             f'can be trusted. A section marked {OWED} is read in the app '
@@ -4012,7 +4012,7 @@ def mimo_template(objects: Mapping[str, Any],
             'cross term not judged is not a cross term passed.\n\n'
             'Where a cross term is out, the sections before the result '
             'are the first place to look: a specification no set of '
-            'signals can produce, a plant whose drives reach the control '
+            'signals can produce, a structure whose drives reach the control '
             'channels in nearly the same proportions, and a drive that '
             'runs out of amplifier or shaker each make a matrix no '
             'controller can hold. Where a channel is out, the data '
@@ -4540,7 +4540,7 @@ def mimo_shock_template(objects: Mapping[str, Any],
 
     The figures bind as the Classical Shock and SRS reports' do: the
     measured transients, each control's shock response spectrum against
-    its specification and the deviation bars, and the identified plant's
+    its specification and the deviation bars, and the identified structure's
     singular values. The run section reads the run record through the
     same live references every recorded test uses. The per-control
     verdicts and the ladder (pulses fired and passed at each level) are
@@ -4573,7 +4573,8 @@ def mimo_shock_template(objects: Mapping[str, Any],
                  'several shakers at once, each control point judged against its '
                  'own pulse or shock response spectrum. This report documents the '
                  'instrumentation, the run, the transients, each control against '
-                 'its target and the plant the drives were built through.'),
+                 'its target and the transfer functions the drives were built '
+                 'through.'),
         {'kind': 'text', 'text': instrumentation_text(objects, object_groups, time)},
         *front_matter(objects, object_groups, time),
         run_record_block(objects, object_groups, [('Pulses', 'run_pulses')]),
@@ -4595,13 +4596,13 @@ def mimo_shock_template(objects: Mapping[str, Any],
          'caption': 'SRS deviation by channel'},
         *judged,
         {'kind': 'text', 'text':
-            '## The Plant\n\nThe singular values of the identified transfer function '
-            'matrix ({{figure:Singular values of the identified plant}}): where the '
+            '## The Structure\n\nThe singular values of the identified transfer function '
+            'matrix ({{figure:Singular values of the identified structure}}): where the '
             'smallest falls far under the largest, the drives reach the controls in '
-            'nearly the same proportions and an inverse of the plant there is '
+            'nearly the same proportions and an inverse of the matrix there is '
             'mostly noise.'},
         {'kind': 'plot', 'source': '@basis:Frf', 'mode': 'cmif',
-         'caption': 'Singular values of the identified plant (CMIF)'},
+         'caption': 'Singular values of the identified structure (CMIF)'},
         {'kind': 'text', 'text':
             '## Conclusions\n\nWhether the run met its targets is read control by '
             'control off the comparison above and the verdicts. A control not '

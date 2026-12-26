@@ -319,7 +319,7 @@ def test_a_system_id_run_names_its_streams_and_measures_the_plant(tmp_path):
         fixture_path('plate', RUN), tmp_path / 'sysid.html')
     page = page_text(pathlib.Path(written).read_text(encoding='utf-8'))
     assert 'System ID Report' in page
-    assert 'The measured plant' in page
+    assert 'The measured structure' in page
 
 
 def test_the_ambient_stream_borrows_the_excitation_s_frames():
