@@ -99,6 +99,7 @@ from .shaker import (
     sentence,
 )
 from .validate import NotFound
+from .wording import count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
@@ -506,7 +507,7 @@ def replication_fit(history: TimeHistory, rating: ShakerRating, *,
     dof = str(history.response_dof[row])
     values = finite(history.ordinate[row], dof)
     if values.size < SHORTEST:
-        raise ValueError(f'a record of {values.size} samples is too short '
+        raise ValueError(f'a record of {count_of(values.size, "sample")} is too short '
                          'to high-pass at zero phase; it needs at least '
                          f'{SHORTEST}')
     centered = values - values.mean()

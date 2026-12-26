@@ -1,0 +1,60 @@
+{
+ "format": "hertzforge-tailoring-policy/3",
+ "by": "A. Person",
+ "at": "2026-01-05T09:00:00+00:00",
+ "basis": "Agreed for the article",
+ "classes": {
+  "feasibility": {
+   "state": "without_person",
+   "gauges": [
+    "101Z+"
+   ],
+   "response_share": 0.9,
+   "drive_share": 1.0
+  },
+  "notches": {
+   "state": "without_person",
+   "bands": [
+    {
+     "low": 250.0,
+     "high": 400.0,
+     "owner": "B. Person",
+     "limit_channel": "102Z+",
+     "deepest_db": 12.0,
+     "widest_octaves": 0.5,
+     "basis": "The strength of the joint"
+    }
+   ],
+   "most": 2,
+   "never": [
+    [
+     20.0,
+     50.0
+    ]
+   ]
+  },
+  "reference": {
+   "state": "without_person",
+   "bands": [
+    {
+     "low": 20.0,
+     "high": 2000.0,
+     "coherence": [
+      0.0,
+      0.9
+     ],
+     "phase_deg": [
+      -90.0,
+      90.0
+     ]
+    }
+   ]
+  },
+  "reshape": {
+   "state": "with_person",
+   "gauges": [],
+   "bands": []
+  }
+ },
+ "two_people": "required"
+}

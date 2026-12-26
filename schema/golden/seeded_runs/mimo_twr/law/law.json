@@ -1,0 +1,135 @@
+{
+  "id": "matrix",
+  "name": "matrix",
+  "version": "0.1.0",
+  "sha256": null,
+  "builtin": true,
+  "params": [
+    {
+      "key": "gain",
+      "label": "Gain",
+      "help": "The share of each play's correction applied to the next drive, 0.05 to 1. Lower is slower and more forgiving of an identification error.",
+      "kind": "number",
+      "unit": "",
+      "min": 0.05,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.25
+    },
+    {
+      "key": "regularization",
+      "label": "Regularization",
+      "help": "`tikhonov` shrinks every direction by s / (s^2 + mu^2), mu the floor times the band's largest singular value; `truncate` drops the directions under the largest over the condition limit.",
+      "kind": "choice",
+      "options": [
+        "tikhonov",
+        "truncate"
+      ],
+      "default": "tikhonov"
+    },
+    {
+      "key": "floor",
+      "label": "Tikhonov floor",
+      "help": "With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3.",
+      "kind": "number",
+      "unit": "",
+      "min": 0.01,
+      "max": 0.3,
+      "step": 0.01,
+      "default": 0.01
+    },
+    {
+      "key": "floor_relative_to",
+      "label": "Floor relative to",
+      "help": "With `tikhonov`, what the floor is a fraction of: `band`, the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself.",
+      "kind": "choice",
+      "options": [
+        "band",
+        "line"
+      ],
+      "default": "band"
+    },
+    {
+      "key": "condition_limit",
+      "label": "Condition limit",
+      "help": "With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10000.",
+      "kind": "number",
+      "unit": "",
+      "min": 10,
+      "max": 10000,
+      "step": 10,
+      "default": 1000
+    },
+    {
+      "key": "start_scale_db",
+      "label": "First drive scale",
+      "help": "The first drive's back-off from the model's inverse of the reference, dB.",
+      "kind": "number",
+      "unit": "dB",
+      "min": -12,
+      "max": 0,
+      "step": 0.5,
+      "default": 0
+    },
+    {
+      "key": "max_db_per_play",
+      "label": "Line growth limit",
+      "help": "The most a line's drive may grow in one play, dB, across the drives together.",
+      "kind": "number",
+      "unit": "dB",
+      "min": 1,
+      "max": 120,
+      "step": 0.5,
+      "default": 120
+    },
+    {
+      "key": "max_peak_db_per_play",
+      "label": "Peak growth limit",
+      "help": "The most each drive's peak may grow in one play, dB.",
+      "kind": "number",
+      "unit": "dB",
+      "min": 1,
+      "max": 120,
+      "step": 0.5,
+      "default": 120
+    },
+    {
+      "key": "growth_floor_db",
+      "label": "Growth floor",
+      "help": "How far under the drive's largest line a line may always grow to, dB, so a line the mask has just admitted is not held at zero.",
+      "kind": "number",
+      "unit": "dB",
+      "min": 10,
+      "max": 120,
+      "step": 1,
+      "default": 40
+    }
+  ],
+  "params_given": {},
+  "shapes": [
+    "square",
+    "more_controls_than_drives",
+    "fewer_controls_than_drives"
+  ],
+  "changes_model": false,
+  "segmented": true,
+  "check": {
+    "status": "built_in",
+    "date": null,
+    "tool_version": null,
+    "cases": [],
+    "hardware": true,
+    "message": "Built in: cleared for hardware."
+  },
+  "guards": {
+    "max_peak_rise_db": 10.0,
+    "max_line_rise_db": 10.0,
+    "first_drive_ratio": 2.0,
+    "divergence_plays": 3,
+    "law_misses": 3,
+    "unseen_share_alarm_pct": 5.0,
+    "unseen_share_stop_pct": 20.0,
+    "unseen_peak_alarm_pct": 10.0,
+    "unseen_peak_stop_pct": 25.0
+  }
+}

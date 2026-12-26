@@ -58,6 +58,16 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
 	return { score, indices };
 }
 
+/** From here up a score is of the query's own words in the title, not of letters picked out of it. */
+const WORDS = 80;
+
+/**
+ * Where a found command stands in the list: one whose title has the words asked for before one that
+ * only shares their letters, and one that cannot run now after those that can, still in sight with
+ * its reason.
+ */
+export const listRank = (score: number, disabled: boolean): number => (score >= WORDS ? 2000 : 0) + (disabled ? -1000 : 0) + score;
+
 /** Split text into runs for rendering highlights. */
 export function highlightRuns(text: string, indices: number[]): { text: string; hit: boolean }[] {
 	if (!indices.length) return [{ text, hit: false }];

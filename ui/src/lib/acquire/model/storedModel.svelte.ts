@@ -132,6 +132,10 @@ class RecentModels {
 		this.list = remember(this.list, m);
 		writeKey(this.storage, RECENT_KEY, JSON.stringify(this.list));
 	}
+	/** A model met again on every reading of the run that stored it: it keeps its place in the list. */
+	meet(m: RecentModel) {
+		if (!this.list.some((x) => x.path === m.path)) this.add(m);
+	}
 	/** A test type's own list, of before there was one. */
 	take(old: RecentModel[]) {
 		for (const r of old.toReversed()) if (!this.list.some((x) => x.path === r.path)) this.add(r);
@@ -141,7 +145,7 @@ class RecentModels {
 const RECENT_KEY = 'hertzforge.acquire.models.recent.v1';
 const RECENT = new WeakMap<Storage, RecentModels>();
 
-function recentModels(storage: Storage | null): RecentModels {
+export function recentModels(storage: Storage | null): RecentModels {
 	if (!storage) return new RecentModels(null);
 	const have = RECENT.get(storage) ?? new RecentModels(storage);
 	RECENT.set(storage, have);
@@ -385,9 +389,14 @@ export class StoredModel {
 		return this.seatWhy('apply the setup') ?? this.host.applyWhy;
 	}
 
+	/** What the article on the station lacks by name, or null: the service compares nothing without it. */
+	get unnamed(): string | null {
+		return identityWhy(this.draft.identity, this.host.article, this.host.places.article);
+	}
+
 	/** Why Start at Level cannot be chosen, or null. The service decides it. */
 	get startAtLevelWhy(): string | null {
-		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused });
+		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused, unnamed: this.unnamed });
 	}
 
 	/** The setup on this screen, or the channel table, is not what the service would load onto. */
@@ -421,10 +430,11 @@ export class StoredModel {
 	 */
 	get refusedWhy(): string | null {
 		const p = this.previewed?.preview;
-		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
+		if (!p?.comparison || this.previewStale || this.setupDiffers) return null;
 		const r = p.modes[this.draft.mode].refusal;
 		const own = r && r.reason !== 'wrong_state' ? [r.message, ...refusalFacts(r.reason, undefined)].join(' ') : null;
-		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
+		// Compare uses nothing of the model, so a model that cannot stand in is no reason there.
+		return (this.draft.mode === 'compare' ? null : refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl)) ?? own;
 	}
 
 	/** Load the model entered, after the setup and the table when the service does not hold them. */

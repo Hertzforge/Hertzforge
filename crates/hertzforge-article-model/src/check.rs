@@ -81,6 +81,9 @@ const MIN_BAND_LINES: usize = 5;
 const DELAY_PHASE_RAD: f64 = 0.25;
 /// And when one delay explains the lines at least this well.
 const DELAY_STRENGTH: f64 = 0.8;
+/// And when it is more than one sample of the slower record by this many standard errors of the fit:
+/// two runs line drive and response up to a whole sample each, so a sample is not told from none.
+const DELAY_SIGMAS: f64 = 4.0;
 
 /// A resonance has moved when the shift is at least this fraction of its frequency, this many
 /// half-power bandwidths and this many standard errors of the fit.
@@ -216,6 +219,9 @@ pub struct CheckInput<'a> {
     pub gates: Gates,
     /// The setup against the model's. Only `Same` is judged.
     pub setup: SetupState,
+    /// The time from one sample to the next, seconds, of the slower of the two measurements. A
+    /// change of the common delay is told only from here up.
+    pub sample_s: f64,
 }
 
 /// How one resonance found in both responses changed.
@@ -708,7 +714,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     if pair.lines.is_empty() {
         return Err(CheckError::NothingToCompare);
     }
-    let delay = pair.align();
+    let (delay, delay_error_s) = pair.align().unzip();
     let bands = third_octaves(input.freqs_hz, &pair.lines);
     let whole = pair.change(&pair.used, None);
     let (worst, noise) = worst_band(&bands, &whole);
@@ -754,7 +760,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         &bands,
         &resonances,
         extent,
-        delay,
+        delay.zip(delay_error_s),
         is_change,
         &mut sorting,
     );
@@ -890,6 +896,9 @@ fn validate(input: &CheckInput<'_>) -> Result<(), CheckError> {
     }
     if !(input.burst.averages.is_finite() && input.burst.averages > 0.0) {
         return value("averages", 0);
+    }
+    if !(input.sample_s.is_finite() && input.sample_s > 0.0) {
+        return value("sample time", 0);
     }
     let bad = |r: &Resonance| {
         let ok = r.f_hz.is_finite()
@@ -1032,8 +1041,8 @@ impl<'a> Pair<'a> {
         self.row(h, line, gauge).iter().map(|x| x.norm_sqr()).sum()
     }
 
-    /// Fits the common delay and takes it out of the measured response.
-    fn align(&mut self) -> Option<DelayFit> {
+    /// Fits the common delay, with its standard error, and takes it out of the measured response.
+    fn align(&mut self) -> Option<(DelayFit, f64)> {
         let freqs = self.input.freqs_hz;
         let spacing = freqs
             .windows(2)
@@ -1049,22 +1058,23 @@ impl<'a> Pair<'a> {
                 Some((freqs[b], delay::term(both)?))
             };
             let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
-            delay::search(&lines, delay::limit_s(spacing))
+            let fit = delay::search(&lines, delay::limit_s(spacing))?;
+            Some((fit, delay::error_s(&lines, fit.fitted_s)))
         };
         let mut fit = fit_without(None)?;
         // One gauge turned round can cancel the rest, and a delay is then found that is no
         // gauge's and shows every one of them as changed.
-        if fit.strength < ONE_DELAY && self.used.len() > 1 {
+        if fit.0.strength < ONE_DELAY && self.used.len() > 1 {
             let rest = self.used.iter().filter_map(|&g| fit_without(Some(g)));
-            let best = rest.max_by(|a, b| a.strength.total_cmp(&b.strength));
-            if let Some(best) = best.filter(|b| b.strength >= ONE_DELAY) {
+            let best = rest.max_by(|a, b| a.0.strength.total_cmp(&b.0.strength));
+            if let Some(best) = best.filter(|b| b.0.strength >= ONE_DELAY) {
                 fit = best;
             }
         }
         let per_line = self.input.gauges * self.input.drives;
         for h in [&mut self.measured, &mut self.measured_seen] {
             for (row, f) in h.chunks_exact_mut(per_line).zip(freqs) {
-                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * fit.fitted_s);
+                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * fit.0.fitted_s);
                 row.iter_mut().for_each(|x| *x *= turn);
             }
         }
@@ -1074,21 +1084,29 @@ impl<'a> Pair<'a> {
     /// The expected `|dH_i|^2` of a gauge's row over the measured directions, from both
     /// responses' errors (the module's noise formula).
     fn noise_power(&self, line: usize, gauge: usize) -> f64 {
-        let drives = self.input.drives as f64;
-        let relative = |u: &Uncertainty<'_>| {
-            let c = u.coherence[line * self.input.gauges + gauge];
-            // A coherence of zero has no bound on its error; this one is far past any gate.
-            let c = if c.is_finite() {
-                c.clamp(1e-6, 1.0)
-            } else {
-                1e-6
-            };
-            self.counts[line] as f64 * (1.0 - c) / ((u.averages - drives) * c)
+        self.noise_of(Side::Measured, line, gauge) + self.noise_of(Side::Stored, line, gauge)
+    }
+
+    /// One response's share of [`Self::noise_power`].
+    fn noise_of(&self, side: Side, line: usize, gauge: usize) -> f64 {
+        let burst = &self.input.burst;
+        let (u, h) = match side {
+            Side::Stored => (
+                self.input.stored_uncertainty.as_ref().unwrap_or(burst),
+                &self.stored_seen,
+            ),
+            Side::Measured => (burst, &self.measured_seen),
         };
-        let stored = self.input.stored_uncertainty.as_ref();
-        relative(&self.input.burst) * self.power(&self.measured_seen, line, gauge)
-            + relative(stored.unwrap_or(&self.input.burst))
-                * self.power(&self.stored_seen, line, gauge)
+        let c = u.coherence[line * self.input.gauges + gauge];
+        // A coherence of zero has no bound on its error; this one is far past any gate.
+        let c = if c.is_finite() {
+            c.clamp(1e-6, 1.0)
+        } else {
+            1e-6
+        };
+        let drives = self.input.drives as f64;
+        let relative = self.counts[line] as f64 * (1.0 - c) / ((u.averages - drives) * c);
+        relative * self.power(h, line, gauge)
     }
 
     /// Each compared line's change over some of the gauges, with `gains` (one per drive, or one
@@ -1456,14 +1474,16 @@ fn sort_change(
     bands: &[Band],
     resonances: &Resonances,
     extent: Extent,
-    delay: Option<DelayFit>,
+    delay: Option<(DelayFit, f64)>,
     is_change: bool,
     out: &mut Vec<Finding>,
 ) {
     let gates = &pair.input.gates;
     let highest = pair.input.freqs_hz[pair.lines[pair.lines.len() - 1]];
-    if let Some(delay) = delay.filter(|d| {
-        2.0 * PI * highest * d.fitted_s.abs() >= DELAY_PHASE_RAD && d.strength >= DELAY_STRENGTH
+    if let Some((delay, _)) = delay.filter(|(d, error_s)| {
+        2.0 * PI * highest * d.fitted_s.abs() >= DELAY_PHASE_RAD
+            && d.strength >= DELAY_STRENGTH
+            && d.fitted_s.abs() > pair.input.sample_s + DELAY_SIGMAS * error_s
     }) {
         out.push(Finding {
             delay_change_s: Some(delay.fitted_s),
@@ -1723,6 +1743,98 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
     out
 }
 
+/// A change of a resonance between two levels is told when it is at least this many times the
+/// root sum square of their two standard errors.
+///
+/// An error drawn from eight parts of a level's own frames is itself known only to about a
+/// quarter, so the usual two or three errors would tell changes that are not there. Over 1258
+/// readings of simulated structures that do not change with level (one to six gauges and
+/// drives, one to twelve resonances with half-power bandwidths of 1 to 330 Hz, frames of 1024
+/// to 4096 samples) the change read was 0.85 errors rms. It passed 3 errors four times and
+/// 4 errors once.
+pub const TOLD_ERRORS: f64 = 4.0;
+
+/// A resonance as one response reads it, to be held against another response's reading.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PoleReading {
+    pub f_hz: f64,
+    pub damping_ratio: f64,
+    /// What the fit leaves unexplained, as one standard error of the frequency. It says nothing
+    /// of errors that lines beside each other share, so it is no more than a floor.
+    pub fit_error_hz: f64,
+}
+
+/// The passes in which a window comes to stand on its resonance.
+const CENTERING_PASSES: usize = 40;
+
+/// Reads each resonance of the table in the measured response, so that a response like the stored
+/// one gives the figure the stored one gives. The search starts at `from`, and a resonance is
+/// taken only within its half-power bandwidth of where it was last seen, `last`; both have one
+/// value for each entry of the table.
+///
+/// A fit's figure depends on its window where the peak is broad: one pole and a quadratic do not
+/// hold all of a response over several hundred hertz. Here nothing of the window comes from the
+/// measured response but its place: its width is the table's, the gauges are weighted by the
+/// stored response's noise, and it is moved until it stands on the resonance it finds.
+///
+/// `None` for a resonance that is not found near where it was last seen.
+pub fn read_poles(
+    input: &CheckInput<'_>,
+    from: &[f64],
+    last: &[f64],
+) -> Result<Vec<Option<PoleReading>>, CheckError> {
+    validate(input)?;
+    let used = (0..input.gauges).filter(|&g| !is_dead(input, g)).collect();
+    let mut pair = Pair::new(input, used);
+    pair.align();
+    let read = |(r, (&from, &last)): (&Resonance, (&f64, &f64))| {
+        let window = window_of(&pair, r);
+        let start = |center| centered(&pair, Window { center, ..window }, r.damping_ratio);
+        let near = |p: &PoleReading| (p.f_hz - last).abs() <= 2.0 * p.damping_ratio * p.f_hz;
+        start(from)
+            .filter(near)
+            .or_else(|| start(last).filter(near))
+    };
+    let places = from.iter().zip(last);
+    Ok(input.resonances.iter().zip(places).map(read).collect())
+}
+
+/// The pole of the measured response in a window that stands on it.
+fn centered(pair: &Pair<'_>, mut window: Window, damping: f64) -> Option<PoleReading> {
+    let stored = |b: usize, g: usize| pair.noise_of(Side::Stored, b, g);
+    // The figure depends on the lines in the window and on nothing else of its place.
+    let mut seen: Vec<((usize, usize), Pole)> = Vec::new();
+    for _ in 0..CENTERING_PASSES {
+        let lines = lines_in(pair, window);
+        if let Some(at) = seen.iter().position(|(l, _)| *l == lines) {
+            // It rests on one set of lines, or goes round between a few beside each other.
+            let round = &seen[at..];
+            let n = round.len() as f64;
+            let mean = |of: fn(&Pole) -> f64| round.iter().map(|(_, p)| of(p)).sum::<f64>() / n;
+            let f_hz = mean(|p| p.f_hz);
+            let apart = round.iter().map(|(_, p)| (p.f_hz - f_hz).abs());
+            return Some(PoleReading {
+                f_hz,
+                damping_ratio: mean(|p| p.damping),
+                fit_error_hz: apart.fold(mean(|p| p.error * p.f_hz), f64::max),
+            });
+        }
+        let pole = fit_weighted(pair, &pair.measured, window, damping, stored)?;
+        window.center = pole.f_hz;
+        seen.push((lines, pole));
+    }
+    None
+}
+
+/// The compared lines a window holds, first and one past the last.
+fn lines_in(pair: &Pair<'_>, window: Window) -> (usize, usize) {
+    let freqs = pair.input.freqs_hz;
+    let Window { center, half } = window;
+    let first = pair.lines.partition_point(|&b| freqs[b] < center - half);
+    let end = pair.lines.partition_point(|&b| freqs[b] <= center + half);
+    (first, end)
+}
+
 /// Three half-power bandwidths each side, held short of half way to the next resonance, but
 /// never under one bandwidth or five lines.
 fn window_of(pair: &Pair<'_>, r: &Resonance) -> Window {
@@ -1893,10 +2005,20 @@ fn came(pair: &Pair<'_>, from: Side, to: Side, known: &[&Pole]) -> Vec<Pole> {
 /// minimized the misfit of the response itself. Gauges are weighted by their noise. `None` when
 /// the window has too few lines or shows no pole inside it.
 fn fit_pole(pair: &Pair<'_>, h: &[Complex64], window: Window, damping: f64) -> Option<Pole> {
+    fit_weighted(pair, h, window, damping, |b, g| pair.noise_power(b, g))
+}
+
+/// [`fit_pole`] with the noise the gauges are weighted by, by line and gauge.
+fn fit_weighted(
+    pair: &Pair<'_>,
+    h: &[Complex64],
+    window: Window,
+    damping: f64,
+    noise_power: impl Fn(usize, usize) -> f64,
+) -> Option<Pole> {
     let Window { center, half } = window;
     let freqs = pair.input.freqs_hz;
-    let first = pair.lines.partition_point(|&b| freqs[b] < center - half);
-    let end = pair.lines.partition_point(|&b| freqs[b] <= center + half);
+    let (first, end) = lines_in(pair, window);
     if end < first + 8 {
         return None;
     }
@@ -1914,7 +2036,7 @@ fn fit_pole(pair: &Pair<'_>, h: &[Complex64], window: Window, damping: f64) -> O
                 .iter()
                 .map(|&b| pair.power(&pair.stored_seen, b, g))
                 .sum();
-            let noise: f64 = lines.iter().map(|&b| pair.noise_power(b, g)).sum();
+            let noise: f64 = lines.iter().map(|&b| noise_power(b, g)).sum();
             let weight = 1.0 / (noise + 1e-6 * size);
             drives.iter().map(move |&j| (g, j, weight))
         })

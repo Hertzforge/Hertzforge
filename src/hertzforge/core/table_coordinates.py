@@ -56,6 +56,19 @@ when the six at the centroid are independent and alike (rotations times the
 rms distance). Such a motion is not specified unless the caller names it,
 and is reported whatever its state.
 
+**A reference point far off.** The gain above is relative to the motion's
+size, and a point far from the gauges is taken to move as the rotations
+would carry it, so the gain does not say what the distance alone does. A
+translation there is the one at the centroid and the rotations times the
+distance, and the gauges' noise in the rotations is raised by the distance
+over the gauges' spread with them. Where the point moves as the rotations
+carry it, that is no error to speak of; where it moves no more than the
+gauges do, the noise is what is read. The layout cannot tell the two apart,
+so such a translation is a finding to look at and is not refused. It is
+found where the raise, the length of its row of T (`RigidFit.noise_raised`),
+is over `RAISE_LIMIT`: noise of 0.001 of the gauges' density, the one below,
+then reads 1 dB on a translation as large as the gauges' own motion.
+
 The limit, `CONDITION_LIMIT`, is this project's own. It is from a
 simulation of 20000 layouts of 6 to 18 gauges, triaxial and single, squashed
 toward a plane, a line or one sensing direction, with noise at every gauge
@@ -74,7 +87,10 @@ mean autospectrum of the gauges at that line. The gauge that departs alone
 always has the largest. The fit holds at a line, to a share s, when no
 gauge's relative residual is over 1 - s; the fit then explains at least s
 of the gauges' summed motion too. The controller flags a gauge at 0.1,
-which is a share of 0.9.
+which is a share of 0.9. The largest relative residual is called the rigid
+misfit at the gauges wherever it is shown. A small one does not show the
+motion is right where there is no gauge: gauges close together can fit a
+rigid motion well on a part that bends beyond them.
 
 **Gauges nothing checks.** A gauge that departs by the density e stands in
 its own standardized residual at P_ii e, and turns the fit by the rest. One
@@ -93,20 +109,14 @@ by six matrix of that rule (`point_change`). It needs all six motions.
 
 References
 ----------
-Rigid-body kinematics and a least-squares fit are standard; these are where
-the practice, the residual's reading and the conditioning are set out.
+Rigid-body kinematics and a least-squares fit are standard, and the reading
+of a residual and of the condition number are worked out above; this is where
+the practice is set out.
 
 1. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
    Considerations and Laboratory Tests*, Method 527.2, Annex E. The runs of
    a multi-exciter test written as motion degrees of freedom before they
    are averaged.
-2. Cook, R. D., & Weisberg, S. (1982). *Residuals and Influence in
-   Regression*. Chapman and Hall. The residual standardized by the diagonal
-   of the residual projector, and what that diagonal says of a reading the
-   fit depends on.
-3. Golub, G. H., & Van Loan, C. F. (2013). *Matrix Computations*, 4th ed.
-   Johns Hopkins University Press. The pseudo-inverse, the condition number
-   and the bound it puts on the error of a least-squares solution.
 """
 
 from __future__ import annotations
@@ -123,6 +133,7 @@ from ..units import dimension_of, si_factor
 from .matrix_checks import flagged_runs
 from .reference_matrix import (
     COHERENCE_CONFIDENCE,
+    METHODS,
     REPAIRS,
     LevelRule,
     RecordMatrix,
@@ -130,10 +141,12 @@ from .reference_matrix import (
     ResponseTransform,
     _diagonal,
     annex_levels,
-    combine,
+    combined_for,
+    damage_weighted_levels,
     limit_levels,
     rebuild,
 )
+from .wording import NOT_WHERE_NO_GAUGE, RIGID_MISFIT, count_of
 
 #: the six motions, in the kinematic matrix's column order
 MOTIONS = ('X', 'Y', 'Z', 'RX', 'RY', 'RZ')
@@ -164,6 +177,12 @@ UNCHECKED = 1e-12
 #: be too poorly resolved to specify. No published value was found; this is
 #: the project's own, from the simulation in the module's text
 CONDITION_LIMIT = 25.0
+
+#: how many times the gauges' noise may be raised in a translation of the
+#: reference point (`RigidFit.noise_raised`) before it is a finding. This
+#: project's own: with noise of 0.001 of the gauges' density, the one the
+#: limit above was chosen with, it reads 1 dB on a motion as large as theirs
+RAISE_LIMIT = 16.0
 
 #: the file written beside a reference with what its layout has no place for
 GEOMETRY_FILE = 'table_coordinates.json'
@@ -311,6 +330,19 @@ class RigidFit:
         _s, gain = self._scaled()
         return {m: float(g) for m, g in zip(MOTIONS, gain) if m in self.resolved}
 
+    @property
+    def noise_raised(self) -> dict[str, float]:
+        """Per resolved translation, the root of the density that noise alike
+        at every gauge has in it over its density at a gauge: a reference
+        point far from the gauges raises it by the distance."""
+        return {m: float(np.linalg.norm(row)) for m, row in
+                zip(MOTIONS[:3], self.transformation) if m in self.resolved}
+
+    def far_off(self) -> tuple[str, ...]:
+        """The resolved translations whose noise the distance to the reference
+        point raises over `RAISE_LIMIT`, `poorly_resolved` or not."""
+        return tuple(m for m, raised in self.noise_raised.items() if raised > RAISE_LIMIT)
+
     def poorly_resolved(self, limit: float | None = None) -> tuple[str, ...]:
         """The resolved motions that carry the bad conditioning, when
         `scaled_condition` is over `limit` (`CONDITION_LIMIT` when omitted);
@@ -358,9 +390,11 @@ class RigidFit:
         """What the sensors resolve, in a sentence."""
         n = len(self.geometry.sensors)
         if self.rank == len(MOTIONS):
-            return (f'{n} sensors resolve all six motions; condition {self.condition:.4g} with '
+            return (f'{count_of(n, "sensor", verb="resolve")} all six motions; condition '
+                    f'{self.condition:.4g} with '
                     f'positions in {self.geometry.length_unit}')
-        return (f'{n} sensors give a kinematic matrix of rank {self.rank}: they resolve '
+        return (f'{count_of(n, "sensor", verb="give")} a kinematic matrix of rank {self.rank}: '
+                f'they resolve '
                 f'{", ".join(self.resolved) or "no motion"} and not '
                 f'{", ".join(self.unresolved)}. Add sensors in other directions, or off the '
                 'line or plane the others share')
@@ -492,7 +526,8 @@ class FitQuality:
     def holds(self, share: float) -> np.ndarray:
         """The lines where the fit holds to `share`, by the gauges that can
         be checked; none when no gauge can. It says nothing of the others,
-        which `checkable` and `RigidFit.unchecked` name."""
+        which `checkable` and `RigidFit.unchecked` name, and nothing of the
+        motion at a point that carries no gauge."""
         share = _share(share)
         if not self.checkable.any():
             return np.zeros(self.frequencies.size, dtype=bool)
@@ -529,10 +564,12 @@ class FitQuality:
         relative = np.where(np.isfinite(self.relative), self.relative, 0.0)[failing]
         line, gauge = np.unravel_index(int(np.argmax(relative)), relative.shape)
         band = self.band(share)
+        if band is not None and not band[0] < band[1]:
+            band = None                         # one line is no band, and no reference is of one
         at = float(self.frequencies[failing][line])
         actions = ['leave_gauge_out', 'specify_at_gauges', 'accept_fit']
         if band:
-            actions.insert(0, 'limit_band')
+            actions.insert(0, 'limit_fit_band')
         return {
             'kind': 'rigid_fit',
             'where': {'record': self.label, 'gauge': self.gauges[gauge], 'frequency': at,
@@ -540,10 +577,11 @@ class FitQuality:
                       'count': int(failing.sum()), 'of': int(held.size)},
             'size': {'relative_residual': float(relative[line, gauge]),
                      'allowed': 1.0 - float(share), 'band_held': band},
-            'effect': f'{self.gauges[gauge]} departs from rigid motion by '
-                      f'{relative[line, gauge]:.3g} of the mean autospectrum at {at:g} Hz, so '
-                      'the reference does not describe what the gauges measured there',
-            'default_action': 'limit_band' if band else 'specify_at_gauges',
+            'effect': f'{RIGID_MISFIT.lower()}: {relative[line, gauge]:.3g} of their mean '
+                      f'autospectrum at {at:g} Hz, on {self.gauges[gauge]}, so the reference does '
+                      'not describe what the gauges measured there. '
+                      + NOT_WHERE_NO_GAUGE.removesuffix('.'),
+            'default_action': 'limit_fit_band' if band else 'specify_at_gauges',
             'actions': actions,
             'person_only': True}
 
@@ -666,7 +704,8 @@ class TableReference:
         """What the reference file's provenance says of the coordinates."""
         g = self.geometry
         units = self.units
-        fitted = (f'rigid-body response transformation over {len(g.sensors)} sensors, condition '
+        fitted = (f'rigid-body response transformation over {count_of(len(g.sensors), "sensor")}, '
+                  f'condition '
                   f'{self.fit.condition:.4f}, {self.fit.scaled_condition:.4g} scaled to the '
                   f'layout; translations in {units["X"] or "no declared unit"}, '
                   f'rotations in {units["RX"] or "no declared unit"}')
@@ -684,7 +723,11 @@ class TableReference:
         return said
 
     def as_dict(self) -> dict[str, Any]:
-        """The geometry, the states and the ceilings as plain values."""
+        """The geometry, the states and the ceilings as plain values.
+        `limited_motions` holds each limited motion's weights, one per
+        sensor in the order of `sensors`, which is the controls' order, and
+        its unit. The controller works the weights out again from the
+        sensors, by the same fit."""
         g = self.geometry
         return {
             'sensors': [{'label': s.label, 'position': list(s.position),
@@ -694,20 +737,26 @@ class TableReference:
             'source': self.reference.source,
             'frequencies_hz': self.reference.frequencies.tolist(),
             'ceilings_psd': {m: v.tolist() for m, v in self.ceilings.items()},
+            'limited_motions': {
+                m: {'weights': self.fit.rows([m], self.rotations)[0].tolist(),
+                    'unit': self.units[m]} for m in self.ceilings},
             'free_highest_psd': {m: v.tolist() for m, v in self.free.items()},
             'unchecked_motions': {m: list(g) for m, g in self.unchecked_motions.items()},
             'findings': list(self.findings)}
 
     def write(self, folder: str | os.PathLike, *, df_hz: float, lines: int,
-              created_unix_secs: int | None = None) -> str:
+              assumptions: Sequence[str] = (), created_unix_secs: int | None = None) -> str:
         """Write the controller's reference folder, its response
         transformation in it, and beside it `GEOMETRY_FILE`: the sensors the
-        transformation expects and the ceilings, which the layout has no
-        field for and the controller does not read. Returns the content
-        hash."""
+        transformation expects and each limited motion's ceiling, weights
+        and unit, which the layout has no field for. The random module for
+        several shakers does not read that file, so a limited motion is not
+        enforced. `assumptions` are said in the
+        reference's provenance before those of the coordinates. Returns the
+        content hash."""
         digest = self.reference.write(
             folder, df_hz=df_hz, lines=lines, unit=self.geometry.sensor_unit or 'not declared',
-            assumptions=self.assumptions(), created_unix_secs=created_unix_secs)
+            assumptions=[*assumptions, *self.assumptions()], created_unix_secs=created_unix_secs)
         said = {'content_hash': digest, **self.as_dict()}
         path = os.path.join(os.fspath(folder), GEOMETRY_FILE)
         with open(path + '.partial', 'w', encoding='utf-8') as f:
@@ -745,6 +794,29 @@ def _gauges_unchecked(fit: RigidFit, states: Mapping[str, str], share: float
     return out
 
 
+def _far_off(fit: RigidFit, found: Sequence[str], accepted: Sequence[str]) -> dict[str, Any]:
+    """The finding for a reference point so far from the gauges that their
+    noise in the rotations is read there as translation."""
+    points = np.array([s.position for s in fit.geometry.sensors])
+    from_middle = points - points.mean(axis=0)
+    away = float(np.linalg.norm(np.array(fit.geometry.reference_point) - points.mean(axis=0)))
+    spread, unit = float(np.sqrt(np.mean(np.sum(from_middle ** 2, axis=1)))), fit.geometry.length_unit
+    raised = fit.noise_raised
+    named = ', '.join(f'{m} (gauge noise raised {raised[m]:.3g} times)' for m in found)
+    return {
+        'kind': 'motions_poorly_resolved',
+        'where': {'motions': list(found), 'accepted': [m for m in found if m in accepted]},
+        'size': {'noise_raised': raised, 'limit': RAISE_LIMIT},
+        'effect': f'the reference point is {away:.3g} {unit} from the middle of gauges that '
+                  f'spread {spread:.3g} {unit} about it, so their noise in the rotations is read '
+                  f'there as translation: {named}. Where the point moves no more than the gauges '
+                  'do, its level may be that noise; a point nearer the gauges, or gauges farther '
+                  'apart, lowers it',
+        'default_action': 'leave_free',
+        'actions': ['leave_free', 'add_gauges', 'accept_by_name'],
+        'person_only': False}
+
+
 def _layout_findings(fit: RigidFit, states: Mapping[str, str], share: float, limit: float,
                      accepted: Sequence[str]) -> list[dict[str, Any]]:
     """What the layout alone puts in doubt. A specified motion it resolves
@@ -759,6 +831,8 @@ def _layout_findings(fit: RigidFit, states: Mapping[str, str], share: float, lim
             f'layout\'s condition number is {condition:.4g}, over the limit of {limit:g}. Add '
             'sensors off the line or plane the others share, leave the motion free, or accept '
             'it by name')
+    if far := [m for m in fit.far_off() if m not in poor and states[m] != 'free']:
+        unchecked.append(_far_off(fit, far, accepted))
     if condition <= limit:
         return unchecked
     named = ', '.join(f'{m} (gauge noise raised {gain[m]:.3g} times)' for m in poor)
@@ -781,8 +855,10 @@ def _rule(method: str, settings: Mapping[str, Any], motions: Sequence[str]) -> L
     settings = dict(settings)
     if method == 'limit_rebuild':
         return limit_levels(**settings)
+    if method == 'damage_weighted':
+        return damage_weighted_levels(**settings)
     if method != 'annex':
-        raise ValueError(f"unknown method {method!r}; one of 'annex', 'limit_rebuild'")
+        raise ValueError(f'unknown method {method!r}; one of ' + ', '.join(map(repr, METHODS)))
     exponent = settings.get('exponent')
     if isinstance(exponent, Mapping):
         missing = [m for m in motions if m not in exponent]
@@ -794,10 +870,53 @@ def _rule(method: str, settings: Mapping[str, Any], motions: Sequence[str]) -> L
     return annex_levels(**settings)
 
 
+def _entered(reference: ReferenceMatrix, levels: Mapping[str, Any] | None,
+             states: Mapping[str, str]) -> ReferenceMatrix:
+    """The reference with the levels entered in place of those its records
+    gave: what a rule said of a level it no longer has is taken out."""
+    given = dict(levels or {})
+    for m in given:
+        if states.get(m) != 'specified':
+            raise ValueError(f'a level is given for {m}, which is {states.get(m, "not a motion")}; '
+                             'mark it specified to give it one')
+    if not given:
+        return reference
+    f, matrix = reference.frequencies, reference.matrix.copy()
+    highest = None if reference.highest is None else reference.highest.copy()
+    notes = list(reference.notes)
+    for m, value in given.items():
+        k = reference.channels.index(m)
+        value = np.asarray(value, dtype=float)
+        if value.shape not in ((), f.shape) or not (np.isfinite(value) & (value >= 0)).all():
+            raise ValueError(f'the level of {m} is a density of zero or more, or one for each of '
+                             f'the {f.size} lines')
+        value = np.broadcast_to(value, f.shape)
+        was = np.real(matrix[:, k, k])
+        factor = np.sqrt(np.divide(value, was, out=np.zeros(f.size), where=was > 0))
+        matrix[:, k, :] *= factor[:, None]
+        matrix[:, :, k] *= factor[:, None]
+        matrix[:, k, k] = value
+        if highest is not None:
+            highest[:, k] = np.nan               # no cap was applied to it
+        notes.append(f'the level of {m} was entered as zero: the test asks for none of it, and a '
+                     'level of zero has no tolerance in decibels' if not value.any() else
+                     f'the level of {m} was entered, and is not what the records gave; its '
+                     'coherence and phase are the records\'')
+    if not np.real(np.einsum('kii->ki', matrix)).any():
+        raise ValueError('every motion is at zero; a reference holds at least one level')
+    return replace(
+        reference, matrix=matrix, highest=highest, notes=tuple(notes),
+        levels=tuple(row for row in reference.levels if row['channel'] not in given),
+        findings=tuple(each for each in reference.findings
+                       if each.get('where', {}).get('channel') not in given),
+        settings={**reference.settings, 'levels_entered': sorted(given, key=MOTIONS.index)})
+
+
 def derive_table_reference(
         records: Sequence[RecordMatrix], geometry: RigidGeometry,
         states: Mapping[str, str], *, rigid_share: float, method: str = 'annex',
         rotations: str = 'sensor', ceilings: Mapping[str, Any] | None = None,
+        levels: Mapping[str, Any] | None = None,
         band: tuple[float, float] | None = None,
         coherence_confidence: float | None = COHERENCE_CONFIDENCE,
         coherence_floor: float = 0.0,
@@ -820,15 +939,21 @@ def derive_table_reference(
         on its own. A gauge the others cannot check to this share is a
         finding too.
     method : str, default 'annex'
-        'annex' or 'limit_rebuild'; `settings` are that method's
-        (`derive_annex`, `derive_limit_rebuild`). An exponent may be a
-        mapping by motion.
+        One of `reference_matrix.METHODS`; `settings` are that method's
+        (`derive_annex`, `derive_limit_rebuild`, `derive_damage_weighted`).
+        By the annex's method an exponent may be a mapping by motion.
     rotations : str, default 'sensor'
         One of `ROTATIONS`.
     ceilings : mapping, optional
         A limited motion's ceiling, a density or one per line of the
         reference, in the motion's unit squared per hertz. A limited motion
         not named takes the level the method gives it.
+    levels : mapping, optional
+        A specified motion's level where it is entered and not taken from the
+        records: a density or one per line of the reference, in the motion's
+        unit squared per hertz; 0 for none of the motion. The coherence and
+        phase stay as the records have them, but a line at zero has no cross
+        term. No cap, margin or time is applied to a level entered.
     band, coherence_confidence, coherence_floor, cross_bands, repair
         As for `derive_annex`.
     condition_limit : float, default `CONDITION_LIMIT`
@@ -861,11 +986,12 @@ def derive_table_reference(
         return [replace(r, matrix=r.matrix[:, at][:, :, at], channels=tuple(motions),
                         unit=tuple(r.unit[k] for k in at)) for r in moved]
 
-    reference = rebuild(combine(only(specified), band), method,
+    reference = rebuild(combined_for(method, only(specified), band, **settings), method,
                         _rule(method, settings, specified),
                         coherence_confidence=coherence_confidence,
                         coherence_floor=coherence_floor, cross_bands=cross_bands,
                         repair=repair)
+    reference = _entered(reference, levels, states)
     dims = dict(zip(MOTIONS, geometry.dimensions()))
     reference = replace(
         reference, dimensions=tuple(dims[m] for m in specified),
@@ -878,11 +1004,11 @@ def derive_table_reference(
             value = np.asarray(given[m], dtype=float)
             if value.shape not in ((), f.shape) or not (np.isfinite(value) & (value > 0)).all():
                 raise ValueError(f'the ceiling of {m} is a positive density, or one for each '
-                                 f'of the {f.size} lines')
+                                 f'of the {count_of(f.size, "line")}')
             held[m] = np.broadcast_to(value, f.shape).copy()
         else:
             levels, _rows, _settings, said = _rule(method, settings, [m])(
-                combine(only([m]), band))
+                combined_for(method, only([m]), band, **settings))
             held[m] = levels[:, 0]
             reference = replace(reference, notes=(*reference.notes, *(
                 f'ceiling: {note}' for note in said if note not in reference.notes)))
@@ -904,6 +1030,16 @@ def derive_table_reference(
             'default_action': 'specify_resolved',
             'actions': ['specify_resolved', 'add_gauges'],
             'person_only': False})
+        if limited:
+            findings.append({
+                'kind': 'limits_refused_by_controller', 'where': {'motions': list(limited)},
+                'size': {'sensors': len(geometry.sensors), 'rank': fit.rank,
+                         'of': len(MOTIONS)},
+                'effect': f'the sensors resolve {fit.rank} of the six motions, and the '
+                          'controller refuses the limited motions of a set that does not '
+                          'resolve all six',
+                'default_action': 'add_gauges', 'actions': ['add_gauges', 'leave_free'],
+                'person_only': True})
     return TableReference(reference, geometry, fit, states, rotations, held, free, quality,
                           tuple(findings), float(condition_limit), accepted,
                           float(rigid_share))
@@ -923,7 +1059,7 @@ def derive_transformed_reference(
     `derive_table_reference`; the transformation travels with the result.
     """
     rows = [transformed_record(r, matrix, labels, units) for r in records]
-    made = rebuild(combine(rows, band), method, _rule(method, settings, tuple(labels)),
+    made = rebuild(combined_for(method, rows, band, **settings), method, _rule(method, settings, tuple(labels)),
                    coherence_confidence=coherence_confidence,
                    coherence_floor=coherence_floor, cross_bands=cross_bands,
                    repair=repair)

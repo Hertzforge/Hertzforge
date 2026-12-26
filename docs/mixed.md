@@ -155,6 +155,10 @@ model is compared with what it found, and no burst is played unless a check afte
 for. Step costs time in such a test. What it is for is a verdict on the test article before the test,
 and a person can ask for it. The load and the preview say both times.
 
+**A model from Model Finder's filled-in setup is refused where a resonance is narrower than 3 Hz**
+(`model_resolution`): its lines are 1 Hz apart and this test's are 0.5 Hz. What to set before Model Finder
+runs, and what it costs, is in [model-finder-screens.md](model-finder-screens.md), "Setup".
+
 **What the model gives** is the random part's starting identification: the response of each control
 and limit channel to the drive, on the floor's lines. **The tones and the narrowbands start as they
 do today.** A tone's first drive is read from the response in force at its frequency, as after an

@@ -178,6 +178,12 @@ describe("the shell's defaults", () => {
 		expect(d.law.id).toBe('fd_correct');
 	});
 
+	it('identification in blocks of 8192 points, 6.25 Hz lines at the default rate', () => {
+		const d = defaultShockSetup();
+		expect([d.identification.nfft, d.identification.duration_s]).toEqual([8192, 4]);
+		expect(d.acquisition.fs_hz / d.identification.nfft).toBe(6.25);
+	});
+
 	it('a saved draft missing sections is filled from the defaults', () => {
 		const d = mergeShockSetup({ title: 'Old', pulse: { amplitude_g: 50 } as never, schedule: { levels: [] } as never });
 		expect(d.title).toBe('Old');

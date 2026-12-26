@@ -57,8 +57,8 @@ describe('where a dragged object lands', () => {
 		{ members: ['Wing', 'Wing Modes'], role: null, name: '' }
 	];
 
-	it('lands in the target group, by kind among its members', () => {
-		expect(landsBefore(objects, links, ['Loose'], 'Wing Modes')).toBe('Wing Modes');
+	it('lands in the target group, by kind and then by name among its members', () => {
+		expect(landsBefore(objects, links, ['Loose'], 'Wing Modes')).toBe('Wing');
 		expect(landsBefore(objects, links, ['Loose Time'], 'Frame')).toBe('Frame Modes');
 	});
 
@@ -67,14 +67,14 @@ describe('where a dragged object lands', () => {
 		expect(landsBefore(objects, links, ['Frame Modes'], 'Loose')).toBe(order[order.indexOf('Frame Modes') + 1] ?? null);
 	});
 
-	it('makes a new group last among the groups when the target has none', () => {
-		expect(landsBefore(objects, links, ['Loose Time'], 'Loose')).toBeNull();
-		expect(landsBefore(objects, links, ['Wing Modes'], 'Loose Time')).toBe('Wing');
+	it('makes a new group, in its place by name among the groups, when the target has none', () => {
+		expect(landsBefore(objects, links, ['Loose Time'], 'Loose')).toBe('Wing');
+		expect(landsBefore(objects, links, ['Wing Modes'], 'Loose Time')).toBe('Loose');
 	});
 
 	it('lands among the loose objects when dragged out of its group, the bottom when last', () => {
 		expect(landsBefore(objects, links, ['Wing Modes'], null)).toBeNull();
-		expect(landsBefore(objects, links, ['Wing'], null)).toBe('Loose');
+		expect(landsBefore(objects, links, ['Wing'], null)).toBe('Loose Time');
 	});
 });
 
@@ -89,5 +89,23 @@ describe('a solid dragged among its siblings', () => {
 	it('stays where it is when let go on its own row, or on the lower half of the row above', () => {
 		expect(reordered([1, 2, 3], 2, 2)).toEqual([1, 2, 3]);
 		expect(reordered([1, 2, 3, 4], 1, 1)).toEqual([1, 2, 3, 4]);
+	});
+});
+
+describe('one order, however the file lists its objects', () => {
+	it('puts one kind in the order of its names, numbers counted', () => {
+		const names = (order: string[]) => treeOrder(listed(order.map((n) => [n, 'psd'])), undefined).map((o) => o.name);
+		const right = ['Flight 1', 'Flight 2', 'Flight 3', 'Flight 10'];
+		expect(names(['Flight 10', 'Flight 2', 'Flight 3', 'Flight 1'])).toEqual(right);
+		expect(names(['Flight 1', 'Flight 10', 'Flight 2', 'Flight 3'])).toEqual(right);
+	});
+
+	it('puts groups in the order of their first names, whichever was linked last', () => {
+		const objects = listed([['Flight 2', 'psd'], ['Flight 2 Limit', 'psd'], ['Flight 1', 'psd'], ['Flight 1 Limit', 'psd']]);
+		const two = { members: ['Flight 2', 'Flight 2 Limit'], role: null, name: '' };
+		const one = { members: ['Flight 1 Limit', 'Flight 1'], role: null, name: '' };
+		const right = ['Flight 1', 'Flight 1 Limit', 'Flight 2', 'Flight 2 Limit'];
+		expect(treeOrder(objects, [two, one]).map((o) => o.name)).toEqual(right);
+		expect(treeOrder(objects, [one, two]).map((o) => o.name)).toEqual(right);
 	});
 });

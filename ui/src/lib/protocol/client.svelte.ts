@@ -146,6 +146,8 @@ export class ServiceClient {
 	private backoffMs: number;
 	private wanted = false;
 	private everOpened = false;
+	/** Nobody sees what needs the service, so one that does not answer is not asked again. */
+	private resting = false;
 	/** How many connections have opened (said hello) so far: each one is a new connection's, whose state on the service starts afresh. */
 	opens = 0;
 
@@ -169,6 +171,13 @@ export class ServiceClient {
 		this.wanted = true;
 		if (this.socket || this.retryTimer) return;
 		this.attempt();
+	}
+
+	/** While nobody looks at what needs the service, one that is not there is not asked again; an open connection stays. */
+	rest(on: boolean): void {
+		this.resting = on;
+		if (on) this.clearRetry();
+		else if (this.wanted && !this.socket && !this.retryTimer) this.attempt();
 	}
 
 	/** Skip the backoff wait and try again now. */
@@ -427,6 +436,7 @@ export class ServiceClient {
 		this.backoffMs = Math.min(this.backoffMaxMs, Math.round(this.backoffMs * 2));
 		if (!keepStatus) this.status = 'retrying';
 		this.detail = reason;
+		if (this.resting) return;
 		this.retryInMs = wait;
 		const due = Date.now() + wait;
 		this.countdown = setInterval(() => {

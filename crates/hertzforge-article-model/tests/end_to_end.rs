@@ -79,6 +79,7 @@ impl Stored {
             resonances: &self.resonances,
             gates: header.surveys.gates,
             setup,
+            sample_s: 1.0 / header.grid.sample_rate_hz,
         };
         let c = check(&input).unwrap();
         println!("{c:#?}");
@@ -232,7 +233,7 @@ fn a_checks_entry_fits_the_ledgers_schema() {
     let same = SetupState::Same;
     let checks = [
         stored.check(
-            &stored.changed(|f, _| pole(f, 96.0, 0.08) / pole(f, 97.9, 0.08) * late(f, 1e-3)),
+            &stored.changed(|f, _| pole(f, 96.0, 0.08) / pole(f, 97.9, 0.08) * late(f, 3e-3)),
             same,
             &FINE,
         ),

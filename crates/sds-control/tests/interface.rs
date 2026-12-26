@@ -48,6 +48,23 @@ fn the_committed_file_is_the_generated_one() {
     }
 }
 
+/// What a person keeps at this station, which no agent may name, is one list in both
+/// services: this service's names are the ones the analysis service wrote here.
+#[test]
+fn what_a_person_keeps_is_the_analysis_services_list() {
+    use sds_control::seat_protected::{KEPT, RECOVERY_SUFFIX};
+    let (_, file) = committed();
+    let names: Vec<Value> = KEPT
+        .iter()
+        .map(|(name, what)| json!({"name": name, "what": what}))
+        .collect();
+    assert_eq!(
+        file["analysis"]["agent_kept"],
+        json!({"names": names, "simulated": sds_control::SIMULATE_DATA_DIR,
+               "recovery_suffix": RECOVERY_SUFFIX})
+    );
+}
+
 /// Every described method reaches a handler: called with empty params on a fresh
 /// service by a connection that does not hold the seat, none is answered
 /// `unknown_method`, while names the service does not serve are.

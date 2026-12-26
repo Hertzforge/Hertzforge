@@ -10,6 +10,7 @@
 	 */
 	import type { MimoSineLiveHead, MimoSineReport, MimoSineState } from '$lib/protocol/mimoSine';
 	import { formatNumber } from '$lib/viz/format';
+	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { clock, db } from '../words';
 	import { hz, MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_TRIP_WORDS, msineTripFacts, notchWords, readingsWords } from './msineWords';
 
@@ -18,9 +19,11 @@
 		live: MimoSineLiveHead | null;
 		/** The finished run's report: each limit channel's worst margin and the time the notch was in. */
 		report?: MimoSineReport | null;
+		/** The table's names beside the channels' numbers. */
+		names?: ChannelNames;
 		compact?: boolean;
 	}
-	let { status, live, report = null, compact = false }: Props = $props();
+	let { status, live, names = NUMBERS, report = null, compact = false }: Props = $props();
 
 	const n = (v: number | null | undefined, sig = 4) => (v === null || v === undefined || !Number.isFinite(v) ? '-' : formatNumber(v, sig));
 	const rate = $derived.by(() => {
@@ -98,7 +101,7 @@
 				<tbody>
 					{#each live.controls as c (c.channel)}
 						<tr>
-							<td class="c-id" title={c.description}>{c.channel}</td>
+							<td class="c-id" title={c.description}>{names.of(c.channel)}</td>
 							<td class="num c-m">{n(c.amplitude)}{#if !ctlUnit}&nbsp;{c.unit}{/if}</td>
 							<td class="num c-r">{n(c.reference)}{#if !ctlUnit}&nbsp;{c.unit}{/if}</td>
 							<td class="num c-e">{c.error_db === null ? '-' : n(c.error_db, 3)}</td>
@@ -113,7 +116,7 @@
 					<thead><tr><th>Limit</th><th class="num">Measured{#if limUnit}<span class="u">{limUnit} pk</span>{/if}</th><th class="num">Bound{#if limUnit}<span class="u">{limUnit} pk</span>{/if}</th><th class="num">Margin<span class="u">dB</span></th></tr></thead>
 					<tbody>
 						{#each live.limits as l (l.channel)}
-							<tr><td title={l.description}>{l.channel}</td><td class="num">{n(l.amplitude)}{#if !limUnit}&nbsp;{l.unit}{/if}</td><td class="num">{n(l.bound)}{#if !limUnit}&nbsp;{l.unit}{/if}</td><td class="num">{l.margin_db === null ? '-' : n(l.margin_db, 3)}</td></tr>
+							<tr><td title={l.description}>{names.of(l.channel)}</td><td class="num">{n(l.amplitude)}{#if !limUnit}&nbsp;{l.unit}{/if}</td><td class="num">{n(l.bound)}{#if !limUnit}&nbsp;{l.unit}{/if}</td><td class="num">{l.margin_db === null ? '-' : n(l.margin_db, 3)}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -122,7 +125,7 @@
 				<thead><tr><th>Drive</th><th class="num">Amplitude<span class="u">V pk</span></th><th class="num">Phase<span class="u">deg</span></th><th class="num">Ceiling<span class="u">V pk</span></th></tr></thead>
 				<tbody>
 					{#each live.drives as x (x.channel)}
-						<tr><td>{x.channel}</td><td class="num">{n(x.vpk)}</td><td class="num">{n(x.phase_deg, 3)}</td><td class="num">{n(x.ceiling_vpk, 3)}</td></tr>
+						<tr><td>{names.of(x.channel)}</td><td class="num">{n(x.vpk)}</td><td class="num">{n(x.phase_deg, 3)}</td><td class="num">{n(x.ceiling_vpk, 3)}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -134,14 +137,14 @@
 			<p><strong>{MSINE_OUTCOME_WORDS[end.outcome] ?? end.outcome}</strong>{end.trip ? `: ${MSINE_TRIP_WORDS[end.trip.kind]}` : ''}</p>
 			{#if end.trip}
 				<dl>
-					{#each msineTripFacts(end.trip) as f (f.label)}<div><dt>{f.label}</dt><dd class="num">{f.value}</dd></div>{/each}
+					{#each msineTripFacts(end.trip, names.of) as f (f.label)}<div><dt>{f.label}</dt><dd class="num">{f.value}</dd></div>{/each}
 				</dl>
 			{/if}
 			{#if report?.run_id === status?.run_id && report?.limits.length}
 				<dl data-testid="msine-report-limits">
 					{#each report.limits as l (l.channel)}
 						<div>
-							<dt>Limit {l.channel}</dt>
+							<dt>Limit {names.of(l.channel)}</dt>
 							<dd class="num">{l.worst_margin_db === null ? '-' : `${n(l.worst_margin_db, 3)} dB${l.worst_margin_hz === null ? '' : ` at ${hz(l.worst_margin_hz)}`}`}, notch in {n(l.notched_s, 3)} s</dd>
 						</div>
 					{/each}

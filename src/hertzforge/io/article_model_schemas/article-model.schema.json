@@ -313,6 +313,7 @@
         "mode": {"$ref": "#/$defs/mode"},
         "f_hz": {"$ref": "#/$defs/positive"},
         "damping_ratio": {"$ref": "#/$defs/positive"},
+        "f_error_hz": {"$ref": "#/$defs/nonnegative"},
         "peak_response": {"$ref": "#/$defs/per_channel"}
       }
     },
@@ -711,6 +712,35 @@
         "ended": {"enum": ["completed", "budget", "refused", "stopped"]},
         "closing_state": {"enum": ["unchanged", "not_back", "different", "not_judged"]},
         "simulated_structure": {"$ref": "#/$defs/text"},
+        "typed_ceiling": {
+          "description": "The highest level a person let the climb play, and for what it was typed.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["design", "setup_sha256", "typed"],
+          "properties": {
+            "design": {"$ref": "#/$defs/text"},
+            "part_number": {"$ref": "#/$defs/text"},
+            "unit": {"$ref": "#/$defs/text"},
+            "setup_sha256": {"$ref": "#/$defs/sha256"},
+            "typed": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["share", "by", "seat", "reason", "time"],
+                "properties": {
+                  "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                  "by": {"$ref": "#/$defs/text"},
+                  "seat": {"$ref": "#/$defs/text"},
+                  "reason": {"$ref": "#/$defs/text"},
+                  "time": {"$ref": "#/$defs/time"}
+                }
+              }
+            },
+            "highest_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+          }
+        },
         "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
       }
     },
@@ -749,7 +779,12 @@
       },
       "if": {"not": {"required": ["limits"]}},
       "then": {"properties": {"levels": {"items": {"properties": {"limit_mask": false}}}}},
-      "allOf": [{"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}}]
+      "allOf": [
+        {"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}},
+        {"if": {"required": ["levels"], "properties": {"levels": {"contains": {"required": ["resonances"], "properties": {
+                "resonances": {"contains": {"required": ["f_error_hz"]}}}}}}},
+         "then": {"properties": {"format_minor": {"const": 1}}}}
+      ]
     }
   }
 }

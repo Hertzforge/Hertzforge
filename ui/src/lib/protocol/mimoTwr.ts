@@ -287,12 +287,21 @@ export interface MimoTwrConfigureResult {
 	state: MimoTwrState;
 	derived: MimoTwrDerived;
 	warnings: MimoTwrReportItem[];
+	start_waits?: MimoTwrStartWait[];
+}
+
+/** One thing Start would refuse the run for as the station stands; the same words are among the warnings. */
+export interface MimoTwrStartWait {
+	reason: string;
+	message: string;
 }
 
 export interface MimoTwrDryRunResult {
 	errors: MimoTwrReportItem[];
 	warnings: MimoTwrReportItem[];
 	derived: MimoTwrDerived | null;
+	/** All that holds Start on the station now; absent from an older service. */
+	start_waits?: MimoTwrStartWait[];
 	views: View[];
 }
 

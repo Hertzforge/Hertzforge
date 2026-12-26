@@ -135,14 +135,14 @@ def _grid(measured: Any) -> dict[str, Any]:
     channel shares them. `edges` are the bins a density is stepped
     across, None for a curve read at its lines."""
     from ..drawing.plot import bin_edges, drawing_shape
-    from . import _compact, _decades, _finite
+    from . import _compacted, _decades, _finite
 
     x = np.asarray(measured.abscissa, dtype=float)
     keep = x > 0.0
     lx = _decades(x[keep], True)
     edges = (_finite(_decades(bin_edges(x[keep]), True))
              if drawing_shape(measured) == 'steps' else None)
-    return {'keep': keep, 'decades': lx, 'x': [_compact(v) for v in lx],
+    return {'keep': keep, 'decades': lx, 'x': _compacted(lx),
             'edges': edges}
 
 
@@ -152,7 +152,7 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
     to the level run, on log-log axes, the prediction dashed so the two
     read apart in a monochrome copy."""
     from ..decimate import kept_edges, shared_peak_indices
-    from . import MAX_POINTS_PER_CURVE, _compact, _decades, _decimate, _finite
+    from . import MAX_POINTS_PER_CURVE, _compacted, _decades, _decimate, _finite
 
     prediction = channel.prediction
     record = channel.record
@@ -164,8 +164,8 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
         # a density thinned for the file stays flat across its bins: the
         # bins that keep its extremes, each drawn out to the next one kept
         keep = shared_peak_indices(logs[np.newaxis], MAX_POINTS_PER_CURVE)
-        cx = [_compact(v) for v in np.asarray(grid['decades'])[keep]]
-        cy = [_compact(v) for v in logs[keep]]
+        cx = _compacted(np.asarray(grid['decades'])[keep])
+        cy = _compacted(logs[keep])
         own_edges = kept_edges(grid['edges'], keep)
     else:
         cx, cy = _decimate(grid['decades'], logs)

@@ -680,8 +680,9 @@ fn later(given: &Given) -> Vec<&'static str> {
     out
 }
 
-/// The whole of what a person reads, around the tests' own sheets.
-pub fn whole(given: &Given, table: &Value, tests: Vec<Value>) -> Value {
+/// The whole of what a person reads, around the tests' own sheets. `closing` is what the stored
+/// model's own closing check leaves open.
+pub fn whole(given: &Given, table: &Value, closing: Option<String>, tests: Vec<Value>) -> Value {
     let model = match &given.model {
         ModelFrom::Find {
             setup,
@@ -707,7 +708,10 @@ pub fn whole(given: &Given, table: &Value, tests: Vec<Value>) -> Value {
         ModelFrom::Stored { content_hash } => vec![format!(
             "The stored model {content_hash} is read. Nothing is driven before the second \
              signature."
-        )],
+        )]
+        .into_iter()
+        .chain(closing)
+        .collect(),
     };
     let mut stops: Vec<&str> = Vec::new();
     for w in Rule::ALL.iter().filter_map(|r| always_stops(*r)) {

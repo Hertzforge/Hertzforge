@@ -1,0 +1,11 @@
+{"seq":0,"at_unix":1798241997.139745,"frame":null,"kind":"state","text":"configured \"Drive Record, not issued\" on sim"}
+{"seq":1,"at_unix":1798241997.140114,"frame":null,"kind":"check","text":"the drive file's check passed","data":{"event":"check_passed","sha256":"73ce2b8f6d1369207871ac823c7779277218efe745ff8520e49767022cbcd758"}}
+{"seq":2,"at_unix":1798241997.143446,"frame":null,"kind":"check","text":"the drive file is unchanged since its check","data":{"sha256":"73ce2b8f6d1369207871ac823c7779277218efe745ff8520e49767022cbcd758"}}
+{"seq":3,"at_unix":1798241997.31064,"frame":null,"kind":"check","text":"the drive file's check passed, and the file is unchanged since","data":{"event":"check_passed","sha256":"73ce2b8f6d1369207871ac823c7779277218efe745ff8520e49767022cbcd758","pass":true}}
+{"seq":4,"at_unix":1798241997.310646,"frame":null,"kind":"note","text":"records in data/playback"}
+{"seq":5,"at_unix":1798241997.31386,"frame":null,"kind":"state","text":"armed on HERTZFORGE-SIM: 2048 Hz, 1 drive, -6 dB, ceiling 1 V","data":{"event":"armed","fs_hz":2048,"level_db":-6,"by":"Shell (controller)"}}
+{"seq":6,"at_unix":1798241997.372153,"frame":256,"kind":"state","text":"pre-roll: 0.125 s at zero drive","data":{"event":"pre_roll","generated_frame":0}}
+{"seq":7,"at_unix":1798241997.372169,"frame":256,"kind":"state","text":"playing the drive file at -6 dB","data":{"event":"playing","generated_frame":256}}
+{"seq":8,"at_unix":1798241997.820515,"frame":1280,"kind":"state","text":"post-roll: 0.125 s at zero drive","data":{"event":"post_roll","generated_frame":1280}}
+{"seq":9,"at_unix":1798241997.93168,"frame":1536,"kind":"state","text":"the post-roll has been played","data":{"event":"post_roll_done","generated_frame":1536}}
+{"seq":10,"at_unix":1798241997.93171,"frame":1536,"kind":"outcome","text":"ended completed: the file played to its end and the post-roll was recorded","data":{"outcome":"completed","by":null,"played":1024,"samples":1024,"emergency_stop":false}}

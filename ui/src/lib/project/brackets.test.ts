@@ -60,9 +60,16 @@ describe('the link brackets', () => {
 		expect(ticks(one, objects)).toEqual([{ row: 'Matched', colors: [CURVE_COLORS[1]] }]);
 		const none = [{ members: ['Geometry', 'FEM'], role: null, name: '' }];
 		expect(ticks(none, objects)).toEqual([]);
-		expect(treeOrder(objects, none).map((o) => o.name).slice(0, 2)).toEqual(['Geometry', 'FEM']);
+		expect(treeOrder(objects, none).map((o) => o.name).slice(0, 2)).toEqual(['FEM', 'Geometry']);
 		// in a group of its own, its group's bracket marks it
 		const own = [...links, { members: ['Matched', 'Loose'], role: null, name: '' }];
 		expect(ticks(own, objects)).toEqual([]);
+	});
+
+	it('says each group in words, so no group is told by its color alone', () => {
+		const words = (name: string, role: string | null) => spans([{ members: ['A', 'B'], role, name }], ['A', 'B'])[0].words;
+		expect(words('', null)).toBe('Linked with A, 2 objects');
+		expect(words('FEM', null)).toBe('FEM, 2 objects');
+		expect(words('FEM', 'Basis')).toBe('Basis: FEM, 2 objects');
 	});
 });

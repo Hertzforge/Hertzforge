@@ -1,0 +1,692 @@
+{
+ "config": {
+  "title": "Shaker Waveforms, not issued",
+  "operator": "Operator",
+  "article": "Bracket",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Shaker Waveforms, not issued",
+   "clause": "4.2"
+  },
+  "fs_hz": 8192.0,
+  "channels": [
+   {
+    "channel": "1",
+    "role": "control"
+   },
+   {
+    "channel": "2",
+    "role": "control"
+   },
+   {
+    "channel": "3",
+    "role": "control"
+   },
+   {
+    "channel": "4",
+    "role": "control"
+   },
+   {
+    "channel": "5",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "6",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "7",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "8",
+    "role": "drive",
+    "ceiling_vpk": 10
+   }
+  ],
+  "reference": {
+   "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
+   "columns": [
+    {
+     "column": "1Z+",
+     "channel": "1"
+    },
+    {
+     "column": "2Z+",
+     "channel": "2"
+    },
+    {
+     "column": "3Z+",
+     "channel": "3"
+    },
+    {
+     "column": "4Z+",
+     "channel": "4"
+    }
+   ]
+  },
+  "conditioning": {
+   "highpass_hz": 5.0,
+   "lead_in_s": 0.05,
+   "lead_out_s": 0.05
+  },
+  "identification": {
+   "grid_points": 128,
+   "coherence_floor": 0.1,
+   "max_drive_vrms": 2.0
+  },
+  "ladder": {
+   "rungs_db": [
+    0
+   ],
+   "max_plays_per_rung": 3
+  },
+  "limits": {
+   "first_drive_ratio": 2.0
+  },
+  "tolerances": {
+   "gate_pct": 25.0
+  },
+  "band_hz": [
+   10.0,
+   2000.0
+  ],
+  "record": {
+   "streams": false
+  }
+ },
+ "channels": [
+  {
+   "index": 1,
+   "enabled": true,
+   "description": "Control 1",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 2,
+   "enabled": true,
+   "description": "Control 2",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 3,
+   "enabled": true,
+   "description": "Control 3",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 4,
+   "enabled": true,
+   "description": "Control 4",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 5,
+   "enabled": true,
+   "description": "Drive 1",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 6,
+   "enabled": true,
+   "description": "Drive 2",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 7,
+   "enabled": true,
+   "description": "Drive 3",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 8,
+   "enabled": true,
+   "description": "Drive 4",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  }
+ ],
+ "imports": [
+  {
+   "method": "mimo_twr.reference.import",
+   "set": "reference.sha256",
+   "params": {
+    "path": "schema/golden/seeds/mimo_twr"
+   }
+  }
+ ],
+ "base": {
+  "title": "Seeded MIMO TWR",
+  "operator": "Operator",
+  "article": "Bracket",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Example procedure",
+   "clause": "4.2"
+  },
+  "fs_hz": 8192.0,
+  "channels": [
+   {
+    "channel": "1",
+    "role": "control"
+   },
+   {
+    "channel": "2",
+    "role": "control"
+   },
+   {
+    "channel": "3",
+    "role": "control"
+   },
+   {
+    "channel": "4",
+    "role": "control"
+   },
+   {
+    "channel": "5",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "6",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "7",
+    "role": "drive",
+    "ceiling_vpk": 10
+   },
+   {
+    "channel": "8",
+    "role": "drive",
+    "ceiling_vpk": 10
+   }
+  ],
+  "reference": {
+   "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
+   "columns": [
+    {
+     "column": "c0",
+     "channel": "1"
+    },
+    {
+     "column": "c1",
+     "channel": "2"
+    },
+    {
+     "column": "c2",
+     "channel": "3"
+    },
+    {
+     "column": "c3",
+     "channel": "4"
+    }
+   ]
+  },
+  "conditioning": {
+   "highpass_hz": 5.0,
+   "lead_in_s": 0.05,
+   "lead_out_s": 0.05
+  },
+  "identification": {
+   "grid_points": 128,
+   "coherence_floor": 0.1,
+   "max_drive_vrms": 2.0
+  },
+  "ladder": {
+   "rungs_db": [
+    0
+   ],
+   "max_plays_per_rung": 3
+  },
+  "limits": {
+   "first_drive_ratio": 2.0
+  },
+  "tolerances": {
+   "gate_pct": 25.0
+  },
+  "band_hz": [
+   10.0,
+   2000.0
+  ],
+  "record": {
+   "streams": false
+  }
+ },
+ "answer": {
+  "module": "mimo_twr",
+  "sets": [
+   {
+    "path": "fs_hz",
+    "value": 8192.0
+   },
+   {
+    "path": "reference.columns",
+    "value": [
+     {
+      "column": "1Z+",
+      "channel": "1"
+     },
+     {
+      "column": "2Z+",
+      "channel": "2"
+     },
+     {
+      "column": "3Z+",
+      "channel": "3"
+     },
+     {
+      "column": "4Z+",
+      "channel": "4"
+     }
+    ]
+   },
+   {
+    "path": "title",
+    "value": "Shaker Waveforms, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Shaker Waveforms, not issued"
+   }
+  ],
+  "protective": [],
+  "imports": [
+   {
+    "method": "mimo_twr.reference.import",
+    "set": "reference.sha256",
+    "params": {
+     "path": "schema/golden/seeds/mimo_twr"
+    }
+   }
+  ],
+  "notes": [
+   "the test's 4 controls, in the order of the channel table: 1Z+, 2Z+, 3Z+, 4Z+",
+   "2048 samples a channel at 8192 Hz, converted exactly to g from the SI the specification is kept in",
+   "a waveform has no tolerance band and no abort line: the draft's gates, limits and conditioning stay as they are"
+  ],
+  "origin": {
+   "kind": "seed",
+   "object": "Shaker Waveforms",
+   "checksum": "3a75c75f19f217c6f10c5877d1e8151387f310c8a459c0f376066cd1c82b8be1",
+   "fills": "the reference",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Shaker Waveforms\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "conditioning.fix_ends",
+    "conditioning.highpass_hz",
+    "conditioning.remove_mean",
+    "fs_hz",
+    "notes",
+    "reference.columns.*.channel",
+    "reference.columns.*.column",
+    "reference.sha256",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "article",
+    "band_hz",
+    "channels.*.channel",
+    "channels.*.role",
+    "channels.*.weight",
+    "conditioning.lead_in_s",
+    "conditioning.lead_out_s",
+    "identification.grid_points",
+    "ladder.correct_between_repeats",
+    "ladder.end_on_repeat_miss",
+    "ladder.mode",
+    "ladder.repeats.count",
+    "ladder.repeats.duration_s",
+    "ladder.repeats.kind",
+    "ladder.rung_rule",
+    "ladder.rungs_db",
+    "law.id",
+    "law.params",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "prediction.displacement_pkpk",
+    "prediction.judge_reachable",
+    "prediction.peak_velocity",
+    "record.streams",
+    "specification",
+    "specification.clause"
+   ],
+   "never": [
+    "channels.*.ceiling_vpk",
+    "channels.*.gate_pct",
+    "channels.*.limit.peak",
+    "channels.*.limit.rms_window_s",
+    "channels.*.limit.running_rms",
+    "identification.coherence_floor",
+    "identification.level_db",
+    "identification.level_rule",
+    "identification.max_drive_vrms",
+    "ladder.max_plays_per_rung",
+    "limits.divergence_plays",
+    "limits.first_drive_ratio",
+    "limits.law_misses",
+    "limits.max_line_rise_db",
+    "limits.max_peak_rise_db",
+    "limits.unseen_peak_alarm_pct",
+    "limits.unseen_peak_stop_pct",
+    "limits.unseen_share_alarm_pct",
+    "limits.unseen_share_stop_pct",
+    "tolerances.envelope_abort_frac",
+    "tolerances.envelope_alarm_frac",
+    "tolerances.envelope_points_out",
+    "tolerances.gate_pct"
+   ]
+  },
+  "controls": [
+   "1Z+",
+   "2Z+",
+   "3Z+",
+   "4Z+"
+  ],
+  "channel_table": {
+   "rows": [
+    {
+     "index": 1,
+     "description": "1Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 1,
+     "direction": "Z+"
+    },
+    {
+     "index": 2,
+     "description": "2Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 2,
+     "direction": "Z+"
+    },
+    {
+     "index": 3,
+     "description": "3Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 3,
+     "direction": "Z+"
+    },
+    {
+     "index": 4,
+     "description": "4Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 4,
+     "direction": "Z+"
+    }
+   ],
+   "controls": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "matched": null
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "matched": null
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "matched": null
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "matched": null
+    }
+   ],
+   "unmatched": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 1, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 1Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 2, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 2Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 3, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 3Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 4, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 4Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    }
+   ],
+   "turned_monitor": [],
+   "compared": false,
+   "summary": "0 of 4 controls matched to the station's inputs; 4 on new rows with no input yet"
+  },
+  "stopped": [],
+  "mapping": [
+   {
+    "number": 1,
+    "control": "1Z+",
+    "channel": 1,
+    "matched": null,
+    "name": "1Z+",
+    "puts": [
+     "waveform 1Z+"
+    ]
+   },
+   {
+    "number": 2,
+    "control": "2Z+",
+    "channel": 2,
+    "matched": null,
+    "name": "2Z+",
+    "puts": [
+     "waveform 2Z+"
+    ]
+   },
+   {
+    "number": 3,
+    "control": "3Z+",
+    "channel": 3,
+    "matched": null,
+    "name": "3Z+",
+    "puts": [
+     "waveform 3Z+"
+    ]
+   },
+   {
+    "number": 4,
+    "control": "4Z+",
+    "channel": 4,
+    "matched": null,
+    "name": "4Z+",
+    "puts": [
+     "waveform 4Z+"
+    ]
+   }
+  ]
+ }
+}

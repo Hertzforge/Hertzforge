@@ -34,7 +34,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from . import acts
 from .limit_words import pair_word
+from .ranges import low_to_high
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
@@ -197,7 +199,10 @@ def clean_draft(value: Any) -> dict[str, Any] | None:
 
 
 #: the fields a finding holds, other than its number and kind
-FIELDS = ('run', 'channel', 'band', *PARTS, 'status', 'draft')
+FIELDS = ('run', 'channel', 'band', *PARTS, 'status', 'draft', 'acts')
+
+#: the fields whose writer is recorded: the fact, and what settles a finding
+SIGNED = ('fact', 'approval', 'status')
 
 
 def clean(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -205,8 +210,9 @@ def clean(entry: Mapping[str, Any]) -> dict[str, Any]:
 
     `entry` holds 'number' (from which the kind is read) and any of
     'kind' (which must agree with the number), 'run', 'channel', 'band',
-    'fact', 'cause', 'effect', 'approval', 'status' and 'draft'. Text is
-    stripped; a missing field is empty.
+    'fact', 'cause', 'effect', 'approval', 'status', 'draft' and 'acts'.
+    Text is stripped; a missing field is empty, but for 'acts' (who accepted,
+    discarded or wrote what, `core.acts`), left out where none is recorded.
 
     Raises
     ------
@@ -240,6 +246,39 @@ def clean(entry: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError(f'{label}: status {status!r} is not open or closed')
     out['status'] = status
     out['draft'] = clean_draft(entry.get('draft'))
+    done = acts.checked(entry.get('acts'))
+    if done:
+        out['acts'] = done
+    return out
+
+
+def who_did(entry: Mapping[str, Any]) -> list[str]:
+    """Who last accepted, discarded or wrote what of a finding, a line each."""
+    out = []
+    for held in acts.latest(entry.get('acts', ())):
+        what = held['act']
+        if what == 'accepted':
+            out.append(acts.line('Drafted fact accepted', held, entry['fact']))
+        elif what == 'discarded':
+            out.append(acts.line('Drafted fact discarded', held))
+        else:
+            done = {'fact': 'Fact written', 'approval': f'{FOURTH[entry["kind"]]} written',
+                    'status': 'Status set'}.get(what, what.capitalize())
+            out.append(acts.line(done, held, entry.get(what)))
+    return out
+
+
+def not_recorded(entry: Mapping[str, Any]) -> list[str]:
+    """What a finding holds that nobody is on record for, in words: a fact
+    entered or accepted, an approval or a status from before that was kept."""
+    done = {held['act'] for held in entry.get('acts', ())}
+    out = []
+    if entry['fact'] and not done & {'accepted', 'fact'}:
+        out.append('who entered or accepted the fact')
+    if entry['approval'] and 'approval' not in done:
+        out.append(f'who wrote the {FOURTH[entry["kind"]].lower()}')
+    if entry['status'] and 'status' not in done:
+        out.append('who set the status')
     return out
 
 
@@ -462,7 +501,7 @@ def excursions(specification: Specification, measured: DataArray,
             else (lows <= band[0]) & (highs >= band[0])
     judged = inside & np.logical_and.reduce(
         [result['judged'] for result in sides.values()])
-    where = (f' from {band[0]:g} to {band[1]:g} Hz' if band is not None
+    where = (f' from {low_to_high(band[0], band[1]):g} Hz' if band is not None
              else '')
     if not judged.any():
         raise ValueError(f'nothing judged{where}: no cell there has both '

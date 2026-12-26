@@ -81,6 +81,9 @@ def save(photos: Photos, path: str | os.PathLike,
     # would have sat in — dragging out asks for one, Export As the other
     if os.path.splitext(folder)[1]:
         folder = os.path.splitext(folder)[0]
+    from .atomic import asked_first
+
+    asked_first(folder)
     os.makedirs(folder, exist_ok=True)
 
     written, taken = [], set()

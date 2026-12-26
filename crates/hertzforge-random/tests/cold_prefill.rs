@@ -45,6 +45,8 @@ struct WriteLog {
     writes: Vec<(bool, Vec<f32>)>,
     started: bool,
     start_calls: u32,
+    /// What the station refuses its next arm with.
+    refuses_arm: Option<&'static str>,
 }
 
 /// A Sim-backed station that DECLARES an output-buffer contract (the Sim itself
@@ -97,6 +99,9 @@ impl Backend for RecordingStation {
         self.inner.configure(table, acq)
     }
     fn arm(&mut self) -> Result<(), HalError> {
+        if let Some(why) = self.log.lock().unwrap().refuses_arm.take() {
+            return Err(HalError::Disconnected(why.into()));
+        }
         self.inner.arm()
     }
     fn start(&mut self) -> Result<(), HalError> {
@@ -297,4 +302,31 @@ fn resume_after_suspend_prefills_the_next_segments_drive() {
             "resume pre-start frame {i} must be the resume's own lead-in"
         );
     }
+}
+
+/// A station that cannot be started again, because the stream of an input was lost between
+/// two plays, ends the segment by name. Taken for a segment that ended cleanly after no
+/// frames, the next one started the station as if the drive had never paused, and its
+/// response was read against a drive it did not hear.
+///
+/// RED-MUTATION: go on when a cold start is refused.
+#[test]
+fn a_cold_start_the_station_refuses_is_a_fault_and_never_a_clean_segment() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let backend = Box::new(RecordingStation::new(Arc::clone(&log)));
+    let mut cfg = LoopConfig::demo_default();
+    let mut plant = PlantLoop::open(backend, StationClass::HertzforgeSim, &mut cfg, table())
+        .expect("open must succeed");
+    let leadin = vec![0.1; plant.cold_leadin_frames()];
+    let seg = plant.run_segment(leadin.clone(), ramp(cfg.window_len()));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+
+    plant.suspend();
+    log.lock().unwrap().refuses_arm = Some("the stream of input 1 was closed");
+    let seg = plant.run_segment(leadin.clone(), ramp(cfg.window_len()));
+    let why = seg.faulted.expect("a start that was refused is a fault");
+    assert!(why.contains("the stream of input 1 was closed"), "{why}");
+    assert_eq!((seg.frames_in, seg.interleaved.len()), (0, 0));
+    // The output is still cold: whoever plays next brings a lead-in.
+    assert_eq!(plant.cold_leadin_frames(), leadin.len());
 }

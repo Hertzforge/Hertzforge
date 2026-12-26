@@ -474,6 +474,30 @@ impl SrsEnvelope {
     }
 }
 
+impl SrsEnvelope {
+    /// Of the bands a check found past the abort band, the one furthest past its own
+    /// line, with its signed error in dB: what an abort is told by. The check's worst
+    /// band may lie inside a wider side. It judges nothing.
+    pub fn furthest_out(
+        &self,
+        check: &EnvelopeCheck,
+        target_full: &[f64],
+        measured: &[f64],
+        level_scale: f64,
+    ) -> Option<(usize, f64)> {
+        check
+            .abort_bands
+            .iter()
+            .map(|&b| {
+                let err = 20.0 * (measured[b] / (target_full[b] * level_scale)).log10();
+                let tol = &self.bands[b];
+                (b, err, (err - tol.abort_hi_db).max(-tol.abort_lo_db - err))
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(b, err, _)| (b, err))
+    }
+}
+
 /// The envelope specification carried in the config: uniform half-widths plus an
 /// optional full per-band override.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

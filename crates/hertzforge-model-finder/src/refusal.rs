@@ -22,6 +22,16 @@ pub enum Refusal {
         channel: u32,
         hz: f64,
     },
+    /// One reading of the search has a line over its full-level limit, with the controls
+    /// at or over the survey's level: no control is weak.
+    SurveyLineOver {
+        channel: u32,
+        hz: f64,
+        over_db: f64,
+        level_db: f64,
+        target_db: f64,
+        ceiling_db: f64,
+    },
     /// A control reads its noise floor while the drives rise.
     ControlSilent { control: u32, rise_db: f64 },
     /// A gauge with a response limit reads its noise floor in an opening survey.
@@ -72,6 +82,33 @@ impl fmt::Display for Refusal {
                  {channel} is near its limit at {hz:.1} Hz. The survey search stopped. Check the \
                  control's sensitivity and wiring, and the limit."
             ),
+            Refusal::SurveyLineOver {
+                channel,
+                hz,
+                over_db,
+                level_db,
+                target_db,
+                ceiling_db,
+            } => {
+                write!(
+                    f,
+                    "Gauge {channel} read {over_db:.1} dB over its full-level limit at {hz:.1} Hz \
+                     with the survey at {level_db:.1} dB against the reference; it looks for \
+                     {target_db:.1} dB. The survey search stopped. "
+                )?;
+                if level_db >= ceiling_db {
+                    f.write_str(
+                        "The survey starts over the climb's own ceiling: lower the level it \
+                         starts at or the amplifier's gain, or check the sensitivities.",
+                    )
+                } else {
+                    f.write_str(
+                        "If the gauge is sound, a sharp resonance there is the likely cause. The \
+                         same setup plays the same signal again. Another frame length or another \
+                         seed plays another.",
+                    )
+                }
+            }
             Refusal::ControlSilent { control, rise_db } if *rise_db <= 0.0 => write!(
                 f,
                 "Control gauge {control} reads only its noise floor at the survey's level. Raise \
@@ -188,6 +225,8 @@ pub enum Ending {
     GaugeFell(GaugeFell),
     /// A person ended the climb at a hold.
     EndedAtHold,
+    /// A person lowered the ceiling, and every level left is over it.
+    CeilingLowered,
     /// A stop or an abort, or a protection of the station, ended the run.
     Stopped,
     /// The run could not go on.

@@ -36,6 +36,8 @@
       "change": {
        "f_hz": -2.0,
        "f_percent": -2.083333333333337,
+       "told_percent": null,
+       "changed": null,
        "damping_ratio": 0.0050000000000000044
       }
      }
@@ -44,6 +46,8 @@
     "whole": {
      "f_hz": -2.0,
      "f_percent": -2.083333333333337,
+     "told_percent": null,
+     "changed": null,
      "damping_ratio": 0.0050000000000000044
     }
    }

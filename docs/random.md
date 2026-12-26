@@ -9,6 +9,18 @@ This guide covers starting a Random test from a stored model. The configuration,
 messages are in `schema/PROTOCOL.md` ("Random Test Configuration", "Running a Random Test" and
 "Random Stored Models").
 
+## What the Drive Ceiling Bounds
+
+The drive ceiling and the drive abort are levels in V rms. Before a loop's drive is played, its rms is
+taken at the highest level the ramp reaches in that loop, scaled down to the ceiling if it is over, and
+refused, ending the run, if it reaches the abort. A level change takes effect between two loops, and
+nothing is played between them, so a change without a ramp is covered too.
+
+**No limit in volts holds a single sample.** Random drive has peaks of several times its rms. The sigma
+clip, when it is set, holds them at that many times the drive's own rms, before the level ramp, and so
+moves with the level. Set the ceiling with room for the peaks: an output's own range is the only bound
+on them in volts.
+
 ## Starting From a Stored Model
 
 A Random test identifies at every start: it plays noise under full level and measures the response

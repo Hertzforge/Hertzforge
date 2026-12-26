@@ -15,7 +15,7 @@
 {#if error}
 	<p class="say" role="alert" data-testid="model-ledger-refused">The check ledger cannot be shown. {error}</p>
 {:else if timeline && !timeline.checks.length}
-	<p class="say" data-testid="model-ledger-none">This model has not been checked since it was made.</p>
+	<p class="say" data-testid="model-ledger-none">This copy of the model has not been checked since it was made.</p>
 {:else if timeline}
 	<ol data-testid="model-ledger">
 		{#each timeline.checks as c (c.seq)}
@@ -28,6 +28,11 @@
 			</li>
 		{/each}
 	</ol>
+{/if}
+{#if timeline && !error}
+	{#each timeline.copies as c (c.folder)}
+		<p class="say" data-testid="model-copy-checked">Another copy of this model was checked, and its checks are kept with it: {c.checks} {c.checks === 1 ? 'check' : 'checks'}, the last {c.when}, {c.setup_words}, {c.verdict_words}. It is in <span class="mono">{c.folder}</span></p>
+	{/each}
 {/if}
 
 <style>

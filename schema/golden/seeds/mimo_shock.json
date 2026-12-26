@@ -1,0 +1,935 @@
+{
+ "config": {
+  "title": "Shaker SRS, not issued",
+  "operator": "Operator",
+  "article": "Bracket",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Shaker SRS, not issued",
+   "clause": "4.2"
+  },
+  "channels": {
+   "controls": [
+    {
+     "channel": 1
+    },
+    {
+     "channel": 2
+    },
+    {
+     "channel": 3
+    },
+    {
+     "channel": 4
+    }
+   ],
+   "drives": [
+    {
+     "channel": 5,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 6,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 7,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 8,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    }
+   ],
+   "limits": []
+  },
+  "target": {
+   "kind": "srs",
+   "bands": {
+    "f_lo_hz": 1250.0,
+    "f_hi_hz": 1574.9013123685922,
+    "q": 10.0,
+    "bands_per_octave": 3
+   },
+   "controls": [
+    {
+     "target": {
+      "kind": "breakpoints",
+      "points": [
+       [
+        1250.0,
+        2.0
+       ],
+       [
+        1574.9013123685922,
+        2.0
+       ]
+      ]
+     },
+     "polarity": "positive"
+    },
+    {
+     "target": {
+      "kind": "breakpoints",
+      "points": [
+       [
+        1250.0,
+        2.2
+       ],
+       [
+        1574.9013123685922,
+        2.2
+       ]
+      ]
+     },
+     "polarity": "positive"
+    },
+    {
+     "target": {
+      "kind": "breakpoints",
+      "points": [
+       [
+        1250.0,
+        1.8
+       ],
+       [
+        1574.9013123685922,
+        1.8
+       ]
+      ]
+     },
+     "polarity": "positive"
+    },
+    {
+     "target": {
+      "kind": "breakpoints",
+      "points": [
+       [
+        1250.0,
+        2.0
+       ],
+       [
+        1574.9013123685922,
+        2.0
+       ]
+      ]
+     },
+     "polarity": "positive"
+    }
+   ],
+   "tolerance_db": [
+    -9.0,
+    9.0
+   ]
+  },
+  "verdict": "global",
+  "acquisition": {
+   "fs_hz": 4096,
+   "record_len": 64,
+   "band_hz": [
+    700,
+    2000
+   ],
+   "lead_s": 0.002
+  },
+  "schedule": {
+   "mode": "auto",
+   "levels_db": [
+    -6,
+    0
+   ],
+   "max_pulses_per_level": 3,
+   "full_level_pulses": 1
+  },
+  "spacing": {
+   "cooling_s": 0.05,
+   "settling_s": 0,
+   "compute_s": 0
+  },
+  "identification": {
+   "drive_vrms": 1,
+   "frames": 40,
+   "review": false
+  },
+  "control": {
+   "law_budget": 1,
+   "law": {
+    "id": "shape"
+   }
+  },
+  "record": {
+   "streams": false
+  },
+  "timing": {
+   "mode": "free"
+  }
+ },
+ "channels": [
+  {
+   "index": 1,
+   "enabled": true,
+   "description": "Control 1",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 2,
+   "enabled": true,
+   "description": "Control 2",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 3,
+   "enabled": true,
+   "description": "Control 3",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 4,
+   "enabled": true,
+   "description": "Control 4",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 5,
+   "enabled": true,
+   "description": "Drive 1",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 6,
+   "enabled": true,
+   "description": "Drive 2",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 7,
+   "enabled": true,
+   "description": "Drive 3",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 8,
+   "enabled": true,
+   "description": "Drive 4",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  }
+ ],
+ "imports": [],
+ "base": {
+  "title": "Seeded MIMO Shock",
+  "operator": "Operator",
+  "article": "Bracket",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Example procedure",
+   "clause": "4.2"
+  },
+  "channels": {
+   "controls": [
+    {
+     "channel": 1
+    },
+    {
+     "channel": 2
+    },
+    {
+     "channel": 3
+    },
+    {
+     "channel": 4
+    }
+   ],
+   "drives": [
+    {
+     "channel": 5,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 6,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 7,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    },
+    {
+     "channel": 8,
+     "ceiling_vpk": 6,
+     "abort_vpk": 9
+    }
+   ],
+   "limits": []
+  },
+  "target": {
+   "kind": "srs",
+   "bands": {
+    "f_lo_hz": 1250,
+    "f_hi_hz": 1600,
+    "bands_per_octave": 3,
+    "q": 10
+   },
+   "tolerance_db": [
+    -9,
+    9
+   ],
+   "controls": [
+    {
+     "target": {
+      "kind": "flat",
+      "accel_g": 2
+     }
+    },
+    {
+     "target": {
+      "kind": "flat",
+      "accel_g": 2
+     }
+    },
+    {
+     "target": {
+      "kind": "flat",
+      "accel_g": 2
+     }
+    },
+    {
+     "target": {
+      "kind": "flat",
+      "accel_g": 2
+     }
+    }
+   ]
+  },
+  "verdict": "global",
+  "acquisition": {
+   "fs_hz": 4096,
+   "record_len": 64,
+   "band_hz": [
+    700,
+    2000
+   ],
+   "lead_s": 0.002
+  },
+  "schedule": {
+   "mode": "auto",
+   "levels_db": [
+    -6,
+    0
+   ],
+   "max_pulses_per_level": 3,
+   "full_level_pulses": 1
+  },
+  "spacing": {
+   "cooling_s": 0.05,
+   "settling_s": 0,
+   "compute_s": 0
+  },
+  "identification": {
+   "drive_vrms": 1,
+   "frames": 40,
+   "review": false
+  },
+  "control": {
+   "law_budget": 1
+  },
+  "record": {
+   "streams": false
+  }
+ },
+ "answer": {
+  "module": "mimo_shock",
+  "sets": [
+   {
+    "path": "target",
+    "value": {
+     "kind": "srs",
+     "bands": {
+      "f_lo_hz": 1250.0,
+      "f_hi_hz": 1574.9013123685922,
+      "q": 10.0,
+      "bands_per_octave": 3
+     },
+     "controls": [
+      {
+       "target": {
+        "kind": "breakpoints",
+        "points": [
+         [
+          1250.0,
+          2.0
+         ],
+         [
+          1574.9013123685922,
+          2.0
+         ]
+        ]
+       },
+       "polarity": "positive"
+      },
+      {
+       "target": {
+        "kind": "breakpoints",
+        "points": [
+         [
+          1250.0,
+          2.2
+         ],
+         [
+          1574.9013123685922,
+          2.2
+         ]
+        ]
+       },
+       "polarity": "positive"
+      },
+      {
+       "target": {
+        "kind": "breakpoints",
+        "points": [
+         [
+          1250.0,
+          1.8
+         ],
+         [
+          1574.9013123685922,
+          1.8
+         ]
+        ]
+       },
+       "polarity": "positive"
+      },
+      {
+       "target": {
+        "kind": "breakpoints",
+        "points": [
+         [
+          1250.0,
+          2.0
+         ],
+         [
+          1574.9013123685922,
+          2.0
+         ]
+        ]
+       },
+       "polarity": "positive"
+      }
+     ],
+     "tolerance_db": [
+      -9.0,
+      9.0
+     ]
+    }
+   },
+   {
+    "path": "timing.mode",
+    "value": "free"
+   },
+   {
+    "path": "control.law",
+    "value": {
+     "id": "shape"
+    }
+   },
+   {
+    "path": "title",
+    "value": "Shaker SRS, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Shaker SRS, not issued"
+   }
+  ],
+  "protective": [],
+  "imports": [],
+  "notes": [
+   "the test's 4 controls, in the order of the channel table: 1Z+, 2Z+, 3Z+, 4Z+",
+   "its last point, 1574.901 Hz, is written at the band centre it was rounded from, 1574.901312 Hz",
+   "each control is judged after its own best-fit delay is removed, and every polarity is positive",
+   "the control law is set to \"shape\", the module's own for a response spectrum",
+   "Timing between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). A spectrum for each channel leaves the timing and the polarity between the channels unspecified. The pulses made here for it are centered on one instant with one polarity.",
+   "Limit the test does not hold (1Z+, 2Z+, 3Z+, 4Z+). The specification's abort band (-12/+12 dB at 1Z+; -12/+12 dB at 2Z+; -12/+12 dB at 3Z+; -12/+12 dB at 4Z+) is a band on the spectrum. MIMO Shock aborts on a margin over the target waveform's peak, which is not the same number: the draft keeps its own margin, and you check it."
+  ],
+  "origin": {
+   "kind": "seed",
+   "object": "Shaker SRS",
+   "checksum": "20a45099f3dadb304d10029be595d39e92ffd08d3ad9c15897cc287cb0b50f12",
+   "fills": "the targets",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Shaker SRS\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "acquisition.fs_hz",
+    "control.law.id",
+    "control.law.params",
+    "notes",
+    "schedule.full_level_pulses",
+    "target.bands.bands_per_octave",
+    "target.bands.f_hi_hz",
+    "target.bands.f_lo_hz",
+    "target.bands.q",
+    "target.controls.*.polarity",
+    "target.controls.*.synthesis.components.engine",
+    "target.controls.*.synthesis.components.rows.*.amplitude_g",
+    "target.controls.*.synthesis.components.rows.*.delay_s",
+    "target.controls.*.synthesis.components.rows.*.freq_hz",
+    "target.controls.*.synthesis.components.rows.*.half_cycles",
+    "target.controls.*.synthesis.components.rows.*.polarity",
+    "target.controls.*.synthesis.components.rows.*.zeta",
+    "target.controls.*.synthesis.engine",
+    "target.controls.*.synthesis.max_gain_db_per_iter",
+    "target.controls.*.synthesis.max_iters",
+    "target.controls.*.synthesis.tol_db",
+    "target.controls.*.target.accel_g",
+    "target.controls.*.target.kind",
+    "target.controls.*.target.points",
+    "target.kind",
+    "target.pulses.*.amplitude_g",
+    "target.pulses.*.compensation.post_frac",
+    "target.pulses.*.compensation.pre_frac",
+    "target.pulses.*.compensation.shape",
+    "target.pulses.*.compensation.symmetric",
+    "target.pulses.*.duration_ms",
+    "target.pulses.*.fall_frac",
+    "target.pulses.*.polarity",
+    "target.pulses.*.rise_frac",
+    "target.pulses.*.shape",
+    "target.standard",
+    "target.tolerance_db",
+    "timing.mode",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.band_hz",
+    "acquisition.lead_s",
+    "acquisition.record_len",
+    "article",
+    "channels.controls.*.channel",
+    "channels.drives.*.channel",
+    "control.scaled_aborts",
+    "control.seed_budget_s",
+    "identification.frames",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "record.streams",
+    "schedule.levels_db",
+    "schedule.mode",
+    "spacing.compute_s",
+    "spacing.cooling_s",
+    "spacing.settling_s",
+    "specification.clause",
+    "timing.delays_s",
+    "timing.window_s"
+   ],
+   "never": [
+    "channels.drives.*.abort_vpk",
+    "channels.drives.*.ceiling_vpk",
+    "channels.limits.*.abort_peak",
+    "channels.limits.*.channel",
+    "control.abort_db",
+    "control.divergence_drive_ratio",
+    "control.divergence_pulses",
+    "control.first_drive_ratio",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_band_growth_db",
+    "control.max_displacement_in",
+    "control.max_growth_db",
+    "control.max_pulses",
+    "control.max_velocity_ips",
+    "identification.coherence_floor",
+    "identification.drive_vrms",
+    "identification.review",
+    "schedule.max_pulses_per_level",
+    "verdict"
+   ]
+  },
+  "controls": [
+   "1Z+",
+   "2Z+",
+   "3Z+",
+   "4Z+"
+  ],
+  "findings": [
+   {
+    "kind": "timing_open",
+    "record": 0,
+    "record_name": "",
+    "channel": null,
+    "channel_name": "1Z+, 2Z+, 3Z+, 4Z+",
+    "times": [],
+    "bands": [],
+    "measured": null,
+    "unit": "",
+    "measure": "",
+    "limit": null,
+    "effect": "A spectrum for each channel leaves the timing and the polarity between the channels unspecified. The pulses made here for it are centered on one instant with one polarity.",
+    "default_action": "keep",
+    "actions": [],
+    "person_only": false,
+    "details": {
+     "facts": {
+      "channels": [
+       "1Z+",
+       "2Z+",
+       "3Z+",
+       "4Z+"
+      ]
+     }
+    },
+    "severity": "note"
+   },
+   {
+    "kind": "limit_not_held",
+    "record": 0,
+    "record_name": "",
+    "channel": null,
+    "channel_name": "1Z+, 2Z+, 3Z+, 4Z+",
+    "times": [],
+    "bands": [],
+    "measured": null,
+    "unit": "",
+    "measure": "",
+    "limit": null,
+    "effect": "The specification's abort band (-12/+12 dB at 1Z+; -12/+12 dB at 2Z+; -12/+12 dB at 3Z+; -12/+12 dB at 4Z+) is a band on the spectrum. MIMO Shock aborts on a margin over the target waveform's peak, which is not the same number: the draft keeps its own margin, and you check it.",
+    "default_action": "keep",
+    "actions": [],
+    "person_only": false,
+    "details": {
+     "facts": {
+      "abort_db": {
+       "1Z+": [
+        12.0,
+        12.0
+       ],
+       "2Z+": [
+        12.0,
+        12.0
+       ],
+       "3Z+": [
+        12.0,
+        12.0
+       ],
+       "4Z+": [
+        12.0,
+        12.0
+       ]
+      }
+     }
+    },
+    "severity": "look"
+   }
+  ],
+  "channel_table": {
+   "rows": [
+    {
+     "index": 1,
+     "description": "1Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 1,
+     "direction": "Z+"
+    },
+    {
+     "index": 2,
+     "description": "2Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 2,
+     "direction": "Z+"
+    },
+    {
+     "index": 3,
+     "description": "3Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 3,
+     "direction": "Z+"
+    },
+    {
+     "index": 4,
+     "description": "4Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 4,
+     "direction": "Z+"
+    }
+   ],
+   "controls": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "matched": null
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "matched": null
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "matched": null
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "matched": null
+    }
+   ],
+   "unmatched": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 1, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 1Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 2, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 2Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 3, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 3Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 4, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 4Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    }
+   ],
+   "turned_monitor": [],
+   "compared": false,
+   "summary": "0 of 4 controls matched to the station's inputs; 4 on new rows with no input yet"
+  },
+  "stopped": [],
+  "mapping": [
+   {
+    "number": 1,
+    "control": "1Z+",
+    "channel": 1,
+    "matched": null,
+    "name": "1Z+",
+    "puts": [
+     "target of 2 points, 2 g at 1250 Hz to 2 g at 1575 Hz",
+     "alarm band 9 dB below, 9 dB above"
+    ]
+   },
+   {
+    "number": 2,
+    "control": "2Z+",
+    "channel": 2,
+    "matched": null,
+    "name": "2Z+",
+    "puts": [
+     "target of 2 points, 2.2 g at 1250 Hz to 2.2 g at 1575 Hz",
+     "alarm band 9 dB below, 9 dB above"
+    ]
+   },
+   {
+    "number": 3,
+    "control": "3Z+",
+    "channel": 3,
+    "matched": null,
+    "name": "3Z+",
+    "puts": [
+     "target of 2 points, 1.8 g at 1250 Hz to 1.8 g at 1575 Hz",
+     "alarm band 9 dB below, 9 dB above"
+    ]
+   },
+   {
+    "number": 4,
+    "control": "4Z+",
+    "channel": 4,
+    "matched": null,
+    "name": "4Z+",
+    "puts": [
+     "target of 2 points, 2 g at 1250 Hz to 2 g at 1575 Hz",
+     "alarm band 9 dB below, 9 dB above"
+    ]
+   }
+  ]
+ }
+}

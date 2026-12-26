@@ -4,10 +4,12 @@
 use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
-use super::view;
+use super::{simulator_only, view};
 use crate::mimo::holds::{channels_of, Holds};
+use crate::protocol::MethodError;
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
+use crate::station::{DriverScanner, Selection};
 use crate::stored_model::Signed;
 use hertzforge_article_model::holds::Held;
 use hertzforge_article_model::ledger::Verdict;
@@ -16,6 +18,7 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_model_finder::Trip;
+use hertzforge_module_abi::StationClass;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -28,7 +31,7 @@ const BLOCK: usize = 256;
 const N_PTS: usize = 1024;
 
 /// One control, one limit gauge and one drive.
-fn table() -> ChannelTable {
+pub(super) fn table() -> ChannelTable {
     let row = |index: u32, role: &str, node: u32, direction: &str| {
         let drive = role == "drive";
         json!({"index": index, "enabled": true, "description": role, "role": role,
@@ -50,7 +53,7 @@ fn table() -> ChannelTable {
 }
 
 /// Two modes that do not change with level.
-fn plant() -> Value {
+pub(super) fn plant() -> Value {
     json!({
         "kind": "modal", "name": "Two Modes",
         "outputs": (1..=2).map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
@@ -62,7 +65,7 @@ fn plant() -> Value {
     })
 }
 
-fn configuration() -> Value {
+pub(super) fn configuration() -> Value {
     let freqs: Vec<f64> = (16..=44).map(|k| f64::from(k) * 4.0).collect();
     let n = freqs.len();
     json!({
@@ -216,6 +219,7 @@ impl Bench {
             table,
             source: "SIM",
             class: "simulator",
+            needs_ceiling: false,
         };
         let first = configured_view("finder-test", &c);
         let (notify, _) = tokio::sync::mpsc::unbounded_channel();
@@ -259,6 +263,11 @@ impl Bench {
             .collect();
         let plant = crate::sim_plant::PlantFile::load(&path, &sha).unwrap();
         ArmContext {
+            cleared: simulator_only(StationClass::HertzforgeSim).unwrap(),
+            class: StationClass::HertzforgeSim,
+            selection: Selection::Sim,
+            scanner: Arc::new(DriverScanner),
+            bind: "ws://127.0.0.1:0/".into(),
             table: self.run.table.clone(),
             plant: Some(Arc::new(plant)),
             data_root: self.dir.0.clone(),
@@ -272,6 +281,7 @@ impl Bench {
             sim_speed: 0.0,
             factory: None,
             law: None,
+            law_entry: None,
             by: "Test".into(),
         }
     }
@@ -309,7 +319,7 @@ impl Bench {
 }
 
 /// Wait for the record: it closes after the run has finished.
-fn closed(state: &Value) {
+pub(super) fn closed(state: &Value) {
     let manifest = Path::new(state["record"]["folder"].as_str().unwrap()).join("run.json");
     let end = Instant::now() + Duration::from_secs(60);
     while !std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("\"complete\": true")) {
@@ -459,6 +469,116 @@ fn a_burst_far_over_its_limit_holds_and_no_higher_level_is_played() {
     assert!(b.log().contains("A burst read far over"), "{}", b.log());
     let kept = b.record(&v);
     assert!(kept.contains("\"far_over\"") && kept.contains("Take the closing survey"));
+}
+
+/// `call` from eight threads at once: how many were taken, and what the others were told.
+fn all_at_once(call: impl Fn() -> Result<(), MethodError> + Sync) -> (usize, Vec<String>) {
+    let together = std::sync::Barrier::new(8);
+    let one = || {
+        together.wait();
+        call()
+    };
+    let answers: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8).map(|_| s.spawn(one)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let told: Vec<String> = answers
+        .iter()
+        .filter_map(|r| r.as_ref().err().map(|e| e.message.clone()))
+        .collect();
+    (answers.len() - told.len(), told)
+}
+
+/// The ones beside the first waited unread through the climb. A start was then told that the run
+/// was ending, and a release answered the next hold, which nobody had seen.
+#[test]
+fn a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state() {
+    let louder = |_: &Seen, x: &mut [f32]| x.iter_mut().for_each(|v| *v *= 60.0);
+    let b = Bench::new("sent-twice", configuration(), once_climbed(1, louder));
+    b.run.arm(b.arm_context()).unwrap();
+    let not_now = |verb: &str, told: &[String]| {
+        let said = format!("model_finder.{verb} does not apply while the run is running.");
+        assert!(told.iter().all(|t| *t == said), "{told:?}");
+    };
+    let (taken, told) = all_at_once(|| b.run.start("Test".into()));
+    assert_eq!(taken, 1);
+    not_now("start", &told);
+    b.until("held");
+    let go_on = || {
+        let why = "Take the closing survey".into();
+        b.run.release(Release::Continue, why, person("A"))
+    };
+    let (taken, told) = all_at_once(go_on);
+    assert_eq!(taken, 1);
+    not_now("release", &told);
+    b.until("finished");
+}
+
+/// A release whose caller gave up waiting stays in the queue. It answers the hold it was given
+/// for, and never the next one, which nobody has looked at.
+/// Mutation: take the guard on the hold's number out of `wait_at`.
+#[test]
+fn a_release_left_from_an_earlier_hold_does_not_answer_the_next() {
+    let mut noise = noise();
+    let scatter = move |_: &Seen, x: &mut [f32]| {
+        let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        x.iter_mut().for_each(|v| *v += 3.0 * rms * noise());
+    };
+    let mut few = configuration();
+    few["levels"]["burst_frames"] = json!(8);
+    let b = Bench::started("late-release", few, move |_| Box::new(scatter));
+    b.until("held");
+    let first = b.run.hold_number();
+    let go_on = |why: &str| b.run.release(Release::Continue, why.into(), person("A"));
+    go_on("It was looked at").unwrap();
+    (b.run).left_in_the_queue(first, "The one that came late", person("B"));
+    let end = Instant::now() + Duration::from_secs(120);
+    let ignored = || {
+        b.log()
+            .contains("by B at Bench was given for an earlier hold")
+    };
+    while !ignored() {
+        let v = b.run.view();
+        assert!(v.state != "finished", "{:#}", v.json["released"]);
+        assert!(Instant::now() < end, "{:#}", v.json);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(b.run.hold_number() > first);
+    let v = b.until("held");
+    let released = v["released"].as_array().unwrap();
+    assert_eq!(released.len(), 1, "{released:?}");
+    // One that is given for this hold is taken.
+    let done = b
+        .run
+        .release(Release::EndClimb, "Enough".into(), person("A"));
+    done.unwrap();
+    assert_eq!(b.until("finished")["end"]["reason"], "ended_at_hold");
+}
+
+/// It stood still through a survey while the time driven went up beside it.
+#[test]
+fn the_drive_still_to_come_counts_down_through_a_survey() {
+    let read = Arc::new(Mutex::new(Vec::<(f64, f64)>::new()));
+    let kept = read.clone();
+    let b = Bench::started("left", configuration(), move |run| {
+        let (run, began) = (run.clone(), Instant::now());
+        Box::new(move |_, _| {
+            let v = run.view();
+            if v.json["part"] == "opening_survey_1" && began.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(20));
+                let of = |k: &str| v.json["clock"][k].as_f64().unwrap();
+                kept.lock().unwrap().push((of("driven_s"), of("left_s")));
+            }
+        })
+    });
+    b.until("finished");
+    let mut read = read.lock().unwrap().clone();
+    read.retain(|(driven, _)| *driven > 0.0);
+    read.dedup();
+    assert!(read.len() > 1, "{read:?}");
+    for w in read.windows(2) {
+        assert!(w[1].0 > w[0].0 && w[1].1 < w[0].1, "{read:?}");
+    }
 }
 
 #[test]
@@ -1383,7 +1503,7 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
 
 /// The holds that are open on the bench's channels.
 fn open_holds(b: &Bench) -> Vec<Held> {
-    let channels = b.run.channels(&b.run.table);
+    let channels = b.run.channels(&Selection::Sim, &b.run.table);
     Holds::on(&b.dir.0, channels).met(None).open
 }
 
@@ -2049,4 +2169,53 @@ fn a_stop_or_an_abort_does_not_hide_a_trip() {
     assert_eq!(b.run.trip_end(&own).outcome, "tripped");
     let station = Trip::Station("emergency stop".into());
     assert_eq!(b.run.trip_end(&station).outcome, "aborted");
+}
+
+/// The log names an abort a person asked for as that, and a fault as the station's.
+#[test]
+fn a_requested_abort_is_not_called_the_stations_fault() {
+    let refusal = || {
+        Trip::Station(format!(
+            "io error: {}",
+            hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL
+        ))
+    };
+    let said = |b: &Bench| {
+        let all: Vec<String> = (b.run.shared.log_since(0).0.iter())
+            .map(|e| e.to_json().to_string())
+            .collect();
+        all.join("\n")
+    };
+    let b = Bench::started("abort-words", configuration(), |_| Box::new(|_, _| {}));
+    b.run.end("aborted", "Test");
+    ended(&b.run);
+    b.run.trip_end(&refusal());
+    let log = said(&b);
+    assert!(
+        log.contains("the station stopped on the abort that Test asked for"),
+        "{log}"
+    );
+    assert!(!log.contains("the station's fault"), "{log}");
+    // Another fault is the station's, also when an abort was asked for.
+    b.run.trip_end(&Trip::Station("device link lost".into()));
+    let log = said(&b);
+    assert!(
+        log.contains("the station's fault: device link lost"),
+        "{log}"
+    );
+    // The same words with nobody asking are the station's.
+    let b = Bench::started("abort-unasked", configuration(), |_| Box::new(|_, _| {}));
+    b.run.trip_end(&refusal());
+    assert!(said(&b).contains("the station's fault"));
+}
+
+/// The run asks for itself, whoever arms it.
+#[test]
+fn a_run_opens_no_hardware_station_without_a_typed_ceiling() {
+    let b = Bench::new("no-ceiling", configuration(), |_| Box::new(|_, _| {}));
+    let mut ctx = b.arm_context();
+    ctx.class = StationClass::NiReal;
+    let e = b.run.arm(ctx).unwrap_err();
+    assert_eq!(e.reason, Some("ceiling_not_typed"));
+    assert_eq!(b.run.view().state, "configured");
 }

@@ -13,7 +13,7 @@
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -43,7 +43,7 @@
 	const cannot = $derived(compared ? refusedWords(compared, model.host.acq.rows, model.host.oneControl) : null);
 	const burst = $derived((model.stale ? null : loaded?.burst) ?? p?.burst ?? null);
 	const time = $derived((model.stale ? null : loaded?.time) ?? p?.time ?? null);
-	const refreshed = $derived(refreshWords(loaded?.refresh));
+	const refreshed = $derived(refreshWords(loaded?.refresh, loaded?.mode_in_force ?? loaded?.mode));
 	const unread = $derived(notCheckedWords(loaded));
 	const FEW = 6;
 	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -140,7 +140,7 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-last-verdict" data-verdict={own?.verdict ?? ''}>
-								{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
+								{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ? 'Not known' : 'This copy is not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						{#if last && last.seq !== own?.seq}
@@ -195,11 +195,12 @@
 						{/if}
 						{#if cannot}<p class="aq-notice warn aq-small" data-testid="model-would-refuse"><span><strong>{cannot}</strong> Compare can still be tried: it uses nothing of the model.</span></p>{/if}
 						<p class="aq-small">{setup.text}</p>
+						{#if rateWords(compared.identity.differences)}<p class="aq-notice warn aq-small" data-testid="model-rate">{rateWords(compared.identity.differences)}</p>{/if}
 						{@render differences(compared.identity)}
-						{#if compared.lines && compared.lines.known < compared.lines.band}<p class="aq-small">The model has {compared.lines.known} of the test's {compared.lines.band} lines.</p>{/if}
+						{#if compared.lines && compared.lines.known < compared.lines.band}{@const half = compared.lines.known * 2 < compared.lines.band}<p class={half ? 'aq-notice warn aq-small' : 'aq-small'} data-testid="model-lines">The model has {compared.lines.known} of the test's {compared.lines.band} lines.{half ? ' A check needs half of them for a verdict, so it would read Not Judged. Use a test in the band the model was measured in, or measure the model over this band.' : ''}</p>{/if}
 					{:else}
 						<h4>Against This Setup</h4>
-						<p class="aq-small" data-testid="model-not-compared">Not compared yet: the model is compared with a setup the control service holds. {p.modes.step.refusal ? plainWords(p.modes.step.refusal.message) : ''}</p>
+						<p class="aq-small" data-testid="model-not-compared">{#if model.unnamed}Not compared yet. {model.unnamed} Then compare again.{:else}Not compared yet: the model is compared with a setup the control service holds. {p.modes.step.refusal ? plainWords(p.modes.step.refusal.message) : ''}{/if}</p>
 					{/if}
 					<div class="aq-actions">
 						<button class="btn sm" disabled={previewWhy !== null || previewing} title={previewWhy ?? undefined} onclick={() => model.preview()} data-testid="model-compare-again">Compare Again</button>
@@ -289,7 +290,7 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-loaded-verdict" data-verdict={before?.verdict ?? ''}>
-								{#if before}<ModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
+								{#if before}<ModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ? 'Not known' : 'This copy is not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						<div><dt>Content hash</dt><dd class="mono">{loaded.content_hash}</dd></div>

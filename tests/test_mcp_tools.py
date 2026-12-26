@@ -287,3 +287,20 @@ class _Connected:
 class _Event:
     def __init__(self, topic, seq, data):
         self.topic, self.seq, self.data = topic, seq, data
+
+
+def test_the_analysis_service_has_a_tool_for_each_request_an_agent_may_send(described):
+    interface, schema = described
+    made = {t.method: t for t in tools.analysis_tools(interface, schema)}
+    methods = {m['name']: m['min_level'] for m in interface['analysis']['agent_methods']}
+    assert set(made) == {name for name, level in methods.items() if level is not None}
+    assert not {'project.claim', 'report.issue', 'runs.delete'} & set(made)
+    for tool in made.values():
+        assert tool.input_schema['type'] == 'object', tool.method
+        assert not set(tools.COMBINATORS) & set(tool.input_schema), tool.method
+        jsonschema.Draft202012Validator.check_schema(tool.input_schema)
+    run = jsonschema.Draft202012Validator(made['op.run'].input_schema)
+    assert not list(run.iter_errors({'op': 'project.shape_profile', 'params': {}}))
+    assert list(run.iter_errors({'params': {}}))
+    assert [t.method for t in tools.analysis_tools(interface, schema, ['recipe.r*'])] == [
+        'recipe.report', 'recipe.run']

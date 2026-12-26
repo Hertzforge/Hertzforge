@@ -116,7 +116,7 @@ def test_mode_shapes_draw_a_shape_set_on_a_geometry(plate, validate):
     run(plate, 'project.fit_modes', low_hz=300.0, high_hz=1300.0, count=2)
     (view,) = run(plate, 'project.mode_shapes')
     wire_views([view], validate)
-    assert view['title'] == 'Time History Hv FRFs Modes on Geometry'
+    assert view['title'] == 'Time History Hv FRFs Modes on geometry'
     assert len(view['modes']) == 2
 
 
@@ -257,22 +257,22 @@ def test_rigid_body_modes_are_drawn_on_their_geometry(plate, validate):
     (view,) = run(plate, 'project.generate_rigid_body_modes')
     wire_views([view], validate)
     assert view['view'] == 'shape3d' and len(view['modes']) == 6
-    assert 'Geometry Rigid Body Modes' in plate
+    assert 'geometry Rigid Body Modes' in plate
 
 
 def test_rigid_body_modes_take_a_point_and_a_mass(plate, validate):
     """The Modes pane's kinematic settings: the point goes on the geometry,
     the mass and inertia scale the set, and a bad tensor is refused."""
-    geometry = plate['Geometry']
+    geometry = plate['geometry']
     plain = run(plate, 'project.generate_rigid_body_modes', x=0.1, y=0.2, z=0.3)
     wire_views(plain, validate)
     assert geometry.mass_properties.point == (0.1, 0.2, 0.3)
-    assert plate.journal[-1].startswith("project.generate_rigid_body_modes('Geometry', "
+    assert plate.journal[-1].startswith("project.generate_rigid_body_modes('geometry', "
                                         "point=(0.1, 0.2, 0.3)")
-    unit = plate['Geometry Rigid Body Modes'].shape_matrix.copy()
+    unit = plate['geometry Rigid Body Modes'].shape_matrix.copy()
     run(plate, 'project.generate_rigid_body_modes', x=0.1, y=0.2, z=0.3, normalize=True,
         mass=4.0, ixx=2.0, iyy=2.0, izz=2.0)
-    scaled = plate['Geometry Rigid Body Modes (2)'].shape_matrix
+    scaled = plate['geometry Rigid Body Modes (2)'].shape_matrix
     assert np.allclose(np.abs(scaled[0]), np.abs(unit[0]) / 2.0)
     assert geometry.mass_properties.mass == 4.0
     with pytest.raises(ProtocolError, match='not positive definite'):
@@ -282,18 +282,18 @@ def test_rigid_body_modes_take_a_point_and_a_mass(plate, validate):
 
 def test_a_rigid_body_preview_adds_nothing_and_leaves_the_geometry_alone(plate, validate):
     before = set(plate)
-    held = plate['Geometry'].mass_properties
+    held = plate['geometry'].mass_properties
     (view,) = run(plate, 'project.generate_rigid_body_modes', x=0.5, keep=False)
     wire_views([view], validate)
     assert view['view'] == 'shape3d' and len(view['modes']) == 6
     assert 'Preview' in view['title']
-    assert set(plate) == before and plate['Geometry'].mass_properties == held
+    assert set(plate) == before and plate['geometry'].mass_properties == held
 
 
 def test_the_rigid_form_opens_on_what_the_geometry_holds(plate):
     from hertzforge.service.ops_settings import settings_of
 
-    geometry = plate['Geometry']
+    geometry = plate['geometry']
     opened = settings_of(geometry)['rigid']
     assert opened['normalize'] is False and 'mass' not in opened
     assert opened['x'] == pytest.approx(float(geometry.node_xyz[:, 0].mean()))
@@ -307,7 +307,7 @@ def test_the_rigid_form_opens_on_what_the_geometry_holds(plate):
 def test_a_transform_the_shapes_cannot_resolve_is_refused_in_the_cores_words(plate):
     run(plate, 'project.generate_rigid_body_modes')
     with pytest.raises(ProtocolError, match='resolve only') as error:
-        run(plate, 'project.transform', shapes='Geometry Rigid Body Modes')
+        run(plate, 'project.transform', shapes='geometry Rigid Body Modes')
     assert error.value.code == 'refused'
 
 
@@ -337,11 +337,11 @@ def test_a_set_is_projected_onto_another_sets_dofs(plate):
     fitted = next(n for n in plate if projects.kind_of(plate[n]) == 'shape_set'
                   and 'Rigid' not in n)
     stage, reading, *drawn = run(plate, 'project.project_onto_basis',
-                                 source='Geometry Rigid Body Modes', onto=fitted)
-    added = [n for n in plate if n.startswith('Geometry Rigid Body Modes') and
-             n != 'Geometry Rigid Body Modes']
+                                 source='geometry Rigid Body Modes', onto=fitted)
+    added = [n for n in plate if n.startswith('geometry Rigid Body Modes') and
+             n != 'geometry Rigid Body Modes']
     assert added and plate[added[0]].num_shapes == 6
-    assert stage['title'] == f'Node matches: Geometry Rigid Body Modes onto {fitted}'
+    assert stage['title'] == f'Node matches: geometry Rigid Body Modes onto {fitted}'
     assert reading['view'] == 'reading' and [view['view'] for view in drawn] == ['shape3d']
 
 

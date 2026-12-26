@@ -114,6 +114,12 @@ impl Backend for TimeTap {
     fn reserve_frames(&self) -> usize {
         self.inner.reserve_frames()
     }
+    fn output_step_v(&self) -> Option<f64> {
+        self.inner.output_step_v()
+    }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
     fn pause(&mut self) -> Result<bool, HalError> {
         self.inner.pause()
     }

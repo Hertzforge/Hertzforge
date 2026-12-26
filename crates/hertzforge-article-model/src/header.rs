@@ -505,6 +505,11 @@ pub struct Resonance {
     /// A fraction of critical.
     pub damping_ratio: f64,
     pub peak_response: PerGauge,
+    /// One standard error of `f_hz`. Two levels tell a change when it is at least
+    /// [`TOLD_ERRORS`](crate::check::TOLD_ERRORS) times the two errors' root sum square.
+    /// Minor version 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f_error_hz: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -818,9 +823,45 @@ pub struct Climb {
     /// structure's name, or `structure_file`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated_structure: Option<String>,
+    /// The ceiling a person typed for the article, on a run that had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_ceiling: Option<ClimbTypedCeiling>,
     /// What was noted during the run, a person's reasons for going on among it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
+}
+
+/// The highest level a person let the climb play, and for what it was typed. It is no word on
+/// what the article takes from another signal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbTypedCeiling {
+    /// The article's design by name, with its part number, and the unit's serial number.
+    pub design: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// The hash of the channel table and the configuration it was typed for.
+    pub setup_sha256: String,
+    /// Each time it was typed, in order: the one the run was armed with, then every change.
+    pub typed: Vec<ClimbTyped>,
+    /// The highest level the climb played, as a share of `level_reference` in amplitude.
+    /// Absent when it played none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highest_share: Option<f64>,
+}
+
+/// A ceiling as a person typed it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbTyped {
+    /// A share of `level_reference` in amplitude.
+    pub share: f64,
+    /// The name the person typed.
+    pub by: String,
+    /// The seat it was typed at.
+    pub seat: String,
+    pub reason: String,
+    pub time: Time,
 }
 
 /// The article at the end of a run against its opening survey, as it was measured. None of
@@ -1034,6 +1075,12 @@ pub struct Place<'a> {
 }
 
 impl Header {
+    /// Whether any resonance says how fine its frequency was read.
+    pub(crate) fn has_errors(&self) -> bool {
+        let mut found = self.levels.iter().filter_map(|l| l.resonances.as_ref());
+        found.any(|t| t.iter().any(|r| r.f_error_hz.is_some()))
+    }
+
     /// The gauges: the rows that are not drives, in the order of the rows.
     pub fn gauges(&self) -> Vec<&ChannelRow> {
         self.rows(|r| r != Role::Drive)

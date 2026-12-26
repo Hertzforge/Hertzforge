@@ -165,7 +165,9 @@ impl fmt::Display for AdaptError {
                 f,
                 "the test's lines are {asked_df_hz} Hz apart and fall between the model's, which \
                  are {df_hz} Hz apart: too far to hold the resonance at {f_hz:.1} Hz, whose \
-                 half-power bandwidth is {bandwidth_hz:.2} Hz and needs {LINES_PER_BANDWIDTH} lines"
+                 half-power bandwidth is {bandwidth_hz:.2} Hz and needs {LINES_PER_BANDWIDTH} lines. \
+                 Give the test lines {df_hz} Hz apart or a whole multiple of that, by its sample \
+                 rate and frame, or measure the model with lines closer together"
             ),
             AdaptError::Drives(n) => write!(
                 f,

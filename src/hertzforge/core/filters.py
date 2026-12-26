@@ -56,6 +56,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .ranges import low_to_high
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
 
@@ -236,7 +238,7 @@ class Filtering:
             return f'low-pass at {self.high:g} Hz'
         if self.high is None:
             return f'high-pass at {self.low:g} Hz'
-        return f'band-pass from {self.low:g} to {self.high:g} Hz'
+        return f'band-pass from {low_to_high(self.low, self.high):g} Hz'
 
 
 def design(filtering: Filtering, sample_rate: float) -> Any:

@@ -16,8 +16,10 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import FinderLowerCeiling from './FinderLowerCeiling.svelte';
+import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 import StateChip from '../StateChip.svelte';
-import { finderActions, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, lowerCeilingAction, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -35,8 +37,42 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, lowering: lowerCeilingAction(c), holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
+
+describe('the ceiling a person types for the article', () => {
+	const TYPED = golden('event_model_finder_typed_ceiling').data as FinderRun;
+	const before = { ...TYPED, state: 'configured', hold: null, ceiling: { ...TYPED.ceiling, typed: undefined } } as FinderRun;
+	const panel = (now: FinderRun, controller = true) => render(FinderTypedCeiling, { props: { finder: finder(now, { setting: settingAction(ctx({ run: now, setup: 'applied', controller })) }) } }).body;
+	const disabled = (html: string, id: string) => new RegExp(`<input[^>]*id="${id}"[^>]*disabled`).test(html) || new RegExp(`<input[^>]*disabled[^>]*id="${id}"`).test(html);
+	it('starts empty and says what is missing', () => {
+		expect(words(panel(before))).toMatch(/Ceiling for This Article .*Not typed yet\. .*with your name/);
+		expect(disabled(panel(before), 'mf-typed-name')).toBe(false);
+	});
+	it('is read-only on a seat that does not hold control', () => {
+		expect(disabled(panel(before, false), 'mf-typed-name')).toBe(true);
+		expect(words(panel(before, false))).toContain('Take control to change this.');
+	});
+	it('can be lowered on the run screen while the run is live, and shows who lowered it last', () => {
+		const lower = (now: FinderRun, controller = true) => render(FinderLowerCeiling, { props: { finder: finder(now, { lowering: lowerCeilingAction(ctx({ run: now, setup: 'applied', controller })) }) } }).body;
+		const live = { ...TYPED, state: 'running', hold: null } as FinderRun;
+		expect(words(lower(live))).toMatch(/Lowered to 60% by A\. Person: Lowered while it was held\. .*Lower the Ceiling/);
+		expect(lower(live)).toContain('aria-disabled="false"');
+		expect(lower(live, false)).toContain('aria-disabled="true"');
+		expect(words(lower(live, false))).toContain('Take control to lower the ceiling.');
+		// one nobody typed is not lowered in a run, and one of a run that ended or is not armed neither
+		for (const now of [PLAYING, before, { ...live, state: 'finished' } as FinderRun]) expect(lower(now)).not.toContain('mf-lower"');
+	});
+	it('is named with the highest level played, and certifies nothing, on the end card', () => {
+		const ended = { ...DONE, ceiling: TYPED.ceiling } as FinderRun;
+		const said = words(render(FinderEndCard, { props: { finder: finder(ended), opener: OPENER, modelOpener: OPENER } }).body);
+		expect(said).toContain('Ceiling typed by A. Person: 75% of the highest test, lowered to 60% by A. Person. Highest level played: 53.1%.');
+		expect(said).toContain('does not certify any level as safe for another signal');
+		// and beside it how far the resonances changed, with the smallest change told
+		expect(said).toContain('Resonance 1 fell 6.25% with level');
+		expect(said).toContain('The smallest change this measurement can tell there is 0.5%.');
+	});
+});
 
 describe('what the end of a run broke off', () => {
 	const ABORTED = golden('event_model_finder_aborted').data as FinderRun;
@@ -399,8 +435,12 @@ describe('the panels', () => {
 	});
 
 	it('say how far the resonances moved with level, and whether they came back', () => {
-		expect(card(clean)).toContain('Resonance 1 fell 6.3% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The closing survey found it back where it was.');
+		expect(card(clean)).toContain('Resonance 1 fell 6.25% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The smallest change this measurement can tell there is 0.5%. The closing survey found it back where it was.');
 		expect(card(DONE)).not.toContain('back where it was');
+		// a change inside what the measurement can tell is not stated
+		const still = clean.resonances.map((r) => ({ ...r, told_percent: 8 }));
+		expect(card({ ...clean, resonances: still })).toContain('No change with level that this measurement can tell. It can tell one of 8% or more.');
+		expect(card({ ...clean, resonances: still })).not.toContain('fell');
 	});
 
 	it('end a run whose survey could not be used by name, with what to do and whose article it was', () => {

@@ -539,6 +539,8 @@ fn the_wires_defaults_are_the_contracts() {
     assert_eq!(k.schedule.start_db, -6.0, "the first level");
     let c = c(&k);
     assert_eq!((c.band_lo_hz, c.band_hi_hz), (5.0, 5000.0));
+    // 6.25 Hz lines at the default rate.
+    assert_eq!((c.sysid.duration_s, c.sysid.nfft), (4.0, 8192));
     assert_eq!(c.tolerance_abort, ToleranceAbort::FullLevel);
     assert!(!k.abort_on_tolerance_failure);
     assert!(c.review_hold);
@@ -873,6 +875,95 @@ fn a_composite_out_of_its_quiet_window_is_a_warning_not_an_error() {
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert_eq!(r.warnings[0].reason, "quiet_window_exceeded");
     assert!(!d.unwrap().quiet_window.inside());
+}
+
+/// The default block at 51.2 kHz: a 16384 sample record, 0.32 s.
+fn spaced(cooling_s: f64, train: (u32, f64), rounds_per_min: f64) -> WireShock {
+    let mut c = golden_config();
+    set(&mut c, "acquisition.fs_hz", json!(51200));
+    set(&mut c, "identification.nfft", json!(8192));
+    c["spacing"] = json!({"cooling_s": cooling_s, "settling_s": 0, "compute_s": 0});
+    c["train"] = json!({"count": train.0, "spacing_s": train.1});
+    c["gunfire"] = json!({"rounds_per_min": rounds_per_min, "rounds": 5});
+    config::parse(&c).unwrap()
+}
+
+/// The fields warned of, with the messages, and that the setup is still accepted.
+fn spacing_warned(w: &WireShock, hardware: bool, speed: f64) -> Vec<(String, String)> {
+    let t = table();
+    let (r, d) = w.check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let record_len = d.unwrap().grid.record_len;
+    assert_eq!(record_len, 16384);
+    w.spacing_warnings(record_len, hardware, speed)
+        .into_iter()
+        .map(|i| {
+            assert_eq!(i.reason, "record_too_long");
+            let field = i.to_json()["field"].as_str().unwrap().to_owned();
+            (field, i.message)
+        })
+        .collect()
+}
+
+#[test]
+fn a_spacing_under_the_record_is_warned_of_with_what_will_be_played() {
+    // A train 0.2 s apart; the burst (0.4 s) and the time between pulses are not
+    // the train's concern.
+    let got = spacing_warned(&spaced(0.1, (5, 0.2), 150.0), false, 1.0);
+    let fields: Vec<&str> = got.iter().map(|(f, _)| f.as_str()).collect();
+    assert_eq!(fields, ["spacing.cooling_s", "train.spacing_s"]);
+    let m = &got[1].1;
+    assert!(m.contains("set 0.2 s apart"), "{m}");
+    assert!(m.contains("record around a pulse is 0.32 s"), "{m}");
+    assert!(m.contains("played at least 0.32 s apart"), "{m}");
+    assert!(m.contains("smaller identification block"), "{m}");
+    // A burst at 300 rounds a minute is 0.2 s apart too.
+    let got = spacing_warned(&spaced(0.1, (5, 0.4), 300.0), false, 1.0);
+    assert_eq!(got[1].0, "gunfire.rounds_per_min");
+    assert!(got[1].1.contains("set 0.2 s apart"), "{}", got[1].1);
+}
+
+#[test]
+fn a_spacing_at_or_over_the_record_is_not_warned_of() {
+    let at = spaced(0.32, (5, 0.32), 187.5);
+    assert_eq!(spacing_warned(&at, false, 1.0), []);
+    // One pulse has nothing to be apart from.
+    let one = spaced(0.32, (1, 0.32), 100.0);
+    assert_eq!(spacing_warned(&one, false, 1.0), []);
+    // A simulator run faster than real time plays the record in less.
+    let fast = spaced(0.1, (5, 0.2), 300.0);
+    assert_eq!(spacing_warned(&fast, false, 4.0), []);
+    assert_eq!(spacing_warned(&fast, false, 0.0), []);
+}
+
+/// Hardware also plays the zeros behind the record: four blocks of 1024 at 51.2 kHz.
+#[test]
+fn on_hardware_the_spacing_played_holds_the_tail_behind_the_record() {
+    let got = spacing_warned(&spaced(0.4, (5, 0.4), 150.0), true, 4.0);
+    assert_eq!(got, []);
+    let got = spacing_warned(&spaced(0.35, (5, 0.35), 150.0), true, 4.0);
+    assert_eq!(got.len(), 2);
+    assert!(got[1].1.contains("is 0.32 s"), "{}", got[1].1);
+    assert!(got[1].1.contains("at least 0.4 s apart"), "{}", got[1].1);
+}
+
+#[test]
+fn the_log_says_the_spacing_a_train_plays_where_the_record_is_longer() {
+    assert_eq!(
+        config::train_words(5, 0.2, 0.32),
+        "train of 5 pulses set 0.2 s apart, played at least 0.32 s apart (as fast as the \
+         record allows)"
+    );
+    for (n, shot_s) in [(5, 0.2), (5, 0.1), (1, 0.32)] {
+        assert_eq!(
+            config::train_words(n, 0.2, shot_s),
+            format!("train of {n} pulses 0.2 s apart")
+        );
+    }
 }
 
 #[test]

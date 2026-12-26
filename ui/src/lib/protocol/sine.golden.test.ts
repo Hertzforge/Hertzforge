@@ -146,7 +146,7 @@ describe('Sine goldens through the shell', () => {
 	it.skipIf(!has('response_sine_configure.json'))('the configure result is a configured state with what the service derived', () => {
 		const res = (readJson('response_sine_configure.json') as ResponseOk<SineConfigureResult>).result;
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
-		expect(sineLevelStatus(res.state, null).text).toBe('Set up, ready to arm');
+		expect(sineLevelStatus(res.state, null).text).toBe('Set up, not started');
 		expect(res.derived.stop_ramp_db_per_s).toBe(120);
 		expect(res.derived.grid.actual).toBe(false);
 		expect(res.derived.law.live).toEqual(['blend_w']);

@@ -376,17 +376,14 @@ async fn a_run_whose_folder_is_deleted_ends_and_says_so() {
     // Gone at once; deleted in place, the writer puts files back under the deletion.
     gone(&folder(&v), &b.dir.join("deleted"));
     let v = b.until("the end", |s| s["state"] == "finished").await;
-    // Deleted while a result was being written, it is that write that is told of.
-    let told = v["record"]["problem"].as_str().unwrap_or_default();
-    let written = told.contains("could not be written");
-    lost(
-        &v,
-        if written {
-            "could not be written"
-        } else {
-            "is gone"
-        },
-    );
+    // What the writer was at when the folder went is told of: a look for the folder, a result,
+    // or `run.json`, which Windows refuses to put back into a folder that is being deleted.
+    let told = v["end"]["message"].as_str().unwrap_or_default();
+    let why = ["could not be written", "could not be rewritten"]
+        .into_iter()
+        .find(|w| told.contains(w))
+        .unwrap_or("is gone");
+    lost(&v, why);
     assert!(v["exposure"]["driven_s"].as_f64().unwrap() >= before);
     assert!(v["exposure"]["ceiling_s"].as_f64().unwrap() > 0.0);
     assert!(
@@ -478,4 +475,38 @@ fn lost(v: &Value, why: &str) {
         .unwrap()
         .contains(why));
     assert_eq!(read("run.json")["complete"], false);
+}
+
+/// A model whose channels have no place starts no test, and was measured without a word of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_model_no_test_can_start_from_says_so_before_it_drives() {
+    let noted = |r: &Value| -> Vec<String> {
+        let warnings = r["check"]["warnings"].as_array().unwrap().iter();
+        warnings
+            .filter(|w| w["field"] == "config.channels")
+            .map(|w| w["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (plant, mut rows, config) = two_modes();
+    let ask = json!({"config": config, "dry_run": true});
+    let mut b = Bench::on("edge-placed", &plant, rows.clone(), 0.0, LONG).await;
+    let r = b.person.ok("model_finder.configure", ask.clone()).await;
+    assert_eq!(noted(&r), Vec::<String>::new(), "{r}");
+
+    rows[2].as_object_mut().unwrap().remove("node");
+    rows[2].as_object_mut().unwrap().remove("direction");
+    let rev = b.person.ok("channels.get", json!({})).await["revision"].clone();
+    b.person
+        .ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let r = b.person.ok("model_finder.configure", ask).await;
+    let said = noted(&r);
+    assert_eq!(said.len(), 1, "{r}");
+    for words in [
+        "No test can start from the model",
+        "channel 3 (",
+        "a node and a direction",
+    ] {
+        assert!(said[0].contains(words), "{said:?}");
+    }
 }

@@ -75,7 +75,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb`, otherwise `0` |
+| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -270,8 +270,12 @@ same statistics.
 
 **The resonance table.** Each entry is `mode` (an integer from 1; the same number is the same
 resonance at every level; a level lists only the ones found in its own measurement and inside the
-band), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
-one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
+band), `f_hz`, `damping_ratio` (a fraction of critical), `f_error_hz` (optional, minor
+version 1: one standard error of `f_hz`) and `peak_response`, one value per gauge or `null`. Model Finder reads every
+level the same way against the survey, and draws the error from the level's own frames: it reads
+the resonance again with an eighth of them left out in turn. Two levels tell a change of
+frequency when it is at least 4 times the root sum square of their errors. With no error in the
+table nothing says which changes are told. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
 was made; an empty one says no resonance was found. A model stored from a test or converted from an
@@ -452,6 +456,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
 | `closing_state` | string | no | How the closing survey read when the model was stored: `unchanged`; `not_back` (it differed from the opening survey and was coming nearer, or the exposure allowed ran out); `different` (it differed for as long as the closing surveys went on); `not_judged`. It says what was measured and not why. Its size is `surveys.closing_reading` against `surveys.gates`. A survey taken after the model was stored does not change it. Absent when there was no closing survey, or when the writer did not say |
 | `simulated_structure` | string | no | On the simulator, the structure it was measured on: `resonator_bank` (the one the single-drive tests play), a built-in structure's name such as `modal-4x4`, or `structure_file` for any that was given as a file. A test that would play another one refuses the model (`model_other_structure`). Absent from a measurement on hardware |
+| `typed_ceiling` | object | no | The ceiling a person typed for the article: `design`, `part_number` and `unit` when known, `setup_sha256` (the hash of the channel table and the configuration it was typed for), `typed` (each time it was typed, in order: `share` of `level_reference` in amplitude, `by`, `seat`, `reason`, `time`) and `highest_share`, the highest level played, absent when none was. Absent when nobody typed one. It certifies no level for another signal |
 | `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
 
 A burst has:
@@ -761,8 +766,11 @@ these does not hold:
 - a `climb` is in a model of minor version 1 or later, every `level` in it is a random level, every
   `worst.channel` is a gauge, `error_db` has one value per control, `shaped` holds only 0 and 1, and
   every `burst` its exposure names is there;
+- an `f_error_hz` is in a model of minor version 1 or later, and is 0 or more;
 - a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
-  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either.
+  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either;
+- a `typed_ceiling` was typed at least once, `ceiling_share` is not above the first `share`, and
+  `highest_share` is not above every one of them (a thousandth or two is allowed for rounding).
 
 `schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
 models, and says how to apply them. Every reader must refuse every one of its `cases`. Its
@@ -801,7 +809,7 @@ Anything else is a new **major** version: a member removed or made required, a c
 new value in a closed list such as `signal.kind`. A reader refuses a major version it does not
 know. The ledger follows the same rules under its own number, which is still 0.
 
-Minor version 1 added `climb`.
+Minor version 1 added `climb` and a resonance's `f_error_hz`.
 
 ### A Model Converted From a Saved Identification
 
@@ -866,7 +874,9 @@ checked. The ledger cannot be used when it cannot be read, when it is of another
 folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
 one of the two that say the history is not known. A copy of the folder takes the mark along, so the
 ledger is copied with it, under the copy's name. From then on each has a ledger of its own, and they
-still have their open holds in common, by the register below.
+still have their open holds in common, by the register below. A series checks its own copy, so the
+model it was prepared from is not entered. That model's page says that another copy was checked, how
+often, how the last check read and in which folder, for each copy in the data folder.
 
 A run that would use a model whose ledger cannot be used holds for a person. The person's
 acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
@@ -991,12 +1001,20 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `common_gain` | The input: one gain on every gauge, or on one drive, and no frequency moved |
 | `one_gauge` | That sensor, its cable or its mounting. The verdict is never `current` |
 | `low_frequency_disagreement` | A sensor or the mounting: gauges disagree below the first resonance |
-| `delay_changed` | Timing: the front end or its configuration |
+| `delay_changed` | Timing: the front end or its configuration. Only for a delay the two measurements can tell from none, below |
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
 | `over_prediction` | That gauge or its setup: it read far over what the model predicts, so the check's signal was ended early. There is no reading, the verdict is `not_judged_setup`, `gain_change_db` is how far over it read and `note` has the figures |
 | `limit_reached` | A response reached a limit or the abort line of the test during the burst, or a protection ended the run there. The burst was ended at once |
+
+Two runs line a drive and its response up to a whole sample each, so an article nobody touched can
+read one sample earlier or later than its model. `delay_changed` is therefore given only when the
+fitted delay is more than one sample of the slower of the two measurements by four standard errors
+of the fit, one delay explains the lines (a strength of 0.8 or more), and it turns the phase of the
+highest line by 0.25 rad or more. The standard error is that of a straight line through the lines'
+phases. A smaller delay is taken out of the comparison all the same and is still in `delay`; it is
+not a finding.
 
 Six findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
@@ -1105,9 +1123,13 @@ From the top:
   levels. Where a peak moves or widens with level it is not. Under the plots are the levels with
   lines on which a drive direction was carried from another level, and those with lines that have no
   response.
-- **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
-  found at, in frequency or in damping, and lists each step from one level to the next. A resonance that was not found at a level has no value there
-  and is listed as not found. A model
+- **Resonances Against Level** plots how far each resonance's frequency has moved from the quietest
+  level it was found at, or its damping as read at each level, and lists each step of frequency from
+  one level to the next. How finely damping is read is not worked out, so a difference between levels
+  is not stated as a change, here or in the report. **Smallest
+  Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
+  be the reading and not the article. A model whose maker gave no errors says Not stated there. A
+  resonance that was not found at a level has no value there and is listed as not found. A model
   stored from a test may have no resonance table, and the page says so.
 - **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
   found, and what was done about it.

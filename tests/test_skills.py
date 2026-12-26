@@ -74,6 +74,27 @@ def test_a_change_in_the_description_changes_the_generated_files():
         after['hertzforge-station-agent/references/methods.md'])
 
 
+def test_the_specify_operations_follow_the_catalog():
+    """Every operation offered at a stage is in the file with every param; an operation or a
+    param the catalog gains is there at the next run, and a person's act is marked so."""
+    maker = _maker()
+    interface = copy.deepcopy(_interface())
+    specify = interface['analysis']['specify']
+    offered = {each['id'] for stage in specify['stages'] for each in stage['operations']}
+    assert len(offered) >= 82 and offered == {op['id'] for op in specify['operations']}
+    text = maker.specify_operations(interface)
+    levels = {op['id']: op['min_level'] for op in interface['analysis']['operations']}
+    for op in specify['operations']:
+        part = text.split(f'### `{op["id"]}`\n')[1].split('\n### ')[0]
+        if levels[op['id']] is None:
+            assert 'Never call it' in part and '- `' not in part
+        else:
+            assert all(f'- `{param["name"]}` (' in part for param in op['params'])
+    specify['operations'][0]['params'].append(
+        {'name': 'made_up', 'label': 'Made up', 'type': 'number', 'unit': 'Hz'})
+    assert '- `made_up` (number, in Hz; required): Made up.' in maker.specify_operations(interface)
+
+
 @pytest.mark.parametrize('where', ['add', 'remove'])
 def test_the_generator_refuses_a_reason_it_does_not_explain(where):
     """A refusal reason the description gains, or loses, without its meaning and action here
@@ -104,6 +125,7 @@ def known_names(interface: dict[str, Any]) -> tuple[set[str], set[str]]:
     methods = {m['name'] for m in interface['control']['methods']}
     methods |= {m['name'] for m in interface['analysis']['agent_methods']}
     names = methods | {e['topic'] for e in interface['control']['events']}
+    names |= {op['id'] for op in interface['analysis']['operations']}
     return names, {n.split('.')[0] for n in methods}
 
 
@@ -145,7 +167,7 @@ def test_a_method_that_does_not_exist_is_found():
 def test_there_are_skills():
     assert {p.parent.name for p in SKILL_FILES} >= {
         'hertzforge-station-agent', 'hertzforge-approved-run', 'hertzforge-series',
-        'hertzforge-run-analysis'}
+        'hertzforge-run-analysis', 'hertzforge-specify'}
 
 
 @pytest.mark.parametrize('path', SKILL_FILES, ids=lambda p: p.parent.name)

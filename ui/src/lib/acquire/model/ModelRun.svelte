@@ -7,7 +7,7 @@
 	import { formatDb } from '$lib/viz/format';
 	import ModelBeside from './ModelBeside.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, deciding, lastReading, modelName, sentence, shortWords } from './model';
+	import { MODE_WORDS, deciding, lastReading, modelName, sentence, shortWords, verdictOf } from './model';
 	import type { StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -26,7 +26,7 @@
 	const forPerson = $derived(model.holding && forReason);
 	/** The run went on with the model: one stopped at its check never did. */
 	const used = $derived(!!m && !m.hold && m.checks.length > 0);
-	const verdict = $derived(check ? VERDICT_WORDS[check.verdict] : null);
+	const verdict = $derived(check ? verdictOf(check.verdict, m) : null);
 	const canStore = $derived(model.nothingToStore === null && model.host.isController);
 </script>
 

@@ -8,7 +8,9 @@
 use super::holds::{by_finder, free_name, Before, Holds};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
-use crate::stored_model::{incomplete, no_place, not_written, overall_db, row_of, Signed};
+use crate::stored_model::{
+    incomplete, no_place, not_written, overall_db, row_of, with_places, Signed,
+};
 use hertzforge_article_model::check::GaugeReading;
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
@@ -806,18 +808,14 @@ pub fn standing(
             unusable.push(format!("the station differs ({})", shown(i)));
         }
     }
-    for r in &c.only_in_model {
-        unusable.push(format!(
-            "the model's {} has no match in this test",
-            named(r)
-        ));
-    }
-    for r in &c.only_in_other {
-        unusable.push(format!(
-            "this test's {} has no match in the model",
-            named(r)
-        ));
-    }
+    let in_model = c.only_in_model.iter();
+    let in_test = c.only_in_other.iter();
+    let mut unmatched = in_model
+        .map(|r| format!("the model's {} has no match in this test", named(r)))
+        .chain(in_test.map(|r| format!("this test's {} has no match in the model", named(r))));
+    // What to do is said once.
+    unusable.extend(unmatched.next().map(|first| with_places(first, &c)));
+    unusable.extend(unmatched);
     for r in &c.rows {
         for i in r.items.iter().filter(differs) {
             if i.name == "units" || i.name == "polarity" {
@@ -1493,9 +1491,15 @@ pub fn waiting_gate(dir: &Path, model: &str, holds: &Holds) -> Result<(), Method
 }
 
 /// Add an entry to a model's ledger, made when there is none, and count it in the folder's
-/// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
-/// folder could not be marked when it could not.
-pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+/// mark. A ledger that cannot be used is left as it is; `anew`: it was put aside
+/// ([`set_aside`]), and the entry begins the one after it. Answers the entry's `seq`, and why
+/// the folder could not be marked when it could not.
+pub fn append(
+    dir: &Path,
+    model: &str,
+    entry: &Entry,
+    anew: bool,
+) -> Result<(u64, Option<String>), String> {
     if !dir.is_dir() {
         return Err(format!("{} is not there", dir.display()));
     }
@@ -1504,7 +1508,8 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
     let _alone = one_at_a_time(dir)?;
     still_holds(dir, model)?;
     let path = ledger_path(dir);
-    if read_ledger(dir, model)?.is_none() {
+    let begins = anew && path.symlink_metadata().is_err();
+    if begins || read_ledger(dir, model)?.is_none() {
         let new = Ledger::new(model).map_err(|e| e.to_string())?;
         new.create(&path).map_err(|e| e.to_string())?;
     }
@@ -1532,14 +1537,14 @@ impl Kept {
 /// Keep an entry in the model's ledger, as [`append`] does, and a hold in the service's
 /// register too. The register comes first and waits for nothing else, so whatever becomes of
 /// the ledger or of the run, the hold is there; it is then told the entry's place.
-pub fn record(dir: &Path, model: &str, holds: &Holds, entry: &Entry) -> Kept {
+pub fn record(dir: &Path, model: &str, holds: &Holds, entry: &Entry, anew: bool) -> Kept {
     let register = entry.opens_hold().then(|| {
         holds.raise(Held {
             channels: holds.channels.clone(),
             ..held_by(dir, model, None, entry)
         })
     });
-    let ledger = append(dir, model, entry);
+    let ledger = append(dir, model, entry, anew);
     if let (Some(_), Ok((seq, _))) = (&register, &ledger) {
         holds.placed(&entry.run.run_uid, *seq);
     }
@@ -1547,17 +1552,24 @@ pub fn record(dir: &Path, model: &str, holds: &Holds, entry: &Entry) -> Kept {
 }
 
 /// A person went on past a ledger that cannot be used: put it aside under a name of its own, so
-/// that the next entry starts a new one. Answers what was wrong with it, and where it is now
-/// when there was a file. `None` when nothing is wrong with it by now.
+/// that the next entry starts a new one ([`append`], `anew`). The folder's mark says until then
+/// that the model was checked, so wherever this ends early the next run waits for a person.
+/// Answers what was wrong with the ledger, and where it is now when there was a file. `None`
+/// when nothing is wrong with it by now.
 pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
     still_holds(dir, model)?;
     let Err(why) = read_ledger(dir, model) else {
         return Ok(None);
     };
-    // The mark first: while it cannot be taken out, the ledger stays where it is.
-    match std::fs::remove_file(dir.join(ledger::CHECKED_FILE)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-        _ => {}
+    // The mark first: while it cannot be written, the ledger stays where it is. One that is
+    // damaged says enough as it is.
+    let entries = match ledger::marked(dir, model) {
+        Marked::Never => Some(1),
+        Marked::Entries(n) => Some(n.max(1)),
+        Marked::Unknown(_) => None,
+    };
+    if let Some(n) = entries {
+        ledger::mark(dir, model, n).map_err(|e| e.to_string())?;
     }
     let path = ledger_path(dir);
     let mut kept = None;
@@ -1595,7 +1607,7 @@ mod tests {
             for _ in 0..8 {
                 s.spawn(|| {
                     for _ in 0..5 {
-                        append(&dir, m.content_hash(), &l.entries[0]).unwrap();
+                        append(&dir, m.content_hash(), &l.entries[0], false).unwrap();
                     }
                 });
             }
@@ -1603,6 +1615,47 @@ mod tests {
         let kept = read_ledger(&dir, m.content_hash()).unwrap().unwrap();
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(kept.entries.len(), 40);
+    }
+
+    /// Between putting the old ledger aside and the first entry of the new one the service may
+    /// go down. The model must not look as if it had never been checked then.
+    /// Mutation: take the mark out in `set_aside`, as it was.
+    #[test]
+    fn a_ledger_put_aside_is_missed_until_the_new_one_has_its_entry() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-aside-{}", std::process::id()));
+        let hash = m.content_hash();
+        for (name, mark) in [
+            ("counted", Some(3)),
+            ("never-marked", None),
+            ("damaged", Some(0)),
+        ] {
+            let dir = base.join(name);
+            m.copy_to(&dir).unwrap();
+            std::fs::write(ledger_path(&dir), "{").unwrap();
+            match mark {
+                Some(0) => std::fs::write(dir.join(ledger::CHECKED_FILE), "{").unwrap(),
+                Some(n) => ledger::mark(&dir, hash, n).unwrap(),
+                None => {}
+            }
+            let (_, kept) = set_aside(&dir, hash).unwrap().expect("it cannot be used");
+            assert!(kept.expect("there was a file").is_file(), "{name}");
+            assert!(!ledger_path(&dir).exists(), "{name}");
+            // The service goes down here, and the next run looks.
+            let next = read_ledger(&dir, hash);
+            assert!(next.is_err(), "{name}: the fact is lost: {next:?}");
+            let e = append(&dir, hash, &l.entries[0], false).unwrap_err();
+            assert!(e.contains("checked before"), "{name}: {e}");
+            // The word of the person who went on begins the new one.
+            let wrote = append(&dir, hash, &l.entries[0], true).unwrap();
+            assert_eq!(wrote, (1, None), "{name}");
+            let now = read_ledger(&dir, hash).unwrap().unwrap();
+            assert_eq!(now.entries.len(), 1, "{name}");
+            assert_eq!(ledger::marked(&dir, hash), Marked::Entries(1), "{name}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -1614,7 +1667,7 @@ mod tests {
         let dir = base.join("bracket");
         m.copy_to(&dir).unwrap();
         let gone = format!("sha256:{}", "1".repeat(64));
-        let e = append(&dir, &gone, &l.entries[0]).unwrap_err();
+        let e = append(&dir, &gone, &l.entries[0], false).unwrap_err();
         let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
         std::fs::remove_dir_all(&base).unwrap();
         assert!(e.contains("holds another model now"), "{e}");
@@ -1644,6 +1697,40 @@ mod tests {
             assert_eq!(control.state, SetupState::Remounted);
             assert_eq!(control.not_same.len(), 1, "{:?}", control.not_same);
         }
+    }
+
+    #[test]
+    fn a_channel_with_no_place_is_said_with_what_to_do() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let of = m.identity_record().unwrap();
+        let mut bare = of.clone();
+        for r in &mut bare.identity.setup.channels {
+            r.node = None;
+            r.direction = None;
+        }
+        let said = |model: &IdentityRecord, test: &IdentityRecord| {
+            let s = standing(model, test, true).unwrap();
+            let told = s
+                .unusable
+                .iter()
+                .filter(|u| u.contains("a node and a direction"));
+            assert_eq!(told.count(), 1, "{:?}", s.unusable);
+            s.unusable[0].clone()
+        };
+        let model = said(&bare, &of);
+        assert!(model.contains("measure the model again"), "{model}");
+        let test = said(&of, &bare);
+        assert!(test.contains("give each channel of this test"), "{test}");
+        // A gauge that was moved has a place, and is told apart from one with none.
+        let mut moved = of.clone();
+        moved.identity.setup.channels[0].node = Some(9999);
+        let s = standing(&of, &moved, true).unwrap();
+        assert!(
+            !s.unusable[0].contains("a node and a direction"),
+            "{:?}",
+            s.unusable
+        );
     }
 
     #[test]
@@ -1681,7 +1768,7 @@ mod tests {
         // Not a header, and not a file that can be read as text.
         let tried = [&b"{"[..], b"\xff"].map(|header| {
             std::fs::write(dir.join(HEADER_FILE), header).unwrap();
-            let e = append(&dir, m.content_hash(), &l.entries[0]).unwrap_err();
+            let e = append(&dir, m.content_hash(), &l.entries[0], false).unwrap_err();
             (e, set_aside(&dir, m.content_hash()).unwrap_err())
         });
         let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();

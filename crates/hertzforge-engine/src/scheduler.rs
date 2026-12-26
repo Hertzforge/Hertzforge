@@ -898,6 +898,12 @@ impl Engine {
         self.output.adopt_queue(frames);
     }
 
+    /// The drive frames the device has accepted of this engine, its own zero prefill not
+    /// counted.
+    pub fn accepted_frames(&self) -> u64 {
+        self.total_accepted_frames
+    }
+
     /// Take this engine's undelivered drive, to hand to its successor.
     pub fn take_output_queue(&mut self) -> Vec<Vec<f32>> {
         self.output.take_queue()

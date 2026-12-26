@@ -356,37 +356,30 @@ fn mimo_stretches(folder: &Path) -> Stretches {
     Ok(out)
 }
 
-/// The name of a run's control `n` (from 0), and the line farthest outside its abort lines in
-/// the last control spectra kept: its frequency and the dB from the reference.
-pub fn outside_abort(folder: &Path, n: usize) -> (Option<String>, Option<(f64, f64)>) {
-    let Ok(reference) = Stored::open(folder, "reference") else {
-        return (None, None);
-    };
-    let label = reference.head["channels"]["labels"][n].as_str();
-    let name = label.map(|l| l.trim_start_matches("control ").to_owned());
-    let worst = || -> Option<(f64, f64)> {
-        let spectra = Stored::open(folder, "control_spectra").ok()?;
-        let lines = spectra.head["arrays"][0]["shape"][1].as_u64()? as usize;
-        let last = lines_of(&folder.join("results/control_spectra.jsonl")).ok()?;
-        let last = last.len().checked_sub(1)?;
-        let values = spectra.array(last, "values").ok()?;
-        let error = spectra.array(last, "error_db").ok()?;
-        let (low, high) = (
-            reference.array(0, "abort_lower").ok()?,
-            reference.array(0, "abort_upper").ok()?,
-        );
-        let x = &spectra.head["abscissa"];
-        let (start, step) = (x["start"].as_f64()?, x["step"].as_f64()?);
-        (0..lines)
-            .filter_map(|k| {
-                let i = n * lines + k;
-                let v = *values.get(i)?;
-                let out = v > *high.get(i)? || v < *low.get(i)?;
-                out.then_some((start + step * k as f64, *error.get(i)?))
-            })
-            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-    };
-    (name, worst())
+/// The line of a run's control `n` (from 0) farthest outside its abort lines in the last control
+/// spectra kept: its frequency and the dB from the reference.
+pub fn outside_abort(folder: &Path, n: usize) -> Option<(f64, f64)> {
+    let reference = Stored::open(folder, "reference").ok()?;
+    let spectra = Stored::open(folder, "control_spectra").ok()?;
+    let lines = spectra.head["arrays"][0]["shape"][1].as_u64()? as usize;
+    let last = lines_of(&folder.join("results/control_spectra.jsonl")).ok()?;
+    let last = last.len().checked_sub(1)?;
+    let values = spectra.array(last, "values").ok()?;
+    let error = spectra.array(last, "error_db").ok()?;
+    let (low, high) = (
+        reference.array(0, "abort_lower").ok()?,
+        reference.array(0, "abort_upper").ok()?,
+    );
+    let x = &spectra.head["abscissa"];
+    let (start, step) = (x["start"].as_f64()?, x["step"].as_f64()?);
+    (0..lines)
+        .filter_map(|k| {
+            let i = n * lines + k;
+            let v = *values.get(i)?;
+            let out = v > *high.get(i)? || v < *low.get(i)?;
+            out.then_some((start + step * k as f64, *error.get(i)?))
+        })
+        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
 }
 
 /// Each limit gauge's spectral density over the time at full level, from the inputs as

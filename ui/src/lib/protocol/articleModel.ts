@@ -65,6 +65,10 @@ export interface ArticleModelSummary {
 		/** A sentence for each burst or survey the end of the run broke off: the model has no reading of it. */
 		left_out: string[];
 		notes: string[];
+		/** The ceiling a person typed for the article and the highest level played; null when nobody typed one. */
+		typed_words?: string | null;
+		/** What the climb's levels do not certify. */
+		means?: string;
 		/** How the closing survey read when the model was stored; null when the model does not say. */
 		closing: ArticleModelSurvey & { state: string } | null;
 		/** The surveys a person took after the climb, from its run's log. */
@@ -104,6 +108,10 @@ export interface ArticleModelLevels {
 export interface ArticleModelChange {
 	f_hz: number;
 	f_percent: number;
+	/** The smallest change of frequency the two levels can tell; null when the model does not say. */
+	told_percent: number | null;
+	/** Whether this change is at least that; null when the model does not say. */
+	changed: boolean | null;
 	damping_ratio: number;
 }
 
@@ -181,4 +189,6 @@ export interface ArticleModelTimeline {
 	own: number | null;
 	checks: ArticleModelCheck[];
 	used: { seq: number; when: string; run: { run_uid: string; test: string }; source: 'SIM' | 'HARDWARE'; person: string | null }[];
+	/** The other copies of the model in the data folder with checks this one's ledger has not: a series checks its own copy. */
+	copies: { folder: string; checks: number; when: string; verdict_words: string; setup: string; setup_words: string }[];
 }

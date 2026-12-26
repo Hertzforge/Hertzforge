@@ -230,7 +230,7 @@ export interface FinderPlaying {
 	predicted: FinderPrediction;
 }
 
-export type FinderBurstOutcome = 'completed' | 'held' | 'cut' | 'refused' | 'overloaded' | 'stopped';
+export type FinderBurstOutcome = 'completed' | 'held' | 'cut' | 'refused' | 'overloaded' | 'stopped' | 'lowered';
 
 export interface FinderBurst {
 	n: number;
@@ -270,6 +270,8 @@ export interface FinderResonance {
 	hz: number;
 	level_db: number | null;
 	change_percent: number;
+	/** The smallest change the two readings can tell; null when no level but the survey has it. */
+	told_percent: number | null;
 	survey_damping_percent: number;
 	damping_percent: number;
 	/** Only the levels it was found at. */
@@ -374,7 +376,7 @@ export interface FinderModel {
 export type FinderOutcome = 'completed' | 'budget' | 'refused_level' | 'climb_ended' | 'operator_stop' | 'safe_stop' | 'aborted' | 'tripped' | 'failed';
 
 /** What ended the run, by name. */
-export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'far_over', 'limit_gauge', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed', 'record_incomplete'] as const;
+export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'ceiling_lowered', 'far_over', 'limit_gauge', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_line_over', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed', 'record_incomplete'] as const;
 export type FinderEndReason = (typeof FINDER_END_REASONS)[number];
 
 export interface FinderEnd {
@@ -415,6 +417,23 @@ export interface FinderIdentity {
 	unit: { serial?: string | null } | null;
 }
 
+/** A ceiling a person typed for this article, unit and setup, in this run. */
+export interface FinderTypedCeiling {
+	for: { design: string; part_number: string | null; unit: string | null; setup_sha256: string };
+	/** Each time it was typed; the last is in force. */
+	given: { percent: number; by: string; seat: string; reason: string; at_unix: number }[];
+	/** The highest level the climb played, in percent of the highest test; null before the first. */
+	highest_percent: number | null;
+}
+
+export interface FinderCeiling {
+	percent: number;
+	changed: FinderChanged | null;
+	/** This station is not armed without a typed ceiling. */
+	needed?: true;
+	typed?: FinderTypedCeiling;
+}
+
 export interface FinderRun {
 	run_id: string;
 	title: string;
@@ -424,7 +443,7 @@ export interface FinderRun {
 	part: FinderPart | null;
 	plan: FinderPlan;
 	identity: FinderIdentity;
-	ceiling: { percent: number; changed: FinderChanged | null };
+	ceiling: FinderCeiling;
 	/** The run's clock at the last status; `started_unix` lets a screen count on between two. */
 	clock: { started_unix: number | null; elapsed_s: number; driven_s: number; left_s: number };
 	playing: FinderPlaying | null;

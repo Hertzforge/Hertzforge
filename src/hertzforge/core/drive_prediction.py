@@ -124,6 +124,7 @@ from .matrix_checks import (
     runs,
 )
 from .progress import Ticker
+from .ranges import low_to_high
 from .shaker import ShakerRating
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -565,7 +566,7 @@ class Demand:
         if np.isfinite(self.frequency):
             low, high = self.band
             words += (f'; most at {self.frequency:.4g} Hz, half from '
-                      f'{low:.4g} to {high:.4g} Hz')
+                      f'{low_to_high(low, high):.4g} Hz')
         return words
 
 
@@ -769,7 +770,7 @@ class DrivePrediction:
         lines.extend(d.describe(unit_system) for d in self.demands)
         if bands:
             spans = ', '.join(f'{lo:.4g} Hz' if lo == hi else
-                              f'{lo:.4g} to {hi:.4g} Hz'
+                              f'{low_to_high(lo, hi):.4g} Hz'
                               for lo, hi in bands[:3])
             more = (f' and {len(bands) - 3} more band'
                     f'{"s" * (len(bands) - 3 != 1)}' if len(bands) > 3
@@ -992,7 +993,7 @@ def predict_drives(frf: Frf, specification: Psd, *,
         condition[judged] = gains[:, 0] / gains[:, -1]
     dead = int((gains[:, 0] == 0.0).sum())
     if dead:
-        notes.append(f'the plant is zero at {dead} line{"s" * (dead != 1)}: '
+        notes.append(f'the structure is zero at {dead} line{"s" * (dead != 1)}: '
                      'nothing can be driven there')
 
     inverse = np.full((len(f), len(columns), len(controls)), np.nan,
@@ -1025,7 +1026,7 @@ def predict_drives(frf: Frf, specification: Psd, *,
     if short.any():
         count = int(short.sum())
         notes.append(f'the inverse set aside a direction at {count} '
-                     f'line{"s" * (count != 1)} where the plant is '
+                     f'line{"s" * (count != 1)} where the structure is '
                      'ill-conditioned')
 
     prediction = DrivePrediction(

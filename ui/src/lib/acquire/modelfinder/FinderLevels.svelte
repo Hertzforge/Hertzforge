@@ -12,6 +12,7 @@
 	import { under } from '../setup';
 	import { db } from '../words';
 	import FinderProtections from './FinderProtections.svelte';
+	import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 	import { parseLadder, SETUP_CEILING_MAX } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { planView } from './finderViews';
@@ -46,6 +47,8 @@
 	let typed = $state<string | null>(null);
 	const ladder = $derived(typed ?? l.ladder_db.join(', '));
 
+	/** This station is armed only with a ceiling a person typed for the article. */
+	const typing = $derived(!!finder.now?.ceiling.needed && finder.runsHere?.allowed !== false);
 	let raising = $state(false);
 	let percent = $state(100);
 	let reason = $state('');
@@ -72,7 +75,9 @@
 				{#if raised?.changed}
 					<p class="who" data-testid="mf-ceiling-changed">The applied setup's ceiling is {raised.percent}%, set by {raised.changed.by}, {dateWords(raised.changed.at_unix)}: {raised.changed.reason}</p>
 				{/if}
-				{#if raising}
+				{#if typing}
+					<p class="aq-small aq-muted">The climb plays no higher than the ceiling typed for this article, below.</p>
+				{:else if raising}
 					<form class="raise" onsubmit={(e) => { e.preventDefault(); void raise(); }}>
 						<NumberField id="mf-raise" label="Ceiling for this run" unit="%" min={1} max={100} bind:value={percent} testid="mf-raise-percent" />
 						<div class="why"><label for="mf-raise-why">Why? Kept in the record, with the name of this seat. Give your own name here if others use it.</label><input id="mf-raise-why" class="field" bind:value={reason} autocomplete="off" data-testid="mf-raise-why" /></div>
@@ -82,6 +87,7 @@
 					<div class="row"><button class="btn sm" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? 'Set the ceiling of the applied setup, up to 100%. It asks why.'} onclick={() => { if (gate.enabled) raising = true; }} data-testid="mf-raise">Set Above {SETUP_CEILING_MAX}%</button><span class="aq-small aq-muted">{gate.enabled ? "A person's choice, for this run." : gate.reason}</span></div>
 				{/if}
 			</div>
+			{#if typing}<FinderTypedCeiling {finder} />{/if}
 			<div class="aq-group">
 				<h3>Climb</h3>
 				<div class="tf">

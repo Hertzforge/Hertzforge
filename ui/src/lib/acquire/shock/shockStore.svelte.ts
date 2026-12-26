@@ -57,6 +57,7 @@ import {
 } from './shockSetup';
 import { shockBarActions, shockIsLive, shockModuleVerbs, shockPrimary, type ShockVerbContext, type ShockVerbId } from './shockVerbs';
 import { plannedPulses, SHOCK_OUTCOME_WORDS, SHOCK_PHASE_WORDS } from './shockWords';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.shock.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -239,7 +240,7 @@ export class ShockStore {
 		return this.classicalLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived<ShockConfig>(toShockConfig(this.setup, this.law));
+	readonly wire = $derived.by((): ShockConfig => headed(toShockConfig(this.setup, this.law), this.acq.origins.classical_shock));
 	readonly key = $derived(canonical(this.wire));
 	readonly previewInput = $derived(previewParams(this.setup));
 	readonly previewInputKey = $derived(this.previewInput ? canonical(this.previewInput) : '');

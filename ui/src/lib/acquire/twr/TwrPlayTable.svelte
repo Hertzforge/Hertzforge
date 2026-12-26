@@ -12,6 +12,7 @@
 	import type { View } from '$lib/protocol/types';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { bothSides } from '../plots/present';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
 	import { driftWords, lawCallWords, PLAY_KIND_WORDS, playNumber } from './twrWords';
@@ -92,7 +93,7 @@
 	{#if record}
 		<div class="records" data-testid="twr-play-record" data-index={record.index}>
 			<p class="aq-small aq-muted">Play {playNumber(record.index)}'s records, from the service.</p>
-			{#each record.views as v, i (i)}<div class="plot"><ViewRenderer view={v} minHeight={170} /></div>{/each}
+			{#each record.views as v, i (i)}<div class="plot"><ViewRenderer view={v} minHeight={170} lowLine={bothSides(v)} /></div>{/each}
 		</div>
 	{/if}
 </div>

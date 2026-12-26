@@ -28,6 +28,33 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 The bursts are shaped to the test of the series with the highest response. All tests of the series
 are on one frame and cover one band.
 
+## The Ceiling for the Article
+
+A person may type the ceiling for the article: `model_finder.set_ceiling` with the name they typed
+(`operator`). The climb plays no level above it, whatever the ladder, a prediction, a level tried again
+or a survey taken again asks for. On the simulator it is optional. A station that is not the simulator is
+refused first, `simulator_only`; behind that, it is not armed without one, `ceiling_not_typed`.
+
+- It holds for this run, and for the design, part number, unit and setup it was typed for. A new
+  `configure` drops it.
+- Once the run is armed it can only be lowered. A higher one is refused `ceiling_raise`: end the run and
+  type it in a new one. A burst over a lowered ceiling comes down at the next frame: up to one frame length
+  still plays at the old level, and the fall takes 0.4 s. One lowered under the level of the surveys stops the run.
+- It bounds the predicted response, not volts. Each drive's own ceiling bounds those.
+- Two checks hold it, each without the other: the plan of every burst and survey, and the last step before
+  a level is given to the drives, which ends the run rather than play one over it.
+- The state, the record and the stored model have each ceiling typed, by whom, at which seat, when and
+  why, and the highest level played.
+
+Model Finder reports what it played; it does not certify any level as safe for another signal. The typed
+ceiling bounds what the climb itself plays, and bounds neither of these:
+
+- a jump between two states at one drive level, which can not be foreseen by any protection;
+- a moderate excess of 5 to 8 dB with several drives, which can last about 10 seconds before it is cut.
+
+`docs/model-finder.md` has both, with the four things that must be true before a hardware station is
+offered. Meeting them is not itself leave to open the gate.
+
 ## The States
 
 | State | What It Means | What Can Be Done |
@@ -62,7 +89,8 @@ is in every state, so it is there at the end when no model was stored.
 
 **The clock.** `clock.elapsed_s` is the time since the start, holds included. The state goes out a few
 times a second at most and not at all during a hold, so count on from `clock.started_unix` between
-states. `clock.driven_s` is the time the drives were on and `clock.left_s` the drive still to come,
+states. `clock.driven_s` is the time the drives were on (after a fault inside the service it can read
+low, as `docs/run-folder.md` says) and `clock.left_s` the drive still to come,
 with the half steps the run has added. Once a closing survey has not matched, `left_s` is the most its
 repeats may still take.
 
@@ -111,7 +139,7 @@ in the time and the exposure and nothing is measured on it: it would read the ar
 planned end is never a level's or a survey's finished reading. It is left out of the model, and the record says so:
 
 - **A burst** is in `bursts` with `outcome.what` `stopped`. Its `outcome.message` says who stopped or aborted it, or that a protection or a fault
-  did, and after how many seconds. `time_s` is its true length and `highest` the reading nearest to its limit, up to the last block of samples the run was given.
+  did, and after how many seconds. `time_s` is its true length, except after a fault inside the service, when it stops at the last whole step and can read low, and `highest` the reading nearest to its limit, up to the last block of samples the run was given.
   `reached_db` is the entry level it was at, and `verdict` is null.
 - **A burst that had passed its limit** by then is `cut` instead and leaves its hold, whoever ended the run. A reading is past its limit when it is over by more
   than its scatter: about 10 dB for one frame length alone, less for more of them, and less when the drive shows that the article changed.
@@ -341,6 +369,7 @@ drives are at zero, no model is stored, and `end.message` says what to check:
 | `limit_in_noise` | A gauge's noise is too near its limit for the limit to be watched |
 | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `control_gauge` | A control gauge does not answer the drives, or reads far too low |
+| `survey_line_over` | One reading of the opening survey had a line over its full-level limit while the controls stood at or over the survey's level: a sharp resonance, or a survey that starts too high |
 | `survey_too_low` | The survey did not reach its level |
 | `law_failed`, `not_worked_out`, `station_failed` | The control law, the arithmetic or the station failed |
 
@@ -360,12 +389,18 @@ simulated devices, `arm`, `start`, `release` and `survey_again` are refused `sim
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 
-The reason is that two over-test experiments, each scored on two machines, failed. In the first, on simulated structures with steep, lightly damped
+The reason is that the four things `docs/model-finder.md` asks for are not all true yet. Two over-test experiments also failed. In the first, on simulated structures with steep, lightly damped
 resonances, a burst stood 10 dB or more over a limit for 12 and for 36 seconds. In the second, with a later engine, a burst on such a structure stood
-6 dB or more over for 10 seconds against a line of 8, on both machines, and the dose went over its line. `docs/model-finder.md`
+6 dB or more over for 10 seconds against a line of 8, and the dose went over its line. `docs/model-finder.md`
 states what must be true before the gate can change, and what is not proven. The gate is one function, `model_finder::simulator_only` in
-`crates/sds-control/src/model_finder/mod.rs`, called by every one of those verbs and again on the
-station once it is opened.
+`crates/sds-control/src/model_finder/mod.rs`. Every one of those verbs asks it, and a run opens its station only with the
+word it gives and only when the station that was built is the one it was given for. No setting, variable or build option makes that
+word.
+
+**Behind the gate** a run opens the station that is selected, as every other test does, and never the simulator in its place. It takes
+the lock on the station's hardware when it is armed (`hardware_busy` when another program holds it) and holds it to its
+end, however it ends, and again for a survey taken again. It is armed only with a ceiling a person typed. This is tested on an
+emulated station, by unit tests that alone are let past the gate, and has not been run on a shaker.
 
 **The fault hook** is for tests of the safety behavior and for nothing else. In a debug build, and with the simulator
 as the station, the variable `HERTZFORGE_SIM_FAULT_FILE` names a file, `{"input": 1, "gain": 0.1}`, and while the file is there that one

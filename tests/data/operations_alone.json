@@ -1,0 +1,4966 @@
+{
+ "derive, few records": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Few Derived Specification over 2 records of Few",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "Few Derived Specification",
+      "role": "reference",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0190222,
+       0.0207337,
+       0.0225991,
+       0.0340189,
+       0.0317748,
+       0.0193451,
+       0.0176697
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Few Derived Specification": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "derived from 2 records: normal tolerance limit P95/50, k = 2.339 over 2 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added"
+    ],
+    "at": [
+     20.0,
+     120.0,
+     200.0,
+     320.0,
+     1000.0
+    ],
+    "levels": [
+     [
+      0.0190222,
+      0.0241035,
+      0.0703823,
+      0.0207007,
+      0.0176697
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "derive, many records": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Many Derived Specification over 8 records of Many",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0172973,
+       0.0492308,
+       0.0181073,
+       0.0164752,
+       0.0162033,
+       0.0161121,
+       0.0160709
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0205405,
+       0.0584615,
+       0.0215024,
+       0.0195644,
+       0.0192414,
+       0.0191331,
+       0.0190842
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0237838,
+       0.0676923,
+       0.0248976,
+       0.0226535,
+       0.0222795,
+       0.0221542,
+       0.0220975
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.027027,
+       0.0769231,
+       0.0282927,
+       0.0257426,
+       0.0253176,
+       0.0251752,
+       0.0251108
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0302703,
+       0.0861538,
+       0.0316878,
+       0.0288317,
+       0.0283558,
+       0.0281962,
+       0.0281241
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0335135,
+       0.0953846,
+       0.0350829,
+       0.0319208,
+       0.0313939,
+       0.0312172,
+       0.0311374
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "Many Derived Specification",
+      "role": "reference",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0813362,
+       0.0886541,
+       0.0966304,
+       0.14546,
+       0.135865,
+       0.082717,
+       0.075553
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Many Derived Specification": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "derived from 8 records: normal tolerance limit P95/50, k = 1.719 over 8 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added; +3 dB margin"
+    ],
+    "at": [
+     20.0,
+     120.0,
+     200.0,
+     320.0,
+     1000.0
+    ],
+    "levels": [
+     [
+      0.0813362,
+      0.103063,
+      0.300944,
+      0.088513,
+      0.075553
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "derive, under zero": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Many Derived Specification over 4 records of Many",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0172973,
+       0.0492308,
+       0.0181073,
+       0.0164752,
+       0.0162033,
+       0.0161121,
+       0.0160709
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0205405,
+       0.0584615,
+       0.0215024,
+       0.0195644,
+       0.0192414,
+       0.0191331,
+       0.0190842
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "Many Derived Specification",
+      "role": "reference",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0126727,
+       0.0138128,
+       0.0150556,
+       0.0226635,
+       0.0211685,
+       0.0128878,
+       0.0117716
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Many Derived Specification": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "derived from 4 records: normal tolerance limit P95/50, k = 1.830 over 4 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added; -3 dB margin"
+    ],
+    "at": [
+     20.0,
+     120.0,
+     200.0,
+     320.0,
+     1000.0
+    ],
+    "levels": [
+     [
+      0.0126727,
+      0.0160578,
+      0.0468889,
+      0.0137909,
+      0.0117716
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "derive, envelope": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Many Derived Specification over 8 records of Many",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0172973,
+       0.0492308,
+       0.0181073,
+       0.0164752,
+       0.0162033,
+       0.0161121,
+       0.0160709
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0205405,
+       0.0584615,
+       0.0215024,
+       0.0195644,
+       0.0192414,
+       0.0191331,
+       0.0190842
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0237838,
+       0.0676923,
+       0.0248976,
+       0.0226535,
+       0.0222795,
+       0.0221542,
+       0.0220975
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.027027,
+       0.0769231,
+       0.0282927,
+       0.0257426,
+       0.0253176,
+       0.0251752,
+       0.0251108
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0302703,
+       0.0861538,
+       0.0316878,
+       0.0288317,
+       0.0283558,
+       0.0281962,
+       0.0281241
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0335135,
+       0.0953846,
+       0.0350829,
+       0.0319208,
+       0.0313939,
+       0.0312172,
+       0.0311374
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "Many Derived Specification",
+      "role": "reference",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0335135,
+       0.0365287,
+       0.0398153,
+       0.0599348,
+       0.0559812,
+       0.0340824,
+       0.0311306
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Many Derived Specification": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "derived from 8 records: maximum envelope over 8 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added"
+    ],
+    "at": [
+     20.0,
+     120.0,
+     200.0,
+     320.0,
+     1000.0
+    ],
+    "levels": [
+     [
+      0.0335135,
+      0.0424658,
+      0.124,
+      0.0364706,
+      0.0311306
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "derive, refused": {
+  "refused": "the largest of 8 records stands above 95% of the population with only 34% confidence; a distribution-free limit at 95% and 50% needs at least 14 records"
+ },
+ "derive, simulated": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Simulated Derived Specification over 4 records of Simulated",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0172973,
+       0.0492308,
+       0.0181073,
+       0.0164752,
+       0.0162033,
+       0.0161121,
+       0.0160709
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0205405,
+       0.0584615,
+       0.0215024,
+       0.0195644,
+       0.0192414,
+       0.0191331,
+       0.0190842
+      ],
+      "shape": "steps",
+      "edges": [
+       51,
+       10.0,
+       170.0,
+       330.0,
+       490.0,
+       650.0,
+       810.0,
+       970.0
+      ]
+     },
+     {
+      "name": "Simulated Derived Specification",
+      "role": "reference",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0252853,
+       0.0275602,
+       0.0300399,
+       0.0452197,
+       0.0422367,
+       0.0257145,
+       0.0234874
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Simulated Derived Specification": {
+    "kind": "specification",
+    "source": "SIM",
+    "comment": [
+     "derived from 4 records: normal tolerance limit P95/50, k = 1.830 over 4 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added"
+    ],
+    "at": [
+     20.0,
+     120.0,
+     200.0,
+     320.0,
+     1000.0
+    ],
+    "levels": [
+     [
+      0.0252853,
+      0.0320396,
+      0.0935557,
+      0.0275164,
+      0.0234874
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "derive, shocks": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Shocks Derived Specification over 4 records of Shocks",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "SRS",
+     "unit": "m/s\u00b2",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       196.0,
+       398.06,
+       808.427,
+       1641.85,
+       3334.46,
+       6772.01,
+       13753.4
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       235.2,
+       477.672,
+       970.112,
+       1970.22,
+       4001.35,
+       8126.41,
+       16504.1
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       294.0,
+       597.09,
+       1212.64,
+       2462.77,
+       5001.69,
+       10158.0,
+       20630.1
+      ]
+     },
+     {
+      "name": "1Z+",
+      "role": "measured",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       176.4,
+       358.254,
+       727.584,
+       1477.66,
+       3001.01,
+       6094.81,
+       12378.1
+      ]
+     },
+     {
+      "name": "Shocks Derived Specification",
+      "role": "reference",
+      "x": [
+       40,
+       20.0,
+       40.0,
+       80.0,
+       160.0,
+       320.0,
+       640.0,
+       1280.0
+      ],
+      "y": [
+       40,
+       333.144,
+       666.289,
+       1332.58,
+       2665.16,
+       5330.31,
+       10660.6,
+       21321.2
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Notes",
+    "rows": [
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "warn"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Shocks Derived Specification": {
+    "kind": "shock_specification",
+    "source": null,
+    "comment": [
+     "derived from 4 records: normal tolerance limit P95/50, k = 1.830 over 4 records; 2 breakpoints, at most 0.00 dB over the limit"
+    ],
+    "at": [
+     40,
+     20.0,
+     40.0,
+     80.0,
+     160.0,
+     320.0,
+     640.0,
+     1280.0
+    ],
+    "levels": [
+     [
+      40,
+      333.144,
+      666.289,
+      1332.58,
+      2665.16,
+      5330.31,
+      10660.6,
+      21321.2
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "limit, few records": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "normal tolerance limit P95/50, k = 2.339 over 2 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Psd record 1 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ]
+     },
+     {
+      "name": "Psd record 2 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ]
+     },
+     {
+      "name": "mean in dB",
+      "role": "tolerance",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0123262,
+       0.0350823,
+       0.0129034,
+       0.0117404,
+       0.0115466,
+       0.0114817,
+       0.0114523
+      ]
+     },
+     {
+      "name": "normal tolerance limit P95/50, k = 2.339 over 2 records",
+      "role": "reference",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0190222,
+       0.0541402,
+       0.019913,
+       0.0181182,
+       0.0178191,
+       0.0177189,
+       0.0176735
+      ]
+     },
+     {
+      "name": "envelope, 5 breakpoints",
+      "role": "measured",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0190222,
+       0.0207337,
+       0.0225991,
+       0.0340189,
+       0.0317748,
+       0.0193451,
+       0.0176697
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "reading",
+    "title": "Field Limit over 2 records of Few",
+    "rows": [
+     {
+      "label": "Limit",
+      "value": "normal tolerance limit P95/50, k = 2.339 over 2 records",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Records",
+      "value": 2.0,
+      "unit": "",
+      "status": "info"
+     },
+     {
+      "label": "Factor k",
+      "value": 2.33873,
+      "unit": "",
+      "status": "info"
+     },
+     {
+      "label": "Scatter (median)",
+      "value": 0.805701,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Breakpoints",
+      "value": "5",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Most over limit",
+      "value": 1.01259,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Limit rms",
+      "value": 4.67489,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Envelope rms",
+      "value": 4.82739,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Area added",
+      "value": "+0.28 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Rests on",
+      "value": "2 records; the levels taken as log-normal (normal in dB) across records, the standard deviation estimated from them",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {}
+ },
+ "limit, many records": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "normal tolerance limit P95/50, k = 1.719 over 8 records; 5 breakpoints, at most 1.01 dB over the limit, +0.28 dB of area added",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Psd record 1 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0108108,
+       0.0307692,
+       0.0113171,
+       0.010297,
+       0.0101271,
+       0.0100701,
+       0.0100443
+      ]
+     },
+     {
+      "name": "Psd record 2 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0140541,
+       0.04,
+       0.0147122,
+       0.0133861,
+       0.0131652,
+       0.0130911,
+       0.0130576
+      ]
+     },
+     {
+      "name": "Psd record 3 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0172973,
+       0.0492308,
+       0.0181073,
+       0.0164752,
+       0.0162033,
+       0.0161121,
+       0.0160709
+      ]
+     },
+     {
+      "name": "Psd record 4 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0205405,
+       0.0584615,
+       0.0215024,
+       0.0195644,
+       0.0192414,
+       0.0191331,
+       0.0190842
+      ]
+     },
+     {
+      "name": "Psd record 5 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0237838,
+       0.0676923,
+       0.0248976,
+       0.0226535,
+       0.0222795,
+       0.0221542,
+       0.0220975
+      ]
+     },
+     {
+      "name": "Psd record 6 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.027027,
+       0.0769231,
+       0.0282927,
+       0.0257426,
+       0.0253176,
+       0.0251752,
+       0.0251108
+      ]
+     },
+     {
+      "name": "Psd record 7 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0302703,
+       0.0861538,
+       0.0316878,
+       0.0288317,
+       0.0283558,
+       0.0281962,
+       0.0281241
+      ]
+     },
+     {
+      "name": "Psd record 8 (1Z+)",
+      "role": "drive",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0335135,
+       0.0953846,
+       0.0350829,
+       0.0319208,
+       0.0313939,
+       0.0312172,
+       0.0311374
+      ]
+     },
+     {
+      "name": "mean in dB",
+      "role": "tolerance",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0208123,
+       0.0592351,
+       0.021787,
+       0.0198232,
+       0.019496,
+       0.0193863,
+       0.0193367
+      ]
+     },
+     {
+      "name": "normal tolerance limit P95/50, k = 1.719 over 8 records",
+      "role": "reference",
+      "x": [
+       50,
+       20.0,
+       180.0,
+       340.0,
+       500.0,
+       660.0,
+       820.0,
+       980.0
+      ],
+      "y": [
+       50,
+       0.0407647,
+       0.116023,
+       0.0426737,
+       0.0388274,
+       0.0381864,
+       0.0379716,
+       0.0378744
+      ]
+     },
+     {
+      "name": "envelope, 5 breakpoints",
+      "role": "measured",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0407647,
+       0.0444323,
+       0.0484299,
+       0.0729026,
+       0.0680936,
+       0.0414567,
+       0.0378662
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "with +3 dB margin",
+      "role": "other",
+      "x": [
+       679,
+       20.0,
+       38.3877,
+       73.6806,
+       141.421,
+       271.442,
+       521.001,
+       1000.0
+      ],
+      "y": [
+       679,
+       0.0813362,
+       0.0886541,
+       0.0966304,
+       0.14546,
+       0.135865,
+       0.082717,
+       0.075553
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "reading",
+    "title": "Field Limit over 8 records of Many",
+    "rows": [
+     {
+      "label": "Limit",
+      "value": "normal tolerance limit P95/50, k = 1.719 over 8 records",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Records",
+      "value": 8.0,
+      "unit": "",
+      "status": "info"
+     },
+     {
+      "label": "Factor k",
+      "value": 1.71872,
+      "unit": "",
+      "status": "info"
+     },
+     {
+      "label": "Scatter (median)",
+      "value": 1.69873,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Breakpoints",
+      "value": "5",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Most over limit",
+      "value": 1.01259,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Limit rms",
+      "value": 6.84357,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Envelope rms",
+      "value": 7.06682,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Area added",
+      "value": "+0.28 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Margin",
+      "value": 3.0,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Rests on",
+      "value": "8 records; the levels taken as log-normal (normal in dB) across records, the standard deviation estimated from them",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {}
+ },
+ "limit, shocks": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "maximum envelope over 4 records; 2 breakpoints, at most 0.00 dB over the limit",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "SRS",
+     "unit": "m/s\u00b2",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Srs record 1 (1Z+)",
+      "role": "drive",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       196.0,
+       398.06,
+       808.427,
+       1641.85,
+       3334.46,
+       6772.01,
+       13753.4
+      ]
+     },
+     {
+      "name": "Srs record 2 (1Z+)",
+      "role": "drive",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       235.2,
+       477.672,
+       970.112,
+       1970.22,
+       4001.35,
+       8126.41,
+       16504.1
+      ]
+     },
+     {
+      "name": "Srs record 3 (1Z+)",
+      "role": "drive",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       294.0,
+       597.09,
+       1212.64,
+       2462.77,
+       5001.69,
+       10158.0,
+       20630.1
+      ]
+     },
+     {
+      "name": "Srs record 4 (1Z+)",
+      "role": "drive",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       176.4,
+       358.254,
+       727.584,
+       1477.66,
+       3001.01,
+       6094.81,
+       12378.1
+      ]
+     },
+     {
+      "name": "mean in dB",
+      "role": "tolerance",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       221.123,
+       449.084,
+       912.052,
+       1852.3,
+       3761.87,
+       7640.05,
+       15516.3
+      ]
+     },
+     {
+      "name": "maximum envelope over 4 records",
+      "role": "reference",
+      "x": [
+       40,
+       20.0,
+       40.6184,
+       82.4925,
+       167.536,
+       340.251,
+       691.021,
+       1403.41
+      ],
+      "y": [
+       40,
+       294.0,
+       597.09,
+       1212.64,
+       2462.77,
+       5001.69,
+       10158.0,
+       20630.1
+      ]
+     },
+     {
+      "name": "envelope, 2 breakpoints",
+      "role": "measured",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       294.0,
+       632.796,
+       1362.01,
+       2931.54,
+       6309.75,
+       13580.9,
+       29231.0
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "reading",
+    "title": "Field Limit over 4 records of Shocks",
+    "rows": [
+     {
+      "label": "Limit",
+      "value": "maximum envelope over 4 records",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Records",
+      "value": 4.0,
+      "unit": "",
+      "status": "info"
+     },
+     {
+      "label": "Scatter (median)",
+      "value": 1.94585,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Breakpoints",
+      "value": "2",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Most over limit",
+      "value": 2.84217e-14,
+      "unit": "dB",
+      "status": "info"
+     },
+     {
+      "label": "Rests on",
+      "value": "4 records; no distribution assumed. The largest of 4 stands above 95% of records like them with 19% confidence",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "The count of breakpoints, 12 at most, was the program's default and no judgment that it is enough",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {}
+ },
+ "fatigue": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Extreme response: Q = 10, expected over 1.667 min",
+    "x": {
+     "label": "Natural frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "Extreme response",
+     "unit": "m/s\u00b2",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Many: spectrum",
+      "role": "measured",
+      "x": [
+       80,
+       10.0,
+       21.1893,
+       44.8985,
+       95.1366,
+       201.587,
+       427.149,
+       905.097
+      ],
+      "y": [
+       80,
+       3.2456,
+       7.30234,
+       11.377,
+       18.4147,
+       45.0994,
+       39.8182,
+       54.9144
+      ]
+     },
+     {
+      "name": "Many: spectrum",
+      "role": "reference",
+      "x": [
+       80,
+       10.0,
+       21.1893,
+       44.8985,
+       95.1366,
+       201.587,
+       427.149,
+       905.097
+      ],
+      "y": [
+       80,
+       3.51336,
+       7.9413,
+       12.4267,
+       20.1878,
+       49.5895,
+       43.894,
+       60.6703
+      ]
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "spectrum",
+    "title": "Fatigue damage: b = 7.5, narrowband reading, over 1.667 min, C = 1",
+    "x": {
+     "label": "Natural frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "Damage",
+     "unit": "(m/s\u00b2)^7.5",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Many: spectrum",
+      "role": "measured",
+      "x": [
+       80,
+       10.0,
+       21.1893,
+       44.8985,
+       95.1366,
+       201.587,
+       427.149,
+       905.097
+      ],
+      "y": [
+       80,
+       85362.3,
+       51381200.0,
+       2128110000.0,
+       121559000000.0,
+       156106000000000.0,
+       96890700000000.0,
+       1740860000000000.0
+      ]
+     },
+     {
+      "name": "Many: spectrum",
+      "role": "reference",
+      "x": [
+       80,
+       10.0,
+       21.1893,
+       44.8985,
+       95.1366,
+       201.587,
+       427.149,
+       905.097
+      ],
+      "y": [
+       80,
+       114163.0,
+       68716600.0,
+       2846110000.0,
+       162572000000.0,
+       208774000000000.0,
+       129581000000000.0,
+       2328200000000000.0
+      ]
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "spectrum",
+    "title": "The test covers the field's damage at every natural frequency, least +1.26 dB at 10 Hz",
+    "x": {
+     "label": "Exaggeration factor on the ASD",
+     "unit": null,
+     "scale": "log"
+    },
+    "y": {
+     "label": "Service time over test time",
+     "unit": null,
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Equal damage at b = 7.5",
+      "role": "measured",
+      "x": [
+       64,
+       0.5,
+       0.776426,
+       1.20568,
+       1.87224,
+       2.90731,
+       4.51462,
+       7.01053
+      ],
+      "y": [
+       64,
+       0.0743254,
+       0.387147,
+       2.01657,
+       10.5039,
+       54.7129,
+       284.989,
+       1484.45
+      ]
+     },
+     {
+      "name": "Cap 4 on the ASD: 181 to 1",
+      "role": "abort",
+      "x": [
+       4.0,
+       4.0
+      ],
+      "y": [
+       0.0743254,
+       2435.5
+      ]
+     },
+     {
+      "name": "Many: 1.3 at 10 Hz to 1.3 at 10 Hz",
+      "role": "reference",
+      "x": [
+       1.3,
+       1.3
+      ],
+      "y": [
+       2.0,
+       2.0
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Fatigue of Many, 1Z+",
+    "rows": [
+     {
+      "label": "Field",
+      "value": "Many, 1Z+, 1.667 min",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Natural frequencies",
+      "value": "80, 10 to 958.9 Hz",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Test",
+      "value": "Many, 1Z+, 50 s",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Least damage margin",
+      "value": "+1.26 dB at 10 Hz",
+      "unit": null,
+      "status": "pass"
+     },
+     {
+      "label": "Factor that covers",
+      "value": "0.9254 on the ASD",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Duration that covers",
+      "value": "37.39 s",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Exaggeration",
+      "value": "1.3, cap 4",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Least ERS margin",
+      "value": 0.688548,
+      "unit": "dB",
+      "status": "pass"
+     },
+     {
+      "label": "Rests on",
+      "value": "Both read at Q = 10 and b = 7.5; field: pseudo-acceleration of resonators at Q = 10; an S-N curve N S^b = C at b = 7.5, damage added by the Palmgren-Miner rule, with C and the stress per unit response at one; every upward crossing of zero a cycle of Rayleigh amplitude, the narrow-band reading; the ERS as sigma sqrt(2 ln(nu0 T)), the leading term of the expected largest peak of a Gaussian response; test: pseudo-acceleration of resonators at Q = 10; an S-N curve N S^b = C at b = 7.5, damage added by the Palmgren-Miner rule, with C and the stress per unit response at one; every upward crossing of zero a cycle of Rayleigh amplitude, the narrow-band reading; the ERS as sigma sqrt(2 ln(nu0 T)), the leading term of the expected largest peak of a Gaussian response",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Verdict",
+      "value": "The test covers the field's damage at every natural frequency, least +1.26 dB at 10 Hz",
+      "unit": null,
+      "status": "pass"
+     }
+    ]
+   }
+  ],
+  "made": {}
+ },
+ "fatigue, history": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Extreme response: Q = 10, the largest in the record's 2 s",
+    "x": {
+     "label": "Natural frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "Extreme response",
+     "unit": "m/s\u00b2",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Record: time history",
+      "role": "measured",
+      "x": [
+       53,
+       5.0,
+       7.93701,
+       12.5992,
+       20.0,
+       31.748,
+       50.3968,
+       80.0
+      ],
+      "y": [
+       53,
+       0.10463,
+       0.179267,
+       0.327384,
+       0.645805,
+       1.62162,
+       9.68867,
+       5.15786
+      ]
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "spectrum",
+    "title": "Fatigue damage: b = 7.5, rainflow, over 2 s, C = 1",
+    "x": {
+     "label": "Natural frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "Damage",
+     "unit": "(m/s\u00b2)^7.5",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Record: time history",
+      "role": "measured",
+      "x": [
+       53,
+       5.0,
+       7.93701,
+       12.5992,
+       20.0,
+       31.748,
+       50.3968,
+       80.0
+      ],
+      "y": [
+       53,
+       2.33198e-08,
+       1.28694e-06,
+       8.20241e-05,
+       0.011631,
+       25.9468,
+       293646000.0,
+       1959240.0
+      ]
+     }
+    ],
+    "link": "frequency"
+   },
+   {
+    "view": "spectrum",
+    "title": "Time compression at b = 7.5",
+    "x": {
+     "label": "Exaggeration factor on the ASD",
+     "unit": null,
+     "scale": "log"
+    },
+    "y": {
+     "label": "Service time over test time",
+     "unit": null,
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Equal damage at b = 7.5",
+      "role": "measured",
+      "x": [
+       64,
+       0.5,
+       0.776426,
+       1.20568,
+       1.87224,
+       2.90731,
+       4.51462,
+       7.01053
+      ],
+      "y": [
+       64,
+       0.0743254,
+       0.387147,
+       2.01657,
+       10.5039,
+       54.7129,
+       284.989,
+       1484.45
+      ]
+     },
+     {
+      "name": "Cap 4 on the ASD: 181 to 1",
+      "role": "abort",
+      "x": [
+       4.0,
+       4.0
+      ],
+      "y": [
+       0.0743254,
+       2435.5
+      ]
+     }
+    ]
+   },
+   {
+    "view": "reading",
+    "title": "Fatigue of Record, 1Z+",
+    "rows": [
+     {
+      "label": "Field",
+      "value": "Record, 1Z+, 2 s",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Natural frequencies",
+      "value": "53, 5 to 100.8 Hz",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Rests on",
+      "value": "Pseudo-acceleration of resonators at Q = 10; an S-N curve N S^b = C at b = 7.5, damage added by the Palmgren-Miner rule, with C and the stress per unit response at one; cycles counted by rainflow in the response, the residue as half cycles; the ERS as the largest response in the record (2 s)",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Verdict",
+      "value": "1Z+: ERS and FDS from the time history, 5 to 100.8 Hz, Q = 10, b = 7.5, 2 s, rainflow",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "The record was leveled to its mean (0.0006513 m/s\u00b2) first, as its spectrum would be",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "The top resonator, 100.8 Hz, reads its input 0.794 % low at resonance and its peaks up to 1.19 % low between samples",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Note",
+      "value": "40 resonators below 50 Hz complete fewer than 100 cycles in the record, so the counts there rest on few cycles",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {}
+ },
+ "create": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, made at the picked rows 1 of Table",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "2 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "written on Table"
+    ],
+    "at": [
+     20.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "edit": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "1"
+     ],
+     [
+      "150",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, opened as a sheet",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "3 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     20.0,
+     150.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "set breakpoint": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       888,
+       12.0,
+       28.1778,
+       66.1656,
+       155.367,
+       364.824,
+       856.662
+      ],
+      "y": [
+       888,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       888,
+       12.0,
+       28.1778,
+       66.1656,
+       155.367,
+       364.824,
+       856.662
+      ],
+      "y": [
+       888,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       888,
+       12.0,
+       28.1778,
+       66.1656,
+       155.367,
+       364.824,
+       856.662
+      ],
+      "y": [
+       888,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       888,
+       12.0,
+       28.1778,
+       66.1656,
+       155.367,
+       364.824,
+       856.662
+      ],
+      "y": [
+       888,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       888,
+       12.0,
+       28.1778,
+       66.1656,
+       155.367,
+       364.824,
+       856.662
+      ],
+      "y": [
+       888,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 154.919,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 154.919,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 154.919,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 154.919,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "12",
+      "1"
+     ],
+     [
+      "150",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, row 1 frequency set to 12 Hz",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "3 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.59,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     12.0,
+     150.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "add breakpoint": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0, 1, 2",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0, 1, 2",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0, 1, 2",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0, 1, 2",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "1"
+     ],
+     [
+      "150",
+      "1"
+     ],
+     [
+      "300",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, a breakpoint added",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "4 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     20.0,
+     150.0,
+     300.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "remove breakpoint": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, a breakpoint removed",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "2 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     20.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "scale": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187,
+       0.501187
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.125893,
+       0.125893,
+       0.125893,
+       0.125893,
+       0.125893,
+       0.125893,
+       0.125893
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526,
+       1.99526
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -3.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 3.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "0.5012"
+     ],
+     [
+      "150",
+      "0.5012"
+     ],
+     [
+      "2000",
+      "0.5012"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, scaled -3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "3 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 31.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-3 to +3 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     20.0,
+     150.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      0.501187,
+      0.501187,
+      0.501187
+     ]
+    ],
+    "operation": null
+   }
+  }
+ },
+ "band edge": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Sheet: 1 channel, bands of 101Z+",
+    "x": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "y": {
+     "label": "PSD",
+     "unit": "(m/s\u00b2)\u00b2/Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "101Z+",
+      "role": "reference",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0,
+       1.0
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, lower",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.630957,
+       0.630957,
+       0.630957,
+       0.630957,
+       0.630957,
+       0.630957,
+       0.630957
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Alarm, upper",
+      "role": "tolerance",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       1.58489,
+       1.58489,
+       1.58489,
+       1.58489,
+       1.58489,
+       1.58489,
+       1.58489
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, lower",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189,
+       0.251189
+      ],
+      "shape": "law"
+     },
+     {
+      "name": "101Z+: Abort, upper",
+      "role": "abort",
+      "x": [
+       800,
+       20.0,
+       43.0473,
+       92.6536,
+       199.424,
+       429.234,
+       923.87,
+       1988.51
+      ],
+      "y": [
+       800,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107,
+       3.98107
+      ],
+      "shape": "law"
+     }
+    ],
+    "link": "frequency",
+    "handles": [
+     {
+      "series": 1,
+      "x": 200.0,
+      "decibels": -2.0,
+      "label": "warning band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 2,
+      "x": 200.0,
+      "decibels": 2.0,
+      "label": "warning band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "warning",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 3,
+      "x": 200.0,
+      "decibels": -6.0,
+      "label": "abort band lower",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "lower",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     },
+     {
+      "series": 4,
+      "x": 200.0,
+      "decibels": 6.0,
+      "label": "abort band upper",
+      "op": "project.set_band_edge",
+      "params": {
+       "specification": "Sheet",
+       "channels": "",
+       "kind": "abort",
+       "side": "upper",
+       "segments": "0, 1",
+       "drawn": 1
+      }
+     }
+    ]
+   },
+   {
+    "view": "table",
+    "title": "Sheet, breakpoints",
+    "columns": [
+     "Hz",
+     "101Z+ ((m/s\u00b2)\u00b2/Hz)"
+    ],
+    "rows": [
+     [
+      "20",
+      "1"
+     ],
+     [
+      "150",
+      "1"
+     ],
+     [
+      "2000",
+      "1"
+     ]
+    ],
+    "edit": {
+     "op": "project.set_breakpoint",
+     "params": {
+      "specification": "Sheet",
+      "entry": "levels"
+     },
+     "columns": [
+      "frequency",
+      "101Z+"
+     ]
+    }
+   },
+   {
+    "view": "reading",
+    "title": "Sheet, specification sheet",
+    "rows": [
+     {
+      "label": "Specification",
+      "value": "Sheet, warning band upper edge set",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Channels",
+      "value": "101Z+",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Form",
+      "value": "3 breakpoints",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "101Z+ rms",
+      "value": 44.5,
+      "unit": "m/s\u00b2",
+      "status": "info"
+     },
+     {
+      "label": "Warning band, 101Z+",
+      "value": "-2 to +2 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Abort band, 101Z+",
+      "value": "-6 to +6 dB",
+      "unit": null,
+      "status": "info"
+     },
+     {
+      "label": "Bands",
+      "value": "symmetric, uniform",
+      "unit": null,
+      "status": "info"
+     }
+    ]
+   }
+  ],
+  "made": {
+   "Sheet": {
+    "kind": "specification",
+    "source": null,
+    "comment": [
+     "edited as a sheet on Sheet"
+    ],
+    "at": [
+     20.0,
+     150.0,
+     2000.0
+    ],
+    "levels": [
+     [
+      1.0,
+      1.0,
+      1.0
+     ]
+    ],
+    "operation": null
+   }
+  }
+ }
+}

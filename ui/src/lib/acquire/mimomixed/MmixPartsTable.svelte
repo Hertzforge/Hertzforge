@@ -165,7 +165,7 @@
 											{#each labels as l, k (k)}
 												<tr>
 													<td>{l}</td>
-													<td class="wide">
+													<td>
 														{#if b.statement.kind === 'raise'}
 															<NumberField compact id="mmix-{table}-{i}-db-{k}" label="{b.name} at {l}, raise" unit="dB" step={1} bind:value={b.statement.db[k]} errors={E[`${key(i)}.statement.${k}`]} disabled={locked} testid="mmix-{table}-{i}-db-{k}" />
 														{:else}
@@ -267,13 +267,14 @@
 		white-space: nowrap;
 	}
 
+	/* room for six digits and the unit beside them, and more where the number is longer */
 	.pt :global(.nf.compact) {
-		width: 7.5em;
+		width: max-content;
+		min-width: calc(5.6em + var(--unit-w, 0em));
 	}
 
-	/* an added level in g²/Hz: the unit takes half the cell, so the cell is wider */
-	.pt .wide :global(.nf.compact) {
-		width: 10em;
+	.pt :global(.nf.compact .field) {
+		width: calc(5.6em + var(--unit-w, 0em));
 	}
 
 	.summary {

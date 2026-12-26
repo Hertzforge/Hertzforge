@@ -10,7 +10,7 @@ function summary(modified: boolean, objects: { name: string }[] = []) {
 
 function state(modified: boolean | null, objects: { name: string }[] = []) {
 	const request = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({ project: summary(false) }));
-	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, workspace: 'signals' };
+	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
 	const project = new ProjectState(app as unknown as AppState);
 	project.apply = vi.fn();
 	if (modified !== null) project.summary = summary(modified, objects) as unknown as ProjectState['summary'];
@@ -139,7 +139,7 @@ describe('a file dropped on the window', () => {
 		const request = vi.fn(async (method: string, params: Record<string, unknown>) =>
 			method === 'project.upload' ? { upload: 'u1', received: (params.data as Uint8Array).length } : { added: ['x'], project: summary(true, work) }
 		);
-		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, workspace: 'signals' };
+		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
 		const project = new ProjectState(app as unknown as AppState);
 		project.apply = vi.fn();
 		project.summary = summary(true, work) as unknown as ProjectState['summary'];
@@ -176,7 +176,7 @@ describe('a question an import asks first', () => {
 		const request = vi.fn(async (_method: string, params: Record<string, unknown>) =>
 			params.path === asking && !('reference_node' in params) ? { added: [], ask, project: summary(false) } : { added: ['x'], project: summary(true) }
 		);
-		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, workspace: 'signals' };
+		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
 		const project = new ProjectState(app as unknown as AppState);
 		project.apply = vi.fn();
 		return { project, sent: () => request.mock.calls.map(([, params]) => params) };
@@ -191,6 +191,30 @@ describe('a question an import asks first', () => {
 		await done;
 		expect(project.question).toBeNull();
 		expect(sent()).toEqual([{ path: '/a/traces.unv' }, { path: '/a/traces.unv', reference_node: 1013 }, { path: '/a/next.unv' }]);
+	});
+
+	it('goes on with the next after one is refused, and says at the end which was refused and why', async () => {
+		const { project, sent } = asked('');
+		const answer = project['app'].analysis.request as ReturnType<typeof vi.fn>;
+		answer.mockImplementationOnce(async () => { throw new Error('the header has no time column'); });
+		expect(await project.importPaths(['/a/bad.csv', '/a/next.csv'])).toEqual(['/a/bad.csv']);
+		expect(sent().map((each) => each.path)).toEqual(['/a/bad.csv', '/a/next.csv']);
+		expect(project.error).toBe('bad.csv: the header has no time column');
+		expect(await project.importPaths(['/a/next.csv'])).toEqual([]);
+		expect(project.error).toBeNull();
+	});
+
+	it('sends the words typed for a question that takes words, a blank among them', async () => {
+		for (const typed of ['50 g', '']) {
+			const { project, sent } = asked('');
+			const answer = project['app'].analysis.request as ReturnType<typeof vi.fn>;
+			answer.mockImplementationOnce(async () => ({ added: [], ask: { ...ask, param: 'full_scale', kind: 'text' }, project: summary(false) }));
+			const done = project.importPaths(['/a/recorder.wav']);
+			await vi.waitFor(() => expect(project.question).not.toBeNull());
+			project.answer(typed);
+			await done;
+			expect(sent()[1]).toEqual({ path: '/a/recorder.wav', full_scale: typed });
+		}
 	});
 
 	it('skips the file when cancelled and goes on with the next', async () => {

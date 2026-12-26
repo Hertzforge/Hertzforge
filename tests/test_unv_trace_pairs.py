@@ -196,8 +196,9 @@ def test_the_service_asks_for_the_node_and_shows_the_files_reference(tmp_path):
     # answered, it asks nothing more and the answer is what is read
     assert projects.import_question({'path': path, 'reference_node': 1013}) is None
     state, added = projects.import_file(None, {'path': path, 'reference_node': 1013})
-    assert added == ['Time History - 730Z- - ref 1013Z+', 'Time History - 1125Z- - ref 1013Z+']
-    assert state.project.journal[-1] == f'project.import_file({path!r}, reference_node=1013)'
+    assert added == ['traces Time History - 730Z- - ref 1013Z+', 'traces Time History - 1125Z- - ref 1013Z+']
+    assert state.project.journal[-1] == (
+        f'project.import_file({path!r}, reference_node=1013, named_for_file=True)')
 
 
 def test_a_file_without_labeled_pairs_asks_nothing(tmp_path):
@@ -286,6 +287,6 @@ def test_over_the_socket_the_import_asks_first_and_reads_the_answer(tmp_path):
     second = answered['result']
     check(second, 'projectImportResult')
     assert 'ask' not in second
-    assert second['added'] == ['Time History - 730Z- - ref 1013Z+',
-                               'Time History - 1125Z- - ref 1013Z+']
+    assert second['added'] == ['traces Time History - 730Z- - ref 1013Z+',
+                               'traces Time History - 1125Z- - ref 1013Z+']
     assert all(o['groups'] == ['traces.unv'] for o in second['project']['objects'])

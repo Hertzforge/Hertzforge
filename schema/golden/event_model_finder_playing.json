@@ -729,6 +729,7 @@
     "hz": 134.0,
     "level_db": -3.0,
     "change_percent": -6.25,
+    "told_percent": 0.5,
     "survey_damping_percent": 1.25,
     "damping_percent": 2.0,
     "by_level": [

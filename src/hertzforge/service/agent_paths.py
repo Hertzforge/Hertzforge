@@ -18,6 +18,19 @@ list of methods:
   `/`, `\\`, `~`, `./` or `../`, or a drive letter) or names something that exists from the
   service's working folder, so a bare name that would be read where the service runs is caught
   too. A word that is not a path is left alone.
+
+A param of an operation that names an object of the project is neither, whatever it is called:
+`check` leaves it to the operation, which finds the object or refuses.
+
+What a person did or set at this station lies in the data folder too, and none of it is an agent's to
+name, to read or to write: `KEPT` is the one list of it, with the recovery copies that lie beside
+their files (`recovery`). An agent reaches a recipe, a report template or a calibration record by
+the requests made for them, which name no file.
+
+A request may put an ending on the name it is given, or take one off, so its paths are checked twice:
+as they are named (`check`), before anything runs, and as they are written (`check_written`), which
+every writer of a file asks just before it writes (`io.atomic.asked_first`). No writer can change a
+path after that.
 """
 
 from __future__ import annotations
@@ -29,13 +42,36 @@ from pathlib import PurePath
 from typing import Any
 
 from ..io.data_folder import data_root
-from .protocol import refused
+from .protocol import ProtocolError, refused
 
 #: members that are paths whenever they hold text: the control service's (`path`, `folder`,
 #: `pair_path`), and the analysis service's own outputs and folder lists
 PATH_KEYS = ('path', 'folder', 'pair_path', 'paths', 'out', 'target', 'search', 'runs')
 
+#: the folder of what this station records of a person's saves (`station_saves`)
+STATION = 'station'
+#: the folder of the recovery copies, and how the name of each ends (`recovery`)
+RECOVERY = 'recovery'
+RECOVERY_SUFFIX = '.recovery.hforge'
+
+#: every folder and file of the data folder that holds what a person did or set at this station, and
+#: what it is; the last ones are the control service's
+KEPT = {STATION: 'where this station records what a person saved',
+        RECOVERY: 'where work not saved yet is kept',
+        'recipes': 'where this station keeps its own recipes',
+        'report_templates': 'where this station keeps its own report templates',
+        'calibration': "where this station's calibration records are kept",
+        'calibration_policy.json': 'the calibration policy of this station',
+        'sensors': "where this station's sensor library is kept",
+        'channel_table.json': 'the channel table of this station',
+        'laws': 'where the control laws installed at this station are kept',
+        'model_holds': "where this station's register of holds on stored models is kept"}
+#: the folder a control service that simulates keeps the same names in
+SIMULATED = 'simulate'
+
 _LOOKS = re.compile(r'^(?:[/\\~]|\.{1,2}(?:[/\\]|$)|[A-Za-z]:)')
+
+_HALF = re.compile('[\ud800-\udfff]')
 
 
 def roots() -> list[str]:
@@ -59,6 +95,31 @@ def inside_roots(path: str, folders: Sequence[str]) -> bool:
     return False
 
 
+def _as_a_disk_takes_it(part: str) -> str:
+    """One part of a path as every disk takes it: the letters alike in any case, and the dots and
+    spaces at its end, which some disks and some requests leave off, gone."""
+    return part.casefold().rstrip('. \t\r\n')
+
+
+def kept(path: str, folders: Sequence[str]) -> str:
+    """What of a person's at this station `path`, inside one of `folders`, lands in (`KEPT`), in any
+    case of letters and with any dots or spaces after it, since a disk may take them alike; '' for
+    none."""
+    real = os.path.realpath(path)
+    for folder in folders:
+        if not inside_roots(path, [folder]):
+            continue
+        inside = os.path.relpath(real, os.path.realpath(folder))
+        parts = [_as_a_disk_takes_it(part) for part in PurePath(inside).parts]
+        if parts and parts[0] == SIMULATED:
+            parts = parts[1:]
+        if parts and parts[0] in KEPT:
+            return KEPT[parts[0]]
+        if parts and parts[-1].endswith(RECOVERY_SUFFIX):
+            return 'a copy of work not saved yet'
+    return ''
+
+
 def _pieces(text: str) -> list[str]:
     return [p.strip() for p in text.replace(';', '\n').splitlines() if p.strip()]
 
@@ -76,8 +137,16 @@ def _named(value: Any) -> Iterator[str]:
                 yield from _pieces(one)
 
 
+def _no_name(text: str) -> str:
+    """Which character of `text` the name of no file can hold, in words; '' for none: a NUL, or half
+    of a surrogate pair, which is no character of its own and cannot be written."""
+    if '\0' in text:
+        return 'a NUL character'
+    return 'half of a character (a lone surrogate)' if _HALF.search(text) else ''
+
+
 def _like_a_path(text: str) -> bool:
-    if _LOOKS.match(text):
+    if _LOOKS.match(text) or _no_name(text):
         return True
     try:
         return os.path.lexists(text)
@@ -112,11 +181,44 @@ def named_paths(params: Any) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
+def _but_objects(method: str, params: Any) -> Any:
+    """The params of a request without those of an operation that name an object of the project,
+    whatever they are called: they are looked up there, and never read as a path."""
+    if method != 'op.run' or not isinstance(params, Mapping) \
+            or not isinstance(params.get('params'), Mapping):
+        return params
+    from .server import OPERATIONS  # it reads this module
+
+    op = next((op for op in OPERATIONS if op.id == params.get('op')), None)
+    objects = {param.name for param in op.params if param.kinds} if op is not None else set()
+    return {**params, 'params': {key: value for key, value in params['params'].items()
+                                 if key not in objects}}
+
+
+def _kept_refused(which: str, what: str, detail: dict[str, Any]) -> ProtocolError:
+    return refused(f'{which} is {"in the folder " * what.startswith("where")}{what}, '
+                   'which no agent client may name', 'station_folder', detail)
+
+
 def check(method: str, params: Any) -> None:
-    """Refuse (`refused`, reason `path_outside_data_root`) an agent's request that names a file
-    or folder anywhere but inside the data folder."""
+    """Refuse an agent's request that names a file or folder anywhere but inside the data folder
+    (`refused`, reason `path_outside_data_root`), one of a person's there (`station_folder`), or one
+    no file can have (`path_not_valid`)."""
     folders = roots()
-    outside = [(m, p) for m, p in named_paths(params) if not inside_roots(p, folders)]
+    named = named_paths(_but_objects(method, params))
+    for member, path in named:
+        if what := _no_name(path):
+            # shown escaped: the reply is written as text too
+            shown = _HALF.sub(lambda half: ascii(half[0])[1:-1], path.replace('\0', '\\x00'))
+            raise refused(f'{member} ({shown}) holds {what}, which the name of no file or folder '
+                          'can hold.', 'path_not_valid',
+                          {'method': method, 'param': member, 'path': shown})
+    for member, path in named:
+        what = kept(path, folders)
+        if what:
+            raise _kept_refused(f'{member} ({path})', what,
+                                {'method': method, 'param': member, 'path': path})
+    outside = [(m, p) for m, p in named if not inside_roots(p, folders)]
     if not outside:
         return
     member, path = outside[0]
@@ -124,3 +226,24 @@ def check(method: str, params: Any) -> None:
                   f'({folders[0]}); {member} ({path}) is not.', 'path_outside_data_root',
                   {'method': method, 'param': member, 'path': path,
                    'params': list(dict.fromkeys(m for m, _ in outside))})
+
+
+def check_written(path: str) -> None:
+    """Refuse the file or folder an agent's request is about to write at `path`, every ending on it,
+    where that is one of a person's (`station_folder`), or leaves the data folder by a link
+    (`path_outside_data_root`). A place outside the data folder was chosen by the service, since
+    `check` lets an agent name none. A file a person has open or last saved here is refused too
+    (`persons_file`, `station_saves.a_persons`)."""
+    from .station_saves import refuse_a_persons  # it reads this module
+
+    folders = roots()
+    if what := kept(path, folders):
+        raise _kept_refused(f'{path}, the file this would write,', what, {'path': path})
+    named = os.path.abspath(path)
+    if any(named.startswith(os.path.join(as_said, '')) for folder in folders
+           for as_said in (os.path.abspath(folder), os.path.realpath(folder))) \
+            and not inside_roots(named, folders):
+        raise refused(f'{path}, the file this would write, is a link out of the service\'s data '
+                      f'folder ({folders[0]}), where alone an agent client may write',
+                      'path_outside_data_root', {'path': path})
+    refuse_a_persons(path)

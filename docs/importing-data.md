@@ -9,13 +9,18 @@ A reader keeps the file's channel names, units and times. It resamples nothing. 
 settle it says in a note, and what would change the numbers it refuses, naming the file and what is
 wrong.
 
+A damaged file is refused too, wherever the damage shows. Two kinds do not show, because the file is
+still a valid one: a universal file (`.unv`) cut exactly between two datasets reads as a file that
+ends there, so check that everything you exported came in. A byte changed so that it spells another
+valid value is read as that value, so compare checksums where a copy is in doubt.
+
 ## Recordings
 
 | Format | `format` | What you give | Notes |
 |---|---|---|---|
-| Delimited text (`.csv`, `.tsv`, `.txt`) | `delimited` | nothing, or `sample_rate` with no time column | An uneven time column is refused; `uneven='keep'` keeps it as given, gaps included |
+| Delimited text (`.csv`, `.tsv`, `.txt`) | `delimited` | nothing, or `sample_rate` with no time column | An uneven time column is refused. With `uneven='missing'` rows that are not there are missing samples and the record keeps its true length, which is how the app reads a file; `uneven='keep'` keeps the times as given, gaps included. With no time column the rows are taken as evenly sampled, and a note says that missing rows cannot be seen |
 | MATLAB, any variables (`.mat`) | `mat_arrays`, always named | `data`, and `time`, `sample_rate` or `time_step` | Versions 5 to 7.3. `hertzforge.io.mat_arrays.arrays(path)` lists the arrays and their shapes |
-| WAV (`.wav`) | `wav` | `scale`, the value of full scale on each channel, and `units` | Integer and float samples. With no `scale` the values are fractions of full scale and have no unit |
+| WAV (`.wav`) | `wav` | `scale`, the value of full scale on each channel, and `units` | Integer and float samples. With no `scale` the values are fractions of full scale and have no unit. The app asks what full scale reads and takes a number with its unit, such as `50 g`; a number alone is refused |
 | RPC III (`.rsp`, `.drv`, `.tim`) | `rpc3` | nothing | Time histories of 16-bit integers; the variants read and refused are listed below |
 | NI TDMS (`.tdms`) | `tdms` | nothing, or `time` or `sample_rate` where channels carry no timing | Needs `pip install 'hertzforge[tdms]'`. Channels on different clocks come in as separate histories |
 
@@ -50,6 +55,7 @@ A level with no measurement behind it is a table of breakpoints, in a text file 
 |---|---|---|---|
 | ASD: frequency, level, slope in dB per octave | `asd_table` | `Specification` | `hertzforge.io.spectrum_tables.asd_from_text` |
 | SRS: frequency, level, Q | `srs_table` | `ShockSpecification` | `hertzforge.io.spectrum_tables.srs_from_text` |
+| Sine: frequency, then acceleration, velocity or displacement in one column or more | `sine_table` | `SineLevel` | |
 
 ```
 Frequency (Hz), ASD (g²/Hz), Slope (dB/oct)
@@ -66,6 +72,12 @@ A density's unit is a unit squared per hertz: `g²/Hz` or `(m/s²)²/Hz`. Each o
 A text file headed this way is recognized as a table when it has no time column and states no sample
 rate. With either, or with an argument only delimited text takes (`sample_rate=`, `columns=`), it is
 read as channels against time. `format='asd_table'` or `format='delimited'` settles it.
+
+A sine table is an amplitude and not a density: `Frequency (Hz), Acceleration (g peak)`. The unit comes
+from the heading. Peak, RMS or peak to peak comes from the heading, from a line `# Amplitude: rms`, or from
+`amplitude='rms'`, and the level is held as peak. A table that says none of them is held as it was written,
+and its comment says that it is not stated. What each column was taken to be is said on import. A shock
+response spectrum has `SRS` in its heading; one headed only `Acceleration (g)` is read as a sine's.
 
 ## Model Results
 

@@ -1,0 +1,220 @@
+{
+ "model_finder": {
+  "one_drive": {
+   "estimation": {
+    "fs_hz": 8192,
+    "n_pts": 8192
+   },
+   "levels": {
+    "ceiling_percent": 75,
+    "ladder_db": [
+     -18,
+     -12,
+     -9,
+     -6,
+     -3,
+     0
+    ],
+    "burst_frames": 32,
+    "growth_cap_db": 3,
+    "gauge_drop_db": 10,
+    "exposure_budget_s": null
+   },
+   "reference": {
+    "grid": {
+     "fs_hz": 8192,
+     "n_pts": 8192
+    },
+    "tables": [
+     {
+      "label": "control 1",
+      "rows": [
+       {
+        "freq_hz": 10,
+        "psd_g2_hz": 0.0005
+       },
+       {
+        "freq_hz": 80,
+        "slope_db_oct": 3
+       },
+       {
+        "freq_hz": 500,
+        "psd_g2_hz": 0.004
+       },
+       {
+        "freq_hz": 2050,
+        "slope_db_oct": -3
+       }
+      ]
+     }
+    ],
+    "unspecified": "independent"
+   }
+  },
+  "several_drives": {
+   "estimation": {
+    "fs_hz": 12800,
+    "n_pts": 16384
+   },
+   "levels": {
+    "ceiling_percent": 75,
+    "ladder_db": [
+     -18,
+     -12,
+     -9,
+     -6,
+     -3,
+     0
+    ],
+    "burst_frames": 32,
+    "growth_cap_db": 3,
+    "gauge_drop_db": 10,
+    "exposure_budget_s": null
+   },
+   "reference": {
+    "grid": {
+     "fs_hz": 12800,
+     "n_pts": 16384
+    },
+    "tables": [
+     {
+      "label": "control 1",
+      "rows": [
+       {
+        "freq_hz": 10,
+        "psd_g2_hz": 0.0005
+       },
+       {
+        "freq_hz": 80,
+        "slope_db_oct": 3
+       },
+       {
+        "freq_hz": 500,
+        "psd_g2_hz": 0.004
+       },
+       {
+        "freq_hz": 2050,
+        "slope_db_oct": -3
+       }
+      ]
+     }
+    ],
+    "unspecified": "independent"
+   }
+  }
+ },
+ "random": {
+  "profile": {
+   "breakpoints": [
+    {
+     "freq_hz": 20,
+     "psd_g2_hz": 0.01
+    },
+    {
+     "freq_hz": 80,
+     "slope_db_oct": 3
+    },
+    {
+     "freq_hz": 350,
+     "psd_g2_hz": 0.04
+    },
+    {
+     "freq_hz": 2000,
+     "slope_db_oct": -3
+    }
+   ],
+   "alarm_db": [
+    3,
+    3
+   ],
+   "abort_db": [
+    6,
+    6
+   ]
+  },
+  "acquisition": {
+   "fs_hz": 8192,
+   "n_pts": 2048,
+   "n_avg": 4
+  }
+ },
+ "mixed": {
+  "floor": [
+   {
+    "freq_hz": 20,
+    "psd_g2_hz": 0.01
+   },
+   {
+    "freq_hz": 80,
+    "slope_db_oct": 3
+   },
+   {
+    "freq_hz": 350,
+    "psd_g2_hz": 0.04
+   },
+   {
+    "freq_hz": 2000,
+    "slope_db_oct": -3
+   }
+  ],
+  "acquisition": {
+   "fs_hz": 8192,
+   "n_pts": 16384,
+   "n_avg": 4,
+   "tick_ms": 10
+  }
+ },
+ "twr": {
+  "identification": {
+   "excitation": "random",
+   "drive_vrms": 0.05,
+   "duration_s": 4,
+   "nfft": 2048,
+   "band_hz": [
+    20,
+    2000
+   ],
+   "min_mean_coherence": 0.8,
+   "review": true
+  }
+ },
+ "mimo_random": {
+  "reference": {
+   "grid": {
+    "fs_hz": 12800,
+    "n_pts": 8192
+   },
+   "tables": [
+    {
+     "label": "control 1",
+     "rows": [
+      {
+       "freq_hz": 20,
+       "psd_g2_hz": 0.001
+      },
+      {
+       "freq_hz": 80,
+       "slope_db_oct": 3
+      },
+      {
+       "freq_hz": 500,
+       "psd_g2_hz": 0.004
+      },
+      {
+       "freq_hz": 1000,
+       "slope_db_oct": -3
+      }
+     ]
+    }
+   ]
+  },
+  "estimation": {
+   "fs_hz": 12800,
+   "n_pts": 8192,
+   "frames_per_loop": 8,
+   "window": "hann",
+   "overlap": 0.5,
+   "memory_loops": 4
+  }
+ }
+}

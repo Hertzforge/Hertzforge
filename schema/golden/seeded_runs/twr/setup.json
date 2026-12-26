@@ -1,11 +1,11 @@
 {
   "config": {
-    "title": "Seeded TWR",
+    "title": "Field Record, not issued",
     "operator": "Operator",
     "article": "Bracket",
     "notes": "a seeded setup",
     "specification": {
-      "document": "Example procedure",
+      "document": "Field Record, not issued",
       "clause": "3.1"
     },
     "record": {

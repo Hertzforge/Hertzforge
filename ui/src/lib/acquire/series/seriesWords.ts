@@ -6,7 +6,7 @@
 
 import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm, SeriesVerb } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
-import { sentence, type Mark } from '../model/model';
+import { change, sentence, type Mark } from '../model/model';
 
 /** The service's reason on a hardware station, word for word (`series_simulator_only`). */
 export const SIMULATOR_ONLY = 'A series runs on the simulator only, and a hardware station is selected.';
@@ -366,7 +366,7 @@ export function verdictWords(v: unknown): { name: string; mark: Mark; word: stri
 export const hasFound = (saw: Record<string, unknown> | null | undefined): boolean => ['checked', 'completed', 'ended', 'predicted', 'tailored', 'model'].includes(str(saw?.outcome));
 
 /** A share of the response, as a person says it: 0.163 is 16.3 percent. */
-export const share = (v: unknown): string => (typeof v === 'number' ? `${formatNumber(v * 100, 3)}%` : '-');
+export const share = (v: unknown): string => (typeof v === 'number' ? change(v) : '-');
 
 /** A folder by its own name. */
 export const folderName = (path: unknown): string => str(path).split(/[/\\]/).filter(Boolean).at(-1) ?? '';

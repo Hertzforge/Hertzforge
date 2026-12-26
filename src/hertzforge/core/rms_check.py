@@ -1,7 +1,7 @@
 """The rms check: the rms a spectrum carries beside the rms of the record
 it was computed from.
 
-The area under an autospectral density is the mean square of the record
+The area under a power spectral density is the mean square of the record
 it came from (Parseval's theorem), so the square root of the sum of its
 lines, each times the line spacing, should come back to the rms of the
 time history. It is the cheapest check there is on a spectral
@@ -62,6 +62,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+from .ranges import low_to_high
+from .wording import count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .averaging import Averaging
@@ -411,12 +414,12 @@ def rms_check(frequencies: ArrayLike, values: ArrayLike,
     with np.errstate(invalid='ignore'):
         unused = int(np.sum(~(np.isfinite(density) & (density >= 0.0))))
     if unused:
-        notes.append(f'{_count(unused, "line")} of the spectrum '
+        notes.append(f'{count_of(unused, "line")} of the spectrum '
                      f'{"is" if unused == 1 else "are"} not finite or below '
                      'zero, and left out of its area')
     _kept, dropped = _finite(pooled)
     if dropped:
-        notes.append(f'{_count(dropped, "sample")} of the record '
+        notes.append(f'{count_of(dropped, "sample")} of the record '
                      f'{"is" if dropped == 1 else "are"} not finite, and '
                      'left out of its rms')
     return RmsCheck(
@@ -426,11 +429,6 @@ def rms_check(frequencies: ArrayLike, values: ArrayLike,
         threshold_db=float(threshold_db), lines=int(f.size),
         spacing=float(spacing), samples=count, window=name,
         noise_bandwidth=bandwidth, notes=tuple(notes))
-
-
-def _count(n: int, noun: str) -> str:
-    """`n` and `noun`, the noun plural unless `n` is one."""
-    return f'{n} {noun}' if n == 1 else f'{n} {noun}s'
 
 
 def _level(frame: np.ndarray, detrend: str) -> np.ndarray:
@@ -556,7 +554,7 @@ def _coverage(frequencies: np.ndarray, rate: float) -> str | None:
     if (frequencies[0] <= 0.5 * spacing
             and frequencies[-1] >= top - 0.5 * spacing * (1.0 + 1e-9)):
         return None
-    return (f'its lines run {frequencies[0]:g} to {frequencies[-1]:g} Hz '
+    return (f'its lines run {low_to_high(frequencies[0], frequencies[-1]):g} Hz '
             f'of the 0 to {top:g} Hz the record holds')
 
 

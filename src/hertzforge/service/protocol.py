@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError
@@ -12,7 +14,7 @@ PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
 #: the interface version in `hello`, major.minor: the minor raised for an additive change, the
 #: major for a breaking one (`schema/PROTOCOL.md`, "Interface Version")
-INTERFACE = '1.4'
+INTERFACE = '1.6'
 
 try:
     VERSION = _version('hertzforge')
@@ -42,10 +44,17 @@ class ProtocolError(Exception):
         self.detail: dict[str, Any] | None = detail
 
 
-def bad_request(message: str) -> ProtocolError:
+def of_param(*names: str) -> dict[str, Any]:
+    """The `detail` of an error about these params of an operation: `param`, the one to change,
+    and `params`, all of them where there are several ways on. The message a person reads calls
+    each by its label."""
+    return {'param': names[0], **({'params': list(names)} if len(names) > 1 else {})}
+
+
+def bad_request(message: str, detail: dict[str, Any] | None = None) -> ProtocolError:
     """An error for a request whose method exists but whose params are
-    wrong."""
-    return ProtocolError('bad_request', message)
+    wrong; `detail` says which for a program (`of_param`)."""
+    return ProtocolError('bad_request', message, detail=detail)
 
 
 def not_found(message: str) -> ProtocolError:
@@ -67,7 +76,8 @@ def core_refusals() -> Iterator[None]:
     """Refuse, in its own words, a ValueError or an OSError the block raises.
 
     A ValueError is how the core says a request cannot be carried out, its
-    message naming the cause, so the user reads that message. An OSError is
+    message naming the cause, so the user reads that message; one that asks for
+    a value names it (`core.wording.Needs`), and `detail` carries the name. An OSError is
     a file or folder that is not there or cannot be read or written: the
     user's own input, refused in the operating system's words with the path
     after them. Any other exception passes on: the server logs it and
@@ -77,10 +87,23 @@ def core_refusals() -> Iterator[None]:
     try:
         yield
     except ValueError as error:
-        raise refused(str(error)) from None
+        asked = getattr(error, 'params', ())
+        raise refused(str(error), detail=of_param(*asked) if asked else None) from None
     except OSError as error:
         where = f': {error.filename}' if error.filename else ''
-        raise refused(f'{error.strerror or error}{where}') from None
+        away = no_folder(error)
+        raise refused(f'{away} ({error.strerror})' if away
+                      else f'{error.strerror or error}{where}') from None
+
+
+def no_folder(error: OSError) -> str | None:
+    """What a write to a folder that is not there says, naming the folder; None of another error."""
+    if error.errno != errno.ENOENT or not error.filename:
+        return None
+    folder = os.path.dirname(os.path.abspath(os.fspath(error.filename)))
+    if os.path.isdir(folder):
+        return None
+    return f'There is no folder {folder}: make it first, or choose another'
 
 
 def refusing(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

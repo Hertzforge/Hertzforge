@@ -214,12 +214,12 @@ impl Reading {
 
 fn word(v: Verdict) -> &'static str {
     match v {
-        Verdict::Current => "current",
-        Verdict::Drifted => "drifted",
-        Verdict::Changed => "changed",
-        Verdict::NotJudgedSetup => "not judged, setup",
-        Verdict::NotJudgedBurst => "not judged, burst",
-        Verdict::ComparedOnly => "compared only",
+        Verdict::Current => "Current",
+        Verdict::Drifted => "Drifted",
+        Verdict::Changed => "Changed",
+        Verdict::NotJudgedSetup => "Not Judged (Setup)",
+        Verdict::NotJudgedBurst => "Not Judged (Burst)",
+        Verdict::ComparedOnly => "Compared Only",
     }
 }
 
@@ -1462,7 +1462,7 @@ mod tests {
         };
         assert_eq!(h.waiting(), Some("acknowledge"));
         assert_eq!(h.because().unwrap().0[0].0, "resonance");
-        assert!(out.message.contains("it would have read changed"));
+        assert!(out.message.contains("it would have read Changed"));
         // Whatever the alarms say.
         let mut h = hold(Mode::Step, SetupState::Partial);
         let r = Reading { alarms: NONE, ..r };
@@ -1618,8 +1618,8 @@ mod tests {
         let out = h.taken(true).unwrap();
         assert_eq!(h.mode().0, Mode::StartAtLevel);
         let note = out.action.note.unwrap();
-        assert!(note.contains("measured this reads drifted"), "{note}");
-        assert!(note.contains("(entry 3 of the ledger) current"), "{note}");
+        assert!(note.contains("measured this reads Drifted"), "{note}");
+        assert!(note.contains("(entry 3 of the ledger) Current"), "{note}");
         // After a run nothing is new, so nothing is stored again.
         let mut h: Hold<u8> = Hold::new(Mode::Compare, SetupState::Same, true);
         h.begun_after();

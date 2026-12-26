@@ -1,0 +1,72 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "specify.issued_replays",
+ "version": 1,
+ "title": "Issued specification replays",
+ "summary": "Whether an issued specification can be made again: it and its derivation are what the service life lists, and every recorded operation, run again on copies, gives what was recorded. A step recorded by hand cannot be run again and is listed as not checked. One only a person may take is not judged for an agent.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "project_file",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "derivation": ""
+ },
+ "neutral": [
+  "derivation"
+ ],
+ "operations": [
+  {
+   "op": "derivation_replays",
+   "params": {
+    "derivation": "$derivation"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "issued",
+   "measure": "issued",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "The derivation is issued."
+  },
+  {
+   "id": "as_issued",
+   "measure": "as_issued",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "The specification and the derivation are as they were issued."
+  },
+  {
+   "id": "matches",
+   "measure": "matches",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "Every input is as it was read, and every step gives what was recorded."
+  },
+  {
+   "id": "step",
+   "measure": "as_recorded",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "step"
+   ],
+   "text": "The step gives what was recorded.",
+   "optional": true
+  }
+ ]
+}

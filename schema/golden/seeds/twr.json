@@ -1,11 +1,11 @@
 {
  "config": {
-  "title": "Seeded TWR",
+  "title": "Field Record, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-   "document": "Example procedure",
+   "document": "Field Record, not issued",
    "clause": "3.1"
   },
   "record": {
@@ -170,7 +170,16 @@
  },
  "answer": {
   "module": "twr",
-  "sets": [],
+  "sets": [
+   {
+    "path": "title",
+    "value": "Field Record, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Field Record, not issued"
+   }
+  ],
   "protective": [],
   "imports": [
    {
@@ -191,7 +200,92 @@
    "kind": "seed",
    "object": "Field Record",
    "checksum": "c0715efb9e083d735a7013ee82f7af033734ef94726ead5ac6e0d36cfec2d4c9",
-   "fills": "the reference"
+   "fills": "the reference",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Field Record\", a time history that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "notes",
+    "prep.detrend",
+    "prep.highpass_hz",
+    "prep.taper_frac",
+    "reference.path",
+    "reference.sha256",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.fs_hz",
+    "adaptation.during_playback",
+    "article",
+    "control.alignment_frames",
+    "control.law.id",
+    "control.law.params",
+    "correction.band_hz",
+    "correction.min_band_energy",
+    "correction.ref_floor_db",
+    "feasibility.disp_pkpk_in",
+    "feasibility.kinematics_hp_hz",
+    "feasibility.peak_accel",
+    "feasibility.peak_velocity_ips",
+    "identification.band_hz",
+    "identification.duration_s",
+    "identification.excitation",
+    "identification.nfft",
+    "inverse.tikhonov_floor",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "pads.post",
+    "pads.pre",
+    "prep.auto_resample",
+    "prep.scale",
+    "record.streams",
+    "run.count",
+    "run.duration_s",
+    "run.schedule",
+    "schedule.levels_db",
+    "schedule.mode",
+    "section.len",
+    "section.start",
+    "specification.clause"
+   ],
+   "never": [
+    "control.first_drive_ratio",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_bin_rise_db",
+    "control.max_peak_rise_db",
+    "identification.drive_vrms",
+    "identification.min_mean_coherence",
+    "identification.review",
+    "inverse.coherence_floor",
+    "limits.divergence_plays",
+    "limits.divergence_rise_frac",
+    "limits.drive_clip_vpk",
+    "limits.drive_vpk_ceiling",
+    "limits.drive_vrms_limit",
+    "limits.envelope_abort_frac",
+    "limits.envelope_alarm_frac",
+    "limits.envelope_debounce_samples",
+    "limits.response_rms_limit",
+    "schedule.gate_pct",
+    "schedule.max_iterations",
+    "schedule.on_gate_fail"
+   ]
   }
  }
 }

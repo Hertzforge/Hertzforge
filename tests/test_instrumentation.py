@@ -252,6 +252,40 @@ def test_no_sensors_or_too_few_places_is_refused():
         ins.effective_independence(blocks, 10, 1)
 
 
+def test_modes_no_place_can_tell_apart_are_said_and_sensors_not_asked_for():
+    """Two of six modes move only a structure that no sensor may go on, so on the places
+    offered they are sums of the others. Fewer sensors plan for fewer modes and are accepted;
+    more plan for all six, and the refusal says that more sensors are no remedy."""
+    rng = np.random.default_rng(3)
+    blocks = rng.standard_normal((20, 3, 6))
+    blocks[:, :, 4] = 2.0 * blocks[:, :, 1]
+    blocks[:, :, 5] = blocks[:, :, 0] - blocks[:, :, 2]
+    assert len(ins.effective_independence(blocks, 0, 4, axes=(0, 1, 2)).planned) == 4
+    for sensors in ({'triaxial': 2}, {'triaxial': 6}, {'triaxial': 1, 'uniaxial': 4}):
+        with pytest.raises(ValueError) as refusal:
+            ins.effective_independence(blocks, **{'uniaxial': 0, **sensors}, axes=(0, 1, 2))
+        said = str(refusal.value)
+        assert '6 modes are planned for' in said and 'only 4 shapes independent to 1%' in said
+        assert '5 as 2; 6 as 1, 3.' in said
+        assert 'offer places elsewhere' in said and 'fewer modes' in said
+        assert 'add sensors' not in said
+    # a difference no calibrated sensor could measure is not one the places show
+    blocks[:, :, 4] += 1e-5 * rng.standard_normal((20, 3))
+    with pytest.raises(ValueError, match='only 4 shapes'):
+        ins.effective_independence(blocks, 6, 0)
+
+
+def test_sensors_are_asked_for_only_where_all_the_places_can_separate_the_modes():
+    """Three modes and two tri-axial places, of which each sees one direction of the motion."""
+    blocks = np.zeros((3, 3, 3))
+    for k in range(3):
+        blocks[k, 2, k] = 1.0
+    with pytest.raises(ValueError, match='all the places offered together can separate them: '
+                                         'add sensors'):
+        ins.effective_independence(blocks, 2, 0)
+    assert ins.effective_independence(blocks, 3, 0).triaxial == [0, 1, 2]
+
+
 def test_many_candidates_are_thinned_in_batches_and_finished_one_at_a_time():
     rng = np.random.default_rng(5)
     blocks = rng.normal(size=(3000, 3, 6))

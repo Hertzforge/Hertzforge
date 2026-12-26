@@ -106,7 +106,7 @@
   "views": [
    {
     "view": "spectrum",
-    "title": "Pulse 1",
+    "title": "Control, channel 1",
     "x": {
      "label": "Time",
      "unit": "s",
@@ -318,7 +318,7 @@
    },
    {
     "view": "spectrum",
-    "title": "Pulse 2",
+    "title": "Control, channel 2",
     "x": {
      "label": "Time",
      "unit": "s",

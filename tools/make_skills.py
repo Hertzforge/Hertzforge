@@ -4,7 +4,7 @@
     python tools/make_skills.py --check    exit 1, naming each file, when one is stale
 
 The seat levels, the method classes, the methods each level opens, the refusal reasons an
-agent client can meet and the modules' verbs are read from the protocol description
+agent client can meet, the modules' verbs and the Specify operations by stage are read from the protocol description
 (`schema/interface.json`); the built-in recipes from the package's recipe files. What each
 level, class and reason means to an agent, and what it does on each reason, is written here,
 once: a reason, class or level the description has and this file does not (or the other way)
@@ -184,6 +184,12 @@ REASONS: dict[str, tuple[str, str]] = {
         'are refused until it settles.'),
         ('Do not send the start again. Wait a few seconds, read the module\'s state, then go '
         'on.')),
+    'station_folder': (
+        ('A path you sent is in what a person did or set at the station (saves, recovery copies, '
+        'recipes, report templates, calibration, sensors, the channel table, laws, the '
+        'holds on stored models); `detail.param` names it.'),
+        ('Use another folder inside the data folder. Never reach these by a link or another '
+        'spelling.')),
     'stop_condition': (
         ('A stop condition of your hand-off was met (a warning, or a run at a review hold); '
         '`session.state` shows it in `suspended`.'),
@@ -204,6 +210,7 @@ SKILL_FILES: dict[str, tuple[str, ...]] = {
     'hertzforge-approved-run': ('refusals', 'modules'),
     'hertzforge-series': ('refusals',),
     'hertzforge-run-analysis': ('analysis-methods', 'recipes'),
+    'hertzforge-specify': ('specify-operations', 'analysis-methods', 'recipes'),
 }
 
 
@@ -355,13 +362,91 @@ def analysis_methods(interface: Mapping[str, Any]) -> str:
     return ''.join(lines)
 
 
+def _specify_param(param: Mapping[str, Any]) -> str:
+    """One param of a form in a line: name, type, unit, what it takes, default and label."""
+    source = str(param.get('options_from', ''))
+    if source.startswith('objects:'):
+        takes = 'the name of an object: ' + ' or '.join(
+            _code(k) for k in source[8:].split('|'))
+    elif param.get('options'):
+        takes = 'one of ' + ', '.join(
+            _code(str(o['value']) or "''") for o in param['options'])
+    else:
+        takes = param['type']
+    if param.get('unit') and 'reads' not in param:
+        takes += f', in {param["unit"]}'
+    given = 'required' if 'default' not in param else (
+        f'default {_code(json.dumps(param["default"], ensure_ascii=False))}')
+    line = f'- {_code(param["name"])} ({takes}; {given}): {param["label"]}.'
+    if param.get('reads'):
+        line += f' Units: {param["reads"]}.'
+    if param.get('suggest'):
+        line += f' Suggested by {_code(param["suggest"])}.'
+    return line + '\n'
+
+
+def specify_operations(interface: Mapping[str, Any]) -> str:
+    """The Specify operations: which are offered at each stage, then each one's params."""
+    analysis = interface['analysis']
+    specify = analysis['specify']
+    levels_of = {op['id']: op['min_level'] for op in analysis['operations']}
+    lines = [HEADER, '# Specify Operations by Stage\n\n',
+             ('Each runs through `op.run` with `{"op":"<id>","params":{...}}`. A param with a '
+              'default may be left out. A param that takes the name of an object takes the name '
+              'of one in the open project, of the kind given. Run the operations at the level '
+              'shown or above. Never call one marked a person\'s alone.\n\nType every physical '
+              'quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare '
+              'number of acceleration, velocity, length, force or mass is read in the project\'s '
+              'display unit, not in SI: g, in/s, in, lbf and slinch unless `units.system` has set '
+              'another system, and `project.derivation_status` says which in `units`. Each param '
+              'says how it reads a bare number. Every answer ends with *Values as understood*: '
+              'read it before you go on.\n\nGive `derivation` on every operation that has it: '
+              'without it an agent is refused `needs_derivation`.\n\n## Kinds of Event\n\n')]
+    lines += [f'- {_code(k["kind"])}: specified by {k["specified_by"]}.\n'
+              for k in specify['kinds']]
+    lines.append(
+        '\n## At Any Stage\n\n'
+        f'- {_code("project.derivation_stages")}: where a derivation stands, a table for a screen; '
+        f'{_code("project.derivation_status")} gives the same as data.\n'
+        f'- {_code("project.run_all_stages")} '
+        f'(level {levels_of["project.run_all_stages"]}): runs the stages in order with the '
+        'suggested values, and stops with its reason where a person or a choice is needed. It '
+        'never accepts and never issues.\n')
+    for number, stage in enumerate(specify['stages'], 1):
+        lines.append(f'\n## Stage {number}, {stage["label"]} ({_code(stage["stage"])})\n\n')
+        for op in stage['operations']:
+            level = levels_of[op['id']]
+            who = 'a person\'s alone' if level is None else f'level {level}'
+            kinds = f'; for {", ".join(op["kinds"])}' if op.get('kinds') else ''
+            lines.append(f'- {_code(op["id"])} ({who}{kinds})\n')
+    lines.append('\n## The Operations\n')
+    for op in sorted(specify['operations'], key=lambda each: each['id']):
+        level = levels_of[op['id']]
+        lines.append(f'\n### {_code(op["id"])}\n\n{op["title"]}. {op["summary"]}\n\n')
+        if level is None:
+            lines.append('**A person\'s alone. Never call it.**\n')
+            continue
+        lines += [_specify_param(param) for param in op['params']]
+        if op.get('commits'):
+            lines.append(f'\nIt only shows what it would make until {_code(op["commits"])} is '
+                         'true.\n')
+        if op.get('previews'):
+            lines.append('\nIt previews: `"preview": true` beside `params` shows the result and '
+                         'changes nothing.\n')
+    return ''.join(lines)
+
+
 def recipes(found: Sequence[Mapping[str, Any]]) -> str:
     """The built-in recipes: id, version, status, title, summary, inputs and parameters."""
     lines = [HEADER, '# Built-in Recipes\n\n',
-             ('Each is run with `recipe.run` by `id` and `version`, on a run folder. A lab may '
-             'have saved more: `recipe.list` gives them all.\n')]
+             ('Each is run with `recipe.run` by `id` and `version`, on a run folder, '
+             'or, for one that judges a derivation, on a project: its file as `run`, or no '
+             '`run` for the project open on the connection. A lab may have saved more: '
+             '`recipe.list` gives them all.\n')]
     for recipe in sorted(found, key=lambda r: (r['id'], r['version'])):
-        inputs = ', '.join(_code(i['name']) for i in recipe.get('inputs') or ()) or 'none'
+        inputs = ', '.join(_code(i['name']) + (
+            ' (a project)' if i.get('kind') == 'project_file' else '')
+            for i in recipe.get('inputs') or ()) or 'none'
         params = ', '.join(_code(p) for p in recipe.get('parameters') or {}) or 'none'
         lines.append(f'\n## {_code(recipe["id"])}, version {recipe["version"]}\n\n')
         lines.append(f'{recipe["title"]}. Status {_code(recipe["status"])}.')
@@ -384,6 +469,7 @@ def render(interface: Mapping[str, Any],
     makers = {'levels': lambda: levels(interface), 'refusals': lambda: refusals(interface),
               'methods': lambda: methods(interface), 'modules': lambda: modules(interface),
               'analysis-methods': lambda: analysis_methods(interface),
+              'specify-operations': lambda: specify_operations(interface),
               'recipes': lambda: recipes(builtin)}
     made = {kind: make() for kind, make in makers.items()}
     return {f'{skill}/references/{kind}.md': made[kind]

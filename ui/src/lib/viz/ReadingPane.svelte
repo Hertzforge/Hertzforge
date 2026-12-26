@@ -1,35 +1,45 @@
 <script lang="ts">
 	/**
 	 * Named values with a status each. `list` stacks rows (side panels); `strip` lays them out as
-	 * tiles under a chart. Status shows as symbol and word as well as color.
+	 * tiles under a chart, all of one size. Status shows as symbol and word as well as color; a value
+	 * that is only information has none, so no mark stands on it unexplained.
 	 */
 	import type { ReadingView } from '$lib/protocol/types';
 	import { formatNumber } from './format';
+	import { shownRows } from './readingRows';
 	import StatusMark from './StatusMark.svelte';
 
 	interface Props {
 		view: ReadingView;
 		layout?: 'list' | 'strip';
 		showTitle?: boolean;
+		/** Every label whole, over as many lines as it takes. */
+		uncut?: boolean;
 	}
 
-	let { view, layout = 'list', showTitle = true }: Props = $props();
+	let { view, layout = 'list', showTitle = true, uncut = false }: Props = $props();
 
 	function valueText(v: number | string | null): string {
 		return v === null ? '-' : typeof v === 'number' ? formatNumber(v, 4) : v;
 	}
+	/** A number, or one written out ("1,234", "12 of 40"): it takes the figures' typeface, and words do not. */
+	const isNumber = (v: number | string | null) => typeof v !== 'string' || !/\p{L}{3,}/u.test(v);
 </script>
 
-<section class="reading {layout}" data-testid="view-reading" aria-label={view.title}>
+<section class="reading {layout}" class:uncut data-testid="view-reading" aria-label={view.title}>
 	{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
 	<dl>
-		{#each view.rows as row, i (row.label + i)}
-			<div class="row {row.status}" class:long={typeof row.value === 'string' && row.value.length > 24} data-testid="reading-row-{row.label}">
-				<dt title={row.label}>{row.label}</dt>
+		{#each shownRows(view.rows) as row, i (i)}
+			<div class="row {row.status}" class:several={!!row.each || typeof row.value === 'string' && row.value.length > 60} class:long={!!row.each || typeof row.value === 'string' && row.value.length > 24} data-testid="reading-row-{row.label}">
+				<dt title={row.label}>{row.label}{#if row.each && row.each.length > 1}, {row.each.length} of {row.of ?? 'them'}{/if}</dt>
 				<dd>
-					<span class="value num">{valueText(row.value)}</span>{#if row.unit}<span class="unit">{row.unit}</span>{/if}
+					{#if row.each}
+						<ul>{#each row.each as one, k (k)}<li>{one.value}{#if one.times > 1} <span class="times">({one.times} times)</span>{/if}</li>{/each}</ul>
+					{:else}
+					<span class="value" class:num={isNumber(row.value)}>{valueText(row.value)}</span>{#if row.unit}<span class="unit">{row.unit}</span>{/if}
+					{/if}
 				</dd>
-				<dd class="status"><StatusMark status={row.status} /></dd>
+				{#if row.status !== 'info'}<dd class="status"><StatusMark status={row.status} /></dd>{/if}
 			</div>
 		{/each}
 	</dl>
@@ -56,6 +66,25 @@
 
 	.value {
 		color: var(--text-1);
+	}
+
+	ul {
+		margin: 0;
+		padding-left: 1.2em;
+		font-size: var(--text-sm);
+	}
+
+	li + li {
+		margin-top: 3px;
+	}
+
+	.times {
+		color: var(--text-3);
+	}
+
+	/* a sentence, or several, take the width of the strip, to be read as lines and not as a column */
+	.strip .row.several {
+		grid-column: 1 / -1;
 	}
 
 	.unit {
@@ -124,7 +153,7 @@
 	/* Strip: tiles */
 	.strip dl {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
 		gap: 6px;
 	}
 
@@ -147,6 +176,17 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.strip.uncut dl {
+		grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+	}
+
+	.strip.uncut dt {
+		white-space: normal;
+		overflow: visible;
+		text-overflow: clip;
+		overflow-wrap: anywhere;
 	}
 
 	.strip .status {

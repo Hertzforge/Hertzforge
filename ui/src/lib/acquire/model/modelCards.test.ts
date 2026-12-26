@@ -58,7 +58,7 @@ describe('a hold nobody has answered', () => {
 		};
 		expect(beside('step')).toMatch(/2 Open Holds.*the next run from a stored model on this setup stops for a person/);
 		expect(beside('step')).not.toContain('This run is not held');
-		expect(beside('compare')).toContain('This run is not held');
+		expect(beside('compare')).toContain('This run is not held. The next run that starts from a stored model will be');
 		const ending = screen({ open_holds: two, state: 'running', phase: 'full_level' });
 		expect(text(render(ModelRun, { props: { model: ending.model } }).body)).not.toMatch(/before you start/);
 		expect(screen({ open_holds: two, model: copy({ mode: 'step' }) }).model.besideStart).toEqual([]);
@@ -118,7 +118,7 @@ describe('Compare on a changed article', () => {
 	};
 
 	it('shows the number a verdict was decided on wherever one number stands beside it', () => {
-		for (const [c, shown, not] of [[split('changed', 0.0592, 0.104), '10.40%', '5.92%'], [split('drifted', 0.0321, 0.0598), '5.98%', '3.21%']] as const) {
+		for (const [c, shown, not] of [[split('changed', 0.0592, 0.104), '10.4%', '5.9%'], [split('drifted', 0.0321, 0.0598), '6.0%', '3.2%']] as const) {
 			const m = copy({ checks: [c], mode: 'step', mode_in_force: 'step', waiting: 'acknowledge' });
 			const entry = { ...HOLD, verdict: c.verdict, decided: c.decided, worst_third_octave: c.reading!.worst_third_octave };
 			const said = [
@@ -135,15 +135,21 @@ describe('Compare on a changed article', () => {
 				expect(s).not.toContain(not);
 			}
 			// The words of the reason dialog: the number, then the gates it is on the right side of.
-			expect(said[0]).toMatch(/channel 2.* 400 Hz\. Under 5% reads Current, over 10% reads Changed\.$/);
+			expect(said[0]).toMatch(/channel 2.* 400 Hz\. Under 5\.0% reads Current, over 10\.0% reads Changed\.$/);
 		}
 	});
 
 	it('says what decided when the number alone would read otherwise', () => {
-		expect(differsWords(split('changed', 0.02, 0.03, 'resonance'))).toMatch(/by 3\.00%.* and a resonance came or went, which reads Changed at any difference\./);
-		expect(differsWords(split('drifted', 0.02, 0.03, 'gauge_not_judged'))).toMatch(/by 3\.00%.* and a gauge could not be judged, so it does not read Current\./);
+		expect(differsWords(split('changed', 0.02, 0.03, 'resonance'))).toMatch(/by 3\.0%.* and a resonance came or went, which reads Changed at any difference\./);
+		expect(differsWords(split('drifted', 0.02, 0.03, 'gauge_not_judged'))).toMatch(/by 3\.0%.* and a gauge could not be judged, so it does not read Current\./);
 		const run = copy({ checks: [split('changed', 0.02, 0.03, 'resonance')], mode: 'step', mode_in_force: 'step' });
-		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.00%/);
+		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.0%/);
+	});
+
+	it('names no check burst in Compare, which plays none', () => {
+		const said = (mode: 'compare' | 'step') => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [{ ...split('drifted', 0.02, 0.03), verdict: 'not_judged_burst' }], mode, mode_in_force: mode }) }).model } }).body);
+		expect(said('compare')).toMatch(/Not Judged(?! \(Burst\))/);
+		expect(said('step')).toContain('Not Judged (Burst)');
 	});
 
 	it('is not called held while its check still plays', () => {
@@ -288,6 +294,16 @@ describe('choosing the model', () => {
 		expect(text(html)).not.toMatch(/low-level|low level/);
 	});
 
+	it('asks for the design in the words of the form when nothing could be compared without it', () => {
+		const refusal = { reason: 'bad_params', message: 'A model names its design: give "identity.design.name", or the test article\'s name in the setup.' };
+		const modes = { ...PREVIEW.modes, step: { allowed: false, refusal } };
+		const { model } = choosing({ comparison: null, modes } as never);
+		model.draft.identity.design = '';
+		const out = text(render(ModelSource, { props: { model } }).body);
+		expect(out).toMatch(/Not compared yet\. Name the article's design.*Then compare again\./);
+		expect(out).not.toContain('identity.design');
+	});
+
 	it('says first, and in the form\'s words, why the model cannot stand in', () => {
 		const c = structuredClone(PREVIEW.comparison!);
 		c.cannot_stand_in_because = ['the design differs'];
@@ -295,6 +311,47 @@ describe('choosing the model', () => {
 		const html = render(ModelSource, { props: { model: choosing({ comparison: c }).model } }).body;
 		expect(html.indexOf('model-would-refuse')).toBeGreaterThan(-1);
 		expect(html.indexOf('model-would-refuse')).toBeLessThan(html.indexOf('data-testid="model-compare-again"'));
+	});
+
+	it('says that a channel has no place, whose it is and what to do, and never one role against the same', () => {
+		const row = (channel: number, label: string, has_place: boolean) => ({ channel, label, has_place });
+		const table = [{ index: 1, enabled: true, role: 'control', description: 'Base' }];
+		const c = structuredClone(PREVIEW.comparison!);
+		c.cannot_stand_in_because = ["the model's channel 1 (Base) has no match in this test"];
+		c.identity.only_in_model = [row(1, 'Base', false), row(3, 'Shaker', false)];
+		c.identity.only_in_test = [row(1, 'Base', true)];
+		expect(refusedWords(c, table, true)).toMatch(/^The model was stored with no whole place for Base, Shaker, .*measure the model again\.$/);
+		c.identity.only_in_model = [row(1, 'Base', true)];
+		c.identity.only_in_test = [row(1, 'Base', false)];
+		expect(refusedWords(c, table, true)).toMatch(/^This test has no whole place for Base\. Give each channel a node and direction/);
+		c.identity.only_in_test = [row(1, 'Base', true)];
+		expect(refusedWords(c, table, true)).toMatch(/^The model's Base is at another node or direction/);
+	});
+
+	it('says that the model was measured at another sample rate, before the run and beside a change it can explain', () => {
+		const rate = { part: 'station', name: 'sample_rate', outcome: 'differs' as const, model: '4096 Hz', test: '8192 Hz' };
+		const c = structuredClone(PREVIEW.comparison!);
+		const said = /measured at 4096 Hz and this test samples at 8192 Hz/;
+		const before = () => text(render(ModelSource, { props: { model: choosing({ comparison: c }).model } }).body);
+		expect(before()).not.toMatch(said);
+		c.identity.differences = [rate];
+		expect(before()).toMatch(said);
+		expect(before()).toMatch(/Station: sample rate/);
+		const m = copy();
+		const last = m.checks.at(-1)!;
+		last.verdict = 'changed';
+		m.identity.differences = [rate];
+		expect(text(render(ModelCheck, { props: { model: screen({ state: 'running', phase: 'model_check', model: m }).model } }).body)).toMatch(said);
+	});
+
+	it('says before the run that a model with under half of the lines gives no verdict', () => {
+		const shown = (known: number) => {
+			const c = structuredClone(PREVIEW.comparison!);
+			c.lines = { known, band: 496 };
+			return text(render(ModelSource, { props: { model: choosing({ comparison: c }).model } }).body);
+		};
+		expect(shown(244)).toMatch(/244 of the test's 496 lines\. A check needs half of them for a verdict, so it would read Not Judged/);
+		expect(shown(248)).not.toMatch(/needs half/);
 	});
 
 	it('asks for the serial number, not for a declaration, when the unit is not known', () => {

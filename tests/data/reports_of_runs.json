@@ -1,0 +1,1327 @@
+{
+"classical_shock": {
+"title": "Shock Test Report",
+"content": "d6bc1b0fcbfe2ff3ab11ac110c01f8627b7a35485104ff75051ca4f5ed3fc86c",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA shock test was run to subject the article to a required response spectrum. A shock specification names the response, not the waveform: any transient whose shock response spectrum lands inside the tolerance band meets it, which is what separates a shock test from a transient replication. This report documents the instrumentation, the events as they were recorded, the spectrum each produced, and how far each sits from what was required.\n\n{{@basis:TimeHistory.num_shocks}} events were recorded across {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}} of record. The spectra are computed from {{@basis:Srs.min_frequency}} to {{@basis:Srs.max_frequency}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe test geometry ({{figure:Test geometry and measurement locations}}) shows where the article was instrumented. The photographs record the article as it was actually mounted, which for a shock test is the account of the fixture and the programmer that no number carries. The channel table ({{table:Instrumentation}}) lists the instrumentation at each location, including the measurement range \u2014 a shock is where an under-ranged accelerometer clips, and the table is where that is caught."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Events\n\nThe measured transients ({{figure:Measured}}), with the window each spectrum is computed over marked across every channel and numbered. A shock is a single event and its whole character is in the trace: how long it lasted, how hard it hit, whether the article was still ringing when the next one landed, and whether any channel clipped. None of that survives into a spectrum, which is why the traces come first and are not decoration."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured shock transients"
+},
+{
+"kind": "text",
+"text": "## Where The Energy Is In Time\n\nThe scalogram ({{figure:Shock scalogram}}) reads the filtered record against time *and* frequency at once \u2014 time across, frequency receding, amplitude standing up out of the floor. The SRS above says what each event would do to a structure; this says where in frequency the energy that did it actually sat, and *when* \u2014 which is what names the source of an unexpected SRS peak: a fixture resonance rings at one frequency across every event, a programmer rings only while it is struck, a loose bolt buzzes between them. A density would average all of that away, and its level would depend on how much quiet air the recording happened to hold. One channel is drawn, the way the application's wavelet view reads one at a time; the lowest rows lean on the record's ends for the span the caption gives, because a low-frequency wavelet is long, and inside that span the picture is shaped by where the record was cut rather than by the event."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "scalogram",
+"select": "dim:acceleration",
+"caption": "Shock scalogram"
+},
+{
+"kind": "text",
+"text": "## What Was Required\n\nThe required response spectrum and the band around it ({{figure:Shock specification}}). This is the whole of what the test had to achieve: a transient meets it by producing a shock response spectrum inside the band, however the machine and programmer arrived at that transient. It is shown alone before anything is compared against it, because it is the requirement rather than a result \u2014 and reading it first is what makes the comparison that follows a judgment instead of a picture."
+},
+{
+"kind": "plot",
+"source": "@basis:ShockSpecification",
+"mode": "curves",
+"caption": "Shock specification, with its tolerance band"
+},
+{
+"kind": "text",
+"text": "## What The Article Saw\n\nThe measured shock response spectra against the requirement ({{figure:Measured shock response spectra}}), one curve per channel per event. The shock response spectrum is the peak response a single-degree-of-freedom oscillator would have reached at each natural frequency, so it says what the event did to a structure rather than what the acceleration did in time \u2014 which is why a requirement is written in these terms at all.\n\nThe deviation bars ({{figure:SRS deviation}}) are the same comparison as a number: RMS across the band in decibels, one bar per channel per event, signed. Over the band the event was too hard and under it the event under-tested, and those are different faults \u2014 an over-test may have damaged the article, an under-test proves less than it claims. RMS across the band rather than a linear error because a spectrum spans decades on log axes: a linear reading follows whichever bands are loudest and goes blind to a large ratio error where the requirement is small."
+},
+{
+"kind": "plot",
+"source": "@basis:Srs",
+"mode": "curves",
+"specification": "@basis:ShockSpecification",
+"record_caption": true,
+"caption": "Measured shock response spectra against the specification"
+},
+{
+"kind": "bars",
+"mode": "srs",
+"source": "@basis:ShockSpecification",
+"measured": "@basis:Srs",
+"caption": "SRS deviation by channel"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\n{{@basis:TimeHistory.num_shocks}} events were delivered and are documented above. Whether each was accepted is read off {{figure:Measured shock response spectra}} and {{figure:SRS deviation}} together: a channel whose spectrum sits inside the band met the requirement at that channel, and the deviation bars say by how much and in which direction where it did not. The traces in {{figure:Measured}} are what a disputed channel is settled against \u2014 a spectrum computed over a window that caught a neighboring event, or over a channel that clipped, will sit wrong in a way no spectral figure can reveal on its own."
+}
+]
+},
+"explorer": {
+"title": "Explorer Run Report",
+"content": "b604d237b8f53533ac858518adb843b894785cdf98ff9252a659eeaf08ac6d80",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nAn Explorer run was made: a tone steered by hand to look at the article, with a survey of the control row's amplitude at each frequency the tone visited. This report documents the instrumentation, the run as the control service recorded it, the steering, the survey and the measured data.\n\nTest: {{@basis:RunRecord.test}}, on {{@basis:RunRecord.source}}. Operator: {{@basis:RunRecord.operator}}. Article: {{@basis:RunRecord.article}}. Specification: {{@basis:RunRecord.specification}}. It ended {{@basis:RunRecord.outcome}}. The record holds {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Steering:** {{@basis:RunRecord.steering}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Survey\n\nThe control row's amplitude at the tone, peak, at each frequency the tone visited: {{@basis:RunRecord.survey}}. The survey and the display spectra are magnitudes with no phase; they are kept in the run record and given here as recorded, not drawn as spectra.\n\nWhat the run measured: {{@basis:RunRecord.measured}}."
+},
+{
+"kind": "text",
+"text": "## Measured Data\n\nThe measured time histories, one figure per quantity ({{figure:Measured}})."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories",
+"averaging": false
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nAn Explorer run has no specification and no verdict. It ended {{@basis:RunRecord.outcome}}. What the survey shows of the article is the author's to say."
+}
+]
+},
+"mimo_mixed": {
+"title": "Mixed Mode Vibration Test Report",
+"content": "8f26fe171d1d5d10b1588bd23bed3ba6c7e29ca934d34dc0906f48c60cbb1bb5",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA Mixed Mode vibration test was run: a random floor with sine tones and narrowbands on top of it, controlled together on one drive. This report documents the instrumentation, the run as the control service recorded it, the floor against its specification, each tone and narrowband as the controller measured it, and the checks on the data.\n\nTest: {{@basis:RunRecord.test}}, on {{@basis:RunRecord.source}}. Operator: {{@basis:RunRecord.operator}}. Article: {{@basis:RunRecord.article}}. Specification: {{@basis:RunRecord.specification}}. It ended {{@basis:RunRecord.outcome}}. The record holds {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Parts:** {{@basis:RunRecord.parts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Measured Data\n\nThe measured time histories, one figure per quantity ({{figure:Measured}})."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories"
+},
+{
+"kind": "text",
+"text": "## The Floor\n\nThe floor's control spectra with the tones in, against the floor's specification and its alarm and abort lines ({{figure:Floor against specification}})."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "1",
+"caption": "Floor against specification \u2014 1"
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "2",
+"caption": "Floor against specification \u2014 2"
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "3",
+"caption": "Floor against specification \u2014 3"
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "4",
+"caption": "Floor against specification \u2014 4"
+},
+{
+"kind": "text",
+"text": "## The Tones and Narrowbands\n\nEach part at the last point the controller recorded at the highest level the run reached: {{@basis:RunRecord.parts}}. A tone has no measured spectrum of its own to draw against its specification here; its level is the controller's."
+},
+{
+"kind": "text",
+"text": "## Identification\n\nThe transfer function the controller identified from the drive to each control channel ({{figure:Identified transfer function}}) and its coherence ({{figure:Identification coherence}})."
+},
+{
+"kind": "plot",
+"source": "@basis:Frf",
+"mode": "curves",
+"caption": "Identified transfer function"
+},
+{
+"kind": "plot",
+"source": "@basis:Coherence",
+"mode": "curves",
+"caption": "Identification coherence"
+},
+{
+"kind": "text",
+"text": "## Data Quality\n\nPearson kurtosis ({{figure:Pearson kurtosis}}): a record carrying tones on a random floor does not read three, so the figure is read against the run's own parts, not against a Gaussian band."
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhether the run met its specification is read off the floor's comparison and each part's level together. The outcome above is the controller's: {{@basis:RunRecord.outcome}}. What it means for the test is the author's to say."
+}
+]
+},
+"mimo_random": {
+"title": "MIMO Random Vibration Test Report",
+"content": "afdf3255b06bc02e795ab6d61a11f6a4a0a82556859d6729815107a025f80b4e",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA multiple-input multiple-output (MIMO) random vibration test was run: several drives excited the article at once, controlled to a cross-spectral density matrix at the control channels, which asks for each control channel's level on its diagonal and, off it, how each pair of channels moves together. This report documents the instrumentation, the record the analysis was made from, the transformation and the specification the run was controlled to, whether the plant and the specification allowed it, how closely the control matrix held it, and the checks that say whether those numbers can be trusted. A section marked NOT YET WRITTEN is read in the app and written in by the author.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}. The control spectra are the controller's own, as its loop averaged them, giving {{control_spectra.frequency_resolution}} resolution out to {{control_spectra.max_frequency}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Control error:** {{@basis:RunRecord.control_error}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Transformation\n\n**NOT YET WRITTEN:** the transformation from the control channels to the degrees of freedom controlled: its matrix, its conditioning, each channel's weight, and up to what frequency the rigid-body motion explains the measured power, read with `Project.transformation_of` and the Rigid-Body Residual reading (`Project.read_transformation`). A run controlled on its channels as measured says so here."
+},
+{
+"kind": "text",
+"text": "## Measured Data\n\nThe measured time histories, one figure per quantity, with the frames the spectra are averaged over marked on them ({{figure:Measured}}): which part of the run was analyzed, and under what window."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories, with the frames the spectra are averaged over"
+},
+{
+"kind": "text",
+"text": "## Specification Realizability\n\n**NOT YET WRITTEN:** whether any set of signals has the specification's coherences and phases together: the eigenvalues of its coherence matrix at every line, and the lines and pairs where one is negative, read with the Realizability reading (`Psd.realizability`)."
+},
+{
+"kind": "text",
+"text": "## Conditioning\n\nThe singular values of the FRF matrix at every line ({{figure:Singular values of the FRF matrix}}), drawn as the CMIF: one curve per drive, largest first, from the matrix the Conditioning reading reads. Where the smallest falls far under the largest, two drives reach the control channels in nearly the same proportions, and an inverse of the plant there, the controller's and the drive prediction's alike, is mostly noise. The ratio of the largest to the smallest is the condition number.\n\nFrom the run record: {{@basis:RunRecord.condition}}. The effective rank and the bands over the limit are read with the Conditioning reading (`Frf.conditioning`)."
+},
+{
+"kind": "plot",
+"source": "@basis:Frf",
+"mode": "cmif",
+"caption": "Singular values of the FRF matrix (CMIF)"
+},
+{
+"kind": "text",
+"text": "## Drives\n\nThe drive prediction, from the run record: {{@basis:RunRecord.drive_prediction}}. Each drive's spectral density in force at each loop ({{figure:Drive spectra}}). From the run record, {{@basis:RunRecord.drive_rms}}.\n\nThe force, velocity and travel against the amplifier and shaker limits are read with the Drive Prediction reading (`core.drive_prediction.predict_drives`)."
+},
+{
+"kind": "plot",
+"source": "drive_spectra",
+"mode": "curves",
+"record_caption": true,
+"caption": "Drive spectra"
+},
+{
+"kind": "text",
+"text": "## Matrix Comparison\n\nThe diagonal of the control matrix against the diagonal of its specification, one figure per control channel ({{figure:Control against specification}} and following). Each is a control channel's autospectrum, its level, judged exactly as a single channel is: the target drawn through the measurement with its alarm and abort limits shaded around it. **RMS error** ({{figure:RMS error by control channel}}) is how far each channel sits from the level asked for, and **lines outside abort** ({{figure:Band outside the abort limits, by control channel}}) how much of its band is out of tolerance. A cross term is not a level and is not read here: its coherence and phase are judged in the matrix grid and the cross-term verdicts below."
+},
+{
+"kind": "plot",
+"source": "control_spectra",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "1",
+"caption": "Control against specification \u2014 1"
+},
+{
+"kind": "plot",
+"source": "control_spectra",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "2",
+"caption": "Control against specification \u2014 2"
+},
+{
+"kind": "plot",
+"source": "control_spectra",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "3",
+"caption": "Control against specification \u2014 3"
+},
+{
+"kind": "plot",
+"source": "control_spectra",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "4",
+"caption": "Control against specification \u2014 4"
+},
+{
+"kind": "bars",
+"mode": "error",
+"source": "@basis:Specification",
+"measured": "control_spectra",
+"caption": "RMS error by control channel"
+},
+{
+"kind": "bars",
+"mode": "lines",
+"source": "@basis:Specification",
+"measured": "control_spectra",
+"caption": "Band outside the abort limits, by control channel"
+},
+{
+"kind": "text",
+"text": "## Matrix Grid\n\n**Not drawn:** the control spectra hold no cross terms; the full matrix of the run is `TimeHistory.compute_cpsds`."
+},
+{
+"kind": "text",
+"text": "## Cross-Term Verdicts\n\n**Not judged:** the control spectra hold no cross terms; the full matrix of the run is `TimeHistory.compute_cpsds`. No cross term is counted as passing."
+},
+{
+"kind": "text",
+"text": "## Data Quality\n\nMultiple coherence ({{figure:Multiple coherence}}) says how much of each response the drives account for together. At one the channel moved because the drives moved it; well below one something else did, and a control channel in that state was held to a level it was not wholly responsible for.\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) says whether the excitation had the shape a random test assumes. Three is Gaussian. Above the band the record carried peaks the specification never asked for; below it the record was clipped, or was not random."
+},
+{
+"kind": "plot",
+"source": "@basis:MultipleCoherence",
+"mode": "map",
+"caption": "Multiple coherence"
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Reference and Partial Coherence\n\n**NOT YET WRITTEN:** how alike the drives were, the coherence between each pair of references, and which drive explains each response once the others are removed, the partial coherence, read with the Partial Coherence reading (`Project.read_partial_coherence`)."
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhether the run met its specification is read off the matrix in two parts. The diagonal comparisons and the two compliance charts under them judge each control channel's level. The cross-term verdicts judge how each pair moved together, and a run can hold every level in its band and still not be the test asked for, if two channels that were to move together moved independently or in opposition. A cross term not judged is not a cross term passed.\n\nWhere a cross term is out, the sections before the result are the first place to look: a specification no set of signals can produce, a plant whose drives reach the control channels in nearly the same proportions, and a drive that runs out of amplifier or shaker each make a matrix no controller can hold. Where a channel is out, the data quality figures decide whether the article or the measurement is at fault."
+}
+]
+},
+"mimo_shock": {
+"title": "MIMO Shock Test Report",
+"content": "17330e504c004182907a48281506938811cf8aceeab1da61b9661b502da1bffe",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA multiple-input shock test was run: one shock at a time on several shakers at once, each control point judged against its own pulse or shock response spectrum. This report documents the instrumentation, the run, the transients, each control against its target and the plant the drives were built through.\n\nTest: {{@basis:RunRecord.test}}, on {{@basis:RunRecord.source}}. Operator: {{@basis:RunRecord.operator}}. Article: {{@basis:RunRecord.article}}. Specification: {{@basis:RunRecord.specification}}. It ended {{@basis:RunRecord.outcome}}. The record holds {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Pulses:** {{@basis:RunRecord.pulses}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Events\n\nThe measured transients ({{figure:Measured}}), every control and monitor channel, each pulse in turn."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured shock transients"
+},
+{
+"kind": "text",
+"text": "## Each Control Against Its Target\n\nEach control's measured shock response spectrum against its own specification ({{figure:Measured shock response spectra}}), and the deviation by channel ({{figure:SRS deviation}}). A classical pulse target is judged in time by the controller; it has no analysis object to draw here."
+},
+{
+"kind": "plot",
+"source": "@basis:Srs",
+"mode": "curves",
+"specification": "@basis:ShockSpecification",
+"record_caption": true,
+"caption": "Measured shock response spectra against the specification"
+},
+{
+"kind": "bars",
+"mode": "srs",
+"source": "@basis:ShockSpecification",
+"measured": "@basis:Srs",
+"caption": "SRS deviation by channel"
+},
+{
+"kind": "text",
+"text": "## Verdicts\n\n**NOT YET WRITTEN:** every control on every pulse with its verdict, its signed error in dB and the delay of its peak, and the verdict mode the ladder was fed."
+},
+{
+"kind": "text",
+"text": "## The Level Ladder\n\n**NOT YET WRITTEN:** each level with the pulses fired and passed at it, and the level the run ended at."
+},
+{
+"kind": "text",
+"text": "## The Plant\n\nThe singular values of the identified transfer function matrix ({{figure:Singular values of the identified plant}}): where the smallest falls far under the largest, the drives reach the controls in nearly the same proportions and an inverse of the plant there is mostly noise."
+},
+{
+"kind": "plot",
+"source": "@basis:Frf",
+"mode": "cmif",
+"caption": "Singular values of the identified plant (CMIF)"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhether the run met its targets is read control by control off the comparison above and the verdicts. A control not judged is not a control passed."
+}
+]
+},
+"mimo_sine": {
+"title": "Sine Sweep Test Report",
+"content": "38430986ca7e71749449ca981125bf238b38921480cc042e8371a7f37bdc692a",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA sine sweep test was run: one or more tones swept across a frequency range at a controlled amplitude, so that the article sees each frequency in turn at a required level rather than all of them at once. This report documents the instrumentation, the recording, the level each tone actually reached against what it was required to reach, and how far apart those two are.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe test geometry ({{figure:Test geometry and measurement locations}}) shows where the article was instrumented. The photographs record the article as it was actually instrumented, and the channel table ({{table:Instrumentation}}) lists what was at each location \u2014 for a swept test the control channels are the ones the levels below are read from, and the table is where they are identified."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Recording\n\nThe measured time histories ({{figure:Measured}}). A sweep is read in the time domain first because its faults live there: a tone that lost control, a dwell that sat longer than intended, an amplitude that stepped rather than swept, or a channel that dropped out partway. The levels extracted below are demodulated from exactly this record, so anything visible here is inherited by every figure after it."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories",
+"averaging": false
+},
+{
+"kind": "plot",
+"source": "Sine Levels",
+"tone": "Tone 1",
+"mode": "curves",
+"specification": "@basis:SineSweepSpecification",
+"record_caption": true,
+"channel": "1",
+"caption": "Tone 1: extracted level against the requirement \u2014 1"
+},
+{
+"kind": "plot",
+"source": "Sine Levels",
+"tone": "Tone 1",
+"mode": "curves",
+"specification": "@basis:SineSweepSpecification",
+"record_caption": true,
+"channel": "2",
+"caption": "Tone 1: extracted level against the requirement \u2014 2"
+},
+{
+"kind": "plot",
+"source": "Sine Levels",
+"tone": "Tone 1",
+"mode": "curves",
+"specification": "@basis:SineSweepSpecification",
+"record_caption": true,
+"channel": "3",
+"caption": "Tone 1: extracted level against the requirement \u2014 3"
+},
+{
+"kind": "plot",
+"source": "Sine Levels",
+"tone": "Tone 1",
+"mode": "curves",
+"specification": "@basis:SineSweepSpecification",
+"record_caption": true,
+"channel": "4",
+"caption": "Tone 1: extracted level against the requirement \u2014 4"
+},
+{
+"kind": "text",
+"text": "## Level Against Requirement\n\nOne figure per tone, because each tone sweeps its own frequencies on its own clock and overlaying them would draw different requirements over each other. Each shows the level extracted from the recording against the amplitude that tone was required to hold, with the alarm and abort bands drawn around it.\n\nThe frequency coverage in each figure is the coverage: a sweep stopped early, or a tone the instructions windowed, extracts fewer lines, and the comparison shows exactly how much of the required range was actually run rather than reporting that everything was. The level itself is demodulated from the recording and corrected for the noise inside each tracking window \u2014 a controller's own live display reads high under a noisy background, because it counts that noise as signal and backs its drive off accordingly."
+},
+{
+"kind": "text",
+"text": "## Deviation\n\nThe same comparison as a number ({{figure:Sine level deviation}}): signed RMS decibels, a bar per tone per control channel. Signed, because over-testing and under-testing are different faults rather than degrees of one \u2014 an over-test may have damaged the article, an under-test proves less than it claims. This is where a run with many tones and many channels is scanned: the figures above are read one at a time, and this one answers which of them to read first."
+},
+{
+"kind": "bars",
+"mode": "sine",
+"source": "@basis:SineSweepSpecification",
+"measured": "@basis:SineLevelSet",
+"caption": "Sine level deviation by tone and channel"
+},
+{
+"kind": "text",
+"text": "## The Shape Of The Recording\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) reads the distribution of each channel rather than its level \u2014 three is Gaussian. A swept sine is not Gaussian and is not meant to be: a pure tone reads 1.5, and a sweep mixed with a random background sits between. What the figure is watched for is a channel far from its neighbors, which is a channel that clipped or rattled while the tracked level was extracted from it regardless."
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhich tones were run and how much of each required range was covered is read off the per-tone figures above, where the extracted level spans exactly the frequencies the sweep reached. How closely each was held is read off {{figure:Sine level deviation}}, tone by tone and channel by channel. Where a tone falls short of its range or a channel sits outside its band, the recording in {{figure:Measured}} is what says whether the cause was the article, the control, or a run that stopped \u2014 and the kurtosis figure is what says whether the recording those levels were extracted from was clean enough to trust."
+}
+]
+},
+"mimo_twr": {
+"title": "Transient Test Report",
+"content": "d11f135be25fd224f98b1a410a8323fe294fcb4fc98e36d28103caf3dd619a55",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA transient replication test was run: the controller was given a waveform and asked to reproduce it at the control points, sample by sample, by inverting the structure's own response. That is what separates it from a shock test, which names a required response spectrum and leaves the waveform to the machine. This report documents the instrumentation, the waveform that was asked for, what the article actually saw, and the two readings of how far apart those are.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Specification\n\nThe waveform the controller was asked to reproduce at each control point ({{figure:Transient specification}}). A transient test names the motion itself, sample by sample \u2014 where a shock test names a response spectrum and leaves the waveform to the controller."
+},
+{
+"kind": "plot",
+"source": "@basis:TransientSpecification",
+"mode": "curves",
+"caption": "Transient specification"
+},
+{
+"kind": "text",
+"text": "## Control\n\nWhat the article actually did ({{figure:Measured control response}}), against what was asked of it. The controller played the specification over and over, so the record is cut back into those repeats before anything is compared \u2014 the frame is the specification's own length, the repeats run back to back, and the window is rectangular, because a taper would distort the very waveform being replicated.\n\nThe overlay ({{figure:First playing against the target waveform}}) puts one playing directly over the waveform it was aiming at, channel by channel. It is the only figure here that shows the comparison the way it is actually judged \u2014 by eye, sample against sample \u2014 and amplitude, phase and shape errors each look different on it in a way no single number distinguishes.\n\nThe drive forces ({{figure:Drive forces}}) are what the controller had to produce to get that response. They are reported because a replication that succeeded by driving the shakers to their limit is one that will not repeat on a heavier article or a colder day, and because a drive that clipped is visible here and nowhere else."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"select": "dim:acceleration",
+"caption": "Measured control response"
+},
+{
+"kind": "plot",
+"mode": "overlay",
+"source": "@basis:TimeHistory",
+"specification": "@basis:TransientSpecification",
+"caption": "First playing against the target waveform"
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"select": "dim:force",
+"caption": "Drive forces the controller produced"
+},
+{
+"kind": "text",
+"text": "## Where The Energy Is In Time\n\nThe scalogram ({{figure:Control scalogram}}) reads the control response against time *and* frequency at once \u2014 time across, frequency receding, amplitude standing up out of the floor. A transient is the reading's natural subject: the spectra below say what frequencies the event contained and average away *when*, and for a shock's ring-down or a resonance the event excited on its way through, when is the story. One channel is drawn, the way the application's wavelet view reads one at a time; the lowest rows lean on the record's ends for the span the caption gives, because a low-frequency wavelet is long, and inside that span the picture is shaped by where the record was cut rather than by the event."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "scalogram",
+"select": "dim:acceleration",
+"caption": "Control scalogram"
+},
+{
+"kind": "text",
+"text": "## Level\n\nThe comparison read as spectra ({{figure:Control spectra against the specification}}). A PSD is already an average over the playings \u2014 it is taken over the very frames the events are \u2014 so there is one curve per channel here however many times the waveform was played.\n\nThis is the scale with shape and phase divided out ({{figure:RMS error by control channel}}): a channel can hold the right level and still follow the waveform badly, which is why the waveform reading follows and neither stands in for the other."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"caption": "Control spectra against the specification"
+},
+{
+"kind": "bars",
+"mode": "error",
+"source": "@basis:Specification",
+"measured": "@basis:Psd",
+"caption": "RMS error by control channel"
+},
+{
+"kind": "text",
+"text": "## Replication\n\nHow far each control channel is from the waveform it was asked for ({{figure:Waveform error by control channel}}): the difference between the two waveforms against the size of the target. Amplitude, phase and shape all move it, and it is what the controller is minimizing \u2014 the level above is the scale alone; this is everything at once.\n\nOne bar per channel per playing of the waveform, and none of them singled out \u2014 which repeat was the bad one depends on the reading you care about and on what the article is for, so they are all here. The threshold is a line for the eye and nothing more: there is no accepted tolerance on how closely a replicated transient must follow its target."
+},
+{
+"kind": "bars",
+"mode": "waveform",
+"source": "@basis:TransientSpecification",
+"measured": "@basis:TimeHistory",
+"caption": "Waveform error by control channel"
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## The Shape Of The Record\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) reads the record's distribution rather than its level or its shape in time \u2014 three is Gaussian. A replicated transient is not Gaussian and is not meant to be: it is a waveform played over and over, so the reading sits well above three and is expected to. What it is watched for is change: a channel far from its neighbors, or a run far from the last one, is a channel where something clipped or rattled rather than reproduced."
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nHow closely the run reproduced its specification is read two ways, and both are here because they answer different questions. {{figure:RMS error by control channel}} is the level with shape and phase divided out: a channel can hold exactly the right level and still follow the waveform badly. {{figure:Waveform error by control channel}} is everything at once \u2014 amplitude, phase and shape \u2014 which is what the controller was minimizing, and it is reported per playing because which repeat was the bad one depends on what the article is for.\n\nThere is no accepted tolerance on how closely a replicated transient must follow its target, so no line here is a pass mark: the threshold on the waveform chart is a line for the eye. What the figures support is a comparison \u2014 between channels, between playings, and against whatever was accepted the last time this article was run."
+}
+]
+},
+"mixed": {
+"title": "Mixed Mode Vibration Test Report",
+"content": "7a8cd95f96371f1b86b3695b989e83bab56f4375eab9ac7abc49f08d09310250",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA Mixed Mode vibration test was run: a random floor with sine tones and narrowbands on top of it, controlled together on one drive. This report documents the instrumentation, the run as the control service recorded it, the floor against its specification, each tone and narrowband as the controller measured it, and the checks on the data.\n\nTest: {{@basis:RunRecord.test}}, on {{@basis:RunRecord.source}}. Operator: {{@basis:RunRecord.operator}}. Article: {{@basis:RunRecord.article}}. Specification: {{@basis:RunRecord.specification}}. It ended {{@basis:RunRecord.outcome}}. The record holds {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Parts:** {{@basis:RunRecord.parts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Measured Data\n\nThe measured time histories, one figure per quantity ({{figure:Measured}})."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories"
+},
+{
+"kind": "text",
+"text": "## The Floor\n\nThe floor's control spectra with the tones in, against the floor's specification and its alarm and abort lines ({{figure:Floor against specification}})."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "1",
+"caption": "Floor against specification \u2014 1"
+},
+{
+"kind": "text",
+"text": "## The Floor Without the Tones\n\nEach control channel's spectrum with each tracked tone taken out ({{figure:Floor with the tones taken out}}): what the floor's own control judged."
+},
+{
+"kind": "plot",
+"source": "residual_psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"caption": "Floor with the tones taken out"
+},
+{
+"kind": "text",
+"text": "## The Tones and Narrowbands\n\nEach part at the last point the controller recorded at the highest level the run reached: {{@basis:RunRecord.parts}}. A tone has no measured spectrum of its own to draw against its specification here; its level is the controller's."
+},
+{
+"kind": "text",
+"text": "## Identification\n\nThe transfer function the controller identified from the drive to each control channel ({{figure:Identified transfer function}}) and its coherence ({{figure:Identification coherence}})."
+},
+{
+"kind": "plot",
+"source": "@basis:Frf",
+"mode": "curves",
+"caption": "Identified transfer function"
+},
+{
+"kind": "plot",
+"source": "@basis:Coherence",
+"mode": "curves",
+"caption": "Identification coherence"
+},
+{
+"kind": "text",
+"text": "## The Drive\n\nThe random part of the drive ({{figure:Random part of the drive}})."
+},
+{
+"kind": "plot",
+"source": "drive_psd",
+"mode": "curves",
+"caption": "Random part of the drive"
+},
+{
+"kind": "text",
+"text": "## Data Quality\n\nPearson kurtosis ({{figure:Pearson kurtosis}}): a record carrying tones on a random floor does not read three, so the figure is read against the run's own parts, not against a Gaussian band."
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhether the run met its specification is read off the floor's comparison and each part's level together. The outcome above is the controller's: {{@basis:RunRecord.outcome}}. What it means for the test is the author's to say."
+}
+]
+},
+"playback": {
+"title": "Signals Report",
+"content": "abe961c03dc9e767d84a8a1945260c5401977cfbe6f7e2faf82552574ec9e758",
+"blocks": [
+{
+"kind": "text",
+"text": "## Summary\n\nThe recording has {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.num_samples}} samples each. The spectra are averaged over {{@basis:Psd.num_averages}} frames from {{@basis:Psd.min_frequency}} to {{@basis:Psd.max_frequency}}. This report records the signals as they were measured, before any analysis reads them."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## Time Histories\n\nEach quantity is drawn on its own axis, with the frames the spectra are averaged over marked on it."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Time histories"
+},
+{
+"kind": "text",
+"text": "## Spectra\n\nThe power spectral densities follow, one figure per quantity, each drawn flat across its own frequency bin so the area under it is its mean square."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"mode": "curves",
+"caption": "Power spectral densities",
+"averaging": false
+}
+]
+},
+"random": {
+"title": "Random Vibration Test Report",
+"content": "3b1b576d593f0abc95708d07b1581a8eb5f8ebb3f11bd146f50e6f8e6bd64306",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA random vibration test was run: the article was driven with a broadband random excitation held to a required power spectral density at the control channels. This report documents the instrumentation, the record the analysis was made from, the specification the run was controlled to, how closely each control channel held it, and the checks that say whether those numbers can be trusted.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}. The control spectra are averaged over {{@basis:TimeHistory.num_frames}} frames of {{@basis:TimeHistory.frame_length}} samples with a {{@basis:TimeHistory.window}} window at {{@basis:TimeHistory.overlap}} overlap, giving {{@basis:Psd.frequency_resolution}} resolution out to {{@basis:Psd.max_frequency}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Measured Data\n\nThe measured time histories, one figure per quantity, with the frames a PSD is averaged over marked on them ({{figure:Measured}}) \u2014 which part of the run was analyzed, and under what window."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "stage",
+"caption": "Measured time histories, with the frames the spectra are averaged over"
+},
+{
+"kind": "text",
+"text": "## Control\n\nThe measured control spectra against the specification, one figure per control channel ({{figure:Control against specification}} and following). Each carries the requirement with it \u2014 the target drawn through the measurement, its alarm and abort limits shaded around it \u2014 so the specification is read where the response is. Each opens on the specification's own frequency band; the measurement beyond it is a zoom away. Shading marks lines outside an abort limit \u2014 red above the upper, blue below the lower. Under each figure, **% Lines Out** is the share of the channel's band outside its abort limits and **RMS Error** how far its level sits from the specification's, each number boxed in gray inside the tolerance, red over it and blue under it: the same numbers, tolerances and colors as the bar charts below, so a failing channel is seen on its own figure."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"channel": "1",
+"caption": "Control against specification \u2014 1"
+},
+{
+"kind": "text",
+"text": "## Compliance\n\nThe same comparison read two ways, a bar per control channel. **RMS error** ({{figure:RMS error by control channel}}) is the level: how far each channel sits from what was asked for. **Lines outside abort** ({{figure:Band outside the abort limits, by control channel}}) is the shape: a channel can sit at exactly the right level and still be out of tolerance across half its band. The thresholds drawn on both are a tolerance someone chose \u2014 plus or minus three decibels and a tenth of the band are where most specifications land, not where they all do \u2014 so each chart is read against the line it carries rather than as a pass mark of its own."
+},
+{
+"kind": "bars",
+"mode": "error",
+"source": "@basis:Specification",
+"measured": "@basis:Psd",
+"caption": "RMS error by control channel"
+},
+{
+"kind": "bars",
+"mode": "lines",
+"source": "@basis:Specification",
+"measured": "@basis:Psd",
+"caption": "Band outside the abort limits, by control channel"
+},
+{
+"kind": "text",
+"text": "## Data Quality\n\nOne check stands behind every number above, and a channel that fails it is one whose exceedance may be the measurement rather than the article.\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) says whether the excitation had the shape a random test assumes. A spectrum cannot answer this: two records with identical densities can be a smooth hiss and a train of rare hard peaks, and the second fatigues an article in a way the first does not. Three is Gaussian. Above the band the record carried peaks the specification never asked for; below it the record was clipped, or was not random. Either way the article saw something other than the specified test while the spectrum looked correct."
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhether the run met its specification is read off the control comparison and the two compliance charts under it: the RMS error says how far each channel sat from the level it was asked for, and the band outside abort how much of each channel's band fell outside tolerance. A channel can pass one and fail the other \u2014 a channel 2 dB low everywhere may never cross an abort limit, and one at exactly the right level may be out across half its band \u2014 which is why both are there. The octave-band figures read the same run the way a requirement is usually written and usually argued.\n\nWhere a channel is out, the two data-quality figures are what decide whether the article or the measurement is at fault. A channel clean on both and still outside tolerance is a real exceedance."
+}
+]
+},
+"recorder": {
+"title": "Recording Report",
+"content": "0ca45c9d950a0414a9dec42356f9f36fad36e2c298e246be5244b26cf6990fde",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA recording was made with the Recorder: the station's inputs acquired and saved, with no drive. This report documents the instrumentation, the run as the control service recorded it, each recording and the rows' statistics over the run.\n\nTest: {{@basis:RunRecord.test}}, on {{@basis:RunRecord.source}}. Operator: {{@basis:RunRecord.operator}}. Article: {{@basis:RunRecord.article}}. Specification: {{@basis:RunRecord.specification}}. It ended {{@basis:RunRecord.outcome}}. The record holds {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Recordings\n\n{{@basis:RunRecord.recordings}}.\n\nEach row over the whole run, as the run's end gives it: {{@basis:RunRecord.row_statistics}}."
+},
+{
+"kind": "text",
+"text": "## Recorded Data\n\nThe recorded time histories, time from the trigger, the pre-window at negative times ({{figure:Recorded}})."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Recorded time histories",
+"averaging": false
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nA recording has no specification and no verdict. The run ended {{@basis:RunRecord.outcome}}; overloads in its log: {{@basis:RunRecord.overloads}}. What the recordings show is the author's to say."
+}
+]
+},
+"sine": {
+"title": "Sine Sweep Test Report",
+"content": "2caf3cb9e8005c510c71e24bd9a4877a57a3d0ad8172533d65bd868a5198d8c5",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA sine sweep test was run: one or more tones swept across a frequency range at a controlled amplitude, so that the article sees each frequency in turn at a required level rather than all of them at once. This report documents the instrumentation, the recording, the level each tone actually reached against what it was required to reach, and how far apart those two are.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe test geometry ({{figure:Test geometry and measurement locations}}) shows where the article was instrumented. The photographs record the article as it was actually instrumented, and the channel table ({{table:Instrumentation}}) lists what was at each location \u2014 for a swept test the control channels are the ones the levels below are read from, and the table is where they are identified."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Recording\n\nThe measured time histories ({{figure:Measured}}). A sweep is read in the time domain first because its faults live there: a tone that lost control, a dwell that sat longer than intended, an amplitude that stepped rather than swept, or a channel that dropped out partway. The levels extracted below are demodulated from exactly this record, so anything visible here is inherited by every figure after it."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured time histories",
+"averaging": false
+},
+{
+"kind": "plot",
+"source": "Sine Levels",
+"tone": "Tone 1",
+"mode": "curves",
+"specification": "@basis:SineSweepSpecification",
+"record_caption": true,
+"channel": "1",
+"caption": "Tone 1: extracted level against the requirement \u2014 1"
+},
+{
+"kind": "text",
+"text": "## Level Against Requirement\n\nOne figure per tone, because each tone sweeps its own frequencies on its own clock and overlaying them would draw different requirements over each other. Each shows the level extracted from the recording against the amplitude that tone was required to hold, with the alarm and abort bands drawn around it.\n\nThe frequency coverage in each figure is the coverage: a sweep stopped early, or a tone the instructions windowed, extracts fewer lines, and the comparison shows exactly how much of the required range was actually run rather than reporting that everything was. The level itself is demodulated from the recording and corrected for the noise inside each tracking window \u2014 a controller's own live display reads high under a noisy background, because it counts that noise as signal and backs its drive off accordingly."
+},
+{
+"kind": "text",
+"text": "## Deviation\n\nThe same comparison as a number ({{figure:Sine level deviation}}): signed RMS decibels, a bar per tone per control channel. Signed, because over-testing and under-testing are different faults rather than degrees of one \u2014 an over-test may have damaged the article, an under-test proves less than it claims. This is where a run with many tones and many channels is scanned: the figures above are read one at a time, and this one answers which of them to read first."
+},
+{
+"kind": "bars",
+"mode": "sine",
+"source": "@basis:SineSweepSpecification",
+"measured": "@basis:SineLevelSet",
+"caption": "Sine level deviation by tone and channel"
+},
+{
+"kind": "text",
+"text": "## The Shape Of The Recording\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) reads the distribution of each channel rather than its level \u2014 three is Gaussian. A swept sine is not Gaussian and is not meant to be: a pure tone reads 1.5, and a sweep mixed with a random background sits between. What the figure is watched for is a channel far from its neighbors, which is a channel that clipped or rattled while the tracked level was extracted from it regardless."
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nWhich tones were run and how much of each required range was covered is read off the per-tone figures above, where the extracted level spans exactly the frequencies the sweep reached. How closely each was held is read off {{figure:Sine level deviation}}, tone by tone and channel by channel. Where a tone falls short of its range or a channel sits outside its band, the recording in {{figure:Measured}} is what says whether the cause was the article, the control, or a run that stopped \u2014 and the kurtosis figure is what says whether the recording those levels were extracted from was clean enough to trust."
+}
+]
+},
+"srs": {
+"title": "Shock Test Report",
+"content": "105c4f23e6a6121279f2288b003f56930762180acaf56af3193f91c0ae260a3d",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA shock test was run to subject the article to a required response spectrum. A shock specification names the response, not the waveform: any transient whose shock response spectrum lands inside the tolerance band meets it, which is what separates a shock test from a transient replication. This report documents the instrumentation, the events as they were recorded, the spectrum each produced, and how far each sits from what was required.\n\n{{@basis:TimeHistory.num_shocks}} events were recorded across {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}} of record. The spectra are computed from {{@basis:Srs.min_frequency}} to {{@basis:Srs.max_frequency}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe test geometry ({{figure:Test geometry and measurement locations}}) shows where the article was instrumented. The photographs record the article as it was actually mounted, which for a shock test is the account of the fixture and the programmer that no number carries. The channel table ({{table:Instrumentation}}) lists the instrumentation at each location, including the measurement range \u2014 a shock is where an under-ranged accelerometer clips, and the table is where that is caught."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## The Events\n\nThe measured transients ({{figure:Measured}}), with the window each spectrum is computed over marked across every channel and numbered. A shock is a single event and its whole character is in the trace: how long it lasted, how hard it hit, whether the article was still ringing when the next one landed, and whether any channel clipped. None of that survives into a spectrum, which is why the traces come first and are not decoration."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"caption": "Measured shock transients"
+},
+{
+"kind": "text",
+"text": "## Where The Energy Is In Time\n\nThe scalogram ({{figure:Shock scalogram}}) reads the filtered record against time *and* frequency at once \u2014 time across, frequency receding, amplitude standing up out of the floor. The SRS above says what each event would do to a structure; this says where in frequency the energy that did it actually sat, and *when* \u2014 which is what names the source of an unexpected SRS peak: a fixture resonance rings at one frequency across every event, a programmer rings only while it is struck, a loose bolt buzzes between them. A density would average all of that away, and its level would depend on how much quiet air the recording happened to hold. One channel is drawn, the way the application's wavelet view reads one at a time; the lowest rows lean on the record's ends for the span the caption gives, because a low-frequency wavelet is long, and inside that span the picture is shaped by where the record was cut rather than by the event."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "scalogram",
+"select": "dim:acceleration",
+"caption": "Shock scalogram"
+},
+{
+"kind": "text",
+"text": "## What Was Required\n\nThe required response spectrum and the band around it ({{figure:Shock specification}}). This is the whole of what the test had to achieve: a transient meets it by producing a shock response spectrum inside the band, however the machine and programmer arrived at that transient. It is shown alone before anything is compared against it, because it is the requirement rather than a result \u2014 and reading it first is what makes the comparison that follows a judgment instead of a picture."
+},
+{
+"kind": "plot",
+"source": "@basis:ShockSpecification",
+"mode": "curves",
+"caption": "Shock specification, with its tolerance band"
+},
+{
+"kind": "text",
+"text": "## What The Article Saw\n\nThe measured shock response spectra against the requirement ({{figure:Measured shock response spectra}}), one curve per channel per event. The shock response spectrum is the peak response a single-degree-of-freedom oscillator would have reached at each natural frequency, so it says what the event did to a structure rather than what the acceleration did in time \u2014 which is why a requirement is written in these terms at all.\n\nThe deviation bars ({{figure:SRS deviation}}) are the same comparison as a number: RMS across the band in decibels, one bar per channel per event, signed. Over the band the event was too hard and under it the event under-tested, and those are different faults \u2014 an over-test may have damaged the article, an under-test proves less than it claims. RMS across the band rather than a linear error because a spectrum spans decades on log axes: a linear reading follows whichever bands are loudest and goes blind to a large ratio error where the requirement is small."
+},
+{
+"kind": "plot",
+"source": "@basis:Srs",
+"mode": "curves",
+"specification": "@basis:ShockSpecification",
+"record_caption": true,
+"caption": "Measured shock response spectra against the specification"
+},
+{
+"kind": "bars",
+"mode": "srs",
+"source": "@basis:ShockSpecification",
+"measured": "@basis:Srs",
+"caption": "SRS deviation by channel"
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\n{{@basis:TimeHistory.num_shocks}} events were delivered and are documented above. Whether each was accepted is read off {{figure:Measured shock response spectra}} and {{figure:SRS deviation}} together: a channel whose spectrum sits inside the band met the requirement at that channel, and the deviation bars say by how much and in which direction where it did not. The traces in {{figure:Measured}} are what a disputed channel is settled against \u2014 a spectrum computed over a window that caught a neighboring event, or over a channel that clipped, will sit wrong in a way no spectral figure can reveal on its own."
+}
+]
+},
+"twr": {
+"title": "Transient Test Report",
+"content": "ec3d5ed0153dbf6152182091d298fec5a864fefb042ae54e9c420d74729b585b",
+"blocks": [
+{
+"kind": "text",
+"text": "## Test Summary\n\nA transient replication test was run: the controller was given a waveform and asked to reproduce it at the control points, sample by sample, by inverting the structure's own response. That is what separates it from a shock test, which names a required response spectrum and leaves the waveform to the machine. This report documents the instrumentation, the waveform that was asked for, what the article actually saw, and the two readings of how far apart those are.\n\nThe run was recorded on {{@basis:TimeHistory.num_channels}} channels at {{@basis:TimeHistory.sample_rate}} over {{@basis:TimeHistory.duration}}."
+},
+{
+"kind": "text",
+"text": "## Test Article and Instrumentation\n\nThe channel table ({{table:Instrumentation}}) lists the instrumentation at each location."
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"caption": "Test geometry and measurement locations"
+},
+{
+"kind": "scene",
+"geometry": "@basis:Geometry",
+"shapes": "",
+"dofs": "acceleration",
+"dofs_source": "@basis:TimeHistory",
+"caption": "Response degrees of freedom (acceleration)"
+},
+{
+"kind": "photo",
+"source": "@basis:Photos",
+"photo": "",
+"caption": "Test article as instrumented"
+},
+{
+"kind": "table",
+"source": "@basis:ChannelTable",
+"caption": "Instrumentation"
+},
+{
+"kind": "text",
+"text": "## The Run\n\nAs the control service recorded it, in its run record. A run on the simulator is labeled SIM; a fact the record does not hold says so.\n\n- **Test:** {{@basis:RunRecord.test}}\n- **Run:** {{@basis:RunRecord.run_id}}\n- **Source:** {{@basis:RunRecord.source}}\n- **Operator:** {{@basis:RunRecord.operator}}\n- **Article:** {{@basis:RunRecord.article}}\n- **Specification:** {{@basis:RunRecord.specification}}\n- **Started:** {{@basis:RunRecord.start}}\n- **Levels:** {{@basis:RunRecord.levels}}\n- **Holds, resumes and trips:** {{@basis:RunRecord.interruptions}}\n- **Alarms:** {{@basis:RunRecord.alarms}}\n- **Overloads:** {{@basis:RunRecord.overloads}}\n- **Counts:** {{@basis:RunRecord.counts}}\n- **Outcome:** {{@basis:RunRecord.outcome}}\n- **Against its tolerances:** {{@basis:RunRecord.met}}\n- **What the record lacked:** {{@basis:RunRecord.missing}}"
+},
+{
+"kind": "text",
+"text": "## Specification\n\nThe waveform the controller was asked to reproduce at each control point ({{figure:Transient specification}}). A transient test names the motion itself, sample by sample \u2014 where a shock test names a response spectrum and leaves the waveform to the controller."
+},
+{
+"kind": "plot",
+"source": "@basis:TransientSpecification",
+"mode": "curves",
+"caption": "Transient specification"
+},
+{
+"kind": "text",
+"text": "## Control\n\nWhat the article actually did ({{figure:Measured control response}}), against what was asked of it. The controller played the specification over and over, so the record is cut back into those repeats before anything is compared \u2014 the frame is the specification's own length, the repeats run back to back, and the window is rectangular, because a taper would distort the very waveform being replicated.\n\nThe overlay ({{figure:First playing against the target waveform}}) puts one playing directly over the waveform it was aiming at, channel by channel. It is the only figure here that shows the comparison the way it is actually judged \u2014 by eye, sample against sample \u2014 and amplitude, phase and shape errors each look different on it in a way no single number distinguishes.\n\nThe drive forces ({{figure:Drive forces}}) are what the controller had to produce to get that response. They are reported because a replication that succeeded by driving the shakers to their limit is one that will not repeat on a heavier article or a colder day, and because a drive that clipped is visible here and nowhere else."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"select": "dim:acceleration",
+"caption": "Measured control response"
+},
+{
+"kind": "plot",
+"mode": "overlay",
+"source": "@basis:TimeHistory",
+"specification": "@basis:TransientSpecification",
+"caption": "First playing against the target waveform"
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "curves",
+"select": "dim:force",
+"caption": "Drive forces the controller produced"
+},
+{
+"kind": "text",
+"text": "## Where The Energy Is In Time\n\nThe scalogram ({{figure:Control scalogram}}) reads the control response against time *and* frequency at once \u2014 time across, frequency receding, amplitude standing up out of the floor. A transient is the reading's natural subject: the spectra below say what frequencies the event contained and average away *when*, and for a shock's ring-down or a resonance the event excited on its way through, when is the story. One channel is drawn, the way the application's wavelet view reads one at a time; the lowest rows lean on the record's ends for the span the caption gives, because a low-frequency wavelet is long, and inside that span the picture is shaped by where the record was cut rather than by the event."
+},
+{
+"kind": "plot",
+"source": "@basis:TimeHistory",
+"mode": "scalogram",
+"select": "dim:acceleration",
+"caption": "Control scalogram"
+},
+{
+"kind": "text",
+"text": "## Level\n\nThe comparison read as spectra ({{figure:Control spectra against the specification}}). A PSD is already an average over the playings \u2014 it is taken over the very frames the events are \u2014 so there is one curve per channel here however many times the waveform was played.\n\nThis is the scale with shape and phase divided out ({{figure:RMS error by control channel}}): a channel can hold the right level and still follow the waveform badly, which is why the waveform reading follows and neither stands in for the other."
+},
+{
+"kind": "plot",
+"source": "@basis:Psd",
+"specification": "@basis:Specification",
+"mode": "curves",
+"record_caption": true,
+"caption": "Control spectra against the specification"
+},
+{
+"kind": "bars",
+"mode": "error",
+"source": "@basis:Specification",
+"measured": "@basis:Psd",
+"caption": "RMS error by control channel"
+},
+{
+"kind": "text",
+"text": "## Replication\n\nHow far each control channel is from the waveform it was asked for ({{figure:Waveform error by control channel}}): the difference between the two waveforms against the size of the target. Amplitude, phase and shape all move it, and it is what the controller is minimizing \u2014 the level above is the scale alone; this is everything at once.\n\nOne bar per channel per playing of the waveform, and none of them singled out \u2014 which repeat was the bad one depends on the reading you care about and on what the article is for, so they are all here. The threshold is a line for the eye and nothing more: there is no accepted tolerance on how closely a replicated transient must follow its target."
+},
+{
+"kind": "bars",
+"mode": "waveform",
+"source": "@basis:TransientSpecification",
+"measured": "@basis:TimeHistory",
+"caption": "Waveform error by control channel"
+},
+{
+"kind": "bars",
+"mode": "kurtosis",
+"source": "@basis:TimeHistory",
+"caption": "Pearson kurtosis by channel \u2014 3 is Gaussian; above the band the record carries peaks the spectrum does not predict, below it the record is clipped or not random"
+},
+{
+"kind": "text",
+"text": "## The Shape Of The Record\n\nPearson kurtosis ({{figure:Pearson kurtosis}}) reads the record's distribution rather than its level or its shape in time \u2014 three is Gaussian. A replicated transient is not Gaussian and is not meant to be: it is a waveform played over and over, so the reading sits well above three and is expected to. What it is watched for is change: a channel far from its neighbors, or a run far from the last one, is a channel where something clipped or rattled rather than reproduced."
+},
+{
+"kind": "text",
+"text": "## Conclusions\n\nHow closely the run reproduced its specification is read two ways, and both are here because they answer different questions. {{figure:RMS error by control channel}} is the level with shape and phase divided out: a channel can hold exactly the right level and still follow the waveform badly. {{figure:Waveform error by control channel}} is everything at once \u2014 amplitude, phase and shape \u2014 which is what the controller was minimizing, and it is reported per playing because which repeat was the bad one depends on what the article is for.\n\nThere is no accepted tolerance on how closely a replicated transient must follow its target, so no line here is a pass mark: the threshold on the waveform chart is a line for the eye. What the figures support is a comparison \u2014 between channels, between playings, and against whatever was accepted the last time this article was run."
+}
+]
+}
+}

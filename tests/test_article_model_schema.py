@@ -248,6 +248,11 @@ def _problems(written: str, raw: bytes) -> list[str]:
              'the verdict of a burst')
     need(all(row.get('burst', -1) < len(climb['bursts']) for row in climb['exposure']),
          'the exposure of a burst')
+    if 'typed_ceiling' in climb:
+        shares = [entry['share'] for entry in climb['typed_ceiling']['typed']]
+        need(shares and climb['ceiling_share'] <= 1.001 * shares[0], 'the ceiling of the plan')
+        need(shares and climb['typed_ceiling'].get('highest_share', 0) <= 1.002 * max(shares),
+             'the highest level played')
     if 'closing_state' in climb:
         read, gates = m['surveys'].get('closing_reading'), m['surveys']['gates']
         need(read is not None, 'a closing state with no closing survey')

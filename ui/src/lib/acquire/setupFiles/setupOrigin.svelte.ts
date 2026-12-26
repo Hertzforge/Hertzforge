@@ -8,7 +8,8 @@
  * Arm verb can say where the setup it arms came from.
  */
 
-import { originWords, type SetupOrigin } from './setupFile';
+import { sameKey } from '../setup';
+import { carried, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
 
 function readStore(storage: Storage | null, key: string): string | null {
 	try {
@@ -24,6 +25,23 @@ function writeStore(storage: Storage | null, key: string, value: string) {
 	} catch {
 		/* storage refused; the origin just does not persist */
 	}
+}
+
+/** Where the origin of `module`'s draft is kept in the browser's storage. */
+export const originKey = (module: SetupModule): string => `hertzforge.acquire.${module}.setup.origin.v1`;
+
+/** The origins kept in `storage`, by test: what each draft is marked by before its setup bar is shown. */
+export function keptOrigins(storage: Storage | null): Partial<Record<SetupModule, SetupOrigin>> {
+	const out: Partial<Record<SetupModule, SetupOrigin>> = {};
+	for (const module of Object.keys(MODULE_TITLES) as SetupModule[]) {
+		try {
+			const { origin } = JSON.parse(readStore(storage, originKey(module)) ?? '{}') as { origin?: SetupOrigin };
+			if (origin && typeof origin.kind === 'string') out[module] = origin;
+		} catch {
+			/* a cache that does not read is no cache */
+		}
+	}
+	return out;
 }
 
 export class SetupOriginState {
@@ -59,12 +77,12 @@ export class SetupOriginState {
 
 	/** The operator changed the draft since it was opened. */
 	get edited(): boolean {
-		return this.origin.kind !== 'typed' && this.openedKey !== null && this.currentKey() !== this.openedKey;
+		return this.origin.kind !== 'typed' && this.openedKey !== null && !sameKey(this.currentKey(), this.openedKey);
 	}
 
-	/** The origin as a saved setup records it: an edited draft is the operator's own. */
+	/** The origin as a saved setup records it: an edited draft is the operator's own, still marked by the specification it was seeded from and the controls the seed made. */
 	get recorded(): SetupOrigin {
-		return this.edited ? { kind: 'typed' } : this.origin;
+		return this.edited ? { kind: 'typed', ...carried(this.origin) } : this.origin;
 	}
 
 	get words(): string {

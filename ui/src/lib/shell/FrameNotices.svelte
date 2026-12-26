@@ -1,0 +1,184 @@
+<script lang="ts">
+	/**
+	 * What the frame has to say over any workspace: that the analysis service is gone, and what became
+	 * of the work when it returned; work kept from a session that ended without a save; a file act
+	 * refused where the project's own panel is not on show; and who is at the station, asked once.
+	 */
+	import type { AppState } from '$lib/app/state.svelte';
+	import { tick } from 'svelte';
+	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
+	import { keptAt, latestOfEach, sameWork } from './notices';
+
+	interface Props {
+		app: AppState;
+	}
+	let { app }: Props = $props();
+
+	const p = $derived(app.project);
+	const a = $derived(app.analysis);
+	const down = $derived(!a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
+	/** The panel that shows a file act's refusal is the analysis module's; its box shows its own. */
+	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
+	/** A project nobody named is the project. */
+	const called = (title: string, starts = true) => (title && title !== 'Project' ? title : starts ? 'The project' : 'the project');
+	/** Each kept copy is a row over the workspace: a project's older ones show when asked for. */
+	let older = $state(false);
+	const waiting = $derived(p.recovery.filter((r) => !p.putOff?.includes(r.id)));
+	const latest = $derived(latestOfEach(waiting));
+	const behind = $derived(waiting.length - latest.length);
+	const copies = $derived(older ? waiting : latest);
+	/** The project opened whose notice of an agent's save was put away. */
+	let savedSeen = $state(-1);
+	let typed = $state('');
+	const asksWho = $derived(a.isOpen && (!app.person.asked || app.person.changing));
+	$effect.pre(() => {
+		if (app.person.changing) typed = app.person.name ?? '';
+	});
+	/** The question is gone once it is answered: the focus goes to the name in the bar over it. */
+	function named(name: string) {
+		void app.person.answer(name);
+		void tick().then(() => document.querySelector<HTMLElement>('[data-testid="station-who"]')?.focus());
+	}
+	function focusWhenChanging(node: HTMLInputElement) {
+		if (app.person.changing) node.focus();
+	}
+</script>
+
+<div class="notices">
+	{#if down}
+		<div class="notice" role="alert" data-testid="notice-down">
+			<strong>The analysis service is not answering.</strong>
+			<span>
+				{#if a.opens > 0}
+					{p.summary ? `${called(p.summary.title)} is still on this screen, but nothing can be computed or saved until the service is back.` : 'Nothing can be opened or computed until it is back.'}
+				{:else}
+					Nothing can be opened or computed without it.
+				{/if}
+				This page keeps trying by itself{a.retryInMs > 0 ? `, next in ${Math.ceil(a.retryInMs / 1000)} s` : ''}. If it does not come back, start Hertzforge again and leave this page open.
+			</span>
+			<span class="acts"><button class="btn sm" onclick={() => a.retryNow()}>Try Now</button></span>
+		</div>
+	{/if}
+	{#if p.lost}
+		{@const lost = p.lost}
+		<div class="notice" role="alert" data-testid="notice-lost">
+			<strong>The analysis service was restarted and no longer holds {called(lost.title, false)}.</strong>
+			<span>
+				{#if p.recovery.some((r) => !r.agent)}What was done is kept, and can be restored below.
+				{:else if lost.file}{lost.unsaved ? 'What was not saved is gone. The project is as it was last saved, in its file.' : 'Nothing was unsaved: its file holds all of it.'}
+				{:else}It was never saved to a file, so it is gone.{/if}
+			</span>
+			<span class="acts">
+				{#if lost.file}<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.open(lost.file!)}>Open It Again</button>{/if}
+				<button class="btn ghost sm" onclick={() => { p.lost = null; p.error = null; }}>Dismiss</button>
+			</span>
+		</div>
+	{/if}
+	{#if p.kept}
+		<div class="notice" role="status" data-testid="notice-kept">
+			<span>The analysis service is back, and {called(p.kept, false)} is as it was.</span>
+			<span class="acts"><button class="btn ghost sm" onclick={() => (p.kept = null)}>Dismiss</button></span>
+		</div>
+	{/if}
+	{#if p.fromAgent && p.summary?.modified}
+		<div class="notice" role="status" data-testid="notice-from-agent">
+			<strong>The agent {p.fromAgent} made changes here that are not saved.</strong>
+			<span>You restored them. Saving the project keeps them, with whatever you change since.</span>
+			<span class="acts"><button class="btn ghost sm" onclick={() => (p.fromAgent = null)}>Dismiss</button></span>
+		</div>
+	{/if}
+	{#if p.summary?.saved_by?.agent && savedSeen !== p.replaced}
+		{@const by = p.summary.saved_by}
+		<div class="notice" role="status" data-testid="notice-saved-by-agent">
+			<strong>The agent {by.agent} saved this project {keptAt(by.at)}.</strong>
+			<span>{[by.steps ? `Its own: ${by.steps}.` : '', ...broughtTogether(p.summary.objects ?? []).map((each) => `${broughtSaid(each)} Confirm import is in Specify, under Check and issue.`)].filter(Boolean).join(' ')}</span>
+			<span class="acts"><button class="btn ghost sm" onclick={() => (savedSeen = p.replaced)}>Dismiss</button></span>
+		</div>
+	{/if}
+	{#each copies as r (r.id)}
+		<div class="notice" role="alert" data-testid="notice-recovery">
+			<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false)} and did not save it.{:else}Work on {called(r.title, false)} was not saved.{/if}</strong>
+			<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
+			<span class="acts">
+				<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
+				<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.discardRecovery(r.id)}>Discard It</button>
+				<button class="btn ghost sm" title="The copy is kept, and asked about again when this page is next opened" data-testid="recovery-later" onclick={() => (p.putOff = [...p.putOff, ...sameWork(p.recovery, r).map((each) => each.id)])}>Not Now</button>
+				{#if behind && r.id === copies.at(-1)?.id}
+					<button class="btn ghost sm" aria-expanded={older} data-testid="recovery-older" onclick={() => (older = !older)}>{older ? 'Hide' : 'Show'} {behind} Older {behind === 1 ? 'Copy' : 'Copies'}</button>
+				{/if}
+			</span>
+		</div>
+	{/each}
+	{#if p.changedFile}
+		{@const c = p.changedFile}
+		<div class="notice" role="alert" data-testid="notice-changed-file">
+			<strong>Not saved.</strong>
+			<span>{c.words}</span>
+			<span class="acts">
+				<button class="btn sm" onclick={() => { p.changedFile = null; void p.fileAct('save-as'); }}>Save As</button>
+				{#if c.without}
+					<button class="btn sm" onclick={() => void p.save(c.path, false, true)}>Save Without It</button>
+				{:else}
+					<button class="btn sm" onclick={() => { p.changedFile = null; void p.open(c.path); }}>Open Again</button>
+					<button class="btn sm" onclick={() => void p.save(undefined, true)}>Save Over It</button>
+				{/if}
+				<button class="btn ghost sm" onclick={() => (p.changedFile = null)}>Cancel</button>
+			</span>
+		</div>
+	{/if}
+	{#if unheard}
+		<div class="notice" role="alert" data-testid="notice-file-error">
+			<strong>That did not go through.</strong>
+			<span>{p.error}</span>
+			<span class="acts"><button class="btn ghost sm" onclick={() => (p.error = null)}>Dismiss</button></span>
+		</div>
+	{/if}
+	{#if asksWho}
+		<form class="notice" data-testid="notice-who" onsubmit={(e) => { e.preventDefault(); if (typed.trim()) named(typed); }}>
+			<label for="station-person"><strong>Who is at the station?</strong> The name goes on the choices made here and into the reports.</label>
+			<input id="station-person" class="field" bind:value={typed} use:focusWhenChanging autocomplete="name" data-testid="station-person" />
+			<span class="acts">
+				<button class="btn sm" type="submit" disabled={!typed.trim()}>Use This Name</button>
+				<button class="btn ghost sm" type="button" data-testid="station-unnamed" onclick={() => named('')}>Leave Unnamed</button>
+			</span>
+		</form>
+	{/if}
+</div>
+
+<style>
+	.notices {
+		min-width: 0;
+	}
+
+	.notice {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px var(--sp-3);
+		padding: 6px var(--sp-4);
+		color: var(--text-1);
+		font-size: var(--text-sm);
+		background: var(--bg-2);
+		border-bottom: 1px solid var(--line-2);
+	}
+
+	.notice > span:not(.acts) {
+		flex: 1 1 320px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	label {
+		flex: 0 1 auto;
+	}
+
+	.field {
+		width: 220px;
+	}
+
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+</style>

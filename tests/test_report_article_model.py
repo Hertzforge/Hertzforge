@@ -93,9 +93,11 @@ def test_the_gauge_and_the_drive_are_the_ones_the_block_names():
 def test_the_resonances_are_a_row_a_level_with_the_change():
     table = built(held())[5]
     assert table['rows'] == [
-        ['1', '0', '-13.7', '96', 'First', '8.00', 'First'],
-        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', '8.50', '+0.50']]
-    assert table['headers'][-1] == 'Damping Change (Percentage Points)'
+        ['1', '0', '-13.7', '96', 'First', '', '8.00'],
+        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', 'Not stated', '8.50']]
+    # A model has no error for a damping, so the report gives each and calls none a change.
+    assert table['headers'][-1] == 'Damping (%)'
+    assert 'not stated as a change' in table['caption']
 
 
 def test_a_model_with_no_resonance_table_says_so():
@@ -127,6 +129,33 @@ def test_a_climb_with_an_abrupt_change_is_told_and_the_level_a_resonance_left():
     table = section._resonances(reading.resonance_tracks(changed))
     assert table['rows'][-1][1:4] == ['1', '-5.7', 'Not found at this level']
     assert section._climb(model) == [], 'a model no climb made has nothing to say'
+
+
+def test_the_typed_ceiling_and_what_the_levels_do_not_certify_are_told():
+    from hertzforge.io import article_model
+
+    (said,) = section._climb(article_model.read(GOLDEN / 'article_model_climb'))
+    assert 'Ceiling typed by A. Person: ' in said['text']
+    assert 'Highest level played: ' in said['text']
+    assert 'does not certify any level as safe for another signal' in said['text']
+
+
+def test_a_model_with_a_typed_ceiling_and_reading_errors_has_both():
+    from hertzforge.io import article_model
+
+    climbed = article_model.read(GOLDEN / 'article_model_climb')
+    header = copy.deepcopy(climbed.header)
+    for level in header['levels']:
+        for found in level['resonances']:
+            found['f_error_hz'] = 1.0
+    header['content_hash'] = content_hash(header)
+    block = (GOLDEN / 'article_model_climb' / 'model.bin').read_bytes()
+    blocks = built(ArticleModel(header, block))
+    assert 'Ceiling typed by A. Person: ' in words(blocks)
+    (table,) = [b for b in blocks if b['kind'] == 'table' and 'Resonances' in b['caption']]
+    assert table['headers'][4:6] == ['Change', 'Smallest Change Told']
+    # 4 times the root sum square of two errors of 1 Hz, on 96 Hz: the 2 Hz are not told
+    assert table['rows'][1][4:6] == ['None told', '5.9%']
 
 
 def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
@@ -253,3 +282,11 @@ def test_a_skeleton_counts_it_among_the_results(project):
     project.report_features('Report', enable=[skeleton.FEATURE])
     page = render_html(project['Report'], project)
     assert 'Example Bracket' in page and 'Checks of the model' in page
+
+
+def test_a_time_driven_reads_as_on_the_models_page():
+    from hertzforge.core.article_model_reading import time_words
+
+    assert [time_words(t) for t in (0.3, 47.25, 119.94, 332.4, 3600.0)] == [
+        '0.3 s', '47.2 s', '119.9 s', '5 min 32 s', '60 min 0 s']
+    assert time_words(332.4, lower_bound=True) == 'at least 5 min 32 s'

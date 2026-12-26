@@ -1,0 +1,105 @@
+{
+  "format": "hertzforge-twr-reference",
+  "version": 1,
+  "rate_hz": 8192.0,
+  "frames": 2048,
+  "columns": [
+    {
+      "name": "1Z+",
+      "unit": "g",
+      "polarity": 1,
+      "source": {
+        "source": 0,
+        "signal": "object:specification:record:1",
+        "rate_hz": 8192.0
+      },
+      "resampled": null
+    },
+    {
+      "name": "2Z+",
+      "unit": "g",
+      "polarity": 1,
+      "source": {
+        "source": 0,
+        "signal": "object:specification:record:2",
+        "rate_hz": 8192.0
+      },
+      "resampled": null
+    },
+    {
+      "name": "3Z+",
+      "unit": "g",
+      "polarity": 1,
+      "source": {
+        "source": 0,
+        "signal": "object:specification:record:3",
+        "rate_hz": 8192.0
+      },
+      "resampled": null
+    },
+    {
+      "name": "4Z+",
+      "unit": "g",
+      "polarity": 1,
+      "source": {
+        "source": 0,
+        "signal": "object:specification:record:4",
+        "rate_hz": 8192.0
+      },
+      "resampled": null
+    }
+  ],
+  "segment": null,
+  "conditioning": {
+    "remove_mean": false,
+    "highpass_hz": null,
+    "highpass": null,
+    "fix_ends": false,
+    "taper_s": null,
+    "channels": [
+      {
+        "name": "1Z+",
+        "mean": -1.4485959623049272e-06,
+        "a": 0.0,
+        "b": 0.0,
+        "rms_before": 0.9999999858561291,
+        "rms_after": 0.9999999858561291
+      },
+      {
+        "name": "2Z+",
+        "mean": -1.5912584708053113e-06,
+        "a": 0.0,
+        "b": 0.0,
+        "rms_before": 0.9999999817245995,
+        "rms_after": 0.9999999817245995
+      },
+      {
+        "name": "3Z+",
+        "mean": -9.804323489369599e-07,
+        "a": 0.0,
+        "b": 0.0,
+        "rms_before": 0.9999999955779957,
+        "rms_after": 0.9999999955779957
+      },
+      {
+        "name": "4Z+",
+        "mean": 8.258409900591471e-08,
+        "a": 0.0,
+        "b": 0.0,
+        "rms_before": 0.9999999989430806,
+        "rms_after": 0.9999999989430806
+      }
+    ]
+  },
+  "sha256": "d2259c7e9d56d92a7df74933b14e7ff8cf299bf8029912922429d1064dd9804c",
+  "sources": [
+    {
+      "path": null,
+      "sha256": "fa07b294ba25b2d1da7d3e6b0aef41f04fbab995fb05cd69cab9c3c7a66a1d0b",
+      "format": "project"
+    }
+  ],
+  "notes": [],
+  "tool": "hertzforge 0.1.54",
+  "created_utc": "2026-12-24T00:00:00Z"
+}

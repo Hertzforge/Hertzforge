@@ -20,6 +20,7 @@ from hertzforge.core.field_limit import field_limit, gather
 from hertzforge.core.mission import Acceptance, Margin
 from hertzforge.core.shocks import Shock
 from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.core.time_mask import TimeMask
 from hertzforge.units import from_si, to_si
 
 G = 9.80665
@@ -103,7 +104,7 @@ def test_a_zero_shift_is_found_and_not_on_the_clean_pulse():
     assert found[0].measured == pytest.approx(2 * G * 0.245, rel=0.01)
     assert found[0].unit == 'm/s'
     assert found[0].default_action == 'reject_channel'
-    assert found[0].actions == ()
+    assert found[0].actions == ('accept_by_name',) and found[0].severity == 'blocks'
 
 
 def test_an_offset_ahead_of_the_pulse_is_the_zero_and_not_a_shift():
@@ -1008,3 +1009,538 @@ def test_undeclared_and_other_quantities_are_refused():
                         per_octave=12)
     with pytest.raises(ValueError, match='at least one DOF'):
         _reduce(_ring(), dofs=[])
+
+
+# ---- finding the events ---------------------------------------------------------------------
+
+FIND_RATE = 10240.0
+
+
+def long_record(shocks, seconds=20.0, noise=0.02, seed=0, channels=1, background=None):
+    """Noise of `noise` m/s^2 rms (or `background`) with decaying 300 Hz rings of these
+    (time, peak)."""
+    size = int(seconds * FIND_RATE)
+    t = np.arange(size) / FIND_RATE
+    rows = np.random.default_rng(seed).normal(0.0, noise, (channels, size))
+    if background is not None:
+        rows += background(t)
+    for at, peak in shocks:
+        s = np.maximum(t - at, 0.0)
+        rows += (t >= at) * peak * np.exp(-60.0 * s) * np.sin(2 * np.pi * 300.0 * s)
+    return TimeHistory(t, rows, response_dof=[f'{k + 1}Z+' for k in range(channels)],
+                       ordinate_dim=['acceleration'] * channels)
+
+
+def test_three_shocks_of_different_size_are_found_where_they_are():
+    placed = [(3.0, 20.0), (9.0, 200.0), (15.0, 2000.0)]
+    found = se.propose_events(long_record(placed, channels=2))
+    assert len(found.events) == 3
+    for event, (at, peak) in zip(found.events, placed, strict=True):
+        assert event.start == pytest.approx(at, abs=0.001)
+        # e^(-60 s) of the peak is under the noise's largest, about 0.09 m/s^2, at the end
+        assert event.stop - at == pytest.approx(np.log(peak / 0.09) / 60.0, abs=0.02)
+        first = np.exp(-60.0 / 1200.0) * peak
+        assert event.peak == pytest.approx(first, rel=0.02)
+        assert event.peak_time == pytest.approx(at + 1 / 1200.0, abs=0.0005)
+        assert (event.lead, event.tail) == (se.EVENT_LEAD, se.EVENT_TAIL)
+        assert event.channels == ('1Z+', '2Z+') and event.against == ()
+        assert 'dB over its background' in event.why and 'against 12 dB' in event.why
+        assert event.shock.start == pytest.approx(event.start - 0.02)
+    assert found.backgrounds['1Z+']['rms'] == pytest.approx(0.02, rel=0.1)
+
+
+def test_a_shock_riding_on_vibration_is_found_and_the_vibration_is_not():
+    rng = np.random.default_rng(4)
+
+    def shaking(t):
+        # a narrow band about 40 Hz, whose running level wanders
+        white = np.fft.rfft(rng.normal(0.0, 1.0, t.size))
+        f = np.fft.rfftfreq(t.size, 1 / FIND_RATE)
+        row = np.fft.irfft(np.where((f > 30) & (f < 50), white, 0.0), t.size)
+        return 5.0 * row / row.std()
+    found = se.propose_events(long_record([(8.0, 400.0)], background=shaking))
+    (event,) = found.events
+    assert event.start == pytest.approx(8.0, abs=0.002) and event.against == ()
+    assert any('the background scatters' in note for note in found.notes)
+    assert se.propose_events(long_record([], background=shaking)).events == ()
+
+
+def test_two_shocks_nearer_than_the_separation_are_one_and_say_so():
+    record = long_record([(5.0, 10.0), (5.13, 10.0)])
+    apart = se.propose_events(record, separation=0.01)
+    assert len(apart.events) == 2
+    # neither window reaches into the other
+    assert apart.events[0].shock.stop <= apart.events[1].shock.start + 1e-9
+    (one,) = se.propose_events(record, separation=0.1).events
+    assert one.start == pytest.approx(5.0, abs=0.001) and one.stop > 5.15
+    assert '2 rises nearer than 0.1 s' in one.why
+
+
+@pytest.mark.parametrize('lost', [(5.02, 5.04), (4.99, 5.01), (5.09, 5.12)])
+def test_a_shock_cut_by_a_dropout_is_proposed_with_that_said(lost):
+    record = long_record([(5.0, 200.0), (12.0, 200.0)])
+    record.ordinate[0, int(lost[0] * FIND_RATE):int(lost[1] * FIND_RATE)] = np.nan
+    cut, whole = se.propose_events(record).events
+    (said,) = cut.against
+    assert (said.kind, said.severity) == ('event_cut', 'look')
+    assert said.measured == pytest.approx((lost[1] - lost[0]) * FIND_RATE, abs=2)
+    assert 'missing samples' in said.measure and whole.against == ()
+
+
+def test_the_masks_reasons_are_said_and_a_clipped_peak_is_still_found():
+    record = long_record([(5.0, 200.0), (12.0, 200.0)])
+    clip = np.clip(record.ordinate[0], -80.0, 80.0)
+    record.ordinate[0] = clip
+    mask = TimeMask.empty(clip.size, FIND_RATE).mark(np.abs(clip) >= 80.0, 'clipped')
+    found = se.propose_events(record, mask)
+    assert [e.against[0].details['reason'] for e in found.events] == ['clipped', 'clipped']
+    # a stretch lost whole is said not to have been searched
+    mask = TimeMask.empty(clip.size, FIND_RATE).mark_times([(11.0, 14.0)], 'gap')
+    found = se.propose_events(record, mask)
+    assert len(found.events) == 1 and any('3 s hold no data' in n for n in found.notes)
+
+
+def test_no_shocks_says_so_with_the_largest_rise():
+    found = se.propose_events(long_record([]))
+    assert found.events == () and found.notes[0].startswith('No shock was found')
+    small = se.propose_events(long_record([(5.0, 0.12)]))
+    assert small.events == () and any('5.0' in p and 'largest rise under' in p
+                                      for p in small.passed)
+
+
+def test_one_long_transient_is_one_event_said_to_be_long():
+    t = np.arange(int(10 * FIND_RATE)) / FIND_RATE
+    row = 500.0 * np.exp(-0.9 * t) * np.sin(2 * np.pi * 80.0 * t)
+    record = TimeHistory(t, row[None, :], response_dof=['1Z+'], ordinate_dim=['acceleration'])
+    (event,) = se.propose_events(record).events
+    assert {f.kind for f in event.against} == {'event_cut', 'event_long'}
+    assert event.start < 0.01 and event.stop > 5.0
+
+
+def test_a_spike_shorter_than_a_shock_is_passed_over_and_listed():
+    record = long_record([(5.0, 200.0)])
+    record.ordinate[0, int(12.0 * FIND_RATE)] = 100.0
+    found = se.propose_events(record)
+    assert len(found.events) == 1
+    assert any(p.startswith('12.0000 s') and 'least duration' in p for p in found.passed)
+
+
+def test_what_the_finder_refuses():
+    record = long_record([(5.0, 200.0)])
+    with pytest.raises(ValueError, match='above zero'):
+        se.propose_events(record, separation=0.0)
+    with pytest.raises(ValueError, match='no acceleration channel'):
+        se.propose_events(record, dofs=['9Z+'])
+    short = TimeHistory(record.abscissa[:500], record.ordinate[:, :500], response_dof=['1Z+'],
+                        ordinate_dim=['acceleration'])
+    with pytest.raises(ValueError, match='no background'):
+        se.propose_events(short)
+    with pytest.raises(ValueError, match='not of this record'):
+        se.propose_events(record, TimeMask.empty(10, FIND_RATE))
+
+
+#: what the finder's records below are made at, and their noise is 1 m/s^2 rms, so a peak of
+#: 100 is 40 dB over it
+QUICK = 20000.0
+
+
+def ring_at(t, at, peak=100.0):
+    """A 200 Hz ring of 5 percent damping: 40 dB of it are under 1 m/s^2 after 73 ms."""
+    s = np.maximum(t - at, 0.0)
+    return (t >= at) * peak * np.exp(-20.0 * np.pi * s) * np.sin(400.0 * np.pi * s)
+
+
+def half_sine_at(t, at, peak=100.0, length=0.011):
+    return ((t >= at) & (t < at + length)) * peak * np.sin(np.pi * (t - at) / length)
+
+
+def noisy(seconds, times, pulse=ring_at, peak=100.0, level=None, add=None, seed=0,
+          rate=QUICK, channels=1):
+    """Noise of 1 m/s^2 rms (times `level(t)`), a pulse at each of these times, and `add(t)`."""
+    t = np.arange(round(seconds * rate)) / rate
+    rows = np.random.default_rng(seed).normal(0.0, 1.0, (channels, t.size))
+    if level is not None:
+        rows *= level(t)
+    for at in times:
+        rows += pulse(t, at, peak)
+    if add is not None:
+        rows += add(t)
+    return TimeHistory(t, rows, response_dof=[f'{k + 1}Z+' for k in range(channels)],
+                       ordinate_dim=['acceleration'] * channels)
+
+
+def each_found(found, times, late=0.002, longest=0.11):
+    """Every time has an event of its own, no longer than its pulse, and there is no other."""
+    assert len(found.events) == len(times)
+    for event, at in zip(found.events, times, strict=True):
+        assert event.start == pytest.approx(at, abs=late)
+        assert event.stop - event.start < longest
+        assert event.against == ()
+
+
+@pytest.mark.parametrize(('seconds', 'first', 'every', 'peak'), [
+    (10.0, 0.15, 0.3, 100.0), (10.0, 0.5, 1.0, 100.0), (60.0, 0.25, 0.5, 1000.0)])
+def test_shocks_that_repeat_do_not_raise_their_own_threshold(seconds, first, every, peak):
+    times = np.arange(first, seconds - 0.04, every)
+    found = se.propose_events(noisy(seconds, times, peak=peak))
+    each_found(found, times)
+    background = found.backgrounds['1Z+']
+    assert background['rms'] == pytest.approx(1.0, rel=0.05)
+    assert background['rise_db'] == se.ARM and found.findings == ()
+
+
+def test_a_repeated_half_sine_has_its_own_length():
+    # each is 11 ms and is over the noise's largest sample for 10.7 of them
+    times = np.arange(1.0, 60.0, 2.0)
+    found = se.propose_events(noisy(60.0, times, half_sine_at))
+    each_found(found, times)
+    for event in found.events:
+        assert event.stop - event.start == pytest.approx(0.0107, abs=0.0005)
+    assert not any('least duration' in said for said in found.passed)
+
+
+@pytest.mark.parametrize('quiet', [0.2, 0.6, 1.0, 2.0, 4.0])
+def test_a_quiet_lead_in_is_not_the_background(quiet):
+    record = noisy(20.0, (7.0, 14.0), level=lambda t: np.where(t < quiet, 0.1, 1.0))
+    found = se.propose_events(record)
+    each_found(found, (7.0, 14.0))
+    assert found.backgrounds['1Z+']['rms'] == pytest.approx(1.0, rel=0.06)
+
+
+@pytest.mark.parametrize('share', [0.3, 0.4, 0.6, 0.75])
+def test_a_level_that_changes_for_good_is_one_long_event_and_says_so(share):
+    record = noisy(20.0, (3.0,), level=lambda t: np.where(t < 20.0 * share, 1.0, 10.0))
+    found = se.propose_events(record)
+    shock, louder = found.events
+    assert shock.start == pytest.approx(3.0, abs=0.002) and shock.against == ()
+    assert louder.start == pytest.approx(20.0 * share, abs=0.01)
+    assert {f.kind for f in louder.against} == {'event_cut', 'event_long'}
+    over = found.backgrounds['1Z+']['share_over']
+    assert over == pytest.approx(1.0 - share, abs=0.01)
+    # most of the record over its threshold is said against the background
+    said = [f for f in found.findings if f.kind == 'background_unsteady']
+    assert len(said) == (share < 0.5)
+    for each in said:
+        assert 'Most of this record is over the threshold' in each.effect
+        assert 'State a background or a threshold' in each.effect
+        assert each.measured == pytest.approx(100.0 * (1.0 - share), abs=1.0)
+
+
+def test_a_record_of_shocks_and_nothing_else_says_it_has_no_background():
+    times = np.arange(0.05, 9.95, 0.06)
+    record = noisy(10.0, times)
+    found = se.propose_events(record)
+    (said,) = found.findings
+    assert said.kind == 'background_unsteady' and said.severity == 'look'
+    assert 'holds steady nowhere' in said.effect and said.measured > se.LOOSE_DB
+    # stated, the background governs: it is over the threshold from end to end
+    (event,) = se.propose_events(record, floor=1.0).events
+    assert event.stop - event.start > 9.8
+    assert se.propose_events(record, floor=1.0).findings == ()
+
+
+def test_noise_alone_has_no_shock_and_a_reading_in_numbers():
+    found = se.propose_events(noisy(60.0, ()))
+    assert found.events == () and found.findings == ()
+    (said,) = found.readings
+    background = found.backgrounds['1Z+']
+    assert background['rms'] == pytest.approx(1.0, rel=0.05)
+    assert background['threshold'] == pytest.approx(background['rms'] * 10 ** (12 / 20))
+    for number in (f'{background["rms"]:.4g} m/s² rms', f'{background["scatter_db"]:.2f} dB',
+                   'threshold 12 dB', f'{background["threshold"]:.4g} m/s² rms',
+                   'closest-lying values', '0 % of the record is over'):
+        assert number in said
+    assert any('less than 12 dB over the background is not proposed' in note
+               for note in found.notes)
+
+
+def test_a_threshold_stated_is_the_threshold():
+    # 24 dB and 40 dB over; the scatter of 30 to 50 Hz vibration would ask for over 20 dB
+    small = noisy(12.0, (3.0,), peak=16.0)
+    for given in ({'rise_db': 20.0}, {'threshold': 10.0}):
+        assert se.propose_events(small, **given).events == ()
+    for given in ({}, {'rise_db': 9.0}, {'threshold': 5.0}):
+        found = se.propose_events(small, **given)
+        assert len(found.events) == 1
+        assert found.backgrounds['1Z+']['threshold_stated'] is bool(given)
+    assert found.backgrounds['1Z+']['threshold'] == pytest.approx(5.0)
+    assert '5 m/s² rms, as stated' in found.readings[0]
+    wandering = noisy(20.0, (), add=lambda t: 5.0 * np.sin(80 * np.pi * t)
+                      * np.sin(2 * np.pi * t))
+    read = se.propose_events(wandering).backgrounds['1Z+']
+    assert read['rise_db'] > 15.0
+    # under what the scatter asks for, and still used
+    assert se.propose_events(wandering, rise_db=5.0).backgrounds['1Z+']['rise_db'] == 5.0
+
+
+def test_a_background_stated_is_the_background():
+    record = noisy(12.0, (3.0,))
+    background = se.propose_events(record, floor=4.0).backgrounds['1Z+']
+    assert background['rms'] == pytest.approx(4.0) and background['floor_stated']
+    assert background['threshold'] == pytest.approx(4.0 * 10 ** (12 / 20))
+    assert 'background 4 m/s² rms, as stated' in se.propose_events(record, floor=4.0).readings[0]
+    with pytest.raises(ValueError, match='stated twice'):
+        se.propose_events(record, rise_db=12.0, threshold=4.0)
+    # one under the background puts all of it in one event, which is said
+    low = se.propose_events(record, threshold=0.5)
+    assert any('not over its background' in note for note in low.notes)
+    assert low.events[0].stop - low.events[0].start > 11.0
+
+
+def test_an_event_at_either_end_of_the_record_is_cut_only_when_it_reaches_it():
+    found = se.propose_events(noisy(10.0, (0.004, 9.98)))
+    first, last = found.events
+    assert first.start == pytest.approx(0.004, abs=0.0005) and first.against == ()
+    assert last.stop == 10.0 and [f.kind for f in last.against] == ['event_cut']
+
+
+@pytest.mark.parametrize('drift', [
+    lambda t: 2.5 * t, lambda t: 20.0 * np.sin(0.2 * np.pi * t), lambda t: 300.0 - 2.5 * t])
+def test_a_slow_drift_hides_no_shock_and_is_none(drift):
+    found = se.propose_events(noisy(20.0, (3.0, 10.0), add=drift))
+    each_found(found, (3.0, 10.0))
+    assert found.backgrounds['1Z+']['rms'] == pytest.approx(1.0, rel=0.06)
+    assert se.propose_events(noisy(20.0, (), add=drift)).events == ()
+
+
+def test_a_peak_is_on_the_channel_with_the_shock_and_its_offset_is_out():
+    # an offset three times the shock, on the channel that has none
+    record = noisy(10.0, (5.0,))
+    still = np.random.default_rng(9).normal(300.0, 1.0, record.ordinate.shape[1])
+    both = TimeHistory(record.abscissa, np.vstack([record.ordinate[0] + 20.0, still]),
+                       response_dof=['1Z+', '2Z+'], ordinate_dim=['acceleration'] * 2)
+    (event,) = se.propose_events(both).events
+    first = 100.0 * np.exp(-20.0 * np.pi / 800.0)
+    assert (event.channel, event.channels) == ('1Z+', ('1Z+',))
+    assert event.peak == pytest.approx(first, abs=4.0)
+    assert event.peak_time == pytest.approx(5.0 + 1 / 800.0, abs=0.0005)
+    assert event.offset == pytest.approx(20.0, abs=0.1)
+    assert 'Its peak is on 1Z+, read with ' in event.why
+    assert 'its mean over the 100 ms ahead' in event.why
+    # seen on both, the larger is the one with the larger shock and not the larger offset
+    both.ordinate[1] += 0.5 * record.ordinate[0]
+    (event,) = se.propose_events(both).events
+    assert event.channels == ('1Z+', '2Z+') and event.channel == '1Z+'
+
+
+@pytest.mark.parametrize('add', [lambda t: 0.0 * t - 300.0, lambda t: 2.5 * t,
+                                 lambda t: 20.0 * np.sin(0.2 * np.pi * t)])
+def test_a_peak_is_read_from_the_level_ahead_of_it(add):
+    first = 100.0 * np.exp(-20.0 * np.pi / 800.0)
+    for event in se.propose_events(noisy(20.0, (0.3, 5.0, 12.0), add=add)).events:
+        assert event.peak == pytest.approx(first, abs=4.0)
+        assert event.offset == pytest.approx(add(np.array([event.start]))[0], abs=0.8)
+    (event,) = se.propose_events(noisy(20.0, (0.004,), add=lambda t: 0.0 * t + 300.0)).events
+    assert event.offset == pytest.approx(300.0, abs=0.1) and 'median over the record' in event.why
+
+
+def test_every_rise_under_the_threshold_is_listed_and_the_largest_said_to_be():
+    # 40 dB pulses, and a threshold stated over all but the last
+    times = (1.0, 3.0, 5.0, 7.0)
+    record = noisy(10.0, times)
+    record.ordinate[0] += noisy(10.0, (9.0,), peak=1000.0).ordinate[0]
+    found = se.propose_events(record, rise_db=45.0)
+    assert [round(event.start) for event in found.events] == [9]
+    listed = [said for said in found.passed if ' its threshold of 45 dB' in said]
+    assert [round(float(said.split(' s: ')[0])) for said in listed] == [1, 3, 5, 7]
+    assert sum('the largest rise under' in said for said in listed) == 1
+
+
+def test_the_largest_rise_is_listed_though_it_is_under_the_end_level():
+    # 6 dB over the noise at its peak, so its rms rises by about 2
+    found = se.propose_events(noisy(10.0, (5.0,), peak=2.0))
+    (said,) = found.passed
+    assert 'the largest rise under its threshold of 12 dB' in said
+    assert float(said.split('rose ')[1].split(' dB')[0]) < found.backgrounds['1Z+']['release_db']
+
+
+def test_many_small_rises_are_counted_and_one_in_an_event_is_not_said_passed_over():
+    times = np.arange(0.1, 20.0, 0.2)
+    record = noisy(20.0, times, peak=10.0)
+    found = se.propose_events(record, rise_db=20.0)
+    assert found.events == () and len(found.passed) == se.MOST_PASSED + 1
+    assert found.passed[-1].startswith(f'1Z+ rose {len(times) - se.MOST_PASSED} more times')
+    # 40 dB on one channel and under the threshold on the other: one event, and nothing passed over in it
+    both = noisy(10.0, (), channels=2)
+    pulse = noisy(10.0, (5.0,), level=lambda t: 0.0 * t).ordinate[0]
+    both.ordinate += np.vstack([pulse, 0.045 * pulse])
+    found = se.propose_events(both)
+    assert found.events[0].channels == ('1Z+',)
+    assert not any(said.startswith('5.0') for said in found.passed)
+
+
+@pytest.mark.parametrize(('rate', 'asked', 'used'), [
+    (2000.0, 0.0005, 0.002), (1000.0, 0.010, 0.008), (200.0, 0.010, 0.020)])
+def test_a_window_that_cannot_be_used_as_asked_is_said(rate, asked, used):
+    found = se.propose_events(noisy(20.0, (), rate=rate), window=asked)
+    assert found.window == pytest.approx(used)
+    (said,) = [note for note in found.notes if 'asked for' in note]
+    assert f'over {1e3 * used:.4g} ms and not the {1e3 * asked:.4g} ms' in said
+    as_asked = se.propose_events(noisy(20.0, ()))
+    assert as_asked.window == pytest.approx(se.FIND_WINDOW)
+    assert not any('asked for' in note for note in as_asked.notes)
+
+
+def test_a_lead_or_a_tail_cut_short_is_said():
+    # the first is 5 ms from the record's start, the last ends near the record's end, and the
+    # tail of the second meets the lead of the third
+    found = se.propose_events(noisy(10.0, (0.005, 4.0, 4.115, 9.94)))
+    first, second, third, last = found.events
+    assert first.lead == pytest.approx(0.005, abs=0.0005)
+    assert 'Only 5' in first.why and 'ms is kept ahead of it' in first.why
+    for event in (second, last):
+        assert event.tail < se.EVENT_TAIL
+        assert f'Only {1e3 * event.tail:.3g} ms is kept after it, of the 50 ms' in event.why
+        assert 'The low end of its spectrum may read low' in event.why
+    for event in (first, third):
+        assert event.tail == se.EVENT_TAIL and 'kept after it' not in event.why
+
+
+def test_an_event_ends_after_its_last_loud_sample():
+    # a flat pulse of 20 samples at 100 on a background with nothing over 5: its ends are exact
+    record = noisy(10.0, ())
+    record.ordinate[0] = np.clip(record.ordinate[0], -4.0, 4.0)
+    record.ordinate[0, 60000:60100] = 100.0
+    (event,) = se.propose_events(record).events
+    assert (round(event.start * QUICK), round(event.stop * QUICK)) == (60000, 60100)
+
+
+def test_an_offset_on_a_channel_hides_no_shock_and_moves_no_background():
+    plain = se.propose_events(noisy(10.0, (5.0,)))
+    offset = se.propose_events(noisy(10.0, (5.0,), add=lambda t: 0.0 * t + 300.0))
+    each_found(offset, (5.0,))
+    assert offset.backgrounds['1Z+']['rms'] == pytest.approx(plain.backgrounds['1Z+']['rms'])
+    assert offset.events[0].stop == pytest.approx(plain.events[0].stop, abs=1e-4)
+
+
+@pytest.mark.parametrize(('seconds', 'loud', 'long'), [
+    # over 1 s and a small share of the record; under 1 s and over half of it; neither
+    (20.0, (5.0, 7.0), 'event_long'), (1.0, (0.3, 0.9), 'event_fills'),
+    (20.0, (5.0, 5.8), None)])
+def test_an_event_is_long_by_its_seconds_or_by_its_share(seconds, loud, long):
+    record = noisy(seconds, (), level=lambda t: np.where((t >= loud[0]) & (t < loud[1]), 100.0, 1.0))
+    # stated, since a record mostly loud has no background to read
+    (event,) = se.propose_events(record, floor=1.0).events
+    assert event.stop - event.start == pytest.approx(loud[1] - loud[0], abs=0.005)
+    assert [f.kind for f in event.against if f.kind in ('event_long', 'event_fills')] == (
+        [long] if long else [])
+
+
+def test_what_was_not_searched_is_refused_or_said():
+    record = noisy(10.0, (5.0,), channels=2)
+    t = np.array(record.abscissa)
+    t[5000:] += 0.01
+    uneven = TimeHistory(t, record.ordinate, response_dof=['1Z+', '2Z+'],
+                         ordinate_dim=['acceleration'] * 2)
+    with pytest.raises(ValueError, match='even'):
+        se.propose_events(uneven)
+    record.ordinate[1, 1000:] = np.nan
+    found = se.propose_events(record)
+    assert list(found.backgrounds) == ['1Z+'] and len(found.events) == 1
+    assert '2Z+ has too little data to read and was not searched' in found.notes
+
+
+def test_a_table_with_two_levels_at_one_frequency_is_refused():
+    f = np.array([20.0, 100.0, 100.0, 2000.0])
+    table = Srs(f, [[1.0, 50.0, 80.0, 80.0]], response_dof=['1Z+'],
+                ordinate_dim=['acceleration'], ordinate_unit=['m/s**2'], q=10.0,
+                kind='maximax')
+    with pytest.raises(ValueError, match='2 levels at one frequency, 100 Hz: 50 and 80'):
+        se.table_event(table, per_octave=12, q=10.0, low=25.0, high=1500.0, name='Table')
+
+
+# ---- which channel an event's peak is of ---------------------------------------------------------
+
+SLOW_RATE = 5000.0
+
+
+def _two_shocks(steady=True):
+    """20 s, two shocks of about 95 m/s^2 on 1Z+ over noise of 1 m/s^2 rms, and on 2Z+ noise of
+    60 m/s^2 rms all through, which rises for neither."""
+    size = int(20.0 * SLOW_RATE)
+    t = np.arange(size) / SLOW_RATE
+    rng = np.random.default_rng(1)
+    one = rng.normal(0.0, 1.0, size)
+    for at in (6.0, 13.0):
+        s = np.maximum(t - at, 0.0)
+        one += (t >= at) * 100.0 * np.exp(-60.0 * s) * np.sin(2 * np.pi * 300.0 * s)
+    return TimeHistory(t, np.vstack([one, rng.normal(0.0, 60.0, size)]),
+                       response_dof=['1Z+', '2Z+'], ordinate_dim=['acceleration'] * 2)
+
+
+def test_the_peak_of_a_shock_is_not_read_on_a_channel_that_never_rose():
+    history = _two_shocks()
+    found = se.propose_events(history)
+    assert [event.channel for event in found.events] == ['1Z+', '1Z+']
+    assert [event.channels for event in found.events] == [('1Z+',), ('1Z+',)]
+    for event, at in zip(found.events, (6.0, 13.0), strict=True):
+        assert event.peak == pytest.approx(95.0, abs=3.0)
+        assert event.peak_time == pytest.approx(at + 1 / 1200.0, abs=0.001)
+        # the other channel is louder in the same window, which is not a peak of this shock
+        inside = (history.abscissa >= event.start) & (history.abscissa < event.stop)
+        assert np.abs(history.ordinate[1][inside]).max() > 1.5 * event.peak
+
+
+def _silent(where, seconds=20.0, noise=1.0, shocks=(12.0,), peak=100.0, seed=2):
+    """Noise with decaying rings at `shocks`, and exact zeros in each (first, last) of `where`,
+    in seconds."""
+    history = long_record([(at, peak) for at in shocks], seconds, noise, seed)
+    t = history.abscissa
+    for first, last in where:
+        history.ordinate[:, (t >= first) & (t < last)] = 0.0
+    return history
+
+
+@pytest.mark.parametrize('where', [
+    [(0.0, 6.0)], [(14.0, 20.0)], [(0.0, 6.0), (15.0, 20.0)], [(0.0, 11.0)], [(0.0, 8.0),
+                                                                             (16.0, 20.0)]])
+def test_a_record_that_starts_or_ends_in_silence_reads_its_background_from_the_rest(where):
+    found = se.propose_events(_silent(where))
+    (event,) = found.events
+    assert event.start == pytest.approx(12.0, abs=0.002)
+    assert event.stop - event.start < 0.15 and event.against == ()
+    assert event.peak == pytest.approx(95.0, rel=0.05)
+    background = found.backgrounds['1Z+']
+    assert background['rms'] == pytest.approx(1.0, rel=0.15)
+    share = sum(b - a for a, b in where) / 20.0
+    assert background['share_silent'] == pytest.approx(share, abs=0.01)
+    assert f'with {100 * share:.3g} % of it digital silence, left out' in found.readings[0]
+    # and noise that follows silence is no shock
+    assert se.propose_events(_silent(where, shocks=())).events == ()
+
+
+def test_a_record_that_is_zero_but_for_the_shock_has_silence_for_its_background():
+    size = int(20.0 * FIND_RATE)
+    t = np.arange(size) / FIND_RATE
+    row = np.zeros(size)
+    for at, peak in ((5.0, 100.0), (12.0, 10.0)):
+        s = t - at
+        pulse = (s >= 0) & (s < 0.2)
+        row[pulse] = peak * np.exp(-20.0 * s[pulse]) * np.sin(2 * np.pi * 300.0 * s[pulse])
+    found = se.propose_events(TimeHistory(t, row[None, :], response_dof=['1Z+'],
+                                          ordinate_dim='acceleration'))
+    assert len(found.events) == 2
+    for event, at in zip(found.events, (5.0, 12.0), strict=True):
+        assert event.start == pytest.approx(at, abs=0.001)
+        assert event.stop == pytest.approx(at + 0.2, abs=0.001) and event.against == ()
+    assert 'digital silence, which is its background' in found.readings[0]
+
+
+@pytest.mark.parametrize(('gap', 'length'), [(2.0, 3.0), (1.0, 0.5)])
+def test_silence_between_shocks_hides_none(gap, length):
+    """Recordings of `length` strung together with silence between, each with its shock."""
+    starts = np.arange(1.0, 19.0 - length, length + gap)
+    shocks = [at + 0.4 * length for at in starts]
+    edges = [0.0, *(each for at in starts for each in (at, at + length)), 20.0]
+    found = se.propose_events(_silent(list(zip(edges[::2], edges[1::2], strict=True)),
+                                      shocks=shocks))
+    assert len(found.events) == len(shocks)
+    for event, at in zip(found.events, shocks, strict=True):
+        assert event.start <= at + 0.002 and event.stop > at + 0.03
+        assert event.peak_time == pytest.approx(at + 1 / 1200.0, abs=0.001)
+
+
+def test_a_record_with_no_silence_reads_as_it_did():
+    found = se.propose_events(long_record([(3.0, 20.0)]))
+    assert 'share_silent' not in found.backgrounds['1Z+']
+    assert 'silence' not in found.readings[0]

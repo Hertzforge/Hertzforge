@@ -4,7 +4,8 @@
 	 * eigenvalue of each line (below zero, no signal has those spectra), and the chosen pair's
 	 * coherence and phase; then the checks: lines and band, positive semi-definiteness with the
 	 * lines that fail and the repair the service would make (each pair's coherence before and
-	 * after), and the provenance. The shell computes none of it.
+	 * after), and the provenance. One the setup holds from a seed or another setup is drawn from the
+	 * setup's dry run. The shell computes none of it.
 	 */
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { formatNumber } from '$lib/viz/format';
@@ -17,8 +18,12 @@
 	let { mimo }: Props = $props();
 
 	const r = $derived(mimo.setup.reference);
-	const res = $derived(mimo.ref);
+	// a reference held by the setup is not the one last built here: that one is another test's
+	const res = $derived(r.method === 'field' ? null : mimo.ref);
 	const current = $derived(!!res && mimo.refKey === mimo.refInputKey);
+	/** A reference the setup holds, as its dry run drew it. */
+	const held = $derived(r.method === 'field' ? (mimo.heldViews ?? []) : []);
+	const heldCurrent = $derived(mimo.checkedKey === mimo.key);
 	const psd = $derived(res?.psd ?? null);
 	const labels = $derived(res?.labels ?? mimo.labels);
 	const inSetup = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check.reference : null);
@@ -41,13 +46,15 @@
 	};
 </script>
 
-<section class="aq-panel preview" aria-labelledby="rp-title" data-testid="mimo-reference-preview" data-state={!res ? 'none' : !current ? 'stale' : res.ok ? 'ok' : 'refused'}>
+<section class="aq-panel preview" aria-labelledby="rp-title" data-testid="mimo-reference-preview" data-state={held.length ? 'held' : !res ? 'none' : !current ? 'stale' : res.ok ? 'ok' : 'refused'}>
 	<div class="aq-head">
 		<h2 id="rp-title">Reference Preview</h2>
 		<span class="aq-spacer"></span>
 		<span class="state aq-small" aria-live="polite">
 			{#if mimo.refBusy}
 				Building
+			{:else if held.length && heldCurrent}
+				As the setup holds it, on the run's lines
 			{:else if res && current && res.ok}
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M4.2 7.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				Built and checked by the control service
@@ -75,6 +82,13 @@
 				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} /></div>
 			{/each}
 		</div>
+	{:else if held.length}
+		{#if !heldCurrent}<p class="aq-muted aq-small">Updating to the latest edits.</p>{/if}
+		<div class="plots" class:stale={!heldCurrent}>
+			{#each held as v, i (i)}
+				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} /></div>
+			{/each}
+		</div>
 	{:else}
 		<p class="aq-muted aq-small empty">
 			{#if mimo.refBusy}
@@ -83,6 +97,8 @@
 				The reference is drawn by the control service once it is connected.
 			{:else if r.method === 'import'}
 				Import a reference to see it here.
+			{:else if r.method === 'field' && mimo.openedReference}
+				The control service checks it with the setup; the prediction draws it.
 			{:else if r.method === 'field'}
 				A reference built from field data is imported like any other; it is drawn here then.
 			{:else}

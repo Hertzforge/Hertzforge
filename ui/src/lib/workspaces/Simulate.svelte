@@ -7,6 +7,7 @@
 	 * works on the project open in this window (`project.join`) and takes the flags set here
 	 * (`simulation.svelte.ts`).
 	 */
+	import { counted } from '$lib/viz/format';
 	import { PAGE_SESSION, type AppState } from '$lib/app/state.svelte';
 	import { simulation, SOFTENING, type SimulationFlags, type SimulationReport } from '$lib/app/simulation.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
@@ -65,7 +66,7 @@
 		return out;
 	});
 	const pickedWords = $derived(
-		[picked.plant ? `the plant (${picked.plant.source}${picked.plant.modes ? `, ${picked.plant.modes.length} modes` : ''})` : null, picked.table ? `the channel table (${picked.table})` : null, picked.specification ? `the specification (${picked.specification})` : null].filter((w) => w !== null)
+		[picked.plant ? `the plant (${picked.plant.source}${picked.plant.modes ? `, ${counted(picked.plant.modes.length, 'mode')}` : ''})` : null, picked.table ? `the channel table (${picked.table})` : null, picked.specification ? `the specification (${picked.specification})` : null].filter((w) => w !== null)
 	);
 
 	function post(message: Record<string, unknown>) {
@@ -95,6 +96,9 @@
 		}
 	});
 
+	// a frame out of sight does not go on asking for a simulation service that is not there
+	$effect(() => post({ hertzforge: 'simulate-shown', shown: app.workspace === 'simulate' }));
+
 	$effect(() => {
 		// read here so the frame hears of every change to the project
 		void app.project.summary;
@@ -108,6 +112,7 @@
 			if (e.data?.hertzforge === 'simulation-ready') {
 				post({ hertzforge: 'project' });
 				post({ hertzforge: 'simulate', flags: $state.snapshot(simulation.flags) });
+				post({ hertzforge: 'simulate-shown', shown: app.workspace === 'simulate' });
 			}
 		};
 		window.addEventListener('message', hear);

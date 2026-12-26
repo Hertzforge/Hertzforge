@@ -110,7 +110,20 @@ cannot hold exactly, is opened only after the operator has seen every difference
 goes through the same configure call and checks as one typed in, and the service's refusals are
 shown in its words. Beside Arm, the screen says where the setup came from (typed here, a saved
 setup by name, a run by its id) until the operator edits it. The origin is kept in the shell and
-in the saved setup; it does not reach a run's record.
+in the saved setup.
+
+A setup seeded from a specification that is not issued, is superseded or was changed since its
+issue keeps that in its origin, as `standing` (`state`, and `words`, a sentence that names the
+specification and its revision), after an edit, a save and a reload too. The setup bar and the
+saved setup say it from there. A run's record has no member of its own for the origin: `run.json`
+is written by the control service from the configuration it was sent. So the sentence is put at
+the head of `notes` each time the configuration is made from the draft, and `run.json` keeps it
+there. Deleting it from the Notes field takes it out of none of the three.
+
+An origin also keeps `made_controls`, the channels a seed's channel table made controls. While one
+of them is a control with no abort limits in the station's table, no several-shaker run is armed or
+started from the shell. This is read from the origin and the table as they stand, so it holds after
+a reload and for a setup opened from a file, and it ends when the limits are typed and applied.
 
 ## The Channel Table's Home
 
@@ -143,7 +156,10 @@ transient specification or time history that is a classical pulse fills a Classi
 `Specification` with its narrowbands, and the tones beside it in an object group, fill the Mixed
 Mode parts; a `Specification` with cross terms fills a MIMO Random reference (inline, in g²/Hz,
 through `reference_convert`, which makes the one conversion to the controller's convention) and
-its controls' bands. MIMO Random's rigid-body sensors are not seeded: they are the shell's
+its controls' bands; a one-tone `SineSweepSpecification` or a `ShockSpecification` at several
+channels fills MIMO Sine or MIMO Shock; a floor with cross terms, its narrowbands and its tones fill
+MIMO Mixed Mode; a waveform at several channels fills a MIMO TWR reference, and one in volts
+Playback's drive file (`docs/specify.md`, "Check and Issue"). MIMO Random's rigid-body sensors are not seeded: they are the shell's
 builder input, not part of the setup the control service accepts. An abort band or a ceiling an object gives is
 filled only once the operator has typed it. `tests/service/test_seeds.py` proves each offered seed
 end to end: the seeded setup is the one the control service ran on the simulator

@@ -72,12 +72,16 @@ import os
 import re
 import warnings
 from collections.abc import Callable, Iterable
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
+from .apart import open_hdf5
+from .channel_records import health_notes
 from .notes import ImportNote
+from .refusals import words
 from .stated_units import declare_stated_units
 
 SUFFIX = '.mat'
@@ -104,7 +108,7 @@ def sniff(path: str | os.PathLike) -> bool:
 
         if not h5py.is_hdf5(path):
             return False
-        with h5py.File(path, 'r') as f:
+        with open_hdf5(path) as f:
             names = set(f)
     except Exception:  # noqa: BLE001 - sniffers must not raise on foreign files
         return False
@@ -240,22 +244,20 @@ def load(path: str | os.PathLike, start: float | None = None,
     ValueError
         For anything the module docstring lists as refused.
     """
-    import h5py
 
-    from ..core.channel_health import channel_health
     from ..core.channel_table import CHANNEL_TYPES, ChannelTable
     from ..core.data import TimeHistory
     from ..core.progress import Ticker
-    from ..units import dimension_of, from_si
+    from ..units import dimension_of
     from .rattlesnake import _channel_rows, _read_stream, _sample_window
 
     path = str(path)
     base = os.path.basename(path)
 
     def refused(error: ValueError) -> ValueError:
-        return ValueError(f'{base}: {error}')
+        return ValueError(f'{base}: {words(error)}')
 
-    with h5py.File(path, 'r') as f:
+    with open_hdf5(path) as f:
         try:
             names = _text_rows(f, 'ChanName')
             if not names:
@@ -305,7 +307,7 @@ def load(path: str | os.PathLike, start: float | None = None,
         return f'column {row + 1} of {MATRIX}' if matrix is not None else f'INP_{row + 1}_Data'
 
     window = ('' if (first, last) == (0, samples) else
-              f'{first * step:g} to {(last - 1) * step:g} s of ')
+              f'{low_to_high(first * step, (last - 1) * step):g} s of ')
     history = TimeHistory(
         np.arange(first, last) * step, values,
         response_dof=[response[row] for row in rows],
@@ -322,12 +324,8 @@ def load(path: str | os.PathLike, start: float | None = None,
         if not unit:
             notes.append(f'{labels[rows[k]]}: the file states no unit; left '
                          "undeclared, holding the file's numbers")
-    for finding in channel_health(history):
-        unit = history.ordinate_unit[finding.record]
-        if finding.dead and unit:
-            finding = replace(finding, constant=float(from_si(finding.constant, unit)))
-        notes.append(finding.describe(history.record_label(finding.record),
-                                      history.abscissa, unit))
+    notes += health_notes(history, [history.record_label(k)
+                                    for k in range(len(history.ordinate))])
     for note in notes:
         warnings.warn(ImportNote(f'{base}: {note}'), stacklevel=2)
 

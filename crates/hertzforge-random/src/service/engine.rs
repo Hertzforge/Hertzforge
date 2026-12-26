@@ -539,6 +539,29 @@ struct PlaybackStep {
     /// synthesized and the tail went silent - a real per-segment drive dropout, not a
     /// display artifact.
     zero_filled: usize,
+    /// The most each output may be sent, by magnitude; empty: no bound here.
+    peak_limits: Vec<f64>,
+    /// Samples held at their output's peak limit.
+    peak_held: usize,
+}
+
+/// Hold each sample of a block of interleaved outputs at its output's peak limit.
+/// Returns how many samples were over it.
+fn hold_at_peaks(block: &mut [f32], peak_limits: &[f64]) -> usize {
+    let mut held = 0;
+    if peak_limits.is_empty() {
+        return held;
+    }
+    for frame in block.chunks_mut(peak_limits.len()) {
+        for (v, &limit) in frame.iter_mut().zip(peak_limits) {
+            let limit = limit as f32;
+            if v.abs() > limit {
+                *v = limit.copysign(*v);
+                held += 1;
+            }
+        }
+    }
+    held
 }
 
 impl PlaybackStep {
@@ -556,7 +579,14 @@ impl PlaybackStep {
             drive_peaks: vec![0.0; n_out],
             observer: None,
             zero_filled: 0,
+            peak_limits: Vec::new(),
+            peak_held: 0,
         }
+    }
+
+    fn with_peak_limits(mut self, peak_limits: Vec<f64>) -> Self {
+        self.peak_limits = peak_limits;
+        self
     }
 
     fn with_observer(mut self, o: Option<BlockObserver>) -> Self {
@@ -623,6 +653,8 @@ impl ProcessStep for PlaybackStep {
             self.gain2_sum += n_frames as f64;
         }
         self.gain2_n += n_frames;
+        // After the ramp: a block synthesized under the limit can rise over it.
+        self.peak_held += hold_at_peaks(drive_out, &self.peak_limits);
         for frame in drive_out.chunks(n_out) {
             for (peak, d) in self.drive_peaks.iter_mut().zip(frame) {
                 let a = f64::from(d.abs());
@@ -724,6 +756,9 @@ pub struct SegmentResult {
     /// level stood still). A segment measured while the level moved is brought
     /// to the level the ramp reached with it.
     pub drive_power_gain: f64,
+    /// Drive samples held at their output's peak limit as they were emitted
+    /// ([`PlantLoop::set_peak_limits`]), over every output.
+    pub peak_held: usize,
 }
 
 impl SegmentResult {
@@ -760,6 +795,8 @@ pub struct PlantLoop {
     /// The drive level ramp for the next segment and the level its drive is
     /// synthesized at (see [`PlantLoop::set_drive_ramp`]).
     drive_ramp: Option<(std::sync::Arc<super::ramp::DriveRamp>, f64)>,
+    /// The most each output may be sent (see [`PlantLoop::set_peak_limits`]).
+    peak_limits: Vec<f64>,
     /// The rate the station programmed, for the ramp's time base.
     fs_hz: f64,
     /// What the last segment boundary's arm/start actually did.
@@ -823,8 +860,13 @@ pub struct PlantLoop {
     /// A stop the gap feed met (a watchdog trip, a fault): the next segment reports
     /// it instead of playing.
     gap_stop: Option<StopReason>,
+    /// Why the delay measured before the last pause is not the next start's, when it is
+    /// not: the next segment is refused its start.
+    delay_lost: Option<String>,
     /// Whether the last segment ended in a trip or a fault: no gap feed follows one.
     last_segment_stopped: bool,
+    /// Drive frames the station has accepted since the output last started from cold.
+    accepted: u64,
 }
 
 /// What a gap feed played between two segments ([`PlantLoop::take_fed`]).
@@ -846,6 +888,8 @@ pub struct FedGap {
     pub n_ch: usize,
     /// Frames the feed played as zero because the caller's work outlasted it.
     pub zero_filled: usize,
+    /// Drive samples the feed held at their output's peak limit.
+    pub peak_held: usize,
     /// How long the feed ran, seconds.
     pub seconds: f64,
     /// Driver diagnostics reported while the feed ran.
@@ -894,7 +938,10 @@ struct FeederExit {
     carry_watchdog: Vec<ChannelLimiter>,
     /// Frames emitted, zero-filled ones included.
     emitted: usize,
+    /// Drive frames the station accepted meanwhile.
+    accepted: u64,
     zero_filled: usize,
+    peak_held: usize,
     interleaved: Vec<f64>,
     stop: Option<StopReason>,
     warnings: Vec<String>,
@@ -968,6 +1015,7 @@ fn run_gap_feed(
     n_out: usize,
     ramp: Option<(Arc<super::ramp::DriveRamp>, f64)>,
     fs_hz: f64,
+    peak_limits: Vec<f64>,
     observer: Option<BlockObserver>,
     halt: Arc<AtomicBool>,
 ) -> FeederExit {
@@ -979,7 +1027,8 @@ fn run_gap_feed(
     engine.adopt_output_queue(carry_queue);
     let mut step = PlaybackStep::new(filler, n_ch, n_out)
         .with_observer(observer)
-        .with_ramp(ramp, fs_hz);
+        .with_ramp(ramp, fs_hz)
+        .with_peak_limits(peak_limits);
     let mut sink = VecCaptureSink::new();
     let mut stop = None;
     while !halt.load(Ordering::Acquire) {
@@ -995,10 +1044,12 @@ fn run_gap_feed(
         sink = VecCaptureSink::new();
     }
     FeederExit {
+        accepted: engine.accepted_frames(),
         carry_queue: engine.take_output_queue(),
         carry_watchdog: engine.watchdog_integrators(),
         emitted: step.pos,
         zero_filled: step.zero_filled,
+        peak_held: step.peak_held,
         interleaved: std::mem::take(&mut step.interleaved),
         stop,
         warnings: backend.take_warnings(),
@@ -1264,9 +1315,12 @@ impl PlantLoop {
             overloads_at_end: Vec::new(),
             recent_gaps: VecDeque::new(),
             gap_stop: None,
+            delay_lost: None,
             last_segment_stopped: false,
+            accepted: 0,
             block_observer: None,
             drive_ramp: None,
+            peak_limits: Vec::new(),
             fs_hz: cfg.fs_hz,
             last_boundary: None,
             output_primed: false,
@@ -1369,16 +1423,34 @@ impl PlantLoop {
     /// 2026-08-03 backlog fix made engage a full suspend/resume and the doc
     /// outlived the byte - corrected 2026-08-08.)
     pub fn suspend(&mut self) {
+        let _ = self.suspend_played();
+    }
+
+    /// [`Self::suspend`], and the drive frames the output played since it last started from
+    /// cold: those the station accepted, which it plays out before it stops, and its own
+    /// ramp to zero after them. What the loop still held is not in it, as no station was
+    /// given it. It is not so of HERTZFORGE-SIM, which lets go of what it holds at a stop.
+    pub fn suspend_played(&mut self) -> u64 {
         let _ = self.halt_feeder();
         let _ = self.backend.stop();
         self.mark_drive_discontinuity();
+        let ramp = self.backend.take_stop_drive().len() / self.n_out.max(1);
+        std::mem::take(&mut self.accepted) + ramp as u64
     }
 
     /// [`Self::suspend`] for a hold the run goes on from: the lag it has measured is the
-    /// lag it resumes with ([`Backend::pause`]).
+    /// lag it resumes with ([`Backend::pause`]). A station that holds the drive itself and
+    /// could not keep that lag would be started anew: the next segment is a fault instead.
     pub fn pause(&mut self) {
         let _ = self.halt_feeder();
-        let _ = self.backend.pause();
+        let paused = self.backend.pause();
+        if self.output_primed && self.held_ahead() > 0 {
+            self.delay_lost = match paused {
+                Ok(true) => None,
+                Ok(false) => Some("it was stopped".into()),
+                Err(e) => Some(e.to_string()),
+            };
+        }
         self.mark_drive_discontinuity();
     }
 
@@ -1392,6 +1464,22 @@ impl PlantLoop {
     /// identification.
     pub fn set_drive_ramp(&mut self, ramp: Option<(std::sync::Arc<super::ramp::DriveRamp>, f64)>) {
         self.drive_ramp = ramp;
+    }
+
+    /// Hold every sample this loop sends at `peak_limits`, one magnitude per output
+    /// in drive-row order, after the level ramp: in a segment, in the gap feed and
+    /// in a cold start's lead-in. Empty (the default): no bound here. A list of another
+    /// length than the outputs is refused, and the bound in force stays.
+    pub fn set_peak_limits(&mut self, peak_limits: Vec<f64>) -> Result<(), String> {
+        if !peak_limits.is_empty() && peak_limits.len() != self.n_out {
+            return Err(format!(
+                "{} peak limits were given for {} outputs",
+                peak_limits.len(),
+                self.n_out
+            ));
+        }
+        self.peak_limits = peak_limits;
+        Ok(())
     }
 
     /// Drive-to-response pipeline lag, frames. See the field doc; consumers that
@@ -1489,15 +1577,16 @@ impl PlantLoop {
             self.n_out,
             self.drive_ramp.clone(),
             self.fs_hz,
+            self.peak_limits.clone(),
             self.block_observer.clone(),
             Arc::clone(&halt),
         );
         let handle = std::thread::Builder::new()
             .name("hertzforge-gap-feed".into())
             .spawn(move || {
-                let (cfg, table, q, w, f, n_ch, n_out, ramp, fs, obs, halt) = args;
+                let (cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, halt) = args;
                 run_gap_feed(
-                    backend, cfg, table, q, w, f, n_ch, n_out, ramp, fs, obs, halt,
+                    backend, cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, halt,
                 )
             });
         if let Ok(handle) = handle {
@@ -1541,6 +1630,7 @@ impl PlantLoop {
             }
         };
         self.backend = exit.backend;
+        self.accepted += exit.accepted;
         self.carry_queue = exit.carry_queue;
         self.carry_watchdog = Some(exit.carry_watchdog);
         for (i, &o) in exit.overloads.iter().enumerate() {
@@ -1566,6 +1656,7 @@ impl PlantLoop {
             interleaved: exit.interleaved,
             n_ch: self.n_ch,
             zero_filled: exit.zero_filled,
+            peak_held: exit.peak_held,
             seconds,
             driver_warnings: exit.warnings,
         })
@@ -1655,6 +1746,15 @@ impl PlantLoop {
                 fault_message(other).unwrap_or_else(|| format!("{other:?}"))
             )),
         };
+        self.not_played(watchdog_trip, faulted)
+    }
+
+    /// The segment of which nothing was played and nothing acquired.
+    fn not_played(
+        &mut self,
+        watchdog_trip: Option<AbortTrip>,
+        faulted: Option<String>,
+    ) -> SegmentResult {
         SegmentResult {
             interleaved: Vec::new(),
             frames_in: 0,
@@ -1666,11 +1766,16 @@ impl PlantLoop {
             zero_filled: 0,
             driver_warnings: self.backend.take_warnings(),
             drive_power_gain: 1.0,
+            peak_held: 0,
         }
     }
 
     fn run_segment_inner(&mut self, leadin: Vec<f64>, drive: Vec<f64>) -> SegmentResult {
         let ticks = self.segment_ticks();
+        // The lead-in goes to the device and to the engine's queue, never through
+        // the playback step: its samples are held at the peak limits here.
+        let mut leadin: Vec<f32> = leadin.iter().map(|&v| v as f32).collect();
+        let leadin_held = hold_at_peaks(&mut leadin, &self.peak_limits);
         let mut attempt = 0u32;
         loop {
             attempt += 1;
@@ -1723,10 +1828,7 @@ impl PlantLoop {
                 let n_out = self.n_out;
                 let leadin_frames = leadin.len() / n_out;
                 let head_cap = leadin_frames.saturating_sub(hold_back);
-                let head: Vec<f32> = leadin[..head_cap * n_out]
-                    .iter()
-                    .map(|&v| v as f32)
-                    .collect();
+                let head = &leadin[..head_cap * n_out];
                 while prefilled_frames < head_cap {
                     match self.backend.write_drive(&head[prefilled_frames * n_out..]) {
                         Ok(0) | Err(_) => break, // start()'s top-up decides
@@ -1734,7 +1836,29 @@ impl PlantLoop {
                     }
                 }
             }
-            let start_r = self.backend.start();
+            // After the arm, which says it when somebody asked for the end.
+            let start_r = match self.delay_lost.take() {
+                None => self.backend.start(),
+                Some(why) => Err(HalError::Io(format!(
+                    "the output was not held in a pause, and how late it is heard next is not \
+                     known: {why}"
+                ))),
+            };
+            // A cold start the station refused plays nothing. Read on, it would end as a
+            // clean segment of no frames, and the next one would start the station anew as
+            // if the drive had never paused: without its lead-in, and heard after a delay
+            // no one has measured.
+            if let (true, Err(start)) = (cold, &start_r) {
+                let _ = self.backend.emergency_stop();
+                let arm = arm_r.as_ref().err().map(|e| format!("arming: {e}; "));
+                let faulted = format!(
+                    "station {} did not start ({}starting: {start})",
+                    self.station,
+                    arm.unwrap_or_default()
+                );
+                return self.not_played(None, Some(faulted));
+            }
+            self.accepted += prefilled_frames as u64;
             let space_before = self.backend.output_space();
             if cold && station_diag_enabled() {
                 // Cold-start diagnostic, behind the station diagnostics switch:
@@ -1799,16 +1923,18 @@ impl PlantLoop {
                 let reserve: Vec<Vec<f32>> = leadin
                     .chunks_exact(self.n_out)
                     .skip(prefilled_frames)
-                    .map(|frame| frame.iter().map(|&v| v as f32).collect())
+                    .map(<[f32]>::to_vec)
                     .collect();
                 engine.adopt_output_queue(reserve);
             }
             self.output_primed = true;
             let mut step = PlaybackStep::new(drive.clone(), self.n_ch, self.n_out)
                 .with_observer(self.block_observer.clone())
-                .with_ramp(self.drive_ramp.clone(), self.fs_hz);
+                .with_ramp(self.drive_ramp.clone(), self.fs_hz)
+                .with_peak_limits(self.peak_limits.clone());
             let mut sink = VecCaptureSink::new();
             let report = engine.run_ticks(&mut self.backend, &mut step, &mut sink, ticks);
+            self.accepted += engine.accepted_frames();
             // AO free space right after the last write of the segment.
             // `output_space` is FREE room, so a LARGE value means the queue is
             // nearly EMPTY - i.e. the drive about to play is nearly exhausted
@@ -1843,6 +1969,7 @@ impl PlantLoop {
                     zero_filled: step.zero_filled,
                     driver_warnings: self.backend.take_warnings(),
                     drive_power_gain,
+                    peak_held: leadin_held + step.peak_held,
                 };
             }
 
@@ -1884,6 +2011,7 @@ impl PlantLoop {
                 zero_filled: step.zero_filled,
                 driver_warnings,
                 drive_power_gain,
+                peak_held: leadin_held + step.peak_held,
             };
         }
     }

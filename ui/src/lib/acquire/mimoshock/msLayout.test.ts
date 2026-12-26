@@ -43,8 +43,9 @@ describe('the MIMO Shock run screen', () => {
 
 	it("lets the last pulse's views stand in before a window's first frame", () => {
 		const v = (title: string) => ({ view: 'spectrum', title, x: {}, y: {}, series: [] }) as unknown as SpectrumView;
-		const last = [v('Pulse 1'), v('SRS 1'), v('Pulse 2'), v('Drives')];
-		expect(standIn('pulse', last).map((x) => (x as SpectrumView).title)).toEqual(['Pulse 1', 'Pulse 2']);
+		const last = [v('Control, channel 1'), v('SRS 1'), v('Control, channel 2'), v('Drives')];
+		expect(standIn('pulse', last).map((x) => (x as SpectrumView).title)).toEqual(['Control, channel 1', 'Control, channel 2']);
+		expect(standIn('pulse', [v('Pulse 1'), v('Drives')]).map((x) => (x as SpectrumView).title)).toEqual(['Pulse 1']);
 		expect(standIn('srs', last).map((x) => (x as SpectrumView).title)).toEqual(['SRS 1']);
 		expect(standIn('drives', last).map((x) => (x as SpectrumView).title)).toEqual(['Drives']);
 		expect(standIn('ladder', last)).toEqual([]);

@@ -117,7 +117,7 @@ describe('SRS shock goldens through the shell', () => {
 		const res = (readJson('response_srs_configure.json') as ResponseOk<SrsConfigureResult>).result;
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
 		expect(res.derived.target_g.length).toBe(res.derived.bands_hz.length);
-		expect(srsLevelStatus(res.state).text).toBe('Set up, ready to arm');
+		expect(srsLevelStatus(res.state).text).toBe('Set up, not started');
 	});
 
 	it.skipIf(!has('response_error_srs_config_invalid.json'))("an invalid configuration's findings land on the fields they name", () => {

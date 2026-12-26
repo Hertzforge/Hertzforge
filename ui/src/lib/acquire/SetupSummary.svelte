@@ -7,6 +7,7 @@
 	 * only shows them. Once a run arms, the grid the station actually runs at replaces the
 	 * requested one.
 	 */
+	import { readOut } from './entryUnits.svelte';
 	import { formatFixed, formatNumber } from '$lib/viz/format';
 	import NumberField from './NumberField.svelte';
 	import { N_PTS_OPTIONS } from './setup';
@@ -19,6 +20,10 @@
 	let { acq }: Props = $props();
 
 	const d = $derived(acq.derived);
+	/** A worked-out number and its unit apart, in the unit the project shows. */
+	const parted = (text: string): [string, string] => [text.slice(0, text.indexOf(' ')), text.slice(text.indexOf(' ') + 1)];
+	const velocity = $derived(d ? parted(readOut(d.velocity_rms_ips, 'in/s rms')) : null);
+	const displacement = $derived(d ? parted(readOut(d.displacement_rms_mil, 'mil rms')) : null);
 	const run = $derived(acq.run);
 	const actual = $derived(run?.grid?.actual && acq.setupStatus !== 'changed' ? run.grid : null);
 	const grid = $derived(actual ?? d?.grid ?? null);
@@ -55,13 +60,13 @@
 			<span class="l">Acceleration</span>
 		</div>
 		<div>
-			<span class="v num" data-testid="derived-velocity">{d ? formatFixed(d.velocity_rms_ips, 3) : '-'}</span>
-			<span class="u">in/s rms</span>
+			<span class="v num" data-testid="derived-velocity">{velocity?.[0] ?? '-'}</span>
+			<span class="u">{velocity?.[1] ?? 'rms'}</span>
 			<span class="l">Velocity</span>
 		</div>
 		<div>
-			<span class="v num" data-testid="derived-displacement">{d ? formatFixed(d.displacement_rms_mil, 3) : '-'}</span>
-			<span class="u">mil rms</span>
+			<span class="v num" data-testid="derived-displacement">{displacement?.[0] ?? '-'}</span>
+			<span class="u">{displacement?.[1] ?? 'rms'}</span>
 			<span class="l">Displacement</span>
 		</div>
 	</div>

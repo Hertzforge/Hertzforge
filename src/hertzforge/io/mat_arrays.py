@@ -44,7 +44,9 @@ from typing import Any
 
 import numpy as np
 
+from .apart import open_hdf5
 from .channel_records import agreed_rate, clock, history_of, positive_rate, say, table_of
+from .refusals import words
 
 SUFFIX = '.mat'
 #: MATLAB's numeric classes that hold real samples
@@ -99,7 +101,7 @@ def _struct_fields(prefix: str, value: Any, out: dict[str, np.ndarray]) -> None:
 def _v5(path: str, wanted: Sequence[str] | None = None) -> dict[str, np.ndarray]:
     """The arrays of a version 5 file, or only those the names in `wanted`
     fall in."""
-    from scipy.io import loadmat
+    from .mat5 import loadmat
 
     tops = None if wanted is None else sorted({name.split('.')[0] for name in wanted})
     raw = loadmat(path, struct_as_record=False, variable_names=tops)
@@ -156,15 +158,13 @@ def arrays(path: str | os.PathLike) -> list[MatArray]:
     base = os.path.basename(path)
     try:
         if _is_hdf5(path):
-            import h5py
-
-            with h5py.File(path, 'r') as f:
+            with open_hdf5(path) as f:
                 # MATLAB's rows x columns is stored columns first
                 found = {name: MatArray(name, tuple(int(n) for n in item.shape[::-1]),
                                         str(item.dtype))
                          for name, item in _v73(f).items()}
         else:
-            from scipy.io import whosmat
+            from .mat5 import whosmat
 
             found, structs = {}, []
             for name, shape, kind in whosmat(path):
@@ -178,7 +178,7 @@ def arrays(path: str | os.PathLike) -> list[MatArray]:
     except OSError:
         raise
     except Exception as error:  # noqa: BLE001 - scipy's refusals vary by fault
-        raise ValueError(f'{base} is not a readable MATLAB file ({error})') from None
+        raise ValueError(f'{base} is not a readable MATLAB file ({words(error)})') from None
     return [found[name] for name in sorted(found)]
 
 
@@ -190,9 +190,7 @@ def _listed(found: Sequence[MatArray]) -> str:
 def _read(path: str, wanted: Sequence[str]) -> dict[str, np.ndarray]:
     """The arrays named, as MATLAB holds them."""
     if _is_hdf5(path):
-        import h5py
-
-        with h5py.File(path, 'r') as f:
+        with open_hdf5(path) as f:
             held = _v73(f)
             return {name: held[name][()].T for name in wanted}
     held = _v5(path, wanted)

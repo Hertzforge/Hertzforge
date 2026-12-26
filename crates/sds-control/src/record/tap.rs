@@ -330,10 +330,11 @@ impl Recording {
     /// taper), after the drive it accepted from the run: it is the station's last
     /// output, and the record would otherwise end where the run stopped writing.
     fn record_stop_drive(&mut self) {
-        let taper = self.inner.take_stop_drive();
         if self.ahead.is_some() {
+            // Not recorded, and left for the run to count.
             return;
         }
+        let taper = self.inner.take_stop_drive();
         let width = self.drives.width;
         if width == 0 || taper.len() < width {
             return;
@@ -414,9 +415,13 @@ impl Backend for Recording {
         self.record_stop_drive();
         r
     }
-    /// Always empty: the station's stop drive is taken into the record here, at
-    /// the stop, so nothing above this wrapper records it a second time.
+    /// Empty: the station's stop drive is taken into the record here, at the stop, so
+    /// nothing above this wrapper records it a second time. With the streams kept in step
+    /// it is not recorded, and is handed on.
     fn take_stop_drive(&mut self) -> Vec<f32> {
+        if self.ahead.is_some() {
+            return self.inner.take_stop_drive();
+        }
         self.record_stop_drive();
         Vec::new()
     }

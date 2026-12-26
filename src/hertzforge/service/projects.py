@@ -10,22 +10,47 @@ from __future__ import annotations
 
 import atexit
 import copy
+import math
 import os
 import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core.article_model import ArticleModel
+from hertzforge.core.brought_in import says, waits
+from hertzforge.core.derivation import DerivationRecord, resting, void_acceptances
+from hertzforge.core.environment import (
+    Environment,
+    content_hash,
+    issued_object,
+    nothing_changes,
+)
+from hertzforge.core.progress import Cancelled
 from hertzforge.core.report import is_banded
+from hertzforge.core.shown_name import shown_name
+from hertzforge.core.specify_findings import SpecifyFinding, first_few, with_unit
+from hertzforge.core.test_series import TestSeries
+from hertzforge.io.refusals import own_words, refusal
 from hertzforge.project import describe
 
-from . import tree
+from . import acting, tree
+from .descriptors import Param
 from .ops_settings import settings_of
-from .protocol import ProtocolError, bad_request, core_refusals, not_found, refused
+from .param_lists import lists_of
+from .protocol import (
+    ProtocolError,
+    bad_request,
+    core_refusals,
+    no_folder,
+    not_found,
+    of_param,
+    refused,
+)
 
 #: what `project.open` reads as a whole project (`Project.open`); anything
 #: else is a file to import into one
@@ -38,12 +63,48 @@ class OpenProject:
     file does not."""
     project: Any
     modified: bool = False
+    #: what was read of its objects since it last changed (`core.environment.nothing_changes`)
+    read: dict[tuple[str, int], tuple[Any, Any]] = field(default_factory=dict, repr=False,
+                                                         compare=False)
+    #: who last saved its file at this station (`station_saves.last`)
+    saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+
+
+def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
+    """`call(*args)`, which changes nothing, with what the questions before it read of the
+    project: a screen asks a dozen after every change, and each would read every recording again.
+    The service lets go of it (`forget_read`) at each request that may change the project."""
+    if state is None:
+        return call(*args)
+    with nothing_changes(state.read):
+        return call(*args)
+
+
+def forget_read(state: OpenProject | None) -> None:
+    """Let go of what was read of a project that may change, or may have. A question still being
+    answered goes on with its own."""
+    if state is not None:
+        state.read = {}
 
 
 def kind_of(obj: Any) -> str:
     """An object's kind: its class name in lower case with underscores
     (`Frf` 'frf', `TimeHistory` 'time_history', `ShapeSet` 'shape_set')."""
     return re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', type(obj).__name__).lower()
+
+
+def verbs_for(op: Any, project: Any) -> dict[str, list[str]]:
+    """What `Operation.resolve` takes as `verbs`: the verbs that apply to each object
+    (`verbs_of`), and nothing for an operation none of whose params asks. Every object is read
+    against every verb, which a replay of hundreds of steps would do at each one. For an operation
+    that takes what is issued, a revision another took the place of comes after the rest, so the
+    first choice is one in force."""
+    if not any(param.verb for param in op.params):
+        return {}
+    past = {each['object'] for life in project.values() if isinstance(life, Environment)
+            for each in life.issues() if each['superseded_by'] is not None} \
+        if any(param.issued for param in op.params) else ()
+    return {name: verbs_of(project, name) for name in sorted(project, key=lambda each: each in past)}
 
 
 def verbs_of(project: Any, name: str) -> list[str]:
@@ -56,7 +117,10 @@ def verbs_of(project: Any, name: str) -> list[str]:
     `rigid_body_check`, the reading of the same channels against a
     geometry. A shock specification does not list
     `generate_signal`: the one signal it makes is a synthesis, and that
-    has an operation of its own, `project.srs_synthesis`."""
+    has an operation of its own, `project.srs_synthesis`. A spectrum of one record
+    lists `shape_profile`, and an SRS that Shock Limit made lists `shape_shock`: each is
+    one limit, which those operations shape and take nothing else for. A specification an
+    environment issued lists `issued_` and its kind, which is what is issued to a test module."""
     verbs = [verb for verb, _summary in project.verbs(name)]
     kind = kind_of(project[name])
     if kind == 'time_history' and project.channel_table_for(name):
@@ -65,7 +129,21 @@ def verbs_of(project: Any, name: str) -> list[str]:
         verbs.append('rigid_body_check')
     if kind == 'shock_specification':
         verbs.remove('generate_signal')
+    if kind == 'psd' and project[name].num_records == 1:
+        verbs.append('shape_profile')
+    if kind == 'srs' and (project.provenance.get(name) or {}).get('verb') == 'limit_shocks':
+        verbs.append('shape_shock')
+    if any(each['specification'] == name for life in project.values()
+           if isinstance(life, Environment) for entry in life.specifications
+           for each in entry['revisions']):
+        verbs.append(f'issued_{kind}')
     return verbs
+
+
+def takes(project: Any, param: Param, name: str) -> bool:
+    """Whether a param that asks for an object takes this one, by its kind or by its verb."""
+    return (param.verb in verbs_of(project, name) if param.verb
+            else kind_of(project[name]) in param.kinds)
 
 
 def summary(state: OpenProject) -> dict[str, Any]:
@@ -80,6 +158,14 @@ def summary(state: OpenProject) -> dict[str, Any]:
     stale = project.stale()
     issues = compatibility_issues(project)
     run_folders = _run_folders(project)
+    issued = [{'environment': name, **each} for name, life in project.items()
+              if isinstance(life, Environment) for each in life.issues()]
+    made_in: dict[str, list[str]] = {}
+    for name, record in project.items():
+        if isinstance(record, DerivationRecord):
+            for each in dict.fromkeys(record.aliases.get(made['name'], made['name'])
+                                      for step in record.steps for made in step['produced']):
+                made_in.setdefault(each, []).append(name)
     objects = []
     for name, obj in project.items():
         entry: dict[str, Any] = {'name': name, 'kind': kind_of(obj)}
@@ -103,8 +189,35 @@ def summary(state: OpenProject) -> dict[str, Any]:
         between = _between(obj)
         if between:
             entry['between'] = between
+        entry.update(lists_of(name, obj))
+        if name in made_in:
+            entry['made_in'] = made_in[name]
         entry['holds'] = describe(obj)
         entry['opens'] = tree.opens(obj)
+        if isinstance(obj, Environment):
+            entry['events'] = _events_of(obj, project)
+            entry['title'] = obj.title
+        if isinstance(obj, DerivationRecord):
+            entry['derives'] = {
+                'environment': obj.aliases.get(obj.environment, obj.environment),
+                'event': obj.event, 'revision': obj.revision,
+                **next(({'specification': each['specification'],
+                         'superseded_by': each['superseded_by']}
+                        for each in issued if each['derivation'] == name), {})}
+            if obj.acceptances:
+                entry['derives']['accepted'] = _accepted(obj, project)
+        if isinstance(obj, ArticleModel) and obj.is_refresh:
+            entry['refresh_of'] = obj.parent
+        if isinstance(obj, TestSeries):
+            entry['tests'] = [test['name'] for test in obj.tests]
+            entry['revisions'] = [test['specification']['object'] for test in obj.tests]
+        if of := [each for each in issued if each['object'] == name]:
+            entry['issued'] = [{key: value for key, value in each.items() if key != 'object'}
+                               for each in of]
+        if waits(obj):
+            entry['brought_in'] = says(obj)
+            entry['brought_from'] = {'file': obj.brought['file'],
+                                     'agent': str(obj.brought['by'].get('name') or '')}
         settings = settings_of(obj)
         if settings:
             entry['settings'] = settings
@@ -113,7 +226,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file,
+    out = {'title': project.name, 'file': project.file, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
            if project.active_geometry in project else None,
@@ -121,6 +234,10 @@ def summary(state: OpenProject) -> dict[str, Any]:
                       'role': group.get('role'), 'name': group.get('name') or ''}
                      for group in project.object_groups
                      if any(m in project for m in group['members'])]}
+    if state.saved_by is not None and state.saved_by['agent']:
+        at = str(state.saved_by['at'])
+        out['saved_by'] = {'agent': state.saved_by['agent'], 'steps': state.saved_by['steps'],
+                           'at': f'{at[:16].replace("T", " ")} UTC'}
     if project.unresolved:
         # held by reference to a file that was not found or has changed:
         # not loaded, and kept for the next save (`Project.unresolved`)
@@ -129,6 +246,56 @@ def summary(state: OpenProject) -> dict[str, Any]:
              'reason': reference.reason}
             for name, reference in project.unresolved.items()]
     return out
+
+
+def _accepted(record: DerivationRecord, project: Any) -> list[dict[str, Any]]:
+    """What people accepted in a derivation, each that no longer holds with `void`, why."""
+    life = project.get(record.aliases.get(record.environment, record.environment))
+    life = life if isinstance(life, Environment) else None
+    event = None if life is None else next(
+        (each for each in life.events if each['name'] == record.event), None)
+    void = void_acceptances(record, project, life, event)
+    # as each is read, where the name it is accepted by leaves out a unit
+    shown = {found.name: found.shown for step in record.steps for entry in step.get('quality', ())
+             for held in entry.get('findings') or ()
+             for found in [SpecifyFinding.from_dict(
+                 {**held, 'record_name': held.get('record_name') or entry['record']})]}
+    out = []
+    for each in record.acceptances:
+        said = {key: each.get(key, '') for key in ('finding', 'by', 'text', 'at')}
+        if (as_read := shown.get(each['finding']) or with_unit(each['finding'])) != each['finding']:
+            said['shown'] = str(as_read)
+        why = next((one['why'] for one in void if one == {**each, 'why': one['why']}), None)
+        out.append(said if why is None else {**said, 'void': f'No longer holds: {why}'})
+    return out
+
+
+def _changed(life: Environment, event: str, project: Any) -> dict[str, Any]:
+    """`change`, what the revision in force of an event changed against the one before it, for an
+    event whose last issue is no first revision."""
+    from hertzforge.report.revision_change import change_since
+
+    last = max((each for each in life.issues() if each['event'] == event
+                and each['superseded_by'] is None), key=lambda each: each['at'], default=None)
+    record = None if last is None else project.get(last['derivation'])
+    change = change_since(project, record) if isinstance(record, DerivationRecord) else None
+    return {} if change is None else {'change': {key: change[key] for key in ('before', 'words')}}
+
+
+def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
+    """An environment's events as the Specify workspace lists them: what each is, what it will
+    issue and has issued, and its sources by class, label and unit."""
+    return [{'name': event['name'], 'kind': event['kind'], 'duration_s': event['duration_s'],
+             'occurrences': event['occurrences'], 'location': event['location'],
+             'form': life.form(event, project), 'total_s': plan['total_s'], 'needs': plan['needs'],
+             'issued': [{'specification': name, 'revision': revision}
+                        for name, revision in plan['issued']],
+             'sources': [{'object': source['object'], 'class': source['class'],
+                          'label': source['label'],
+                          **({'unit': source['unit']} if source.get('unit') else {})}
+                         for source in event['sources']],
+             **_changed(life, event['name'], project)}
+            for event, plan in zip(life.events, life.plan(), strict=True)]
 
 
 def _run_folders(project: Any) -> dict[str, str]:
@@ -190,8 +357,27 @@ def _path(params: Mapping[str, Any], method: str) -> str:
 def _refusal(error: Exception) -> ProtocolError:
     """The core's refusal of a file as an error response."""
     if isinstance(error, FileNotFoundError):
-        return not_found(str(error))
+        return not_found(no_folder(error) or str(error))
+    from hertzforge.io.atomic import FileChanged
+
+    if isinstance(error, FileChanged):
+        when = error.when.isoformat(timespec='seconds') if error.when else None
+        return refused(str(error), 'file_changed', {
+            'path': error.path, 'saved_by': error.who or None, 'saved_at': when,
+            'choices': ['save_as', 'open_again', 'overwrite']})
     return refused(str(error))
+
+
+def _unread(error: Exception, path: str) -> ProtocolError:
+    """What reading the file at `path` raised, of whatever type, as an error
+    response in words that name the file."""
+    if isinstance(error, FileNotFoundError) or (
+            isinstance(error, (ValueError, OSError)) and own_words(error)):
+        return _refusal(error)
+    said = refusal(error, path)
+    if isinstance(said, OSError) and said.strerror:
+        return refused(f'{os.path.basename(path)} could not be read: {said.strerror}')
+    return _refusal(said)
 
 
 def new(params: Mapping[str, Any]) -> OpenProject:
@@ -211,10 +397,13 @@ def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
     control run's folder converts to (`Project.open`). Any other file is
     refused with a pointer to import it. A `received` file, one a browser
     sent by its contents (`uploads`), is a copy: the project has no file
-    of its own until it is saved."""
+    of its own until it is saved. What a person did in a file an agent
+    opens holds as `station_saves` says."""
     import hertzforge as hz
     from hertzforge.io.run_folder import folder_of
     from hertzforge.project import SingleObjectFile
+
+    from . import bring_in, station_saves  # they read modules that read this one
 
     path = _path(params, 'project.open')
     # a control run's folder opens as the project file it converts to
@@ -229,17 +418,25 @@ def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
                       'by its path')
     try:
         try:
-            project = hz.Project.open(path)
+            project = bring_in.opened(path)
             if received:
                 # saved, it is written where the person says, never over the copy
                 project.file = None
-            return OpenProject(project)
+            opened = OpenProject(project, saved_by=station_saves.last(project.file)
+                                 if project.file else None)
         except SingleObjectFile:
-            project = hz.Project(os.path.splitext(os.path.basename(path))[0])
-            project.import_file(path, received=received)
-            return OpenProject(project, modified=True)
-    except (ValueError, OSError) as error:
-        raise _refusal(error) from None
+            project = hz.Project(shown_name(os.path.splitext(os.path.basename(path))[0]))
+            # no save writes one, so an agent's waits as an import's does
+            project.file_notes += bring_in.said(project, bring_in.into(
+                project, path, received=received, named_for_file=True))
+            opened = OpenProject(project, modified=True)
+        return opened
+    except ProtocolError as error:
+        raise _as_named(error, path, received) from None
+    except Cancelled:
+        raise
+    except Exception as error:  # noqa: BLE001 - whatever a damaged file raises is refused in words
+        raise _as_named(_unread(error, path), path, received) from None
 
 
 #: the pictures `project.import` takes, by suffix (`core.photos.FORMATS`)
@@ -248,14 +445,20 @@ PHOTO_FORMATS = ('.png', '.jpg', '.jpeg')
 
 def import_file(state: OpenProject | None, params: Mapping[str, Any],
                 progress: Callable[[int, int], None] | None = None,
-                received: bool = False) -> tuple[OpenProject, list[str]]:
+                received: bool = False, notes: list[str] | None = None
+                ) -> tuple[OpenProject, list[str]]:
     """`project.import`: the file's objects added to the open project, or
     to a new one when none is open; the project and the names added.
     `units` declares what the file does not state, as `import_file`'s
     options (`length_unit`, `ordinate_unit` and the rest). A `received`
     file is a copy a browser sent by its contents (`uploads`), indexed
-    with no location (`Project.import_file`)."""
+    with no location (`Project.import_file`). What the file's reader said of
+    it goes in `notes` where one is given."""
     import hertzforge as hz
+    from hertzforge.io import wav
+
+    from . import bring_in  # these read modules that read this one
+    from .whole_steps import as_it_was
 
     path = _path(params, 'project.import')
     # the journal names a received file as the person had it, to be imported from beside the
@@ -263,39 +466,168 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
     named = os.path.basename(path) if received else path
     if os.path.splitext(path)[1].lower() in PHOTO_FORMATS:
         return _import_photo(state, path, named)
-    options = _import_options(params, path)
+    replaces = params.get('replaces')
+    if replaces is not None and (isinstance(replaces, bool) or replaces not in (REPLACE, BESIDE)):
+        raise bad_request(f'project.import "replaces" is {REPLACE} to take the place of what came '
+                          f'from the file before, or {BESIDE} to be brought in beside it')
+    if replaces == REPLACE and acting.agent() is not None:
+        raise refused('whether a newer file takes the place of a source is a person\'s to say',
+                      'person_only')
+    known = came_from(state.project, path) if replaces == REPLACE and state is not None else None
+    kept = '' if known is None or not wav.sniff(path) or str(
+        params.get('full_scale') or '').strip() else _full_scale_before(state.project, known, path)
+    options = _import_options({**params, 'full_scale': kept} if kept else params, path)
     units = params.get('units', {})
     if not isinstance(units, Mapping) or not all(
             isinstance(key, str) and isinstance(value, str)
             for key, value in units.items()):
         raise bad_request('project.import "units" must be an object of '
                           'option names to unit strings')
+    #: a project open already keeps its name, whatever the file's project is called
+    called = None if state is None else state.project.name
     if state is None:
         state = OpenProject(hz.Project())
     project = state.project
     options.update(units)
+    # what a data file holds is called for the file, as `project.import_files` calls it
+    options['named_for_file'] = True
     call = ', '.join([repr(named)] + [f'{key}={value!r}'
                                       for key, value in options.items()])
+    put_back = as_it_was(project)
     try:
         # journaled as the one call a script makes, without the progress
         # callable the service passes
         with project.journal_as(f'project.import_file({call})'):
-            added = project.import_file(path, progress=progress, received=received,
-                                        **options)
-    except (ValueError, OSError) as error:
-        raise _refusal(error) from None
+            added = bring_in.into(project, path, notes, progress=progress,
+                                  received=received, **options)
+        if known is not None:
+            # shares of full scale are in a unit only at the full scale it was stated of
+            same = not wav.sniff(path) or bool(known[0].read_as) and known[0].read_as == \
+                wav.full_scale_of(options.get('scale'), options.get('units'))
+            added = _in_its_place(project, known[1], added, same)
+        if called is not None:
+            project.name = called
+    except BaseException as error:
+        # an import that fails or is stopped partway leaves nothing behind
+        put_back()
+        if isinstance(error, ProtocolError):
+            raise _as_named(error, path, received) from None
+        if isinstance(error, Cancelled) or not isinstance(error, Exception):
+            raise
+        unknown = next((key for key in options if isinstance(error, TypeError)
+                        and f"unexpected keyword argument '{key}'" in str(error)), None)
+        if unknown is not None:
+            raise refused(f'{os.path.basename(path)}: files of its kind are read without '
+                          f'{unknown!r}; import it again without that option') from None
+        raise _as_named(_unread(error, path), path, received) from None
     state.modified = True
+    if kept and notes is not None:
+        notes.append(f'{os.path.basename(path)}: read at {kept} full scale, as before')
+    elif notes is not None and wav.sniff(path) and (
+            read_as := wav.full_scale_of(options.get('scale'), options.get('units'))):
+        notes.append(f'{os.path.basename(path)}: read as {read_as} full scale')
     return state, added
 
 
+def _full_scale_before(project: Any, known: tuple[Any, list[str]], path: str) -> str:
+    """The full scale the file at `path` was read at before, for a person who states none now; ''
+    where it was read as shares. A project saved before the index said so has only that there was
+    one, and then it is asked for: shares in the place of levels would read as levels."""
+    from . import bring_in  # it reads modules that read this one
+
+    entry, names = known
+    if not entry.read_as and any(', scaled by ' in said for name in names
+                                 for said in getattr(project[name], 'comment', ())):
+        raise refused(f'{os.path.basename(path)} was read at a full scale that this project does '
+                      'not hold in full: give it again, a number and its unit',
+                      detail=of_param('full_scale'))
+    if entry.read_as and not bring_in.has_units(entry.read_as):
+        raise refused(f'{os.path.basename(path)} was read at {entry.read_as} before, with no unit: '
+                      f'give full scale and its unit, such as {entry.read_as.split(",")[0]} g',
+                      detail=of_param('full_scale'))
+    return entry.read_as
+
+
+def _as_named(error: ProtocolError, path: str, received: bool) -> ProtocolError:
+    """A refusal of a file as the person knows it: where the file is this service's copy of one a
+    browser sent, its name stands for the copy's path."""
+    if received:
+        folder = os.path.dirname(path) + os.sep
+        for each in sorted({folder, os.path.realpath(folder) + os.sep}, key=len, reverse=True):
+            error.message = error.message.replace(each, '')
+        error.args = (error.message, *error.args[1:])
+    return error
+
+
+def again_notes(project: Any, added: Iterable[str]) -> list[str]:
+    """What an import says of a file brought in before: the same file, by its checksum, or one
+    that holds the same data as an object the project has."""
+    from .ops_specify_names import twin_of
+
+    added, out, said = list(added), [], set()
+    entries = project.data_index.records()
+    for entry in entries:
+        # the same path and other contents: a newer version, and nothing else says so
+        older = [each for each in entries if entry.get('path') and each is not entry
+                 and each.get('path') == entry['path'] and each['sha256'] != entry['sha256']]
+        mine = [name for name in entry.get('objects', ()) if name in added]
+        before = list(dict.fromkeys(name for each in older for name in each.get('objects', ())
+                                    if name in project and name not in added))
+        if mine and before:
+            out.append(f'{", ".join(mine)} is from a newer version of {entry["name"]}, which '
+                       f'{", ".join(before)} came from: what was made from {", ".join(before)} '
+                       'does not use it')
+    for entry in entries:
+        mine = [name for name in entry.get('objects', ()) if name in added]
+        before = [name for each in entries if each['sha256'] == entry['sha256']
+                  for name in each.get('objects', ()) if name in project and name not in added]
+        if mine and before:
+            # one name and not every copy: the next copy of the file says the same of itself
+            out.append(f'{entry["name"]}: the same file, byte for byte, as the one {before[0]} '
+                       'came from')
+            said.update(mine)
+    out += [f'{name} holds exactly what {twin} holds: the same data may have been brought in twice'
+            for name in added if name not in said and (twin := twin_of(project, name))
+            and twin not in added]
+    return out
+
+
+def unit_notes(project: Any, added: Iterable[str], said: Iterable[str] = ()) -> list[str]:
+    """What an import says of the data it added whose file states no unit, where its reader has
+    not (`said`)."""
+    from .ops_specify_names import no_unit
+
+    silent = [name for name in added if no_unit(project[name])]
+    if not silent or any('no unit is stated' in each for each in said):
+        return []
+    return [(f'{", ".join(silent)}: unit not stated for every channel: state it under Units, or '
+             'when adding it as a source of a service life')]
+
+
+def origin_notes(project: Any, added: Iterable[str]) -> list[str]:
+    """What an import says of the data it added whose file states no origin, measured or
+    simulated."""
+    from hertzforge.core.environment import holds_data
+
+    brought = [f'{name}: {said}' for name in added if (said := says(project[name]))]
+    silent = [name for name in added
+              if holds_data(project[name]) and hasattr(project[name], 'source')
+              and not project[name].source]
+    return [*brought, *[(f'{", ".join(silent)}: origin not stated: state it when adding it as a source '
+             'of a service life')] * bool(silent)]
+
+
 def _import_options(params: Mapping[str, Any], path: str) -> dict[str, Any]:
-    """The reader options `project.import` takes besides `units`: the
-    `reference_node` the answer to its question gives, which only a UNV
-    file takes."""
+    """The reader options `project.import` takes besides `units`: the answer to
+    its question, a `reference_node`, which only a UNV file takes, or a
+    `full_scale`, which only a WAV does; and how the app reads such a file
+    (`bring_in.options_for`)."""
     from hertzforge.io import unv
 
+    from . import bring_in  # it reads modules that read this one
+
     if 'reference_node' not in params:
-        return {}
+        return bring_in.options_for(path, params.get('full_scale'))
     node = params['reference_node']
     if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
         raise bad_request('project.import "reference_node" is the node the reference '
@@ -306,7 +638,91 @@ def _import_options(params: Mapping[str, Any], path: str) -> dict[str, Any]:
     return {'reference_node': node}
 
 
-def import_question(params: Mapping[str, Any]) -> dict[str, Any] | None:
+#: what `project.import` takes as `replaces`: whether a file that changed since it was brought in
+#: takes the place of what came from it, or is brought in beside it
+REPLACE, BESIDE = 1, 2
+
+
+def came_from(project: Any, path: str) -> tuple[Any, list[str]] | None:
+    """The last entry of the project's index that was read from the file at `path` and has other
+    contents than the file has now, with the objects of it the project still holds; None for a
+    file that is new to the project, or is as it was."""
+    from hertzforge.core.data_index import _same_file
+
+    entry = next((each for each in reversed(list(project.data_index))
+                  if each.path and _same_file(each.path, path)
+                  and any(name in project for name in each.objects)), None)
+    if entry is None or not changed_on_disk(entry):
+        return None
+    return entry, [name for name in entry.objects if name in project]
+
+
+#: the checksum of a file as it was last read here, by its path, size and time
+_READ: dict[tuple[str, int, int], str] = {}
+
+
+def changed_on_disk(entry: Any) -> bool:
+    """Whether the file of an entry of the index holds something else than it did. Its size and
+    its time are asked first, and it is read only where they leave it open."""
+    from datetime import datetime
+
+    from hertzforge.core.data_index import digest, file_state
+
+    try:
+        size, time_ns = file_state(entry.path)
+        if size != entry.size:
+            return True
+        # the index has the second it was read in, and a file can change within it
+        if entry.indexed and time_ns < datetime.fromisoformat(entry.indexed).timestamp() * 1e9:
+            return False
+        key = entry.path, size, time_ns
+        if key not in _READ:
+            _READ[key] = digest(entry.path)[1]
+        return _READ[key] != entry.sha256
+    except (OSError, ValueError):
+        return False                            # not at hand, which is said of it elsewhere
+
+
+def _in_its_place(project: Any, names: Sequence[str], added: Sequence[str],
+                  same: bool = True) -> list[str]:
+    """Put each object a file gave now in place of the one of its kind that came from the file
+    before, in the order the file has them; the names of what the file gave, as they are then.
+    `same` is whether its numbers are read as they were, so that a unit stated of them holds."""
+    from .ops_specify_names import no_unit
+    from .redo import in_place_of
+
+    left, out = list(names), []
+    for new in added:
+        old = next((name for name in left if kind_of(project[name]) == kind_of(project[new])), None)
+        if old is None:
+            out.append(new)
+            continue
+        left.remove(old)
+        with core_refusals():
+            project.check_not_issued(old)
+        was, now = project[old], project[new]
+        if getattr(was, 'source', None) and not getattr(now, 'source', None):
+            now.source = was.source             # what a person said of it is said of it still
+        silent = no_unit(now) if same else ()
+        if silent and was.reference_dof is None and was.num_records == now.num_records \
+                and list(was.response_dof) == list(now.response_dof):
+            now.define_units({k: was.ordinate_unit[k] or None for k in silent})
+        for held in (project.provenance, project.made_from, project.references,
+                     project.unresolved):
+            held.pop(old, None)
+            if new in held:
+                held[old] = held.pop(new)
+        project.data_index.forget_objects([old])
+        project.data_index.rename_object(new, old)
+        with in_place_of(project, [old]), project.journal_as(
+                f'project[{old!r}] = project[{new!r}]; project.remove({new!r})'):
+            project[old] = now
+            project.remove(new)
+        out.append(old)
+    return out
+
+
+def import_question(params: Mapping[str, Any], project: Any = None) -> dict[str, Any] | None:
     """What `project.import` asks before it reads the file, or None when it
     asks nothing: the question, the param its answer goes back in, and the
     value that keeps the file as it is.
@@ -316,11 +732,61 @@ def import_question(params: Mapping[str, Any]) -> dict[str, Any] | None:
     The person is shown the reference the file names and asked for the
     node; the direction stays the file's. A file with no labeled pairs, or
     one whose pairs name references at more than one node, asks nothing,
-    and neither does an import that already gives `reference_node`."""
+    and neither does an import that already gives `reference_node`.
+
+    A file the open `project` has objects from, that holds something else
+    now, asks whether it takes their place.
+
+    A WAV holds shares of full scale and no unit: the person is asked what
+    full scale reads, in words ('50 g'), and a blank leaves the file as it
+    is, or, in the place of one read at a full scale, keeps that."""
     from hertzforge.core.data import parse_dof
-    from hertzforge.io import unv
+    from hertzforge.io import unv, wav
 
     path = _path(params, 'project.import')
+    known = None if project is None or 'replaces' in params or acting.agent() is not None \
+        else came_from(project, path)
+    if known is not None:
+        file, names = os.path.basename(path), first_few(known[1], 'objects')
+        return {
+            'param': 'replaces', 'title': 'A newer version of a file in this project',
+            'question': (f'{names} came from {file}, and the file has changed since. Use what it '
+                         f'holds now in place of {names}? What the project held '
+                         'is not kept. ' + (
+                             'An origin stated here is. What full scale reads is asked next. '
+                             if wav.sniff(path) else
+                             'A unit and an origin stated here for data whose file states none '
+                             'are. ') + 'What was made from it is out of date '
+                         'until it is brought up to date.'),
+            'label': f'{REPLACE} to replace {"it" if len(known[1]) == 1 else "them"}, '
+                     f'{BESIDE} to bring it in beside',
+            'value': REPLACE, 'answer': 'Import',
+            'choices': [{'value': REPLACE,
+                         'label': f'Replace {"It" if len(known[1]) == 1 else "Them"}'},
+                        {'value': BESIDE, 'label': 'Bring It In Beside'}]}
+    if 'full_scale' not in params and wav.sniff(path):
+        before = came_from(project, path) if project is not None \
+            and params.get('replaces') == REPLACE else None
+        held = '' if before is None else before[0].read_as
+        from . import bring_in  # it reads modules that read this one
+
+        kept = held if held and bring_in.has_units(held) else ''
+        return {
+            'param': 'full_scale',
+            'kind': 'text',
+            'title': 'Full scale',
+            'question': (f'{os.path.basename(path)} is a WAV file, which holds shares of full scale '
+                         'and names no unit. What does full scale read on this recorder? Give a '
+                         'number and its unit, or one for each channel with commas between. '
+                         + (f'Left blank, it is read at {kept} full scale, as before.' if kept else
+                            f'It was read at {held} before, with no unit, so its unit is needed '
+                            'now.' if held else
+                            "Left blank, the file's numbers come in with no unit.")),
+            'label': 'Full scale, with its unit',
+            'example': '50 g',
+            'value': kept,
+            'answer': 'Import',
+        }
     if 'reference_node' in params or not path.lower().endswith(unv.EXTENSIONS):
         return None
     try:
@@ -371,9 +837,31 @@ def _import_photo(state: OpenProject | None, path: str,
     return state, [name]
 
 
-def save(state: OpenProject | None, params: Mapping[str, Any]) -> str:
+def _ask_left_out(project: Any, path: str) -> None:
+    """Ask before a save to a format that does not hold all the project does. What was agreed to
+    for a file is not asked of it again until there is something else to leave out."""
+    left = project.left_out_of(path)
+    if left and project.agreed_left_out.get(path) != left:
+        raise refused(f'{os.path.basename(path)} would not hold ' + '; '.join(left) + '. Save the '
+                      'project as .hforge to keep all of it, or save without it',
+                      'format_leaves_out', {'path': path, 'left_out': left,
+                                            'choices': ['save_as', 'leave_out']})
+
+
+def save(state: OpenProject | None, params: Mapping[str, Any],
+         shown_in: str | None = None) -> str:
     """`project.save`: the project written to `path`, or to the file it
-    came from; the path written."""
+    came from; the path written. A file another window or program changed since
+    the project was opened or last saved is not written over: the refusal names
+    who changed it and when, where that is known, and what can be done, and
+    `overwrite` saves over it on purpose. A format that does not hold all the
+    project does is refused too, with what it would leave out, until
+    `leave_out` says to. `shown_in` is the unit system of the page that saves,
+    kept with the project; an agent's is kept where the project has none."""
+    from hertzforge.io.atomic import key_of, saved_by
+
+    from . import station_saves  # it reads modules that read this one
+
     if state is None:
         raise refused('there is no project open to save')
     if 'path' in params:
@@ -386,12 +874,40 @@ def save(state: OpenProject | None, params: Mapping[str, Any]) -> str:
     compress = params.get('compress', False)
     if not isinstance(compress, bool):
         raise bad_request('project.save "compress" is true or false')
+    overwrite = params.get('overwrite', False)
+    if not isinstance(overwrite, bool):
+        raise bad_request('project.save "overwrite" is true or false')
+    leave_out = params.get('leave_out', False)
+    if not isinstance(leave_out, bool):
+        raise bad_request('project.save "leave_out" is true or false')
+    if leave_out:
+        state.project.agreed_left_out[path] = state.project.left_out_of(path)
+    station_saves.refuse_a_persons(path)
+    _ask_left_out(state.project, path)
+    if shown_in and (acting.agent() is None or state.project.display_units is None):
+        state.project.shown_in(shown_in)
     try:
-        written = state.project.save(path, compress=compress)
+        written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
     state.modified = False
+    station_saves.keep(state.project, written)
+    state.saved_by = station_saves.note(state.project, written)
+    agent, now = acting.agent(), state.project._known_files.get(key_of(written))
+    if agent and now is not None:
+        saved_by(written, now, f'the agent client {agent}')
     return written
+
+
+def opened_again(before: OpenProject | None, now: OpenProject) -> None:
+    """The journal of a project opened again after a save to its file was refused, because the file
+    had changed, says that this was the choice made."""
+    changed = {} if before is None else before.project._changed_files
+    for key in now.project._known_files:
+        if key in changed:
+            now.project.journal[0] += (
+                f'  # opened again, as it was changed {changed[key].when:%Y-%m-%d %H:%M:%S}; what '
+                'was not saved here is not in it')
 
 
 #: where files dragged out of the window are written, made on first use and removed at exit:
@@ -409,9 +925,9 @@ def _drag_folder() -> str:
 
 def _file_name(text: str, fallback: str) -> str:
     """A name a file can carry on every platform: the characters a path or a file manager
-    reads specially made dashes."""
+    reads specially made dashes. No name ends as the copy of unsaved work does (`recovery`)."""
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '-', text).strip(' .')
-    return name or fallback
+    return re.sub(r'\.(?=recovery$)', '-', name, flags=re.IGNORECASE) or fallback
 
 
 def drag_out(state: OpenProject | None, params: Mapping[str, Any]) -> list[str]:
@@ -435,21 +951,15 @@ def drag_out(state: OpenProject | None, params: Mapping[str, Any]) -> list[str]:
         missing = [n for n in names if n not in project]
         if missing:
             raise not_found(f'the project has no object named {missing[0]!r}')
+        from . import exports, series_hold
+
+        series_hold.written(project, names)
+        exports.refuse_stale(project, names)
     folder = tempfile.mkdtemp(dir=_drag_folder())
     try:
         if whole:
             path = os.path.join(folder, _file_name(project.name or '', 'Project') + '.hforge')
-            # `save` binds the project to what it wrote, and a drag out is a copy
-            file, references = project.file, dict(project.references)
-            prints = dict(project._reference_prints)
-            try:
-                written = [project.save(path)]
-            finally:
-                project.file = file
-                project.references.clear()
-                project.references.update(references)
-                project._reference_prints.clear()
-                project._reference_prints.update(prints)
+            written = [project.save_copy(path)]
         else:
             written = []
             for name in names:
@@ -600,6 +1110,25 @@ _DELETERS = (('photos', 'delete_photos', 'photo'), ('shapes', 'delete_modes', 'm
              ('channel_table', 'delete_channels', 'channel'), ('data', 'delete_records', 'record'))
 
 
+def a_persons_to_remove(project: Any, names: Iterable[str], doing: str = 'removing') -> None:
+    """Refuse an agent that removes a derivation record, or anything an issued specification
+    rests on: what its record read, made or looked up, the record, and its service life.
+    `doing` is what is asked, in words: one written over is as gone as one removed."""
+    from . import acting
+
+    agent = acting.agent()
+    if agent is None:
+        return
+    issued = resting(project)
+    for name in names:
+        if isinstance(project.get(name), DerivationRecord):
+            raise refused(f'{name} is a derivation record, and removing one is a person\'s act; '
+                          f'agent "{agent}" may not', 'person_only')
+        if name in issued:
+            raise refused(f'{issued[name]}, rests on {name}, so {doing} it is a person\'s act; '
+                          f'agent "{agent}" may not', 'person_only')
+
+
 def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     """`project.delete_parts`: the sub-items picked in the tree deleted
     from their objects, `parts` mapping each object's name to the indices
@@ -635,6 +1164,7 @@ def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     counts = {'photos': 'num_photos', 'shapes': 'num_shapes', 'channel_table': 'num_channels',
               'data': 'num_records'}
     planned, whole = [], []
+    a_persons_to_remove(state.project, parts)
     for name, picks in parts.items():
         if name not in state.project:
             raise not_found(f'the project has no object named {name!r}')
@@ -651,7 +1181,13 @@ def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
         if len(chosen) >= count:
             whole.append(name)
             continue
+        with core_refusals():
+            state.project.check_not_issued(name)
         planned.append((name, obj, deleter, chosen))
+    if whole:
+        # before any part is deleted: one that is refused leaves everything as it was
+        with core_refusals():
+            state.project.check_not_issued(*whole, removed=True)
     for name, obj, deleter, chosen in planned:
         try:
             getattr(obj, deleter)(chosen)
@@ -677,7 +1213,9 @@ def remove(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     if missing:
         raise not_found(f'the project has no object named '
                         f'{", ".join(map(repr, missing))}')
-    state.project.remove(*names)
+    a_persons_to_remove(state.project, names)
+    with core_refusals():
+        state.project.remove(*names)
     state.modified = True
 
 
@@ -710,6 +1248,7 @@ def refresh(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     names = _names(params, 'project.refresh', empty=True)
     with core_refusals():
         if names:
+            state.project.check_not_issued(*(name for name in names if name in state.project))
             for name in names:
                 state.project.refresh(name)
         else:
@@ -794,6 +1333,33 @@ def mesh_size(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     with core_refusals():
         size = likely_size(state.project[name], ids, str(params.get('elements') or 'hexes'))
     return {'value': float(size), 'defined': state.project[name].units_defined}
+
+
+def specify_suggestion(state: OpenProject | None, method: str,
+                       params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.frame_length` and `project.high_pass_corner`: the value a Specify form's button
+    fills in, and the reason for it."""
+    from . import ops_specify_screen as screening
+
+    state = _open(state, method)
+    return {'project.frame_length': screening.frame_length,
+            'project.high_pass_corner': screening.high_pass_corner}[method](state.project, params)
+
+
+def time_column(params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.time_column`: the time column a delimited text file has, for the text import
+    form's Suggest, and why."""
+    from .ops_files import clock_found
+
+    return clock_found(params)
+
+
+def suggest_controls(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.suggest_controls`: the control points a Map Field form's Suggest offers, and the
+    reason (`ops_specify_mimo.suggest_controls`)."""
+    from .ops_specify_mimo import suggest_controls as suggested
+
+    return suggested(_open(state, 'project.suggest_controls').project, params)
 
 
 def averaging(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -1075,6 +1641,7 @@ def save_setup(state: OpenProject | None, params: Mapping[str, Any]) -> str:
         if not (params.get('replace') is True and isinstance(project.get(name), TestSetup)):
             raise refused(f'the project already holds an object named {name!r}; '
                           'choose another name or replace a saved setup')
+        a_persons_to_remove(project, [name], 'replacing')
         project[name] = setup
     else:
         name = project.add(name, setup)
@@ -1184,6 +1751,9 @@ def put_channel_table(state: OpenProject | None, params: Mapping[str, Any]) -> s
     except (tables.TableContentError, ValueError, TypeError) as error:
         raise bad_request(f'project.put_channel_table: {error}') from error
     if isinstance(present, ChannelTable):
+        a_persons_to_remove(project, [name], 'replacing')
+        with core_refusals():
+            project.check_not_issued(name)
         project[name] = table
     else:
         name = project.add(name, table)
@@ -1211,21 +1781,63 @@ def checksums(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     carries), so a screen that took an object can tell when it is no
     longer the object it took. A name the project does not hold is left
     out of the answer."""
-    from hertzforge.io import seeds as seeding
-
     names = params.get('names')
     if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
         raise bad_request('project.checksums needs "names", a list of object names')
     if state is None:
         return {'checksums': {}}
-    return {'checksums': {name: seeding.checksum(state.project[name])
+    return {'checksums': {name: content_hash(state.project[name])
                           for name in names if name in state.project}}
+
+
+def _module_lines(given: Any) -> dict[str, Any]:
+    """A seed's `lines`: the sample rate and the frame of the module the reference is put on;
+    what the module runs of them is asked by the seed (`module_lines.why_not`)."""
+    from hertzforge.io.module_lines import number_of
+
+    if not isinstance(given, Mapping) or set(given) != {'fs_hz', 'n_pts'} or any(
+            isinstance(each, bool) or not isinstance(each, (int, float))
+            or not math.isfinite(number_of(each)) for each in given.values()
+    ) or given['n_pts'] != int(given['n_pts']):
+        raise bad_request('project.seed "lines" is {"fs_hz", "n_pts"}, a sample rate and a whole '
+                          'number of points')
+    return {'fs_hz': float(given['fs_hz']), 'n_pts': int(given['n_pts'])}
+
+
+def _station_rows(given: Any) -> list[Mapping[str, Any]]:
+    """A seed's `table`: the control service's rows, each with its number and its role."""
+    if not isinstance(given, list) or not all(
+            isinstance(row, Mapping) and isinstance(row.get('index'), int)
+            and isinstance(row.get('role'), str) for row in given):
+        raise bad_request('project.seed "table" is the rows of a channel table, each with its '
+                          '"index" and "role"')
+    return given
+
+
+#: the unit each quantity a several-shaker setup is typed in has on the wire
+_WIRE_UNITS = {'mass': 'lb', 'force': 'lbf', 'length': 'in', 'velocity': 'in/s'}
+
+
+def _entry_units() -> dict[str, dict[str, Any]]:
+    """For each quantity a several-shaker setup holds in one unit, the display system's unit to
+    ask for it in and what takes a number typed there to the setup's."""
+    from hertzforge.units import si_transform
+
+    from .display_units import words_in
+
+    out = {}
+    for quantity, wire in _WIRE_UNITS.items():
+        unit, per_si = words_in(quantity)
+        out[quantity] = {'unit': unit, 'wire_unit': wire,
+                         'to_wire': 1.0 / (per_si * si_transform(wire, quantity)[0])}
+    return out
 
 
 def seed(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.seed`: the part of `module`'s configuration the object
     `name` fills, its protective numbers apart, and its origin
-    (`io.seeds.seed`). Nothing is configured: the shell puts the part
+    (`io.seeds.seed`), with `shown`, the same in words for the person who
+    checks it (`io.seeds.shown`). Nothing is configured: the shell puts the part
     into a test's draft once the operator has seen what it changes, and
     the draft goes through the same configure call and checks as one
     typed in. An object the module cannot control to is refused with
@@ -1233,7 +1845,7 @@ def seed(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
     from hertzforge.io import seeds as seeding
 
     state = _open(state, 'project.seed')
-    name = _name(params, 'name', 'project.seed')
+    name = issued_object(state.project, _name(params, 'name', 'project.seed'))
     module = _name(params, 'module', 'project.seed')
     options: dict[str, Any] = {}
     for key, kind in (('channel', str), ('units', str), ('tones', str), ('record', int)):
@@ -1243,8 +1855,14 @@ def seed(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
         if not isinstance(value, kind) or isinstance(value, bool):
             raise bad_request(f'project.seed "{key}" is a {kind.__name__}')
         options[key] = value
+    if params.get('lines') is not None:
+        options['lines'] = _module_lines(params['lines'])
+    if params.get('table') is not None:
+        options['table'] = _station_rows(params['table'])
     try:
-        return seeding.seed(state.project, name, module, **options)
+        part = seeding.seed(state.project, name, module, **options)
+        return {**part, 'shown': seeding.shown(part, state.project),
+                **({'entry_units': _entry_units()} if 'channel_table' in part else {})}
     except KeyError as error:
         raise not_found(f'the project has no object named {error.args[0]!r}') from error
     except seeding.SeedRefused as error:

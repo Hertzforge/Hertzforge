@@ -63,6 +63,8 @@ export type ModelFinderMockHost = Pick<ShockMockHost, 'speed' | 'own' | 'otherRu
 	comingBack?: boolean;
 	/** The article differs at the end, and in this many surveys taken again after it. */
 	differs?: number;
+	/** The station is not armed without a ceiling a person typed. */
+	needsCeiling?: boolean;
 	/** The connection is an agent's: what only a person may do is refused it. */
 	isAgent?: (conn: MockConnection) => boolean;
 };
@@ -193,7 +195,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			part: null,
 			plan,
 			identity: { design: { name: config?.identity?.design?.name || config?.article || '', part_number: config?.identity?.design?.part_number, revision: config?.identity?.design?.revision }, unit: config?.identity?.unit?.serial ? { serial: config.identity.unit.serial } : null },
-			ceiling: { percent: plan.ceiling_percent, changed: null },
+			ceiling: { percent: plan.ceiling_percent, changed: null, ...(host.needsCeiling && { needed: true as const }) },
 			clock: { started_unix: null, elapsed_s: 0, driven_s: 0, left_s: plan.time_s },
 			playing: null,
 			next: null,
@@ -445,12 +447,21 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			'model_finder.set_ceiling': (params, conn) => {
 				host.own(conn);
 				person(conn);
-				const r = need('set_ceiling', 'configured');
-				const changed = change(params, conn);
 				const percent = Number(params.ceiling_percent);
 				if (!(percent > 0 && percent <= 100)) bad('ceiling_percent', 'A ceiling is above 0 and at most 100 percent.');
+				if (run?.ceiling.typed && isLive() && 'operator' in params) {
+					const was = run.ceiling.typed;
+					const { reason, at_unix } = change(params, conn);
+					if (percent > was.given[was.given.length - 1].percent) refuse('ceiling_raise', 'The ceiling is not raised once the run is armed.');
+					update({ ceiling: { ...run.ceiling, typed: { ...was, given: [...was.given, { percent, ...signed(params, conn), reason, at_unix }] } } });
+					return { state: run, check };
+				}
+				const r = need('set_ceiling', 'configured');
+				const changed = change(params, conn);
+				const name = 'operator' in params ? signed(params, conn) : null;
 				const plan = planOf(config as FinderConfig, percent);
-				update({ plan, ceiling: { percent, changed }, progress: { ...r.progress, left_s: plan.time_s } });
+				const typed = name && { for: { design: r.identity.design.name, part_number: r.identity.design.part_number ?? null, unit: r.identity.unit?.serial ?? null, setup_sha256: `sha256:${'0'.repeat(64)}` }, given: [{ percent, ...name, reason: changed.reason, at_unix: changed.at_unix }], highest_percent: null };
+				update({ plan, ceiling: { ...(r.ceiling.needed && { needed: true }), percent, changed, ...(typed && { typed }) }, progress: { ...r.progress, left_s: plan.time_s } });
 				return { state: run, check };
 			},
 			'model_finder.set_protection': (params, conn) => {
@@ -465,6 +476,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				host.own(conn);
 				simOnly();
 				const r = need('arm', 'configured');
+				if (r.ceiling.needed && !r.ceiling.typed) refuse('ceiling_not_typed', 'No ceiling has been typed for this article.');
 				if (host.otherRun()) refuse('run_active', 'Another run is live.');
 				recordable();
 				update({ state: 'armed', record: { folder: host.recordFolder(r.run_id), streams: config?.record?.streams ?? true, problem: null } });

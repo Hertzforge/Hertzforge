@@ -7,7 +7,7 @@
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { finderIsLive, NAME_FIRST } from './finderVerbs';
-	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, leftOutFacts, levelsWords, lostWords, limitsPassed, openHoldWords, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
+	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, leftOutFacts, levelsWords, lostWords, NOT_CERTIFIED, typedCeilingWords, limitsPassed, openHoldWords, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -106,6 +106,8 @@
 				{#if passed.some((p) => !p.cut)}<p class="aq-small aq-muted">A burst is cut when a reading passes its limit by more than averaging explains. A smaller passing is named here.</p>{/if}
 			</div>
 		{/if}
+		{#if typedCeilingWords(s.ceiling)}<p data-testid="mf-end-ceiling">{typedCeilingWords(s.ceiling)}</p>{/if}
+		<p class="aq-small aq-muted" data-testid="mf-end-means">{NOT_CERTIFIED}</p>
 		{#if depends}<p data-testid="mf-end-depends"><strong>How it depends on level.</strong> {depends}</p>{/if}
 		{#if s.closing}
 			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict} data-surveys={s.closing.surveys} data-again={s.closing.again.length}>

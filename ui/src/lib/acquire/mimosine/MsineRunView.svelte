@@ -36,8 +36,8 @@
 	const streaming = $derived(state === 'running' || state === 'review' || state === 'stopping' || state === 'finished');
 	const limits = $derived(!!ms.runConfig?.limits?.channels?.length);
 	const channels = $derived([
-		...ms.runControls.map((c) => ({ index: c, name: `Control ${c}` })),
-		...(ms.runConfig?.limits?.channels ?? []).map((l) => ({ index: l.channel, name: `Limit ${l.channel}` }))
+		...ms.runControls.map((c) => ({ index: c, name: `Control ${ms.names.of(c)}` })),
+		...(ms.runConfig?.limits?.channels ?? []).map((l) => ({ index: l.channel, name: `Limit ${ms.names.of(l.channel)}` }))
 	]);
 	const flagged = $derived(ms.flaggedResonances);
 
@@ -79,7 +79,7 @@
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
-		<MsineLevelCard {status} {live} report={ms.report} {compact} />
+		<MsineLevelCard names={ms.names} {status} {live} report={ms.report} {compact} />
 	{:else if kind === 'law'}
 		<MsineLawCard law={status?.law ?? null} live={live?.law ?? null} entry={ms.runLaw} />
 	{/if}

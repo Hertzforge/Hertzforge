@@ -17,8 +17,10 @@
 		oneGaugeWords,
 		onlyInRegister,
 		plainWords,
+		rateWords,
 		MODE_WORDS,
 		VERDICT_WORDS,
+		verdictOf,
 		answerOf,
 		burstsWords,
 		change,
@@ -84,7 +86,7 @@
 	const ackWhy = $derived(model.acknowledgeWhy);
 	const worst = $derived(c ? worstGauge(c) : null);
 	const own = $derived(m?.history.last_own ?? null);
-	const verdict = $derived(c ? VERDICT_WORDS[c.verdict] : null);
+	const verdict = $derived(c ? verdictOf(c.verdict, m) : null);
 	const both = $derived(c ? verdictWords(c, m?.refresh?.used) : null);
 	const extent = $derived(extentWords(c?.extent ?? null));
 	const moved = $derived(r ? movedTo(r) : null);
@@ -98,7 +100,7 @@
 	const CHECK_VERBS: string[] = [MODEL_VERBS.check, MODEL_VERBS.recent];
 	const refusal = $derived(model.host.refusal);
 	const recentWhy = $derived(model.host.takesRecent ? model.recentWhy : null);
-	const refreshed = $derived(refreshWords(m?.refresh));
+	const refreshed = $derived(refreshWords(m?.refresh, m?.mode_in_force ?? m?.mode));
 	const others = $derived(c ? otherReadings(c, m?.refresh?.used) : []);
 	const answer = $derived(m ? answerOf(m, model.next) : null);
 	const about = $derived.by(() => {
@@ -223,6 +225,7 @@
 						{#each c.sorting.filter((x) => !(moved && (x.pattern === 'resonance_appeared' || x.pattern === 'resonance_gone'))) as x, i (i)}<li>{sentence(sortingWords(x, c))}</li>{/each}
 						{#if r.resonances_appeared.length && !moved}<li data-testid="model-unmatched">It matches no resonance the model lists: a stored one may have moved there. A model stored from a test lists none.</li>{/if}
 						{#if extent}<li>{extent}</li>{/if}
+						{#if rateWords(m.identity.differences)}<li data-testid="model-rate">{rateWords(m.identity.differences)}</li>{/if}
 					</ul>
 				{/if}
 				<table class="aq-table reading" data-testid="model-reading">
@@ -237,7 +240,7 @@
 							<tr class="judged" data-testid="model-against-{x.id}" data-verdict={x.verdict}>
 								<td>{x.label}{x.decided ? `, at ${hz(x.decided.center_hz)} Hz${x.decided.channel === null ? '' : `, channel ${x.decided.channel}`}` : ''}{x.id === 'refresh' && c.against_refresh?.decides ? ' (the run goes by this one)' : ''}</td>
 								<td class="num">{x.decided ? change(x.decided.value) : '-'}</td>
-								<td><ModelMark mark={VERDICT_WORDS[x.verdict].mark} word={VERDICT_WORDS[x.verdict].word} /></td>
+								<td><ModelMark mark={verdictOf(x.verdict, m).mark} word={verdictOf(x.verdict, m).word} /></td>
 							</tr>
 						{/each}
 						{#if worst?.worst}
@@ -308,7 +311,7 @@
 				<div><dt>Taken</dt><dd>{c.kind === 'after_test' ? 'After the run' : 'Before the test'}, {when(c.at_unix)}{c.repeat ? ', the second burst' : ''}</dd></div>
 				<div><dt>Setup</dt><dd>{unit.word}</dd></div>
 				{#if c.would_read && !c.against_refresh}
-					<div><dt>On the model's own setup it would read</dt><dd data-testid="model-would-read" data-verdict={c.would_read}><ModelMark mark={VERDICT_WORDS[c.would_read].mark} word={VERDICT_WORDS[c.would_read].word} /></dd></div>
+					<div><dt>On the model's own setup it would read</dt><dd data-testid="model-would-read" data-verdict={c.would_read}><ModelMark mark={verdictOf(c.would_read, m).mark} word={verdictOf(c.would_read, m).word} /></dd></div>
 				{/if}
 				<div><dt>Exposure</dt><dd class="num">{c.exposure.seconds > 0 ? `${formatNumber(c.exposure.seconds, 3)} s${c.overall_db !== null ? ` at ${signed(c.overall_db, 1)} dB from the reference` : ''}` : 'No burst was played'}</dd></div>
 				{#if c.relied_on}<div><dt>Taken from</dt><dd data-testid="model-relied-on">The check after the last test, ledger entry {c.relied_on.seq}, {when(c.relied_on.at_unix)}. No burst was played.</dd></div>{/if}
@@ -330,7 +333,7 @@
 				<h3>Earlier in This Run</h3>
 				<ul class="earlier aq-small" data-testid="model-earlier">
 					{#each earlier as x, i (i)}
-						<li><ModelMark mark={VERDICT_WORDS[x.verdict].mark} word={VERDICT_WORDS[x.verdict].word} /> <span>{when(x.at_unix)}{x.decided ? `, ${decidedWords(x.decided)}` : ''}</span></li>
+						<li><ModelMark mark={verdictOf(x.verdict, m).mark} word={verdictOf(x.verdict, m).word} /> <span>{when(x.at_unix)}{x.decided ? `, ${decidedWords(x.decided)}` : ''}</span></li>
 					{/each}
 				</ul>
 			{/if}
@@ -340,7 +343,7 @@
 			{#if m.mode !== 'compare'}<div><dt>Check bursts</dt><dd class="num" data-testid="model-bursts" data-left={m.bursts.left}>{burstsWords(m.bursts)}</dd></div>{/if}
 			<div>
 				<dt>Last verdict before this run</dt>
-				<dd data-testid="model-history" data-verdict={own?.verdict ?? ''}>{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} />{:else}{problem ? 'Not known' : 'Not checked before on its own unit and setup'}{/if}</dd>
+				<dd data-testid="model-history" data-verdict={own?.verdict ?? ''}>{#if own}<ModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} />{:else}{problem ? 'Not known' : 'This copy was not checked before on its own unit and setup'}{/if}</dd>
 			</div>
 		</dl>
 

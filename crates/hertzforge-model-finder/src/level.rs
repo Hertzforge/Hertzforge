@@ -1,12 +1,15 @@
 //! What a level measured, and the model in hand it is worked into.
 
+use crate::player::merge;
 use crate::watch::averages;
 use hertzforge_article_model::check::{
-    check, scaled, unit_scales, Check, CheckInput, Gates, GaugeCondition, Resonance, Uncertainty,
+    check, read_poles, scaled, unit_scales, Check, CheckError, CheckInput, Gates, GaugeCondition,
+    PoleReading, Resonance, Uncertainty, TOLD_ERRORS,
 };
 use hertzforge_article_model::header::{ChannelRow, Reading};
 use hertzforge_article_model::ledger::SetupState;
 use hertzforge_mimo_random::estimate::Estimate;
+use hertzforge_mimo_random::pool;
 use hertzforge_sdm::linalg::{self, LinalgError};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
@@ -304,13 +307,127 @@ pub fn compare(
     gates: Gates,
     conditions: Option<&[GaugeCondition]>,
 ) -> Result<Check, String> {
-    let (_, gauges, drives) = old.response.dims();
+    let input = |c: &CheckInput<'_>| {
+        check(&CheckInput {
+            conditions,
+            gates,
+            ..*c
+        })
+    };
+    side_by_side(rows, band, df_hz, old, new, input)
+}
+
+/// A resonance as a level itself reads it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResonanceReading {
+    pub mode: u32,
+    pub f_hz: f64,
+    pub damping_ratio: f64,
+    /// One standard error of the frequency.
+    pub error_hz: f64,
+}
+
+impl ResonanceReading {
+    /// The smallest change of frequency from `other` that the two readings can tell, Hz.
+    pub fn told_from_hz(&self, other: &ResonanceReading) -> f64 {
+        TOLD_ERRORS * self.error_hz.hypot(other.error_hz)
+    }
+}
+
+/// `x` to three significant digits, more than an error drawn from eight parts has.
+pub fn three_digits(x: f64) -> f64 {
+    format!("{x:.2e}").parse().unwrap_or(x)
+}
+
+/// The parts a level's frames are left out by, one after another, to see how far they carry
+/// what is read from the rest.
+const LEFT_OUT: usize = 8;
+
+/// The survey's resonances as a level reads them.
+///
+/// Every level is read the same way against the one survey, so that levels alike read alike. The
+/// figures in `new.resonances` go from level to level, each from where the last left off; they
+/// say only where to look.
+///
+/// The error of each is the larger of what the fit leaves and what the level's own frames say:
+/// it is read again with an eighth of `parts`, the level frame length by frame length, left out
+/// in turn (a delete-a-group jackknife). That has in it what the lines share, which the
+/// coherence does not show. `again` works averages into a response as `new` was.
+pub fn read(
+    grid: (&[ChannelRow], (usize, usize), f64),
+    survey: &InHand,
+    new: &InHand,
+    parts: &[Estimate],
+    again: impl Fn(&Measured) -> Result<InHand, String> + Sync,
+) -> Result<Vec<ResonanceReading>, String> {
+    let (rows, band, df_hz) = grid;
+    let from: Vec<f64> = survey.resonances.iter().map(|r| r.f_hz).collect();
+    if from.is_empty() {
+        return Ok(Vec::new());
+    }
+    let last = |r: &Resonance| {
+        let same = new.resonances.iter().find(|n| n.mode == r.mode);
+        same.unwrap_or(r).f_hz
+    };
+    let last: Vec<f64> = survey.resonances.iter().map(last).collect();
+    let of = |h: &InHand, from: &[f64], last: &[f64]| {
+        side_by_side(rows, band, df_hz, survey, h, |c| read_poles(c, from, last))
+    };
+    let whole = of(new, &from, &last)?;
+    let groups = LEFT_OUT.min(parts.len());
+    let one_out = |out: usize| {
+        let rest = parts
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| k * groups / parts.len() != out)
+            .fold(None, |sum, (_, e)| Some(merge(sum, e.clone())))?;
+        // What is left can be too little for as many drives. Then this part says nothing.
+        let hand = again(&Measured::new(rest, band).ok()?).ok()?;
+        of(&hand, &from, &last).ok()
+    };
+    let read = pool::par_map((0, groups), |some| {
+        some.filter_map(one_out).collect::<Vec<_>>()
+    });
+    let mut without = vec![Vec::with_capacity(groups); from.len()];
+    for poles in read.iter().flatten() {
+        for (list, p) in without.iter_mut().zip(poles) {
+            list.extend(p.map(|p| p.f_hz));
+        }
+    }
+    let named = |((r, p), without): ((&Resonance, &Option<PoleReading>), &Vec<f64>)| {
+        // Too fragile to say how good it is.
+        let p = p.filter(|_| without.len() > 1)?;
+        let n = without.len() as f64;
+        let mean = without.iter().sum::<f64>() / n;
+        let squares = without.iter().map(|f| (f - mean).powi(2)).sum::<f64>();
+        Some(ResonanceReading {
+            mode: r.mode,
+            f_hz: p.f_hz,
+            damping_ratio: p.damping_ratio.max(1e-5),
+            error_hz: three_digits(p.fit_error_hz.max((squares * (n - 1.0) / n).sqrt())),
+        })
+    };
+    let list = survey.resonances.iter().zip(&whole).zip(&without);
+    Ok(list.filter_map(named).collect())
+}
+
+/// Give `then` the two responses as the article model's check takes them, the gauges scaled by
+/// their units.
+fn side_by_side<T>(
+    rows: &[ChannelRow],
+    band: (usize, usize),
+    df_hz: f64,
+    old: &InHand,
+    new: &InHand,
+    then: impl FnOnce(&CheckInput<'_>) -> Result<T, CheckError>,
+) -> Result<T, String> {
+    let (lines, gauges, drives) = old.response.dims();
     let freqs: Vec<f64> = (band.0..band.1).map(|k| k as f64 * df_hz).collect();
     let rows: Vec<&ChannelRow> = rows.iter().take(gauges).collect();
     let scales = unit_scales(&rows, drives, old.over(band)).map_err(|e| e.to_string())?;
     let stored = scaled(old.over(band), drives, &scales);
     let measured = scaled(new.over(band), drives, &scales);
-    check(&CheckInput {
+    then(&CheckInput {
         gauges,
         drives,
         freqs_hz: &freqs,
@@ -325,10 +442,11 @@ pub fn compare(
             averages: old.averages,
         }),
         directions: None,
-        conditions,
+        conditions: None,
         resonances: &old.resonances,
-        gates,
+        gates: Gates::default(),
         setup: SetupState::Same,
+        sample_s: 1.0 / (2.0 * (lines - 1) as f64 * df_hz),
     })
     .map_err(|e| e.to_string())
 }

@@ -158,6 +158,7 @@ describe("the level card's words", () => {
 		const facts = shockTripFacts({ kind: 'drive_vpk', pulse: 0, at_level_db: 0, vpk: 0.92, abort_vpk: 0.8, predicted: true });
 		expect(facts.map((f) => f.value)).toEqual(['Before the first pulse', '0.0 dB', '0.92 V pk', '0.8 V pk', 'On the prediction, before the pulse fired']);
 		expect(shockTripFacts({ kind: 'not_converged', pulse: 5, at_level_db: -12, limit: 'per_level', pulses: 5 })[2].value).toBe('Pulses at one level without a pass');
+		expect(shockTripFacts({ kind: 'overshoot', pulse: 0, at_level_db: -12, peak_ratio: 1.6, limit_ratio: 1.5 })[0]).toEqual({ label: 'Pulse', value: '1' });
 	});
 });
 

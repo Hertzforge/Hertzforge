@@ -153,6 +153,8 @@ def define(project: Any, name: str, given: Any) -> list[int]:
             and entry['unit'].strip() for entry in given):
         raise bad_request('project.define_units "units" is a list of '
                           '{"side", "key", "unit"}, each unit a name')
+    with core_refusals():
+        project.check_not_issued(name)
     known = {(table['side'], row['key']) for table in tables(project, name)['tables']
              for row in table['rows']}
     named: dict[tuple[str, str], str] = {}

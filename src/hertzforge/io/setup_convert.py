@@ -35,10 +35,15 @@ from, as a share of its peak.
 
 from __future__ import annotations
 
+import itertools
+import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
+
+from hertzforge.core.ranges import hertz, lasting
+from hertzforge.core.wording import count_of, kind_said
 
 from ..core.limit_words import pair_word
 from ..units import UNKNOWN, dimension_of, si_transform
@@ -54,6 +59,8 @@ INCH = si_transform('inch')[0]
 TOLERANCE = 1e-6
 #: bands agree, and a band is read as one band, to this many decibels
 DB_TOLERANCE = 1e-4
+#: two amplitudes each rounded to seven digits give the decibels between them to within this
+LEVEL_DIGITS_DB = 1e-5
 #: a waveform is a classical pulse when it is within this share of its
 #: peak of the pulse read from it, at every sample
 PULSE_TOLERANCE = 0.02
@@ -106,9 +113,18 @@ def _uniform(pairs: np.ndarray) -> bool:
     return bool(len(pairs) and np.all(np.abs(pairs - pairs[0]) <= DB_TOLERANCE))
 
 
+def _stated_db(value: float) -> float:
+    """The decibels a limit was stated in. An object holds the level the limit comes to, and a
+    level kept to seven digits, as a file in single precision keeps it, gives a stated 4 dB back
+    as 4.000002: what is nearer a whole millidecibel than such levels can tell is that number.
+    Any other value is carried to the microdecibel."""
+    stated = round(float(value), 3)
+    return stated if abs(value - stated) <= LEVEL_DIGITS_DB else round(float(value), 6)
+
+
 def _wire_db(pair: Sequence[float]) -> list[float]:
-    """A band as the wire carries it, to the microdecibel."""
-    return [round(float(pair[0]), 6), round(float(pair[1]), 6)]
+    """A band as the wire carries it."""
+    return [_stated_db(pair[0]), _stated_db(pair[1])]
 
 
 # ---- Random: a profile and a Specification ---------------------------------------------------
@@ -170,6 +186,123 @@ def _has_limit(spec: Any, kind: str, record: int) -> bool:
     return all(s is not None and np.isfinite(np.real(s[record])).any() for s in sides)
 
 
+def _curve(values: Any) -> bool:
+    """Whether one side of a limit is given, somewhere along it."""
+    return values is not None and bool(np.isfinite(np.real(np.asarray(values))).any())
+
+
+def _one_sided(kind: str, given: Mapping[str, tuple[Any, Any]], every: bool = False
+               ) -> list[dict[str, Any]]:
+    """What is not filled of a specification's `kind` limits at the channels in `given`
+    ({channel: (lower, upper)}): the limits with one side alone, which no test here holds, and,
+    where the test takes them at `every` channel or none, those the other channels lack. An
+    entry each of `dofs`, `said` and the `facts` it says; none where every limit is filled, or there is none."""
+    word, out = pair_word(kind), []
+    for side, k in (('upper', 1), ('lower', 0)):
+        dofs = [dof for dof, pair in given.items() if _curve(pair[k]) and not _curve(pair[1 - k])]
+        if dofs:
+            other = 'lower' if side == 'upper' else 'upper'
+            out.append({'dofs': dofs, 'facts': {'limit': kind, 'side': side}, 'said': (
+                f'The specification has an {side} {word} limit at {", ".join(dofs)} and no '
+                f'{other} one, and the test holds both: nothing is filled in for it, and the '
+                f'draft keeps its own {word} band. Set it yourself.').replace('an lower',
+                                                                             'a lower')})
+    whole = [dof for dof, (lower, upper) in given.items() if _curve(lower) and _curve(upper)]
+    if every and whole and len(whole) < len(given):
+        out.append({'dofs': whole, 'facts': {'limit': kind, 'side': 'both'}, 'said': (
+            f'The specification has an {word} band at {", ".join(whole)} and at no other '
+            f'channel, and the seed fills one at every control or none: the draft keeps its own '
+            f'{word} bands. Set them yourself.')})
+    return out
+
+
+def _of_tone(name: str, entry: Mapping[str, Any]) -> dict[str, Any]:
+    """An entry of `_one_sided` as one tone's."""
+    return {**entry, 'said': f'{name}: {entry["said"]}', 'facts': {**entry['facts'], 'tone': name}}
+
+
+def _record_sides(spec: Any, kind: str, record: int) -> tuple[Any, Any]:
+    """The lower and the upper `kind` limit of one record, None for one there is not."""
+    lower, upper = (spec.limits.get(f'{kind}_{side}') for side in ('lower', 'upper'))
+    return (None if lower is None else lower[record], None if upper is None else upper[record])
+
+
+def _tone_sides(tone: Any, kind: str, column: int) -> tuple[Any, Any]:
+    """The lower and the upper `kind` limit of a tone at one of its channels, as
+    `_record_sides`."""
+    lower, upper = (tone.limits.get(f'{kind}_{side}') for side in ('lower', 'upper'))
+    return (None if lower is None else lower[:, column],
+            None if upper is None else upper[:, column])
+
+
+def _alike(curves: Sequence[Any]) -> bool:
+    """Whether every curve is the first, with a gap where it has one."""
+    first = np.real(np.asarray(curves[0]))
+    return all(np.allclose(np.real(np.asarray(each)), first, rtol=TOLERANCE, atol=0.0,
+                           equal_nan=True) for each in curves)
+
+
+def _read_at(dofs: Sequence[str], channel: str | None, levels: Sequence[Any],
+             limits: Mapping[str, Sequence[Any]], test: str) -> tuple[int, list[str]]:
+    """Which of a specification's channels a test of one profile is read at, by its place among
+    `dofs`, and what to say of it. The channel named; with none named, any of channels that ask
+    for the same, levels and limits, which is said; refused where they do not."""
+    if channel is not None:
+        if channel not in dofs:
+            raise ConversionRefused(f'it asks for nothing at {channel}; its channels are '
+                                    f'{", ".join(dofs)}')
+        return list(dofs).index(channel), []
+    if len(dofs) == 1:
+        return 0, []
+    differ = ('levels' if not _alike(levels) else
+              'limits' if not all(_alike(each) for each in limits.values()) else None)
+    if differ:
+        raise ConversionRefused(
+            f'its {len(dofs)} channels ({", ".join(dofs[:4])}{", ..." * (len(dofs) > 4)}) ask '
+            f'for different {differ}, and a {test} test controls every control channel to one '
+            'profile; choose one channel')
+    return 0, [f'its {len(dofs)} channels ask for the same, so one profile is filled for all']
+
+
+#: the most lines a reference matrix is made on, those of a frame of 2^20 points
+#: (`module_lines.LONGEST_FRAME`). This project's own
+MOST_REFERENCE_LINES = (1 << 19) + 1
+
+
+def no_gap(frequency: Any, levels: Sequence[Any]) -> None:
+    """Refuse levels with none at a line inside the band they are stated over: a test joins its
+    points, and would play a level there that nobody stated. Lines with no level under and over
+    the band are how a file holds a band narrower than its lines, and are no gap."""
+    f = np.asarray(frequency, dtype=float)
+    held = np.array([np.isfinite(each) & (np.asarray(each) > 0.0) for each in levels])
+    written = np.flatnonzero(held.any(axis=0) & (f > 0.0)) if held.size else []
+    if not len(written):
+        return
+    none = np.zeros(f.size, dtype=bool)
+    none[written[0]:written[-1] + 1] = ~held.all(axis=0)[written[0]:written[-1] + 1]
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], none.astype(int), [0]])))
+    bands = [(float(f[a]), float(f[b - 1])) for a, b in edges.reshape(-1, 2)]
+    if bands:
+        said = [f'at {hertz(a)}' if a == b else f'from {hertz(a, b)}' for a, b in bands]
+        raise ConversionRefused(
+            f'it has no level {", ".join(said[:4])}{", ..." * (len(said) > 4)}, inside its band, '
+            f'{hertz(float(f[written[0]]), float(f[written[-1]]))}; a test would join the levels '
+            'on either side across it. State a level there, or make a specification of each band')
+
+
+def all_numbers(history: Any, records: Sequence[int]) -> None:
+    """Refuse a waveform with a sample missing or infinite, and say where the first is."""
+    for k in records:
+        bad = np.flatnonzero(~np.isfinite(np.asarray(history.ordinate[k])))
+        if len(bad):
+            at, value = int(bad[0]), history.ordinate[k][bad[0]]
+            raise ConversionRefused(
+                f'{history.response_dof[k]} holds a value that is not a finite number: sample '
+                f'{at + 1:,}, at {lasting(float(history.abscissa[at]))}, is '
+                f'{"missing" if np.isnan(value) else "infinite"}'
+                + (f', and {count_of(len(bad) - 1, "sample")} after it' if len(bad) > 1 else ''))
+
+
 def random_profile(spec: Any, channel: str | None = None, *,
                    floor: bool = False) -> dict[str, Any]:
     """The Random profile a `Specification` asks for: its breakpoints in
@@ -207,7 +340,7 @@ def random_profile(spec: Any, channel: str | None = None, *,
     from ..core.data import Specification, autospectrum
 
     if not isinstance(spec, Specification):
-        raise ConversionRefused(f'a {type(spec).__name__} is not a random specification')
+        raise ConversionRefused(f'{kind_said(spec)} is not a random specification')
     if getattr(spec, 'narrowbands', None) and not floor:
         raise ConversionRefused('it holds narrowbands, which a Random test does not play; it '
                                 'seeds Mixed Mode')
@@ -224,19 +357,11 @@ def random_profile(spec: Any, channel: str | None = None, *,
             raise ConversionRefused(f'{spec.response_dof[i]} is a density of {dim}, and a '
                                     'Random profile is of acceleration (g²/Hz)')
     dofs = [spec.response_dof[i] for i in autos]
-    if channel is None:
-        first = autos[0]
-        same = all(_close(np.real(spec.ordinate[i]), np.real(spec.ordinate[first]))
-                   for i in autos)
-        if not same:
-            raise ConversionRefused(
-                f'its {len(autos)} channels ({", ".join(dofs[:4])}) ask for different levels, '
-                'and a Random test controls every control channel to one profile; choose one '
-                'channel')
-        channel = dofs[0]
-    elif channel not in dofs:
-        raise ConversionRefused(f'it has no autospectrum at {channel}')
-    record = autos[dofs.index(channel)]
+    at, said = _read_at(dofs, channel, [spec.ordinate[i] for i in autos],
+                        {key: [held[i] for i in autos] for key, held in spec.limits.items()},
+                        'Mixed Mode' if floor else 'Random')
+    channel, record = dofs[at], autos[at]
+    no_gap(spec.abscissa, [np.real(spec.ordinate[record])])
     try:
         draft = SpecificationDraft.from_specification(spec, channels=[channel])
     except ValueError as error:
@@ -249,8 +374,10 @@ def random_profile(spec: Any, channel: str | None = None, *,
     rows: list[dict[str, Any]] = [{'freq_hz': float(f), 'psd_g2_hz': float(v)}
                                   for f, v in zip(draft.frequencies, levels, strict=True)]
     out: dict[str, Any] = {'breakpoints': rows, 'alarm_db': None, 'abort_db': None,
-                           'channel': channel, 'limits': [], 'notes': notes}
+                           'channel': channel, 'limits': [], 'notes': [*notes, *said],
+                           'not_held': []}
     for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
+        out['not_held'] += _one_sided(kind, {channel: _record_sides(spec, kind, record)})
         if not _has_limit(spec, kind, record):
             continue
         out['limits'].append(kind)
@@ -355,9 +482,10 @@ def sine_specification_from_profile(profile: Mapping[str, Any], test: Mapping[st
                                   comment=comment or 'a Sine profile')
 
 
-def sine_profile(spec: Any) -> dict[str, Any]:
-    """The Sine profile and test a `SineSweepSpecification` asks for, the
-    inverse of `sine_specification_from_profile`.
+def sine_profile(spec: Any, channel: str | None = None) -> dict[str, Any]:
+    """The Sine profile and test a `SineSweepSpecification` asks for at
+    `channel`, which is named when its channels differ: the inverse of
+    `sine_specification_from_profile`.
 
     Returns
     -------
@@ -365,21 +493,23 @@ def sine_profile(spec: Any) -> dict[str, Any]:
         `rows` (`freq_hz`, `quantity`, `value`, with a row's own bands
         where they vary), `alarm_db` and `abort_db` (one band, or None),
         `test` (a sweep of one pass at its rate on its law, or a dwell),
-        `limits` (which kinds the tone gave) and `notes`.
+        `limits` (which kinds the tone gave), `not_held` (those it gave
+        that the test does not hold) and `notes`.
 
     Raises
     ------
     ConversionRefused
-        For several tones at once, channels asked for different levels,
+        For several tones at once, channels that differ when none is named,
         a sweep that changes law or rate or turns back, a dwell inside a
         sweep, or a quantity a Sine profile does not hold.
     """
     from ..core.sine import LOG, SineSweepSpecification
 
     if not isinstance(spec, SineSweepSpecification):
-        raise ConversionRefused(f'a {type(spec).__name__} is not a sine specification')
+        raise ConversionRefused(f'{kind_said(spec)} is not a sine specification')
     if len(spec.tones) != 1:
-        raise ConversionRefused(f'it plays {len(spec.tones)} tones at once, and a Sine test '
+        raise ConversionRefused(f'it plays {count_of(len(spec.tones), "tone")} at once, and a '
+                                f'Sine test '
                                 'plays one; Mixed Mode plays several')
     if spec.ordinate_dim not in SINE_QUANTITIES:
         raise ConversionRefused(f'it is in {spec.ordinate_dim}, which a Sine profile does not '
@@ -387,10 +517,9 @@ def sine_profile(spec: Any) -> dict[str, Any]:
     quantity, scale = SINE_QUANTITIES[spec.ordinate_dim]
     tone = spec.tones[0]
     amplitude = tone.amplitude
-    if not all(_close(amplitude[:, c], amplitude[:, 0]) for c in range(amplitude.shape[1])):
-        raise ConversionRefused('its control channels are asked for different levels, and a '
-                                'Sine test controls them all to one profile')
-    notes = []
+    dofs = [str(dof) for dof in spec.response_dof]
+    column, notes = _read_at(dofs, channel, list(amplitude.T),
+                             {key: list(held.T) for key, held in tone.limits.items()}, 'Sine')
     if tone.start_time:
         notes.append(f'the tone starts {tone.start_time:g} s into its test; the Sine test '
                      'starts it at once')
@@ -422,18 +551,22 @@ def sine_profile(spec: Any) -> dict[str, Any]:
                 'rate': rate, 'start_hz': float(tone.frequency[0]),
                 'direction': 'down' if down else 'up', 'end': {'sweeps': 1}}
     frequency = tone.frequency[order]
-    target = amplitude[order, 0]
+    target = amplitude[order, column]
+    if not (np.isfinite(target).all() and (target > 0.0).all()):
+        raise ConversionRefused('its tone has no level at a point of its sweep, and a test would '
+                                'join the levels on either side across it')
     rows: list[dict[str, Any]] = [{'freq_hz': float(f), 'quantity': quantity,
                                    'value': float(v / scale)}
                                   for f, v in zip(frequency, target, strict=True)]
     out: dict[str, Any] = {'rows': rows, 'alarm_db': None, 'abort_db': None, 'test': test,
-                           'limits': [], 'notes': notes}
+                           'limits': [], 'notes': notes, 'not_held': []}
     for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
-        lower, upper = tone.limits.get(f'{kind}_lower'), tone.limits.get(f'{kind}_upper')
-        if lower is None or upper is None:
+        lower, upper = _tone_sides(tone, kind, column)
+        out['not_held'] += _one_sided(kind, {dofs[column]: (lower, upper)})
+        if not (_curve(lower) and _curve(upper)):
             continue
         out['limits'].append(kind)
-        pairs = _db_pairs(target, lower[order, 0], upper[order, 0], 20.0)
+        pairs = _db_pairs(target, lower[order], upper[order], 20.0)
         if not np.all(np.isfinite(pairs)) or np.any(pairs < 0):
             raise ConversionRefused(f'its {pair_word(kind)} limit is no band around the tone')
         segments = pairs[:-1] if len(pairs) > 1 else pairs
@@ -445,6 +578,170 @@ def sine_profile(spec: Any) -> dict[str, Any]:
             for row, pair in zip(rows, segments, strict=False):
                 row[wire] = _wire_db(pair)
     return out
+
+
+def motion_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """A Sine profile's rows in g with each stretch of constant displacement or velocity as a row
+    of that quantity, the way the module writes one. The test is the same: between two rows in g
+    the control service follows a straight line on logarithms, which is what a constant
+    displacement or velocity is in acceleration, and from a row to one of another quantity it
+    holds the first row's value. A stretch after a slope that holds nothing constant stays in g,
+    since the slope needs a row in g at its end."""
+    rows = [dict(row) for row in rows]
+    if len(rows) < 2 or any(row['quantity'] != 'accel_g' for row in rows):
+        return rows
+    w = 2.0 * np.pi * np.array([row['freq_hz'] for row in rows])
+    level = np.array([row['value'] for row in rows]) * G
+    values = {'accel_g': level / G, 'velocity_ips': level / w / IPS,
+              'disp_pp_in': level / w ** 2 / (INCH / 2.0)}
+
+    def held(a: int, b: int, among: Sequence[str]) -> str | None:
+        return next((each for each in among if abs(
+            20.0 * np.log10(values[each][b] / values[each][a])) <= DB_TOLERANCE), None)
+
+    def bands(k: int) -> tuple[Any, Any]:
+        return rows[k].get('alarm_db'), rows[k].get('abort_db')
+
+    out, k, last, constant = [], 0, len(rows) - 1, True
+    while k < last:
+        what, end = held(k, k + 1, tuple(values)), k + 1
+        while what is not None and end < last and bands(end) == bands(k) \
+                and held(k, end + 1, (what,)):
+            end += 1
+        if constant and what in ('velocity_ips', 'disp_pp_in'):
+            value = float(f'{values[what][k]:.9g}')
+            out.append({**rows[k], 'quantity': what, 'value': value})
+            if end == last:
+                out.append({**rows[last], 'quantity': what, 'value': value})
+        else:
+            constant = what == 'accel_g'
+            out += rows[k:end] if end < last else rows[k:]
+        k = end
+    return out
+
+
+# ---- the order a test of several shakers holds its controls in -------------------------------
+
+def _places(dofs: Sequence[str], order: Sequence[str] | None) -> list[int]:
+    """Where each of `order` stands among a specification's `dofs`: the one place its channels are
+    put in the order a test holds its controls in, by name. The specification's own order with
+    none given."""
+    if order is None:
+        return list(range(len(dofs)))
+    if len(set(dofs)) != len(dofs) or sorted(order) != sorted(dofs):
+        raise ConversionRefused(f'its channels are {", ".join(dofs)}, and the controls to fill are '
+                                f'{", ".join(order)}')
+    return [list(dofs).index(dof) for dof in order]
+
+
+# ---- MIMO Sine: a reference at each control and a SineSweepSpecification ---------------------
+
+def _one_channel(spec: Any, column: int) -> Any:
+    """The one tone of a sine specification at one of its control channels."""
+    from ..core.sine import SineSweepSpecification, SineTone
+
+    def at(values: np.ndarray | None) -> np.ndarray | None:
+        return None if values is None else values[:, [column]]
+
+    return SineSweepSpecification(
+        [SineTone(tone.name, tone.start_time, tone.frequency, at(tone.amplitude),
+                  tone.segment_type, tone.segment_rate, at(tone.phase),
+                  **{key: at(held) for key, held in tone.limits.items()}) for tone in spec.tones],
+        [spec.response_dof[column]], spec.ordinate_dim, spec.ordinate_unit)
+
+
+def mimo_sine_references(spec: Any, order: Sequence[str] | None = None) -> dict[str, Any]:
+    """The reference a `SineSweepSpecification` asks for at each control of
+    a MIMO Sine test: Sine's profile of its own (`sine_profile`) and its
+    phase, the inverse of `specification_from_mimo_sine`. `order` names the
+    channels in the order the test holds its controls in.
+
+    Returns
+    -------
+    dict
+        `controls`, one per control channel in `order` (the
+        specification's with none given), each with `rows`, `alarm_db`, `abort_db` and `phase` (rows of
+        `freq_hz` and `phase_deg`); `channels`; `test`; `in_phase`, whether
+        every phase is zero, which is what a specification that says
+        nothing of phase holds; and `notes`.
+
+    Raises
+    ------
+    ConversionRefused
+        For one control channel, for what `sine_profile` refuses of any
+        channel, and for a phase the module would not join as the tone
+        does: one that passes 180 degrees between two points, or one that
+        changes along a linear sweep (the module joins phases on the
+        logarithm of frequency).
+    """
+    from ..core.sine import LINEAR, SineSweepSpecification
+
+    if not isinstance(spec, SineSweepSpecification):
+        raise ConversionRefused(f'{kind_said(spec)} is not a sine specification')
+    dofs = [str(dof) for dof in spec.response_dof]
+    if len(dofs) < 2:
+        raise ConversionRefused('it has one control channel, and nothing for several shakers to '
+                                'share; it seeds Sine')
+    at = _places(dofs, order)
+    dofs = [dofs[k] for k in at]
+    read = [sine_profile(_one_channel(spec, k)) for k in at]
+    tone = spec.tones[0]
+    rising = np.argsort(tone.frequency, kind='stable')
+    points = [0] if read[0]['test']['kind'] == 'dwell' else list(rising)
+    degrees = np.degrees(tone.phase[points][:, at])
+    # above -180 and at most 180, as the module takes a phase
+    wrapped = 180.0 - np.mod(180.0 - degrees, 360.0)
+    steps, held = np.diff(degrees, axis=0), np.diff(wrapped, axis=0)
+    for k, dof in enumerate(dofs):
+        if not np.allclose(steps[:, k], held[:, k], rtol=0.0, atol=1e-6):
+            raise ConversionRefused(f'its phase at {dof} passes 180 degrees between two points, '
+                                    'and MIMO Sine would join them the other way round')
+        if np.any(np.abs(steps[:, k]) > 1e-6) and LINEAR in set(tone.segment_type.tolist()):
+            raise ConversionRefused(f'its phase changes along a linear sweep at {dof}, and MIMO '
+                                    'Sine joins phases on the logarithm of frequency')
+    controls = [{**{key: each[key] for key in ('rows', 'alarm_db', 'abort_db')},
+                 'phase': [{'freq_hz': float(f), 'phase_deg': float(p)} for f, p in
+                           zip(tone.frequency[points], wrapped[:, k], strict=True)]}
+                for k, each in enumerate(read)]
+    notes = list(dict.fromkeys(note for each in read for note in each['notes']))
+    return {'controls': controls, 'channels': dofs, 'test': read[0]['test'],
+            'in_phase': not np.any(tone.phase), 'notes': notes,
+            'not_held': [found for kind in ('warning', 'abort') for found in _one_sided(
+                kind, {dof: _tone_sides(tone, kind, k)
+                       for k, dof in zip(at, dofs, strict=True)})]}
+
+
+def specification_from_mimo_sine(controls: Sequence[Mapping[str, Any]], test: Mapping[str, Any],
+                                 channels: Sequence[str], comment: str = '') -> Any:
+    """MIMO Sine's `channels.controls` and test as a
+    `SineSweepSpecification`: each control's profile as Sine's is read
+    (`sine_specification_from_profile`), its phase at the profile's points,
+    joined on the logarithm of frequency as the module joins it. Every
+    profile's rows are at the same frequencies."""
+    from ..core.sine import SineSweepSpecification, SineTone
+
+    if len(controls) != len(channels):
+        raise ConversionRefused(f'{count_of(len(channels), "channel")} for '
+                                f'{count_of(len(controls), "control")}')
+    tones = [sine_specification_from_profile(each['profile'], test, [dof]).tones[0]
+             for each, dof in zip(controls, channels, strict=True)]
+    first = tones[0]
+    if any(not np.array_equal(tone.frequency, first.frequency) for tone in tones):
+        raise ConversionRefused('the controls\' profiles have rows at different frequencies')
+
+    def together(values: Sequence[np.ndarray]) -> np.ndarray:
+        return np.concatenate(list(values), axis=1)
+
+    phase = [np.radians(np.interp(np.log(first.frequency),
+                                  np.log([row['freq_hz'] for row in each['phase']]),
+                                  [row['phase_deg'] for row in each['phase']]))[:, np.newaxis]
+             for each in controls]
+    tone = SineTone(first.name, 0.0, first.frequency, together([t.amplitude for t in tones]),
+                    first.segment_type, first.segment_rate, together(phase),
+                    **{key: together([t.limits[key] for t in tones]) for key in first.limits})
+    return SineSweepSpecification([tone], list(channels), ordinate_dim='acceleration',
+                                  ordinate_unit='m/s**2',
+                                  comment=comment or 'the MIMO Sine references')
 
 
 # ---- SRS: a target and a ShockSpecification --------------------------------------------------
@@ -486,10 +783,101 @@ def shock_specification_from_target(target: Mapping[str, Any], bands: Mapping[st
         comment=comment or 'an SRS target', q=bands.get('q', 10.0), kind='maximax', **limits)
 
 
-def srs_target(spec: Any, channel: str | None = None) -> dict[str, Any]:
+#: the most bands an octave the shock modules judge at
+SHOCK_BANDS_PER_OCTAVE = 24
+
+
+def _band_centres(f_lo: float, count: int, per_octave: int) -> list[float]:
+    """The first `count` centres of the shock modules' band grid, by the
+    module's own arithmetic: each the one before times the same ratio."""
+    ratio, out = 2.0 ** (1.0 / per_octave), [float(f_lo)]
+    while len(out) < count:
+        out.append(out[-1] * ratio)
+    return out
+
+
+def _to_top_band(frequency: Any) -> list[float]:
+    """A shock target's frequencies, with a last one that is a band centre
+    to within its rounding (one part in a million) written so that the
+    shock modules take it as one.
+
+    Both modules refuse a target whose last point is below their top band
+    centre, by any amount, and step up to that centre by repeated
+    multiplication, whose last digits depend on the bands an octave. The
+    last frequency is the highest of those centres, so it covers the grid
+    at any number of bands an octave that ends there. One that is no band
+    centre is left as it is."""
+    out = [float(f) for f in frequency]
+    if len(out) < 2:
+        return out
+    octaves, near = np.log2(out[-1] / out[0]), []
+    for per_octave in range(1, SHOCK_BANDS_PER_OCTAVE + 1):
+        top = _band_centres(out[0], round(octaves * per_octave) + 1, per_octave)[-1]
+        if np.isclose(top, out[-1], rtol=1e-6, atol=0.0) and top > out[-2]:
+            near.append(top)
+    if near:
+        out[-1] = max(near)
+    return out
+
+
+#: how far from a line, in decibels, a point of a grid may stand and be of it: over the rounding of
+#: a table to seven digits, and under anything a test could hold
+ON_THE_LINE_DB = 1e-4
+
+
+def _corners(points: list[float], level: np.ndarray) -> list[tuple[float, float]]:
+    """The points the lines of a spectrum go through, on log axes, where it is straight lines
+    written on a grid; every point where it is not.
+
+    A corner between two grid points is where the lines on its two sides cross. What the corners
+    give at the grid is checked against it, and the points are kept as they are where the two
+    differ by more than `ON_THE_LINE_DB`."""
+    x, y = np.log2(points), 20.0 * np.log10(level)
+    whole = list(zip(points, map(float, level), strict=True))
+    lines, first = [], 0
+    while first < x.size - 1:
+        last = first + 1
+        while last + 1 < x.size and np.abs(y[first:last + 2] - np.interp(
+                x[first:last + 2], x[[first, last + 1]], y[[first, last + 1]])).max() \
+                <= ON_THE_LINE_DB:
+            last += 1
+        lines.append((first, last, (y[last] - y[first]) / (x[last] - x[first])))
+        first = last
+    # a grid interval a corner is inside is a line of its own, between two that go on past it
+    kept = [each for k, each in enumerate(lines)
+            if not (each[1] - each[0] == 1 and 0 < k < len(lines) - 1
+                    and all(lines[at][1] - lines[at][0] > 1 for at in (k - 1, k + 1)))]
+    f, db = [float(points[0])], [float(y[0])]
+    for (a, b, up), (c, _d, on) in itertools.pairwise(kept):
+        if b == c:
+            f.append(float(points[b]))
+            db.append(float(y[b]))
+            continue
+        if abs(up - on) < 1e-9:
+            return whole
+        at = (y[c] - y[a] + up * x[a] - on * x[c]) / (up - on)
+        # to nine digits: what the crossing of two lines leaves after them is rounding
+        f.append(float(f'{2.0 ** at:.9g}'))
+        db.append(float(y[a] + up * (at - x[a])))
+    f.append(float(points[-1]))
+    db.append(float(y[-1]))
+    if np.any(np.diff(f) <= 0.0) or np.abs(
+            np.interp(x, np.log2(f), db) - y).max() > ON_THE_LINE_DB:
+        return whole
+    return [(hz, float(f'{10.0 ** (each / 20.0):.9g}')) for hz, each in zip(f, db, strict=True)]
+
+
+def srs_target(spec: Any, channel: str | None = None, *, corners: bool = False,
+               tightest: bool = False) -> dict[str, Any]:
     """The SRS target a `ShockSpecification` asks for: its points in g,
     the band they span and their Q, and its bands in decibels, the
     inverse of `shock_specification_from_target`.
+
+    With `corners`, the points are those its lines go through and not every
+    one of the grid it is written on (`_corners`), and `bands` has the
+    grid's `bands_per_octave`. With `tightest`, a band that varies from
+    point to point is given as its tightest, and a note says so; it is
+    refused otherwise.
 
     Returns
     -------
@@ -508,7 +896,7 @@ def srs_target(spec: Any, channel: str | None = None) -> dict[str, Any]:
     from ..core.data import ShockSpecification
 
     if not isinstance(spec, ShockSpecification):
-        raise ConversionRefused(f'a {type(spec).__name__} is not a shock specification')
+        raise ConversionRefused(f'{kind_said(spec)} is not a shock specification')
     kind = str(getattr(spec, 'kind', 'maximax') or 'maximax')
     if kind != 'maximax':
         raise ConversionRefused(f'it is a {kind} SRS, and the SRS module controls to maximax')
@@ -519,32 +907,38 @@ def srs_target(spec: Any, channel: str | None = None) -> dict[str, Any]:
         if dim != 'acceleration':
             raise ConversionRefused(f'{dofs[i]} is of {dim}, and an SRS target is of '
                                     'acceleration (g)')
-    if channel is None:
-        if not all(_close(spec.ordinate[i], spec.ordinate[0]) for i in range(len(dofs))):
-            raise ConversionRefused(f'its {len(dofs)} channels ask for different spectra; '
-                                    'choose one channel')
-        channel = dofs[0]
-    elif channel not in dofs:
-        raise ConversionRefused(f'it has no record at {channel}')
-    record = dofs.index(channel)
+    record, notes = _read_at(dofs, channel, list(spec.ordinate),
+                             {key: list(held) for key, held in spec.limits.items()}, 'SRS')
+    channel = dofs[record]
     frequency = np.asarray(spec.abscissa, dtype=float)
     level = np.real(np.asarray(spec.ordinate[record], dtype=float))
-    if np.any(frequency <= 0) or np.any(np.diff(frequency) <= 0) or np.any(level <= 0):
+    no_gap(frequency, [level])
+    if not (np.isfinite(frequency).all() and np.isfinite(level).all() and (frequency > 0).all()
+            and (np.diff(frequency) > 0).all() and (level > 0).all()):
         raise ConversionRefused('its points are not positive levels at ascending positive '
                                 'frequencies')
-    bands: dict[str, Any] = {'f_lo_hz': float(frequency[0]), 'f_hi_hz': float(frequency[-1])}
-    notes = []
+    points = _to_top_band(frequency)
+    bands: dict[str, Any] = {'f_lo_hz': points[0], 'f_hi_hz': points[-1]}
+    if abs(points[-1] / frequency[-1] - 1.0) > 1e-9:
+        notes.append(f'its last point, {frequency[-1]:.10g} Hz, is written at the band centre it '
+                     f'was rounded from, {points[-1]:.10g} Hz')
     if spec.q is not None:
         bands['q'] = float(spec.q)
     else:
         notes.append('it states no Q; the setup keeps its own')
+    pairs_of = list(zip(points, level, strict=True))
+    if corners:
+        pairs_of = _corners(points, level)
+        per = _per_octave(points)
+        if per:
+            bands['bands_per_octave'] = per
     out: dict[str, Any] = {
         'target': {'kind': 'breakpoints',
-                   'points': [[float(f), float(v / G)] for f, v in zip(frequency, level,
-                                                                       strict=True)]},
+                   'points': [[f, float(v / G)] for f, v in pairs_of]},
         'bands': bands, 'alarm_db': None, 'abort_db': None, 'channel': channel,
-        'limits': [], 'notes': notes}
+        'limits': [], 'notes': notes, 'not_held': []}
     for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
+        out['not_held'] += _one_sided(kind, {channel: _record_sides(spec, kind, record)})
         if not _has_limit(spec, kind, record):
             continue
         out['limits'].append(kind)
@@ -553,10 +947,120 @@ def srs_target(spec: Any, channel: str | None = None) -> dict[str, Any]:
         if not np.all(np.isfinite(pairs)) or np.any(pairs < 0):
             raise ConversionRefused(f'its {pair_word(kind)} limit is no band around the target')
         if not _uniform(pairs):
-            raise ConversionRefused(f'its {pair_word(kind)} band varies from point to point, and the SRS '
-                                    'module holds one band over the target')
+            if not tightest:
+                raise ConversionRefused(f'its {pair_word(kind)} band varies from point to point, '
+                                        'and the SRS module holds one band over the target')
+            least, most = pairs.min(axis=0), pairs.max(axis=0)
+            out['notes'].append(
+                f'its {pair_word(kind)} band varies with frequency, from '
+                f'-{least[0]:.3g}/+{least[1]:.3g} to -{most[0]:.3g}/+{most[1]:.3g} dB, and the SRS '
+                'module holds one band over the target: it is given the tightest, '
+                f'-{least[0]:.3g}/+{least[1]:.3g} dB, at every frequency')
+            pairs = least[None, :]
         out[wire] = _wire_db(pairs[0])
     return out
+
+
+def _per_octave(points: Sequence[float]) -> int:
+    """The whole number of points to the octave a grid has; 0 for one that has none."""
+    frequency = np.asarray(points, dtype=float)
+    octaves = np.diff(np.log2(frequency))
+    per = round(1.0 / float(np.mean(octaves))) if len(octaves) else 0
+    return per if 1 <= per <= SHOCK_BANDS_PER_OCTAVE and np.allclose(
+        _band_centres(frequency[0], len(frequency), per), frequency, rtol=1e-6, atol=0.0) else 0
+
+
+# ---- MIMO Shock: a target at each control and a ShockSpecification ---------------------------
+
+def mimo_shock_target(spec: Any, order: Sequence[str] | None = None) -> dict[str, Any]:
+    """The SRS target a `ShockSpecification` of several control channels
+    asks for: MIMO Shock's `target`, the inverse of
+    `specification_from_mimo_shock`. `order` names the channels in the
+    order the test holds its controls in.
+
+    Returns
+    -------
+    dict
+        `target` (of kind `srs`: `bands`, a breakpoint target at each
+        control with positive polarity, and `tolerance_db` when the
+        specification has a tolerance band), `channels`, `abort_db` (the
+        specification's abort band of each channel that has one, which
+        the module does not hold: its abort is a margin over the target
+        waveform's peak) and `notes`.
+
+    Raises
+    ------
+    ConversionRefused
+        For one control channel, for what `srs_target` refuses of any
+        channel, and for tolerance bands that differ between channels:
+        the module holds one for every control.
+    """
+    from ..core.data import ShockSpecification
+
+    if not isinstance(spec, ShockSpecification):
+        raise ConversionRefused(f'{kind_said(spec)} is not a shock specification')
+    dofs = [str(dof) for dof in spec.response_dof]
+    if len(set(dofs)) != len(dofs):
+        raise ConversionRefused('a control channel is listed more than once')
+    if len(dofs) < 2:
+        raise ConversionRefused('it has one control channel, and nothing for several shakers to '
+                                'share; it seeds SRS')
+    at = _places(dofs, order)
+    dofs = [dofs[k] for k in at]
+    read = [srs_target(spec, dof) for dof in dofs]
+    alarms = [each['alarm_db'] for each in read]
+    if any((each is None) != (alarms[0] is None) for each in alarms) or (
+            alarms[0] is not None and not np.allclose(alarms, alarms[0], rtol=0.0, atol=1e-3)):
+        raise ConversionRefused('its tolerance band differs between the channels, and MIMO Shock '
+                                'holds one for every control')
+    notes = list(dict.fromkeys(note for each in read for note in each['notes']))
+    bands = dict(read[0]['bands'])
+    frequency = np.asarray(spec.abscissa, dtype=float)
+    octaves = np.diff(np.log2(frequency))
+    per = round(1.0 / float(np.mean(octaves))) if len(octaves) else 0
+    if 1 <= per <= SHOCK_BANDS_PER_OCTAVE and np.allclose(
+            _band_centres(frequency[0], len(frequency), per), frequency, rtol=1e-6, atol=0.0):
+        bands['bands_per_octave'] = per
+    else:
+        notes.append('its lines are not a whole number an octave; the module judges at its own '
+                     'bands, 3 an octave unless the setup says otherwise')
+    target: dict[str, Any] = {
+        'kind': 'srs', 'bands': bands,
+        'controls': [{'target': each['target'], 'polarity': 'positive'} for each in read]}
+    if alarms[0] is None:
+        notes.append('it has no tolerance band; the module\'s own holds, 3 dB either way')
+    else:
+        lower, upper = alarms[0]
+        if not (lower > 0 and upper > 0):
+            raise ConversionRefused('its tolerance band has no width on one side of the target')
+        target['tolerance_db'] = [-lower, upper]
+    not_held = [found for kind in ('warning', 'abort') for found in _one_sided(
+        kind, {dof: _record_sides(spec, kind, k) for k, dof in zip(at, dofs, strict=True)})]
+    return {'target': target, 'channels': dofs, 'notes': notes, 'not_held': not_held,
+            'abort_db': {dof: each['abort_db'] for dof, each in zip(dofs, read, strict=True)
+                         if each['abort_db'] is not None}}
+
+
+def specification_from_mimo_shock(target: Mapping[str, Any], channels: Sequence[str],
+                                  comment: str = '') -> Any:
+    """MIMO Shock's `target` of kind `srs` as a `ShockSpecification`, one
+    record a control, its `tolerance_db` the tolerance band. Every
+    control's breakpoints are at the same frequencies."""
+    from ..core.data import ShockSpecification
+
+    points = [np.array(each['target']['points'], dtype=float) for each in target['controls']]
+    if len(points) != len(channels):
+        raise ConversionRefused(f'{count_of(len(channels), "channel")} for '
+                                f'{count_of(len(points), "control")}')
+    if any(not np.array_equal(each[:, 0], points[0][:, 0]) for each in points):
+        raise ConversionRefused('the controls\' targets have points at different frequencies')
+    level = np.array([each[:, 1] for each in points]) * G
+    lower, upper = target.get('tolerance_db', (-3.0, 3.0))
+    return ShockSpecification(
+        points[0][:, 0], level, response_dof=list(channels),
+        ordinate_dim=['acceleration'] * len(points), ordinate_unit=['m/s**2'] * len(points),
+        q=target['bands'].get('q', 10.0), comment=comment or 'the MIMO Shock target',
+        warning_lower=level * 10 ** (lower / 20), warning_upper=level * 10 ** (upper / 20))
 
 
 # ---- Classical Shock: a pulse ----------------------------------------------------------------
@@ -640,6 +1144,15 @@ def pulse_of_waveform(time: Any, values: Any) -> tuple[Any, float]:
 
     time = np.asarray(time, dtype=float)
     values = np.real(np.asarray(values))
+    # what is no pulse at a look is refused before a fit is tried: over a recording of minutes the
+    # fits take seconds, and a pulse goes one way from rest
+    if not np.isfinite(values).all():
+        raise ConversionRefused('its waveform is no classical pulse: samples are missing from it')
+    up, down = max(float(values.max(initial=0.0)), 0.0), max(-float(values.min(initial=0.0)), 0.0)
+    if min(up, down) > 0.5 * max(up, down):
+        raise ConversionRefused(
+            'its waveform is no classical pulse: it goes both ways, to '
+            f'{100 * min(up, down) / max(up, down):.3g}% of its peak the other way')
     best, best_off = None, np.inf
     for shape in SHAPES:
         try:
@@ -661,10 +1174,46 @@ def pulse_of_waveform(time: Any, values: Any) -> tuple[Any, float]:
 
 # ---- TWR: a reference and a time history -----------------------------------------------------
 
-def twr_reference(history: Any, record: int = 0, units: str = 'g') -> dict[str, Any]:
+#: the start of the name of a temporary folder a seed's reference is written in
+REFERENCE_PREFIX = 'hertzforge-reference-'
+
+
+def _in_units(history: Any, record: int, units: str) -> None:
+    """Refuse a record that is not of the quantity `units` measures."""
+    dim, want = history.ordinate_dim[record], dimension_of(units)
+    if dim == UNKNOWN:
+        raise ConversionRefused(f'{history.response_dof[record]} has no declared units; '
+                                'declare them first')
+    if want is None or dim != want:
+        raise ConversionRefused(f'{history.response_dof[record]} is of {dim}, and the control '
+                                f'channel is in {units} ({want or "no quantity"})')
+
+
+#: how far, as a share, a rate read off time stamps may stand from a whole number of hertz and be
+#: that number: a part in a million, over what the stamps' own rounding moves it and under any
+#: two rates a recorder has
+RATE_TOLERANCE = 1e-6
+
+
+def _sample_rate(history: Any) -> float:
+    """The rate of a history's evenly spaced samples, Hz: the whole number it is within
+    `RATE_TOLERANCE` of, or what its time stamps give."""
+    steps = np.diff(np.asarray(history.abscissa, dtype=float))
+    if len(steps) < 1 or not _close(steps, steps[0], rtol=1e-6) or steps[0] <= 0:
+        raise ConversionRefused('its samples are not evenly spaced in time')
+    rate = 1.0 / float(np.mean(steps))
+    # stamps written to so many digits give 2047.99999992807 of a record at 2048 Hz
+    whole = float(round(rate))
+    return whole if whole and abs(rate / whole - 1.0) <= RATE_TOLERANCE else rate
+
+
+def twr_reference(history: Any, record: int = 0, units: str = 'g', write: bool = True
+                  ) -> dict[str, Any]:
     """A record of a `TimeHistory` (or `TransientSpecification`) as a TWR
     reference the control service imports as pasted text: one sample a
-    line, in `units` (the control channel's), at `fs_hz`.
+    line, in `units` (the control channel's), at `fs_hz`. With `write` off
+    the text is not written and `text` is blank: it only says whether the
+    record could be sent.
 
     Returns
     -------
@@ -681,28 +1230,22 @@ def twr_reference(history: Any, record: int = 0, units: str = 'g') -> dict[str, 
     from ..core.data import TimeHistory
 
     if not isinstance(history, TimeHistory):
-        raise ConversionRefused(f'a {type(history).__name__} is not a time history')
+        raise ConversionRefused(f'{kind_said(history)} is not a time history')
     if not 0 <= record < history.num_records:
         raise ConversionRefused(f'it has no record {record}')
-    dim = history.ordinate_dim[record]
-    want = dimension_of(units)
-    if dim == UNKNOWN:
-        raise ConversionRefused(f'{history.response_dof[record]} has no declared units; '
-                                'declare them first')
-    if want is None or dim != want:
-        raise ConversionRefused(f'{history.response_dof[record]} is of {dim}, and the control '
-                                f'channel is in {units} ({want or "no quantity"})')
-    time = np.asarray(history.abscissa, dtype=float)
-    steps = np.diff(time)
-    if len(time) < 2 or not _close(steps, steps[0], rtol=1e-6) or steps[0] <= 0:
-        raise ConversionRefused('its samples are not evenly spaced in time')
+    _in_units(history, record, units)
+    fs = _sample_rate(history)
+    time = history.abscissa
     if len(time) > MOST_REFERENCE_SAMPLES:
-        raise ConversionRefused(f'it holds {len(time)} samples; import a reference that long '
+        raise ConversionRefused(f'it holds {count_of(len(time), "sample")}; import a reference '
+                                f'that long '
                                 'from a file')
-    values = np.real(np.asarray(history.ordinate[record])) / si_transform(units)[0]
-    fs = 1.0 / float(np.mean(steps))
-    return {'text': '\n'.join(f'{v:.12g}' for v in values) + '\n', 'fs_hz': fs,
-            'units': units, 'samples': len(values),
+    all_numbers(history, [record])
+    text = ''
+    if write:
+        values = np.real(np.asarray(history.ordinate[record])) / si_transform(units)[0]
+        text = '\n'.join(f'{v:.12g}' for v in values) + '\n'
+    return {'text': text, 'fs_hz': fs, 'units': units, 'samples': len(time),
             'channel': history.response_dof[record]}
 
 
@@ -721,6 +1264,146 @@ def transient_from_reference(values: Any, fs_hz: float, units: str, channel: str
         ordinate_unit=[units], comment=comment or 'a TWR reference')
 
 
+def mimo_twr_reference(history: Any, units: str = 'g', write: bool = True,
+                       order: Sequence[str] | None = None) -> dict[str, Any]:
+    """A `TimeHistory` (or `TransientSpecification`) of several control
+    channels as a MIMO TWR reference set: a folder of its own in the
+    computer's temporary files, one column a channel, in `units` (the
+    control channels'), at the history's own rate and with nothing
+    conditioned. The control service imports it by its path and keeps a
+    copy; `transient_from_reference_set` reads it back. With `write` off
+    nothing is written, and it only says whether it could be: `folder` is
+    blank and `sha256` None. A column is found by its name, so the set is in
+    the history's order whatever `order`, the test's controls, is.
+
+    Returns
+    -------
+    dict
+        `folder`, `sha256` (the set's), `fs_hz`, `units`, `samples` and
+        `channels`, which are the columns' names in `order` (the history's
+        with none given).
+
+    Raises
+    ------
+    ConversionRefused
+        For one control channel, a channel listed twice, units not
+        declared or of another quantity than `units`, samples that are not
+        evenly spaced, and what `drive_convert.convert_reference` refuses:
+        a value that is not finite, a record too long, or a channel whose
+        ends are not at rest.
+    """
+    import tempfile
+
+    from ..core.data import TimeHistory
+    from . import drive_convert
+
+    if not isinstance(history, TimeHistory):
+        raise ConversionRefused(f'{kind_said(history)} is not a time history')
+    dofs = [str(dof) for dof in history.response_dof]
+    if len(set(dofs)) != len(dofs):
+        raise ConversionRefused('a control channel is listed more than once')
+    if len(dofs) < 2:
+        raise ConversionRefused('it has one control channel, and nothing for several shakers to '
+                                'share; it seeds TWR')
+    channels = [dofs[k] for k in _places(dofs, order)]
+    for k in range(len(dofs)):
+        _in_units(history, k, units)
+    fs = _sample_rate(history)
+    samples = history.ordinate.shape[1]
+    if samples > drive_convert.REFERENCE_MAX_FRAMES:
+        raise ConversionRefused(f'it holds {count_of(samples, "sample")} a channel, over the '
+                                f'{drive_convert.REFERENCE_MAX_FRAMES} a reference may have')
+    all_numbers(history, range(len(dofs)))
+    if not write:
+        for dof, row in zip(dofs, np.asarray(history.ordinate), strict=True):
+            if not drive_convert.ends_at_rest(np.real(row)):
+                raise ConversionRefused(f'{dof}: its first or last value is over '
+                                        f'{drive_convert.ENDS_AT_REST:g} of its peak, so its ends '
+                                        'are not at rest')
+        return {'folder': '', 'sha256': None, 'fs_hz': fs, 'units': units, 'samples': samples,
+                'channels': channels}
+    shown = TimeHistory(np.arange(samples) / fs, np.real(np.asarray(history.ordinate)),
+                        response_dof=dofs, ordinate_dim=list(history.ordinate_dim),
+                        ordinate_unit=[units] * len(dofs))
+    folder = os.path.join(tempfile.mkdtemp(prefix=REFERENCE_PREFIX), 'reference')
+    try:
+        made = drive_convert.convert_reference(
+            {'specification': shown},
+            [{'signal': f'object:specification:record:{k + 1}', 'name': dof}
+             for k, dof in enumerate(dofs)], remove_mean=False, fix_ends=False, out=folder)
+    except ValueError as error:
+        os.rmdir(os.path.dirname(folder))
+        raise ConversionRefused(str(error)) from error
+    return {'folder': made.folder, 'sha256': made.sidecar['sha256'], 'fs_hz': fs, 'units': units,
+            'samples': history.ordinate.shape[1], 'channels': channels}
+
+
+def playback_drives(history: Any, name: str) -> dict[str, Any]:
+    """The drives a `TimeHistory` (or `TransientSpecification`) in volts,
+    called `name` in its project, holds for Playback: the analysis
+    service's `drive.convert` request that writes them as a drive folder.
+    Nothing is written here.
+
+    Returns
+    -------
+    dict
+        `params` (`drive.convert`'s), `drives` (their names, in order),
+        `fs_hz`, `samples` and `at_rest`, whether every drive starts and
+        ends at rest (`drive_convert.drive_at_rest`).
+
+    Raises
+    ------
+    ConversionRefused
+        For a record that is not a voltage: Playback plays a drive as it
+        is and finds none for a requirement at a control. For units not
+        declared, a name listed twice and samples that are not evenly
+        spaced.
+    """
+    from ..core.data import TimeHistory
+    from .drive_convert import drive_at_rest
+
+    if not isinstance(history, TimeHistory):
+        raise ConversionRefused(f'{kind_said(history)} is not a time history')
+    dofs = [str(dof) for dof in history.response_dof]
+    for dof, dim in zip(dofs, history.ordinate_dim, strict=True):
+        if dim == UNKNOWN:
+            raise ConversionRefused(f'{dof} has no declared units; declare them first')
+        if dim != 'voltage':
+            raise ConversionRefused(
+                f'{dof} is of {dim}, and Playback plays a drive in volts as it is, with no loop '
+                'to find the drive that gives a required response; it seeds '
+                f'{"TWR" if len(dofs) == 1 else "MIMO TWR"}')
+    if len(set(dofs)) != len(dofs):
+        raise ConversionRefused('a drive is listed more than once')
+    fs = _sample_rate(history)
+    all_numbers(history, range(len(dofs)))
+    return {'params': {'objects': [name], 'selections': [
+                {'signal': f'object:{name}:record:{k + 1}', 'name': dof}
+                for k, dof in enumerate(dofs)]},
+            'drives': dofs, 'fs_hz': fs, 'samples': history.ordinate.shape[1],
+            'at_rest': all(drive_at_rest(np.real(row), fs)
+                           for row in np.asarray(history.ordinate))}
+
+
+def transient_from_reference_set(folder: str, channels: Sequence[str] | None = None,
+                                 comment: str = '') -> Any:
+    """A MIMO TWR reference set's columns, or those of `channels`, as a
+    `TransientSpecification` in SI: the inverse of `mimo_twr_reference`."""
+    from ..core.data import TransientSpecification
+    from .drive_convert import read_reference
+
+    held = read_reference(folder)
+    names = list(channels) if channels is not None else held.names
+    at = [held.names.index(name) for name in names]
+    units = [held.units[k] for k in at]
+    return TransientSpecification(
+        np.arange(len(held.values)) / held.rate_hz,
+        np.array([held.values[:, k] * si_transform(unit)[0]
+                  for k, unit in zip(at, units, strict=True)]),
+        response_dof=names, ordinate_dim=[dimension_of(unit) or UNKNOWN for unit in units],
+        ordinate_unit=units, comment=comment or 'a MIMO TWR reference')
+
+
 # ---- Mixed Mode: the parts and a mixed specification -----------------------------------------
 
 def _sweep(start: float, end: float, rate: float, mode: int) -> dict[str, Any]:
@@ -732,6 +1415,34 @@ def _sweep(start: float, end: float, rate: float, mode: int) -> dict[str, Any]:
             'rate': ({'law': 'log', 'oct_per_min': float(rate)} if mode == LOG
                      else {'law': 'linear', 'hz_per_s': float(rate)}),
             'start_hz': float(start), 'direction': 'up' if end > start else 'down'}
+
+
+def _tones_read_at(floor: Any, tones: Any, channel: str | None) -> tuple[int, list[str]]:
+    """Which channel of its tones a Mixed Mode seed reads, by its place among theirs, and what
+    to say of it: the floor's own channel where one is named, and otherwise any, where the tones
+    ask for the same at every channel the floor has. Tones of one channel with no name are asked
+    of every channel. Refused where the tones ask for nothing at the channel read."""
+    named = [str(dof) for dof in tones.response_dof]
+    asked = [str(dof) for dof in floor.response_dof]
+    if len(named) == 1 and not named[0].strip():
+        return 0, ([f'its tones name no channel, so they are filled at {channel or "every one"}']
+                   if channel or len(asked) > 1 else [])
+    missing = [dof for dof in ([channel] if channel else asked) if dof not in named]
+    if missing:
+        raise ConversionRefused(f'its tones are at {", ".join(named)} and its floor at '
+                                f'{", ".join(asked)}: they ask for nothing at '
+                                f'{", ".join(missing)}' + ('' if channel or len(missing) ==
+                                                           len(asked) else '; choose one channel'))
+    if channel:
+        return named.index(channel), []
+    columns = [named.index(dof) for dof in asked]
+    others = [dof for dof in named if dof not in asked]
+    for tone in tones.tones:
+        _read_at(asked, None, [tone.amplitude[:, c] for c in columns],
+                 {key: [held[:, c] for c in columns] for key, held in tone.limits.items()},
+                 'Mixed Mode')
+    return columns[0], ([(f'its tones are at {", ".join(others)} too, where its floor asks for '
+                         'nothing: those are left out')] if others else [])
 
 
 def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> dict[str, Any]:
@@ -748,7 +1459,8 @@ def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> di
     dict
         `parts`, `exclusion_hz` (or None), `floor` (the floor's
         `random_profile`), `tone_limits` ({part id: {'alarm_db', 'abort_db'}}
-        for the tones whose specification gives them), `notes`.
+        for the tones whose specification gives them), `not_held` (the
+        limits given that the test does not hold), `notes`.
 
     Raises
     ------
@@ -761,7 +1473,7 @@ def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> di
     from ..core.sine import SineSweepSpecification
 
     profile = random_profile(floor, channel, floor=True)
-    notes = list(profile['notes'])
+    notes, not_held = list(profile['notes']), list(profile['not_held'])
     part: dict[str, Any] = {'kind': 'floor', 'id': 'floor', 'name': 'Floor',
                             'breakpoints': profile['breakpoints']}
     for wire in ('alarm_db', 'abort_db'):
@@ -787,14 +1499,17 @@ def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> di
     tone_limits: dict[str, dict[str, Any]] = {}
     if tones is not None:
         if not isinstance(tones, SineSweepSpecification):
-            raise ConversionRefused(f'a {type(tones).__name__} is not a sine specification')
+            raise ConversionRefused(f'{kind_said(tones)} is not a sine specification')
         if tones.ordinate_dim != 'acceleration':
             raise ConversionRefused(f'its tones are in {tones.ordinate_dim}, and a Mixed Mode '
                                     'tone is of acceleration (g)')
         if len(tones.tones) > 12:
-            raise ConversionRefused(f'it has {len(tones.tones)} tones, and Mixed Mode plays 12')
+            raise ConversionRefused(f'it has {count_of(len(tones.tones), "tone")}, and Mixed Mode '
+                                    'plays 12')
+        column, said = _tones_read_at(floor, tones, channel)
+        notes += said
         for k, tone in enumerate(tones.tones, 1):
-            amplitude = tone.amplitude[:, 0]
+            amplitude = tone.amplitude[:, column]
             if not _close(amplitude, amplitude[0]):
                 raise ConversionRefused(f'{tone.name}\'s amplitude changes along it, and a '
                                         'Mixed Mode tone holds one amplitude')
@@ -802,21 +1517,26 @@ def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> di
             if not row.fixed and row.rate is None:
                 raise ConversionRefused(f'{tone.name} sweeps in several segments, and a Mixed '
                                         'Mode tone sweeps in one')
+            if tone.start_time:
+                notes.append(f'{tone.name or f"Tone {k}"} starts {tone.start_time:g} s into its '
+                             'specification; a Mixed Mode setup starts every tone at once')
             ident = f'tone{k}'
             schedule = ({'kind': 'fixed', 'freq_hz': float(row.frequency),
                          'end': {'seconds': float(f'{tone.duration():.9g}')}} if row.fixed
                         else {**_sweep(row.frequency, row.sweep_to, row.rate, row.mode),
                               'end': {'sweeps': 1}})
             parts.append({'kind': 'tone', 'id': ident, 'name': tone.name or f'Tone {k}',
-                          'schedule': schedule, 'amplitude_g': float(row.amplitude) / G})
+                          'schedule': schedule, 'amplitude_g': float(amplitude[0]) / G})
             found: dict[str, Any] = {}
             for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
-                lower, upper = tone.limits.get(f'{kind}_lower'), tone.limits.get(f'{kind}_upper')
-                if lower is None or upper is None:
+                lower, upper = _tone_sides(tone, kind, column)
+                not_held += [_of_tone(tone.name, each) for each in
+                             _one_sided(kind, {profile['channel']: (lower, upper)})]
+                if not (_curve(lower) and _curve(upper)):
                     continue
-                pairs = _db_pairs(amplitude, lower[:, 0], upper[:, 0], 20.0)
-                if not _uniform(pairs) or np.any(pairs < 0):
-                    raise ConversionRefused(f'{tone.name}\'s {kind} band varies, and a Mixed '
+                pairs = _db_pairs(amplitude, lower, upper, 20.0)
+                if not np.all(np.isfinite(pairs)) or not _uniform(pairs) or np.any(pairs < 0):
+                    raise ConversionRefused(f'{tone.name}\'s {pair_word(kind)} band varies, and a Mixed '
                                             'Mode tone holds one band')
                 found[wire] = _wire_db(pairs[0])
             if found:
@@ -826,7 +1546,217 @@ def mixed_parts(floor: Any, tones: Any = None, channel: str | None = None) -> di
     parts = [parts[0], *(p for p in parts if p['kind'] == 'tone'),
              *(p for p in parts if p['kind'] == 'narrowband')]
     return {'parts': parts, 'exclusion_hz': None if exclusion is None else float(exclusion),
-            'floor': profile, 'tone_limits': tone_limits, 'notes': notes}
+            'floor': profile, 'tone_limits': tone_limits, 'notes': notes,
+            'not_held': not_held}
+
+
+# ---- MIMO Mixed Mode: a reference matrix and the parts over it --------------------------------
+
+def _one_or_each(pairs: Sequence[Any]) -> Any:
+    """A value of each control as the module takes it: one where all agree."""
+    return pairs[0] if all(each == pairs[0] for each in pairs) else list(pairs)
+
+
+def _mimo_sweep(start: float, end: float, rate: float, mode: int) -> dict[str, Any]:
+    """One pass from `start` to `end`, as a MIMO Mixed Mode part sweeps."""
+    from ..core.sine import LOG
+
+    return {'kind': 'sweep', 'lo_hz': float(min(start, end)), 'hi_hz': float(max(start, end)),
+            'start_hz': float(start), 'direction': 'up' if end > start else 'down',
+            'law': 'log_oct_per_min' if mode == LOG else 'linear_hz_per_s', 'rate': abs(float(rate)),
+            'target': {'kind': 'sweeps', 'n': 1}}
+
+
+def _mimo_tone(tone: Any, columns: Sequence[int], channels: Sequence[str],
+               not_held: list[dict[str, Any]]) -> dict[str, Any]:
+    """One tone as a MIMO Mixed Mode part's body: its level, phase and
+    bands at each control, read at `columns`. The limits it gives that a
+    part does not hold are added to `not_held`."""
+    from ..core.mixed_mode import Tone
+
+    amplitude, phase = tone.amplitude[:, columns], np.degrees(tone.phase[:, columns])
+    for k, dof in enumerate(channels):
+        if not _close(amplitude[:, k], amplitude[0, k]):
+            raise ConversionRefused(f'{tone.name}\'s amplitude at {dof} changes along it, and '
+                                    'this seed gives a tone one amplitude at each control')
+        if not np.allclose(phase[:, k], phase[0, k], rtol=0.0, atol=1e-6):
+            raise ConversionRefused(f'{tone.name}\'s phase at {dof} changes along it, and a MIMO '
+                                    'Mixed Mode tone holds one phase at each control')
+    row = Tone.of(tone)
+    if not row.fixed and row.rate is None:
+        raise ConversionRefused(f'{tone.name} sweeps in several segments, and a MIMO Mixed Mode '
+                                'tone sweeps in one')
+    body: dict[str, Any] = {
+        'kind': 'tone',
+        'schedule': ({'kind': 'fixed', 'hz': float(row.frequency),
+                      'for_s': float(f'{tone.duration():.9g}')} if row.fixed
+                     else _mimo_sweep(row.frequency, row.sweep_to, row.rate, row.mode)),
+        'amplitude': _one_or_each([{'kind': 'constant', 'g_pk': float(value) / G}
+                                   for value in amplitude[0]]),
+        'phases_stated': True,
+        # above -180 and at most 180
+        'phase_deg': [float(180.0 - np.mod(180.0 - value, 360.0)) for value in phase[0]]}
+    for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
+        given = {dof: _tone_sides(tone, kind, column)
+                 for dof, column in zip(channels, columns, strict=True)}
+        not_held += [_of_tone(tone.name, each)
+                     for each in _one_sided(kind, given, every=True)]
+        if not all(_curve(lower) and _curve(upper) for lower, upper in given.values()):
+            continue
+        lower, upper = tone.limits[f'{kind}_lower'], tone.limits[f'{kind}_upper']
+        bands = []
+        for k, column in enumerate(columns):
+            pairs = _db_pairs(amplitude[:, k], lower[:, column], upper[:, column], 20.0)
+            if not np.all(np.isfinite(pairs)) or not _uniform(pairs) or np.any(pairs < 0):
+                raise ConversionRefused(f'{tone.name}\'s {pair_word(kind)} band at {channels[k]} '
+                                        'varies, and a MIMO Mixed Mode tone holds one band at '
+                                        'each control')
+            bands.append(_wire_db(pairs[0]))
+        body[wire] = _one_or_each(bands)
+    return body
+
+
+def mimo_mixed_parts(floor: Any, tones: Any = None, source: str = 'specification',
+                     order: Sequence[str] | None = None) -> dict[str, Any]:
+    """The reference and the parts a mixed specification asks for of a MIMO
+    Mixed Mode test: the floor's reference matrix (`mimo_reference`), its
+    floor part, a tone part for each tone of `tones` (a
+    `SineSweepSpecification`, or None) and a narrowband part for each of
+    the floor's narrowbands, in g. `order` names the channels in the order
+    the test holds its controls in.
+
+    Returns
+    -------
+    dict
+        `reference`, `df_hz`, `lines` and `channels` as `mimo_reference`
+        gives them; `parts`; `exclusion_hz` (or None); `in_phase`, the
+        names of the tones that hold zero phase at every control;
+        `bands`, the narrowbands' names, whose coherence between the
+        controls the specification does not state (written as 0, the
+        module's own default); `notes`.
+
+    Raises
+    ------
+    ConversionRefused
+        For a floor `mimo_reference` refuses, tones that do not name every
+        control, a tone or band the module does not hold, and a narrowband
+        that sweeps back and forth without an end, which the module's
+        parts have no word for.
+    """
+    from ..core.data import Specification, autospectrum
+    from ..core.sine import SineSweepSpecification
+
+    if isinstance(floor, Specification) and all(autospectrum(floor, i)
+                                                for i in range(floor.num_records)):
+        raise ConversionRefused('its floor holds no cross term between channels; it seeds Mixed '
+                                'Mode')
+    found = mimo_reference(floor, 'g', source, order)
+    channels = found['channels']
+
+    notes, not_held = list(found['notes']), list(found['not_held'])
+
+    def part(ident: str, name: str, body: dict[str, Any], start: float = 0.0) -> dict[str, Any]:
+        return {'id': ident, 'name': name, 'enabled': True, 'window': {'on_s': start},
+                'body': body}
+
+    body: dict[str, Any] = {'kind': 'floor'}
+    for wire in ('alarm_db', 'abort_db'):
+        if found[wire] is not None:
+            body[wire] = _one_or_each(found[wire])
+    parts, in_phase = [part('floor', 'Floor', body)], []
+    if tones is not None:
+        if not isinstance(tones, SineSweepSpecification):
+            raise ConversionRefused(f'{kind_said(tones)} is not a sine specification')
+        if tones.ordinate_dim != 'acceleration':
+            raise ConversionRefused(f'its tones are in {tones.ordinate_dim}, and a MIMO Mixed '
+                                    'Mode tone is of acceleration (g)')
+        named = [str(dof) for dof in tones.response_dof]
+        if sorted(named) != sorted(channels):
+            raise ConversionRefused(f'its tones are at {", ".join(named)} and its floor at '
+                                    f'{", ".join(channels)}; each control needs its own')
+        columns = [named.index(dof) for dof in channels]
+        for k, tone in enumerate(tones.tones, 1):
+            parts.append(part(f'tone{k}', tone.name or f'Tone {k}',
+                              _mimo_tone(tone, columns, channels, not_held),
+                              float(tone.start_time)))
+            if tone.start_time:
+                notes.append(f'{parts[-1]["name"]} starts {tone.start_time:g} s into the test, '
+                             'as its specification has it')
+            if not np.any(tone.phase):
+                in_phase.append(parts[-1]['name'])
+    bands = []
+    for k, band in enumerate(getattr(floor, 'narrowbands', ()) or (), 1):
+        name = band.name or f'Narrowband {k}'
+        if band.sweep_to is not None:
+            raise ConversionRefused(f'{name} sweeps back and forth for as long as the test runs, '
+                                    'and a MIMO Mixed Mode part sweeps to an end, which the '
+                                    'specification does not give')
+        body = {'kind': 'narrowband', 'schedule': {'kind': 'fixed', 'hz': float(band.center)},
+                'width': ({'kind': 'hz', 'hz': float(band.width)} if band.width is not None
+                          else {'kind': 'share', 'share': float(band.share)}),
+                'statement': {'kind': 'added', 'level_g2_hz': float(band.level) / G ** 2,
+                              'coherence': 0.0}}
+        if band.tolerance_db is not None:
+            body['alarm_db'] = [float(band.tolerance_db), float(band.tolerance_db)]
+        bands.append(name)
+        parts.append(part(f'band{k}', name, body))
+    exclusion = getattr(floor, 'tone_exclusion', None)
+    return {**{key: found[key] for key in ('reference', 'df_hz', 'lines', 'channels')},
+            'notes': notes, 'not_held': not_held, 'parts': parts, 'in_phase': in_phase, 'bands': bands,
+            'exclusion_hz': None if exclusion is None else float(exclusion)}
+
+
+def specifications_from_mimo_mixed(reference: Mapping[str, Any], parts: Sequence[Mapping[str, Any]],
+                                   channels: Sequence[str]) -> tuple[Any, Any]:
+    """A MIMO Mixed Mode reference and its parts as the floor's
+    `Specification`, its fixed narrowbands with it, and the tones'
+    `SineSweepSpecification` (None without tones): the inverse of
+    `mimo_mixed_parts` for one tone a part at a constant level."""
+    from ..core.mixed_mode import Narrowband
+    from ..core.sine import LINEAR, LOG, SineSweepSpecification, SineTone
+
+    floor = specification_from_mimo_reference(reference, channels)
+    n, bands, tones = len(channels), [], []
+
+    def each(value: Any, plain: bool) -> list[Any]:
+        return [value] * n if plain else list(value)
+
+    for part in parts:
+        body = part['body']
+        if body['kind'] == 'narrowband':
+            width = body['width']
+            bands.append(Narrowband(
+                body['schedule']['hz'], body['statement']['level_g2_hz'] * G ** 2,
+                **({'width': width['hz']} if width['kind'] == 'hz' else {'share': width['share']}),
+                tolerance_db=body['alarm_db'][0] if 'alarm_db' in body else None,
+                name=part['name']))
+        if body['kind'] != 'tone':
+            continue
+        plan, level = body['schedule'], G * np.array([row['g_pk'] for row in each(
+            body['amplitude'], isinstance(body['amplitude'], Mapping))])
+        if plan['kind'] == 'fixed':
+            held = SineTone.dwell(part['name'], plan['hz'], level, plan['for_s'])
+            span, law, rate = held.frequency, held.segment_type, held.segment_rate
+        else:
+            span = [plan['lo_hz'], plan['hi_hz']]
+            if plan['direction'] == 'down':
+                span.reverse()
+            law = [LOG if plan['law'] == 'log_oct_per_min' else LINEAR]
+            # a tone's rate has the sign of its direction, and a part's has none
+            rate = [plan['rate'] if span[1] > span[0] else -plan['rate']]
+        limits = {}
+        for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
+            if wire in body:
+                pairs = np.array(each(body[wire], np.ndim(body[wire]) == 1))
+                limits[f'{kind}_lower'] = np.tile(level * 10 ** (-pairs[:, 0] / 20), (2, 1))
+                limits[f'{kind}_upper'] = np.tile(level * 10 ** (pairs[:, 1] / 20), (2, 1))
+        tones.append(SineTone(part['name'], part['window']['on_s'], span, np.tile(level, (2, 1)),
+                              law, rate, np.tile(np.radians(body['phase_deg']), (2, 1)),
+                              **limits))
+    if bands:
+        floor.narrowbands = bands
+    return floor, (SineSweepSpecification(tones, list(channels), ordinate_dim='acceleration',
+                                          ordinate_unit='m/s**2') if tones else None)
 
 
 # ---- limits and a ceiling --------------------------------------------------------------------
@@ -927,22 +1857,23 @@ def specification_frame(spec: Any) -> tuple[int, float, float] | None:
     return frame_points(2 * (own - 1), df, top), df, top
 
 
-def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
-                   ) -> dict[str, Any]:
+def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification',
+                   order: Sequence[str] | None = None) -> dict[str, Any]:
     """The MIMO Random reference a `Specification` with cross terms asks
     for, as the setup takes one inline: through `reference_convert.build`
     (the controller's grid, the checks of Hermitian symmetry and positive
     semi-definiteness, the one conjugation from the file's convention to
     the controller's), in `unit` squared per hertz: the specification's
     SI densities are divided by `si_transform(unit)` squared here, and
-    nowhere else.
+    nowhere else. `order` names the channels in the order the test holds its
+    controls in, the order of the reference's rows and columns.
 
     Returns
     -------
     dict
         `reference` (`{kind: 'inline', freqs_hz, n, re, im}`, the upper
         triangle row by row at each line of the band), `channels` (the
-        specification's channels, in the reference's order), `alarm_db`
+        specification's channels, in the reference's order: `order`), `alarm_db`
         and `abort_db` (one band per channel, or None where it has no such
         limit), `limits`, `notes`.
 
@@ -957,7 +1888,7 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
     from . import reference_convert
 
     if not isinstance(spec, Specification):
-        raise ConversionRefused(f'a {type(spec).__name__} is not a random specification')
+        raise ConversionRefused(f'{kind_said(spec)} is not a random specification')
     autos = [i for i in range(spec.num_records) if autospectrum(spec, i)]
     if len(autos) == spec.num_records:
         raise ConversionRefused('it holds no cross term between channels; it seeds Random')
@@ -969,6 +1900,7 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
         if dim not in _MIMO_DIMS:
             raise ConversionRefused(f'a record of {spec.response_dof[i]} is a density of {dim}, '
                                     'and a MIMO Random reference is of acceleration')
+    autos = [autos[k] for k in _places([str(spec.response_dof[i]) for i in autos], order)]
     channels = [spec.response_dof[i] for i in autos]
     n = len(channels)
     at = {dof: k for k, dof in enumerate(channels)}
@@ -1004,10 +1936,16 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
     # the test's lines are the specification's, on a frame with room above the band
     own = round(frequency[-1] / df) + 1
     frame = specification_frame(spec)
+    lines = own if frame is None else max(own, frame[0] // 2 + 1)
+    # said before the lines are made: two lines a hair apart ask for every line down to 0 Hz
+    if lines > MOST_REFERENCE_LINES:
+        raise ConversionRefused(
+            f'its lines are {hertz(df)} apart up to {hertz(float(frequency[-1]))}, and a reference '
+            f'holds every line from 0 Hz: {lines:,.0f}, over the {MOST_REFERENCE_LINES:,} taken '
+            'here. Use a coarser line spacing')
     try:
         ref = reference_convert.build(
-            cpsd, frequency, df_hz=df,
-            lines=own if frame is None else max(own, frame[0] // 2 + 1), labels=channels,
+            cpsd, frequency, df_hz=df, lines=lines, labels=channels,
             unit=unit, limits=limits, conjugate_on_import=True, method='hforge', source=source,
             created_unix_secs=0)
     except ValueError as error:
@@ -1022,7 +1960,7 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
         # too large to travel in a setup: written as a reference folder, which the
         # control service reads by its path
         import tempfile
-        folder = tempfile.mkdtemp(prefix='hertzforge-reference-')
+        folder = tempfile.mkdtemp(prefix=REFERENCE_PREFIX)
         content = reference_convert.write(ref, folder)
         wire: dict[str, Any] = {'kind': 'file', 'path': folder,
                                 'sha256': content.removeprefix('sha256:')}
@@ -1035,6 +1973,9 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
         'reference': wire,
         'channels': channels, 'alarm_db': None, 'abort_db': None, 'limits': found,
         'df_hz': df, 'lines': int(ref.sdm.shape[0]),
+        'not_held': [each for kind in ('warning', 'abort') for each in _one_sided(
+            kind, {dof: _record_sides(spec, kind, i)
+                   for dof, i in zip(channels, autos, strict=True)}, every=True)],
         'notes': [f'the reference\'s channels, in order: {", ".join(channels)}']}
     for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
         if kind not in found:
@@ -1064,7 +2005,7 @@ def specification_from_mimo_reference(reference: Mapping[str, Any], channels: Se
 
     n = int(reference['n'])
     if len(channels) != n:
-        raise ConversionRefused(f'{len(channels)} channels for a reference of {n}')
+        raise ConversionRefused(f'{count_of(len(channels), "channel")} for a reference of {n}')
     upper = [(r, c) for r in range(n) for c in range(r, n)]
     values = (np.asarray(reference['re'], dtype=float)
               + 1j * np.asarray(reference['im'], dtype=float)).reshape(-1, len(upper))

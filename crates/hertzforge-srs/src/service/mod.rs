@@ -1746,14 +1746,17 @@ impl SrsShockService {
             .check(&self.target_full, &measured_srs, level_scale);
         self.alarm_active = check.alarmed();
         if check.aborted() {
-            let worst_band = check.worst_band.unwrap_or(0);
+            let (worst_band, worst_err_db) = self
+                .envelope
+                .furthest_out(&check, &self.target_full, &measured_srs, level_scale)
+                .unwrap_or((0, 0.0));
             self.push_pulse_row(seq, level_db, &measured_srs, Some(&check), &facts);
             self.abort(
                 TripKind::Envelope {
                     abort_bands: check.abort_bands.len(),
                     worst_band,
                     worst_band_freq_hz: self.band_freqs.get(worst_band).copied().unwrap_or(0.0),
-                    worst_err_db: check.worst_err_db.unwrap_or(0.0),
+                    worst_err_db,
                 },
                 level_db,
                 seq,

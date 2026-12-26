@@ -87,14 +87,15 @@ def test_a_specifications_limits_go_with_its_records():
 
 
 def _cpsd(vector, power):
-    """The cross-spectral matrix of one coherent source: G_ij = v_i
-    conj(v_j) p at every line, written record by record."""
+    """The cross-spectral matrix of one coherent source: G_ij =
+    conj(v_i) v_j p at every line, as `compute_cpsds` holds a cross
+    term, written record by record."""
     f = np.linspace(1.0, 10.0, 4)
     dofs = ['1X+', '2X+']
     rows, response, reference = [], [], []
     for i, a in enumerate(dofs):
         for j, b in enumerate(dofs):
-            rows.append(vector[i] * np.conj(vector[j]) * power)
+            rows.append(np.conj(vector[i]) * vector[j] * power)
             response.append(a)
             reference.append(b)
     return Psd(f, np.array(rows), response_dof=response, reference_dof=reference,

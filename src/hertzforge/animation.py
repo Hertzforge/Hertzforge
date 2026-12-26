@@ -214,11 +214,13 @@ def animation_page(project: Any, geometry: str, data: str | None = None,
     element groups `frame` of the geometry when given (the whole model still drawn, and the
     amplitude still a share of the whole model's size), in the `light` or `dark` theme (the
     reader's own when None), titled `title` (the view's own when None)."""
+    from .core.made_from import refuse_stale_use
     from .report.viewer import DATA, THEMES, TITLE, viewer_page
     from .service import frames
 
     if theme is not None and theme not in THEMES:
         raise AnimationError(f'the theme is light or dark, not {theme!r}')
+    refuse_stale_use(project, [each for each in (data, shapes) if each in project])
     if scale < 0:
         raise AnimationError(f'the scale is 0 or more, not {scale}')
     camera = opening_camera(view, eye, up)

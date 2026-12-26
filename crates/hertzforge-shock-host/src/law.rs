@@ -54,6 +54,11 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_SYSID_DRIVE_VRMS: f64 = 0.05;
 /// Default identification length, seconds.
 pub const DEFAULT_SYSID_DURATION_S: f64 = 4.0;
+/// Default identification block, points: 6.25 Hz lines at 51.2 kHz. A pulse's
+/// compensation shoulders put much of its energy in the lowest lines; at 2048
+/// points (25 Hz lines) their gain is read low and an 11 ms half-sine's
+/// velocity change stays about 20% short.
+pub const DEFAULT_SYSID_NFFT: usize = 8192;
 /// Default low edge of the identification and correction band, Hz.
 pub const DEFAULT_BAND_LO_HZ: f64 = 5.0;
 /// Default high edge of the identification and correction band, Hz, before the
@@ -387,17 +392,19 @@ pub struct ClassicalControl {
 
 impl ClassicalControl {
     /// The defaults at `fs_hz`, with the drive ceiling and abort the run must
-    /// state: identification 0.05 V rms for 4 s over 5 Hz to
-    /// min(5 kHz, 0.4 fs), the correction band the same, a gain floor of
-    /// [`DEFAULT_TIKHONOV_FLOOR`] and a coherence floor of
-    /// [`DEFAULT_COHERENCE_FLOOR`], the guards' defaults, review hold on,
-    /// tolerance failures aborting at full level, positive polarity.
+    /// state: identification 0.05 V rms for 4 s in blocks of
+    /// [`DEFAULT_SYSID_NFFT`] points over 5 Hz to min(5 kHz, 0.4 fs), the
+    /// correction band the same, a gain floor of [`DEFAULT_TIKHONOV_FLOOR`] and
+    /// a coherence floor of [`DEFAULT_COHERENCE_FLOOR`], the guards' defaults,
+    /// review hold on, tolerance failures aborting at full level, positive
+    /// polarity.
     pub fn new(fs_hz: f64, drive_vpk_ceiling: f64, drive_vpk_abort: f64) -> Self {
         let band_hi_hz = DEFAULT_BAND_HI_HZ.min(DEFAULT_BAND_HI_FRACTION_OF_FS * fs_hz);
         ClassicalControl {
             sysid: SysIdConfig {
                 drive_rms: DEFAULT_SYSID_DRIVE_VRMS,
                 duration_s: DEFAULT_SYSID_DURATION_S,
+                nfft: DEFAULT_SYSID_NFFT,
                 f_lo_hz: DEFAULT_BAND_LO_HZ,
                 f_hi_hz: band_hi_hz,
                 min_mean_coherence: DEFAULT_SYSID_MIN_MEAN_COHERENCE,
@@ -508,6 +515,7 @@ mod tests {
         let c = ClassicalControl::new(51_200.0, 0.5, 0.8);
         c.validate(51_200.0).unwrap();
         assert_eq!((c.band_lo_hz, c.band_hi_hz), (5.0, 5000.0));
+        assert_eq!((c.sysid.duration_s, c.sysid.nfft), (4.0, 8192));
         let c = ClassicalControl::new(5120.0, 0.5, 0.8);
         assert_eq!(c.band_hi_hz, 0.4 * 5120.0);
         assert_eq!(c.sysid.f_hi_hz, c.band_hi_hz);

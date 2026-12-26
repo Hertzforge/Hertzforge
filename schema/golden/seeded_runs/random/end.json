@@ -1,18 +1,82 @@
 {
-  "run_uid": "20261114-213512-dae47302",
+  "run_uid": "20261225-233957-ff789401",
   "end": {
     "outcome": "completed",
     "message": "Test complete: 0.5 s held at full level.",
-    "at_s": 0.01,
+    "at_s": 0.02,
     "level_db": 0,
     "trip": null
   },
-  "at_unix": 1794692112.526461,
-  "station_frames": 3456,
+  "at_unix": 1798241997.281643,
+  "station_frames": 14720,
   "summary": {
     "loops": 11,
-    "spectra_kept": 2,
-    "elapsed_s": 0.010916083
+    "spectra_kept": 3,
+    "elapsed_s": 0.021031208
+  },
+  "outcome": {
+    "module": "random",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: 0.5 s held at full level.",
+    "duration_s": 11.5,
+    "full_level_s": 0.5,
+    "all_within": true,
+    "judged_on": "the spectra kept at full level, loop 9, record 1 of control_psd",
+    "judged": [
+      {
+        "index": null,
+        "label": "control estimate",
+        "role": "control",
+        "basis": "lines",
+        "judged": 9,
+        "within": 9,
+        "fraction": 1,
+        "tolerance_db": [
+          -2,
+          2
+        ],
+        "worst": [
+          {
+            "hz": 120,
+            "error_db": 0.82,
+            "within": true
+          },
+          {
+            "hz": 100,
+            "error_db": 0.75,
+            "within": true
+          },
+          {
+            "hz": 60,
+            "error_db": -0.61,
+            "within": true
+          },
+          {
+            "hz": 200,
+            "error_db": -0.59,
+            "within": true
+          },
+          {
+            "hz": 40,
+            "error_db": -0.55,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "control_psd",
+        "response_psd",
+        "drive_psd"
+      ],
+      "record": 1,
+      "why": "full_level"
+    },
+    "detail": null
   },
   "streams": {}
 }

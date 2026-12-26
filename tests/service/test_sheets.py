@@ -8,10 +8,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from hertzforge import Project
+from hertzforge.core.channel_table import ChannelTable
+from hertzforge.core.data import Specification
 from hertzforge.service import projects
 from hertzforge.service.ops_sheets import OPERATIONS
 from hertzforge.service.protocol import ProtocolError
 
+from . import test_specify_mimo as mimo
 from .conftest import wire_views
 
 PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
@@ -324,3 +328,85 @@ def test_the_project_deletes_channels_by_number_and_only_from_a_channel_table(pr
     assert list(project[numbered].frame['channel']) == [3, 7, 12]
     with pytest.raises(TypeError, match='not a channel table'):
         project.delete_channels('Specification', [1])
+
+
+# ---- a project with no channel table ----------------------------------------------------
+
+CREATE = 'project.create_specification'
+
+
+def test_with_no_channel_table_the_flat_starter_is_at_the_channel_typed(validate):
+    project = Project('Bare')
+    views = run(project, CREATE, table='', rows='1Z+')
+    check(views, validate)
+    (spec,) = [obj for obj in project.values() if isinstance(obj, Specification)]
+    assert list(spec.response_dof) == ['1Z+'] and 'acceleration' in str(spec.ordinate_dim)
+    assert (spec.abscissa[0], spec.abscissa[-1]) == (20.0, 2000.0)
+    assert np.ptp(np.real(spec.ordinate)) == 0.0
+    for kind, size in (('warning', 3.0), ('abort', 6.0)):
+        upper = spec.limits[f'{kind}_upper'][0][0] / np.real(spec.ordinate[0][0])
+        assert 10 * np.log10(upper) == pytest.approx(size)
+    table = project['Channel Table']
+    assert table.dof_strings() == ['1Z+'] and list(table.controls()) == [True]
+    assert 'had no channel table' in str(views[-1]) and 'acceleration' in str(views[-1])
+
+
+def test_several_channels_are_typed_and_a_sign_left_out_is_plus():
+    project = Project('Bare')
+    run(project, CREATE, rows='1x, 1Y-; 2z+', name='Three')
+    assert project['Channel Table'].dof_strings() == ['1X+', '1Y-', '2Z+']
+    assert [d for d, r in zip(project['Three'].response_dof, project['Three'].reference_dof,
+                              strict=True) if d == r] == ['1X+', '1Y-', '2Z+']
+
+
+@pytest.mark.parametrize(('typed', 'words'), [
+    ('', 'type the channels in Rows.*such as 1Z\\+'), ('1-3', 'is not a channel'),
+    ('Control', 'is not a channel'), ('1Z+, 1z', '1Z\\+ is typed twice')])
+def test_with_no_channel_table_what_cannot_be_read_says_what_to_type(typed, words):
+    project = Project('Bare')
+    with pytest.raises(ProtocolError, match=words):
+        run(project, CREATE, rows=typed)
+    assert not len(project), 'a refusal leaves nothing behind'
+
+
+def test_a_sheet_refused_leaves_no_table_behind():
+    project = Project('Bare')
+    with pytest.raises(ProtocolError):
+        run(project, CREATE, rows='1Z+', warning='nonsense')
+    assert not len(project)
+
+
+def test_with_a_table_it_is_as_it_was(project):
+    """No table named is the first, as it always was, and rows are then its rows."""
+    run(project, CREATE, name='First')
+    run(project, CREATE, table='', name='None')
+    run(project, CREATE, table='Channel Table', name='Named')
+    for name in ('First', 'None'):
+        assert list(project[name].response_dof) == list(project['Named'].response_dof)
+        assert np.array_equal(project[name].ordinate, project['Named'].ordinate)
+    assert sum(isinstance(obj, ChannelTable) for obj in project.values()) == 1
+    with pytest.raises(ProtocolError):
+        run(project, CREATE, rows='1Z+')
+
+
+def test_as_a_step_it_records_the_table_it_made_and_runs_again():
+    project = mimo.started(Project('Bare'), [])
+    mimo.run(project, CREATE, derivation='Record', rows='1Z+')
+    step = mimo.last(project)
+    assert [each['name'] for each in step['reads']] == ['Channel Table']
+    assert (step['params']['table'], step['params']['rows']) == ('Channel Table', '')
+    views = mimo.run(project, 'project.replay_derivation', derivation='Record')
+    assert views[0]['rows'][0]['status'] == 'pass', views[0]
+
+
+def test_rows_takes_numbers_runs_and_channels_with_a_table_as_without_one():
+    project = Project('Bare')
+    run(project, CREATE, rows='1Z+, 2Z+, 3Z+', name='All')
+    for k, (typed, dofs) in enumerate({'1Z+': ['1Z+'], '2-3': ['2Z+', '3Z+'], '3z, 1': ['3Z+', '1Z+'],
+                                       '1Z+ 1-2': ['1Z+', '2Z+']}.items()):
+        run(project, CREATE, rows=typed, name=f'S{k}')
+        spec = project[f'S{k}']
+        assert [d for d, r in zip(spec.response_dof, spec.reference_dof, strict=True)
+                if d == r] == dofs, typed
+    with pytest.raises(ProtocolError, match="'4Z\\+' is not a row or a channel of the table.*1Z\\+"):
+        run(project, CREATE, rows='4Z+')

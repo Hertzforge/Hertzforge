@@ -1,11 +1,11 @@
 {
  "config": {
-  "title": "Seeded Sine",
+  "title": "Sweep Spec, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-   "document": "Example procedure",
+   "document": "Sweep Spec, not issued",
    "clause": "3.1"
   },
   "record": {
@@ -25,11 +25,11 @@
     }
    ],
    "alarm_db": [
-    1.999999,
-    1.999999
+    2.0,
+    2.0
    ],
    "abort_db": [
-    4.000002,
+    4.0,
     4.0
    ]
   },
@@ -230,8 +230,8 @@
    {
     "path": "profile.alarm_db",
     "value": [
-     1.999999,
-     1.999999
+     2.0,
+     2.0
     ]
    },
    {
@@ -259,13 +259,21 @@
    {
     "path": "test.direction",
     "value": "up"
+   },
+   {
+    "path": "title",
+    "value": "Sweep Spec, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Sweep Spec, not issued"
    }
   ],
   "protective": [
    {
     "path": "profile.abort_db",
     "value": [
-     4.000002,
+     4.0,
      4.0
     ],
     "words": "The abort band, dB below and above the profile"
@@ -277,7 +285,120 @@
    "kind": "seed",
    "object": "Sweep Spec",
    "checksum": "a1aae1715642294c86a9627032d52eff71098e06a51ff869647cd189ffba2036",
-   "fills": "the profile and test"
+   "fills": "the profile and test",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Sweep Spec\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "notes",
+    "profile.abort_db",
+    "profile.alarm_db",
+    "profile.label",
+    "profile.rows.*.abort_db",
+    "profile.rows.*.alarm_db",
+    "profile.rows.*.freq_hz",
+    "profile.rows.*.quantity",
+    "profile.rows.*.value",
+    "schedule.full_level.seconds",
+    "schedule.full_level.sweeps",
+    "schedule.levels_db",
+    "schedule.per_level.seconds",
+    "schedule.per_level.sweeps",
+    "test.band_hz",
+    "test.direction",
+    "test.dwell.cycles",
+    "test.dwell.seconds",
+    "test.dwell_mode",
+    "test.end.cycles",
+    "test.end.duration_s",
+    "test.end.seconds",
+    "test.end.sweeps",
+    "test.freq_hz",
+    "test.kind",
+    "test.level_db",
+    "test.rate.hz_per_s",
+    "test.rate.law",
+    "test.rate.oct_per_min",
+    "test.settle_k",
+    "test.spacing",
+    "test.start_hz",
+    "test.steps_per_octave",
+    "test.tracking_bw_hz",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.fs_hz",
+    "acquisition.tick_ms",
+    "article",
+    "cola.enabled",
+    "cola.volts_pk",
+    "cola.waveform",
+    "control.composite",
+    "control.law.id",
+    "control.law.params",
+    "control.tracking.hz",
+    "control.tracking.kind",
+    "control.tracking.pct",
+    "control.weights.*.channel",
+    "control.weights.*.weight",
+    "feasibility.moving_mass_lb.armature",
+    "feasibility.moving_mass_lb.drive_adapter",
+    "feasibility.moving_mass_lb.fixturing",
+    "feasibility.moving_mass_lb.slip_table",
+    "feasibility.moving_mass_lb.test_article",
+    "feasibility.shaker",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "record.streams",
+    "schedule.mode",
+    "schedule.start_db",
+    "specification.clause"
+   ],
+   "never": [
+    "control.divergence_s",
+    "control.fault_debounce_ticks",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_rise_db_per_s",
+    "control.max_step_db",
+    "control.tracking.max_hz",
+    "identification.gate_coherence",
+    "identification.level_db",
+    "identification.review",
+    "identification.trust_coherence",
+    "identification.trust_h_floor_frac",
+    "limits.channels.*.channel",
+    "limits.channels.*.profile.abort_db",
+    "limits.channels.*.profile.alarm_db",
+    "limits.channels.*.profile.label",
+    "limits.channels.*.profile.rows.*.abort_db",
+    "limits.channels.*.profile.rows.*.alarm_db",
+    "limits.channels.*.profile.rows.*.freq_hz",
+    "limits.channels.*.profile.rows.*.quantity",
+    "limits.channels.*.profile.rows.*.value",
+    "limits.channels.*.shared_name",
+    "limits.drive_vpk_abort",
+    "limits.drive_vpk_ceiling",
+    "limits.kinematic_monitor",
+    "limits.notch.drive_floor",
+    "limits.notch.release_ramp_db_per_s",
+    "limits.notch.smoothing_ticks"
+   ]
   }
  }
 }

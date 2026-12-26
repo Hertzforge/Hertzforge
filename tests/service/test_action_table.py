@@ -647,7 +647,7 @@ def test_partial_coherence_says_a_coherence_not_computed_here_has_nothing_behind
 
 def test_sensors_says_a_table_names_no_sensor_model(rich):
     name = named(rich, 'channel_table')
-    assert row(table(rich, name), 'Sensors')['reason'] == 'It needs Geometry picked too'
+    assert row(table(rich, name), 'Sensors')['reason'] == 'It needs geometry picked too'
     found = row(table(rich, name, named(rich, 'geometry')), 'Sensors')
     assert not found['ready'] and 'no sensor model' in found['reason']
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})

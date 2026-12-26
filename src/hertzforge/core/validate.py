@@ -213,6 +213,14 @@ def channel_name(text: str) -> bool:
     return upper not in DIRECTIONS and upper + '+' not in DIRECTIONS
 
 
+def renamed_dof(text: str) -> str:
+    """The DOF or the name a channel is given in a rename, as an import would
+    hold it (`dofs`): '101z' is '101Z+', and 'Vib_X' stays as it is.
+    Nothing, or a node with no direction, raises ValueError."""
+    text = str(text).strip()
+    return dofs([text], 'DOF', allow_unknown=channel_name(text))[0]
+
+
 def dof_or_name(text: str) -> str:
     """What a channel called `text` is known by: its DOF when the text is
     one (`'101z'` is `'101Z+'`), else the text itself when it is a name

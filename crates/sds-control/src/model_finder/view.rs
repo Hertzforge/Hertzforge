@@ -13,7 +13,7 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_random::{guards, ReferenceSpec};
 use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::engine::{GaugeAside, GaugeFell, SurveyRecord};
-use hertzforge_model_finder::level::{InHand, Measured};
+use hertzforge_model_finder::level::{three_digits, InHand, Measured};
 use hertzforge_model_finder::refusal;
 use hertzforge_model_finder::shape::{Notch, Shaper};
 use hertzforge_model_finder::watch::{referred, worst_line};
@@ -348,6 +348,14 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
         ),
         BurstOutcome::Refused(why) => ("refused", refusal::words(why), None),
         BurstOutcome::Overloaded(c) => ("overloaded", overloaded_words(c), None),
+        BurstOutcome::Lowered { stage_db } => (
+            "lowered",
+            format!(
+                "It was taken down {}: a person lowered the ceiling under it.",
+                under(*stage_db, "its level")
+            ),
+            None,
+        ),
         BurstOutcome::Stopped => (
             "stopped",
             "It was stopped before its level was measured.".to_owned(),
@@ -665,6 +673,8 @@ pub fn measured_json(
         .map_or(0.0, |p| (f.planned_s.1 - p.time_s).max(0.0));
     let surveys_left = match over {
         true => 0.0,
+        // What is playing and is no burst is a survey, and its time is behind it.
+        false if playing.is_none() => (surveys_left_s(m, f) - m.playing_s()).max(0.0),
         false => surveys_left_s(m, f),
     };
     out.insert(
@@ -747,12 +757,13 @@ fn gates(g: &Gates) -> (Value, Value) {
 }
 
 fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
-    let rows = m.resonances().iter().map(|r| {
-        let mut by = vec![(None, r.f_hz, r.damping_ratio)];
+    let survey = m.levels().first().map_or(&[][..], |l| l.resonances());
+    let rows = survey.iter().map(|r| {
+        let mut by = vec![(None, *r)];
         for l in m.levels().iter().filter(|l| l.asked_db.is_some()) {
-            let found = l.resonances().find(|x| x.mode == r.mode);
+            let found = l.resonances().iter().find(|x| x.mode == r.mode);
             if let (Some(x), Some(db)) = (found, l.asked_db) {
-                by.push((Some(db - f.ceiling_db), x.f_hz, x.damping_ratio));
+                by.push((Some(db - f.ceiling_db), *x));
             }
         }
         // The highest level it was found at: levels are not always played in order.
@@ -760,14 +771,20 @@ fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
             .iter()
             .copied()
             .reduce(|a, b| if b.0 >= a.0 { b } else { a })
-            .unwrap_or((None, r.f_hz, r.damping_ratio));
-        json!({"mode": r.mode, "survey_hz": num(r.f_hz), "hz": num(top.1),
+            .unwrap_or((None, *r));
+        // How fine the reading was: no smaller change is one.
+        let told = top
+            .0
+            .map(|_| three_digits(100.0 * top.1.told_from_hz(r) / r.f_hz));
+        json!({"mode": r.mode, "survey_hz": num(r.f_hz), "hz": num(top.1.f_hz),
                "level_db": top.0.map(rounded),
-               "change_percent": fin(100.0 * (top.1 / r.f_hz - 1.0)),
+               "change_percent": fin(100.0 * (top.1.f_hz / r.f_hz - 1.0)),
+               "told_percent": told.map(fin),
                "survey_damping_percent": fin(100.0 * r.damping_ratio),
-               "damping_percent": fin(100.0 * top.2),
-               "by_level": by.iter().map(|(db, hz, z)| {
-                   json!({"level_db": db.map(rounded), "hz": num(*hz), "damping_percent": fin(100.0 * z)})
+               "damping_percent": fin(100.0 * top.1.damping_ratio),
+               "by_level": by.iter().map(|(db, x)| {
+                   json!({"level_db": db.map(rounded), "hz": num(x.f_hz),
+                          "damping_percent": fin(100.0 * x.damping_ratio)})
                }).collect::<Vec<_>>()})
     });
     Value::Array(rows.collect())

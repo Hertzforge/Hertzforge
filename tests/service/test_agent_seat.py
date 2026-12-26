@@ -280,8 +280,9 @@ def test_a_plan_level_agent_is_refused_a_write(seat, certificates, tmp_path):
         return out
 
     out = go(check())
-    assert out['recipe.save'] == ('refused', ('recipe.save needs level 2 (prepare); agent '
-                                              '"planner" holds level 1 (plan)'))
+    assert out['recipe.save'][0] == 'refused'
+    assert out['recipe.save'][1].startswith('recipe.save needs level 2 (prepare); agent '
+                                            '"planner" holds level 1 (plan). You may ')
     assert out['tables.save'][0] == 'refused' and 'level 2' in out['tables.save'][1]
     assert "a person's alone" in out['runs.delete'][1]
     assert "a person's alone" in out['files.choose'][1]
@@ -290,6 +291,33 @@ def test_a_plan_level_agent_is_refused_a_write(seat, certificates, tmp_path):
     # the write itself is refused, not the recipe: a Prepare agent keeps it
     assert out['saved']['id'] == 'lab.in_axis_polarity'
     assert (tmp_path / 'data' / 'recipes' / 'lab.in_axis_polarity' / 'v1.json').is_file()
+
+
+def test_what_an_agent_derives_is_recorded_as_its_own_and_not_issued(seat, certificates):
+    steps = (('project.new_environment', {}),
+             ('project.add_environment_event', {'event': 'Cruise', 'kind': 'random',
+                                                'duration_s': 60.0}),
+             ('project.start_derivation', {'event': 'Cruise', 'name': 'Record'}),
+             ('project.add_derivation_step', {'stage': 'screen', 'operation': 'a.b',
+                                      'params': '{"x": 1}'}))
+
+    async def check():
+        agent, url = await _open(seat)
+        try:
+            async with _client(url, certificates, 'planner') as client:
+                for op, params in steps:
+                    out = await client.call('op.run', {'op': op, 'params': params})
+            async with _client(url, certificates, 'preparer') as client:
+                with pytest.raises(ServiceError) as refused:
+                    await client.call('op.run', {'op': 'project.issue_derivation',
+                                                 'params': {'by': 'A. Person'}})
+            return out['views'][0], refused.value
+        finally:
+            await agent._unbind()
+
+    view, refused = go(check())
+    assert view['rows'][0][view['columns'].index('Chosen')] == 'x (agent planner)'
+    assert "project.issue_derivation is a person's alone" in refused.message
 
 
 def test_the_site_ceiling_caps_a_clients_own(seat, certificates):
@@ -374,6 +402,62 @@ def test_the_handshake_itself_refuses_a_certificate_not_installed(seat, certific
     refused = _handshake(context, *certificates['stranger'])
     assert refused is not True and 'certificate' in str(refused).lower()
 
+
+def _dated(folder, begins, ends):
+    """A certificate of a client's own that holds between these days from now, and its key."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key, now = ec.generate_private_key(ec.SECP256R1()), dt.datetime.now(dt.UTC)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'planner')])
+    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now + dt.timedelta(days=begins))
+            .not_valid_after(now + dt.timedelta(days=ends)).sign(key, hashes.SHA256()))
+    pem = serialization.Encoding.PEM
+    cert, held = folder / 'c.pem', folder / 'c.key'
+    cert.write_bytes(made.public_bytes(pem))
+    held.write_bytes(key.private_bytes(
+        pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return cert, held
+
+
+@pytest.mark.parametrize(('begins', 'ends', 'taken'), [(-1, 5, True), (-30, -2, False),
+                                                       (5, 9, False)])
+def test_the_handshake_itself_refuses_a_certificate_out_of_its_dates(seat, tmp_path, begins, ends,
+                                                                     taken, caplog):
+    """An installed one, by days from now."""
+    made = _dated(tmp_path, begins, ends)
+    context = agent_listener.tls_context(seat, lambda _fp: True)
+    said = _handshake(context, *made)
+    assert (said is True) == taken, said
+    # the service's log says how it is renewed
+    assert ('add-client' in caplog.text) != taken
+
+
+def test_a_client_whose_certificate_has_expired_is_told_how_to_renew_it(seat, certificates,
+                                                                        tmp_path):
+    cert, key = _dated(tmp_path, -30, -2)
+    held = {**certificates, 'planner': (cert, key)}
+    _write(seat.file, json.dumps(setting(held)), 0o644)
+
+    async def check():
+        agent, url = await _open(seat)
+        try:
+            client = _client(url, held, 'planner')
+            with pytest.raises(ConnectionProblem, match='outside its dates.*seat add-client'):
+                await client.open()
+            stranger = _client(url, held, 'stranger')
+            with pytest.raises(ConnectionProblem) as refused:
+                await stranger.open()
+            assert 'dates' not in str(refused.value)
+        finally:
+            await agent._unbind()
+
+    go(check())
 
 
 def test_the_handshake_itself_refuses_tls_below_1_3(seat, certificates):
@@ -672,6 +756,92 @@ def test_an_agent_without_the_seat_may_only_read(seat, certificates, data_root):
         assert 'does not hold the station\'s seat' in said[name].message
     assert said['held'] == 'pass'
     assert said['above'].reason == 'level_too_low' and 'holds level 1' in said['above'].message
+
+
+def test_a_write_that_waited_while_the_seat_was_taken_back_is_not_done(seat, certificates,
+                                                                       data_root, monkeypatch):
+    """The seat is asked for again at the write: a request admitted before a person took the seat
+    back waits for the project, and one whose file is finished has not put it in place."""
+    from hertzforge.io import atomic
+    from hertzforge.service import server
+
+    made, held = [], Held(2)
+    begin = server.Connection.__init__
+
+    def kept(self, *args, **kwargs):
+        begin(self, *args, **kwargs)
+        made.append(self)
+
+    monkeypatch.setattr(server.Connection, '__init__', kept)
+    flushed = atomic._flushed
+
+    async def check():
+        agent, url = await _open(seat, Service(workers=1), held)
+        try:
+            async with _client(url, certificates, 'preparer') as client:
+                await client.call('op.run', {'op': 'project.new_environment',
+                                             'params': {'name': 'Life'}})
+                lock = made[-1].project_lock
+                await lock.acquire()
+                asked = len(held.asked)
+                saving = asyncio.create_task(client.call(
+                    'project.save', {'path': str(data_root / 'late.hforge')}))
+                while len(held.asked) == asked:
+                    await asyncio.sleep(0.01)
+                held.level = None
+                lock.release()
+                with pytest.raises(ServiceError, match='nothing was written') as refusal:
+                    await saving
+                assert refusal.value.reason == 'not_controller'
+                # taken back while the file is being written
+                held.level = 2
+
+                def taken_back(path):
+                    flushed(path)
+                    held.level = None
+
+                monkeypatch.setattr(atomic, '_flushed', taken_back)
+                for method, params in (
+                        ('project.save', {'path': str(data_root / 'late.hforge')}),
+                        ('tables.save', {'path': str(data_root / 'late.csv'),
+                                         'kind': 'breakpoints', 'table_kind': 'random_profile',
+                                         'columns': ['freq_hz', 'psd_g2_hz'],
+                                         'rows': [[20.0, 0.01], [2000.0, 0.01]]})):
+                    held.level = 2
+                    with pytest.raises(ServiceError, match='nothing was written'):
+                        await client.call(method, params)
+                monkeypatch.setattr(atomic, '_flushed', flushed)
+                assert os.listdir(data_root) in ([], ['recovery'])
+                # and with the seat in hand it is written
+                held.level = 2
+                await client.call('project.save', {'path': str(data_root / 'late.hforge')})
+                assert (data_root / 'late.hforge').exists()
+        finally:
+            await agent._unbind()
+
+    go(check())
+
+
+def test_whatever_a_request_runs_is_run_for_who_asked(data_root, monkeypatch):
+    """Files of runs, tables and drives too, whose modules ask nobody who it was."""
+    from hertzforge import Project
+    from hertzforge.service import acting, drive_files, fitting, run_files, table_files
+
+    from .specify_clients import Client as Asking
+
+    seen = {}
+    for module, method in ((run_files, 'runs.data_folder'), (table_files, 'tables.load'),
+                           (drive_files, 'drive.inspect'), (fitting, 'fit.start')):
+        name = 'start' if module is fitting else 'request'
+
+        def told(*_args, method=method, **_kwargs):
+            seen[method] = acting.agent()
+            raise ValueError('seen')
+
+        monkeypatch.setattr(module, name, told)
+        for agent in ('Helper', None):
+            Asking(Project('T'), agent).ask(method)
+            assert seen.pop(method) == agent, method
 
 
 def test_with_no_control_service_an_agent_plans_but_does_not_write(seat, certificates,

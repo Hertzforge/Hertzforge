@@ -22,6 +22,8 @@ export interface SeriesOverride {
 	color?: string;
 	/** A theme color, by its custom property, in place of the role's. */
 	colorVar?: string;
+	/** `colorVar` holds even where the plot spreads its curves along a color ramp, whose dark end is lost on the dark theme. */
+	offRamp?: boolean;
 	/** Null draws none, even where the role's look would. */
 	marker?: MarkerShape | null;
 	/** The marker at every point, for a curve of a few values, in place of one every few dozen pixels. */
@@ -30,6 +32,10 @@ export interface SeriesOverride {
 	alpha?: number;
 	/** A thin gap in the plot's background color drawn around the line, parting it from the lines under it. */
 	halo?: boolean;
+	/** It shares its look with others, there being more than there are looks: what they all are, in words. */
+	crowd?: string;
+	/** Its place in the drawing order in place of the role's: a higher one is drawn over a lower. */
+	z?: number;
 }
 
 /** A `#rrggbb` or `#rgb` color at `alpha` opacity; any other color as it is. */
@@ -114,6 +120,37 @@ export function minorSplits(min: number, max: number, log: boolean, majors: read
 	return out;
 }
 
+/** What a key does on a plot that has the focus, for a person with no mouse; null for a key it leaves alone. */
+export type PlotKey = { read: -1 | 1; far: boolean } | { read: 'first' | 'last' } | { pan: -1 | 1; axis: 'x' | 'y' } | { zoom: 'in' | 'out'; axis: 'x' | 'y' } | { all: true } | { pick: true } | { clear: true };
+export const PLOT_KEYS_SAID = 'Left and Right move the reading (with Alt, farther), Home and End to the ends, plus and minus zoom across, Shift with plus and minus zoom the level, Shift with the arrows moves the view, 0 views all';
+export function plotKey(e: { key: string; code?: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): PlotKey | null {
+	if (e.ctrlKey || e.metaKey) return null;
+	const plus = e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=';
+	const minus = e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-' || e.key === '_';
+	if (plus || minus) return { zoom: plus ? 'in' : 'out', axis: e.shiftKey ? 'y' : 'x' };
+	switch (e.key) {
+		case 'ArrowLeft':
+		case 'ArrowRight': {
+			const way = e.key === 'ArrowLeft' ? -1 : 1;
+			return e.shiftKey ? { pan: way, axis: 'x' } : { read: way, far: e.altKey };
+		}
+		case 'ArrowUp':
+		case 'ArrowDown':
+			return e.shiftKey ? { pan: e.key === 'ArrowUp' ? 1 : -1, axis: 'y' } : null;
+		case 'Home':
+			return { read: 'first' };
+		case 'End':
+			return { read: 'last' };
+		case '0':
+			return { all: true };
+		case 'Enter':
+			return { pick: true };
+		case 'Escape':
+			return { clear: true };
+	}
+	return null;
+}
+
 /**
  * The range after zooming [lo, hi] by `factor` about `at` (below 1 zooms in). On a log axis the
  * zoom is even in decades. A range that would leave the log axis's positive side is not taken.
@@ -156,16 +193,20 @@ export function markerIndices(values: ArrayLike<number | null>, px: (i: number) 
 	const out: number[] = [];
 	let start: number | null = null;
 	let last = -Infinity;
+	let end: number | null = null;
 	for (let i = 0; i < values.length; i++) {
 		const v = values[i];
 		if (v === null || !Number.isFinite(v)) continue;
 		const x = px(i);
 		if (!Number.isFinite(x)) continue;
 		start ??= x;
+		end = i;
 		if (out.length === 0 ? x - start >= offset : x - last >= gap) {
 			out.push(i);
 			last = x;
 		}
 	}
+	// a line shorter than its offset still gets one: without it the line has no mark at all
+	if (!out.length && end !== null) out.push(end);
 	return out;
 }

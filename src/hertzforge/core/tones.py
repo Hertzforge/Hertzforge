@@ -72,8 +72,9 @@ Everything is in the units the record is stored in (SI).
 References
 ----------
 The signs a sine is told by, and the way its amplitude and its floor are
-read, follow the first; the statistics each test is held against are
-standard and are set out in the others.
+read, follow this one. The statistics each test is held against, the
+statistical bandwidth, the random error of a mean square read over a band
+and the noise bandwidth of a window, are standard and are worked out here.
 
 1. MIL-STD-810H (2019). *Environmental Engineering Considerations and
    Laboratory Tests*, Method 514.8, Annex F. The width of harmonics and the
@@ -81,13 +82,6 @@ standard and are set out in the others.
    a spike, the logarithmic interpolation of the floor across a spike, the
    sine's peak as root two times the spike's rms, and a narrow band's
    density as its mean square over its width.
-2. Bendat, J. S., & Piersol, A. G. (2010). *Random Data: Analysis and
-   Measurement Procedures*, 4th ed. Wiley. The statistical bandwidth and
-   the random error of a mean square read over a band.
-3. Harris, F. J. (1978). "On the Use of Windows for Harmonic Analysis with
-   the Discrete Fourier Transform." *Proceedings of the IEEE*, 66(1), 51-83.
-   [doi:10.1109/PROC.1978.10837](https://doi.org/10.1109/PROC.1978.10837)
-   The noise bandwidth and leakage a sine is read through.
 """
 
 from __future__ import annotations
@@ -102,17 +96,21 @@ import numpy as np
 
 from .averaging import Averaging
 from .data import SIM, Psd, TimeHistory, _even_steps, source_of
+from .decibels import db_ratio
 from .field_limit import CONFIDENCE, COVERAGE, FieldSet, field_limit
 from .kurtosis import kurtosis
 from .mixed_mode import MixedSpecification, Narrowband, Tone
+from .ranges import digits, hertz
 from .sine import (
     BASE_CYCLES,
     LINEAR,
     LOG,
     SineSweepSpecification,
+    SineTone,
     vold_kalman,
 )
 from .tone_readout import ToneReading, leakage, line_spacing, read_tone
+from .wording import agreeing, count_of
 
 SINE = 'sine'
 NARROWBAND = 'narrowband'
@@ -218,7 +216,7 @@ class UsableBand:
         """The band in words, each end that is a roll-off named."""
         ends = [word for word, there in (('below', self.rolls_low),
                                          ('above', self.rolls_high)) if there]
-        said = f'read from {self.low:.4g} to {self.high:.4g} Hz'
+        said = f'read from {hertz(self.low, self.high)}'
         if ends:
             said += f'; the spectrum rolls off {" and ".join(ends)}'
         return said
@@ -404,8 +402,8 @@ def _band_of(f: np.ndarray, g: np.ndarray, lines: int,
     at = np.flatnonzero((f > 0.0) & (f >= low * (1.0 - 1e-9))
                         & (f <= high * (1.0 + 1e-9)))
     if len(at) < 9:
-        raise ValueError(f'the band from {low:g} to {high:g} Hz holds '
-                         f'{len(at)} lines; a floor is read over nine or more')
+        raise ValueError(f'the band from {hertz(low, high)} holds '
+                         f'{count_of(len(at), "line")}; a floor is read over nine or more')
     rolls = ((band.rolls_low, band.rolls_high)
              if isinstance(band, UsableBand) else (False, False))
     return UsableBand(float(f[at[0]]), float(f[at[-1]]), int(at[0]),
@@ -490,8 +488,8 @@ def broadband_floor(density: Any, *, dof: float | None = None,
     Returns
     -------
     ndarray
-        The floor, in the density's units; NaN throughout when fewer than two
-        lines hold anything.
+        The floor, in the density's units. Where only tones hold anything it
+        is `RANGE_DB` under the tallest line, the least that is read.
     """
     if int(lines) < 9:
         raise ValueError('the floor is read over at least nine lines')
@@ -502,6 +500,15 @@ def broadband_floor(density: Any, *, dof: float | None = None,
     half = int(lines) // 2
     smooth = _smoothed(level)
     sides = _two_sided(smooth, int(lines))
+    alone = _alone(written, half // 2)
+    if alone.any():
+        # a sine on a line of its own over nothing leaves the lines between
+        # empty: its lines are no floor, and where no others hold anything
+        # the floor is as low as a line can be read
+        written &= ~alone
+        if written.sum() < 2:
+            out[inside] = 10.0 ** (np.nanmax(level) - RANGE_DB / 10.0)
+            return out
     use = written.copy()
     over = np.log10(_edge(dof))
     if dof is not None:
@@ -518,6 +525,17 @@ def broadband_floor(density: Any, *, dof: float | None = None,
                          band is not None and band.rolls_high)
     out[inside] = 10.0 ** floor
     return out if dof is None else out / _median_ratio(float(dof))
+
+
+def _alone(written: np.ndarray, width: int) -> np.ndarray:
+    """The lines that hold something in runs of `width` or fewer, where most
+    lines hold nothing; none where most of them do."""
+    out = np.zeros(written.shape, dtype=bool)
+    if 2 * int(written.sum()) < written.size:
+        for first, last in _groups(written, 0):
+            if last - first < width:
+                out[first:last + 1] = True
+    return out
 
 
 def _sides(g: np.ndarray, lines: int, dof: float,
@@ -602,7 +620,7 @@ def _density_of(psd: Psd, record: int) -> tuple[np.ndarray, np.ndarray]:
     bad = np.flatnonzero(~np.isfinite(g))
     name = psd.response_dof[record]
     if len(bad):
-        raise ValueError(f'{name}: the line at {f[bad[0]]:g} Hz holds no '
+        raise ValueError(f'{name}: the line at {hertz(f[bad[0]])} holds no '
                          'number; tones are found on an intact spectrum')
     if not np.any(g[f > 0.0] > 0.0):
         raise ValueError(f'{name}: the spectrum is zero at every line above '
@@ -619,7 +637,7 @@ def _threshold(rise_db: float, chance: float, dof: float, lines: int) -> float:
     if not 0.0 < float(chance) < 1.0:
         raise ValueError('the chance of a false candidate is between 0 and 1')
     by_chance = chi2.isf(float(chance) / max(lines, 1), dof) / dof
-    return max(10.0 ** (float(rise_db) / 10.0), float(by_chance))
+    return max(db_ratio(rise_db, what='a rise over the floor'), float(by_chance))
 
 
 def smallest_sine(psd: Psd, record: int = 0, *, averaging: Averaging,
@@ -950,16 +968,16 @@ def _suggest(tests: Sequence[ToneTest], parts: Sequence[Any], share: float
         notes.append('only the width was read: a wide line may be a sine that '
                      'moves, and the time history is needed to say')
     if len(parts) > 1 and share >= PARTS_SHARE:
-        listed = ' and '.join(f'{f:.6g} Hz ({a:.3g} peak)' for f, a in parts)
+        listed = ' and '.join(f'{hertz(f)} ({a:.3g} peak)' for f, a in parts)
         notes.append(f'several sines the analysis does not separate: {listed}; '
                      'finer lines would part them')
         return UNRESOLVED, False, notes
     suggestion = (SINE if sines >= 2 and sines > bands
                   else NARROWBAND if bands >= 2 and bands > sines
                   else UNDECIDED)
-    if suggestion == SINE and tests[0].says == NARROWBAND:
+    if suggestion == SINE and tests[0].says == NARROWBAND:          # `moves` reads the same
         notes.append('steady in amplitude but wider than one line: a sine '
-                     'whose frequency moves (track_tone reads its range)')
+                     'whose frequency moves; follow the tone to read its range')
     if len(said) == 3 and not agree:
         notes.append('the tests do not agree: look at each before confirming')
     return suggestion, agree, notes
@@ -1158,7 +1176,7 @@ class FoundTone:
         if kind is None:
             kind = self.suggestion
             if kind not in (SINE, NARROWBAND):
-                raise ValueError(f'the tone at {self.frequency:.4g} Hz is '
+                raise ValueError(f'the tone at {hertz(self.frequency)} is '
                                  f'{kind}: say which it is, sine or narrowband'
                                  + (', or take its parts' if kind == UNRESOLVED
                                     else ''))
@@ -1371,7 +1389,8 @@ class ToneFinding:
         ValueError where there is none to take (`FoundTone.confirm`)."""
         kinds = [None] * len(self.tones) if kinds is None else list(kinds)
         if len(kinds) != len(self.tones):
-            raise ValueError(f'{len(kinds)} kinds for {len(self.tones)} tones')
+            raise ValueError(f'{count_of(len(kinds), "kind")} for '
+                             f'{count_of(len(self.tones), "tone")}')
         return replace(self, tones=tuple(
             tone.confirm(kind) for tone, kind in zip(self.tones, kinds)))
 
@@ -1456,7 +1475,7 @@ def find_tones(history: TimeHistory, record: int = 0, *,
             if not band.low <= c.frequency <= band.high]
         if beyond:
             notes.append(
-                f'{len(beyond)} rise{"s" * (len(beyond) != 1)} outside that '
+                f'{count_of(len(beyond), "rise")} outside that '
                 'band not judged: ' + ', '.join(f'{v:.4g}' for v in beyond[:5])
                 + (' Hz and on' if len(beyond) > 5 else ' Hz'))
     taken = np.zeros(len(f), dtype=bool)
@@ -1580,7 +1599,7 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
     for tone in tones:
         c = tone.candidate
         if c.last >= len(f) or abs(f[c.top] - c.frequency) > c.spacing / 2:
-            raise ValueError(f'the tone at {tone.frequency:.4g} Hz was found '
+            raise ValueError(f'the tone at {hertz(tone.frequency)} was found '
                              'on other lines than this spectrum\'s')
         removed[max(c.first - reach, 0):c.last + reach + 1] = True
     removed[:band.first] = removed[band.last + 1:] = False
@@ -1625,6 +1644,12 @@ def _one(found: set[Any], what: str, otherwise: Any) -> Any:
 
 # ---- a tone that moves ---------------------------------------------------------
 
+def moves(evidence: Evidence) -> bool:
+    """Whether the tests read a sine whose frequency moves: steady in
+    amplitude, and wider than one line."""
+    return evidence.suggestion == SINE and evidence.width.says == NARROWBAND
+
+
 @dataclass(frozen=True, eq=False)
 class ToneTrack:
     """A tone followed through a record: `seconds` from the record's first
@@ -1662,7 +1687,7 @@ def _peak_track(x: np.ndarray, rate: float, low: float, high: float,
     inside = np.flatnonzero((f >= low) & (f <= high) & (f > 0.0))
     if not len(inside):
         raise ValueError(f'no line of a {frame}-sample frame lies between '
-                         f'{low:g} and {high:g} Hz')
+                         f'{digits(low)} and {hertz(high)}')
     centers, seen, last, looked = [], [], seed, 0
     for start in range(0, len(x) - frame + 1, max(frame // 2, 1)):
         looked += 1
@@ -1751,13 +1776,14 @@ def track_tone(history: TimeHistory, record: int = 0, *,
         frame_length = history.averaging.frame_length
     frame = int(frame_length)
     if not 16 <= frame <= len(x):
-        raise ValueError(f'a frame of {frame} samples does not fit a record '
+        raise ValueError(f'a frame of {count_of(frame, "sample")} does not fit a record '
                          f'of {len(x)}; the shortest is 16')
     given = None if frequency is None else np.asarray(frequency, dtype=float)
     n = len(x)
     if given is not None and given.ndim:
         if given.shape != (n,):
-            raise ValueError(f'{given.size} frequencies for {n} samples: a '
+            raise ValueError(f'{count_of(given.size, "frequency", "frequencies")} for '
+                             f'{count_of(n, "sample")}: a '
                              'tachometer gives one a sample')
         if not np.all(np.isfinite(given) & (given > 0.0)
                       & (given < rate / 2.0)):
@@ -1771,10 +1797,10 @@ def track_tone(history: TimeHistory, record: int = 0, *,
         seed = None if given is None else float(given)
         centers, seen, looked = _peak_track(
             x, rate, float(low), float(high), frame, seed,
-            10.0 ** (float(rise_db) / 10.0))
+            db_ratio(rise_db, what='a rise over the floor'))
         if len(seen) < 2:
             raise ValueError(f'{name}: no tone stands over the floor between '
-                             f'{float(low):g} and {float(high):g} Hz in enough '
+                             f'{digits(low)} and {hertz(high)} in enough '
                              'frames to follow')
         first = int(centers[0])
         last = min(int(centers[-1]) + 1, n)
@@ -1827,6 +1853,9 @@ class MatchedTone:
     each. `order` is set where it was matched by order. `simulated` says any
     of its records was. `tracked` says which level of a tracked tone
     `values` holds, 'highest' or 'record'; None where no record tracked it.
+    `members` are its tones, as (index into the findings, index into that
+    finding's `tones`), so that a class decided for the match can be given to
+    each.
     """
 
     frequency: float
@@ -1844,6 +1873,7 @@ class MatchedTone:
     simulated: bool = False
     notes: tuple[str, ...] = ()
     tracked: str | None = None
+    members: tuple[tuple[int, int], ...] = ()
 
     @property
     def amplitude(self) -> float:
@@ -1858,7 +1888,7 @@ class MatchedTone:
         if kind not in (SINE, NARROWBAND):
             raise ValueError(f"a tone is 'sine' or 'narrowband', not {kind!r}")
         if self.kind not in (None, kind):
-            raise ValueError(f'the tone at {self.frequency:.4g} Hz was read as '
+            raise ValueError(f'the tone at {hertz(self.frequency)} was read as '
                              f'{self.kind}: confirm its records as {kind} and '
                              'match them again')
         return replace(self, kind=kind)
@@ -2029,15 +2059,17 @@ def match_tones(findings: Sequence[ToneFinding], *,
     for (r, family), group in zip(families, speeds):
         for i, order in family.members:
             placed.setdefault((r, i), (group, order))
-    every = [(r, tone, placed.get((r, i))) for r, finding in enumerate(findings)
+    every = [(r, i, tone, placed.get((r, i))) for r, finding in enumerate(findings)
              for i, tone in enumerate(finding.tones)]
     where, apart = _closest_first(
-        [(r, tone.frequency) for r, tone, _at in every], tolerance,
-        [at for _r, _tone, at in every])
+        [(r, tone.frequency) for r, _i, tone, _at in every], tolerance,
+        [at for _r, _i, _tone, at in every])
     groups: dict[int, dict[int, FoundTone]] = {}
     orders: dict[int, int] = {}
-    for (r, tone, at), group in zip(every, where):
+    held: dict[int, list[tuple[int, int]]] = {}
+    for (r, i, tone, at), group in zip(every, where):
         groups.setdefault(group, {})[r] = tone
+        held.setdefault(group, []).append((r, i))
         if at is not None:
             orders[group] = at[1]
     simulated = any(f.source == SIM for f in findings)
@@ -2068,26 +2100,27 @@ def match_tones(findings: Sequence[ToneFinding], *,
             notes.append(
                 'its level is the highest each track reached' + (
                     '' if followed == len(tones) else
-                    f'; {len(tones) - followed} of {len(tones)} records have '
+                    f'; {len(tones) - followed} of {count_of(len(tones), "record")} '
+                    f'{agreeing(len(tones) - followed, "have")} '
                     'no track, and count at the level of the whole record'))
         for other in sorted(apart.get(group, ())):
             near = np.mean([t.frequency for t in groups[other].values()])
-            notes.append(f'kept apart from the tone near {near:.4g} Hz: a '
+            notes.append(f'kept apart from the tone near {hertz(near)}: a '
                          'record has both, or a nearer one was matched')
         try:
             value = float(take(values))
         except ValueError as error:
-            raise ValueError(f'the tone near {tones[0].frequency:.4g} Hz, in '
-                             f'{len(values)} of {len(findings)} records: '
+            raise ValueError(f'the tone near {hertz(tones[0].frequency)}, in '
+                             f'{len(values)} of {count_of(len(findings), "record")}: '
                              f'{error}') from error
         if not (np.isfinite(value) and value > 0.0):
             raise ValueError(f'{word} gave {value} for the tone near '
-                             f'{tones[0].frequency:.4g} Hz, from {len(values)} '
-                             'records')
+                             f'{hertz(tones[0].frequency)}, from '
+                             f'{count_of(len(values), "record")}')
         width = max(t.width for t in tones)
         lows, highs = zip(*(t.frequency_range for t in tones))
         if len(tones) < len(findings):
-            notes.append(f'in {len(tones)} of {len(findings)} records')
+            notes.append(f'in {len(tones)} of {count_of(len(findings), "record")}')
         made.append(MatchedTone(
             frequency=float(np.mean([t.frequency for t in tones])),
             low=float(min(lows)), high=float(max(highs)), kind=kind,
@@ -2096,8 +2129,34 @@ def match_tones(findings: Sequence[ToneFinding], *,
             present=len(tones), records=len(findings),
             values=tuple(float(v) for v in values), statistic=word,
             order=orders.get(group), simulated=simulated, notes=tuple(notes),
-            tracked=None if not followed else HIGHEST if highest else RECORD))
+            tracked=None if not followed else HIGHEST if highest else RECORD,
+            members=tuple(held[group])))
     return sorted(made, key=lambda t: t.frequency)
+
+
+def level_in(tone: MatchedTone, records: Sequence[int],
+             statistic: str | Callable[[np.ndarray], float] = 'envelope') -> tuple[float, int]:
+    """The level of a matched tone over some of its records, by the statistic
+    `match_tones` takes, and how many of them it is in: the level at one
+    control, whose records are its own. A mean square for a sine and a density
+    for a narrow band; (0.0, 0) where none of the records has it."""
+    take, _word = _statistic(statistic)
+    wanted = set(records)
+    values = [value for (record, _i), value in zip(tone.members, tone.values, strict=True)
+              if record in wanted]
+    if not values:
+        return 0.0, 0
+    return float(take(np.array(values))), len(values)
+
+
+def most_there(finding: ToneFinding, low: float, high: float) -> float:
+    """The amplitude of a sine that would have all a record holds from `low`
+    to `high` and two lines either side: the most a tone that does not stand
+    over its floor can be."""
+    lines = np.asarray(finding.psd.abscissa, dtype=float)
+    step = float(lines[1] - lines[0])
+    held = (lines >= low - 2.0 * step) & (lines <= high + 2.0 * step)
+    return float(np.sqrt(2.0 * step * np.real(finding.psd.ordinate[0][held]).sum()))
 
 
 # ---- the specification --------------------------------------------------------------
@@ -2106,7 +2165,7 @@ def _confirmed(tones: Sequence[FoundTone | MatchedTone]) -> list[Any]:
     tones = list(tones)
     for tone in tones:
         if tone.kind is None:
-            raise ValueError(f'the tone at {tone.frequency:.4g} Hz is not '
+            raise ValueError(f'the tone at {hertz(tone.frequency)} is not '
                              'confirmed as a sine or narrowband random: '
                              'confirm it first')
     return tones
@@ -2220,6 +2279,22 @@ def tone_floor_specification(floor: Any, tones: Sequence[FoundTone | MatchedTone
                               seconds=float(seconds))
 
 
+def at_each_control(spec: SineSweepSpecification, amplitudes: Sequence[Sequence[float]]
+                    ) -> SineSweepSpecification:
+    """A sine specification with each tone's amplitude at each control, a row
+    a tone and a column a control, the same along the tone. A limit stated on
+    a tone keeps its distance from the amplitude, in decibels."""
+    made = []
+    for tone, row in zip(spec.tones, amplitudes, strict=True):
+        amplitude = np.tile(np.asarray(row, dtype=float), (len(tone.frequency), 1))
+        made.append(SineTone(
+            tone.name, tone.start_time, tone.frequency, amplitude, tone.segment_type,
+            tone.segment_rate, tone.phase,
+            **{key: held * amplitude / tone.amplitude for key, held in tone.limits.items()}))
+    return SineSweepSpecification(made, spec.response_dof, spec.ordinate_dim, spec.ordinate_unit,
+                                  spec.comment)
+
+
 def tone_specification(tones: Sequence[FoundTone | MatchedTone], seconds: float,
                        channels: Sequence[str], *, together: bool = True,
                        mode: int = LINEAR, fixed_hz: float = 0.0,
@@ -2229,6 +2304,14 @@ def tone_specification(tones: Sequence[FoundTone | MatchedTone], seconds: float,
     """Sines alone as a sine specification: a dwell for each that stands
     still, a sweep over its range for each that moves.
 
+    With several channels, every tone has one level and one phase at all of
+    them: the channels move together, in phase. `at_each_control` writes a
+    level of its own at each. In phase depends on the
+    axis directions chosen, since a channel turned about has the opposite
+    sign. How the channels moved against one another in the records is not
+    read, so the relation between channels is not derived from them;
+    `core.tone_phase` reads it and writes it on the specification made here.
+
     Parameters
     ----------
     tones : sequence of FoundTone or MatchedTone
@@ -2237,7 +2320,7 @@ def tone_specification(tones: Sequence[FoundTone | MatchedTone], seconds: float,
         How long each tone runs, which is how long a sweep takes to cross
         its range once.
     channels : sequence of str
-        The control DOFs; every one is given the same level.
+        The control DOFs; every one is given the same level, in phase.
     together : bool, default True
         All at once; False runs them one after another, a list of dwells.
     mode, fixed_hz
@@ -2262,7 +2345,7 @@ def tone_specification(tones: Sequence[FoundTone | MatchedTone], seconds: float,
         raise ValueError('no tone was given to write a sine test from')
     for tone in tones:
         if tone.kind != SINE:
-            raise ValueError(f'the tone at {tone.frequency:.4g} Hz is a narrow '
+            raise ValueError(f'the tone at {hertz(tone.frequency)} is a narrow '
                              'band of random: it needs a floor specification '
                              'to lie on')
     made = [row.sine_tone(seconds, len(channels),

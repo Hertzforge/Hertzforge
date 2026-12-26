@@ -3,17 +3,21 @@ and a run reads as the Element Groups table prints it, so a space never glues tw
 
 from __future__ import annotations
 
+import tracemalloc
+from types import SimpleNamespace
+
 import pytest
 
 from hertzforge.project import Project
-from hertzforge.service import ops_project, projects
+from hertzforge.service import ops_project, parsing, projects
 from hertzforge.service.parsing import (
+    each_picked,
     parse_id_runs,
     parse_numbers,
     parse_optional_picks,
     parse_picks,
 )
-from hertzforge.service.protocol import ProtocolError
+from hertzforge.service.protocol import ProtocolError, refused
 from hertzforge.service.server import OPERATIONS
 
 OPS = {op.id: op for op in OPERATIONS}
@@ -128,3 +132,52 @@ def test_places_left_out_read_in_order():
     from hertzforge.service.ops_model import _id_text
 
     assert _id_text({1000, 3, 65, 70000, 8}) == '3, 8, 65, 1000, 70000'
+
+
+#: a run no project has the items of; built whole it is gigabytes
+HUGE = '1-9999999999'
+
+
+def up_to_five(number):
+    if not 1 <= number <= 5:
+        raise refused(f'there are findings 1 to 5, not {number}')
+
+
+@pytest.mark.parametrize('parse', [
+    lambda text: parse_id_runs(text),
+    lambda text: parse_id_runs(text, 'a finding', up_to_five),
+    lambda text: parse_picks(text, 5, 'record'),
+    lambda text: parse_optional_picks(text, 5, 'mode'),
+    lambda text: each_picked(lambda *_: [])({'A': SimpleNamespace(num_records=5)},
+                                            {'source': 'A', 'picked': text}),
+], ids=['ids', 'ids of five', 'picks', 'optional picks', 'each picked'])
+@pytest.mark.parametrize('text', [HUGE, f'1 2 {HUGE}', '9999999999-1', '-9999999999--1'])
+def test_a_run_past_what_there_is_is_refused_before_it_is_built(parse, text):
+    tracemalloc.start()
+    try:
+        with pytest.raises(ProtocolError) as error:
+            parse(text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 1e6
+    assert '9999999999' in error.value.message
+
+
+def test_a_run_of_ids_that_is_long_but_can_be_is_still_read():
+    assert len(parse_id_runs('1-200000')) == 200000
+    # many runs, each of them short enough, add up
+    with pytest.raises(ProtocolError, match='more than'):
+        parse_id_runs(' '.join(['1-900000'] * 3))
+
+
+def test_every_list_parser_of_the_module_is_held_to_that():
+    """A parser added to the module is added to the test above."""
+    named = {name for name, each in vars(parsing).items()
+             if callable(each) and not name.startswith('_')
+             and getattr(each, '__module__', '') == parsing.__name__}
+    assert named == {'parse_id_runs', 'parse_picks', 'parse_optional_picks', 'each_picked',
+                     # these build no run: one number for each one typed
+                     'parse_numbers', 'picks_text',
+                     # these read no text: two numbers, whether both are there and which is the larger
+                     'both_ends', 'in_order'}

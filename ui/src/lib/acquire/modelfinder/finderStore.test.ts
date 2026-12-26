@@ -12,8 +12,11 @@ import { createControlServer, type ControlServerOptions } from '$lib/protocol/mo
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { MimoReference } from '$lib/protocol/mimo';
 import type { ChannelRow } from '$lib/protocol/types';
+import { recentModels } from '../model/storedModel.svelte';
 import { AcquireState } from '../store.svelte';
 import { ModelFinderStore } from './finderStore.svelte';
+import { CEILING_FIRST } from './finderVerbs';
+import { ceilingInForce, typedCeilingWords } from './finderWords';
 
 const until = async (cond: () => boolean, ms = 10000) => {
 	const t0 = Date.now();
@@ -73,6 +76,26 @@ describe('the Model Finder store', () => {
 		mf.setup.levels = { ...mf.setup.levels, ladder_db: [-6, 0], ceiling_percent: 90 };
 		await mf.checkSetup();
 		expect(mf.fieldErrors['levels.ceiling_percent'][0]).toMatch(/person/);
+	});
+
+	it('puts the model a run stored among the recent models of every test type, once and by its own folder', async () => {
+		const { acq, mf } = await screen();
+		const kept = new Map<string, string>();
+		const local = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } as unknown as Storage;
+		await applied(mf);
+		await mf.arm();
+		await mf.start();
+		await until(() => mf.now?.state === 'finished');
+		const stored = mf.now!.model!;
+		const again = new ModelFinderStore(acq, { local, checkDelayMs: 0 });
+		recentModels(local).add({ path: '/models/later', name: 'Later' });
+		await again.sync();
+		await again.sync();
+		expect(recentModels(local).list.map((r) => r.path)).toEqual([stored.folder, '/models/later']);
+		expect(recentModels(local).list[0].name).toMatch(/^Bracket/);
+		recentModels(local).add({ path: '/models/later', name: 'Later' });
+		await again.sync();
+		expect(recentModels(local).list[0].path).toBe('/models/later');
 	});
 
 	it('counts the time driven on through a survey, with its frame', async () => {
@@ -177,6 +200,39 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		expect(mf.now?.protections.widened_dips.on).toBe(true);
 		expect(mf.now?.ceiling.percent).toBe(75);
+	});
+
+	it('arms a station that needs one only with a ceiling a person typed, with their name', async () => {
+		const plain = await screen();
+		await applied(plain.mf);
+		expect(plain.mf.actions.arm.enabled).toBe(true); // optional on the simulator
+		const { mf } = await screen({ modelFinderNeedsCeiling: true });
+		await applied(mf);
+		for (const verb of [mf.actions.arm, mf.actions.start]) expect(verb).toMatchObject({ enabled: false, reason: CEILING_FIRST });
+		expect(await mf.arm()).toBe(false);
+		expect(await mf.setCeiling(50, 'why', ' ')).toBe(false);
+		expect(await mf.setCeiling(50, 'why', ' A. Person ')).toBe(true);
+		expect(mf.now?.ceiling.typed?.given).toMatchObject([{ percent: 50, by: 'A. Person', reason: 'why' }]);
+		expect(typedCeilingWords(mf.now!.ceiling)).toBe('Ceiling typed by A. Person: 50% of the highest test. No level was played.');
+		expect(await mf.arm()).toBe(true);
+	});
+
+	it('lowers the typed ceiling in a live run, with a name and a reason, and never raises it', async () => {
+		const { mf } = await screen({ modelFinderNeedsCeiling: true, modelFinderAbruptAt: 1 });
+		await applied(mf);
+		await mf.setCeiling(50, 'why', 'A. Person');
+		expect(mf.lowering.visible).toBe(false); // before the run is armed it is typed on the Levels tab
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.lowering).toMatchObject({ visible: true, enabled: true });
+		for (const [to, why, name] of [[50, 'why', 'A. Person'], [60, 'why', 'A. Person'], [NaN, 'why', 'A. Person'], [40, ' ', 'A. Person'], [40, 'why', ' ']] as const) expect(await mf.lowerCeiling(to, why, name)).toBe(false);
+		expect(mf.refusal).toBeNull(); // none was sent
+		expect(await mf.lowerCeiling(40, ' The fixture rattles. ', ' A. Person ')).toBe(true);
+		expect(mf.now?.ceiling.typed?.given.at(-1)).toMatchObject({ percent: 40, by: 'A. Person', reason: 'The fixture rattles.' });
+		expect(ceilingInForce(mf.now!.ceiling)).toBe(40);
+		expect(await mf.lowerCeiling(45, 'why', 'A. Person')).toBe(false);
+		await mf.abort();
+		expect(mf.lowering.visible).toBe(false);
 	});
 
 	it('refuses an agent by name what only a person may do', async () => {

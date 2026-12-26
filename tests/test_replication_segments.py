@@ -355,7 +355,7 @@ def test_samples_that_are_not_numbers_are_refused():
     dead[x.size // 2:] = np.nan
     with pytest.raises(ValueError, match='control holds 4096 samples'):
         judge_segments(x, dead, 1024.0, [(0.0, 8.0, 'stationary')])
-    with pytest.raises(ValueError, match='reference holds 1 samples'):
+    with pytest.raises(ValueError, match='reference holds 1 sample that is not a number'):
         judge_segments(np.r_[x[:-1], np.inf], x, 1024.0,
                        [(0.0, 8.0, 'stationary')])
 

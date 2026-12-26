@@ -50,7 +50,7 @@
 		const file = await acq.usePlant({
 			source: chosenSource,
 			table: chosenTable,
-			force_per_volt: Number(force),
+			force_per_volt: `${Number(force)} ${forceUnit}`,
 			maximum: Number(maximum) > 0 ? Number(maximum) : 0
 		});
 		if (file) said = `${file.name}: ${file.summary}.`;

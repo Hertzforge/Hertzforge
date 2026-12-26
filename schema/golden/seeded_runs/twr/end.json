@@ -1,5 +1,5 @@
 {
-  "run_uid": "20261114-213512-eb039b76",
+  "run_uid": "20261225-233957-fd71a289",
   "end": {
     "outcome": "completed",
     "message": "The playback schedule finished: 1 play at full level.",
@@ -9,7 +9,7 @@
     "frames_done": null,
     "trip": null
   },
-  "at_unix": 1794692112.488891,
+  "at_unix": 1798241997.280351,
   "station_frames": 0,
   "summary": {
     "plays": 9,
@@ -17,6 +17,88 @@
     "law_calls": 0,
     "level_db": 0.0,
     "t_s": 6.625
+  },
+  "outcome": {
+    "module": "twr",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "The playback schedule finished: 1 play at full level.",
+    "duration_s": 6.625,
+    "full_level_s": 3.125,
+    "all_within": true,
+    "judged_on": "the last play at full level, the result the test ended with (results plays); the plays at full level before it in detail earlier_plays",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "plays",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": {
+          "gate_rms_error_pct": 5.5
+        },
+        "worst": [
+          {
+            "play": 8,
+            "kind": "playback",
+            "gated": true,
+            "tripped": null,
+            "rms_error_pct": 2,
+            "peak_error_pct": 4,
+            "spectral_error_db": 0.1
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "playback_plays": 1,
+      "earlier_plays": {
+        "plays": 4,
+        "within": 1,
+        "listed": [
+          {
+            "play": 7,
+            "kind": "iteration",
+            "gated": true,
+            "tripped": null,
+            "rms_error_pct": 3.13,
+            "peak_error_pct": 6.25,
+            "spectral_error_db": 0.16
+          },
+          {
+            "play": 6,
+            "kind": "iteration",
+            "gated": false,
+            "tripped": null,
+            "rms_error_pct": 6.25,
+            "peak_error_pct": 12.5,
+            "spectral_error_db": 0.31
+          },
+          {
+            "play": 5,
+            "kind": "iteration",
+            "gated": false,
+            "tripped": null,
+            "rms_error_pct": 12.5,
+            "peak_error_pct": 25,
+            "spectral_error_db": 0.63
+          },
+          {
+            "play": 4,
+            "kind": "iteration",
+            "gated": false,
+            "tripped": null,
+            "rms_error_pct": 25,
+            "peak_error_pct": 50,
+            "spectral_error_db": 1.25
+          }
+        ]
+      }
+    }
   },
   "streams": {}
 }

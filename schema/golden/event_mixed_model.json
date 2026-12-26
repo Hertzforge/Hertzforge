@@ -132,7 +132,7 @@
     "identification_s": 102,
     "check_burst_s": 54,
     "default_mode": "step",
-    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s. What step is for is a verdict on the test article before the test: the run also holds for the check, so it may start no sooner."
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in Step takes about 54 s. What Step is for is a verdict on the test article before the test: the run also holds for the check, so it may start no sooner."
    },
    "burst": {
     "seconds": 54,

@@ -51,7 +51,7 @@ fn config() -> Value {
         "pulse": {"shape": "half_sine", "amplitude_g": 20, "duration_ms": 11},
         "acquisition": {"fs_hz": 20480},
         "schedule": {"mode": "manual", "levels_db": [-12, 0], "pulses": [1]},
-        "identification": {"duration_s": 0.5},
+        "identification": {"duration_s": 0.5, "nfft": 2048},
         "limits": {"drive_vpk_ceiling": 0.5, "drive_vpk_abort": 0.8}
     })
 }

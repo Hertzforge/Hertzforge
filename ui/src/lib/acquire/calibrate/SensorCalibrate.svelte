@@ -10,6 +10,8 @@
 	 * diagram, and shows each point as it comes in, the response and the results in words and shapes
 	 * (never by colour alone).
 	 */
+	import UseStationName from '$lib/shell/UseStationName.svelte';
+	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { MARKER_ORDER } from '$lib/viz/roles';
@@ -115,6 +117,7 @@
 			<p class="aq-small aq-muted" data-testid="sensor-mode-summary">{SENSOR_MODE_WORDS[d.mode].summary}</p>
 			<div class="fields">
 				{@render field('Operator', 'operator')}
+				<UseStationName value={sc.draft.operator} onuse={(name) => (sc.draft.operator = name)} />
 				{@render field('Ambient, °C', 'ambient_c', { numeric: true })}
 				{@render field('Shaker and Amplifier', 'shaker', { hint: 'As the record names them' })}
 			</div>
@@ -289,7 +292,7 @@
 		{#if run.plan && !ended}
 			<section class="aq-panel" aria-labelledby="sc-plan-title" data-testid="sensor-plan">
 				<details open={run.state === 'configured'}>
-					<summary><h2 id="sc-plan-title" class="inline">The Plan</h2> <span class="aq-sub">{run.plan.steps.length} steps{run.plan.swap_hz.length ? `; the cables swapped at ${run.plan.swap_hz.map(hzWords).join(', ')}` : ''}.</span></summary>
+					<summary><h2 id="sc-plan-title" class="inline">The Plan</h2> <span class="aq-sub">{counted(run.plan.steps.length, 'step')}{run.plan.swap_hz.length ? `; the cables swapped at ${run.plan.swap_hz.map(hzWords).join(', ')}` : ''}.</span></summary>
 					<ol class="steps">{#each run.plan.steps as s, i (i)}<li class:done={i < run.step} class:here={i === run.step}>{#if i === run.step}<span class="aq-small">Now: </span>{/if}{stepWords(s)}</li>{/each}</ol>
 					{#if run.plan.notes.length}<ul class="notes">{#each run.plan.notes as n, i (i)}<li>{n}</li>{/each}</ul>{/if}
 				</details>

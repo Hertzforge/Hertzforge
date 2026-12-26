@@ -45,7 +45,7 @@
 				<div class="plot" data-testid="mf-live-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} showTitle minHeight={190} wheelNeedsKey scaleToggle scaleOf="model_finder_live" /></div>
 			{:else}<p class="line muted wait">The running response is shown once its first frame is measured.</p>{/if}
 			{#if live?.worst}<p class="line" data-testid="mf-now-worst">Nearest to a limit now: {name(live.worst.channel)}, {overWords(live.worst.over_db)} at {live.worst.hz.toFixed(0)} Hz.</p>{/if}
-			{#if p?.highest}<p class="line muted" data-testid="mf-now-nearest">{nearestCut(p.highest, name)}</p>{/if}
+			{#if p?.highest}<p class="line muted" data-testid="mf-now-nearest">{nearestCut(p.highest, name, true)}</p>{/if}
 		{/if}
 		{#if said}
 			<div class="wide">

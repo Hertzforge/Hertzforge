@@ -54,6 +54,47 @@ export function snappedRange(lo: number, hi: number): [number, number] {
 	return [a, b];
 }
 
+/** The x a plot is at when all of it is at one, to within rounding (a tone that dwells); null for a plot with a length. */
+export function oneX(xs: ArrayLike<number> | undefined): number | null {
+	if (!xs?.length) return null;
+	const [a, b] = [xs[0], xs[xs.length - 1]];
+	return Number.isFinite(a) && Number.isFinite(b) && a > 0 && Math.abs(b - a) <= 1e-4 * a ? a : null;
+}
+
+/** Decades under a plot's highest value that its log axis opens on: below them a measured spectrum is its noise. */
+export const OPEN_DECADES = 6;
+/** The share of a curve's points that may lie under the axis it opens on, and by how much more than this factor. */
+const STRAY_SHARE = 0.02;
+const STRAY_FACTOR = 10;
+/** And by how much under a curve's middle value they lie: a band-limited record's levels outside its band. */
+const UNDER_MIDDLE = 1e3;
+/** A curve of fewer points than this has none to call stray. */
+const FEW_POINTS = 20;
+
+/**
+ * Where a log axis opens at its foot. The few points far under the rest of a curve (the line at zero
+ * frequency, a filter's stop band) would squeeze the band the data is in flat, so they are left under
+ * the axis; a curve in `whole` (a reference, a limit) is in view down to its lowest, but for a measured one with the
+ * same far points. Null when nothing is left out.
+ */
+export function openingFoot(curves: readonly ArrayLike<number | null>[], whole: readonly ArrayLike<number | null>[], decades = OPEN_DECADES): number | null {
+	// a stage holds a million points: an even sample of them places its foot as well
+	const sampled = (col: ArrayLike<number | null>) => (col.length <= 40000 ? Array.from(col) : Array.from({ length: 20000 }, (_, i) => col[Math.floor((i * col.length) / 20000)]));
+	const usable = (col: ArrayLike<number | null>) => sampled(col).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+	const drawn = curves.map(usable).filter((c) => c.length);
+	const kept = whole.map(usable).filter((c) => c.length);
+	if (!drawn.length) return null;
+	const top = Math.max(...drawn.map((c) => c[c.length - 1]), ...kept.map((c) => c[c.length - 1]));
+	const footOf = (c: number[]) => {
+		if (c.length < FEW_POINTS) return Math.max(c[0], Math.min(top / 10 ** decades, c[c.length - 1]));
+		const stray = c[Math.floor(c.length * STRAY_SHARE)];
+		return Math.max(stray > c[0] * STRAY_FACTOR ? stray : c[0], c[Math.floor(c.length / 2)] / UNDER_MIDDLE, Math.min(top / 10 ** decades, c[c.length - 1]));
+	};
+	// a measured floor can come as the reference: one that falls further than an axis opens on has the same skirts as a record
+	const foot = Math.min(...drawn.map(footOf), ...kept.map((c) => (c.length < FEW_POINTS || c[0] >= c[c.length - 1] / 10 ** decades ? c[0] : footOf(c))));
+	return foot > Math.min(...drawn.map((c) => c[0])) * STRAY_FACTOR ? foot : null;
+}
+
 /**
  * The columns, one a series, a plot's y range is set from: each series still on the plot, less one
  * the service sends with `autoscale: false`. That is a model's prediction, drawn on the range its

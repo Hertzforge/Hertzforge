@@ -20,7 +20,7 @@ import {
 	surfaceIndex,
 	unfraction,
 	wallTriangles,
-	zoneTriangles, regionHandles, handleStrokes, levelAt, shownLabels, type ScreenLabel } from './waterfall';
+	zoneTriangles, zoneEdge, EDGE_DASHES, regionHandles, handleStrokes, levelAt, clearBelow, underBar, shownLabels, type ScreenLabel } from './waterfall';
 
 describe('segmentIndex', () => {
 	const offsets = [0, 4, 8];
@@ -190,6 +190,21 @@ describe('stages', () => {
 		expect(Math.max(...between.filter((_v, i) => i % 3 === 2))).toBeCloseTo(0.4 * STAGE.z);
 	});
 
+	it('draws the limit a zone starts at as a broken line: dashes for an alarm, dots for an abort', () => {
+		const zone = { station: 0, x: [0, 10], inner: [0.5, 0.5] };
+		const lengths = (which: 'warning' | 'abort') => {
+			const p = zoneEdge(zone, map, EDGE_DASHES[which]);
+			return Array.from({ length: p.length / 6 }, (_, i) => p[6 * i + 3] - p[6 * i]);
+		};
+		const dashes = lengths('warning');
+		const dots = lengths('abort');
+		expect(Math.max(...dashes)).toBeCloseTo(EDGE_DASHES.warning[0], 6);
+		expect(Math.max(...dots)).toBeCloseTo(EDGE_DASHES.abort[0], 6);
+		expect(dots.length).toBeGreaterThan(2 * dashes.length);
+		// a broken line, not a whole one
+		expect(dashes.reduce((a, b) => a + b, 0)).toBeLessThan(0.7 * STAGE.x);
+	});
+
 	it('draws a rectangle across each bin past the limit, and skips a gap', () => {
 		const hits = exceedTriangles({ station: 2, side: 'upper', x0: [1, 3], x1: [2, 4], z: [0.5, NaN] }, map);
 		expect(hits).toHaveLength(18);
@@ -306,5 +321,20 @@ describe('the level axis', () => {
 		const at = (sx: number, thinned: ScreenLabel['thinned'], front = true) => ending(sx, 0, thinned, 2, front);
 		const labels = [at(0, 'rec'), at(5, 'rec'), at(20, 'rec'), at(30, 'z'), at(35, 'z'), at(5, null), at(6, null), at(40, 'rec', false)];
 		expect(shownLabels(labels)).toEqual([true, false, true, true, false, true, true, false]);
+	});
+});
+
+describe('the title of an axis on the stage', () => {
+	it('is left out where the toolbar lies over it', () => {
+		const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+		expect(underBar(box(100, 60, 170, 74), box(10, 10, 400, 70))).toBe(true);
+		expect(underBar(box(100, 72, 170, 86), box(10, 10, 400, 70))).toBe(false);
+	});
+
+	it('goes down past the ticks it lies over, and stays where it is clear of them', () => {
+		const box = (left: number, top: number) => ({ left, top, right: left + 30, bottom: top + 12 });
+		expect(clearBelow(box(100, 50), [box(0, 40), box(200, 60)])).toBe(0);
+		expect(clearBelow(box(100, 50), [box(90, 45)])).toBe(9);
+		expect(clearBelow(box(100, 50), [box(120, 60), box(90, 45)]), 'moved off one it lies over the next').toBe(24);
 	});
 });

@@ -8,6 +8,8 @@
 	 * the review to an agent. This screen sets the run up, shows the step the run waits on, and shows
 	 * each point's result in words and a shape (never by colour alone).
 	 */
+	import UseStationName from '$lib/shell/UseStationName.svelte';
+	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { onMount } from 'svelte';
 	import {
@@ -132,7 +134,7 @@
 				<p class="aq-small aq-muted" data-testid="calibrate-mode-summary">{MODE_WORDS[cal.draft.mode].summary}</p>
 				<div class="fields">
 					<label class="fld"><span class="lbl">Reference Meter</span><input class="field" data-testid="calibrate-meter" bind:value={cal.draft.meter} placeholder="An instrument of the station; blank on the simulator" /></label>
-					<label class="fld"><span class="lbl">Operator</span><input class="field" data-testid="calibrate-operator" bind:value={cal.draft.operator} /></label>
+					<label class="fld"><span class="lbl">Operator</span><input class="field" data-testid="calibrate-operator" bind:value={cal.draft.operator} /><UseStationName value={cal.draft.operator} onuse={(name) => (cal.draft.operator = name)} /></label>
 					<label class="fld"><span class="lbl">Source Output</span><input class="field" data-testid="calibrate-source" bind:value={cal.draft.source} placeholder="device/channel; the first output if blank" /></label>
 					<label class="fld"><span class="lbl">Ambient, °C</span><input class="field" inputmode="decimal" data-testid="calibrate-ambient" bind:value={cal.draft.ambient_c} /></label>
 					<label class="fld"><span class="lbl">Warm-Up, min</span><input class="field" inputmode="decimal" data-testid="calibrate-warmup" bind:value={cal.draft.warm_up_min} /></label>
@@ -147,7 +149,7 @@
 
 			{#if cal.plan}
 				<section class="aq-panel" aria-labelledby="cal-plan-title" data-testid="calibrate-plan-view">
-					<div class="aq-head"><h2 id="cal-plan-title">The Plan</h2><span class="aq-sub">{cal.plan.plan.steps.length} steps on {cal.plan.station.outputs.length} outputs and {cal.plan.station.inputs.length} inputs; meter {meterName(cal.plan.meter.identity)}.</span></div>
+					<div class="aq-head"><h2 id="cal-plan-title">The Plan</h2><span class="aq-sub">{counted(cal.plan.plan.steps.length, 'step')} on {counted(cal.plan.station.outputs.length, 'output')} and {counted(cal.plan.station.inputs.length, 'input')}; meter {meterName(cal.plan.meter.identity)}.</span></div>
 					{#if cal.plan.plan.missing_specs.length}<p class="aq-small">No specification file for {cal.plan.plan.missing_specs.join(', ')}: you will enter its limits.</p>{/if}
 					<ul class="notes">{#each [...cal.plan.notes] as n, i (i)}<li>{n}</li>{/each}</ul>
 				</section>

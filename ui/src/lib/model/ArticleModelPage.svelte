@@ -17,7 +17,7 @@
 	import type { ArticleModelStore } from './articleModelStore.svelte';
 	import ModelDirections from './ModelDirections.svelte';
 	import ModelLedger from './ModelLedger.svelte';
-	import { changeWords, curveLook, dbWords, levelKind, padded, testWords, timeWords, trackLook, trackView, type TrackOf } from './modelWords';
+	import { changeWords, curveLook, DAMPING_AS_READ, dbWords, fromZero, levelKind, padded, testWords, timeWords, trackLook, trackView, wholeWords, type TrackOf } from './modelWords';
 
 	interface Props {
 		store: ArticleModelStore;
@@ -127,6 +127,8 @@
 					<p class="say strong">{climb.abrupt_words}</p>
 				{/if}
 				<p class="say">{climb.ended_words}</p>
+				{#if climb.typed_words}<p class="say" data-testid="model-typed-ceiling">{climb.typed_words}</p>{/if}
+				{#if climb.means}<p class="sub" data-testid="model-means">{climb.means}</p>{/if}
 				{#if climb.left_out.length}<div class="survey" data-testid="model-left-out"><FinderMark mark="warn" word="Not Finished, Left Out" />{#each climb.left_out as words, i (i)}<p class="say">{words.replace(/^Not finished, left out: ([a-z])/, (_, c) => c.toUpperCase())}</p>{/each}<p class="sub">The model has no reading of it.</p></div>{/if}
 				{#if climb.abrupt.length || climb.notes.length}
 					<ul class="said">
@@ -157,7 +159,7 @@
 						<p class="sub" data-testid="model-levels-note">Level 0 is the survey. Each level is named by the response it reached against the highest test; the run screen names the same levels by what was asked, in dB from the run's ceiling.</p>
 						{#if store.overlayError}<p class="say" role="alert">{store.overlayError}</p>{/if}
 						{#each plots as view, i (i)}
-							<div class="plot" class:first={i === 0} style:height="{(i === 0 ? 330 : 230) + 20 * Math.max(0, Math.ceil(overlay.levels.length / 3) - 2)}px" data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" wheelNeedsKey scope="article_model" /></div>
+							<div class="plot" class:first={i === 0} style:height="{(i === 0 ? 350 : 230) + 20 * Math.max(0, Math.ceil(overlay.levels.length / 3) - 2)}px" data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={120} scaleToggle={i === 0} scaleOf="article_model" wheelNeedsKey scope="article_model" /></div>
 						{/each}
 						<ul class="notes">
 							{#if plots.length < 3}<li>This gauge has no stored autospectrum, so its coherence is not known.</li>{/if}
@@ -185,23 +187,24 @@
 						<p class="say" data-testid="model-none-found">No resonance was found at any level that was searched.</p>
 					{:else}
 						{#if tracks}
-							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={padded(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
-							<p class="sub">Each line is one resonance, its change from the quietest level it was found at. The markers are the levels.</p>
-						{:else}<p class="say">No resonance was found at two levels, so there is no change to draw.</p>{/if}
+							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={(of === 'damping' ? fromZero : padded)(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
+							<p class="sub">Each line is one resonance, {of === 'damping' ? 'its damping as read at each level' : 'its change from the quietest level it was found at'}. The markers are the levels. {of === 'damping' ? '' : wholeWords(parts.resonances.tracks)}</p>
+						{:else}<p class="say">No resonance was found at two levels, so there is nothing to draw against level.</p>{/if}
 						<div class="scroll">
 							<table class="mt" data-testid="model-resonances">
-								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Damping (%)</th><th class="r">Damping Change (Percentage Points)</th></tr></thead>
+								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Smallest Change Told</th><th class="r">Damping (%)</th></tr></thead>
 								<tbody>
 									{#each parts.resonances.tracks as t (t.mode)}
 										{#each t.points as p, i (p.level)}
 											{@const c = changeWords(p.change)}
-											<tr>{#if i === 0}<td rowspan={t.points.length + t.missing.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td><td class="r">{c.z}</td></tr>
+											<tr>{#if i === 0}<td rowspan={t.points.length + t.missing.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{c.least}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td></tr>
 										{/each}
 										{#each missingAt(t.missing) as l (l.level)}<tr data-testid="model-mode-missing"><td>{l.level}</td><td>{dbWords(l.reached_db)}</td><td colspan="4">Not found at this level</td></tr>{/each}
 									{/each}
 								</tbody>
 							</table>
 						</div>
+						<p class="sub">{DAMPING_AS_READ}</p>
 						{#if unread.length}<p class="sub">No resonance table was made at {levelList(unread)}.</p>{/if}
 						{#if empty.length}<p class="sub">No resonance was found at {levelList(empty)}.</p>{/if}
 					{/if}

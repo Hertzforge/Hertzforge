@@ -99,7 +99,7 @@ The record the tool writes into the reference file:
 - Hunter, Cross and Nelson (2018): a field SDM computed from Fourier spectra is positive
   semi-definite, but noisy, modified or enveloped data easily is not; the eigenvalue clamp repair.
 - Smallwood (1998): the specification form of autospectra, coherence and phase.
-- Jacobs et al. (2016): methods for deriving a laboratory input from field responses, compared on
-  predicted error.
+- Ross, Jacobs, Tipton, Nelson, Cross, Hunter and Harvie, IMAC XXXV: methods for deriving a
+  laboratory input from field responses, compared on predicted error.
 - Higham (1988): the nearest positive semi-definite matrix in the Frobenius norm clamps the
   negative eigenvalues to zero.

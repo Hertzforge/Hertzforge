@@ -17,8 +17,15 @@ afterwards; the report itself is drawn again by the Report workspace.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
+from hertzforge.core import acts
+from hertzforge.core.brought_in import says, waits
+from hertzforge.core.derivation import DerivationRecord
+from hertzforge.core.ranges import low_to_high
+
+from . import acting
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .protocol import core_refusals, refused, refusing
@@ -192,13 +199,15 @@ def report_requirement(project: Any, params: dict[str, Any]) -> list[dict]:
 # ---- the findings register ---------------------------------------------------------
 
 FINDING_COLUMNS = ('Number', 'Kind', 'Run', 'Channel', 'Band', 'Status', 'Fact', 'Cause',
-                   'Effect', 'Approval or disposition', 'Owes', 'Draft')
+                   'Effect', 'Approval or disposition', 'Owes', 'Draft', 'Who Did It')
 
 
 def _register(project: Any, report: str) -> list[dict]:
     """The findings register, a row per finding with
-    the parts it owes and its draft, and the findings a run log offers
-    beside it (`report.findings.register`, `log_drafts`)."""
+    the parts it owes, its draft and who accepted, discarded or wrote
+    what, and the findings a run log offers beside it
+    (`report.findings.register`, `log_drafts`) or offered and were
+    discarded (`log_discards`)."""
     from hertzforge.core import findings as core
     from hertzforge.report import findings
 
@@ -210,9 +219,10 @@ def _register(project: Any, report: str) -> list[dict]:
                 for part in core.owed(entry)]
         draft = entry['draft']
         rows.append([entry['number'], entry['kind'], entry['run'], entry['channel'],
-                     f'{band[0]:g} to {band[1]:g} Hz' if band else '', entry['status'],
+                     f'{low_to_high(band[0], band[1]):g} Hz' if band else '', entry['status'],
                      entry['fact'], entry['cause'], entry['effect'], entry['approval'],
-                     ', '.join(owed), f'{draft["text"]} ({draft["source"]})' if draft else ''])
+                     ', '.join(owed), f'{draft["text"]} ({draft["source"]})' if draft else '',
+                     '. '.join(_who_did(entry))])
     out = [v.table(f'Findings register of {report}', FINDING_COLUMNS, rows)]
     offered = findings.log_drafts(held)
     if offered:
@@ -220,7 +230,59 @@ def _register(project: Any, report: str) -> list[dict]:
                            ('Number', 'Kind', 'Run', 'Fact', 'Source'),
                            [[draft['number'], draft['kind'], str(draft.get('run', '')),
                              draft['fact'], draft['source']] for draft in offered]))
+    discarded = findings.log_discards(held)
+    if discarded:
+        out.append(v.table(f'Offered from the run log and discarded ({report})',
+                           ('Number', 'Kind', 'Run', 'Fact', 'Source', 'Who Did It'),
+                           [[draft['number'], draft['kind'], str(draft.get('run', '')),
+                             draft['fact'], draft['source'],
+                             '. '.join(acts.line('Discarded', each) for each in draft['acts'])]
+                            for draft in discarded]))
     return out
+
+
+def _who_did(entry: Mapping[str, Any]) -> list[str]:
+    """Who did what to a finding, a line each, and what nobody is on record for."""
+    from hertzforge.core import findings as core
+
+    missing = core.not_recorded(entry)
+    return core.who_did(entry) + ([f'Not recorded: {"; ".join(missing)}'] if missing else [])
+
+
+def _on_record(project: Any, name: str) -> list[dict]:
+    """Who accepted, discarded, removed, wrote or named what in a report, and who edited it, as a
+    reading; nothing for a report with none of it."""
+    from hertzforge.report import findings, flash, identity
+    from hertzforge.report.features import enabled
+    from hertzforge.report.runs import who_accepted
+
+    report = project[name]
+    rows = [v.row(entry['number'], line, None, 'info') for entry in findings.register(report)
+            for line in _who_did(entry)]
+    rows += [v.row('Run log', line, None, 'info') for line in findings.discards_said(report)]
+    if who_accepted(report):
+        rows.append(v.row('Chronology', who_accepted(report), None, 'info'))
+    rows += [v.row('Findings', line, None, 'info') for line in findings.removals_said(report)]
+    rows += [v.row('Authorized by', line, None, 'info') for line in identity.named(report)]
+    if identity.amended_by(report):
+        rows.append(v.row('Amendment', identity.amended_by(report), None, 'info'))
+    if flash.FEATURE in enabled(report):
+        rows += [v.row('Flash report', line, None, 'info')
+                 for line in (*flash.entered_by(report), flash.not_recorded(report)) if line]
+    rows += [v.row('Report editor', line, None, 'info') for line in identity.edits(report)]
+    if rows and waits(report):
+        rows.insert(0, v.row('Import', says(report), None, 'warn'))
+    return [v.reading(f'Who did what in {name}', rows)] if rows else []
+
+
+def _since_issue(project: Any, name: str) -> list[dict]:
+    """For an issued report acted on since: that it stands as issued, what was recorded, and
+    that its page changes only through an amendment. Said with the act, and by the check."""
+    from hertzforge.report.identity import since_issue
+
+    said = since_issue(project[name])
+    return [v.reading(f'{name} is issued', [v.row('Issued report', said, None, 'info')])
+            ] if said else []
 
 
 FINDING_STATUS = Param('status', 'Status', 'enum', default='unchanged', options=(
@@ -248,11 +310,17 @@ def report_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['remove']:
         if number is None:
             raise refused('name the finding to remove, such as D-1')
-        refusing(project.report_finding, name, number, remove=True)
+        refusing(project.report_finding, name, number, remove=True, by=acting.who())
+        from hertzforge.report.findings import removals_said
+
+        return [*_register(project, name),
+                v.reading('Who removed it', [v.row(number, removals_said(project[name])[-1], None,
+                                                   'info')]),
+                *_since_issue(project, name)]
     else:
         refusing(project.report_finding, name, number,
-              kind=None if number else params['kind'], **fields)
-    return _register(project, name)
+              kind=None if number else params['kind'], by=acting.who(), **fields)
+    return [*_register(project, name), *_since_issue(project, name)]
 
 
 def draft_finding_fact(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -305,27 +373,63 @@ def draft_findings_from_run_log(project: Any, params: dict[str, Any]) -> list[di
             *_register(project, name)]
 
 
+def _names_in(held: Any) -> Iterator[str]:
+    """Every text anywhere in a report's blocks, and what an open slot stands for."""
+    if isinstance(held, str):
+        yield held
+    elif isinstance(held, Mapping):
+        for each in held.values():
+            yield from _names_in(each)
+    elif isinstance(held, (list, tuple)):
+        for each in held:
+            yield from _names_in(each)
+
+
+def _a_persons_to_accept(project: Any, name: str, what: str, runs: Sequence[str] = ()) -> None:
+    """Refuse an agent that accepts or discards `what` in a report that draws on a derivation: on
+    its record or on anything it rests on. `runs` are what is accepted besides rests on."""
+    agent = acting.agent()
+    if agent is None:
+        return
+    texts = {*_names_in(vars(project[name])), *runs}
+    drawn = {each for each, obj in project.items()
+             if each in texts or f'@any:{type(obj).__name__}' in texts}
+    for held, record in project.items():
+        if not isinstance(record, DerivationRecord):
+            continue
+        shared = drawn & {held, *record.rests_on()}
+        if shared:
+            raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
+                          f'so accepting or discarding {what} is a person\'s act; agent '
+                          f'"{agent}" may not, and may say what it recommends', 'person_only')
+
+
 def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.accept_finding`: accept or discard a draft: the fact
     drafted on a finding (`Project.report_finding` with accept or
     discard) or a finding a run log offered
     (`Project.accept_logged_finding`), which accepting enters in the
-    register. A fact typed here is the draft as edited."""
+    register. A fact typed here is the draft as edited. Who did it, a
+    person or an agent by name and level, is kept in the report and in
+    the journal's line."""
     name = params['report']
     number = _words(params['number'])
     if not number:
         raise refused('name the finding whose draft to accept or discard, such as D-1')
+    _a_persons_to_accept(project, name, f'the draft of {number}')
     fact = _words(params['fact']) or None
     discard = params['decision'] == 'discard'
     if discard and fact is not None:
         raise refused(f'{number}: a discarded draft takes no fact')
     if params['offered'] == 'run_log':
-        refusing(project.accept_logged_finding, name, number, fact=fact, discard=discard)
+        refusing(project.accept_logged_finding, name, number, fact=fact, discard=discard,
+                 by=acting.who())
     elif discard:
-        refusing(project.report_finding, name, number, discard=True)
+        refusing(project.report_finding, name, number, discard=True, by=acting.who())
     else:
-        refusing(project.report_finding, name, number, fact=fact, accept=True)
-    return _register(project, name)
+        refusing(project.report_finding, name, number, fact=fact, accept=True,
+                 by=acting.who())
+    return [*_register(project, name), *_since_issue(project, name)]
 
 
 # ---- check blocks and the report check ---------------------------------------------
@@ -388,13 +492,15 @@ def report_check_block(project: Any, params: dict[str, Any]) -> list[dict]:
 def report_check(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.report_check`: what a report still owes before it is
     issued, a line per section (`Project.report_check`, what Export
-    lists); the flash report's owed lines with that feature on."""
+    lists); the flash report's owed lines with that feature on. Then who
+    accepted, discarded or wrote its findings and its chronology."""
     name = params['report']
     lines = refusing(project.report_check, name)
     rows = ([v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in lines]
             or [v.row('Owed', 'nothing: every section says something', None, 'pass')])
-    return [v.reading(f'What {name} still owes', rows)]
+    return [v.reading(f'What {name} still owes', rows), *_since_issue(project, name),
+            *_on_record(project, name)]
 
 
 # ---- test dates and calibration ----------------------------------------------------
@@ -557,12 +663,19 @@ def report_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
 def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.accept_chronology`: make the drafted chronology the
     report's Chronology section, as drafted or as edited here
-    (`Project.accept_chronology`, Accept Draft)."""
+    (`Project.accept_chronology`, Accept Draft), with who accepted it."""
+    from hertzforge.report.runs import histories, who_accepted
     from hertzforge.report.skeleton import words
 
     name = params['report']
-    refusing(project.accept_chronology, name, _words(params['text']) or None)
-    return _markdown(f'Chronology of {name}', words(project[name], 'chronology'))
+    # every record of the project is a run of it
+    _a_persons_to_accept(project, name, 'its chronology', histories(project))
+    refusing(project.accept_chronology, name, _words(params['text']) or None,
+             by=acting.who())
+    return [*_markdown(f'Chronology of {name}', words(project[name], 'chronology')),
+            v.reading('Who accepted it',
+                      [v.row('Chronology', who_accepted(project[name]), None, 'info')]),
+            *_since_issue(project, name)]
 
 
 # ---- the flash report --------------------------------------------------------------
@@ -576,7 +689,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     what happens next, the report date and the opinions, each 'who:
     what was said'. A part left empty is left as it is. What the page
     still owes follows (`Project.report_check`)."""
-    from hertzforge.report.flash import LABELS, held
+    from hertzforge.report.flash import LABELS, entered_by, held
 
     name = params['report']
     opinions = None
@@ -589,13 +702,15 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
             opinions.append((by.strip(), text.strip()))
     refusing(project.report_flash, name,
           **{key: _words(params[key]) for key in LABELS if _words(params[key])},
-          opinions=opinions, opinions_none=OPINIONS_NONE[params['opinions_none']])
+          opinions=opinions, opinions_none=OPINIONS_NONE[params['opinions_none']],
+          by=acting.who())
     page = held(project[name])
     rows = [v.row(label, page[key], None, 'info') for key, label in LABELS.items() if key in page]
     rows += [v.row(f'Opinion, {opinion["by"]}', opinion['text'], None, 'info')
              for opinion in page.get('opinions', [])]
     if page.get('opinions_none'):
         rows.append(v.row('Opinions', 'none given', None, 'info'))
+    rows += [v.row('Who entered it', line, None, 'info') for line in entered_by(project[name])]
     rows += [v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in refusing(project.report_check, name)]
     return [v.reading(f'Flash report {name}', rows)]
@@ -675,7 +790,7 @@ def export_report_template(project: Any, params: dict[str, Any]) -> list[dict]:
     if Path(path).parent == folder:
         folder.mkdir(parents=True, exist_ok=True)
     refusing(project.export, name, path)
-    rows = [v.row('Saved', path, None, 'pass'),
+    rows = [v.row('Saved', path, None, 'info'),
             v.row('Generate Report', 'offers it as ' + Path(path).name[:-len(SUFFIX)]
                   if Path(path).parent == folder
                   else 'opens it by its path; it is not in the templates folder', None, 'info')]
@@ -694,7 +809,7 @@ def generate_from_template(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'name a saved template ({saved}) or a .hftemplate file')
     made = refusing(project.generate_report, template, name=_words(params['name']) or 'Report')
     report = project[made]
-    rows = [v.row('Report', made, None, 'pass'),
+    rows = [v.row('Report', made, None, 'info'),
             v.row('Blocks', float(report.num_blocks), None, 'info'),
             v.row('Unbound blocks', float(len(report.unbound(project))), None,
                   'warn' if report.unbound(project) else 'info')]
@@ -841,7 +956,7 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
     margins and its identification block while the report feature
     `report_identity` is on; then what is still missing before it can be
     issued. People authorized are comma-separated."""
-    from hertzforge.report.identity import FIELDS, missing, value
+    from hertzforge.report.identity import FIELDS, missing, named, value
 
     name = params['source']
     report = project[name]
@@ -853,11 +968,12 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
         else:
             fields[field.key] = given
     with core_refusals():
-        project.report_identity(name, **fields)
+        project.report_identity(name, by=acting.who(), **fields)
     rows = [v.row(field.label, ', '.join(value(report, field.key))
                   if field.key == 'authorized' else value(report, field.key) or 'not entered',
                   None, 'info' if value(report, field.key) or not field.required else 'warn')
             for field in FIELDS]
+    rows += [v.row('Who named them', line, None, 'info') for line in named(report)]
     owed = missing(report)
     rows.append(v.row('Status', value(report, 'status'), None, 'info'))
     rows.append(v.row('Before issue', 'every required field entered' if not owed
@@ -871,19 +987,20 @@ def amend_report(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.amend_report`): the change, where it is, what it said, what
     it says now and why, under a new revision (and a number of its own
     when given). The amendment is then issued like any report."""
-    from hertzforge.report.identity import record, value
+    from hertzforge.report.identity import amended_by, record, value
 
     name = params['source']
     change = {key: params[key].strip() for key in ('where', 'was', 'now', 'reason')
               if params[key].strip()}
     with core_refusals():
         project.amend_report(name, [change], revision=params['revision'].strip(),
-                             number=params['number'].strip() or None)
+                             number=params['number'].strip() or None, by=acting.who())
     report = project[name]
     rows = [v.row('Status', value(report, 'status'), None, 'info'),
             v.row('Revision', value(report, 'revision'), None, 'info'),
             v.row('Issues recorded', float(len(record(report))), '', 'info')]
     rows += [v.row(f'Change, {part}', text, None, 'info') for part, text in change.items()]
+    rows.append(v.row('Who made it', amended_by(report), None, 'info'))
     return [v.reading(f'Amendment of {name}', rows)]
 
 
@@ -938,7 +1055,7 @@ OPERATIONS = (
                 Param('effect', 'Effect', 'string', default=''),
                 Param('approval', 'Approval or disposition', 'string', default=''),
                 Param('remove', 'Remove it', 'boolean', default=False)),
-        outputs=('table',), run=report_finding, edits=True),
+        outputs=('table', 'reading'), run=report_finding, edits=True),
     Operation(
         id='project.draft_finding_fact', title='Draft Fact from a Measurement',
         workspace='report',
@@ -967,14 +1084,15 @@ OPERATIONS = (
     Operation(
         id='project.accept_finding', title='Accept or Discard a Draft', workspace='report',
         summary='Accept a drafted fact, as offered or as edited here, or discard it: a fact '
-                'drafted on a finding, or a finding the run log offered.',
+                'drafted on a finding, or a finding the run log offered. The report records who '
+                'did it: an agent by name, or someone at the station.',
         params=(REPORT, NUMBER,
                 Param('offered', 'Drafted', 'enum', default='fact', options=(
                     Option('fact', 'On the finding'), Option('run_log', 'From the run log'))),
                 Param('decision', 'Decision', 'enum', default='accept', options=(
                     Option('accept', 'Accept'), Option('discard', 'Discard'))),
                 Param('fact', 'Fact as edited', 'string', default='')),
-        outputs=('table',), run=accept_finding, edits=True),
+        outputs=('table', 'reading'), run=accept_finding, edits=True),
     Operation(
         id='project.report_check_block', title='Check Block', workspace='report',
         summary='Give the report a check of its own: what it reads (empty for its default '
@@ -989,7 +1107,8 @@ OPERATIONS = (
         outputs=('reading',), run=report_check_block, edits=True),
     Operation(
         id='project.report_check', title='Report Check', workspace='report',
-        summary='What the report still owes before it is issued, a line per section.',
+        summary='What the report still owes before it is issued, a line per section, and who '
+                'accepted, discarded or wrote its findings and chronology.',
         params=(REPORT,), outputs=('reading',), run=report_check),
     Operation(
         id='project.report_test_date', title='Test Dates', workspace='report',
@@ -1049,7 +1168,8 @@ OPERATIONS = (
     Operation(
         id='project.accept_chronology', title='Accept Chronology', workspace='report',
         summary='Make the drafted chronology the Chronology section, as drafted or as edited '
-                'here.',
+                'here. The report records who did it: an agent by name, or '
+                'someone at the station.',
         params=(REPORT, Param('text', 'As edited', 'string', default='')),
         outputs=('table', 'reading'), run=accept_chronology, edits=True),
     Operation(

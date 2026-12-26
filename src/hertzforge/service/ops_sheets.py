@@ -18,20 +18,29 @@ is written by `Project.author_specification`, as the app writes it.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from functools import wraps
 from typing import Any
 
 import numpy as np
 
 from hertzforge.core.channel_table import ChannelTable, title_of
+from hertzforge.core.data import direction_code, dof_string, parse_dof
+from hertzforge.core.derivation import DerivationRecord
+from hertzforge.core.ranges import low_to_high
 from hertzforge.core.sensor_catalog import CATALOG
 
+from . import typed_units
 from . import views as v
-from .descriptors import TREE_PICKS, Operation, Option, Param
+from .descriptors import TREE_PICKS, Operation, Option, Param, Resolved
+from .display_units import dimension_of, words_in
+from .ops_environment import INSIDE, step_of
 from .ops_project import chosen_records
 from .parsing import each_picked, parse_id_runs, parse_numbers, parse_optional_picks
-from .protocol import core_refusals, refused
+from .protocol import ProtocolError, core_refusals, of_param, refused
 from .spec_lines import FREQUENCY, NAMES, ROLES, sig, spec_line
 from .waterfalls import unit_text
+from .whole_steps import whole
 
 # ---- channel tables ------------------------------------------------------------------
 
@@ -118,7 +127,7 @@ def add_controller_settings(project: Any, params: dict[str, Any]) -> list[dict]:
     added = ', '.join(title_of(key) for key in ChannelTable.CONTROLLER)
     return [channel_table(project, name),
             v.reading(f'{name}: controller settings added', [
-                v.row('Added', added, None, 'pass'),
+                v.row('Added', added, None, 'info'),
                 v.row('Started from', 'every channel on; the control channels and the '
                       'references as the table has them; each full scale from the clip '
                       'level and the sensitivity, where both are stated', None, 'info')])]
@@ -139,7 +148,7 @@ def remove_controller_settings(project: Any, params: dict[str, Any]) -> list[dic
     return [channel_table(project, name),
             v.reading(f'{name}: controller settings removed', [
                 v.row('Removed', ', '.join(title_of(key) for key in ChannelTable.CONTROLLER),
-                      None, 'pass')])]
+                      None, 'info')])]
 
 
 def _cell(table: Any, row: int, key: str) -> str:
@@ -182,7 +191,7 @@ def new_channel_table(project: Any, params: dict[str, Any]) -> list[dict]:
     name = project.new_channel_table(params['name'].strip() or 'Channel Table')
     return [channel_table(project, name),
             v.reading(f'{name}: an empty channel table',
-                      [v.row('Added', name, None, 'pass'),
+                      [v.row('Added', name, None, 'info'),
                        v.row('Next', 'Add Channel adds a row to type into', None, 'info')])]
 
 
@@ -197,7 +206,7 @@ def add_channels(project: Any, params: dict[str, Any]) -> list[dict]:
             else f'channels {numbers[0]} to {numbers[-1]}')
     return [channel_table(project, name),
             v.reading(f'{name}: added {said}',
-                      [v.row('Added', said, None, 'pass'), _rows_of(table)])]
+                      [v.row('Added', said, None, 'info'), _rows_of(table)])]
 
 
 def delete_channels(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -205,16 +214,19 @@ def delete_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     number (`Project.delete_channels`), as Delete does on the table's rows.
     A number the table does not have is refused by name, and so is every
     channel at once, since a table keeps one."""
+    from .projects import a_persons_to_remove
+
     name = params['table']
     numbers = parse_id_runs(params['ids'], 'a channel number')
     if not numbers:
         raise refused('name the channels to delete, such as 1-3, 7')
+    a_persons_to_remove(project, [name])
     with core_refusals():
         gone = project.delete_channels(name, numbers)
     said = f'channel{"" if len(gone) == 1 else "s"} {", ".join(str(n) for n in gone)}'
     return [channel_table(project, name),
             v.reading(f'{name}: deleted {said}',
-                      [v.row('Deleted', said, None, 'pass'), _rows_of(project[name])])]
+                      [v.row('Deleted', said, None, 'info'), _rows_of(project[name])])]
 
 
 def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list[dict]:
@@ -242,7 +254,7 @@ def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list
     channel = table.frame.loc[row, 'channel']
     stored = _cell(table, row, key)
     rows = [v.row('Set', f'{title_of(key)} of channel {channel}: {stored or "blank"}', None,
-                  'pass')]
+                  'info')]
     if stored != text.strip() and key != 'role':
         rows.append(v.row('Read as', f'{text.strip()!r} is stored as {stored or "blank"}',
                           None, 'info'))
@@ -303,20 +315,27 @@ def calibration_check(project: Any, params: dict[str, Any]) -> list[dict]:
 
 # ---- the specification sheet ----------------------------------------------------------
 
-SOURCE_TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
-PICKED = Param('rows', 'Rows (blank: the control channels)', 'string', default='')
+SOURCE_TABLE = Param('table', 'Channel table (none: the first in the project)', 'enum',
+                     default='', options_from='objects:channel_table')
+PICKED = Param('rows', 'Rows or channels, such as 3-6 or 1Z+ (blank: the control channels)', 'string', default='')
+SET_TO = Param('value', 'Value', 'string', default='', reads=(
+    'a bare number is in the unit at the head of its column: Hz for a frequency, the density the '
+    'project displays for a level, dB per octave for a slope; or type the unit, "0.01 g^2/Hz"'))
 SPEC_NAME = Param('name', 'Name (blank: the table\'s name and Specification)', 'string',
                   default='')
 SPECIFICATION = Param('specification', 'Specification', 'enum',
                       options_from='objects:specification')
 CHANNELS = Param('channels', 'Channels (blank: all)', 'string', default='')
 BREAKPOINTS = Param('breakpoints', 'Breakpoints: "Hz, level" per line, one level or one per '
-                    'channel, SI density (blank: keep)', 'string', default='')
+                    'channel (blank: keep)', 'string', default='', multiline=True,
+                    reads=(
+                        'bare numbers are in Hz and in the density the project displays, as the '
+                        'table of breakpoints is; or type the units, "20 Hz, 0.01 g^2/Hz"'))
 ENTRY = Param('entry', 'Enter', 'enum', default='levels', options=(
     Option('levels', 'Levels: a level at every breakpoint'),
     Option('slopes', 'Slopes: a level at the first, then dB/octave into each')))
 PAIRS = Param('pairs', 'Cross terms: "channel, channel, coherence, phase" per line', 'string',
-              default='')
+              default='', multiline=True)
 ALL_PAIRS = Param('all_pairs', 'Every pair: "coherence, phase" (blank: keep)', 'string',
                   default='')
 WARNING = Param('warning', 'Alarm band: "below, above" (blank: keep)', 'string',
@@ -369,7 +388,10 @@ def _typed_breakpoints(draft: Any, text: str, entry: str) -> Any:
 
     n = draft.num_channels
     rows = []
-    for line in _lines(text):
+    # a step holds each level with its unit; one recorded before they were is in SI
+    held = typed_units.rows_of(text, [_density_unit(dim) or '' for dim in draft.dims],
+                               slopes=entry == 'slopes')
+    for line in (', '.join(number for number, _unit in row) for row in held if row):
         values = _numbers(line, 'a breakpoint')
         if len(values) not in (2, n + 1):
             raise refused(f'a breakpoint line is a frequency and one level, or a level for '
@@ -475,15 +497,42 @@ def _density_unit(dim: str) -> str | None:
     return unit_text(f'{dim}**2/frequency')
 
 
+def densities(project: Any, params: Mapping[str, Any]) -> list[str]:
+    """The SI density of each channel of the sheet `params` open or start, '' where it is not
+    known; none where they open no sheet, which the operation itself says."""
+    name = params.get('specification') or ''
+    try:
+        if name in project:
+            draft = _opened(project, name, params.get('channels') or '')
+        else:
+            table = params.get('table') or next((
+                each for each, obj in project.items() if isinstance(obj, ChannelTable)), '')
+            if table not in project:
+                return []
+            draft = _started(project, table, params.get('rows') or '')
+    except ProtocolError:
+        return []
+    return [_density_unit(dim) or '' for dim in draft.dims]
+
+
+def _shown_in(unit: str | None) -> tuple[str | None, float]:
+    """(the unit a level held in the SI density `unit` is shown in, what takes it there)."""
+    dimension = dimension_of(unit)
+    return (unit, 1.0) if dimension is None else words_in(dimension)
+
+
 def breakpoint_table(name: str, draft: Any, channels: str = '') -> dict:
     """The sheet's breakpoints: a row
-    per breakpoint, its frequency and a level per channel in the channel's
-    SI density, and by slope the slope into it beside each level; each
-    cell edited through `project.set_breakpoint`."""
+    per breakpoint, its frequency and a level per channel in the density
+    the project displays, and by slope the slope into it beside each level; each
+    cell edited through `project.set_breakpoint`, which reads what is typed in the unit at the
+    head of its column."""
     by_slope = draft.entry == 'slopes' and draft.form == 'breakpoints'
     headers, keys = ['Hz'], ['frequency']
+    scales = []
     for channel, dim in zip(draft.channels, draft.dims, strict=True):
-        unit = _density_unit(dim)
+        unit, scale = _shown_in(_density_unit(dim))
+        scales.append(scale)
         headers.append(f'{channel} ({unit})' if unit else channel)
         keys.append(channel)
         if by_slope:
@@ -494,7 +543,7 @@ def breakpoint_table(name: str, draft: Any, channels: str = '') -> dict:
     for r, frequency in enumerate(draft.frequencies):
         row = [f'{frequency:g}']
         for k in range(draft.num_channels):
-            row.append(f'{draft.levels[k][r]:.6g}')
+            row.append(f'{draft.levels[k][r] * scales[k]:.4g}')
             if slopes is not None:
                 row.append('' if r == 0 else f'{slopes[k][r - 1]:.4g}')
         rows.append(row)
@@ -558,7 +607,7 @@ def _spec_views(project: Any, name: str, draft: Any, drawn: int, said: str,
                       f'{"s" * (draft.num_channels != 1)}, bands of {banded}', FREQUENCY,
                       v.axis('PSD', units.pop() if len(units) == 1 else None, 'log'), lines,
                       link='frequency', handles=handles)
-    rows = [v.row('Specification', said, None, 'pass'),
+    rows = [v.row('Specification', said, None, 'info'),
             v.row('Channels', ', '.join(draft.channels), None, 'info'),
             v.row('Form', f'{len(draft.frequencies)} '
                   + ('breakpoints' if draft.form == 'breakpoints'
@@ -579,7 +628,7 @@ def _spec_views(project: Any, name: str, draft: Any, drawn: int, said: str,
         low, high = draft.band_db(kind, drawn - 1)
         if len(low):
             rows.append(v.row(f'{kind.title()} band, {banded}',
-                              f'{float(np.min(low)):+g} to {float(np.max(high)):+g} dB', None,
+                              f'{low_to_high(float(np.min(low)), float(np.max(high))):+g} dB', None,
                               'info'))
     rows.append(v.row('Bands', ', '.join(word for word, on in (
         ('symmetric', entry['symmetric']), ('uniform', entry['uniform'])) if on) or 'free',
@@ -589,29 +638,114 @@ def _spec_views(project: Any, name: str, draft: Any, drawn: int, said: str,
             v.reading(f'{name}, specification sheet', rows)]
 
 
-def create_specification(project: Any, params: dict[str, Any]) -> list[dict]:
+def _typed_place(typed: str) -> tuple[int, str] | None:
+    """The node and direction of a channel typed, a sign left out being plus; None for what is
+    not one."""
+    node, direction = parse_dof(typed)
+    try:
+        code = direction_code(direction)
+    except ValueError:
+        code = 0
+    return (node, dof_string('', code)) if node is not None and code else None
+
+
+def _typed_table(text: str) -> ChannelTable:
+    """A channel table of the channels typed, each a control channel in acceleration, for a
+    specification in a project that holds no table."""
+    typed = [each.strip() for each in re.split(r'[,;\n]', text) if each.strip()]
+    if not typed:
+        raise refused('the project has no channel table to take the channels from: type the '
+                      'channels in Rows, each a node and a direction, such as 1Z+ or 1X+, 1Y+, '
+                      '1Z+, or import or fill in a channel table first')
+    places = []
+    for each in typed:
+        if (place := _typed_place(each)) is None:
+            raise refused(f'{each!r} is not a channel: the project has no channel table, so Rows '
+                          'takes the channels themselves, each a node and a direction, such as '
+                          '1Z+')
+        places.append(place)
+    twice = next((place for k, place in enumerate(places) if place in places[:k]), None)
+    if twice:
+        raise refused(f'{twice[0]}{twice[1]} is typed twice; name each channel once')
+    n = len(places)
+    return ChannelTable({
+        'channel': list(range(1, n + 1)), 'node': [node for node, _direction in places],
+        'direction': [direction for _node, direction in places], 'control': ['True'] * n,
+        'channel_type': ['acceleration'] * n, 'unit': ['m/s^2'] * n})
+
+
+def create_specification(project: Any, params: Resolved) -> list[dict]:
     """`project.create_specification`: a specification sheet opened at a
     channel table's control channels (`SpecificationDraft
     .at_control_channels`) or at picked rows whatever their role
     (`at_rows`), filled in, and written beside the table
     (`Project.author_specification`). Left blank, the sheet is the starter: a flat
     line from 20 to 2000 Hz at one SI unit of density, ±3 dB warning and
-    ±6 dB abort, no cross term stated."""
+    ±6 dB abort, no cross term stated. In a derivation it is a step, which
+    says who chose each value.
+
+    With no table named it is the project's first. In a project that holds none, the channels
+    typed as `rows` are put in a new table, which the answer says."""
+    name = params['table'] or next(
+        (each for each, obj in project.items() if isinstance(obj, ChannelTable)), '')
+    if name:
+        return _created(project, params.with_values({**params, 'table': name}))
+    name = project.add('Channel Table', _typed_table(params['rows']))
+    try:
+        # the step is of the table, so that a replay reads it and does not make another
+        views = _created(project, Resolved({**params, 'table': name, 'rows': ''},
+                                           params.given - {'rows'}))
+    except Exception:
+        project.remove(name)
+        raise
+    channels = ', '.join(project[name].dof_strings())
+    return [*views, v.reading(f'{name}, made for it', [
+        v.row('Channels', channels, None, 'info'),
+        v.row('Why', 'The project had no channel table, so one was made of the channels typed, '
+                     'each a control channel in acceleration. For another quantity, change its '
+                     'channel type there and create the specification again', None, 'info')])]
+
+
+def _picked_rows(table: Any, typed: str) -> list[int]:
+    """The 0-based rows of a channel table typed as record numbers, runs of them and channels by
+    node and direction, in the order typed, each once."""
+    dofs = [_typed_place(each) for each in table.dof_strings()]
+    rows: dict[int, None] = {}
+    for part in re.split(r'[,;\s]+', typed.strip(' ,;\n')):
+        if re.fullmatch(r'\d+(-\d+)?', part):
+            rows.update(dict.fromkeys(chosen_records(part, table.num_channels)))
+            continue
+        named = _typed_place(part)
+        found = [k for k, each in enumerate(dofs) if named is not None and each == named]
+        if not found:
+            raise refused(f'{part!r} is not a row or a channel of the table: type row numbers, '
+                          'a run such as 3-6, or a channel such as '
+                          f'{next(iter(table.dof_strings()), "1Z+")}')
+        rows.update(dict.fromkeys(found))
+    return list(rows)
+
+
+def _started(project: Any, name: str, rows: str) -> Any:
+    """A starter sheet at the picked rows of a channel table, or at its control channels."""
     from hertzforge.core.author import SpecificationDraft
 
-    name = params['table']
     table = project[name]
     try:
-        if params['rows'].strip():
-            draft = SpecificationDraft.at_rows(
-                table, chosen_records(params['rows'], table.num_channels))
-        else:
-            draft = SpecificationDraft.at_control_channels(table)
+        return SpecificationDraft.at_rows(table, _picked_rows(table, rows)) \
+            if rows.strip() else SpecificationDraft.at_control_channels(table)
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
+
+
+def _created(project: Any, params: Resolved) -> list[dict]:
+    name = params['table']
+    draft = _started(project, name, params['rows'])
     draft = _sheet(project, name, draft, params)
-    with core_refusals():
-        added = project.author_specification(name, draft, name=params['name'].strip() or None)
+    with step_of(project, 'project.create_specification', params, 'sources',
+                 {'table': [name]}) as step:
+        with core_refusals():
+            added = project.author_specification(name, draft, name=params['name'].strip() or None)
+        step.produced.append(added)
     where = (f'the picked rows {params["rows"].strip()}' if params['rows'].strip()
              else 'the control channels')
     return _spec_views(project, added, draft, params['drawn'],
@@ -628,11 +762,47 @@ def _opened(project: Any, name: str, channels: str) -> Any:
         raise refused(f'{name}: {error}') from None
 
 
-def _write(project: Any, name: str, draft: Any) -> None:
-    try:
-        project.author_specification(name, draft, replace=True)
-    except ValueError as error:
-        raise refused(f'{name}: {error}') from None
+def _as_looked_at(_project: Any, _copy: Any, params: dict[str, Any]) -> None:
+    """What an edit is previewed as: made on the copy, and no step of a derivation."""
+    params['derivation'] = ''
+
+
+def _write(project: Any, name: str, draft: Any, op_id: str, params: dict[str, Any],
+           stage: str = 'shape', decibels: float = 0.0, scaled: bool = False) -> None:
+    """Write the sheet back into the specification, as a step of the derivation the params name
+    when they name one (`ops_specify_random.edit_step`); or, where it was only `scaled`, the
+    decibels alone (`Project.scale_levels`)."""
+    from hertzforge.project import loses_cross_terms
+
+    from .ops_specify_random import edit_step
+
+    if not scaled and loses_cross_terms(project[name], draft):
+        raise refused(
+            f'{name} is a matrix whose cross terms change with frequency, and this edit takes it '
+            'off the lines they are on, which would leave its autospectra alone. Edit its levels '
+            'on the lines it has, or change what it was made from and make the matrix again')
+    with edit_step(project, op_id, params, stage, decibels):
+        try:
+            if scaled:
+                project.scale_levels(name, decibels, draft.channels)
+            else:
+                project.author_specification(name, draft, replace=True)
+        except ValueError as error:
+            raise refused(f'{name}: {error}') from None
+
+
+def _on_its_own(run: Any) -> Any:
+    """An edit in place that a derivation in work may make of what it kept from the issued
+    revision before: it is made of a copy, the next revision's own (`Project.own_to_edit`)."""
+    @wraps(run)
+    def held_run(project: Any, params: Any) -> list[dict]:
+        name, of = params['specification'], params.get('derivation')
+        if of and isinstance(project.get(of), DerivationRecord) and name in project:
+            own = project.own_to_edit(of, name)
+            if own != name:
+                params = params.with_values({**params, 'specification': own})
+        return run(project, params)
+    return whole(held_run)
 
 
 def _areas_table(name: str, draft: Any, drawn: int) -> dict:
@@ -640,7 +810,7 @@ def _areas_table(name: str, draft: Any, drawn: int) -> dict:
     slope, its area, its share of the whole and the rms accumulated to its end."""
     reading = draft.reading(drawn - 1)
     whole = reading.total_area or 1.0
-    rows = [[f'{reading.frequencies[k]:g} to {reading.frequencies[k + 1]:g}',
+    rows = [[f'{low_to_high(reading.frequencies[k], reading.frequencies[k + 1]):g}',
              f'{reading.slopes[k]:.3g}', f'{reading.areas[k]:.4g}',
              f'{100.0 * reading.areas[k] / whole:.1f}', f'{reading.running[k]:.4g}']
             for k in range(len(reading.areas))]
@@ -675,7 +845,7 @@ def add_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
         draft = draft.with_breakpoint(frequency)
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.add_breakpoint', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, a breakpoint added',
                        params['channels'])
 
@@ -692,21 +862,19 @@ def remove_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
         draft = draft.without_breakpoint(frequency)
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.remove_breakpoint', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, a breakpoint removed',
                        params['channels'])
 
 
 def scale_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.scale_specification`: a specification's levels raised or lowered by decibels,
-    on every channel or the ones named (`SpecificationDraft.scaled_db`)."""
+    on every channel or the ones named (`Project.scale_levels`)."""
     name = params['specification']
     draft = _opened(project, name, params['channels'])
-    try:
-        draft = draft.scaled_db(params['decibels'])
-    except ValueError as error:
-        raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.scale_specification', params,
+           'margin_duration', params['decibels'], scaled=True)
+    draft = _opened(project, name, params['channels'])
     return _spec_views(project, name, draft, params['drawn'],
                        f'{name}, scaled {params["decibels"]:+g} dB', params['channels'])
 
@@ -723,10 +891,25 @@ def set_band_edge(project: Any, params: dict[str, Any]) -> list[dict]:
                                      params['decibels'])
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.set_band_edge', params)
     return _spec_views(project, name, draft, params['drawn'],
                        f'{name}, {params["kind"]} band {params["side"]} edge set',
                        params['channels'])
+
+
+def set_tolerance(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.set_tolerance`: the alarm and the abort of a specification, either way about its
+    level, on every channel and at every frequency."""
+    name, alarm, abort = params['specification'], params['alarm_db'], params['abort_db']
+    if alarm > abort:
+        raise refused(f'the alarm, {alarm:g} dB, is wider than the abort, {abort:g} dB',
+                      detail=of_param('alarm_db', 'abort_db'))
+    draft = _opened(project, name, '')
+    with core_refusals():
+        draft = draft.with_band('warning', -alarm, alarm).with_band('abort', -abort, abort)
+    _write(project, name, draft, 'project.set_tolerance', params, 'check_issue')
+    return _spec_views(project, name, draft, 1,
+                       f'{name}, alarm ±{alarm:g} dB and abort ±{abort:g} dB', '')
 
 
 def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -745,7 +928,7 @@ def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:
         # opening the sheet writes nothing; the entry is the sheet's alone
         return _spec_views(project, name, draft, params['drawn'], f'{name}, opened as a sheet',
                            params['channels'])
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.edit_specification', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, written as a sheet',
                        params['channels'])
 
@@ -769,10 +952,17 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
     if not 1 <= params['row'] <= count:
         raise refused(f'{name} has {count} breakpoints; there is no row {params["row"]}')
     row, key, text = params['row'] - 1, params['column'].strip(), params['value'].strip()
-    try:
-        value = float(text)
-    except ValueError:
-        raise refused(f'{text!r} is not a number') from None
+    unit = ''
+    if key in draft.channels:
+        unit = _density_unit(draft.dims[draft.channels.index(key)]) or ''
+    if unit:
+        # as a step holds it, with its unit; one recorded before they were is in SI
+        value = typed_units.quantity(text, unit, key)
+    else:
+        try:
+            value = float(text)
+        except ValueError:
+            raise refused(f'{text!r} is not a number') from None
     channel = key.removesuffix(SLOPE)
     with core_refusals():
         if key == 'frequency':
@@ -807,9 +997,11 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
                 columns += [f'{c}{SLOPE}' for c in draft.channels]
             raise ValueError(f'the sheet has no column {key!r}; its columns are '
                              f'{", ".join(columns)}')
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.set_breakpoint', params)
+    label, scale = _shown_in(unit) if unit else (
+        'Hz' if key == 'frequency' else 'dB per octave' if key.endswith(SLOPE) else '', 1.0)
     return _spec_views(project, name, draft, 1, f'{name}, row {params["row"]} {key} set to '
-                       f'{value:g}', params['channels'])
+                       f'{value * scale:.4g} {label}'.rstrip(), params['channels'])
 
 
 # ---- predictions --------------------------------------------------------------------
@@ -820,7 +1012,7 @@ QUANTITY = Param('predicted', 'Quantity', 'enum', default='asd', options=(
     Option('asd', 'ASD'), Option('amplitude', 'Amplitude'),
     Option('transmissibility', 'Transmissibility')))
 PEAKS = Param('peaks', 'Peaks: "Hz, level, Q, band low, band high" per line (Q and band '
-              'optional)', 'string', default='')
+              'optional)', 'string', default='', multiline=True)
 UNIT = Param('unit', 'Unit of the quantity, as g for g²/Hz (blank: a transmissibility)',
              'string', default='')
 LEVEL = Param('level_db', 'Input level predicted at (not for a transmissibility)', 'number',
@@ -891,7 +1083,7 @@ def predict(project: Any, params: dict[str, Any]) -> list[dict]:
             level_uncertainty=params['level_uncertainty'] or None)
     held = project[name]
     entered = next(p for p in held if all(p is not q for q in before))
-    rows = [v.row('Entered', entered.describe(), None, 'pass'),
+    rows = [v.row('Entered', entered.describe(), None, 'info'),
             v.row('Channels predicted', f'{len(held)}', None, 'info')]
     return [prediction_table(name, held), v.reading(f'Prediction in {name}', rows)]
 
@@ -950,22 +1142,25 @@ OPERATIONS = (
         id='project.create_specification', title='Create Specification', workspace='specify',
         summary='A specification sheet at a channel table\'s control channels or picked rows, '
                 'written beside the table: breakpoints, cross terms and bands. Left blank, a '
-                'flat starter from 20 to 2000 Hz with ±3 and ±6 dB bands.',
-        params=(SOURCE_TABLE, PICKED, SPEC_NAME, *SHEET),
+                'flat starter from 20 to 2000 Hz with ±3 and ±6 dB bands. In a project with no '
+                'channel table it is at the channels typed, and a table of them is made.',
+        params=(SOURCE_TABLE, PICKED, SPEC_NAME, *SHEET, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=create_specification),
     Operation(
         id='project.edit_specification', title='Edit Specification', workspace='specify',
         summary='A specification opened as a sheet, on every channel or the ones named, its '
                 'breakpoints, cross terms, bands or form changed, and written back in place.',
-        params=(SPECIFICATION, CHANNELS, *SHEET), outputs=('spectrum', 'table', 'reading'),
-        run=edit_specification, edits=True),
+        params=(SPECIFICATION, CHANNELS, *SHEET, INSIDE), outputs=('spectrum', 'table', 'reading'),
+        run=_on_its_own(edit_specification), edits=True, previews=True,
+        preview_reads=_as_looked_at),
     Operation(
         id='project.set_breakpoint', title='Set Breakpoint', workspace='specify',
         summary='One cell of a specification\'s breakpoint table typed over, by row and '
                 'column, and written into it. The breakpoint tables edit through it.',
         params=(SPECIFICATION, ROW, Param('column', 'Column', 'string', default='frequency'),
-                VALUE, ENTRY, CHANNELS),
-        outputs=('spectrum', 'table', 'reading'), run=set_breakpoint, edits=True),
+                SET_TO, ENTRY, CHANNELS, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(set_breakpoint), edits=True, previews=True,
+        preview_reads=_as_looked_at),
     Operation(
         id='project.specification_areas', title='Areas and Running RMS', workspace='specify',
         summary='Each segment of a channel\'s breakpoints: its slope, its area, its share of '
@@ -975,18 +1170,23 @@ OPERATIONS = (
         id='project.add_breakpoint', title='Add Breakpoint', workspace='specify',
         summary='A breakpoint at a frequency, its levels read off the power law between its '
                 'neighbors.',
-        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN),
-        outputs=('spectrum', 'table', 'reading'), run=add_breakpoint, edits=True),
+        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(add_breakpoint), edits=True, previews=True,
+        preview_reads=_as_looked_at),
     Operation(
         id='project.remove_breakpoint', title='Remove Breakpoint', workspace='specify',
         summary='A breakpoint gone, its neighbors joined.',
-        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN),
-        outputs=('spectrum', 'table', 'reading'), run=remove_breakpoint, edits=True),
+        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(remove_breakpoint), edits=True,
+        previews=True,
+        preview_reads=_as_looked_at),
     Operation(
         id='project.scale_specification', title='Scale Specification', workspace='specify',
         summary='The levels raised or lowered by decibels, on every channel or the ones named.',
-        params=(SPECIFICATION, SCALE_DB, CHANNELS, DRAWN),
-        outputs=('spectrum', 'table', 'reading'), run=scale_specification, edits=True),
+        params=(SPECIFICATION, SCALE_DB, CHANNELS, DRAWN, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(scale_specification), edits=True,
+        previews=True,
+        preview_reads=_as_looked_at),
     Operation(
         id='project.set_band_edge', title='Set Band Edge', workspace='specify',
         summary='One edge of an alarm or abort band set to a level in decibels from the '
@@ -997,8 +1197,20 @@ OPERATIONS = (
                 Option('lower', 'Lower'), Option('upper', 'Upper'))),
             Param('segments', 'Segments, as "0, 1"', 'string', default='0'),
             Param('decibels', 'Level from the target', 'number', default=6.0, unit='dB'),
-            CHANNELS, DRAWN),
-        outputs=('spectrum', 'table', 'reading'), run=set_band_edge, edits=True),
+            CHANNELS, DRAWN, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(set_band_edge), edits=True, previews=True,
+        preview_reads=_as_looked_at),
+    Operation(
+        id='project.set_tolerance', title='Set Tolerance', workspace='specify',
+        summary='The alarm and the abort of a specification, either way about its level. A '
+                'profile is written with ±3 dB and ±6 dB, which are the project\'s own default '
+                'until a person states them.',
+        params=(SPECIFICATION,
+                Param('alarm_db', 'Alarm, either way', 'number', unit='dB', min=0.1, max=40.0,
+                      step=0.5),
+                Param('abort_db', 'Abort, either way', 'number', unit='dB', min=0.1, max=40.0,
+                      step=0.5), INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=_on_its_own(set_tolerance), edits=True),
     Operation(
         id='project.predict', title='Enter Prediction', workspace='report',
         summary='One response channel\'s predicted peaks entered into a predictions object, '

@@ -18,6 +18,7 @@ from typing import Any
 
 from hertzforge.io import drive_convert
 
+from . import exports
 from .descriptors import json_type
 from .protocol import bad_request, not_found, refused
 
@@ -58,6 +59,8 @@ def request(method: str, params: Any, project: Any = None) -> dict[str, Any]:
         if not isinstance(selections, list) or not selections:
             raise bad_request('drive.convert needs "selections", the signals in drive order: '
                               'each a key drive.inspect gave, or {"signal", "name"}')
+        if project is not None and params.get('objects') is not None:
+            exports.refuse_stale(project, params['objects'])
         fix = params.get('fix_ends', False)
         if not isinstance(fix, bool):
             raise bad_request('drive.convert "fix_ends" is true or false')

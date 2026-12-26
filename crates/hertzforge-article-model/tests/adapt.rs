@@ -199,6 +199,11 @@ fn a_resonance_the_models_lines_do_not_hold_is_refused_between_them_only() {
             .adapted(WantedLevel::Highest, grid(0.5, 200.0, 800.0))
             .unwrap_err();
         assert_eq!(e.name(), "model_resolution");
+        assert!(
+            e.to_string()
+                .contains("Give the test lines 2 Hz apart or a whole multiple"),
+            "{e}"
+        );
         let AdaptError::Resolution {
             f_hz, bandwidth_hz, ..
         } = e

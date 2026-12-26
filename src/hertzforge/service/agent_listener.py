@@ -20,6 +20,7 @@ runs (`_TlsBridge`).
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import hashlib
 import ipaddress
 import logging
@@ -147,8 +148,8 @@ def _ssl_module() -> Any:
 
 def tls_context(paths: SeatPaths, installed: Callable[[str], bool]) -> Any:
     """The listener's TLS: 1.3 only, the station's certificate and key, a client certificate
-    required and verified by its fingerprint being `installed`. No session tickets or cache, so
-    every connection presents its certificate again. ValueError says why it cannot be made."""
+    required and verified by its fingerprint being `installed` and its dates (`in_date`). No session
+    tickets or cache, so every connection presents its certificate again. ValueError says why it cannot be made."""
     SSL = _ssl_module()
     if SSL is None:
         raise ValueError('pyOpenSSL is not installed, so the agent listener cannot verify a '
@@ -175,10 +176,27 @@ def tls_context(paths: SeatPaths, installed: Callable[[str], bool]) -> Any:
         # is accepted when its fingerprint is installed, and its key is proven by the handshake
         if depth != 0:
             return True
-        return installed(fingerprint(certificate))
+        return in_date(certificate) and installed(fingerprint(certificate))
 
     context.set_verify(SSL.VERIFY_PEER | SSL.VERIFY_FAIL_IF_NO_PEER_CERT, verify)
     return context
+
+
+def out_of_dates(begins: dt.datetime, ends: dt.datetime) -> str:
+    """What to say of a certificate used outside its dates, and how it is renewed."""
+    return (f'it is valid from {begins:%Y-%m-%d} to {ends:%Y-%m-%d}. Make a new certificate on the '
+            'agent box and have it installed with `sds-control seat add-client <name> <cert.pem>`')
+
+
+def in_date(certificate: Any) -> bool:
+    """Whether now is within a pyOpenSSL certificate's dates, by this computer's clock; a line in
+    the service's log where it is not."""
+    dated = certificate.to_cryptography()
+    begins, ends = dated.not_valid_before_utc, dated.not_valid_after_utc
+    if begins <= dt.datetime.now(dt.UTC) <= ends:
+        return True
+    log.warning('a client certificate was refused: %s', out_of_dates(begins, ends))
+    return False
 
 
 def fingerprint(certificate: Any) -> str:

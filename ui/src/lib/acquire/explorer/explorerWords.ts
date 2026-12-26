@@ -6,6 +6,7 @@
  * service's, and nothing here computes one beyond placing two of them side by side.
  */
 
+import { readOut } from '../entryUnits.svelte';
 import type {
 	ExplorerEnd,
 	ExplorerLiveHead,
@@ -126,7 +127,7 @@ export function explorerLevelStatus(s: ExplorerCardRun | null): LevelStatus {
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'starting':
 			return { mark: 'armed', text: 'Starting: the station is opening, nothing driven', tone: 'info' };
 		case 'stopping':
@@ -206,7 +207,7 @@ export function answerWords(a: { hz?: number; vpk?: number; clamped?: { hz?: boo
 /** The control row's motion in a line, or null when the service sends none. */
 export function motionWords(c: ExplorerLiveHead['control']): string | null {
 	if (!c || c.velocity_ips === null || c.displacement_mil === null) return null;
-	return `${num(c.velocity_ips, 3)} in/s, ${num(c.displacement_mil, 3)} mil${c.settling ? ' (settling)' : ''}`;
+	return `${readOut(c.velocity_ips, 'in/s', 3)}, ${readOut(c.displacement_mil, 'mil', 3)}${c.settling ? ' (settling)' : ''}`;
 }
 
 /** A refusal's state fact in Explorer's words. */

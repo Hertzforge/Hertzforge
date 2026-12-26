@@ -340,7 +340,7 @@ def test_a_template_with_none_is_the_file_it_always_was(tmp_path):
     path = tmp_path / 'house.hftemplate'
     report_template.save(report, path)
     expected = json.dumps({report_template.MARKER: 1, 'title': 'House',
-                           'marking': 'UNCLASSIFIED', 'marking_color': 'ink',
+                           'marking': '', 'marking_color': 'ink',
                            'blocks': report.blocks}, indent=1) + '\n'
     assert path.read_text(encoding='utf-8') == expected
     assert report_template.load(path).features == [], 'an old template: none'

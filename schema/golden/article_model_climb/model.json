@@ -1,7 +1,7 @@
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 1,
-  "content_hash": "sha256:d0f6bab910879d48fe638c766c9dce5f9d1ce01a6cd19d0feb87e5d51d7e70f5",
+  "content_hash": "sha256:b979c39a4fe556f10ce284e1056d600582507aa9f38ecdef43d21c50e11a3129",
   "binary": {
     "file": "model.bin",
     "bytes": 13336,
@@ -302,6 +302,27 @@
     ],
     "ended": "refused",
     "closing_state": "unchanged",
+    "typed_ceiling": {
+      "design": "Example Bracket",
+      "setup_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "typed": [
+        {
+          "share": 0.8,
+          "by": "A. Person",
+          "seat": "Control Room",
+          "reason": "The ceiling for this article",
+          "time": {"unix": 1789000000, "utc_offset_s": -21600}
+        },
+        {
+          "share": 0.6,
+          "by": "B. Person",
+          "seat": "Control Room",
+          "reason": "Lowered during the climb",
+          "time": {"unix": 1789000300}
+        }
+      ],
+      "highest_share": 0.375
+    },
     "notes": ["The next level was over a drive ceiling."]
   }
 }

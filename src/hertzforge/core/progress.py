@@ -73,6 +73,13 @@ class Ticker:
             self._told = time.monotonic()
             self.callback(self.done, BUSY)
 
+    def say(self) -> None:
+        """Report the count at once, however short the time since the last
+        report: what is being done has another name now."""
+        if self.callback is not None:
+            self._told = time.monotonic()
+            self.callback(self.done, self.total)
+
     def extend_to(self, count: int) -> None:
         """Raise the total to `count` past what is done, if it is lower.
 

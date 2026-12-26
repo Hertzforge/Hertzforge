@@ -49,6 +49,11 @@ struct Wire {
     rattles_over: Option<f64>,
     /// What the station refuses its next read with.
     refusal: Option<&'static str>,
+    /// What it refuses its next arm with.
+    refuses_arm: Option<&'static str>,
+    /// Holds the drive itself, and goes on playing silence in a pause unless this is what
+    /// ends it there.
+    holds: Option<Result<(), &'static str>>,
 }
 
 impl Backend for LongQueue {
@@ -74,7 +79,24 @@ impl Backend for LongQueue {
         self.inner.configure(table, acq)
     }
     fn arm(&mut self) -> Result<(), HalError> {
+        if let Some(why) = self.wire.lock().unwrap().refuses_arm.take() {
+            return Err(HalError::Disconnected(why.into()));
+        }
         self.inner.arm()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        self.stop()?;
+        match self.wire.lock().unwrap().holds {
+            None => Ok(false),
+            Some(Ok(())) => Ok(true),
+            Some(Err(why)) => Err(HalError::Disconnected(why.into())),
+        }
+    }
+    fn reserve_frames(&self) -> usize {
+        match self.wire.lock().unwrap().holds {
+            None => self.lookahead,
+            Some(_) => self.lookahead / 4,
+        }
     }
     fn start(&mut self) -> Result<(), HalError> {
         self.inner.start()
@@ -256,6 +278,56 @@ fn a_requested_end_that_the_station_took_is_no_trip() {
             let tripped = |e: &MimoEvent| matches!(e.kind, MimoEventKind::Trip { .. });
             assert_eq!(events.iter().any(tripped), abort.is_none(), "{refusal}");
             assert_eq!(svc.trip().is_some(), abort.is_none(), "{refusal}");
+        }
+    }
+}
+
+/// The stream of an input lost before a stored model's check burst or in the pause after an
+/// identification ends the run by name. Nothing is recorded from the burst, and no loop is
+/// judged on a response read at the delay of an earlier start.
+///
+/// RED-MUTATION: go on when a cold start is refused, or drop what a pause answers.
+#[test]
+fn a_stream_lost_between_two_plays_ends_the_run_by_name() {
+    const LOST: &str = "the stream of input 1 was closed";
+    let named = |svc: &MimoRandomService, when: &str| {
+        assert_eq!(svc.state(), MimoState::Aborted, "{when}");
+        let trip = svc.trip().unwrap_or_else(|| panic!("{when}: no trip"));
+        let MimoTripKind::Plant { message } = &trip.kind else {
+            panic!("{when}: {trip:?}");
+        };
+        assert!(message.contains(LOST), "{when}: {message}");
+    };
+
+    let grid = Grid {
+        fs_hz: FS_HZ,
+        nfft: 2048,
+        band_hz: (160.0, 1600.0),
+    };
+    let model = exact_frf(&StandardPlant::Modal4x4.build(), &grid);
+    let (mut svc, wire) = service("lost-burst", LONG);
+    svc.start().unwrap();
+    svc.run_noise_floor().unwrap();
+    svc.begin_check_burst(&model, &[0.05; 4]).unwrap();
+    wire.lock().unwrap().refuses_arm = Some(LOST);
+    while svc.check_burst_running() {
+        let end = svc.check_burst_step().unwrap();
+        assert!(!matches!(end, Some(BurstEnd::Recorded(_))), "a record");
+    }
+    named(&svc, "check burst");
+
+    for holds in [Ok(()), Err(LOST)] {
+        let (mut svc, wire) = service(&format!("lost-pause-{}", holds.is_ok()), LONG);
+        wire.lock().unwrap().holds = Some(Ok(()));
+        svc.start().unwrap();
+        svc.run_noise_floor().unwrap();
+        wire.lock().unwrap().holds = Some(holds);
+        svc.run_auto(0).unwrap();
+        assert_eq!(svc.state(), MimoState::Engaged, "{:?}", svc.trip());
+        let went_on = svc.loop_tick().unwrap_or(false);
+        assert_eq!(went_on, holds.is_ok(), "{:?} {:?}", svc.state(), svc.trip());
+        if holds.is_err() {
+            named(&svc, "pause");
         }
     }
 }

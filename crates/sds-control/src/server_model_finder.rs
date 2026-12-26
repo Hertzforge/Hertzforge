@@ -3,23 +3,29 @@
 //! release of a hold, stop and abort, the state, the log and the spectra, and the run's
 //! `model_finder.status` and `model_finder.log` events.
 //!
-//! Every verb that could put a drive on calls [`model_finder::simulator_only`] first.
+//! Every verb that could put a drive on goes through `Inner::finder_cleared`: the gate
+//! ([`model_finder::simulator_only`]) first, then the ceiling a person typed for the article
+//! ([`ceiling::rule`]).
 
 use super::stored_model_methods::signed;
 use super::{Conn, Service};
 use crate::laws;
+use crate::model_finder::ceiling::{self, For, Given, Typed};
 use crate::model_finder::config::{self, Change, Overrides, Protection, Ready, WireFinder};
 use crate::model_finder::run::{
     configured_view, refuse, state_json, wrong_state, ArmContext, Configured, FinderRun,
     FinderView, Release, OPERATOR_STOP,
 };
-use crate::model_finder::{self, view};
+use crate::model_finder::{self, view, Cleared};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::pulse::rails::{now_unix, Shared};
 use crate::station;
+use crate::stored_model::{no_place, row_of, Signed};
 use crate::table::{self, Item, Report};
+use hertzforge_article_model::header::Role;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_module_abi::StationClass;
+use hertzforge_random_laws::CatalogEntry;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +51,8 @@ struct Checked {
     report: Report,
     table: ChannelTable,
     class: StationClass,
+    /// The class the ceiling's rule sees.
+    held_as: StationClass,
 }
 
 impl Checked {
@@ -79,6 +87,7 @@ impl Checked {
             table: self.table,
             source: station::source_of(class),
             class: station::class_name(class),
+            needs_ceiling: ceiling::needed(self.held_as),
         })
     }
 }
@@ -95,19 +104,54 @@ fn reason_param(params: &Map<String, Value>) -> Result<String, MethodError> {
     }
 }
 
+impl super::Inner {
+    /// The gate a verb that drives goes through first, whatever else is set.
+    fn finder_gate(&self) -> Result<Cleared, MethodError> {
+        #[cfg(test)]
+        if let Some(cleared) = self.model_finder_cleared {
+            return Ok(cleared);
+        }
+        model_finder::simulator_only(self.stations.class())
+    }
+
+    /// The selected station's class, as the ceiling's rule sees it.
+    fn finder_class(&self) -> StationClass {
+        #[cfg(test)]
+        if let Some(class) = self.model_finder_stands_in {
+            return class;
+        }
+        self.stations.class()
+    }
+
+    /// The run a verb that drives may go on with, on the station as it is now.
+    fn finder_cleared(
+        &self,
+        conn: &Conn,
+        verb: &str,
+        state: &str,
+    ) -> Result<(Arc<FinderRun>, Cleared), MethodError> {
+        self.session.require_controller(conn.id)?;
+        let cleared = self.finder_gate()?;
+        let run = Service::finder_in(self, conn, verb, state)?;
+        run.ceiling_rule(self.finder_class(), &self.table.table)?;
+        Ok((run, cleared))
+    }
+}
+
 impl Service {
     async fn finder_check(
         &self,
         config: &Value,
         overrides: &Overrides,
     ) -> Result<Checked, MethodError> {
-        let (plant, table, kind, class, mut report) = {
+        let (plant, table, kind, class, held_as, mut report) = {
             let inner = self.inner.lock().await;
             (
                 inner.stations.given_plant().cloned(),
                 inner.table.table.clone(),
                 inner.stations.selected().kind(),
                 inner.stations.class(),
+                inner.finder_class(),
                 table::validate(&inner.table.table, &inner.ctx()),
             )
         };
@@ -151,6 +195,26 @@ impl Service {
                     .iter()
                     .map(|w| Item::field("plan_note", "config", config::sentence(w))),
             );
+            // The run would store a model that no test's channels are found in.
+            let c = &r.finder;
+            let drives = c.drives.iter().map(|d| (d.channel_index, Role::Drive));
+            let rows: Vec<_> = (c.controls.iter().map(|&x| (x, Role::Control)))
+                .chain(c.limits.iter().map(|x| (x.channel_index, Role::Limit)))
+                .chain(drives)
+                .filter_map(|(channel, role)| {
+                    let row = table.channels.iter().find(|x| x.index == channel);
+                    row.map(|x| row_of(x, role))
+                })
+                .collect();
+            if let Some(words) = no_place(&rows) {
+                report.warnings.push(Item::field(
+                    "plan_note",
+                    "config.channels",
+                    config::sentence(&format!(
+                        "no test can start from the model this run stores: {words}"
+                    )),
+                ));
+            }
         }
         Ok(Checked {
             wire,
@@ -158,6 +222,7 @@ impl Service {
             report,
             table,
             class,
+            held_as,
         })
     }
 
@@ -280,21 +345,25 @@ impl Service {
         &self,
         conn: &Conn,
         verb: &'static str,
-        make: impl FnOnce(&mut Overrides, Change) -> (String, Value),
+        make: impl FnOnce(&FinderRun, &mut Overrides, Change) -> (String, Value),
         reason: String,
+        signed: Option<&Signed>,
     ) -> Result<Value, MethodError> {
         let run = {
             let inner = self.inner.lock().await;
             Self::finder_in(&inner, conn, verb, "configured")?
         };
-        let by = self.sender(conn).await;
+        let by = match signed {
+            Some(s) => s.to_string(),
+            None => self.sender(conn).await,
+        };
         let mut overrides = run.overrides.clone();
         let change = Change {
             by: by.clone(),
             reason,
             at_unix: now_unix(),
         };
-        let (words, mut data) = make(&mut overrides, change.clone());
+        let (words, mut data) = make(&run, &mut overrides, change.clone());
         let c = self
             .finder_check(&run.wire.raw, &overrides)
             .await?
@@ -311,7 +380,10 @@ impl Service {
         let first = configured_view(&run.id, &c);
         run.shared
             .add_log_data("operator", format!("{words} by {by}: {}", change.reason), {
-                data["by"] = Value::from(by);
+                data["by"] = Value::from(signed.map_or(by, |s| s.name.clone()));
+                if let Some(s) = signed {
+                    data["seat"] = Value::from(s.seat.as_str());
+                }
                 data["reason"] = Value::from(change.reason);
                 Some(data)
             });
@@ -331,7 +403,7 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        MethodError::only_params(params, &["ceiling_percent", "reason"])?;
+        MethodError::only_params(params, &["ceiling_percent", "reason", "operator"])?;
         let percent = params
             .get("ceiling_percent")
             .and_then(Value::as_f64)
@@ -343,17 +415,48 @@ impl Service {
                 )
             })?;
         let reason = reason_param(params)?;
+        // With a name it is a ceiling typed for the article. Without one it is the plan's alone,
+        // and no station but the simulator is armed on it.
+        let given = match params.get("operator").filter(|o| !o.is_null()) {
+            Some(_) => Some(Given {
+                percent,
+                by: signed(params, self.sender(conn).await)?,
+                reason: reason.clone(),
+            }),
+            None => None,
+        };
+        if let Some(given) = &given {
+            let run = {
+                let inner = self.inner.lock().await;
+                inner.session.require_controller(conn.id)?;
+                inner.model_finder.clone().ok_or_else(not_configured)?
+            };
+            if run.overrides.typed.is_some() && run.view().is_live() {
+                let given = given.clone();
+                let check = run.check.clone();
+                let state = self
+                    .finder_call(run, move |r| r.type_ceiling(given))
+                    .await?;
+                return Ok(json!({"state": state, "check": check}));
+            }
+        }
+        let by = given.as_ref().map(|g| g.by.clone());
         self.finder_change(
             conn,
             "set_ceiling",
-            move |o, c| {
+            move |run, o, c| {
                 o.ceiling = Some((percent, c));
+                o.typed = given.map(|given| Typed {
+                    on: For::of(&run.wire, &run.table),
+                    given,
+                });
                 (
                     format!("ceiling set to {percent} percent"),
                     json!({"action": "set_ceiling", "ceiling_percent": percent}),
                 )
             },
             reason,
+            by.as_ref(),
         )
         .await
     }
@@ -380,7 +483,7 @@ impl Service {
         self.finder_change(
             conn,
             "set_protection",
-            move |o, c| {
+            move |_, o, c| {
                 o.protections[p as usize] = Some((on, c));
                 (
                     format!(
@@ -392,6 +495,7 @@ impl Service {
                 )
             },
             reason,
+            None,
         )
         .await
     }
@@ -435,22 +539,19 @@ impl Service {
         let from = if again { "finished" } else { "configured" };
         let run = {
             let inner = self.inner.lock().await;
-            inner.session.require_controller(conn.id)?;
-            model_finder::simulator_only(inner.stations.class())?;
-            Self::finder_in(&inner, conn, verb, from)?
+            inner.finder_cleared(conn, verb, from)?.0
         };
         // A law file is resolved before the run is taken, off the service's lock. A survey
         // is not shaped by a law.
-        let (factory, law) = match again {
-            true => (None, None),
+        let (factory, law, law_entry) = match again {
+            true => (None, None, None),
             false => self.finder_law(&run).await?,
         };
         let by = self.sender(conn).await;
         let ctx = {
             let inner = self.inner.lock().await;
             // The station and the run as they are now, in one look with the arm.
-            model_finder::simulator_only(inner.stations.class())?;
-            let now = Self::finder_in(&inner, conn, verb, from)?;
+            let (now, cleared) = inner.finder_cleared(conn, verb, from)?;
             if !Arc::ptr_eq(&now, &run) {
                 return Err(refuse(
                     "wrong_state",
@@ -495,6 +596,11 @@ impl Service {
                 run.mark_starting();
             }
             ArmContext {
+                cleared,
+                class: inner.finder_class(),
+                selection: inner.stations.selected().clone(),
+                scanner: self.opts.scanner.clone(),
+                bind: self.opts.bind.clone(),
                 table: tbl,
                 plant: inner.stations.given_plant().cloned(),
                 data_root: self.opts.data_root.clone(),
@@ -505,6 +611,7 @@ impl Service {
                 sim_speed: self.sim_speed(),
                 factory,
                 law,
+                law_entry,
                 by,
             }
         };
@@ -521,16 +628,18 @@ impl Service {
         (
             Option<Arc<dyn hertzforge_random_laws::MimoLawFactory>>,
             Option<(Value, Option<crate::record::LawFile>)>,
+            Option<CatalogEntry>,
         ),
         MethodError,
     > {
         let Some((id, params)) = run.wire.law.clone() else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let controls = run.facts.controls;
         let refused = |e: String| refuse("arm_refused", format!("The law could not be used: {e}."));
         self.with_catalog(move |cat| {
-            let info = cat.entry(&id).map(|e| laws::law_info(&e));
+            let entry = cat.entry(&id);
+            let info = entry.as_ref().map(laws::law_info);
             let (_, factory, file) =
                 crate::mimo::adapter::law_in(cat, &id, &params, controls).map_err(refused)?;
             let bytes = match &file {
@@ -548,7 +657,7 @@ impl Service {
                 "builtin": factory.is_none(), "params": params,
                 "file": bytes.as_ref().map(|b| b.0.as_str()),
             });
-            Ok((factory, Some((record, bytes))))
+            Ok((factory, Some((record, bytes)), entry))
         })
         .await
     }
@@ -557,9 +666,7 @@ impl Service {
     pub(super) async fn model_finder_start(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = {
             let inner = self.inner.lock().await;
-            inner.session.require_controller(conn.id)?;
-            model_finder::simulator_only(inner.stations.class())?;
-            Self::finder_in(&inner, conn, "start", "armed")?
+            inner.finder_cleared(conn, "start", "armed")?.0
         };
         let by = self.sender(conn).await;
         self.finder_call(run, move |r| r.start(by)).await
@@ -585,9 +692,7 @@ impl Service {
         let reason = reason_param(params)?;
         let run = {
             let inner = self.inner.lock().await;
-            inner.session.require_controller(conn.id)?;
-            model_finder::simulator_only(inner.stations.class())?;
-            Self::finder_in(&inner, conn, "release", "held")?
+            inner.finder_cleared(conn, "release", "held")?.0
         };
         let by = signed(params, self.sender(conn).await)?;
         self.finder_call(run, move |r| r.release(action, reason, by))
@@ -798,5 +903,31 @@ impl super::Inner {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Service {
+    /// Have the simulator stand in for hardware of `class` behind the gate, for the tests of
+    /// what the ceiling's rule asks there. The gate itself still sees the simulator.
+    pub(crate) async fn stand_in_for(&self, class: StationClass) {
+        self.inner.lock().await.model_finder_stands_in = Some(class);
+    }
+
+    /// Go on as if the gate were open for the emulated station that is selected, for the
+    /// tests of the hardware path. One that is not emulated fails the test.
+    pub(crate) async fn clear_emulated(&self) {
+        let mut inner = self.inner.lock().await;
+        inner.model_finder_cleared = Some(Cleared::emulated(inner.stations.class()));
+    }
+
+    /// Go on with what the gate gave for another station.
+    pub(crate) async fn clear_with(&self, cleared: Cleared) {
+        self.inner.lock().await.model_finder_cleared = Some(cleared);
+    }
+
+    /// The run as it is configured.
+    pub(crate) async fn finder_run(&self) -> Arc<FinderRun> {
+        self.inner.lock().await.model_finder.clone().unwrap()
     }
 }

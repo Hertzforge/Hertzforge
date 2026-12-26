@@ -129,6 +129,12 @@ export function predictionCells(c: Pick<MimoTwrControlPrediction, 'unreachable_p
 	return { untrusted: pct(c.untrusted_pct), unreachable: pct(c.unreachable_pct), total: pct(c.unreachable_total_pct) };
 }
 
+/** A predicted motion in its unit, against the limit where one was entered. */
+export function motionCell(value: number | null, limit: number | null, unit: string, digits = 3): string {
+	if (value === null) return '-';
+	return `${formatNumber(value, digits)}${limit !== null ? ` of ${formatNumber(limit, 3)}` : ''} ${unit}`;
+}
+
 /** The held controls of a prediction, held first. */
 export function heldControls(p: MimoTwrPrediction | null | undefined): string[] {
 	return (p?.controls ?? []).filter((c) => c.held).map((c) => c.channel);

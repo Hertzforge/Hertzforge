@@ -114,7 +114,7 @@ reaches a little more. It says nothing where the run holds a single
 crossing or fewer, and such resonators read NaN, said in the notes.
 
 **From a time history.** The record, leveled to its mean as its
-spectrum would be, is run through each resonator by a recursion exact
+spectrum would be, or for a pulse to the level it rests at, is run through each resonator by a recursion exact
 for an input that is a straight line between samples (the assumption
 `core.srs` makes for the absolute acceleration, made here for the
 relative displacement): the resonator's state equation is integrated
@@ -206,9 +206,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..units import SI
 from .progress import Ticker
+from .ranges import hertz, lasting
 from .srs import DEFAULT_Q, PER_OCTAVE, damping_for, octave_frequencies
 from .time_statistics import expected_largest_peak
+from .wording import agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import Psd, TimeHistory
@@ -252,10 +255,24 @@ CAP = {'asd': 4.0, 'rms': 2.0}
 #: so a fine grid at a high Q is never held against every frequency
 CHUNK = 16
 
+#: ratios this close, relatively, are one ratio (`first_extreme`)
+_TIE = 1e-9
+
 #: the quadrature grid Rice's peak distribution is integrated on, in
 #: standard deviations: u^b exp(-u^2 / 2) peaks at sqrt(b + 1), at most
 #: 5.1 in `B_RANGE`, and is negligible long before 40
 _U = np.linspace(0.0, 40.0, 16001)
+
+
+def first_extreme(values: Any, judged: Any, most: bool = False) -> int:
+    """The index of the least of `values` among those `judged` (of the most, with `most`), and
+    the first of them where several tie to nine digits. A test with the field's own shape has
+    one ratio at every natural frequency to the last bit or two, and which of them is least in
+    the last bit differs from one platform's math library to another's."""
+    held = np.where(judged, np.asarray(values, dtype=float), -np.inf if most else np.inf)
+    edge = held.max() if most else held.min()
+    near = held >= edge - abs(edge) * _TIE if most else held <= edge + abs(edge) * _TIE
+    return int(np.flatnonzero(near)[0])
 
 
 def _checked(name: str, value: Any, bounds: tuple[float, float]) -> float:
@@ -491,6 +508,9 @@ class ResponseSpectra:
     ers_duration: float = float('nan')
     #: what the reader should know about the result, in words
     notes: tuple[str, ...] = field(default_factory=tuple)
+    #: the largest response in the last cycle of each natural frequency before
+    #: the record ends, over the largest in the record; None for a spectrum
+    at_end: np.ndarray | None = None
 
     @property
     def damping(self) -> float:
@@ -513,7 +533,7 @@ class ResponseSpectra:
         if self.source == 'time history':
             cycles = ('cycles counted by rainflow in the response, the '
                       'residue as half cycles')
-            peak = f'the largest response in the record ({self.ers_duration:g} s)'
+            peak = f'the largest response in the record ({lasting(self.ers_duration)})'
         else:
             cycles = {
                 'narrowband': ('every upward crossing of zero a cycle of '
@@ -531,9 +551,9 @@ class ResponseSpectra:
 
     def describe(self) -> str:
         """The result in one line: what was read and over how long."""
-        band = (f'{self.frequency[0]:.4g} to {self.frequency[-1]:.4g} Hz'
+        band = (f'{hertz(self.frequency[0], self.frequency[-1])}'
                 if self.frequency.size > 1
-                else f'{self.frequency[0]:.4g} Hz')
+                else hertz(self.frequency[0]))
         how = 'rainflow' if self.source == 'time history' else self.method
         return (f'{self.label + ": " if self.label else ""}ERS and FDS '
                 f'from the {self.source}, {band}, Q = {self.q:g}, '
@@ -607,7 +627,7 @@ def _band(low: float | None, high: float | None,
     # an edge that is not finite has no octaves to count; the order of
     # the two is `srs.octave_frequencies`'s to refuse
     if not (math.isfinite(low) and math.isfinite(high)):
-        raise ValueError(f'natural-frequency band {low:g} to {high:g} Hz '
+        raise ValueError(f'natural-frequency band {hertz(low, high)} '
                          'is not a band')
     return low, high
 
@@ -672,12 +692,12 @@ def spectrum_refusal(psd: Any, record: int = 0) -> str | None:
     if bad.any():
         at = float(frequency[np.argmax(bad)])
         return (f'record {record} ({response}) has {int(bad.sum())} '
-                f'line(s) that are not finite, the first at {at:g} Hz')
+                f'line(s) that are not finite, the first at {hertz(at)}')
     below = values < 0.0
     if below.any():
         at = float(frequency[np.argmax(below)])
         return (f'record {record} ({response}) has a line below zero at '
-                f'{at:g} Hz; a density cannot be negative')
+                f'{hertz(at)}; a density cannot be negative')
     area = psd.area(record)
     if not (math.isfinite(area) and area > 0.0):
         return f'record {record} ({response}) has no area: every line is zero'
@@ -770,7 +790,7 @@ def psd_spectra(psd: Psd, record: int = 0, *, b: float | None = None,
         notes.append(
             f'{int(outside.sum())} natural frequenc'
             f'{"y lies" if outside.sum() == 1 else "ies lie"} outside the '
-            f'spectrum ({extent[0]:.4g} to {extent[1]:.4g} Hz), where a '
+            f'spectrum ({hertz(extent[0], extent[1])}), where a '
             'resonator responds to the spectrum off its resonance')
     return ResponseSpectra(
         frequency=fn, fds=fds, ers=ers, rms=rms, crossings=crossings,
@@ -888,7 +908,7 @@ def _sampling_note(b: np.ndarray, a: np.ndarray, natural: float,
     _w, h = freqz(b, a, worN=[natural], fs=rate)
     gain = abs(complex(h[0])) / q
     peaks = 1.0 - math.cos(math.pi * natural / rate)
-    return (f'the top resonator, {natural:.4g} Hz, reads its input '
+    return (f'the top resonator, {hertz(natural)}, reads its input '
             f'{100 * (1 - gain):.3g} % low at resonance and its peaks up to '
             f'{100 * peaks:.3g} % low between samples')
 
@@ -918,12 +938,12 @@ def history_refusal(history: Any, record: int = 0) -> str | None:
         return str(uneven)
     values = np.asarray(history.ordinate[record], dtype=float)
     if values.size < 4:
-        return f'record {record} ({name}) holds {values.size} samples'
+        return f'record {record} ({name}) holds {count_of(values.size, "sample")}'
     bad = ~np.isfinite(values)
     if bad.any():
         at = float(np.asarray(history.abscissa, dtype=float)[np.argmax(bad)])
-        return (f'record {record} ({name}) has {int(bad.sum())} sample(s) '
-                f'that are not finite, the first at {at:g} s')
+        return (f'record {record} ({name}) has {count_of(int(bad.sum()), "sample")} '
+                f'that {agreeing(int(bad.sum()), "are")} not finite, the first at {at:g} s')
     if np.ptp(values) == 0.0:
         return (f'record {record} ({name}) does not vary (every sample '
                 f'{values[0]:g}): there is no vibration to read')
@@ -936,6 +956,7 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
                     frequencies: ArrayLike | None = None,
                     low: float | None = None, high: float | None = None,
                     per_octave: int = PER_OCTAVE,
+                    rest: float | None = None,
                     progress: Callable[[int, int], None] | None = None
                     ) -> ResponseSpectra:
     """The ERS and the FDS of one channel of an acceleration time
@@ -970,6 +991,10 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
         twentieth of the rate.
     per_octave : int, default `srs.PER_OCTAVE`
         Natural frequencies to an octave.
+    rest : float, optional
+        The level the record rests at, SI, taken off in place of its mean:
+        for a pulse, whose mean is its own and no offset. Zero takes
+        nothing off.
     progress : callable, optional
         Told (done, total) as the natural frequencies are read.
 
@@ -981,8 +1006,8 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
     ------
     ValueError
         When the record cannot be read (`history_refusal`), or Q, b,
-        the duration, the band or the natural frequencies are out of
-        sense.
+        the duration, the band, the natural frequencies or the level of
+        rest are out of sense.
     """
     from scipy.signal import lfilter
 
@@ -998,55 +1023,65 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
         # refused like a natural frequency above it, never lowered to it
         if high is not None and float(high) > top * (1.0 + 1e-9):
             raise ValueError(
-                f'the band\'s top of {float(high):g} Hz is above a twentieth of '
-                f'the sample rate ({top:g} Hz), where the response\'s peaks '
+                f'the band\'s top of {hertz(float(high))} is above a twentieth of '
+                f'the sample rate ({hertz(top)}), where the response\'s peaks '
                 'fall between samples')
         fn = _octaves(*_band(low, high, (10.0 / length, top)), per_octave)
     else:
         fn = _natural(frequencies)
     if fn[-1] > top * (1.0 + 1e-9):
         raise ValueError(
-            f'a natural frequency of {fn[-1]:g} Hz is above a twentieth of the '
-            f'sample rate ({top:g} Hz), where the response\'s peaks fall '
+            f'a natural frequency of {hertz(fn[-1])} is above a twentieth of the '
+            f'sample rate ({hertz(top)}), where the response\'s peaks fall '
             'between samples')
-    leveled = values - values.mean()
+    if rest is not None and not math.isfinite(rest):
+        raise ValueError('the level a record rests at is a finite number')
+    leveled = values - (values.mean() if rest is None else float(rest))
     coefficients, denominators = response_filter(fn, rate, q)
     fds = np.empty(fn.size)
     ers = np.empty(fn.size)
     rms = np.empty(fn.size)
     crossings = np.empty(fn.size)
     peaks = np.empty(fn.size)
+    at_end = np.empty(fn.size)
     ticker = Ticker(progress)
     ticker.add(fn.size)
     for k in range(fn.size):
         y = lfilter(coefficients[k], denominators[k], leveled)
         fds[k] = rainflow_damage(y, b)
         ers[k] = float(np.max(np.abs(y)))
+        last = float(np.max(np.abs(y[-math.ceil(rate / fn[k]):])))
+        at_end[k] = last / ers[k] if ers[k] > 0.0 else 0.0
         rms[k] = float(np.sqrt(np.mean(y * y)))
         # the record was leveled and the gain at zero frequency is one,
-        # so the response sits on zero
+        # so the response sits on zero, or a pulse's rests there
         crossings[k] = np.count_nonzero((y[:-1] < 0.0) & (y[1:] >= 0.0)
                                         ) / length
         slope = np.diff(y)
         peaks[k] = np.count_nonzero(
             (slope[:-1] > 0.0) & (slope[1:] <= 0.0)) / length
         ticker.tick()
+    # with its unit, by which it is shown in another
+    unit = SI.label_text(str(history.ordinate_dim[record])) or ''
     notes = [(f'the record was leveled to its mean '
-             f'({values.mean():.4g} in SI) first, as its spectrum would be')]
+             f'({f"{values.mean():.4g} {unit}".rstrip()}) first, as its spectrum would be')
+             if rest is None else
+             (f'the level the record rests at ({f"{float(rest):.4g} {unit}".rstrip()}) was '
+              'taken off first, and not its mean, which is partly the pulse\'s')]
     notes.append(_sampling_note(coefficients[-1], denominators[-1],
                                 fn[-1], rate, q))
     few = fn * length < 100.0
     if few.any():
         notes.append(
-            f'{int(few.sum())} resonator(s) below {100.0 / length:.4g} Hz '
-            'complete fewer than 100 cycles in the record, so their '
-            'counts rest on few cycles')
+            f'{count_of(int(few.sum()), "resonator")} below {hertz(100.0 / length)} '
+            f'{agreeing(int(few.sum()), "complete")} fewer than 100 cycles in the record, so '
+            'the counts there rest on few cycles')
     result = ResponseSpectra(
         frequency=fn, fds=fds, ers=ers, rms=rms, crossings=crossings,
         peaks=peaks, q=q, b=b, duration=length, method='rainflow',
         source='time history', dimension=history.ordinate_dim[record],
         label=history.record_label(record), ers_duration=length,
-        notes=tuple(notes))
+        notes=tuple(notes), at_end=at_end)
     if duration is not None:
         result = result.at_duration(duration)
     return result
@@ -1233,9 +1268,9 @@ class Equivalence:
     @property
     def governs(self) -> float:
         """The natural frequency where the test's FDS falls furthest
-        below the field's (or stands least above it), Hz."""
-        ratio = np.where(self._judged, self.damage_ratio, np.inf)
-        return float(self.frequency[int(np.argmin(ratio))])
+        below the field's (or stands least above it), Hz; the first of
+        them where several tie (`first_extreme`)."""
+        return float(self.frequency[first_extreme(self.damage_ratio, self._judged)])
 
     @property
     def least_ratio(self) -> float:
@@ -1286,8 +1321,7 @@ class Equivalence:
         """The trade the test makes at the governing frequency: the
         field's time over the test's, at the exaggeration it carries
         there."""
-        index = int(np.argmin(np.where(self._judged, self.damage_ratio,
-                                       np.inf)))
+        index = first_extreme(self.damage_ratio, self._judged)
         return TimeCompression(self.field.b, self.time_ratio,
                                float(self.exaggeration[index]), self.cap)
 
@@ -1301,15 +1335,15 @@ class Equivalence:
     def describe(self) -> str:
         """The comparison in one line."""
         if self.least_ratio == 0.0:
-            said = (f'the test does no damage at {self.governs:.4g} Hz, '
+            said = (f'the test does no damage at {hertz(self.governs)}, '
                     'where the field does')
         elif self.covers:
             said = (f'the test covers the field\'s damage at every natural '
                     f'frequency, least {10 * math.log10(self.least_ratio):+.2f} '
-                    f'dB at {self.governs:.4g} Hz')
+                    f'dB at {hertz(self.governs)}')
         else:
             said = (f'the test falls short of the field\'s damage at '
-                    f'{self.governs:.4g} Hz by '
+                    f'{hertz(self.governs)} by '
                     f'{-10 * math.log10(self.least_ratio):.2f} dB: '
                     f'{self.factor_needed:.4g} on its ASD, or '
                     f'{_seconds(self.duration_needed)} at its level, covers it')

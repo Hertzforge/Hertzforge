@@ -1,13 +1,13 @@
 {
   "test": "classical_shock",
-  "run_uid": "20261114-213512-707f8b87",
+  "run_uid": "20261225-233957-8950ec56",
   "run_id": "s-0001",
-  "title": "Seeded Classical Shock",
+  "title": "Pulse, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-    "document": "Example procedure",
+    "document": "Pulse, not issued",
     "clause": "3.1"
   },
   "source": "SIM",
@@ -29,19 +29,19 @@
   "grid": {
     "requested_fs_hz": 2048,
     "fs_hz": 2048,
-    "record_len": 256
+    "record_len": 1024
   },
   "build": {
-    "version": "0.1.9",
+    "version": "0.1.54",
     "commit": null,
     "dirty": null
   },
   "armed": {
-    "unix": 1794692112.412148,
+    "unix": 1798241997.144396,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1794692112.493185,
+    "unix": 1798241997.256872,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -50,6 +50,10 @@
     "why": "switched off in the setup"
   },
   "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "b60c4382e81b63b883dd78cf76c455f462ec02fd92d00d560742ae80dd7c0b1b"
+  },
   "streams": [],
   "results": [
     {

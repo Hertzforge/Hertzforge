@@ -25,7 +25,10 @@ convert them in both directions:
 - Numbered groups, the project's `objects/0000, 0001, …` and a sine
   specification's `tones/0, 1, …`, are a cell array of structs in the
   same order (`p.objects{3}.name`); each object struct keeps the
-  `name` and `kind` its group's attributes held.
+  `name` and `kind` its group's attributes held. Where the numbers are
+  not the order (a geometry's `group_properties`, by element group), a
+  field `<name>_numbers` beside the cell array holds them; a file
+  without it numbers them from 0.
 - Vectors are columns. A one-dimensional dataset is written N×1,
   MATLAB's own vector orientation, so it reads back one-dimensional;
   a two-dimensional array (`ordinate`, records × samples) stays as it
@@ -89,11 +92,14 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from . import native
+from .apart import open_hdf5
+from .atomic import replacing
 
 # Values in the display units, labeled (Brandon, 2026-10-13): a time
 # history declared in g, exported with in-slinch-lbf-s (g) on, came out
@@ -110,6 +116,8 @@ STAMP = native.STAMP
 #: the display system a file's values are in, by name; absent, SI
 SYSTEM = 'unit_system'
 MATRIX_FIELDS = 'matrix_fields'
+#: ends the field that says what the structs of a cell array are numbered by
+NUMBERS = '_numbers'
 #: scipy's MAT-5 writer raises once a matrix passes 2**32 bytes — after
 #: writing most of the file. Refuse first, and say which array.
 MAX_BYTES = 2 ** 32 - 1
@@ -150,6 +158,19 @@ def sniff(path: str | os.PathLike) -> bool:
     that is more useful than a message that no importer recognized the
     file."""
     return str(path).lower().endswith(SUFFIX)
+
+
+def written_here(path: str | os.PathLike) -> bool:
+    """Whether a `.mat` file bears the stamp `save` gives it. A struct another
+    program built to the documented layout bears none."""
+    if not sniff(path):
+        return False
+    from .mat5 import whosmat
+
+    try:
+        return any(name in (STAMP, native.VDYN_STAMP) for name, _shape, _kind in whosmat(path))
+    except Exception:  # noqa: BLE001 - a file of another program's, however it fails
+        return False
 
 
 # ---- HDF5 tree -> MATLAB variables ------------------------------------------
@@ -209,6 +230,9 @@ def _tree_out(group: h5py.Group) -> dict[str, Any]:
                                for key, sub in members):
                 ordered = sorted(members, key=lambda kv: int(kv[0]))
                 out[name] = _cell([_tree_out(sub) for _, sub in ordered])
+                numbers = [int(key) for key, _ in ordered]
+                if numbers != list(range(len(numbers))):
+                    out[name + NUMBERS] = np.array(numbers, dtype=np.int64)
             elif not members and name == 'objects':
                 out[name] = _cell([])
             else:
@@ -246,7 +270,7 @@ def _check_size(tree: dict[str, Any], where: str = '') -> None:
 
 
 def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
-         **_ignored: Any) -> None:
+         before: Callable[[str], None] | None = None, **_ignored: Any) -> None:
     """Write an object, or a whole project, as a `.mat` file.
 
     With a `unit_system`, the values are in that system's units and
@@ -254,7 +278,8 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
     as the project file holds them (see the module docstring). `.mat`
     is added to `path` when it does not end in it. Raises ValueError,
     before anything is written, when an array is larger than the 4 GB
-    a version 5 file allows per variable.
+    a version 5 file allows per variable. The file takes the place of an
+    old one whole (`io.atomic.replacing`, which `before` is passed to).
     """
     from scipy.io import savemat
 
@@ -269,7 +294,8 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
                                   {name: shown(item) for name, item in obj.items()},
                                   active_geometry=obj.active_geometry,
                                   project_type=obj.project_type,
-                                  object_groups=obj.object_groups, provenance=obj.provenance)
+                                  object_groups=obj.object_groups, provenance=obj.provenance,
+                                  display_units=obj.display_units, made_from=obj.made_from)
         else:
             native.save_into(shown(obj), f)
         tree = _tree_out(f)
@@ -279,8 +305,9 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
     path = str(path)
     if not path.endswith(SUFFIX):
         path += SUFFIX
-    savemat(path, tree, do_compression=True, long_field_names=True,
-            oned_as='column')
+    with replacing(path, before) as partial:
+        savemat(partial, tree, appendmat=False, do_compression=True,
+                long_field_names=True, oned_as='column')
 
 
 # ---- the display units --------------------------------------------------------
@@ -425,8 +452,11 @@ def _value_in(value: Any) -> Any:
 
 
 def _write_field(group: h5py.Group, name: str, value: Any,
-                 matrices: frozenset[str] = frozenset()) -> None:
-    """One field back into HDF5, as whatever the loader may ask for."""
+                 matrices: frozenset[str] = frozenset(),
+                 numbers: list[int] | None = None) -> None:
+    """One field back into HDF5, as whatever the loader may ask for. `numbers`
+    are what a cell array of structs numbers its groups by, where that is not
+    their order."""
     import h5py
 
     if isinstance(value, dict):
@@ -449,7 +479,7 @@ def _write_field(group: h5py.Group, name: str, value: Any,
         elif isinstance(value[0], dict):
             container = group.create_group(name)
             width = 4 if name == 'objects' else 1
-            for k, item in enumerate(value):
+            for k, item in zip(range(len(value)) if numbers is None else numbers, value):
                 _write_tree(container.create_group(f'{k:0{width}d}'), item)
         elif isinstance(value[0], str):
             group.attrs[name] = value
@@ -473,9 +503,19 @@ def _write_field(group: h5py.Group, name: str, value: Any,
 def _write_tree(group: h5py.Group, tree: dict[str, Any]) -> None:
     noted = tree.get(MATRIX_FIELDS, [])
     matrices = frozenset([noted] if isinstance(noted, str) else noted)
+    numbered = {name: [int(k) for k in np.atleast_1d(tree[name + NUMBERS]).ravel()]
+                for name, value in tree.items()
+                if isinstance(value, list) and value and isinstance(value[0], dict)
+                and name + NUMBERS in tree}
+    for name, numbers in numbered.items():
+        if len(set(numbers)) != len(tree[name]) or min(numbers) < 0:
+            raise ValueError(f'the field {name + NUMBERS} gives a number of its own to each of the '
+                             f'{len(tree[name])} parts of {name}, and here it does not')
     for name, value in tree.items():
-        if name != MATRIX_FIELDS:
+        if name != MATRIX_FIELDS and name.removesuffix(NUMBERS) not in numbered:
             _write_field(group, name, value, matrices)
+    for name, numbers in numbered.items():
+        _write_field(group, name, tree[name], matrices, numbers)
 
 
 def _bare_kind(variables: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -498,9 +538,7 @@ def _hdf5_refusal(path: str) -> str:
     Most such files were written by another program, so the names say
     what the file is; telling everyone to save it again with '-v7' was
     advice only a MATLAB user holding a Hertzforge file could take."""
-    import h5py
-
-    with h5py.File(path, 'r') as f:
+    with open_hdf5(path) as f:
         # '#refs#' and '#subsystem#' are MATLAB's own bookkeeping
         names = sorted(name for name in f if not name.startswith('#'))
     found = ', '.join(names) or 'nothing'
@@ -521,7 +559,8 @@ def load(path: str | os.PathLike, **_ignored: Any) -> Any:
     `hertzforge_schema` or `.vdyn` stamp and is not a
     single struct in the documented layout."""
     import h5py
-    from scipy.io import loadmat
+
+    from .mat5 import loadmat
 
     path = str(path)
     if h5py.is_hdf5(path):

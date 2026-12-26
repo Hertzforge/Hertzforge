@@ -493,16 +493,32 @@ impl Service {
     }
 
     /// Every file or folder an agent's call names, read or written, must resolve
-    /// inside the service's data root or records root ([`seat_protected::PATH_KEYS`]).
+    /// inside the service's data root or records root ([`seat_protected::PATH_KEYS`]),
+    /// and in nothing there that a person did or set at this station
+    /// ([`seat_protected::KEPT`]).
     fn path_check(&self, method: &str, params: &Map<String, Value>) -> Result<(), MethodError> {
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
-        let outside: Vec<(String, String)> =
-            seat_protected::path_values(&Value::Object(params.clone()))
-                .into_iter()
-                .filter(|(_, p)| !seat_protected::inside_roots(std::path::Path::new(p), &roots))
-                .collect();
+        let named = seat_protected::path_values(&Value::Object(params.clone()));
+        let outside: Vec<&(String, String)> = named
+            .iter()
+            .filter(|(_, p)| !seat_protected::inside_roots(std::path::Path::new(p), &roots))
+            .collect();
         let Some((member, path)) = outside.first() else {
-            return Ok(());
+            let kept = named.iter().find_map(|(member, path)| {
+                seat_protected::kept(std::path::Path::new(path), &roots[0])
+                    .map(|what| (member, path, what))
+            });
+            let Some((member, path, what)) = kept else {
+                return Ok(());
+            };
+            return Err(seat::refuse(
+                "station_folder",
+                format!(
+                    "{}; {member} ({path}) is {what}.",
+                    seat_protected::KEPT_REFUSED
+                ),
+                json!({"method": method, "param": member, "path": path}),
+            ));
         };
         Err(seat::refuse(
             "path_outside_data_root",

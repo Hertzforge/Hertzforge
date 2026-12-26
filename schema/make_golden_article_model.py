@@ -539,7 +539,16 @@ def climb_model() -> tuple[dict, bytes]:
                      {'part': 'burst', 'burst': 0, 'time_s': 4.125, 'ceiling_s': 1.0625},
                      {'part': 'burst', 'burst': 1, 'time_s': 2.25, 'ceiling_s': 0.3125},
                      {'part': 'closing_survey', 'time_s': 4.125, 'ceiling_s': 0.0425}],
-        'ended': 'refused', 'closing_state': 'unchanged', 'notes': ['The next level was over a drive ceiling.']}
+        'ended': 'refused', 'closing_state': 'unchanged',
+        'typed_ceiling': {
+            'design': header['identity']['design']['name'], 'setup_sha256': 'sha256:' + 64 * 'c',
+            'typed': [{'share': 0.8, 'by': 'A. Person', 'seat': 'Control Room',
+                       'reason': 'The ceiling for this article',
+                       'time': {'unix': 1789000000, 'utc_offset_s': -21600}},
+                      {'share': 0.6, 'by': 'B. Person', 'seat': 'Control Room',
+                       'reason': 'Lowered during the climb', 'time': {'unix': 1789000300}}],
+            'highest_share': 0.375},
+        'notes': ['The next level was over a drive ceiling.']}
     raw = bytes(blocks.data)
     header['binary'] = {'file': 'model.bin', 'bytes': len(raw),
                         'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}
@@ -649,6 +658,10 @@ def bad_models(good: dict, partial: dict) -> dict:
          {'bytes': [[good['levels'][0]['random']['matrices']['drive']['offset'] + 32, f8(0)]]}),
         ('a climb in a model of minor version 0',
          {'base': 'article_model_climb', 'set': {'/format_minor': 0}}),
+        ('an error of a resonance in a model of minor version 0',
+         {'set': {'/levels/1/resonances/0/f_error_hz': 0.2}}),
+        ('an error of a resonance under zero',
+         {'set': {'/levels/1/resonances/0/f_error_hz': -0.2, '/format_minor': 1}}),
         ('a burst that left a level that is not there',
          {'base': 'article_model_climb', 'set': {'/climb/bursts/0/level': 2}}),
         ('a burst judged at a gauge that is no row',
@@ -679,6 +692,14 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a negative margin for the first frames',
          {'base': 'article_model_climb',
           'set': {'/climb/protections/measured_limit/early_db': -1}}),
+        ('a level played over every ceiling that was typed',
+         {'base': 'article_model_climb', 'set': {'/climb/typed_ceiling/highest_share': 0.9}}),
+        ('a plan over the ceiling that was typed',
+         {'base': 'article_model_climb', 'set': {'/climb/typed_ceiling/typed/0/share': 0.7}}),
+        ('a typed ceiling with no name',
+         {'base': 'article_model_climb', 'set': {'/climb/typed_ceiling/typed/0/by': ''}}),
+        ('a typed ceiling nobody typed',
+         {'base': 'article_model_climb', 'set': {'/climb/typed_ceiling/typed': []}}),
         ('a closing state its reading does not give',
          {'base': 'article_model_climb', 'set': {'/climb/closing_state': 'different'}}),
         ('an unchanged article whose closing reading is over the gates',

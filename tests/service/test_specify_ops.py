@@ -32,8 +32,11 @@ def run(project, op_id, **given):
 
 
 def test_a_specification_is_derived_over_one_quantitys_records(project, validate):
-    (view,) = run(project, 'project.derive_specification', dof='101Z+', margin_db=3.0)
-    wire_views([view], validate)
+    view, notes = run(project, 'project.derive_specification', dof='101Z+', margin_db=3.0,
+                      max_breakpoints=12)
+    wire_views([view, notes], validate)
+    # eight ragged spectra are more than twelve breakpoints follow, and it says so
+    assert 'against 3 dB' in str(notes['rows'])
     added = 'Time History PSDs Derived Specification'
     assert projects.kind_of(project[added]) == 'specification'
     roles = [s['role'] for s in view['series']]
@@ -52,5 +55,6 @@ def test_a_set_over_several_dofs_needs_the_dof_named(project):
 
 
 def test_records_of_two_quantities_draw_the_larger_group(project):
-    (view,) = run(project, 'project.derive_specification', records='1-12', dof='101Z+')
+    view, _notes = run(project, 'project.derive_specification', records='1-12', dof='101Z+',
+                       max_breakpoints=12)
     assert sum(s['role'] == 'measured' for s in view['series']) == 8

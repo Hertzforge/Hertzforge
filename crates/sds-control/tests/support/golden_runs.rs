@@ -61,18 +61,38 @@ pub fn lines_at(bytes: Vec<u8>, start: f64) -> Vec<u8> {
     text
 }
 
-/// Numbers within a part in a million (or 1e-9 near zero): the platform's maths
+/// A number as it was measured: to a part in a million.
+const MEASURED: f64 = 1e-6;
+/// A difference of two measured numbers: to a part in ten thousand.
+const DIFFERENCE: f64 = 1e-4;
+
+/// Numbers within `part` of the larger (or 1e-9 near zero): the platform's maths
 /// library may differ in its last bits.
-fn close(a: f64, b: f64) -> bool {
-    a == b || (a - b).abs() <= 1e-6 * a.abs().max(b.abs()) + 1e-9 || (a.is_nan() && b.is_nan())
+fn close(a: f64, b: f64, part: f64) -> bool {
+    a == b || (a - b).abs() <= part * a.abs().max(b.abs()) + 1e-9 || (a.is_nan() && b.is_nan())
 }
 
 pub fn same_json(a: &Value, b: &Value, path: &str) {
+    same_json_with(a, b, path, &[]);
+}
+
+/// [`same_json`], with a number whose path contains one of `differences` compared to a
+/// part in ten thousand. A difference of two measurements carries the last bits of both,
+/// and they are many times larger against the difference than against either measurement.
+/// Which members are differences is the caller's to say: the list belongs to its run.
+pub fn same_json_with(a: &Value, b: &Value, path: &str, differences: &[&str]) {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => assert!(
-            close(x.as_f64().unwrap(), y.as_f64().unwrap()),
-            "{path}: {x} against the golden {y}"
-        ),
+        (Value::Number(x), Value::Number(y)) => {
+            let part = if differences.iter().any(|d| path.contains(d)) {
+                DIFFERENCE
+            } else {
+                MEASURED
+            };
+            assert!(
+                close(x.as_f64().unwrap(), y.as_f64().unwrap(), part),
+                "{path}: {x} against the golden {y}"
+            );
+        }
         (Value::Object(x), Value::Object(y)) => {
             let mut kx: Vec<&String> = x.keys().collect();
             let mut ky: Vec<&String> = y.keys().collect();
@@ -80,13 +100,13 @@ pub fn same_json(a: &Value, b: &Value, path: &str) {
             ky.sort();
             assert_eq!(kx, ky, "{path}: members differ");
             for (k, v) in x {
-                same_json(v, &y[k], &format!("{path}.{k}"));
+                same_json_with(v, &y[k], &format!("{path}.{k}"), differences);
             }
         }
         (Value::Array(x), Value::Array(y)) => {
             assert_eq!(x.len(), y.len(), "{path}: lengths differ");
             for (i, (u, v)) in x.iter().zip(y).enumerate() {
-                same_json(u, v, &format!("{path}[{i}]"));
+                same_json_with(u, v, &format!("{path}[{i}]"), differences);
             }
         }
         _ => assert_eq!(a, b, "{path}: differs"),
@@ -141,6 +161,16 @@ fn same_numbers(name: &str, got: &[u8], want: &[u8], width: usize) -> Option<Str
 /// The folder's files against the golden folder's: the same files, JSON member
 /// for member, numbers within [`close`], samples to their own precision.
 pub fn compare(got: &BTreeMap<String, Vec<u8>>, want: &BTreeMap<String, Vec<u8>>) {
+    compare_with(got, want, &[]);
+}
+
+/// [`compare`], with the JSON numbers `differences` names compared as differences of two
+/// measurements ([`same_json_with`]).
+pub fn compare_with(
+    got: &BTreeMap<String, Vec<u8>>,
+    want: &BTreeMap<String, Vec<u8>>,
+    differences: &[&str],
+) {
     let a: Vec<&String> = got.keys().collect();
     let b: Vec<&String> = want.keys().collect();
     assert_eq!(a, b, "the folder's files differ from the golden folder's");
@@ -148,10 +178,11 @@ pub fn compare(got: &BTreeMap<String, Vec<u8>>, want: &BTreeMap<String, Vec<u8>>
     for (name, bytes) in got {
         let gold = &want[name];
         if name.ends_with(".json") {
-            same_json(
+            same_json_with(
                 &serde_json::from_slice(bytes).unwrap(),
                 &serde_json::from_slice(gold).unwrap(),
                 name,
+                differences,
             );
         } else if name.ends_with(".jsonl") {
             let (x, y) = (
@@ -161,10 +192,11 @@ pub fn compare(got: &BTreeMap<String, Vec<u8>>, want: &BTreeMap<String, Vec<u8>>
             let (x, y): (Vec<&str>, Vec<&str>) = (x.lines().collect(), y.lines().collect());
             assert_eq!(x.len(), y.len(), "{name}: lines differ");
             for (k, (u, v)) in x.iter().zip(&y).enumerate() {
-                same_json(
+                same_json_with(
                     &serde_json::from_str(u).unwrap(),
                     &serde_json::from_str(v).unwrap(),
                     &format!("{name}:{}", k + 1),
+                    differences,
                 );
             }
         } else if name.ends_with(".f32") {

@@ -985,6 +985,12 @@ impl WireMsine {
         Some(below + full)
     }
 
+    /// Whether full level is held for a time or sweeps of its own, and not until the test ends.
+    fn full_level_ends(&self) -> bool {
+        !matches!(self.setup.schedule.ladder.full_for,
+                  RungFor::Seconds(x) if x >= UNTIL_THE_END_S)
+    }
+
     /// The step frequencies of a stepped sine, in the order played.
     pub fn steps(&self) -> Option<Vec<f64>> {
         match &self.setup.test {
@@ -1745,6 +1751,18 @@ impl WireMsine {
                          s); lengthen the test or shorten the schedule.",
                         num(round(end, 1)),
                         num(round(ladder, 1))
+                    ),
+                ));
+            } else if self.full_level_ends() && ladder < end - 0.5_f64.max(0.02 * end) {
+                // The run ends with its levels, whatever time the test was given.
+                r.warnings.push(Item::field(
+                    "schedule_before_end",
+                    "schedule.full_level",
+                    format!(
+                        "The levels end after {} s and the run with them, before the test's {} s; \
+                         hold full level longer to give the whole time.",
+                        num(round(ladder, 1)),
+                        num(round(end, 1))
                     ),
                 ));
             }

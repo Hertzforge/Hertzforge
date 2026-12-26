@@ -67,6 +67,7 @@ import {
 import { mixedBarActions, mixedIsLive, mixedLiveParams, mixedModuleVerbs, mixedPrimary, partToggle, type MixedVerbContext, type MixedVerbId } from './mixedVerbs';
 import { MIXED_OUTCOME_WORDS, MIXED_PHASE_WORDS, PART_REFUSED_WORDS, partStateWord } from './mixedWords';
 import { MIXED_MAX_BANDS, MIXED_MAX_TONES } from '$lib/protocol/mixed';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.mixed.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -325,7 +326,7 @@ export class MixedStore {
 		return this.toneLaws.find((l) => l.id === this.setup.lawTones.id) ?? null;
 	}
 
-	readonly wire = $derived.by((): MixedConfig => toMixedConfig(this.setup, { floor: this.floorLaw, tones: this.toneLaw }, this.acq.rows));
+	readonly wire = $derived.by((): MixedConfig => headed(toMixedConfig(this.setup, { floor: this.floorLaw, tones: this.toneLaw }, this.acq.rows), this.acq.origins.mixed));
 	readonly key = $derived(canonical(this.wire));
 
 	readonly local = $derived.by((): FieldErrors => {

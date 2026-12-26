@@ -112,6 +112,15 @@ async fn mimo_on_the_simulator_runs_end_to_end_through_the_protocol() {
         .await;
     schema.assert_valid(&dry["validation"], Some("mimoValidation"));
     assert_eq!(dry["validation"]["ok"], true);
+    // the matrices sent are drawn before anything runs, as an imported reference is
+    schema.assert_valid(&dry, Some("mimoSetupDryRunResult"));
+    let titles: Vec<&str> = dry["reference"]["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["title"].as_str().unwrap())
+        .collect();
+    assert!(titles.len() >= 2, "{titles:?}");
     let e = obs
         .refused("mimo_random.setup", json!({"setup": setup}))
         .await;

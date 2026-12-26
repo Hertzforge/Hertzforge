@@ -116,6 +116,13 @@
 		color: var(--amber-2);
 	}
 
+	/* a filled mark alone says connected; every other state keeps its word */
+	@media (max-width: 1020px) {
+		.open .word {
+			display: none;
+		}
+	}
+
 	.spin {
 		animation: spin 0.9s linear infinite;
 	}

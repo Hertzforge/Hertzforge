@@ -53,7 +53,12 @@ and the function names ('time', 'frf', 'coherence', 'psd', 'spectrum',
 'srs', 'multiple_coherence'; a second abscissa of one type is keyed
 'frf (2)' and so on). A file with one object returns it directly. Other
 datasets are skipped, since a UNV file is a stream of independent
-datasets separated by '-1' lines.
+datasets separated by '-1' lines, and a note names them.
+
+A file that ends inside a dataset is refused, and so is a dataset that
+holds fewer or more numbers than it says, or a function whose step is not
+above zero: what came of either would be part of the data with no sign that
+the rest is missing.
 
 `save` writes geometry, data of every function type above, and mode
 shapes; `save_binary` writes the functions as 58b.
@@ -77,9 +82,11 @@ import numpy as np
 from ..core.data import direction_code
 from ..core.geometry import ELEMENT_TYPES, pen_up_runs, to_global, to_local
 from .notes import ImportNote
+from .refusals import DamagedFile, fault, own_words
 from .sniffing import text_head
 
-_FLOAT = re.compile(r'[-+]?(?:\d*\.?\d+(?:[DdEe][-+]?\d+)?|nan|inf(?:inity)?)', re.IGNORECASE)
+_FLOAT = re.compile(r'[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[DdEe][-+]?\d+)?|nan|inf(?:inity)?)',
+                    re.IGNORECASE)
 
 # 2412 FE descriptors with the extra beam-definition record before the nodes
 _BEAM_DESCRIPTORS = {11, 21, 22, 23, 24}
@@ -127,6 +134,10 @@ _58_TYPE_WORDS = {
 
 EXTENSIONS = ('.unv', '.uff', '.uf')
 
+#: datasets that say what a file is and hold nothing a project keeps: its
+#: header, and the units of a drawing
+_DESCRIBES = frozenset({151, 156})
+
 
 def _ratio_dim(numerator: str, denominator: str) -> str:
     """A record's dimension from its two axes. A ratio is only as known as its
@@ -139,12 +150,37 @@ def _ratio_dim(numerator: str, denominator: str) -> str:
 
 
 def _floats(line):
+    """The numbers of a line, which may run together where one fills its
+    field. Anything between them that is not a number is refused: passed
+    over, it would move every number after it one place."""
+    if '_' not in line:
+        try:
+            return [float(token) for token in line.split()]
+        except ValueError:
+            pass
+    if left := _FLOAT.sub(' ', line).strip():
+        raise DamagedFile(f'there is text ({left[:40]!r}) where a number belongs')
     return [float(tok.replace('D', 'E').replace('d', 'e'))
             for tok in _FLOAT.findall(line)]
 
 
 def _ints(line):
     return [int(tok) for tok in line.split()]
+
+
+def _filled(records):
+    """Records without the blank lines that end some writers' datasets."""
+    held = list(records)
+    while held and not held[-1].strip():
+        held.pop()
+    return held
+
+
+def _need(records, count):
+    """A dataset's first `count` records, refused where it has fewer."""
+    if len(records) < count:
+        raise DamagedFile(f'it ends after {len(records)} records, and its header alone is '
+                          f'{count}')
 
 
 #: The marker line of a binary dataset: the number, a lowercase 'b',
@@ -197,12 +233,14 @@ def _implied_size(records, data, position):
     because reading on regardless would return numbers from the wrong
     place in the file.
     """
-    form = _ints(records[6][:30])
+    form = _counts(records[6])
     ordinate_type, count, even = form[0], form[1], form[2]
     width = _58_PRECISION.get(ordinate_type)
     if width is None:
         raise ValueError(f'ordinate data type {ordinate_type} has no defined '
                          f'float width, so the binary data cannot be read')
+    if count < 1:
+        raise DamagedFile(f'its record 7 says it holds {count} values')
     values = 2 if ordinate_type in (5, 6) else 1
     # the format's 4-byte X first, then an X as wide as the values
     sizes = ([count * values * width] if even
@@ -227,7 +265,12 @@ def iter_datasets(
     binary one (dataset 58b), whose eleven header records are still
     ASCII and come back in `record_lines` like any other. A dataset
     whose number line is not an integer is not yielded, and that line
-    is appended to `unread` when it is given.
+    is appended to `unread` when it is given, as is any other line that
+    stands outside a dataset.
+
+    A dataset the data end inside of is refused as damaged, with the record
+    it ends in: what is left of it may be cut anywhere, in the middle of a
+    number included.
 
     `data` is read as bytes, a line at a time, rather than split into
     lines first, because a binary payload is not text: its float bytes
@@ -240,12 +283,25 @@ def iter_datasets(
         data = data.encode('utf-8', 'surrogateescape')
     position, number, records, state = 0, None, [], 'between'
     payload = None
-    while position < len(data):
+
+    def next_line():
+        nonlocal position
         stop = data.find(b'\n', position)
         if stop == -1:
             stop = len(data)
         line = data[position:stop].decode('utf-8', 'replace').rstrip('\r')
         position = stop + 1
+        return line
+
+    def header_lines(count):
+        for _ in range(count):
+            if position >= len(data):
+                raise DamagedFile(f'the file ends inside record {len(records) + 1} of '
+                                  f'dataset {number}')
+            records.append(next_line())
+
+    while position < len(data):
+        line = next_line()
 
         if line.strip() == '-1':
             if state == 'in' and number is not None:
@@ -260,14 +316,11 @@ def iter_datasets(
                 number = int(binary.group(1))
                 order, fp, ascii_lines, count = (int(binary.group(i))
                                                  for i in (2, 3, 4, 5))
-                for _ in range(ascii_lines):
-                    stop = data.find(b'\n', position)
-                    if stop == -1:
-                        stop = len(data)
-                    records.append(
-                        data[position:stop].decode('utf-8', 'replace')
-                        .rstrip('\r'))
-                    position = stop + 1
+                header_lines(ascii_lines)
+                if not 0 <= count <= len(data) - position:
+                    raise DamagedFile(
+                        f'the file ends inside the values of dataset {number}: {count} bytes '
+                        f'are stated and {max(len(data) - position, 0)} are left')
                 blob = data[position:position + count]
                 position += count
                 # a writer may or may not end the blob with a newline;
@@ -279,13 +332,7 @@ def iter_datasets(
             bare = _BARE_MARKER.match(line)
             if bare and int(bare.group(1)) == 58:
                 number = 58
-                for _ in range(_58_HEADER_LINES):
-                    stop = data.find(b'\n', position)
-                    if stop == -1:
-                        stop = len(data)
-                    records.append(data[position:stop].decode('utf-8', 'replace')
-                                   .rstrip('\r'))
-                    position = stop + 1
+                header_lines(_58_HEADER_LINES)
                 size = _implied_size(records, data, position)
                 blob = data[position:position + size]
                 position += size
@@ -305,8 +352,19 @@ def iter_datasets(
                     unread.append(line.strip())
         elif state == 'in':
             records.append(line)
-    if state == 'in' and number is not None:
+        elif line.strip() and unread is not None:
+            unread.append(line.strip())
+    if state == 'in' and payload is not None and len(records) <= _58_HEADER_LINES:
+        # the values were counted out in bytes, so they are all here
         yield number, records, payload
+    elif state == 'in':
+        where = (f'record {len(records)} of dataset {number}' if records else
+                 f'dataset {number}' if number is not None else
+                 'a dataset whose number cannot be read')
+        raise DamagedFile(f'the file ends inside {where}: no -1 line closes it, so what is '
+                          'left of it cannot be trusted')
+    if state == 'delim' and unread is not None:
+        unread.append('a -1 line that opens a dataset, where the file ends')
 
 
 def sniff(path: str | os.PathLike) -> bool:
@@ -319,17 +377,23 @@ def sniff(path: str | os.PathLike) -> bool:
 
 
 def _parse_2411(records, nodes):
-    for i in range(0, len(records) - 1, 2):
+    records = _filled(records)
+    for i in range(0, len(records), 2):
         label, def_cs, disp_cs, color = _ints(records[i])[:4]
-        xyz = _floats(records[i + 1])[:3]
+        xyz = _floats(records[i + 1]) if i + 1 < len(records) else []
+        if len(xyz) != 3:
+            raise DamagedFile(f'node {label} has {len(xyz)} coordinates, not three')
         nodes.append((label, def_cs, disp_cs, color, xyz))
 
 
 def _parse_15(records, nodes):
     for line in records:
         parts = line.split()
-        if len(parts) < 7:
+        if not parts:
             continue
+        if len(parts) < 7:
+            raise DamagedFile(f'a node has {len(parts)} fields where seven are called for: '
+                              f'{line.strip()[:60]!r}')
         label, def_cs, disp_cs, color = (int(p) for p in parts[:4])
         xyz = [float(p.replace('D', 'E')) for p in parts[4:7]]
         nodes.append((label, def_cs, disp_cs, color, xyz))
@@ -347,14 +411,12 @@ def _parse_2420(records, systems):
     round trips through hertzforge, but has not been checked against the
     standard or against another tool's file.
     """
-    if len(records) < 2:
-        return
-    body = records[2:]                     # skip the part uid and part name
+    body = _filled(records)[2:]            # skip the part uid and part name
     i = 0
-    while i + 5 < len(body) + 1 and i + 1 < len(body):
+    while i < len(body):
         header = _ints(body[i])
-        if len(header) < 2:
-            break
+        if len(header) < 2 or i + 1 >= len(body):
+            raise DamagedFile('a coordinate system has no label, type and name')
         label, cs_type = header[0], header[1]
         color = header[2] if len(header) > 2 else 1
         name = body[i + 1].strip()
@@ -366,7 +428,8 @@ def _parse_2420(records, systems):
                 rows.append(values[:3])
             j += 1
         if len(rows) < 4:
-            break
+            raise DamagedFile(f'coordinate system {label} has {len(rows)} of the four rows of '
+                              'its axes and origin')
         systems.append((label, cs_type, color, name, np.array(rows)))
         i = j
 
@@ -379,6 +442,9 @@ def _parse_82(records, tracelines):
         entries.extend(_ints(line))
         if len(entries) >= num_nodes:
             break
+    if len(entries) < num_nodes:
+        raise DamagedFile(f'traceline {tl_id} says it has {num_nodes} nodes and holds '
+                          f'{len(entries)}')
     for run in pen_up_runs(entries[:num_nodes]):
         tracelines.append((tl_id, color, desc, run))
 
@@ -387,9 +453,12 @@ def _parse_2412(records, elements, path):
     i = 0
     while i < len(records):
         fields = _ints(records[i])
-        if len(fields) < 6:
+        if not fields:
             i += 1
             continue
+        if len(fields) < 6:
+            raise DamagedFile(f'an element has {len(fields)} fields where six are called for: '
+                              f'{records[i].strip()[:60]!r}')
         label, descriptor, _phys, _mat, color, num_nodes = fields[:6]
         i += 1
         if descriptor in _BEAM_DESCRIPTORS:
@@ -402,15 +471,22 @@ def _parse_2412(records, elements, path):
             raise ValueError(
                 f"Unsupported FE descriptor {descriptor} "
                 f"(element {label}) in {path}")
+        if num_nodes < 1 or len(conn) < num_nodes:
+            raise DamagedFile(f'element {label} says it has {num_nodes} nodes and holds '
+                              f'{len(conn)}')
         elements.append((label, descriptor, color, conn[:num_nodes]))
 
 
 def _int_slice(line, start, stop, default=0):
+    """The whole number in a fixed field, `default` where it is blank."""
     token = line[start:stop].strip()
+    if not token:
+        return default
     try:
         return int(token)
     except ValueError:
-        return default
+        raise DamagedFile(f'columns {start + 1} to {stop} hold {token!r} where a whole number '
+                          'belongs') from None
 
 
 # dataset 55 writes whole nodal vectors: three translations, or those plus
@@ -433,6 +509,7 @@ def _parse_55(records, modes, path):
     types (static, transient, buckling) are not mode shapes and would
     need somewhere else to go.
     """
+    _need(records, 8)
     definition = _ints(records[5])
     if len(definition) < 6:
         raise ValueError(f'{path}: dataset 55 has a short definition record')
@@ -485,6 +562,9 @@ def _parse_55(records, modes, path):
         while len(values) < per_node and i < len(records):
             values.extend(_floats(records[i]))
             i += 1
+        if len(values) < per_node:
+            raise DamagedFile(f'node {node[0]} has {len(values)} values where {per_node} are '
+                              'called for')
         values = values[:per_node]
         if complex_values:
             values = [values[k] + 1j * values[k + 1]
@@ -541,6 +621,35 @@ def _build_shapes(modes, path):
 _58_PRECISION = {2: 4, 4: 8, 5: 4, 6: 8}
 
 
+def _counts(record):
+    """(ordinate type, count of values, even spacing) from the start of a
+    dataset 58's record 7. The fields are ten columns wide and a count may
+    fill its own, so they are read by column; a writer that does not keep to
+    the columns is read by its spaces."""
+    try:
+        return [int(record[at:at + 10]) for at in (0, 10, 20)]
+    except ValueError:
+        found = record.split()[:3]
+        if len(found) == 3 and all(re.fullmatch(r'[-+]?\d+', token) for token in found):
+            return [int(token) for token in found]
+    raise DamagedFile(f'its record 7 does not begin with three whole numbers: '
+                      f'{record[:40].strip()!r}')
+
+
+def _held(values, needed, count):
+    """`values`, checked against the count record 7 states. A writer may
+    fill its last line out with zeros, which are not samples."""
+    if len(values) < needed:
+        raise DamagedFile(f'its record 7 says it holds {count} values, which is {needed} '
+                          f'numbers, and there are {len(values)}')
+    extra = values[needed:]
+    if len(extra) >= 6 or np.any(extra):
+        raise DamagedFile(f'its record 7 says it holds {count} values, which is {needed} '
+                          f'numbers, and there are {len(values)}: {len(extra)} would be left '
+                          'out')
+    return values[:needed]
+
+
 def _decode_58b(payload, ordinate_type, num_values=0, even=True):
     """The floats a binary dataset 58 carries, in file order.
 
@@ -586,6 +695,7 @@ def _parse_58(records, functions, payload=None):
     """
     from ..core.data import dof_string
 
+    _need(records, _58_HEADER_LINES)
     dof_line = records[5]
     function_type = _int_slice(dof_line, 0, 5)
     response = dof_string(_int_slice(dof_line, 41, 51),
@@ -596,9 +706,21 @@ def _parse_58(records, functions, payload=None):
     reference = (dof_string(reference_node, _int_slice(dof_line, 76, 80))
                  if reference_node else '')
 
-    form = _ints(records[6][:30]) + _floats(records[6][30:])
-    ordinate_type, num_values, even = form[0], form[1], form[2]
-    abscissa_min, abscissa_inc = form[3], form[4]
+    ordinate_type, num_values, even = _counts(records[6])
+    spacing = _floats(records[6][30:])
+    if len(spacing) < 2:
+        # not on the format's columns, so the counts end where they end
+        spacing = _floats(' '.join(records[6].split()[3:]))
+    if len(spacing) < 2:
+        raise DamagedFile('its record 7 gives no start and step')
+    abscissa_min, abscissa_inc = spacing[0], spacing[1]
+    if num_values < 1:
+        raise DamagedFile(f'its record 7 says it holds {num_values} values')
+    if not np.isfinite([abscissa_min, abscissa_inc]).all():
+        raise DamagedFile('its record 7 gives a start or a step that is not a finite number')
+    if even and num_values > 1 and not abscissa_inc > 0:
+        raise DamagedFile(f'its record 7 gives a step of {abscissa_inc:g}, and a step is more '
+                          'than zero; export it again with its sampling')
     is_complex = ordinate_type in (5, 6)
 
     def axis(record: str) -> tuple[str, int, int]:
@@ -633,7 +755,11 @@ def _parse_58(records, functions, payload=None):
             values.extend(_floats(line))
         values = np.array(values)
     else:
+        if any(line.strip() for line in records[_58_HEADER_LINES:]):
+            raise DamagedFile('there is more after its values than the bytes it states')
         values = _decode_58b(payload, ordinate_type, num_values, even)
+    values = _held(values, num_values * ((2 if is_complex else 1) + (0 if even else 1)),
+                   num_values)
 
     if even:
         ordinate = values
@@ -643,6 +769,10 @@ def _parse_58(records, functions, payload=None):
         values = values[:num_values * step].reshape(num_values, step)
         abscissa = values[:, 0]
         ordinate = values[:, 1:]
+        if function_type == 1 and not (np.diff(abscissa) > 0).all():
+            late = int(np.flatnonzero(~(np.diff(abscissa) > 0))[0]) + 2
+            raise DamagedFile(f'its times do not rise: value {late} is at '
+                              f'{abscissa[late - 1]:g} s after {abscissa[late - 2]:g} s')
     if is_complex:
         flat = ordinate.reshape(-1)
         ordinate = flat[0::2] + 1j * flat[1::2]
@@ -810,15 +940,19 @@ def trace_pair_references(path: str | os.PathLike) -> list[str]:
     with open(path, 'rb') as f:
         text = f.read()
     found: dict[str, None] = {}
-    for number, records, _payload in iter_datasets(text):
-        if number != 58 or len(records) < 6 or records[0].strip() not in TRACE_LABELS:
-            continue
-        dof_line = records[5]
-        if _int_slice(dof_line, 0, 5) != 1:
-            continue
-        node = _int_slice(dof_line, 66, 76)
-        if node:
-            found[dof_string(node, _int_slice(dof_line, 76, 80))] = None
+    try:
+        for number, records, _payload in iter_datasets(text):
+            if number != 58 or len(records) < 6 or records[0].strip() not in TRACE_LABELS:
+                continue
+            dof_line = records[5]
+            if _int_slice(dof_line, 0, 5) != 1:
+                continue
+            node = _int_slice(dof_line, 66, 76)
+            if node:
+                found[dof_string(node, _int_slice(dof_line, 76, 80))] = None
+    except (ValueError, IndexError):
+        # a damaged file is `load`'s to refuse, in the place a refusal is shown
+        return []
     return list(found)
 
 
@@ -919,17 +1053,23 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
     factors, temperature, unread = None, None, []
     nodes, tracelines, elements = [], [], []
     functions, mode_shapes, systems = [], [], []
-    for number, records, payload in iter_datasets(text, unread):
+    def read(number, records, payload):
+        nonlocal factors, temperature
         if number == 164:
             fields = _floats(' '.join(records[1:]))
+            if len(fields) < 2 or not (np.isfinite(fields[:2]).all() and min(fields[:2]) > 0):
+                raise DamagedFile('it gives no length and force factors above zero')
             factors = (fields[0], fields[1])  # length, force
             if len(fields) >= 4:
+                if not (np.isfinite(fields[2:4]).all() and fields[2] > 0):
+                    raise DamagedFile('it gives no temperature factor above zero')
                 temperature = (fields[2], fields[3])  # factor, offset
         elif number == 2411:
             _parse_2411(records, nodes)
         elif number == 15:
             _parse_15(records, nodes)
         elif number == 82:
+            _need(records, 1)
             _parse_82(records, tracelines)
         elif number == 2412:
             _parse_2412(records, elements, path)
@@ -939,6 +1079,22 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
             _parse_55(records, mode_shapes, path)
         elif number == 2420:
             _parse_2420(records, systems)
+        elif number not in _DESCRIBES:
+            skipped[number] = skipped.get(number, 0) + 1
+
+    base = os.path.basename(str(path))
+    skipped: dict[int, int] = {}
+    for place, (number, records, payload) in enumerate(iter_datasets(text, unread), start=1):
+        try:
+            read(number, records, payload)
+        except DamagedFile as error:
+            raise DamagedFile(f'{base}: dataset {number}, number {place} in the file, is '
+                              f'damaged: {error}') from None
+        except (ValueError, LookupError) as error:
+            if own_words(error):
+                raise
+            raise DamagedFile(f'{base}: dataset {number}, number {place} in the file, is '
+                              f'damaged: {fault(error)}') from None
 
     if reference_node is not None:
         _move_trace_references(functions, reference_node, path)
@@ -960,6 +1116,16 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
         raise ValueError(f'No supported datasets found in {path}'
                          + _what_was_skipped(functions, unread))
 
+    if unread:
+        warnings.warn(ImportNote(
+            f'{base}: {len(unread)} line{"s" * (len(unread) != 1)} outside its datasets '
+            f'{"were" if len(unread) != 1 else "was"} not read, the first being '
+            f'{unread[0][:60]!r}; the file may be damaged there'), stacklevel=2)
+    if skipped:
+        said = ', '.join(f'{number}{f" ({count} of them)" if count > 1 else ""}'
+                         for number, count in sorted(skipped.items()))
+        warnings.warn(ImportNote(f'{base}: not read: dataset{"s" * (len(skipped) != 1)} {said}, '
+                                 'which this reader does not take'), stacklevel=2)
     return next(iter(out.values())) if len(out) == 1 else out
 
 
@@ -1001,8 +1167,8 @@ def _what_was_skipped(functions, unread):
         parts.append(f'dataset 58 of function type '
                      f'{", ".join(map(str, skipped))} (read: {known})')
     if unread:
-        parts.append(f'{len(unread)} dataset(s) whose first line could not '
-                     f'be read, the first being {unread[0][:40]!r}')
+        parts.append(f'{len(unread)} line(s) that open no dataset, '
+                     f'the first being {unread[0][:40]!r}')
     return '. Skipped: ' + '; '.join(parts) if parts else ''
 
 

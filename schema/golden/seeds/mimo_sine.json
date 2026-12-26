@@ -1,0 +1,1103 @@
+{
+ "config": {
+  "title": "Shaker Sweep, not issued",
+  "channels": {
+   "controls": [
+    {
+     "channel": 1,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 80.0,
+        "quantity": "accel_g",
+        "value": 1.0
+       },
+       {
+        "freq_hz": 81.0,
+        "quantity": "accel_g",
+        "value": 1.0
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 80.0,
+       "phase_deg": 0.0
+      },
+      {
+       "freq_hz": 81.0,
+       "phase_deg": 0.0
+      }
+     ]
+    },
+    {
+     "channel": 2,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 80.0,
+        "quantity": "accel_g",
+        "value": 0.8
+       },
+       {
+        "freq_hz": 81.0,
+        "quantity": "accel_g",
+        "value": 0.8
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 80.0,
+       "phase_deg": 30.000001398114478
+      },
+      {
+       "freq_hz": 81.0,
+       "phase_deg": 30.000001398114478
+      }
+     ]
+    },
+    {
+     "channel": 3,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 80.0,
+        "quantity": "accel_g",
+        "value": 0.9
+       },
+       {
+        "freq_hz": 81.0,
+        "quantity": "accel_g",
+        "value": 0.9
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 80.0,
+       "phase_deg": -20.00000284193564
+      },
+      {
+       "freq_hz": 81.0,
+       "phase_deg": -20.00000284193564
+      }
+     ]
+    },
+    {
+     "channel": 4,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 80.0,
+        "quantity": "accel_g",
+        "value": 0.7000000000000001
+       },
+       {
+        "freq_hz": 81.0,
+        "quantity": "accel_g",
+        "value": 0.7000000000000001
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 80.0,
+       "phase_deg": 9.999998556178838
+      },
+      {
+       "freq_hz": 81.0,
+       "phase_deg": 9.999998556178838
+      }
+     ]
+    }
+   ],
+   "drives": [
+    {
+     "channel": 5,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 6,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 7,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 8,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    }
+   ]
+  },
+  "test": {
+   "kind": "sweep",
+   "band_hz": [
+    80.0,
+    81.0
+   ],
+   "rate": {
+    "law": "log",
+    "oct_per_min": 2.0
+   },
+   "start_hz": 80.0,
+   "direction": "up",
+   "end": {
+    "sweeps": 1
+   }
+  },
+  "identification": {
+   "resolution_hz": 4,
+   "frames": 4,
+   "review": false
+  },
+  "control": {
+   "law": {
+    "id": "matrix"
+   }
+  },
+  "operator": "A. Operator",
+  "article": "Plate",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Shaker Sweep, not issued",
+   "clause": "3.2"
+  },
+  "acquisition": {
+   "fs_hz": 16384,
+   "tick_ms": 50
+  },
+  "record": {
+   "streams": false
+  },
+  "phase_specified": true
+ },
+ "channels": [
+  {
+   "index": 1,
+   "enabled": true,
+   "description": "control 1",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 2,
+   "enabled": true,
+   "description": "control 2",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 3,
+   "enabled": true,
+   "description": "control 3",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 4,
+   "enabled": true,
+   "description": "control 4",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 5,
+   "enabled": true,
+   "description": "drive 5",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 6,
+   "enabled": true,
+   "description": "drive 6",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 7,
+   "enabled": true,
+   "description": "drive 7",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 8,
+   "enabled": true,
+   "description": "drive 8",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  }
+ ],
+ "imports": [],
+ "base": {
+  "title": "Seeded MIMO Sine",
+  "channels": {
+   "controls": [
+    {
+     "channel": 1,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 5,
+        "quantity": "accel_g",
+        "value": 1.0
+       },
+       {
+        "freq_hz": 2000,
+        "quantity": "accel_g",
+        "value": 1.0
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 10,
+       "phase_deg": 0
+      }
+     ]
+    },
+    {
+     "channel": 2,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 5,
+        "quantity": "accel_g",
+        "value": 1.0
+       },
+       {
+        "freq_hz": 2000,
+        "quantity": "accel_g",
+        "value": 1.0
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 10,
+       "phase_deg": 0
+      }
+     ]
+    },
+    {
+     "channel": 3,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 5,
+        "quantity": "accel_g",
+        "value": 1.0
+       },
+       {
+        "freq_hz": 2000,
+        "quantity": "accel_g",
+        "value": 1.0
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 10,
+       "phase_deg": 0
+      }
+     ]
+    },
+    {
+     "channel": 4,
+     "profile": {
+      "rows": [
+       {
+        "freq_hz": 5,
+        "quantity": "accel_g",
+        "value": 1.0
+       },
+       {
+        "freq_hz": 2000,
+        "quantity": "accel_g",
+        "value": 1.0
+       }
+      ],
+      "alarm_db": [
+       1.5,
+       1.5
+      ],
+      "abort_db": [
+       6.0,
+       6.0
+      ]
+     },
+     "phase": [
+      {
+       "freq_hz": 10,
+       "phase_deg": 0
+      }
+     ]
+    }
+   ],
+   "drives": [
+    {
+     "channel": 5,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 6,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 7,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    },
+    {
+     "channel": 8,
+     "ceiling_vpk": 2,
+     "abort_vpk": 4
+    }
+   ]
+  },
+  "test": {
+   "kind": "sweep",
+   "band_hz": [
+    80,
+    81
+   ],
+   "rate": {
+    "law": "log",
+    "oct_per_min": 2
+   },
+   "start_hz": 80,
+   "direction": "up",
+   "end": {
+    "sweeps": 1
+   }
+  },
+  "identification": {
+   "resolution_hz": 4,
+   "frames": 4,
+   "review": false
+  },
+  "control": {
+   "law": {
+    "id": "matrix"
+   }
+  },
+  "operator": "A. Operator",
+  "article": "Plate",
+  "notes": "the golden run folder",
+  "specification": {
+   "document": "Example procedure",
+   "clause": "3.2"
+  },
+  "acquisition": {
+   "fs_hz": 16384,
+   "tick_ms": 50
+  },
+  "record": {
+   "streams": false
+  }
+ },
+ "answer": {
+  "module": "mimo_sine",
+  "sets": [
+   {
+    "path": "channels.controls.0.profile.rows",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "quantity": "accel_g",
+      "value": 1.0
+     },
+     {
+      "freq_hz": 81.0,
+      "quantity": "accel_g",
+      "value": 1.0
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.0.profile.alarm_db",
+    "value": [
+     1.5,
+     1.5
+    ]
+   },
+   {
+    "path": "channels.controls.0.phase",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "phase_deg": 0.0
+     },
+     {
+      "freq_hz": 81.0,
+      "phase_deg": 0.0
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.1.profile.rows",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "quantity": "accel_g",
+      "value": 0.8
+     },
+     {
+      "freq_hz": 81.0,
+      "quantity": "accel_g",
+      "value": 0.8
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.1.profile.alarm_db",
+    "value": [
+     1.5,
+     1.5
+    ]
+   },
+   {
+    "path": "channels.controls.1.phase",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "phase_deg": 30.000001398114478
+     },
+     {
+      "freq_hz": 81.0,
+      "phase_deg": 30.000001398114478
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.2.profile.rows",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "quantity": "accel_g",
+      "value": 0.9
+     },
+     {
+      "freq_hz": 81.0,
+      "quantity": "accel_g",
+      "value": 0.9
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.2.profile.alarm_db",
+    "value": [
+     1.5,
+     1.5
+    ]
+   },
+   {
+    "path": "channels.controls.2.phase",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "phase_deg": -20.00000284193564
+     },
+     {
+      "freq_hz": 81.0,
+      "phase_deg": -20.00000284193564
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.3.profile.rows",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "quantity": "accel_g",
+      "value": 0.7000000000000001
+     },
+     {
+      "freq_hz": 81.0,
+      "quantity": "accel_g",
+      "value": 0.7000000000000001
+     }
+    ]
+   },
+   {
+    "path": "channels.controls.3.profile.alarm_db",
+    "value": [
+     1.5,
+     1.5
+    ]
+   },
+   {
+    "path": "channels.controls.3.phase",
+    "value": [
+     {
+      "freq_hz": 80.0,
+      "phase_deg": 9.999998556178838
+     },
+     {
+      "freq_hz": 81.0,
+      "phase_deg": 9.999998556178838
+     }
+    ]
+   },
+   {
+    "path": "phase_specified",
+    "value": true
+   },
+   {
+    "path": "test.kind",
+    "value": "sweep"
+   },
+   {
+    "path": "test.band_hz",
+    "value": [
+     80.0,
+     81.0
+    ]
+   },
+   {
+    "path": "test.rate",
+    "value": {
+     "law": "log",
+     "oct_per_min": 2.0
+    }
+   },
+   {
+    "path": "test.start_hz",
+    "value": 80.0
+   },
+   {
+    "path": "test.direction",
+    "value": "up"
+   },
+   {
+    "path": "title",
+    "value": "Shaker Sweep, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Shaker Sweep, not issued"
+   }
+  ],
+  "protective": [
+   {
+    "path": "channels.controls.0.profile.abort_db",
+    "value": [
+     6.0,
+     6.0
+    ],
+    "words": "The abort band of control 1 (1Z+), dB below and above"
+   },
+   {
+    "path": "channels.controls.1.profile.abort_db",
+    "value": [
+     6.0,
+     6.0
+    ],
+    "words": "The abort band of control 2 (2Z+), dB below and above"
+   },
+   {
+    "path": "channels.controls.2.profile.abort_db",
+    "value": [
+     6.0,
+     6.0
+    ],
+    "words": "The abort band of control 3 (3Z+), dB below and above"
+   },
+   {
+    "path": "channels.controls.3.profile.abort_db",
+    "value": [
+     6.0,
+     6.0
+    ],
+    "words": "The abort band of control 4 (4Z+), dB below and above"
+   }
+  ],
+  "imports": [],
+  "notes": [
+   "the test's 4 controls, in the order of the channel table: 1Z+, 2Z+, 3Z+, 4Z+"
+  ],
+  "origin": {
+   "kind": "seed",
+   "object": "Shaker Sweep",
+   "checksum": "6fead9cc8a25ee5874d54e53bfdae774527f630bfe254921a2887c3c372053dc",
+   "fills": "the references and test",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Shaker Sweep\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "channels.controls.*.channel",
+    "channels.controls.*.phase.*.freq_hz",
+    "channels.controls.*.phase.*.phase_deg",
+    "channels.controls.*.profile.abort_db",
+    "channels.controls.*.profile.alarm_db",
+    "channels.controls.*.profile.label",
+    "channels.controls.*.profile.rows.*.abort_db",
+    "channels.controls.*.profile.rows.*.alarm_db",
+    "channels.controls.*.profile.rows.*.freq_hz",
+    "channels.controls.*.profile.rows.*.quantity",
+    "channels.controls.*.profile.rows.*.value",
+    "notes",
+    "phase_specified",
+    "schedule.full_level.seconds",
+    "schedule.full_level.sweeps",
+    "schedule.levels_db",
+    "schedule.per_level.seconds",
+    "schedule.per_level.sweeps",
+    "test.band_hz",
+    "test.direction",
+    "test.dwell.cycles",
+    "test.dwell.seconds",
+    "test.end.cycles",
+    "test.end.duration_s",
+    "test.end.seconds",
+    "test.end.sweeps",
+    "test.freq_hz",
+    "test.frequencies_hz",
+    "test.kind",
+    "test.rate.hz_per_s",
+    "test.rate.law",
+    "test.rate.oct_per_min",
+    "test.spacing",
+    "test.start_hz",
+    "test.steps_per_octave",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.fs_hz",
+    "acquisition.tick_ms",
+    "article",
+    "channels.drives.*.channel",
+    "control.law.id",
+    "control.law.params",
+    "control.rotation_cap_deg",
+    "control.tracking.hz",
+    "control.tracking.kind",
+    "control.tracking.pct",
+    "feasibility.shakers.*.drive",
+    "feasibility.shakers.*.moving_mass_lb.armature",
+    "feasibility.shakers.*.moving_mass_lb.drive_adapter",
+    "feasibility.shakers.*.moving_mass_lb.fixturing",
+    "feasibility.shakers.*.moving_mass_lb.slip_table",
+    "feasibility.shakers.*.moving_mass_lb.test_article",
+    "feasibility.shakers.*.shaker",
+    "identification.frames",
+    "identification.resolution_hz",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "record.streams",
+    "requests.honour",
+    "requests.max_hold_s",
+    "requests.min_slow_factor",
+    "schedule.mode",
+    "schedule.start_db",
+    "specification.clause"
+   ],
+   "never": [
+    "channels.drives.*.abort_vpk",
+    "channels.drives.*.ceiling_vpk",
+    "control.abort_ticks",
+    "control.divergence_s",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_rise_db_per_s",
+    "control.max_step_db",
+    "control.tracking.max_hz",
+    "identification.gate_coherence",
+    "identification.level_db",
+    "identification.review",
+    "identification.trust_coherence",
+    "limits.channels.*.channel",
+    "limits.channels.*.profile.abort_db",
+    "limits.channels.*.profile.alarm_db",
+    "limits.channels.*.profile.label",
+    "limits.channels.*.profile.rows.*.abort_db",
+    "limits.channels.*.profile.rows.*.alarm_db",
+    "limits.channels.*.profile.rows.*.freq_hz",
+    "limits.channels.*.profile.rows.*.quantity",
+    "limits.channels.*.profile.rows.*.value",
+    "limits.channels.*.shared_name",
+    "limits.kinematic_monitor",
+    "limits.notch.near_bound_db",
+    "limits.notch.release_hysteresis_db",
+    "limits.notch.release_ramp_db_per_s",
+    "limits.notch.smoothing_ticks"
+   ]
+  },
+  "controls": [
+   "1Z+",
+   "2Z+",
+   "3Z+",
+   "4Z+"
+  ],
+  "channel_table": {
+   "rows": [
+    {
+     "index": 1,
+     "description": "1Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 1,
+     "direction": "Z+"
+    },
+    {
+     "index": 2,
+     "description": "2Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 2,
+     "direction": "Z+"
+    },
+    {
+     "index": 3,
+     "description": "3Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 3,
+     "direction": "Z+"
+    },
+    {
+     "index": 4,
+     "description": "4Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 4,
+     "direction": "Z+"
+    }
+   ],
+   "controls": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "matched": null
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "matched": null
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "matched": null
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "matched": null
+    }
+   ],
+   "unmatched": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 1, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 1Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 2, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 2Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 3, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 3Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 4, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 4Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    }
+   ],
+   "turned_monitor": [],
+   "compared": false,
+   "summary": "0 of 4 controls matched to the station's inputs; 4 on new rows with no input yet"
+  },
+  "stopped": [],
+  "mapping": [
+   {
+    "number": 1,
+    "control": "1Z+",
+    "channel": 1,
+    "matched": null,
+    "name": "1Z+",
+    "puts": [
+     "profile of 2 rows, from 80 Hz: 1 g",
+     "alarm band 1.5 dB below, 1.5 dB above",
+     "abort band 6 dB below, 6 dB above, which you type",
+     "phase 0 degrees"
+    ]
+   },
+   {
+    "number": 2,
+    "control": "2Z+",
+    "channel": 2,
+    "matched": null,
+    "name": "2Z+",
+    "puts": [
+     "profile of 2 rows, from 80 Hz: 0.8 g",
+     "alarm band 1.5 dB below, 1.5 dB above",
+     "abort band 6 dB below, 6 dB above, which you type",
+     "phase 30 degrees"
+    ]
+   },
+   {
+    "number": 3,
+    "control": "3Z+",
+    "channel": 3,
+    "matched": null,
+    "name": "3Z+",
+    "puts": [
+     "profile of 2 rows, from 80 Hz: 0.9 g",
+     "alarm band 1.5 dB below, 1.5 dB above",
+     "abort band 6 dB below, 6 dB above, which you type",
+     "phase -20 degrees"
+    ]
+   },
+   {
+    "number": 4,
+    "control": "4Z+",
+    "channel": 4,
+    "matched": null,
+    "name": "4Z+",
+    "puts": [
+     "profile of 2 rows, from 80 Hz: 0.7 g",
+     "alarm band 1.5 dB below, 1.5 dB above",
+     "abort band 6 dB below, 6 dB above, which you type",
+     "phase 10 degrees"
+    ]
+   }
+  ]
+ }
+}

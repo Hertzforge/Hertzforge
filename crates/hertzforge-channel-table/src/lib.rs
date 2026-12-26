@@ -556,7 +556,8 @@ pub enum TableWarning {
     /// needs at least one control channel to close the loop against the references.
     ReferenceWithoutControl,
     /// An enabled channel is a Drive output. Informational: drive channels are
-    /// outputs, not sensor inputs, so their sensitivity/range fields are advisory.
+    /// outputs, not sensor inputs. Nothing here checks their range in volts, Range x
+    /// Sensitivity: it can still stop a hardware station at arming.
     DriveChannelPresent(u32),
     /// The row's unit is not in [`UNIT_VOCABULARY`]. The row runs in it as
     /// written; its quantity is unknown to the rest of the program.
@@ -580,7 +581,10 @@ impl fmt::Display for TableWarning {
                 "reference channels are present but no control channel closes the loop"
             ),
             TableWarning::DriveChannelPresent(i) => {
-                write!(f, "channel {i} is a drive output (sensitivity/range are advisory)")
+                write!(
+                    f,
+                    "channel {i} is a drive output; a hardware station checks Range x Sensitivity at arming"
+                )
             }
             TableWarning::UnitUnknown(i) => write!(
                 f,
@@ -724,8 +728,8 @@ impl ChannelTable {
                         value: ch.sensitivity_mv_per_eu,
                     });
                 }
-                // Sensitivity is meaningful only for input channels; a drive output
-                // carries no sensor sensitivity. Gate the hard check to non-drive rows.
+                // Only a station knows what its outputs play, so a drive row's range in
+                // volts (Range x Sensitivity) is checked at arming, not here.
                 if ch.role != ChannelRole::Drive {
                     if ch.sensitivity_mv_per_eu == 0.0 {
                         report.errors.push(TableError::ZeroSensitivity(ch.index));

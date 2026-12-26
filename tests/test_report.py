@@ -8,6 +8,7 @@ a broken deliverable however valid its Python was.
 from __future__ import annotations
 
 import json
+import time
 
 import numpy as np
 import pytest
@@ -491,13 +492,12 @@ def test_a_flavor_answers_when_the_plain_kind_is_absent():
                            project) == 'Run Coherence'
 
 
-def test_a_report_is_marked_unclassified_by_default():
-    """Work that carries markings is the intended use, and a document
-    that says its level outright beats one that says nothing."""
+def test_a_report_has_no_marking_by_default():
+    """A marking is what a person set, never a level nobody decided."""
     from hertzforge.core.report import Report
 
     report = Report('R')
-    assert report.marking == 'UNCLASSIFIED'
+    assert report.marking == ''
     assert report.marking_color == 'ink'
 
 
@@ -533,6 +533,55 @@ def test_the_page_carries_one_marking_for_both_banners():
 
     blank = render_html(Report('R', marking=''), {}, hertzforge.SI)
     assert '"marking": ""' in blank, 'blank means unmarked'
+
+
+def test_a_printed_marking_repeats_in_room_of_its_own_and_not_over_the_text(tmp_path):
+    """A fixed strip repeats on every printed page, over its first and last lines. Laid out
+    as paper by a browser the strips are the header and footer of a table, which repeat with
+    room kept for them, and neither lies over the text; with the report's identity on, the
+    marking is in the page's margins and the strips are not printed at all."""
+    from hertzforge.record import RecordError, _Chrome, find_chrome
+
+    lines = [{'kind': 'text', 'text': f'Line {k}'} for k in range(80)]
+    try:
+        chrome = find_chrome()
+    except RecordError as error:
+        pytest.skip(str(error))
+    browser = _Chrome(chrome, 800, 1000)
+
+    def paper(**said):
+        """How the strips are laid out on the screen and on paper, and how many of them lie
+        over text on paper."""
+        browser.call('Emulation.setEmulatedMedia', {'media': 'screen'})
+        page = render_html(Report('R', lines, marking='CUI', **said), {}, hertzforge.SI)
+        (tmp_path / 'page.html').write_text(page, encoding='utf-8')
+        browser.call('Page.navigate', {'url': (tmp_path / 'page.html').as_uri()})
+        deadline = time.monotonic() + 30
+        while browser.evaluate("document.querySelectorAll('.marking').length") != 2:
+            assert time.monotonic() < deadline, 'the page did not draw'
+            time.sleep(0.05)
+        style = ("[...document.querySelectorAll('.marking')].map(s => { const c ="
+                 " getComputedStyle(s); return c.position + ' ' + c.display; })")
+        screen = browser.evaluate(style)
+        browser.call('Emulation.setEmulatedMedia', {'media': 'print'})
+        covered = browser.evaluate(
+            "(() => { const text = [...document.querySelectorAll('h1, .text')];"
+            " const box = e => e.getBoundingClientRect();"
+            " return [...document.querySelectorAll('.marking')].filter(s => text.some(t =>"
+            " box(t).top < box(s).bottom && box(s).top < box(t).bottom)).length; })()")
+        return screen, browser.evaluate(style), covered
+
+    try:
+        browser.call('Page.enable')
+        screen, printed, covered = paper()
+        assert screen == ['fixed block', 'fixed block'], 'on the screen, always in view'
+        assert printed == ['static table-header-group', 'static table-footer-group']
+        assert covered == 0
+        assert browser.evaluate('getComputedStyle(document.body).display') == 'table'
+        _screen, printed, _covered = paper(features=['report_identity'])
+        assert [each.split()[1] for each in printed] == ['none', 'none']
+    finally:
+        browser.close()
 
 
 def _stage(block):

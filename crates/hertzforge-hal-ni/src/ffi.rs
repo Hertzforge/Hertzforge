@@ -597,6 +597,23 @@ impl Driver {
         })
     }
 
+    /// A driver made of `symbols` alone, for tests on a host with no DAQmx.
+    #[cfg(test)]
+    pub(crate) fn with_symbols(symbols: HashMap<&'static str, Option<usize>>) -> Driver {
+        #[cfg(unix)]
+        let lib = libloading::os::unix::Library::this().into();
+        #[cfg(windows)]
+        let lib = libloading::os::windows::Library::this()
+            .expect("this process is loaded")
+            .into();
+        Driver {
+            lib,
+            cache: Mutex::new(symbols),
+            warnings: WarningLog::new(),
+            loaded_from: "a test".into(),
+        }
+    }
+
     /// Which library name actually loaded.
     pub fn loaded_from(&self) -> &str {
         &self.loaded_from
@@ -769,16 +786,26 @@ impl Driver {
     /// DAQmx reports them as a flat `min0, max0, min1, max1, ...` array; 64 pairs
     /// is far more than any NI front end offers.
     pub fn dev_ai_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
-        const SYM: &str = "DAQmxGetDevAIVoltageRngs";
+        self.dev_ranges("DAQmxGetDevAIVoltageRngs", dev)
+    }
+
+    /// The device's analog-output voltage ranges, as [`Self::dev_ai_voltage_rngs`] gives the
+    /// inputs'. An NI 9263 answers one pair, -10 and 10 V (bench, 2026-12-26).
+    pub fn dev_ao_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+        self.dev_ranges("DAQmxGetDevAOVoltageRngs", dev)
+    }
+
+    fn dev_ranges(&self, name: &'static str, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
         let cdev = cstr(dev)?;
         let mut buf = vec![0.0f64; 128];
         // SAFETY: signature matches
-        // `int32 DAQmxGetDevAIVoltageRngs(const char[], float64*, uInt32)`.
+        // `int32 DAQmxGetDevAIVoltageRngs(const char[], float64*, uInt32)`, and the
+        // same for the outputs.
         let st = unsafe {
-            let f: FnGetDevF64ArrAttr = self.sym(SYM)?;
+            let f: FnGetDevF64ArrAttr = self.sym(name)?;
             f(cdev.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
         };
-        self.check(st, &format!("{SYM}({dev})"))?;
+        self.check(st, &format!("{name}({dev})"))?;
         Ok(buf
             .as_chunks::<2>()
             .0

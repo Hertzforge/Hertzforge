@@ -5,7 +5,8 @@
 	 * grid, the time between pulses, the synthesized pulse's kinematics, feasibility); and what is
 	 * left to fix, each a click from its section.
 	 */
-	import { formatNumber } from '$lib/viz/format';
+	import { readOut } from '../entryUnits.svelte';
+	import { formatNumber, counted } from '$lib/viz/format';
 	import { db } from '../words';
 	import { ENGINES, runChannels, SRS_SECTIONS, type SrsSection } from './srsSetup';
 	import type { SrsStore } from './srsStore.svelte';
@@ -23,7 +24,7 @@
 	const engine = $derived(ENGINES.find((e) => e.id === d.synthesis.engine)?.label ?? d.synthesis.engine);
 	const total = $derived(d.schedule.levels.reduce((n, l) => n + (Number.isFinite(l.pulses) ? l.pulses : 0), 0));
 	const num = (v: number, unit: string) => (Number.isFinite(v) ? `${formatNumber(v, 4)} ${unit}` : '-');
-	const target = $derived(d.target.kind === 'flat' ? `${num(d.target.accel_g, 'g')} in every band` : `${d.target.points.length} breakpoints`);
+	const target = $derived(d.target.kind === 'flat' ? `${num(d.target.accel_g, 'g')} in every band` : `${counted(d.target.points.length, 'breakpoint')}`);
 	const grid = $derived(`${num(d.bands.f_lo_hz, 'Hz')} to ${num(d.bands.f_hi_hz, 'Hz')}, ${d.bands.bands_per_octave === 1 ? 'whole octaves' : `1/${d.bands.bands_per_octave} octave`}, Q ${formatNumber(d.bands.q, 3)}`);
 	const env = $derived(d.envelope.per_band ? 'A pair for each band' : `Alarm ${formatNumber(d.envelope.alarm_db[0], 3)} under, ${formatNumber(d.envelope.alarm_db[1], 3)} over; abort ${formatNumber(d.envelope.abort_db[0], 3)} under, ${formatNumber(d.envelope.abort_db[1], 3)} over (dB)`);
 </script>
@@ -50,7 +51,7 @@
 			<div><dt>Offline fit</dt><dd class="num">{dry.synthesis.converged ? 'Within tolerance' : 'Not within tolerance'}, {dry.synthesis.components} components</dd></div>
 			<div><dt>Time between pulses</dt><dd class="num">{formatNumber(dry.spacing_s, 3)} s</dd></div>
 			<div><dt>Peak at full level</dt><dd class="num">{formatNumber(dry.reference.peak_g, 4)} g</dd></div>
-			<div><dt>Displacement</dt><dd class="num">{formatNumber(dry.reference.displacement_pk_pk_in, 4)} in pk-pk</dd></div>
+			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
 	{:else if srs.checking}

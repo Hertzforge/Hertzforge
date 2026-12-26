@@ -66,6 +66,7 @@ from scipy.optimize import least_squares, minimize_scalar
 from scipy.spatial.transform import Rotation
 
 from .data import parse_dof
+from .ranges import low_to_high
 
 #: the rigid motions of a body
 MOTIONS = 6
@@ -692,7 +693,7 @@ def _too_few(values: np.ndarray, low: float, high: float, histories: int) -> str
 def _unclear(values: np.ndarray, low: float, high: float) -> str:
     """That six motions do not stand clear in a band, by how much."""
     ratio = values[MOTIONS - 1] / values[MOTIONS] if values[MOTIONS] > 0 else np.inf
-    return (f'six rigid motions do not stand clear in {low:.4g} to {high:.4g} Hz: the sixth '
+    return (f'six rigid motions do not stand clear in {low_to_high(low, high):.4g} Hz: the sixth '
             f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed.')
 
 

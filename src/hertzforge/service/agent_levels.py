@@ -40,6 +40,10 @@ METHODS: dict[str, int | None] = {
     # by the operation it runs (`OPERATIONS`)
     'op.run': PLAN,
     'project.claim': PERSON_ONLY,
+    # of an agent's own copies (`recovery`)
+    'project.recovery': OBSERVE,
+    'project.recover': PLAN,
+    'project.station': PERSON_ONLY,
     'project.join': PERSON_ONLY,
     'project.new': PLAN,
     'project.open': PLAN,
@@ -59,6 +63,29 @@ METHODS: dict[str, int | None] = {
     'project.children': OBSERVE,
     'project.entity_rows': OBSERVE,
     'project.mesh_size': OBSERVE,
+    # reads a file by its path, as the preview of it does
+    'project.time_column': PLAN,
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'project.frame_length': OBSERVE,
+    'project.rests_on': OBSERVE,
+    'project.high_pass_corner': OBSERVE,
+    # combining, shaping and margins for a random event
+    'project.suggest_breakpoints': OBSERVE,
+    # shock events in Specify: which of the events proposed to mark, and why
+    'project.suggest_shock_events': OBSERVE,
+    # ops_specify_tones: a value suggested for a field, and why
+    'project.suggest_tone_band': OBSERVE,
+    'project.suggest_tone_classes': OBSERVE,
+    'project.suggest_tone_follow': OBSERVE,
+    'project.suggest_taper': OBSERVE,
+    # specify, several shakers: Suggest on the control points and on the cross terms
+    'project.suggest_controls': OBSERVE,
+    'project.suggest_cross_terms': OBSERVE,
+    # and on how records are combined
+    'project.suggest_combination': OBSERVE,
+    'project.suggest_events': OBSERVE,
+    # where a derivation stands, as data (`specify_status`)
+    'project.derivation_status': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -186,6 +213,11 @@ OPERATIONS: dict[str, int | None] = {
     'project.align_meshes': PLAN,
     'project.remove_internal_nodes': PLAN,
     'project.derive_specification': PLAN,
+    # combining, shaping and margins for a random event
+    'project.combine_sources': PLAN,
+    'project.shape_profile': PLAN,
+    'project.workmanship_floor': PLAN,
+    'project.add_margin': PLAN,
     'project.rms_check': PLAN,
     'project.time_statistics': PLAN,
     'project.overload': PLAN,
@@ -317,6 +349,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.remove_breakpoint': PLAN,
     'project.scale_specification': PLAN,
     'project.set_band_edge': PLAN,
+    'project.set_tolerance': PLAN,
     'project.predict': PLAN,
     'project.sine_extraction': PLAN,
     'project.level_error': PLAN,
@@ -381,20 +414,198 @@ OPERATIONS: dict[str, int | None] = {
     'project.set_time_comparison_pair': PLAN,
     'project.remove_time_comparison_pairs': PLAN,
     'project.time_comparison_map': PLAN,
+    'project.new_environment': PLAN,
+    'project.add_environment_event': PLAN,
+    'project.edit_environment_event': PLAN,
+    'project.remove_environment_event': PLAN,
+    'project.add_environment_source': PLAN,
+    'project.set_source_origin': PLAN,
+    'project.remove_environment_source': PLAN,
+    'project.plan_specifications': PLAN,
+    'project.start_derivation': PLAN,
+    'project.derivation_stages': PLAN,
+    'project.add_derivation_step': PLAN,
+    'project.accept_derivation_finding': PERSON_ONLY,
+    'project.confirm_brought_in': PERSON_ONLY,
+    'project.answer_changed_source': PERSON_ONLY,
+    'project.issue_derivation': PERSON_ONLY,
+    'project.bring_up_to_date': PERSON_ONLY,
+    'project.withdraw_acceptance': PERSON_ONLY,
+    'project.same_channels': PERSON_ONLY,
+    'project.import_files': PLAN,
+    'project.set_test_duration': PLAN,
+    'project.set_number_of_shocks': PLAN,
+    'project.remove_derivation_step': PERSON_ONLY,
+    'project.undo_last_step': PERSON_ONLY,
+    'project.replay_derivation': PLAN,
+    # check and issue (service.ops_specify_issue): each only looks
+    'project.open_findings': PLAN,
+    'project.compare_revisions': PLAN,
+    'project.check_feasibility': PLAN,
+    'project.issue_to_random': PLAN,
+    'project.issue_to_sine': PLAN,
+    'project.issue_to_srs': PLAN,
+    'project.issue_to_classical_shock': PLAN,
+    'project.issue_to_twr': PLAN,
+    'project.issue_to_mixed': PLAN,
+    'project.issue_to_mimo_random': PLAN,
+    'project.issue_to_mimo_sine': PLAN,
+    'project.issue_to_mimo_shock': PLAN,
+    'project.issue_to_mimo_mixed': PLAN,
+    'project.issue_to_mimo_twr': PLAN,
+    'project.issue_to_playback': PLAN,
+    # every stage by its own rules (`ops_specify_flow`): the level of the stages it runs
+    'project.run_all_stages': PLAN,
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'project.screen_data': PLAN,
+    'project.screen_findings': PLAN,
+    'project.apply_finding_action': PLAN,
+    'project.suggest_reduction': PLAN,
+    'project.reduce_data': PLAN,
+    # mission and damage
+    'project.life_damage': PLAN,
+    'project.damage_test': PLAN,
+    'project.compress_test': PLAN,
+    'project.damage_test_margin': PLAN,
+    'project.suggest_test_track': PLAN,
+    # ops_specify_tones: tones and replication
+    'project.find_tones': PLAN,
+    'project.lift_tones': PLAN,
+    'project.mixed_specification': PLAN,
+    'project.margin_on_tones': PLAN,
+    'project.replication_reference': PLAN,
+    # shock events in Specify (`ops_specify_shock`)
+    'project.propose_shocks': PLAN,
+    'project.propose_shocks_of_several': PLAN,
+    'project.suggest_shock_settings': PLAN,
+    'project.screen_shocks': PLAN,
+    'project.condition_shocks': PLAN,
+    'project.reduce_shocks': PLAN,
+    'project.limit_shocks': PLAN,
+    'project.shape_shock': PLAN,
+    'project.margin_shock': PLAN,
+    'project.track_sweep': PLAN,
+    'project.limit_sines': PLAN,
+    'project.shape_sine': PLAN,
+    'project.margin_sine': PLAN,
+    'project.notch_sine': PLAN,
+    'project.sweep_sine': PLAN,
+    'project.synthesize_shock_pulse': PLAN,
+    'project.replicate_shock': PLAN,
+    # specify, several shakers (ops_specify_mimo): the look-only ones at the lowest level
+    'project.derive_reference_matrix': PLAN,
+    'project.derive_limit_rebuild': PLAN,
+    'project.reference_from_levels': PLAN,
+    'project.derive_table_reference': PLAN,
+    'project.expand_field': PLAN,
+    'project.choose_gauges_and_controls': OBSERVE,
+    'project.preview_lab_test': OBSERVE,
+    'project.write_reference_folder': PREPARE,
+    # tailoring to an article model, and the test series (`ops_specify_tailor`): an agent
+    # notches only inside a policy a person signed, which the operation holds it to
+    'project.import_article_model': PLAN,
+    'project.set_model_ledger': PERSON_ONLY,
+    'project.new_tailoring_policy': PERSON_ONLY,
+    'project.tailor_specification': PLAN,
+    'project.attach_article_model': PLAN,
+    'project.tailor_controls': PLAN,
+    'project.tailor_reference': PLAN,
+    'project.tailor_levels': PLAN,
+    'project.tailor_notches': PLAN,
+    'project.tailor_feasibility': PLAN,
+    'project.tailor_response': PLAN,
+    'project.new_test_series': PLAN,
+    'project.add_series_test': PLAN,
+    'project.edit_series_test': PLAN,
+    'project.set_series_terms': PLAN,
+    'project.remove_series_test': PLAN,
+    'project.test_series': OBSERVE,
+    'project.sign_test_series': PERSON_ONLY,
+    'project.build_series_envelope': PLAN,
+    'project.check_series_envelope': OBSERVE,
+    'project.series_needs': OBSERVE,
+    'project.pretest_exposure': OBSERVE,
+    'project.write_test_series': PREPARE,
+    'project.read_test_series': PLAN,
 }
 
 
 def level_of(method: str, params: Any) -> int | None:
     """The lowest level that may call `method` with `params`. KeyError for a method or an
     operation no table classes."""
-    level = METHODS[method]
     if method != 'op.run':
-        return level
+        return METHODS[method]
     op = params.get('op') if isinstance(params, Mapping) else None
     if op not in OPERATIONS:
         raise KeyError(op)
-    need = OPERATIONS[op]
-    return None if need is None or level is None else max(level, need)
+    # the operation's own level: `op.run` itself only carries it
+    return OPERATIONS[op]
+
+
+#: for what is a person's alone: what an agent may do instead, and what it tells the person. A
+#: request not named here is told `_ELSE`
+INSTEAD = {
+    'project.accept_derivation_finding': (
+        'run the action that clears the finding',
+        ('the finding word for word, what clears it, and that accepting it is theirs, in Specify '
+         'beside the finding')),
+    'project.answer_changed_source': (
+        'read both contents and say how they differ',
+        'which source changed, and that they choose which content is used, beside its finding'),
+    'project.confirm_brought_in': (
+        'read what was imported',
+        'which object waits, and that Confirm Import is theirs'),
+    'project.issue_derivation': (
+        ('run project.derivation_status, clear what a step clears, and save the project under a '
+         'name of your own'),
+        ('the file, each finding still open, each value you chose and why, and that they issue it '
+         'at Check and issue')),
+    'project.bring_up_to_date': (
+        'read which steps are stale in project.derivation_status',
+        'which steps are stale and what changed, and that Bring Up to Date is theirs'),
+    'project.withdraw_acceptance': (
+        'read the finding and what it does to the result',
+        'which acceptance you would take back, and why'),
+    'project.same_channels': (
+        'list the names that look like one channel',
+        'which names look like one channel, and that they say so with Same Channels'),
+    'project.remove_derivation_step': (
+        'do the step again with other values', 'which step you would take out, and why'),
+    'project.undo_last_step': (
+        'do the step again with other values', 'which step you would take back, and why'),
+    'project.set_model_ledger': (
+        'read the article model and check it',
+        'which model has no record of its checks, and that they give it'),
+    'project.new_tailoring_policy': (
+        'propose bounds, with the prediction each rests on',
+        'the bounds you propose for each class, and that they sign them with Sign Tailoring Policy'),
+    'project.sign_test_series': (
+        'make and edit the series, and read what it still needs with Test Series',
+        'what the series holds and what is not said yet, and that they sign it with Sign Test Series'),
+    'report.issue': (
+        'generate the report and edit it', 'the report\'s name, and that they issue it in Report'),
+    'report.print': (
+        'save it with report.export', 'the report\'s name, and that they print it in Report'),
+    'files.choose': (
+        'name the path of a file in the data folder', 'which file you need, and ask for its path'),
+    'runs.delete': ('read the run', 'which run you would delete, and why'),
+}
+#: what each level opens, for a refusal of what it does not
+LEVEL_MAY = {OBSERVE: 'read the project and the station, and run what only shows',
+             PLAN: 'run the operations that work on your own open project, and read what they made',
+             PREPARE: 'also save and write files in the data folder'}
+_ELSE = ('go on with what you may do at your level', 'what you wanted this for, so that they do it')
+
+
+def _instead(what: str) -> str:
+    may, tell = INSTEAD.get(what, _ELSE)
+    return f'You may {may}. Tell the person: {tell}'
+
+
+def writes(op: str) -> bool:
+    """Whether an operation writes a file: one an agent runs at Prepare."""
+    return OPERATIONS.get(op) == PREPARE
+
 
 def admit(level: int, agent: str, method: str, params: Any, holds: bool | None = True) -> None:
     """Refuse (`refused`, with the control service's reason names) a request an agent at
@@ -410,7 +621,9 @@ def admit(level: int, agent: str, method: str, params: Any, holds: bool | None =
                       'analysis service refuses an agent anything unclassed', 'unclassified',
                       {'method': method}) from None
     if need is None:
-        raise refused(f'{method} is a person\'s alone; agent "{agent}" may not call it',
+        what = params['op'] if method == 'op.run' else method
+        raise refused(f'{what} is a person\'s alone; agent "{agent}" may not call it. '
+                      f'{_instead(what)}',
                       'person_only', {'method': method})
     if need == OBSERVE:
         return
@@ -425,5 +638,11 @@ def admit(level: int, agent: str, method: str, params: Any, holds: bool | None =
                       'not_controller', {'method': method, 'needs': need, 'holder': None})
     if level < need:
         raise refused(f'{method} needs level {need} ({NAMES[need]}); agent "{agent}" holds '
-                      f'level {level} ({NAMES[level]})', 'level_too_low',
+                      f'level {level} ({NAMES[level]}). You may '
+                      f'{LEVEL_MAY[level]}. Tell the person: '
+                      + ('what you did is on your connection only and is lost when it closes, so '
+                         f'they hand you level {need} or do it over'
+                         if method == 'project.save' else
+                         f'what you want this for, and that it takes level {need}'),
+                      'level_too_low',
                       {'method': method, 'needs': need, 'level': level})

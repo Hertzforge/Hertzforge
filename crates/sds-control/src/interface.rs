@@ -836,6 +836,11 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("twr.stop", "params", &["ignoredParams"]),
     ("twr.stop", "result", &["twrState"]),
     (
+        "mimo_random.setup",
+        "dry_run_result",
+        &["mimoSetupDryRunResult"],
+    ),
+    (
         "mimo_twr.configure",
         "dry_run_result",
         &["mimoTwrDryRunResult"],
@@ -1205,7 +1210,8 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
 /// [`agent_refusals`], with the refusals a method's params decide: a method whose
 /// params name a file or folder (a member of
 /// [`crate::seat_protected::PATH_KEYS`] anywhere in its params' definition) is
-/// refused `path_outside_data_root` for a path outside the data folders, and any
+/// refused `path_outside_data_root` for a path outside the data folders and
+/// `station_folder` for one in what a person keeps there, and any
 /// method that reads params and is not a stop or abort
 /// ([`crate::server::PATHLESS_METHODS`]) is refused `seat_folder` for a string that
 /// reaches the seat setting's folder.
@@ -1225,6 +1231,7 @@ pub fn agent_refusals_with(entry: &Method, defs: &Map<String, Value>) -> Vec<&'s
     let mut seen = BTreeSet::new();
     if params.iter().any(|d| names_a_path(d, defs, &mut seen)) {
         found.insert("path_outside_data_root");
+        found.insert("station_folder");
     }
     found.into_iter().collect()
 }
@@ -1760,7 +1767,12 @@ mod tests {
         has("channels.set", &["protected_setting"]);
         has(
             "laws.check",
-            &["person_only", "path_outside_data_root", "seat_folder"],
+            &[
+                "person_only",
+                "path_outside_data_root",
+                "seat_folder",
+                "station_folder",
+            ],
         );
         // A stop names no file, and a read with no params is never refused.
         assert!(!refusals("random.abort").contains(&"seat_folder"));
@@ -1779,6 +1791,7 @@ mod tests {
             "protected_setting",
             "path_outside_data_root",
             "seat_folder",
+            "station_folder",
             "not_your_request",
             "no_such_request",
         ] {

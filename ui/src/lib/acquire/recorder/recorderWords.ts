@@ -7,6 +7,7 @@
  * beyond placing two of them side by side or turning frames into seconds at the service's rate.
  */
 
+import { sameRate } from '../shownNumber';
 import type {
 	RecorderEnd,
 	RecorderMark,
@@ -144,7 +145,7 @@ export function recorderCardStatus(s: RecorderCardRun | null, setup: RecorderCar
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'starting':
 			return { mark: 'armed', text: 'Starting: the station is opening, nothing is recorded', tone: 'info' };
 		case 'stopping':
@@ -228,7 +229,7 @@ export function recordingFacts(r: RecorderRecording): { label: string; value: st
 	const out = [
 		{ label: 'Trigger', value: RECORDER_MODE_WORDS[r.trigger] ?? r.trigger },
 		{ label: 'Length', value: `${r.frames} frames, ${secs(r.seconds, 3)}` },
-		{ label: 'Rate', value: r.fs_hz !== r.requested_fs_hz ? `${rateWords(r.fs_hz)} (asked ${rateWords(r.requested_fs_hz)})` : rateWords(r.fs_hz) },
+		{ label: 'Rate', value: !sameRate(r.fs_hz, r.requested_fs_hz) ? `${rateWords(r.fs_hz)} (asked ${rateWords(r.requested_fs_hz)})` : rateWords(r.fs_hz) },
 		{ label: 'Pre-window', value: r.pre_frames < r.pre_frames_asked ? `${r.pre_frames} of ${r.pre_frames_asked} frames` : `${r.pre_frames} frames` },
 		{ label: 'Station frames', value: `${r.first_station_frame} first, ${r.trigger_station_frame} trigger` },
 		{ label: 'Group delay', value: delayWords(r.group_delay_frames) },

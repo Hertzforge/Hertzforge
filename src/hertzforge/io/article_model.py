@@ -37,6 +37,8 @@ from typing import Any
 
 import numpy as np
 
+from .atomic import asked_first
+
 HEADER_FILE = 'model.json'
 BINARY_FILE = 'model.bin'
 MAGIC = b'HFMDL01\0'
@@ -1170,6 +1172,13 @@ def _check_climb(model: ArticleModel) -> None:
     for row in climb['exposure']:
         _need(row.get('burst', -1) < len(climb['bursts']),
               'climb.exposure names a burst that is not there')
+    typed = climb.get('typed_ceiling')
+    if typed is not None:
+        shares = [entry['share'] for entry in typed['typed']]
+        _need(climb['ceiling_share'] <= shares[0] * 1.001,
+              'climb.ceiling_share is over the ceiling that was typed')
+        _need(typed.get('highest_share', 0) <= max(shares) * 1.002,
+              'climb.typed_ceiling.highest_share is over every ceiling that was typed')
     state = climb.get('closing_state')
     if state is not None:
         surveys = model.header['surveys']
@@ -1438,7 +1447,9 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     body = put(header)
     binary = bytes(data)
     # the lowest that has what the header holds, so that older software validates it
-    made = {'format': FORMAT, 'format_minor': int('climb' in body), 'content_hash': '',
+    newer = 'climb' in body or any('f_error_hz' in found for level in body.get('levels') or ()
+                                   for found in level.get('resonances') or ())
+    made = {'format': FORMAT, 'format_minor': int(newer), 'content_hash': '',
             'binary': {'file': BINARY_FILE, 'bytes': len(binary), 'sha256': _sha256(binary)},
             'convention': CONVENTION}
     given = sorted(set(made) & set(body))
@@ -1449,6 +1460,7 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     # what a reader would refuse is not written, nor what would mislead one
     model = _checked(folder, made, binary)
     _check_written(model)
+    asked_first(folder)
     os.makedirs(folder, exist_ok=True)
     _put_file(os.path.join(folder, BINARY_FILE), binary)
     _put_file(path, _json_bytes(made))
@@ -1706,4 +1718,5 @@ def replace_ledger(path: str | os.PathLike, ledger: Mapping[str, Any]) -> None:
     count = len(stored['entries'])
     _need(canonical(new['entries'][:count]) == canonical(stored['entries']),
           f'{path} is only added to, and the new ledger does not start with its {count} entries')
+    asked_first(path)
     _put_file(path, _json_bytes(new))

@@ -1161,11 +1161,10 @@ impl Actor {
                 num(round(v.iter().sum::<f64>() / v.len().max(1) as f64, 4))
             })
             .collect();
-        let trusted = if in_band.is_empty() {
-            0.0
-        } else {
+        // None where the band is one tone between two lines: no line of it was judged.
+        let trusted = (!in_band.is_empty()).then(|| {
             in_band.iter().filter(|&&k| id.trusted[k]).count() as f64 / in_band.len() as f64
-        };
+        });
         // The largest condition number of the response on a trusted line.
         let cond = hertzforge_sdm::linalg::condition_numbers(&id.response).unwrap_or_default();
         let cond_max = in_band
@@ -1183,7 +1182,7 @@ impl Actor {
             "drive_vrms": rep.drive_rms_v.iter().map(|v| num(sig(*v))).collect::<Vec<_>>(),
             "coherence_mean": rep.band_coherence.iter().map(|v| num(round(*v, 4))).collect::<Vec<_>>(),
             "limit_coherence_mean": limit_mean,
-            "trusted_frac": num(round(trusted, 4)),
+            "trusted_frac": trusted.map(|t| num(round(t, 4))),
             "condition_max": num(round(cond_max, 2)),
             "lag_frames": rep.lag_frames,
             "gate_coherence": num(s.identification.gate_coherence),
@@ -1374,6 +1373,14 @@ impl Actor {
         self.view.controls.get(c).map_or(0, |x| x.channel)
     }
 
+    /// A control as its channel is called, or by its number where it has no description.
+    fn control_name(&self, c: usize) -> String {
+        match self.view.controls.get(c) {
+            Some(x) if !x.description.trim().is_empty() => x.description.clone(),
+            _ => format!("control {}", self.channel_of_control(c)),
+        }
+    }
+
     fn on_event(&mut self, e: &Event) {
         let at = json!({"t_s": num(round(e.time_s, 4)), "tick": e.index,
                         "frequency_hz": num(round(e.frequency_hz, 4)),
@@ -1465,7 +1472,8 @@ impl Actor {
                 self.shared.add_log_data(
                     "alarm",
                     format!(
-                        "control {ch} left its alarm band at {hz} Hz ({} dB)",
+                        "{} left its alarm band at {hz} Hz ({} dB)",
+                        self.control_name(control as usize),
                         num(round(error_db, 2))
                     ),
                     Some(with(json!({"event": "alarm", "channel": ch,
@@ -1479,7 +1487,10 @@ impl Actor {
                 let ch = self.channel_of_control(control as usize);
                 self.shared.add_log_data(
                     "alarm",
-                    format!("control {ch} came back inside its alarm band at {hz} Hz"),
+                    format!(
+                        "{} came back inside its alarm band at {hz} Hz",
+                        self.control_name(control as usize)
+                    ),
                     Some(with(json!({"event": "alarm_cleared", "channel": ch}))),
                 );
             }
@@ -2032,16 +2043,11 @@ impl Actor {
                 if let Some(s) = self.view.steps.as_mut() {
                     s.0 = s.1;
                 }
-                let words = match self.plan.config.test_s() {
-                    Some(s) if self.view.mode == LevelMode::Auto => format!(
-                        "Test complete: the schedule ran its {} s of test time and every drive \
-                         ramped down with the controlled stop.",
-                        num(round(s, 1))
-                    ),
-                    _ => "Test complete: the schedule finished and every drive ramped down \
-                          with the controlled stop."
-                        .to_owned(),
+                let planned = match self.view.mode {
+                    LevelMode::Auto => self.plan.config.test_s(),
+                    _ => None,
                 };
+                let words = completed_words(planned, self.view.elapsed_s);
                 self.end("completed", "stopped", None, Some(words), ramp)
             }
             Outcome::Stopped => {
@@ -2103,7 +2109,8 @@ impl Actor {
                 t["measured"] = num(sig(measured));
                 t["limit"] = limit.map_or(Value::Null, |l| num(sig(l)));
                 format!(
-                    "Aborted: control {ch} passed its {side} abort band at {hz} Hz ({} dB).",
+                    "Aborted: {} passed its {side} abort band at {hz} Hz ({} dB).",
+                    self.control_name(c),
                     num(round(err, 2))
                 )
             }
@@ -2154,8 +2161,8 @@ impl Actor {
                 t["value"] = Value::Null;
                 t["limit"] = Value::Null;
                 format!(
-                    "Aborted: the motion at control {} passed its shaker's rating at {hz} Hz.",
-                    self.channel_of_control(c)
+                    "Aborted: the motion at {} passed its shaker's rating at {hz} Hz.",
+                    self.control_name(c)
                 )
             }
             Outcome::LawFault => {
@@ -2560,9 +2567,35 @@ fn hold_asked(senders: &mut VecDeque<String>, held: bool, on: bool, by: String) 
     }
 }
 
+/// The end message of a run the schedule completed: the test time it ran, and the one planned
+/// where the levels ended before it.
+fn completed_words(planned_s: Option<f64>, ran_s: Option<f64>) -> String {
+    let tail = "every drive ramped down with the controlled stop.";
+    match (planned_s, ran_s) {
+        (Some(p), Some(r)) if r < p - 0.5_f64.max(0.02 * p) => format!(
+            "Test complete: the schedule finished after {} s of the {} s planned, and {tail}",
+            num(round(r, 1)),
+            num(round(p, 1))
+        ),
+        (Some(p), _) => format!(
+            "Test complete: the schedule ran its {} s of test time and {tail}",
+            num(round(p, 1))
+        ),
+        (None, _) => format!("Test complete: the schedule finished and {tail}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+
+    #[test]
+    fn mimo_sine_a_schedule_that_ends_early_says_the_time_it_ran() {
+        let said = super::completed_words(Some(40.0), Some(4.5));
+        assert!(said.contains("after 4.5 s of the 40 s planned"), "{said}");
+        let whole = super::completed_words(Some(40.0), Some(40.1));
+        assert!(whole.contains("ran its 40 s of test time"), "{whole}");
+    }
 
     #[test]
     fn mimo_sine_a_hold_or_resume_that_changes_nothing_waits_for_no_report() {

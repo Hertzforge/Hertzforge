@@ -4,6 +4,7 @@
 	 * service logs it verbatim and keeps it with the run. Nothing is armed without it.
 	 */
 	import { tick } from 'svelte';
+	import { focusFirst, trapFocus } from '$lib/shell/trapFocus';
 	import type { AcquireState } from './store.svelte';
 
 	/** Another acknowledgement than arming past the shaker ratings: its words and what it sends. */
@@ -25,20 +26,14 @@
 	let { acq, open = $bindable(), variant }: Props = $props();
 
 	let text = $state('');
-	let input = $state<HTMLTextAreaElement | null>(null);
-	let restore: HTMLElement | null = null;
+	let dialog = $state<HTMLElement | null>(null);
 
 	$effect(() => {
-		if (open) {
-			restore = document.activeElement as HTMLElement | null;
-			text = '';
-			void tick().then(() => input?.focus());
-		}
+		if (open) text = '';
 	});
 
 	function close() {
 		open = false;
-		restore?.focus?.();
 	}
 
 	async function arm() {
@@ -47,14 +42,11 @@
 		if (ok) return close();
 		// The button was off while this was asked, which drops the focus: keep the keys working here.
 		await tick();
-		input?.focus();
+		focusFirst(dialog);
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			close();
-		} else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+		if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();
 			void arm();
 		}
@@ -64,12 +56,12 @@
 {#if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="scrim" onclick={close}></div>
-	<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ovr-title" data-testid="override-dialog" tabindex="-1" onkeydown={onKey}>
+	<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ovr-title" data-testid="override-dialog" tabindex="-1" bind:this={dialog} onkeydown={onKey} use:trapFocus={{ close }}>
 		<h2 id="ovr-title">{variant?.title ?? 'Arm Past the Shaker Ratings'}</h2>
 		<p class="lead">{variant ? variant.lead : (acq.run?.feasibility?.message ?? 'The profile exceeds the shaker ratings that were given.')}</p>
 		<p class="lead">{variant?.verb ?? 'Arming'} anyway is your decision. Say why in your own words; it is logged with the run, as written.</p>
 		<label for="ovr-text" class="lbl">Acknowledgement</label>
-		<textarea id="ovr-text" class="field" rows="3" bind:this={input} bind:value={text} data-testid="override-text" placeholder="For example: ratings reviewed with the test lead; the article is a mass simulator."></textarea>
+		<textarea id="ovr-text" class="field" rows="3" data-first bind:value={text} data-testid="override-text" placeholder="For example: ratings reviewed with the test lead; the article is a mass simulator."></textarea>
 		{#if variant?.refusal}
 			<p class="err" role="alert">{variant.refusal}</p>
 		{:else if !variant && acq.refusal && acq.busy === null && acq.refusal.verb === 'Arm Past Feasibility'}

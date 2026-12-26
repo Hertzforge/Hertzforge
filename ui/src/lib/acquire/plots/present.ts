@@ -10,7 +10,7 @@ import type { NumericArray, ReadingView, Series, SpectrumView, View } from '$lib
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { DASH_STYLES, MARKER_ORDER, type MarkerShape } from '$lib/viz/roles';
 import { bandedView, bandWidth, bandWidths, hasBands, LINES_ALPHA } from '$lib/viz/bandView';
-import { overRunLook, runLook } from '$lib/viz/runLook';
+import { growsWithRun, overRunLook, runLook } from '$lib/viz/runLook';
 import { plotTitle } from './display';
 import { HELD_FAMILIES } from './hold';
 import type { AxisDisplay, LineFamily, PlotDisplay, PlotPanelSpec, PlotType, TraceStyle } from './types';
@@ -28,6 +28,8 @@ export interface Pane {
 	bandWidth: number | null;
 	xFixed: [number, number] | null;
 	yFixed: [number, number] | null;
+	/** Its x is run time, which grows, so the pane ranges it anew on every frame. */
+	growsX: boolean;
 }
 
 export interface Presented {
@@ -128,20 +130,23 @@ export function envelopeOf(s: Series, buckets: number): Series {
 	return out;
 }
 
+/** Whether a view is a time history: one sent as an envelope is then drawn along its smallest values too, as on the run screens. */
+export const bothSides = (v: View): boolean => v.view === 'spectrum' && /^(s|ms|min)$/.test(v.x.unit ?? '');
+
 /**
  * Several views on one pane: every series of every view, under the first view's axes (a panel
  * shows one quantity, so they agree). A name that more than one view uses is told apart by its
- * view's channel (`channels`, one per view) or else its title, so the legend, the readout and a
+ * view's channel (`channels`, one per view, or the one it says it is of; `called` with its name, where that is known) or else its title, so the legend, the readout and a
  * trace's look each name one line.
  */
-export function overlay(views: SpectrumView[], title: string, channels?: readonly (number | undefined)[]): SpectrumView {
+export function overlay(views: (SpectrumView & { channel?: number | null; called?: string })[], title: string, channels?: readonly (number | undefined)[]): SpectrumView {
 	const uses = new Map<string, number>();
 	for (const v of views) for (const s of v.series) uses.set(s.name, (uses.get(s.name) ?? 0) + 1);
 	const taken = new Set<string>();
 	const series = views.flatMap((v, vi) =>
 		v.series.map((s) => {
-			const ch = channels?.[vi];
-			let name = (uses.get(s.name) ?? 0) > 1 ? `${s.name}, ${ch !== undefined ? `channel ${ch}` : v.title}` : s.name;
+			const ch = channels?.[vi] ?? v.channel ?? undefined;
+			let name = (uses.get(s.name) ?? 0) > 1 ? `${s.name}, ${ch !== undefined ? `channel ${v.called ?? ch}` : v.title}` : s.name;
 			if (taken.has(name)) name = `${name} (${vi + 1})`;
 			taken.add(name);
 			// a follower's index points into its own view's series
@@ -210,13 +215,20 @@ function override(t: TraceStyle | undefined, auto: MarkerShape | null): SeriesOv
 
 /**
  * Each series' look on a pane: the person's choices by name, and a marker for the second and
- * later measurements drawn together, so lines of one role differ by more than their colour.
+ * later measurements drawn together, so lines of one role differ by more than their colour. The
+ * second and later references are marked the same way, so each target pairs with its measurement.
  */
 export function traceOverrides(view: SpectrumView, traces: Record<string, TraceStyle>): (SeriesOverride | undefined)[] {
 	const data = view.series.filter((s) => isData(s) && s.follows === undefined).length;
+	const targets = view.series.filter((s) => s.role === 'reference' && s.follows === undefined).length;
 	let k = 0;
+	let r = 0;
 	return view.series.map((s) => {
 		let auto: MarkerShape | null = null;
+		if (targets > 1 && s.role === 'reference' && s.follows === undefined) {
+			auto = r === 0 ? null : MARKER_ORDER[(r - 1) % MARKER_ORDER.length];
+			r++;
+		}
 		if (data > 1 && isData(s) && s.follows === undefined) {
 			auto = k === 0 ? null : MARKER_ORDER[(k - 1) % MARKER_ORDER.length];
 			k++;
@@ -275,7 +287,8 @@ export function present(
 			bandWidth: bandable ? bandWidth(v, d.perOctave) : null,
 			styles,
 			xFixed: axisRange(d.x, view.x.scale === 'log', time ? null : band),
-			yFixed: axisRange(d.y, view.y.scale === 'log')
+			yFixed: axisRange(d.y, view.y.scale === 'log'),
+			growsX: time || growsWithRun(view)
 		};
 	});
 	return { panes, layout: time ? 'lanes' : 'grid', overlaid, readings };

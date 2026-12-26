@@ -12,6 +12,7 @@ display unit system, so the file shows what the screen showed.
 
 from __future__ import annotations
 
+import functools
 import html as html_escape
 import json
 import os
@@ -22,6 +23,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from hertzforge.core.ranges import low_to_high
+
+from ..core.environment import nothing_changes
 from ..decimate import peak_decimate
 from ..drawing.plot import (
     CURVE_COLORS,
@@ -39,6 +43,8 @@ from ..drawing.plot import (
 )
 from ..drawing.theme import PAIR_COLORS, overlay_alphas
 from ..units import DEFAULT_SYSTEM
+from . import one_page
+from .shown import in_units
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.report import Report
@@ -160,18 +166,25 @@ def render_html(report: Report, objects: Mapping[str, Any],
             # the run log's part of the flash page, set tight; a page
             # without a run log keeps its stylesheet as it was
             css += LOG_CSS
+    from .standing import margin_css, standing_words
+
+    if standing_words(report):
+        css += margin_css(report)
     return _page_html(payload, active, css)
 
 
+@nothing_changes()
 def _report_payload(report, objects, unit_system=None, edit=False,
                     object_groups=None, labels=None,
-                    fill=False, theme=None) -> dict[str, Any]:
+                    fill=False, theme=None, issued_index=None) -> dict[str, Any]:
     """The data a report's page draws from, as `render_html` describes
     its arguments: one JSON-ready dict, already in display units. With
     `edit`, as the shell's page draws it (`report.views.page_blocks`):
     unbound blocks kept as slots to bind, every block tagged with its
     index, and a reference that cannot be filled marked where it stands
-    rather than its sentence left out."""
+    rather than its sentence left out. `issued_index` is what an issued
+    report's data index listed, when its record does not hold it
+    (`report.first_index`)."""
     us = unit_system or DEFAULT_SYSTEM
     from ..drawing.theme import DARK, LIGHT, VIRIDIS
 
@@ -223,6 +236,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     # the data index: every file the report rests on, generated into
     # the record section (or at the end, without the skeleton)
     indexed = 'data_index' in active
+    if indexed and issued_index is None:
+        from .identity import issued_index as recorded
+
+        issued_index = recorded(report)
     # identity and issue: the identification block first, the end mark
     # last, and the printed page's margins (`report/identity.py`)
     identity = 'report_identity' in active
@@ -397,7 +414,7 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             from .skeleton import under
 
             payload['blocks'] = under(payload['blocks'], 'record',
-                                      page_blocks(objects))
+                                      page_blocks(objects, issued=issued_index))
         if 'run_sections' in active:
             # runs and chronology: the Results section grouped by run
             from .runs import group_results
@@ -421,7 +438,7 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     elif indexed:
         from .data_index import page_blocks
 
-        for built in page_blocks(objects, heading=True):
+        for built in page_blocks(objects, heading=True, issued=issued_index):
             if built['kind'] == 'table':
                 tables += 1
                 built['label'] = f'Table {tables}'
@@ -439,8 +456,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     # text renders last: only now does every figure have its number, so
     # {{figure:...}} references can resolve — and renumber themselves
     # the next time a block is added, removed, or moved
+    from . import contents
     from .markdown import to_html
 
+    #: each block that a table of contents lists: its level and what it is drawn as
+    parts: list[tuple[int, str]] = []
     labeled = [(built['label'], built.get('caption', ''))
                for built in payload['blocks'] if built.get('label')]
     if labels is not None:
@@ -449,11 +469,38 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         # a text block that arrives drawn (the data index's lines) keeps
         # its HTML
         if built['kind'] == 'text' and 'html' not in built:
+            tables = built.pop('tables', False)
+            new_page = built.pop('new_page', False)
+            tight = built.pop('tight', False)
+            exact, entry = built.pop('exact', False), built.pop('entry', 0)
+            heads, sign = built.pop('heads', False), built.pop('sign', False)
+            bare = not built['text']
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
-                tables=bool(built.pop('tables', False)) or skeleton)
+                tables=skeleton or tables, beside=one_page.BESIDE if tight else '', exact=exact)
+            if tight:
+                size = one_page.CLOSE if tight == 'close' else one_page.TIGHT
+                built['html'] = (f'<div class="tight" style="white-space: normal; zoom: {size}">'
+                                 f'{built["html"]}</div>')
+            elif exact:
+                built['html'] = f'<div class="reads">{built["html"]}</div>'
+            if sign:
+                built['html'] += one_page.sign_html(alone=bare)
+            if new_page:
+                # on the element itself: the page this module writes and
+                # the shell's draw the same HTML under different style sheets
+                built['html'] = f'<div style="break-before: page">{built["html"]}</div>'
+            if heads:
+                # it is printed with the figure after it (`report.standing`)
+                built['html'] = f'<div class="heads">{built["html"]}</div>'
+            if entry:
+                parts.append((entry, built['html']))
+                built['html'] = f'<div id="{contents.part(len(parts))}">{built["html"]}</div>'
+    contents.fill(payload['blocks'], parts)
     if checks:
         check_blocks.finish(payload['blocks'])
+    chronology = next((built for built in payload['blocks']
+                       if built.get('skeleton', {}).get('key') == 'chronology'), None)
     if skeleton:
         from .skeleton import END, finish
 
@@ -476,8 +523,13 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         from .runs import finish as finish_runs
 
         finish_runs(payload['blocks'])
+    if chronology is not None:
+        from .runs import draw_accepted
+
+        draw_accepted(chronology, report, payload['blocks'], 'run_sections' in active)
     if identity:
-        from .identity import block_html, end_mark
+        from .findings import unrecorded_block
+        from .identity import block_html, end_mark, not_recorded
 
         first = {'kind': 'text', 'html': block_html(report)}
         if skeleton:
@@ -488,10 +540,13 @@ def _report_payload(report, objects, unit_system=None, edit=False,
                 'kind': 'text',
                 'html': f'<p class="endmark">'
                         f'{html_escape.escape(end_mark(report))}</p>'})
+    if identity and not_recorded(report):
+        at = next(k for k, block in enumerate(payload['blocks']) if block is first)
+        payload['blocks'].insert(at + 1, unrecorded_block(not_recorded(report)))
     if registered is not None:
         from .findings import draw as draw_findings
 
-        draw_findings(registered)
+        draw_findings(registered, payload['blocks'])
     return payload
 
 
@@ -521,8 +576,25 @@ def _compact(value) -> float:
     return float(f'{float(value):.{PAGE_DIGITS}g}')
 
 
+def _compacted(values) -> list[float]:
+    """`_compact` of each value of a curve. A page of a matrix has millions, so they are read and
+    written by the thousand; a grid many curves share is worked out once."""
+    return list(_compacted_bytes(np.asarray(values, dtype=np.float64).ravel().tobytes()))
+
+
+@functools.lru_cache(maxsize=16)
+def _compacted_bytes(values: bytes) -> tuple[float, ...]:
+    return tuple(map(float, map(f'%.{PAGE_DIGITS}g'.__mod__,
+                                np.frombuffer(values, dtype=np.float64).tolist())))
+
+
 def _finite(values):
-    return [None if not np.isfinite(v) else _compact(v) for v in values]
+    """`_compacted`, with None, a gap, for each value that is not finite."""
+    values = np.asarray(values, dtype=np.float64).ravel()
+    out = _compacted(values)
+    for k in np.flatnonzero(~np.isfinite(values)).tolist():
+        out[k] = None
+    return out
 
 
 def _decades(coords, logx):
@@ -585,7 +657,7 @@ def _decimate(x, y, budget=None):
     """Peak-keeping decimation: a report is a document, not a scope."""
     cx, cy = peak_decimate(np.asarray(x), np.asarray(y),
                            MAX_POINTS_PER_CURVE if budget is None else int(budget))
-    return [_compact(v) for v in cx], [_compact(v) for v in cy]
+    return _compacted(cx), _compacted(cy)
 
 
 _REFERENCE = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
@@ -601,6 +673,7 @@ def resolve_references(text: str, objects: Mapping[str, Any], us: UnitSystem,
     used. The name may be a symbolic selector, such as
     {{@basis:TimeHistory.sample_rate}}, resolved against `object_groups`,
     so the text does not depend on the objects' names either. A
+    quantity kept in SI (`report.shown`) is given in `us` too. A
     reference that cannot be resolved (no such object, or a field the
     object does not have) is left in the text as written, the same way
     an unbound block is left as a place to fill.
@@ -618,7 +691,7 @@ def resolve_references(text: str, objects: Mapping[str, Any], us: UnitSystem,
                 return value
         return match.group(0)
 
-    return _REFERENCE.sub(swap, text or '')
+    return _REFERENCE.sub(swap, in_units(text or '', us))
 
 
 def _field_value(obj, field, us):
@@ -801,7 +874,7 @@ def _captioned(block):
     return {**block, 'record_caption': True}
 
 
-def _full_level(measured, name, against, objects, object_groups):
+def _full_level(measured, name, against, objects, object_groups, last=False):
     """(the measurement a comparison with `against` reads, the records
     of `measured` it holds): the records its run kept at full level
     when it is compared with a spectral specification and its run kept
@@ -814,10 +887,24 @@ def _full_level(measured, name, against, objects, object_groups):
 
     if not isinstance(against, Specification) or not name:
         return measured, None
-    records = full_level_records(objects, name, object_groups)
+    records = full_level_records(objects, name, object_groups, last)
     if records is None:
         return measured, None
     return measured.kept(records), records
+
+
+def _pulses_raised(measured, block, key, against, objects, object_groups):
+    """(the shock spectra a comparison with `against` reads, its block): each pulse at the
+    level it was fired at (`run_figures.at_full_level`), which the caption then says. Of a block
+    made to be read so (`as_run`): one made before goes on reading as it did."""
+    from ..core.data import ShockSpecification
+    from .run_figures import at_full_level
+
+    if not block.get('as_run') or not isinstance(against, ShockSpecification):
+        return measured, block
+    measured, said = at_full_level(measured, block.get(key), objects, object_groups)
+    return measured, {**block, 'caption': f'{block.get("caption", "")} — {said}'.strip(' —')
+                      } if said else block
 
 
 def _records_onto(built, records):
@@ -846,6 +933,18 @@ def _records_onto(built, records):
                         figure(cell)
         else:
             figure(drawn)
+
+
+def _as_reported(block, source):
+    """Refuse a figure whose object is gone or has another content than the report was made of,
+    so that its page never shows other levels than the text beside it."""
+    from ..core.environment import content_hash
+
+    if source is None or content_hash(source) != block['sha256']:
+        raise ValueError(
+            f'the report draws {block["source"]!r} as it was issued, and the project '
+            + ('does not hold it' if source is None else 'holds it with another content')
+            + ': put it back as it was, or generate the report again')
 
 
 def _build_block(block, objects, us, object_groups=None):
@@ -879,20 +978,46 @@ def _build_block(block, objects, us, object_groups=None):
         # markdown waits: figure references need every label assigned
         return {'kind': 'text', 'text': resolve_references(
             block.get('text', ''), objects, us, object_groups),
-            **({'tables': True} if block.get('tables') else {})}
+            **{key: block[key] for key in ('tables', 'new_page', 'tight', 'exact', 'entry',
+                                               'contents', 'heads', 'sign') if block.get(key)}}
     if kind == 'plot':
         source = objects.get(block.get('source'))
+        if block.get('sha256'):
+            _as_reported(block, source)
         if source is None:
             return None
-        drawn, records = _full_level(source, block.get('source'),
-                                     objects.get(block.get('specification') or ''),
-                                     objects, object_groups)
+        if block.get('usual_limits'):
+            source = _in_usual_limits(source)
+        against = objects.get(block.get('specification') or '')
+        drawn, records = _full_level(source, block.get('source'), against,
+                                     objects, object_groups, bool(block.get('as_run')))
+        drawn, block = _pulses_raised(drawn, block, 'source', against, objects, object_groups)
         if block.get('grid'):
             geometry = objects.get(
                 resolve_binding('@basis:Geometry', objects, object_groups) or '')
             built = _grid_block(block, drawn, objects, us, geometry)
+        elif block.get('mode') in ('derived', 'tones', 'mixed', 'coherence_map'):
+            from . import derivation_figures as figures
+
+            built = (figures.lines_block(block, drawn, objects, us) if block['mode'] == 'derived'
+                     else figures.mixed_block(block, drawn, objects, us)
+                     if block['mode'] == 'mixed'
+                     else figures.tones_block(block, drawn, us) if block['mode'] == 'tones'
+                     else figures.coherence_block(block, drawn))
+        elif block.get('mode') == 'run_drives':
+            from .run_figures import drives_block
+
+            built = drives_block(block, drawn, objects, us, object_groups)
+        elif block.get('panels'):
+            built = _panels_block(block, drawn, objects, us)
         else:
             built = _plot_block(block, drawn, objects, us)
+            if isinstance(built, dict):
+                _drawn_with_few(built, block.get('most_points'))
+        if block.get('short'):
+            for each in built if isinstance(built, list) else [built]:
+                if each is not None:
+                    each['short'] = True
         if built is not None and block.get('record_caption'):
             _records_onto(built, records)
             _caption_figures(built, block, source, objects, us)
@@ -908,11 +1033,26 @@ def _build_block(block, objects, us, object_groups=None):
         source = objects.get(block.get('source'))
         if source is None:
             return None
+        if block.get('form') in ('matrix_grid', 'cross_terms'):
+            from .run_figures import matrix_block
+
+            return matrix_block(block, source, objects, object_groups)
+        if str(block.get('form') or '').startswith('own_'):
+            from .own_record import own_table
+
+            return own_table(block, source)
+        if block.get('form') == 'pulses':
+            from .run_figures import pulses_table
+
+            built = pulses_table(source)
+            return None if built is None else {
+                'kind': 'table', 'caption': block.get('caption', ''),
+                'headers': built[0], 'rows': built[1]}
         # the basis geometry brings the channel table its direction
         # columns, as it does in the window
         geometry = objects.get(
             resolve_binding('@basis:Geometry', objects, object_groups) or '')
-        return _table_block(block, source, geometry)
+        return _table_block(block, source, geometry, us)
     if kind == 'photo':
         source = objects.get(block.get('source'))
         if source is None:
@@ -950,7 +1090,9 @@ def _build_block(block, objects, us, object_groups=None):
         if source is None or measured is None:
             return None
         measured, _records = _full_level(measured, block.get('measured'), source,
-                                         objects, object_groups)
+                                         objects, object_groups, bool(block.get('as_run')))
+        measured, block = _pulses_raised(measured, block, 'measured', source, objects,
+                                         object_groups)
         return _bars_block(block, source, measured, us)
     if kind == 'pairs':
         return _pairs_block(block, objects)
@@ -1025,7 +1167,7 @@ def block_caption(block: Mapping[str, Any], objects: Mapping[str, Any],
         from .run_records import full_level_records
 
         # the records the figure compares (`_full_level`)
-        kept = full_level_records(objects, name or '', object_groups)
+        kept = full_level_records(objects, name or '', object_groups, bool(block.get('as_run')))
         pairs = [mi for _label, si, mi
                  in matched_records(against, source, measured_records=kept)
                  if not named or _channel_label(against, si) == str(named)]
@@ -1514,11 +1656,11 @@ def _stage_page(block, source, objects, us, caption, page):
              'extents': [float(x0), float(x1), float(z0), float(z1)],
              'log': bool(log), 'logx': logx,
              'xlabel': xlabel, 'zlabel': staged['zlabel'],
-             'stage': [_compact(v) for v in STAGE],
+             'stage': _compacted(STAGE),
              # the stage's fixed home view (`waterfall.stage_basis`),
              # the view every figure of the stage opens on
-             'home': [[_compact(v) for v in right],
-                      [_compact(v) for v in up]]}
+             'home': [_compacted(right),
+                      _compacted(up)]}
     if marks:
         built['marks'] = marks
     if note:
@@ -1623,7 +1765,7 @@ def _scalogram_figure(block, source, us, caption):
     cone = float(wavelet.cone_of_influence([frequencies[0]], rate)[0])
     built = {'kind': 'stage',
              'caption': (f'{caption} — {source.record_label(channel)}, '
-                         f'{frequencies[0]:.3g} to {frequencies[-1]:.3g} Hz'
+                         f'{low_to_high(frequencies[0], frequencies[-1]):.3g} Hz'
                          f'; the walls mark where the record\'s ends '
                          f'reach in, {cone:.2g} s at the lowest '
                          f'row').strip(),
@@ -1632,8 +1774,8 @@ def _scalogram_figure(block, source, us, caption):
              'log': False, 'logx': False,
              'xlabel': f'time [{us.label_text("time")}]',
              'zlabel': zlabel,
-             'stage': [_compact(v) for v in STAGE],
-             'home': [[_compact(v) for v in right], [_compact(v) for v in up]]}
+             'stage': _compacted(STAGE),
+             'home': [_compacted(right), _compacted(up)]}
     if note:
         built['note'] = note
     return built
@@ -1815,10 +1957,80 @@ def _grid_block(block, source, objects, us, geometry=None):
             'columns': layout['columns'], 'rows': rows}
 
 
+def _drawn_with_few(built: dict[str, Any], most: int | None) -> None:
+    """A plot of at most `most` lines a channel, where its block says so (`most_points`): a level
+    and its limits at the same lines, every extreme of each kept. The zones between limits that
+    have lines of their own are left out with them, being the same numbers again and most of what
+    the file would hold."""
+    from ..decimate import kept_edges, shared_peak_indices
+
+    x, channels = built.get('x') or [], built.get('channels') or []
+    if not most or len(x) <= most:
+        return
+    held = [curve for curve in built.get('curves') or [] if curve.get('x') is None]
+    held += [each for channel in channels for each in (channel, *channel.get('lines', ()))]
+    held = [each for each in held if len(each.get('y') or ()) == len(x)]
+    if not held:
+        return
+    keep = shared_peak_indices(
+        [[np.nan if value is None else value for value in each['y']] for each in held],
+        max(int(most), 2 * len(held) + 2))
+    built['note'] = _thinned_note(len(keep), len(x))
+    built['x'] = [x[k] for k in keep]
+    if built.get('edges'):
+        built['edges'] = kept_edges(built['edges'], keep)
+    for each in held:
+        each['y'] = [each['y'][k] for k in keep]
+    for channel in channels:
+        channel['zones'] = [] if channel.get('lines') else [
+            {**zone, **{side: [zone[side][k] for k in keep]
+                        for side in ('lower', 'upper') if zone.get(side) is not None}}
+            for zone in channel['zones']]
+
+
+#: the lines of a plot that draws its limits as lines, as the legend under a set of panels
+#: names them: the words and the dash, '' for a solid line
+PANEL_LINES = (('Level', ''), ('Alarm limits', 'dashed'), ('Abort limits', 'dotted'))
+
+
+def _panels_block(block, source, objects, us):
+    """Several of a source's records as one figure of small plots, one legend under them all:
+    what a printed page has in place of a list to pick a channel from. The block's `panels`
+    says which, an entry each: its `record`, its `label`, its `tone` for a sine specification,
+    and its `component` for a cross term, which is drawn as that and has no limits. Its `across`
+    says how many go beside each other, where that is not the usual."""
+    from .one_page import across as usual
+
+    cells, drawn = [], set()
+    for each in block['panels']:
+        held = source if each.get('tone') is None else source.tone_curve(each['tone'])
+        cell = _plot_block({**{k: v for k, v in block.items() if k != 'panels'},
+                            'only': each['record'], 'caption': each['label'],
+                            'component': each.get('component', 'magnitude'),
+                            'bare': 'component' in each}, held, objects, us)
+        if not isinstance(cell, dict):
+            continue
+        cell.pop('_records', None)
+        _drawn_with_few(cell, block.get('most_points'))
+        drawn |= {line['dash'] for channel in cell.get('channels') or ()
+                  for line in channel.get('lines') or ()}
+        cells.append(cell)
+    if not cells:
+        return None
+    across = block.get('across') or usual(len(cells))
+    lines = [cells[k:k + across] for k in range(0, len(cells), across)]
+    return {'kind': 'grid', 'caption': block.get('caption', ''), 'columns': [''] * across,
+            'rows': [{'label': '', 'cells': [[cell] for cell in line]} for line in lines],
+            'panels': [[words, dash] for words, dash in PANEL_LINES if not dash or dash in drawn]}
+
+
 def _plot_block(block, source, objects, us):
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet
 
+    if block.get('units'):
+        # the block names the units it is drawn in, as a specification's sheet does
+        us = us.with_units(**block['units'])
     if isinstance(source, SineLevelSet):
         # the set is grouping; a figure shows one tone's level, named
         # by the block, so the template emits one block per tone
@@ -1831,7 +2043,7 @@ def _plot_block(block, source, objects, us):
     if mode == 'overlay':
         against = objects.get(block.get('specification')) \
             if block.get('specification') else None
-        return _replication_overlay_block(block, source, against, us)
+        return _replication_overlay_block(block, _of_its_play(block, source), against, us)
     if mode == 'mac':
         if not isinstance(source, ShapeSet):
             return None
@@ -1881,7 +2093,7 @@ def _plot_block(block, source, objects, us):
                  if 0 <= r < len(rows) and 0 <= c < len(columns)]
         return {'kind': 'mac', 'caption': caption,
                 'rows': rows, 'columns': columns, 'pairs': pairs,
-                'matrix': [[_compact(v) for v in row] for row in matrix]}
+                'matrix': [_compacted(row) for row in matrix]}
     if mode == 'stage':
         return _stage_figures(block, source, objects, us, caption)
     if mode == 'scalogram':
@@ -1982,7 +2194,7 @@ def _plot_block(block, source, objects, us):
                        'side on these channels, which recorded exactly '
                        'zero').strip()
         built = {'kind': 'plot', 'caption': caption, 'logy': bool(logy),
-                 'x': [_compact(v) for v in x],
+                 'x': _compacted(x),
                  'xlabel': f'frequency [{us.label_text("frequency")}]',
                  'ylabel': _axis_text(source, us, shared[0][0]),
                  'curves': curves}
@@ -2013,7 +2225,7 @@ def _plot_block(block, source, objects, us):
         if not curves:
             return None
         return {'kind': 'plot', 'caption': caption, 'logy': False,
-                'x': [_compact(v) for v in x],
+                'x': _compacted(x),
                 'xlabel': f'frequency [{us.label_text("frequency")}]',
                 'ylabel': 'signal to noise [dB]', 'curves': curves}
     if mode == 'cmif':
@@ -2026,7 +2238,7 @@ def _plot_block(block, source, objects, us):
         shapes = objects.get(block.get('shapes')) \
             if block.get('shapes') else None
         built = {'kind': 'plot', 'caption': caption, 'logy': True,
-                 'x': [_compact(v) for v in x],
+                 'x': _compacted(x),
                  'xlabel': f'frequency [{us.label_text("frequency")}]',
                  'ylabel': _axis_text(source, us), 'curves': curves}
         if shapes is not None:
@@ -2063,7 +2275,7 @@ def _plot_block(block, source, objects, us):
                 'xlabel': f'frequency [{us.label_text("frequency")}]',
                 'zlabel': 'coherence',
                 'labels': [source.record_label(i) for i in records],
-                'rows': [[_compact(v) for v in row] for row in values]}
+                'rows': [_compacted(row) for row in values]}
         if stride > 1:
             # a map strides its columns where a curve keeps extremes:
             # a color field is read across, so the honest note names
@@ -2072,6 +2284,15 @@ def _plot_block(block, source, objects, us):
                 f'Thinned for the file: every {stride}th frequency '
                 f'line drawn of {len(x)}.')
         return built_map
+    from ..core.sine import SineSweepSpecification
+
+    if isinstance(source, SineSweepSpecification):
+        # no records of its own: a figure of each tone's requirement, since tones
+        # sweep different frequencies
+        drawn = [_plot_block({**block, 'caption': f'{caption}: {tone.name}' if caption
+                              else tone.name}, source.tone_curve(tone.name), objects, us)
+                 for tone in source.tones]
+        return [built for built in drawn if built is not None] or None
     # curves: the records themselves, filtered the way the GUI's own
     # buttons filter, capped the way the screen caps
     select = block.get('select', '')
@@ -2085,6 +2306,9 @@ def _plot_block(block, source, objects, us):
         dimension = select[4:]
         indices = [i for i in indices
                    if base_quantity(source.known_dim(i)) == dimension]
+    if block.get('only') is not None:
+        # one record alone, whatever else the source holds (`_panels_block`)
+        indices = [int(block['only'])]
     if not indices:
         return None     # a filter that keeps nothing has nothing to show
     from ..core.data import Specification
@@ -2094,7 +2318,7 @@ def _plot_block(block, source, objects, us):
     against = objects.get(block.get('specification')) \
         if block.get('specification') else None
     from ..core.data import ShockSpecification
-    from ..core.sine import SineLevel, SineLevelSet, SineSweepSpecification
+    from ..core.sine import SineLevel, SineLevelSet
 
     if (against is not None
             and isinstance(against, SineSweepSpecification)):
@@ -2137,7 +2361,7 @@ def _plot_block(block, source, objects, us):
     # Srs` — same four limit curves, different spectrum underneath —
     # and gating on the PSD kind left the shock report's Figure 2
     # drawing the bare target with its tolerance band silently dropped
-    bounded = isinstance(source, Bounded) and source.has_limits
+    bounded = isinstance(source, Bounded) and source.has_limits and not block.get('bare')
     # a transient specification reads one channel at a time too: its
     # waveforms overlaid are a thicket with no comparison in them
     paged = bounded or (isinstance(source, TransientSpecification)
@@ -2203,7 +2427,7 @@ def _plot_block(block, source, objects, us):
         rows = np.real(np.asarray(source.display_ordinate(us, wanted)))
         axis, envelope = envelope_rows(x, rows, max(budget // 2, 256))
         built = {'kind': 'plot', 'caption': caption, 'logy': False,
-                 'logx': False, 'x': [_compact(v) for v in axis],
+                 'logx': False, 'x': _compacted(axis),
                  'xlabel': f'{source.abscissa_dim} '
                            f'[{us.label_text(source.abscissa_dim)}]',
                  'ylabel': _axis_text(source, us, wanted[0]),
@@ -2232,7 +2456,9 @@ def _plot_block(block, source, objects, us):
     logx = (bool(getattr(source, 'log_abscissa', False))
             # an octave-band figure reads on a log frequency axis, the
             # way bands are read (Brandon, 2026-09-20)
-            or getattr(source, 'bandwidth', None) is not None)
+            or getattr(source, 'bandwidth', None) is not None
+            # or where the block asks, as a specification sheet's does
+            or (bool(block.get('log_frequency')) and source.abscissa_dim == 'frequency'))
     values = source.display_ordinate(us, wanted)
     logy = source.abscissa_dim == 'frequency' \
         if source.log_ordinate is None else source.log_ordinate
@@ -2259,7 +2485,7 @@ def _plot_block(block, source, objects, us):
     # frequency. The JS is handed the answer rather than deciding it —
     # it has no `interpolation` field and no way to know.
     shape = drawing_shape(source, bool(tag))
-    rounded_x = [_compact(v) for v in x]
+    rounded_x = _compacted(x)
     full_edges = None
     if shape == 'steps':
         # the object's *own* edges, not midpoints between centers: an
@@ -2302,8 +2528,8 @@ def _plot_block(block, source, objects, us):
             from ..decimate import kept_edges, shared_peak_indices
 
             keep = shared_peak_indices(np.asarray(y, dtype=float)[np.newaxis], limit)
-            cx = [_compact(v) for v in np.asarray(law_x)[keep]]
-            cy = [_compact(v) for v in np.asarray(y, dtype=float)[keep]]
+            cx = _compacted(np.asarray(law_x)[keep])
+            cy = _compacted(np.asarray(y, dtype=float)[keep])
             stepped_edges = _finite(_decades(kept_edges(full_edges, keep), logx))
         else:
             cx, cy = _decimate(law_x, np.asarray(y, dtype=float), budget)
@@ -2334,7 +2560,7 @@ def _plot_block(block, source, objects, us):
                    'channels; the rest are on the drop-down').strip()
     built = {'kind': 'plot', 'caption': caption, 'logy': bool(logy),
              'logx': logx,
-             'x': [_compact(v) for v in _decades(x, logx)],
+             'x': _compacted(_decades(x, logx)),
              'xlabel': f'{source.abscissa_dim} '
                        f'[{us.label_text(source.abscissa_dim)}]',
              'ylabel': ylabel, 'curves': curves,
@@ -2379,11 +2605,12 @@ def _plot_block(block, source, objects, us):
             grid = _law_grid(x, np.real(np.asarray(
                 source.display_ordinate(us, channels))))
         built['channels'] = _specification_channels(source, channels, x,
-                                                    logy, us, grid=grid)
+                                                    logy, us, grid=grid,
+                                                    lines=bool(block.get('limit_lines')))
         if grid is not None:
             keep = _shared_grid(grid)
             drawn = grid if keep is None else grid[keep]
-            built['x'] = [_compact(v) for v in _decades(drawn, logx)]
+            built['x'] = _compacted(_decades(drawn, logx))
             shown = channels.index(wanted[0]) if wanted[0] in channels else 0
             built['curves'][0].update(
                 x=None, y=list(built['channels'][shown]['y']))
@@ -2393,7 +2620,7 @@ def _plot_block(block, source, objects, us):
         # line to Nyquist, most of them empty (Brandon, 2026-09-19)
         band = _specified_band(source, channels[0], us)
         if band is not None:
-            built['home_x'] = [_compact(v) for v in _decades(band, logx)]
+            built['home_x'] = _compacted(_decades(band, logx))
     elif paged:
         # the transient specification's channels: waveforms, linear,
         # nothing to shade — a target carries no limits
@@ -2518,7 +2745,7 @@ def _scene_home(geometry):
     geometry's own view, the one the app opens it on (`View.basis`).
     The page used to hold an isometric of its own, which a geometry
     could not change."""
-    return [[_compact(v) for v in axis]
+    return [_compacted(axis)
             for axis in geometry.opening_view.basis()]
 
 
@@ -2542,7 +2769,7 @@ def _scene_block(block, geometry, shapes, us, objects):
                  for a, b, *rest in lines]
     node_row = {int(geometry.node_id[r]): i for i, r in enumerate(shown)}
     built = {'kind': 'scene', 'caption': block.get('caption', ''),
-             'points': [[_compact(v) for v in p] for p in points],
+             'points': [_compacted(p) for p in points],
              'node_colors': node_colors,
              'lines': lines, 'faces': faces, 'modes': [],
              'home': _scene_home(geometry)}
@@ -2587,7 +2814,7 @@ def _scene_block(block, geometry, shapes, us, objects):
             if node not in node_row:
                 continue
             arrows.append({'node': node_row[node],
-                           'vector': [_compact(v) for v in vector],
+                           'vector': _compacted(vector),
                            'color': AXIS_COLORS[axis], 'axis': int(axis),
                            'label': dof})
         if not arrows:
@@ -2652,7 +2879,7 @@ def _scene_bodies(table, geometry, quantity, node_row, us):
     if geometry.units_defined:
         nodes = us.from_si(nodes, 'length')
     # lists, since the page carries the built block as JSON
-    return {'nodes': [[_compact(v) for v in p] for p in nodes],
+    return {'nodes': [_compacted(p) for p in nodes],
             'triangles': bodies['triangles'].tolist(),
             'colors': bodies['colors'].tolist(),
             'follow': bodies['follow'].tolist()}
@@ -2663,9 +2890,9 @@ def _motion(real: np.ndarray, imag: np.ndarray) -> dict[str, Any]:
     part out — every normal mode of a model is real, and its zeros were
     half the Frame-Wing figure's mode data (2026-10-11); the page reads
     a missing part as zero."""
-    motion = {'real': [[_compact(v) for v in p] for p in real]}
+    motion = {'real': [_compacted(p) for p in real]}
     if np.any(imag):
-        motion['imag'] = [[_compact(v) for v in p] for p in imag]
+        motion['imag'] = [_compacted(p) for p in imag]
     return motion
 
 
@@ -2789,7 +3016,7 @@ def _overlay_block(block, objects, us, object_groups=None):
         matched.first, matched.second)
     return {'kind': 'scene', 'caption': caption, 'note': note,
             'flat': True,
-            'points': [[_compact(v) for v in p] for p in points],
+            'points': [_compacted(p) for p in points],
             'node_colors': node_colors, 'node_alphas': node_alphas,
             'lines': lines, 'faces': faces, 'modes': modes,
             'home': _scene_home(geo_a)}
@@ -2959,8 +3186,37 @@ def _law_grid(x, rows):
     return np.union1d(np.geomspace(own[0], own[-1], wanted), own)
 
 
+#: how a limit is told from the other by its line alone, where a plot draws
+#: them as lines (a plot block's `limit_lines`): the name it goes by, the
+#: shell's role for it and its dash
+LIMIT_LINES = {
+    'warning_lower': ('Alarm, lower', 'tolerance', 'dashed'),
+    'warning_upper': ('Alarm, upper', 'tolerance', 'dashed'),
+    'abort_lower': ('Abort, lower', 'abort', 'dotted'),
+    'abort_upper': ('Abort, upper', 'abort', 'dotted')}
+
+
+def _in_usual_limits(source):
+    """A random specification that states no limits as the app draws one: in the bands a sheet of
+    it opens with (`core.author`). A copy, so what was issued is as it was; any other source, or
+    one that states a limit, is itself."""
+    import copy
+
+    from ..core.author import ABORT_DB, WARNING_DB
+    from ..core.data import Specification
+
+    if not isinstance(source, Specification) or source.has_limits:
+        return source
+    out = copy.copy(source)
+    level = np.abs(np.asarray(source.ordinate))
+    out.limits = {f'{kind}_{side}': level * 10.0 ** (db / 10.0)
+                  for kind, band in (('warning', WARNING_DB), ('abort', ABORT_DB))
+                  for side, db in zip(('lower', 'upper'), band, strict=True)}
+    return out
+
+
 def _specification_channels(source, records, x, logy, us, measured=None,
-                            grid=None):
+                            grid=None, lines=False):
     """Every control channel, with the zones shaded around each.
 
     All of them travel in the payload and one is drawn: the figure is
@@ -2979,6 +3235,10 @@ def _specification_channels(source, records, x, logy, us, measured=None,
     `grid`, frequencies, puts the target and its limits on that grid,
     interpolated log-log from `x`, for a specification drawn as a power
     law (`_law_grid`); it is not given with `measured`.
+
+    `lines` gives each channel its limits as lines over the shading
+    (`LIMIT_LINES`), for a page read on paper: printed in gray, two
+    shades do not say which limit is which.
     """
     from ..core.compliance import log_interpolate
     from ..core.data import Specification
@@ -3027,6 +3287,13 @@ def _specification_channels(source, records, x, logy, us, measured=None,
             channel, {name: None if values is None else values[record]
                       for name, values in shown.items()},
             target, source.known_dim(record))
+        if lines:
+            channel['lines'] = [
+                {'label': label, 'role': role, 'dash': dash, 'y': mapped(shown[name][record])}
+                for name, (label, role, dash) in LIMIT_LINES.items()
+                if shown.get(name) is not None]
+            # its caption says what the lines are, and its table how far off they stand
+            channel['key'] = []
         answer = answers.get(_pair_key(source, record))
         if answer is not None:
             channel['response'] = mapped(answer)
@@ -3165,7 +3432,7 @@ def _srs_comparison_block(block, measured, specification, us, caption):
         grid = np.log10(np.maximum(np.asarray(grid, dtype=float), 1e-300))
     built = {'kind': 'plot', 'caption': caption, 'logy': True,
              'logx': logx,
-             'x': [_compact(v) for v in grid],
+             'x': _compacted(grid),
              'xlabel': f'frequency [{us.label_html("frequency")}]',
              'ylabel': axis_label(measured.ordinate_dim[0], us,
                                   measured.dimension_hint[0]),
@@ -3330,9 +3597,9 @@ def _comparison_block(block, measured, specification, us, caption,
     if banded:
         # the target on its own grid, stepped on its own edges; the
         # response keeps the block's grid and edges
-        curves[0]['x'] = [_compact(v) for v in spec_x]
+        curves[0]['x'] = _compacted(spec_x)
         curves[0]['steps'] = True
-        curves[0]['edges'] = [_compact(v) for v in spec_edges]
+        curves[0]['edges'] = _compacted(spec_edges)
     if scale_db:
         caption = (caption + f' — measured data scaled {scale_db:+d} dB '
                    'to the specification').strip()
@@ -3348,7 +3615,7 @@ def _comparison_block(block, measured, specification, us, caption,
         [spec_edges[0], spec_edges[-1]] if banded
         else [spec_x[0], spec_x[-1]])
     built = {'kind': 'plot', 'caption': caption, 'logy': True,
-             'x': [_compact(v) for v in grid],
+             'x': _compacted(grid),
              'xlabel': f'frequency [{us.label_text("frequency")}]',
              'ylabel': _axis_text(specification, us, shared[0]),
              'steps': True,
@@ -3366,7 +3633,7 @@ def _comparison_block(block, measured, specification, us, caption,
         own = getattr(measured, 'bin_edges', None)
         widths = own() if own is not None and getattr(
             measured, 'bandwidth', None) is not None else None
-        built['edges'] = [_compact(v) for v in bin_edges(grid, widths)]
+        built['edges'] = _compacted(bin_edges(grid, widths))
     if getattr(measured, 'bandwidth', None) is not None:
         # an octave-band comparison reads on a log frequency axis, the
         # way bands are read; the narrowband one stays linear (Brandon,
@@ -3591,7 +3858,8 @@ def _bars_block(block, specification, measured, us):
     from ..core.data import ShockSpecification, TransientSpecification
 
     if isinstance(specification, TransientSpecification):
-        return _replication_bars(block, specification, measured)
+        measured = _of_its_play(block, measured)
+        return None if measured is None else _replication_bars(block, specification, measured)
     if isinstance(specification, ShockSpecification):
         return _srs_bars(block, specification, measured)
 
@@ -3714,6 +3982,21 @@ def _sine_bars(block, specification, levels):
     }
 
 
+def _of_its_play(block, measured):
+    """`measured` with only the records of the play `block` names, where it names one; None where
+    it holds no such play."""
+    import copy
+
+    if not block.get('play'):
+        return measured
+    labels = getattr(measured, 'block', None) or ()
+    if block['play'] not in labels:
+        return None
+    kept = copy.deepcopy(measured)
+    kept.delete_records([i for i, label in enumerate(labels) if label != block['play']])
+    return kept
+
+
 def _replication_bars(block, specification, measured):
     """How far each control channel is from its target waveform.
 
@@ -3792,7 +4075,7 @@ def _replication_overlay_block(block, measured, specification, us):
     if window is None:
         return None
     count = len(playings(measured, specification))
-    x = [_compact(v) for v in specification.display_abscissa(us)]
+    x = _compacted(specification.display_abscissa(us))
     rows = {dof: i for i, dof in enumerate(window.response_dof)}
     channels = []
     for i, dof in enumerate(specification.response_dof):
@@ -3821,7 +4104,34 @@ def _replication_overlay_block(block, measured, specification, us):
             'channels': channels}
 
 
-def _table_block(block, source, geometry=None):
+#: the columns of a channel table whose heading names one unit: the quantity, and that unit in SI
+IN_ONE_UNIT = {'abort_accel_g': ('acceleration', 9.80665), 'abort_velocity_ips': ('velocity', 0.0254),
+               'abort_displacement_mil': ('length', 2.54e-5)}
+
+
+def _in_project_units(source, headers, rows, us):
+    """A channel table's abort levels in the unit system `us`, and without the columns that no
+    channel fills: a page is not as wide as the window."""
+    from ..core.channel_table import title_of
+
+    rows = [list(row) for row in rows]
+    headers = list(headers)
+    for column, (quantity, si) in IN_ONE_UNIT.items():
+        title = title_of(column)
+        if title not in headers or column not in source.column_names:
+            continue
+        at = headers.index(title)
+        headers[at] = f'{title.rpartition(" (")[0]} ({us.label_text(quantity)})'
+        for row in rows:
+            try:
+                row[at] = f'{float(us.from_si(float(row[at]) * si, quantity)):.4g}'
+            except ValueError:     # a cell nobody filled
+                pass
+    kept = [k for k in range(len(headers)) if any(str(row[k]).strip() not in ('', 'nan') for row in rows)]
+    return [headers[k] for k in kept], [[row[k] for k in kept] for row in rows]
+
+
+def _table_block(block, source, geometry=None, us=None):
     """An object as a table.
 
     The rows come from `core.tables.table_of`, so a report and a script
@@ -3850,6 +4160,9 @@ def _table_block(block, source, geometry=None):
     if built is None:
         return None
     headers, rows = built
+    if block.get('project_units') and isinstance(source, ChannelTable):
+        # a table made before is headed as it was: an issued report says what it said
+        headers, rows = _in_project_units(source, headers, rows, us)
     caption = block.get('caption', '')
     if isinstance(source, ShapeSet) and getattr(source, 'unscaled', False):
         # the reader must know: without a drive point the shapes carry
@@ -3860,6 +4173,7 @@ def _table_block(block, source, geometry=None):
                    'physical').strip(' —')
     return {'kind': 'table', 'caption': caption,
             'headers': headers, 'rows': rows}
+
 
 
 from .page import (
