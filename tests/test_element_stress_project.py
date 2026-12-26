@@ -11,6 +11,8 @@ its cause.
 from __future__ import annotations
 
 import copy
+import re
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -261,3 +263,75 @@ def test_the_verbs_are_offered_where_they_apply(project):
     stress = project.compute_element_stress(SET, FORCES)
     assert 'compare_element_stresses' in verbs(stress, stress)
     assert 'compare_element_stresses' not in verbs(stress, SET)
+
+
+def _guide_code():
+    """The Python of the guide's two random stress sections, one block after another."""
+    text = (Path(__file__).resolve().parent.parent / 'docs'
+            / 'strain-and-stress.md').read_text(encoding='utf-8')
+    part = text.split('## RMS stress under a random response')[1]
+    return re.findall(r'```python\n(.*?)```', part, re.DOTALL)
+
+
+def _guide_project(model, forces, scale):
+    """A project of the guide's names: the bar under its groups' names there, and its forces."""
+    made = hz.Project(model)
+    geometry = _cells()
+    geometry.group_name = ['right channel', 'left channel', 'beam']
+    made.add(model, geometry)
+    made.solve_modes(model, num_modes=12)
+    modes = made[f'{model} Modes']
+    modes.frequency[6:] = 100.0 + 6.0 * np.arange(6)
+    modes.damping[:] = 0.05
+    made.add(forces, _forces(LINES, scale=scale)[0])
+    return made
+
+
+def test_the_guides_code_runs_and_draws_what_it_says(monkeypatch, tmp_path, capsys):
+    """Every Python block of the guide's random stress sections, run as written on a small model:
+    four times the force CPSD is twice the stress, and the pictures' pages are what each names."""
+    import hertzforge.figure
+    import hertzforge.still
+    from hertzforge.__main__ import main
+
+    opened = {'service.hforge': _guide_project('BARC', 'Field Forces', 1.0),
+              'plate test.hforge': _guide_project('RC Plate', 'Drive Forces', 4.0)}
+    monkeypatch.setattr(hz.Project, 'open', staticmethod(lambda path, **_: opened[str(path)]))
+    drawn = {}
+
+    def still(project, asked, output):
+        view = hertzforge.still.still_view(project, asked)
+        drawn[output] = view['element_map']
+
+    monkeypatch.setattr(hertzforge.still, 'write_still', still)
+    monkeypatch.setattr(hertzforge.figure, 'draw',
+                        lambda page, output, *_size: drawn.setdefault(str(output), page))
+    blocks, held = _guide_code(), {}
+    assert len(blocks) == 2
+    for block in blocks:
+        exec(compile(block, 'docs/strain-and-stress.md', 'exec'), held)  # noqa: S102 - the guide's own code
+    error, mean, within = map(float, capsys.readouterr().out.split())
+    assert error == pytest.approx(20 * np.log10(2.0)) and mean == pytest.approx(error)
+    assert within == 0.0
+    assert held['project'][held['test']].band == (79.0, 151.0)
+    assert drawn['stress.png']['unit'] == 'psi' and drawn['ratio.png']['unit'] == 'dB'
+    assert drawn['ratio.png']['elements'] == 14 and 'scatter.png' in drawn
+    # and the scatter from the command line
+    assert main(['figure', 'plate test.hforge', '--data', held['name'], '-o', 'line.png']) == 0
+    assert 'line.png' in drawn
+
+
+def test_half_the_damping_is_1_4_times_the_stress(project):
+    """The guide's rule, for a flat force CPSD across lightly damped resonances."""
+    lines = np.arange(60.0, 180.0, 0.05)
+    drives = ['1Z+', '18Y+', '33Z+']
+    rows = [(a, b) for a in drives for b in drives]
+    flat = np.array([np.full(len(lines), float(a == b)) for a, b in rows])
+    project.add('Flat', Psd(lines, flat, response_dof=[a for a, _ in rows],
+                            reference_dof=[b for _, b in rows],
+                            ordinate_dim='force**2/frequency'))
+    got = []
+    for damping in (0.004, 0.002):
+        project['Bar Modes'].damping[:] = damping
+        got.append(project.read_element_stress(SET, 'Flat').rms)
+    np.testing.assert_allclose(got[1] / got[0], np.sqrt(2.0), rtol=0.03)
