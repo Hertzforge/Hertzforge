@@ -519,7 +519,7 @@ export function fromMsineConfig(c: MimoSineConfig): MsineDraft {
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type MsineSection = 'channels' | 'references' | 'test' | 'schedule' | 'law' | 'limits';
+export type MsineSection = 'channels' | 'references' | 'test' | 'schedule' | 'law' | 'limits' | 'record';
 
 export const MSINE_SECTIONS: { id: MsineSection; label: string }[] = [
 	{ id: 'channels', label: 'Channels' },
@@ -527,7 +527,8 @@ export const MSINE_SECTIONS: { id: MsineSection; label: string }[] = [
 	{ id: 'test', label: 'Test' },
 	{ id: 'schedule', label: 'Schedule' },
 	{ id: 'law', label: 'Control' },
-	{ id: 'limits', label: 'Limits' }
+	{ id: 'limits', label: 'Limits' },
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /**
@@ -593,6 +594,7 @@ export function msineSectionOf(key: string): MsineSection {
 	if (/^(schedule|identification)(\.|$)/.test(key)) return 'schedule';
 	if (/^(law|control|requests|acquisition)(\.|$)/.test(key)) return 'law';
 	if (/^(limits|feasibility)(\.|$)/.test(key)) return 'limits';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	return 'channels';
 }
 

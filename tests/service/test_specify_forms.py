@@ -249,3 +249,11 @@ def test_a_line_of_several_values_names_each():
                 assert all(each['label'] for each in sent['columns'])
                 seen.add(param.name)
     assert seen == set(given)
+
+
+def test_a_named_limit_still_offers_the_standard_deviation_it_reads():
+    """P95/50 is a tolerance limit by another name, and one record under it needs the deviation."""
+    from hertzforge.core.profile_shape import STATISTIC_PRESETS
+    params = {each.name: each for each in OPS['project.combine_sources'].params}
+    assert {*STATISTIC_PRESETS, 'tolerance', 'mean_k'} == set(params['sigma_db'].shown_with[1:])
+    assert set(params['coverage'].shown_with[1:]).isdisjoint(STATISTIC_PRESETS)

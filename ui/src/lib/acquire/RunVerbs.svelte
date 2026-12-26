@@ -29,10 +29,8 @@
 		layout?: 'bar' | 'card';
 		/** Verbs drawn elsewhere on the screen, left out here. */
 		omit?: ActionId[];
-		/** Say where the setup came from, unless the setup's own bar beside this says it. */
-		origin?: boolean;
 	}
-	let { acq, onoverride, abortKeys, compact = false, verbs, layout = 'bar', omit = [], origin = true }: Props = $props();
+	let { acq, onoverride, abortKeys, compact = false, verbs, layout = 'bar', omit = [] }: Props = $props();
 
 	const run = $derived(acq.run);
 	const a = $derived(acq.actions);
@@ -55,8 +53,10 @@
 		reset: 'New Run: clear the finished run so the setup can be changed and run again.'
 	};
 	const hint = $derived.by(() => {
-		// what holds the run is said whatever the pointer is on: another verb's reason read beside it as its own
-		if (primary && a[primary].visible && !a[primary].enabled) return a[primary].reason;
+		// what holds the run is said whatever the pointer is on: another verb's reason read beside it as its own.
+		// The hold and end boxes draw their own verb and write its reason beside it.
+		const boxed = (primary === 'proceed' || primary === 'reset') && omit.includes(primary);
+		if (primary && !boxed && a[primary].visible && !a[primary].enabled) return a[primary].reason;
 		if (primary === 'apply' && a.start.visible && !a.start.enabled && !focusId) return a.start.reason;
 		for (const id of [pressedId, focusId]) if (id && a[id].visible && !a[id].enabled) return a[id].reason;
 		if (focusId && a[focusId].visible && a[focusId].enabled) return DOES[focusId] ?? null;
@@ -109,7 +109,7 @@
 		{@render verb('proceed', 'Proceed', 'play', () => acq.proceed(), 'act-proceed')}
 		{@render verb('reset', 'New Run', 'reset', () => acq.reset(), 'act-reset')}
 	</div>
-	{#if origin}<SetupOriginNote host={acq} />{/if}
+	<SetupOriginNote host={acq} />
 	{#if tableState}<RestoredTable acq={tableState} compact />{/if}
 
 	{#if verbs}{@render verbs()}{/if}

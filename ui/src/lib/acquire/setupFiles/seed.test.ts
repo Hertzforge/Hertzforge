@@ -28,9 +28,18 @@ import { MimoShockStore } from '../mimoshock/msStore.svelte';
 import { MimoSineStore } from '../mimosine/msineStore.svelte';
 import { MimoMixedStore } from '../mimomixed/mmixStore.svelte';
 import { MimoTwrStore } from '../mimotwr/mtwrStore.svelte';
+import { SINE_SECTIONS } from '../sine/sineSetup';
+import { SRS_SECTIONS } from '../srs/srsSetup';
+import { TWR_SECTIONS } from '../twr/twrSetup';
+import { MIXED_SECTIONS } from '../mixed/mixedSetup';
+import { MIMO_SECTIONS } from '../mimo/mimoSetup';
+import { MSINE_SECTIONS } from '../mimosine/msineSetup';
+import { MS_SECTIONS } from '../mimoshock/msSetup';
+import { MMIX_SECTIONS } from '../mimomixed/mmixSetup';
+import { MTWR_SECTIONS } from '../mimotwr/mtwrSetup';
 import { feeds } from '../mimotwr/mtwrSetup';
 import { PlaybackStore } from '../playback/playbackStore.svelte';
-import { applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, unclassed, vetSeed, type SeedAnswer } from './seed';
+import { ALARM_AT, applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, unclassed, vetSeed, type SeedAnswer } from './seed';
 import { holdForLimits } from '../actions';
 import { wireLeaves } from './wireLeaves';
 import { afterLayout, showTop, TestFrom } from './testFrom.svelte';
@@ -387,7 +396,7 @@ describe('a project object seeds a test setup', () => {
 
 		const none = vet('twr', twr, []);
 		expect(none.heed[0]).toBe('The waveform will be prepared twice. Its specification left it high-pass filtered at 5 Hz and tapered over 5 % at each end, and this test also removes the mean, high-pass filters it at 5 Hz and tapers its ends (2 %). Turn off what is not wanted under Reference after taking the seed.');
-		expect(vet('mimo_twr', several, []).heed[0]).toMatch(/this test also removes the mean and brings its ends to zero\. Turn off .* under Reference/);
+		expect(vet('mimo_twr', several, []).heed[0]).toMatch(/this test also removes the mean and brings its ends to zero\. Turn off .* under Reference & Conditioning after/);
 		expect(vet('mimo_twr', several, [{ path: 'conditioning.remove_mean', value: false }, { path: 'conditioning.fix_ends', value: false }]).heed).toEqual([]);
 		// a waveform nobody prepared is the test's to prepare
 		expect(vet('twr', twr, [], []).heed).toEqual([]);
@@ -1242,6 +1251,14 @@ describe('what a seed panel says in words', () => {
 		expect(heed([6, 6])).toEqual([]);
 		expect(heed([3, 3])).toEqual(["The alarm band is no narrower than the abort band: Tone 1 (3 dB below, 3 dB above). The run would abort with no alarm before it. One of the two is the draft's own; the specification does not state it. After taking the seed, type a narrower alarm under Tones & Bands."]);
 		expect(heed([1, 1], [{ path: 'parts.0.body.alarm_db', value: [6, 6] }, { path: 'parts.0.body.abort_db', value: [6, 6] }])[0]).toMatch(/states one band, and the test needs two/);
+	});
+
+	it('names a tab each test screen has', () => {
+		const tabs = { sine: SINE_SECTIONS, srs: SRS_SECTIONS, twr: TWR_SECTIONS, mixed: MIXED_SECTIONS, mimo_random: MIMO_SECTIONS, mimo_sine: MSINE_SECTIONS, mimo_shock: MS_SECTIONS, mimo_mixed: MMIX_SECTIONS, mimo_twr: MTWR_SECTIONS };
+		const { random, ...rest } = ALARM_AT;
+		expect(readFileSync(resolve(process.cwd(), 'src/lib/acquire/RandomScreen.svelte'), 'utf8')).toContain(`label: '${random}'`);
+		expect(Object.keys(rest).sort()).toEqual(Object.keys(tabs).sort());
+		for (const [module, at] of Object.entries(rest)) expect(tabs[module as keyof typeof tabs].map((t) => t.label), module).toContain(at);
 	});
 
 	it('sends an SRS to the tab its alarm band is on', () => {

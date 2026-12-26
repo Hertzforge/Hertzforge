@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ParamDescriptor, ProjectObject } from '$lib/protocol/types';
 import { commaSaid, notItsUnit, shareOf, waitsFor } from './params';
-import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, withUnitsSent, parseNumber, parseQuantity, rangeHint, otherUnit, readIn, readNumber, readNote, reconcile, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withFieldWords, withDisplayQuantities, withObjects, withUnit } from './params';
+import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, withUnitsSent, parseNumber, parseQuantity, rangeHint, otherUnit, readIn, readNumber, readNote, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withFieldWords, withDisplayQuantities, withObjects, withUnit } from './params';
 import type { ParamValues } from './params';
 import { refusedAsked, whyNone } from './told';
 
@@ -54,7 +54,7 @@ describe('defaults', () => {
 	});
 
 	it('says what blank stands for where the label does', () => {
-		const sines: ParamDescriptor = { name: 'tones', label: 'Sines, blank for those lifted last', type: 'enum', default: '', options_from: 'objects:sine_level_set' };
+		const sines: ParamDescriptor = { name: 'tones', label: 'Sines (blank: those lifted last)', type: 'enum', default: '', options_from: 'objects:sine_level_set' };
 		expect(withObjects([sines], [])[0].options).toEqual([{ value: '', label: '(those lifted last)' }]);
 	});
 
@@ -456,5 +456,21 @@ describe('a list of issued specifications with nothing in it', () => {
 	it('says where what is issued goes, and not that nothing is issued', () => {
 		expect(whyNone(withObjects([issued], held(['issued_shock_specification']))[0])).toBe('What is issued is a shock specification: use Issue to SRS.');
 		expect(whyNone(withObjects([issued], held([]))[0])).toContain('No specification of this kind is issued yet.');
+	});
+});
+
+describe('a field a choice governs', () => {
+	const kind: ParamDescriptor = { name: 'kind', label: 'Filter', type: 'enum', default: 'low', options: [{ value: 'low', label: 'Low-pass' }, { value: 'high', label: 'High-pass' }, { value: 'band', label: 'Band-pass' }] };
+	const edge: ParamDescriptor = { name: 'edge', label: 'Low edge', type: 'number', default: 10, min: 0, shown_with: ['kind', 'high', 'band'] };
+	it('is in the form for each choice it is listed with, and no other', () => {
+		expect(['low', 'high', 'band'].map((k) => shownNow(edge, { kind: k }))).toEqual([false, true, true]);
+		expect(shownNow(kind, {})).toBe(true);
+	});
+	it('stops the form only while it can be seen, and goes as its default when it cannot be mended', () => {
+		expect(validateAll([kind, edge], { kind: 'band', edge: NaN })).toHaveProperty('edge');
+		expect(validateAll([kind, edge], { kind: 'low', edge: NaN })).toEqual({});
+		expect(sendable([kind, edge], { kind: 'low', edge: NaN })).toEqual({ kind: 'low', edge: 10 });
+		// a usable value is kept, so a change of kind and back loses nothing
+		expect(sendable([kind, edge], { kind: 'low', edge: 25 })).toEqual({ kind: 'low', edge: 25 });
 	});
 });

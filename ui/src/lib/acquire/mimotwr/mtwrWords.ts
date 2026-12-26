@@ -53,19 +53,19 @@ export const MTWR_PHASE_WORDS: Record<MimoTwrPhase, string> = {
 	iterating: 'Playing a correction',
 	playing: 'Playing a repeat at full level',
 	waiting: 'Between plays',
-	holding: 'The rung is ready to leave, waiting for you',
+	holding: 'The level is ready to leave, waiting for you',
 	stopping: 'Stopping after this play',
 	stopped: 'Stopped',
 	aborted: 'Aborted'
 };
 
 export const MTWR_STATE_WORDS: Record<MimoTwrRunState, string> = {
-	unconfigured: 'Setup not applied',
-	configured: 'Set up',
-	blocked: 'Blocked before arming',
+	unconfigured: 'Setup Not Applied',
+	configured: 'Ready to Arm',
+	blocked: 'Blocked',
 	armed: 'Armed',
 	running: 'Running',
-	review: 'Holding for review',
+	review: 'Holding for Review',
 	held: 'Held',
 	stopping: 'Stopping',
 	finished: 'Finished'
@@ -83,7 +83,7 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 	response_lost: (t) => `The response on channel ${t.channel} was lost`,
 	alignment: (t) => `The response on channel ${t.channel} did not line up with its reference`,
 	divergence: (t) => `The error grew for ${num(t.value, 3)} plays in a row (the limit is ${num(t.bound, 3)})`,
-	not_converged: (t) => `A rung spent its plays without a pass: the worst error was ${num(t.value, 3)} % against a gate of ${num(t.bound, 3)} %`,
+	not_converged: (t) => `A level spent its plays without a pass: the worst error was ${num(t.value, 3)} % against a gate of ${num(t.bound, 3)} %`,
 	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row`,
 	operator: () => 'The operator ended the run',
 	station: () => 'The station stopped delivering frames',
@@ -94,8 +94,8 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 
 /** The unseen drive's hold choices, as the hold card offers them. */
 export const UNSEEN_CHOICE_WORDS: Record<MimoTwrUnseenHoldChoice, { label: string; help: string }> = {
-	replay_last: { label: 'Replay Last Drive', help: 'Play the last drive that was played once more, at the lower of the rung it was played at and the rung in force; it never raises the level.' },
-	rung_down: { label: 'Down One Rung', help: 'Take the last drive that was played to one rung below the lower of the rung it was played at and the rung in force; the next play is yours.' },
+	replay_last: { label: 'Replay Last Drive', help: 'Play the last drive that was played once more, at the lower of the level it was played at and the level in force; it never raises the level.' },
+	rung_down: { label: 'Down One Level', help: 'Take the last drive that was played to one level below the lower of the level it was played at and the level in force; the next play is yours.' },
 	end: { label: 'End the Run', help: 'End the run safe here.' }
 };
 
@@ -169,10 +169,10 @@ export function holdWords(p: MimoTwrPrediction | null | undefined): string {
 	return `Part of the reference is out of reach at ${each.join('; ')}. Choose for each: judge it against the part the drives can reach (said on the record), or widen its gate over that part.`;
 }
 
-/** The rung words: "Rung 2 of 5, -9 dB". */
+/** The step of the ladder in words: "2 of 5, -9 dB". */
 export function rungWords(s: Pick<MimoTwrState, 'rung' | 'levels_db'> | null): string {
 	if (!s || s.rung === null || !s.levels_db.length) return '-';
-	return `Rung ${s.rung + 1} of ${s.levels_db.length}, ${formatNumber(s.levels_db[s.rung], 3)} dB`;
+	return `${s.rung + 1} of ${s.levels_db.length}, ${formatNumber(s.levels_db[s.rung], 3)} dB`;
 }
 
 /** Each rung of the ladder with its plays and whether it passed, for the ladder card. */

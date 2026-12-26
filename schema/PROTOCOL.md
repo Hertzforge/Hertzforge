@@ -996,9 +996,10 @@ beside the field is pressed; the `value` it answers with fills the field (Mesh's
 parts and hexes otherwise, and with the size they are likely to hold at; its row's `omit` leaves
 out the ids, a size per piece and detecting each piece's size.
 
-A param with `"shown_with":[name, value]` is shown only while the param `name` holds `value`: of two
-ways to say a thing, the panel shows the field of the one chosen (Solve Modes: `by` is `count`, with
-`num_modes`, or `frequency`, with `maximum_frequency`).
+A param with `"shown_with":[name, value, ...]` is shown only while the param `name` holds `value`, or
+another of the values listed: of two ways to say a thing, the panel shows the field of the one chosen
+(Solve Modes: `by` is `count`, with `num_modes`, or `frequency`, with `maximum_frequency`), and a
+setting some choices do not read is left out for them (Filter: a low-pass has no low edge).
 
 A param with `"issued":true` takes only an object that an environment's `issued` lists; offer no other.
 Its `issued_elsewhere`, `[{"options_from","says"}]`, says where what is issued of another kind goes: with
@@ -1511,8 +1512,8 @@ quantities is one view of every pair, each curve with its `unit`, for a grid tha
 cell of its own), and `element_color`, what an element shape set's elements are colored by (a value of
 `element_values.choices`; `stress:von_mises` when absent), and `element_max`, the top of their scale
 as `{"value","unit"}`, the unit the one the scale was drawn in and `''` for a strain (null for the
-largest value shown); `offers` says which of them the selection can take (`flat` for a
-data object, `complex` for complex frequency data, `coherence_map` for a coherence alone), and `opens_as`, where it is sent, what the
+largest value shown); `offers` says which of them the selection can take (`flat` and
+`limits` where the choice changes what is drawn, so not for a comparison's one plot, `complex` for complex frequency data, `coherence_map` for a coherence alone), and `opens_as`, where it is sent, what the
 selection opens as before the person chooses: `matrix_grid` for a reference matrix (a specification
 of every pair of its controls), levels on the diagonal, coherence above it and phase below, read from
 the flat plot's `magnitude` and `phase`. A
@@ -2113,7 +2114,7 @@ whether it computes something as it is typed (`live`). It is opened at `taken`, 
 as HH:MM:SS. Each box's text goes back as typed in `values`, by field, and the service reads it by
 its box kind; `preview` is what a `live` form computes from it (the projection to full level, a
 sweep's current against its rating, a shot's checks and pulses, a notch's place in the plan, the
-hold a deviation answers), with the predictions drawn for the connection's project beside what is read: the notch Notch Prediction cut beside a notch, and the drives Drive Prediction asked for beside the level row. `runlog.write` writes it as its entries, the event time read from
+hold a deviation answers), with the predictions drawn for the connection's project beside what is read: the notch Predict Notch cut beside a notch, and the drives Predict Drive asked for beside the level row. `runlog.write` writes it as its entries, the event time read from
 `time` against `taken`, every entry checked before any is written; a refusal says why. `said` is
 what the window says after (an abort's owed first minute, an unplanned notch's hold), or ''.
 

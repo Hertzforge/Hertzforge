@@ -389,8 +389,9 @@ try {
 	await shot(a, '01-station-and-channels');
 
 	// Profile and acquisition from the bench plan's first run; its schedule.
+	await tab(a, 'record');
+	await fill(a, '[data-testid="rec-title"]', TITLE);
 	await tab(a, 'test');
-	await fill(a, '[data-testid="setup-title"]', TITLE);
 	while ((await a.locator('[data-testid^="bp-row-"]').count()) > 2) {
 		const n = await a.locator('[data-testid^="bp-row-"]').count();
 		await a.getByRole('button', { name: `Remove row ${n}`, exact: true }).click();
@@ -703,9 +704,10 @@ try {
 	await until(b, 'the observer line to name the holder', async (p) => /has control$/.test((await tid(p, 'session-role').getAttribute('title')) ?? ''));
 	const seatLine = await text(b, 'session-role');
 	check('observer: the seat line reads "Observing, <holder> has control"', /^Observing, \S.* has control$/.test(seatLine), JSON.stringify(seatLine));
-	await tab(b, 'test');
+	await tab(b, 'record');
 	await until(b, 'the observer to read the setup back', async (p) => (await tid(p, 'setup-status').getAttribute('data-status')) === 'applied');
-	check('second screen: shows the setup the service holds', (await b.locator('[data-testid="setup-title"]').inputValue()) === TITLE, await b.locator('[data-testid="setup-title"]').inputValue());
+	check('second screen: shows the setup the service holds', (await b.locator('[data-testid="rec-title"]').inputValue()) === TITLE, await b.locator('[data-testid="rec-title"]').inputValue());
+	await tab(b, 'test');
 	check('second screen: the same derived numbers', Number(await text(b, 'derived-grms')) === grms, `${await text(b, 'derived-grms')} g rms`);
 	check('second screen: the reference drawn by the service', (await tid(b, 'reference-preview').getAttribute('data-source')) === 'service');
 	await shot(b, '08-observer-reads-setup');

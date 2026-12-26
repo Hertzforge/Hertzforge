@@ -25,8 +25,8 @@ export function refusedAsked(words: string, params: ParamDescriptor[], values: R
 	return holds.length === 1 ? { [holds[0].name]: words } : {};
 }
 
-/** A field's label without the aside in brackets at its end, or what it says of leaving it blank. */
-export const plainLabel = (p: ParamDescriptor): string => p.label.replace(/ \(.*\)$|,[^,]*\bblank for all$/, '');
+/** A field's label without the aside in brackets at its end. */
+export const plainLabel = (p: ParamDescriptor): string => p.label.replace(/(, a line each)? \(.*\)$/, '');
 
 /** A service's sentence as one stands alone: a capital, and a full stop. One that opens with a name, which its underscore or number tells from a word, keeps the name as it is. */
 export const asSentence = (text: string): string => `${/^\p{L}*[\d_]/u.test(text) ? text.charAt(0) : text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;

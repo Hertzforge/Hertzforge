@@ -54,11 +54,11 @@ export const MS_PHASE_WORDS: Record<MimoShockPhase, string> = {
 };
 
 export const MS_STATE_WORDS: Record<MimoShockRunState, string> = {
-	unconfigured: 'Setup not applied',
-	configured: 'Set up',
+	unconfigured: 'Setup Not Applied',
+	configured: 'Ready to Arm',
 	armed: 'Armed',
 	running: 'Running',
-	review: 'Holding for review',
+	review: 'Holding for Review',
 	stopping: 'Stopping',
 	finished: 'Finished'
 };

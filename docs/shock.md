@@ -91,6 +91,45 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   pulse's shock response spectrum (SRS), its band, bands per octave and an informational band about
   the reference's SRS. The SRS is shown on its own page; the run is judged on the pulse.
 
+## Identification
+
+The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
+of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
+hold on, the run waits after identification with the identified system on the Identification page;
+**Proceed** in the run bar goes on.
+
+The block sets the line spacing, the sample rate over the block length, and the default is 8192
+points: 6.25 Hz at 51.2 kHz. The shoulders that compensate a pulse last several times as long as
+the pulse, so much of its energy is in the lowest lines, and lines too far apart read the system's
+gain there low. At 2048 points (25 Hz lines) an 11 ms half-sine on the simulator stayed about 20%
+short in velocity change and did not converge; at 8192 every pulse passed, the velocity change 8%
+short against a 10% tolerance.
+
+The block does not follow the sample rate. The default 4 s holds 25 blocks of 8192 points at
+51.2 kHz, 12.5 at 25.6 kHz and 6.25 at 12.8 kHz, and fewer blocks make a noisier estimate: at a
+lower rate choose a shorter block or a longer identification. An identification shorter than two
+blocks is refused, which at the defaults is any rate under 4096 Hz.
+
+The block also bounds the record (see the margins under The Schedule), and the record bounds how close together
+pulses can be. At the defaults and 51.2 kHz the record is 16384 samples, 0.32 s, for a 3, 11 or
+20 ms pulse; at 2048 points it was 0.08 s for 3 ms and 0.16 s for 11 ms. The next pulse cannot
+start until the last one's record has played. A shorter spacing is accepted, and the pulses then
+go out as fast as the record allows. The setup warns of it at the train's spacing, the burst's
+rate or the time between pulses, with the record's length and the least spacing the pulses will be
+played at, and the run log says the same of a train. On hardware that spacing also holds the four
+blocks of zeros played behind each record (0.08 s at 51.2 kHz). On the simulator a train of 3 ms pulses set 0.2 s apart went out 0.34
+to 0.35 s apart at 8192 points and 0.20 to 0.21 s apart at 2048. For a train or a gunfire burst
+faster than about three pulses a second, choose a shorter block, and read each pulse's start time
+in the run folder.
+
+A pulse near 20 ms is a separate, open fault that the block does not cure. On the simulator a 2 g,
+20 ms half-sine was held before any pulse at 2048 points, and did not converge at 8192 (velocity
+change 16% short) or at 16384 (21% short).
+
+**Not from a stored model.** A Classical Shock test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## The Schedule
 
 - **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
@@ -128,44 +167,13 @@ a run on the NI chassis stopped on an output underflow before its record was thr
 inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
 train play in full.
 
-## Identification
+## Trains and Gunfire
 
-The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
-of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
-hold on, the run waits after identification with the identified system on the Identification page;
-**Proceed** in the run bar goes on.
-
-The block sets the line spacing, the sample rate over the block length, and the default is 8192
-points: 6.25 Hz at 51.2 kHz. The shoulders that compensate a pulse last several times as long as
-the pulse, so much of its energy is in the lowest lines, and lines too far apart read the system's
-gain there low. At 2048 points (25 Hz lines) an 11 ms half-sine on the simulator stayed about 20%
-short in velocity change and did not converge; at 8192 every pulse passed, the velocity change 8%
-short against a 10% tolerance.
-
-The block does not follow the sample rate. The default 4 s holds 25 blocks of 8192 points at
-51.2 kHz, 12.5 at 25.6 kHz and 6.25 at 12.8 kHz, and fewer blocks make a noisier estimate: at a
-lower rate choose a shorter block or a longer identification. An identification shorter than two
-blocks is refused, which at the defaults is any rate under 4096 Hz.
-
-The block also bounds the record (see the margins above), and the record bounds how close together
-pulses can be. At the defaults and 51.2 kHz the record is 16384 samples, 0.32 s, for a 3, 11 or
-20 ms pulse; at 2048 points it was 0.08 s for 3 ms and 0.16 s for 11 ms. The next pulse cannot
-start until the last one's record has played. A shorter spacing is accepted, and the pulses then
-go out as fast as the record allows. The setup warns of it at the train's spacing, the burst's
-rate or the time between pulses, with the record's length and the least spacing the pulses will be
-played at, and the run log says the same of a train. On hardware that spacing also holds the four
-blocks of zeros played behind each record (0.08 s at 51.2 kHz). On the simulator a train of 3 ms pulses set 0.2 s apart went out 0.34
-to 0.35 s apart at 8192 points and 0.20 to 0.21 s apart at 2048. For a train or a gunfire burst
-faster than about three pulses a second, choose a shorter block, and read each pulse's start time
-in the run folder.
-
-A pulse near 20 ms is a separate, open fault that the block does not cure. On the simulator a 2 g,
-20 ms half-sine was held before any pulse at 2048 points, and did not converge at 8192 (velocity
-change 16% short) or at 16384 (21% short).
-
-**Not from a stored model.** A Classical Shock test identifies at every start. A stored model
-([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
-here.
+On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
+between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
+rounds at a rate. Pulses set closer together than one record go out later than asked (see
+Identification). Each fires the drive in force,
+with no law call inside it, and every pulse is judged.
 
 ## Control
 
@@ -202,20 +210,13 @@ the pulses in a row with a growing error that end the run.
   displacement the pulse may leave. Checked at arm; the shaker's ratings are also the run's
   kinematic aborts. Without them, feasibility is not evaluated and the run says so.
 
-## Trains and the Run Record
-
-On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
-between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
-rounds at a rate. Pulses set closer together than one record go out later than asked (see
-Identification). Each fires the drive in force,
-with no law call inside it, and every pulse is judged. Fields kept with the run (a run number, an
-operator) are listed here.
+## The Run Record
 
 Every run is recorded in a run folder from the moment it arms, as a Random run is
-(`docs/run-folder.md`, "What a Classical Shock Run Saves"). The **Run Record** panel takes the
-operator, the test article, the specification document and clause, and notes, and whether the
+(`docs/run-folder.md`, "What a Classical Shock Run Saves"). The **Run Record** section takes the
+test's title, the operator, the test article, the specification document and clause, and notes, and whether the
 folder keeps the time histories: every enabled input and the drive, a shot for identification and
-one for each pulse. With them off, the setup, the table, the log and every pulse's results are
+one for each pulse. Fields kept with the run (a run number, a serial number) are listed there too. With them off, the setup, the table, the log and every pulse's results are
 still kept. A run whose folder cannot be written does not arm, and says which folder and why.
 Once armed, the Run card names the folder; when recording has a problem the card says so and the
 run goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and

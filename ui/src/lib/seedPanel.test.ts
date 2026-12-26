@@ -113,7 +113,7 @@ describe('the seed panel', () => {
 	});
 
 	it('goes past the padding at the foot of each screen that scrolls, so no line shows under the buttons', () => {
-		for (const file of ['RandomScreen.svelte', 'mimo/MimoRandomScreen.svelte', 'pulse/PulseScreen.svelte']) expect(rule(read(file).split('<style>')[1], '.body'), file).toMatch(/padding: [^;]* var\(--sp-6\);[\s\S]*--foot: var\(--sp-6\);/);
+		for (const file of ['RandomScreen.svelte', 'pulse/PulseScreen.svelte']) expect(rule(read(file).split('<style>')[1], '.body'), file).toMatch(/padding: [^;]* var\(--sp-6\);[\s\S]*--foot: var\(--sp-6\);/);
 	});
 
 	it('stands, beside a setup, in a column as tall as what is in view, and first in a narrow window', () => {

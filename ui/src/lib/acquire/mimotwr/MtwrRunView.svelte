@@ -3,7 +3,7 @@
 	 * The MIMO TWR run as it happens, on the test screen's frame: the pages of plots (each control's
 	 * measured record over its reference with the envelope, the drives, the limit channels, the
 	 * identification and the law), and the dock with the Run card (the shared verbs; Iterate, Play
-	 * Again and the rungs in the manual mode; the prediction hold and the unseen drive's hold, each with its choices), the level card
+	 * Again and the level moves in the manual mode; the prediction hold and the unseen drive's hold, each with its choices), the level card
 	 * with the ladder and what stopped the run, the error grid, the drives against their ceilings,
 	 * the limit channels against their bounds, and the sortable readings. The window on another
 	 * monitor shows the same, compact.
@@ -15,6 +15,9 @@
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
+	import LevelMoves from '../verbs/LevelMoves.svelte';
+	import VerbButton from '../verbs/VerbButton.svelte';
+	import VerbRow from '../verbs/VerbRow.svelte';
 	import MtwrBars from './MtwrBars.svelte';
 	import MtwrErrorGrid from './MtwrErrorGrid.svelte';
 	import MtwrHold from './MtwrHold.svelte';
@@ -27,7 +30,6 @@
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 	import type { MtwrViewsState } from './mtwrViews.svelte';
 	import { isPredictionHold, isUnseenDriveHold } from './mtwrWords';
-	import { db } from '../words';
 
 	interface Props {
 		mt: MimoTwrStore;
@@ -92,35 +94,25 @@
 	{/if}
 {/snippet}
 
-{#snippet verb(id: 'iterate' | 'play' | 'rung_down' | 'rung_up', words: string, title: string, go: () => void)}
-	{@const a = own[id]}
-	{#if a.visible}
-		<button class="btn" data-testid="act-{id}" aria-disabled={!a.enabled} class:off={!a.enabled} title={a.reason ?? title} onclick={() => a.enabled && go()}>{words}</button>
-	{/if}
-{/snippet}
-
 {#snippet verbs()}
-	{@render verb('iterate', 'Iterate', 'Correct the drive and play it.', () => mt.iterate())}
-	{@render verb('play', 'Play Again', 'Play the passed drive again, uncorrected.', () => mt.playAgain())}
-	{@render verb('rung_down', 'Rung Down', 'Go to the rung below.', () => mt.stepRung(-1))}
-	{@render verb('rung_up', 'Rung Up', 'Go to the rung above.', () => mt.stepRung(1))}
-	{#if own.rung_to.visible}
-		<select
-			class="field num"
-			aria-label="Go to a rung of the ladder"
-			data-testid="act-rung_to"
-			value=""
-			disabled={!own.rung_to.enabled}
-			title={own.rung_to.reason ?? 'Go to a rung: any lower rung, or the next after a pass.'}
-			onchange={(e) => {
-				const i = Number(e.currentTarget.value);
-				e.currentTarget.value = '';
-				if (Number.isInteger(i) && i >= 0) void mt.toRung(i);
-			}}
-		>
-			<option value="" disabled>Go to rung</option>
-			{#each status?.levels_db ?? [] as l, i (i)}<option value={i} disabled={i === status?.rung}>{db(l)}</option>{/each}
-		</select>
+	{#if own.iterate.visible || own.play.visible || own.rung_down.visible}
+		<VerbRow label="Manual ladder" eyebrow="Manual" testid="mtwr-verbs">
+			<VerbButton verb={own.iterate} label="Iterate" icon="play" primary testid="act-iterate" busy={mt.busy === 'Iterate'} does="Correct the drive and play it." run={() => mt.iterate()} />
+			<VerbButton verb={own.play} label="Play Again" testid="act-play" busy={mt.busy === 'Play Again'} does="Play the passed drive again, uncorrected." run={() => mt.playAgain()} />
+			<LevelMoves
+				down={own.rung_down}
+				up={own.rung_up}
+				goto={own.rung_to}
+				downLabel="Down to the level before"
+				upLabel="Up to the next level"
+				now={status?.levels_db?.[status.rung ?? 0] ?? null}
+				levels={status?.levels_db ?? []}
+				at={status?.rung ?? null}
+				gotoHelp="Go to a level: any lower one, or the next after a pass."
+				onstep={(by) => mt.stepRung(by)}
+				ongoto={(i) => mt.toRung(i)}
+			/>
+		</VerbRow>
 	{/if}
 {/snippet}
 
@@ -184,10 +176,5 @@
 		place-items: center;
 		height: 100%;
 		margin: 0;
-	}
-
-	.btn.off {
-		opacity: 0.55;
-		cursor: default;
 	}
 </style>

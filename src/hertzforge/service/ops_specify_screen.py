@@ -2007,7 +2007,7 @@ def _windows(read: _Read) -> list[Any]:
     read.notes.append(f'{read.name} has no shock marked, so the whole {lasting(samples / rate)} '
                       f'was '
                       'read as one, with no quiet stretch ahead of it. Mark its shocks with '
-                      'Propose Shocks or Shock Window and reduce the marked record')
+                      'Propose Shocks or Mark Shock and reduce the marked record')
     return [Shock(0.0, samples / rate)]
 
 
@@ -2258,7 +2258,7 @@ OPERATIONS = all_whole((
         params=(SCREENED, Param('findings', 'Findings', 'string'),
                 Param('action', 'Action', 'enum', options=tuple(
                     Option(key, label) for key, label in ACTION_LABELS.items())),
-                Param('corner_hz', 'High-pass corner, 0 for the one suggested', 'number',
+                Param('corner_hz', 'High-pass corner (0: the one suggested)', 'number',
                       unit='Hz', default=0.0, min=0.0, suggest='project.high_pass_corner',
                       shown_with=('action', 'high_pass')),
                 Param('order', 'Order of the trend', 'integer', default=TREND_ORDER, min=1,
@@ -2295,7 +2295,7 @@ OPERATIONS = all_whole((
                            'number of channels.'),
                     Option('maximax', 'Maximax densities'),
                     Option('shock', 'Shock response spectra'))),
-                Param('frame_s', 'Frame length, 0 for the record\'s own', 'number', unit='s',
+                Param('frame_s', 'Frame length (0: the record\'s own)', 'number', unit='s',
                       default=0.0, min=0.0, suggest='project.frame_length',
                       event_kinds=_NOT_SHOCK),
                 Param('overlap', 'Overlap, with a frame length given', 'number', unit='%',
@@ -2309,10 +2309,10 @@ OPERATIONS = all_whole((
                       event_kinds=_SHOCK),
                 Param('q', 'Shock Q', 'number', default=DEFAULT_Q, min=Q_RANGE[0], max=Q_RANGE[1],
                       event_kinds=_SHOCK),
-                Param('low_hz', 'Shock from, 0 for the longest cycle held', 'number', unit='Hz',
+                Param('low_hz', 'Shock from (0: the longest cycle held)', 'number', unit='Hz',
                       default=0.0, min=0.0,
                       event_kinds=_SHOCK),
-                Param('high_hz', 'Shock to, 0 for a tenth of the rate', 'number', unit='Hz',
+                Param('high_hz', 'Shock to (0: a tenth of the rate)', 'number', unit='Hz',
                       default=0.0, min=0.0, event_kinds=_SHOCK), INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=reduce_data,
         cheaper=(('Power spectral densities alone take the least time. The cross-spectral matrix '

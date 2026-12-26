@@ -427,15 +427,16 @@ export function fromMsConfig(c: MimoShockConfig): MsDraft {
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type MsSection = 'channels' | 'target' | 'timing' | 'ladder' | 'law' | 'limits';
+export type MsSection = 'channels' | 'target' | 'timing' | 'ladder' | 'law' | 'limits' | 'record';
 
 export const MS_SECTIONS: { id: MsSection; label: string }[] = [
 	{ id: 'channels', label: 'Channels' },
 	{ id: 'target', label: 'Targets' },
 	{ id: 'timing', label: 'Timing & Verdict' },
-	{ id: 'ladder', label: 'Ladder & Identification' },
-	{ id: 'law', label: 'Control Law' },
-	{ id: 'limits', label: 'Limits & Aborts' }
+	{ id: 'ladder', label: 'Schedule & Identification' },
+	{ id: 'law', label: 'Control' },
+	{ id: 'limits', label: 'Limits' },
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /**
@@ -472,7 +473,7 @@ export function msItemKey(item: Pick<ReportItem, 'field' | 'channel'> & { reason
 		return path;
 	}
 	if (item.channel !== undefined && item.channel !== null) return 'channels';
-	return 'title';
+	return 'setup';
 }
 
 export function msByKey(items: { field?: string | null; channel?: number | null; reason: string; message: string }[]): FieldErrors {
@@ -486,8 +487,9 @@ export function msByKey(items: { field?: string | null; channel?: number | null;
 
 /** The section a key belongs to. */
 export function msSectionOf(key: string): MsSection {
-	if (/^(channels|drives|station|table|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'channels';
-	if (/^(title|kind|standard|pulses|srs)(\.|$)/.test(key)) return 'target';
+	if (/^(channels|drives|station|table)(\.|$)/.test(key)) return 'channels';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
+	if (/^(kind|standard|pulses|srs)(\.|$)/.test(key)) return 'target';
 	if (/^(timing|verdict)(\.|$)/.test(key)) return 'timing';
 	if (/^(schedule|spacing|identification|acquisition)(\.|$)/.test(key)) return 'ladder';
 	if (/^law(\.|$)/.test(key)) return 'law';

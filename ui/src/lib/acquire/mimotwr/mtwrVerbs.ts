@@ -5,9 +5,9 @@
  *
  * The run bar's verbs (Apply Setup, Arm, Start, Proceed, New Run, Stop, Abort) follow the other
  * tests' rules; New Run is also offered while the run is held, as `mimo_twr.reset` takes a held run.
- * In the manual mode Iterate, Play Again and the rung verbs are the run card's: down to any lower
- * rung between plays, up one rung once the rung in force has passed (the service's ladder), and Go to
- * Rung for either. Resolve waits for
+ * In the manual mode Iterate, Play Again and the level moves are the run card's: down to any lower
+ * level between plays, up one once the level in force has passed (the service's ladder), and Go to
+ * level for either. Resolve waits for
  * an answer on every held control. The unseen drive's hold offers its own choices, each one verb. Stop and Abort need no control; everything else does.
  */
 
@@ -125,9 +125,9 @@ export function mtwrOwnActions(ctx: MtwrVerbContext): Record<MtwrOwnVerb, Action
 		resolve: gate(isPredictionHold(run), 'answer the hold', ctx.holdProblem),
 		unseen: gate(isUnseenDriveHold(run), 'answer the hold', null),
 		iterate: gate(manual && run?.state === 'running', 'play a correction', inFlight ?? (between ? null : 'Wait until the play in flight has been judged.')),
-		play: gate(manual && run?.state === 'running', 'play the passed drive again', inFlight ?? (run?.last_play?.verdict.passed ? null : 'The rung has not passed: play a correction first.')),
-		rung_down: gate(levelOk, 'change the rung', notBetween ?? (rung <= 0 ? 'Already at the first rung.' : null)),
-		rung_up: gate(levelOk, 'change the rung', notBetween ?? (rung >= top ? 'Already at full level.' : passedHere ? null : 'The rung has not passed: the ladder goes up after a pass.')),
-		rung_to: gate(levelOk, 'change the rung', notBetween)
+		play: gate(manual && run?.state === 'running', 'play the passed drive again', inFlight ?? (run?.last_play?.verdict.passed ? null : 'This level has not passed: play a correction first.')),
+		rung_down: gate(levelOk, 'change the level', notBetween ?? (rung <= 0 ? 'Already at the first level.' : null)),
+		rung_up: gate(levelOk, 'change the level', notBetween ?? (rung >= top ? 'Already at full level.' : passedHere ? null : 'This level has not passed: the ladder goes up after a pass.')),
+		rung_to: gate(levelOk, 'change the level', notBetween)
 	};
 }

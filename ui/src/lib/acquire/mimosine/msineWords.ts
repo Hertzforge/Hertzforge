@@ -33,12 +33,12 @@ export function msineOutcomeTone(outcome: MimoSineOutcome): Status {
 export const MSINE_PHASE_WORDS: Record<string, string> = { ...SINE_PHASE_WORDS };
 
 export const MSINE_STATE_WORDS: Record<MimoSineRunState, string> = {
-	unconfigured: 'Setup not applied',
-	configured: 'Set up',
-	blocked: 'Exceeds the shaker ratings',
+	unconfigured: 'Setup Not Applied',
+	configured: 'Ready to Arm',
+	blocked: 'Blocked',
 	armed: 'Armed',
 	running: 'Running',
-	review: 'Waiting for review',
+	review: 'Holding for Review',
 	stopping: 'Stopping',
 	finished: 'Finished'
 };

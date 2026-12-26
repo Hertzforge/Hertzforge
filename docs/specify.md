@@ -88,7 +88,7 @@ issued, and it is refused, with the step to do again, by every way out:
 
 - a test it would start, and a test series it would be added to
 - the derivation report and the one-page sheet, and exporting, printing or issuing one written before
-- **Save As**, dragging it out to a folder, and the folder for a multiple-shaker reference
+- **Export**, dragging it out to a folder, and the folder for a multiple-shaker reference
 - a drive file made from it, and the simulated test article of a simulated test
 - `Project.export`, `export_report`, `export_report_pdf`, and the `hertzforge` commands that draw or record it
 
@@ -207,7 +207,7 @@ gets a copy with a mask, its findings and any repair.
 | Apply Action | Does one thing about the findings numbered: mask, repair, high-pass, or leave a channel or record out. To use a record as it is, a person accepts the finding by name, which says who |
 | Propose Shocks in Several | Propose Shocks on several records by one rule, as one step, marking in each every event nothing is said against. A record with none to mark is said with why, and holds up no other |
 | Detect Shocks | Marks the shocks in a time history, in place |
-| Shock Window | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring up to date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring up to date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
 | Propose Shocks | Finds the transients of a long record by a rule, and proposes each with its start, end, peak and why. Marks the ones a person lists, or every one nothing is said against, on a copy |
 | Suggest Shock Settings | The grid, band, high-pass corner and records to leave out, each with why. Nothing is applied |
 | Screen Shocks | Checks every marked shock for lost samples, clipping, zero shift, velocity, polarity and noise |
@@ -680,7 +680,7 @@ operations, because the hand-over differs by kind.
 |---|---|
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
-| Whether it can be played | Check Feasibility, Drive Prediction, Notch Prediction |
+| Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
 | The tolerance | Set Tolerance: the alarm and the abort, either way about the level. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them |
 | Issue and replay | Issue Revision, Replay Derivation |
 | What a revision changed | Compare Revisions: any two issued revisions on one axis, with the controls only one of them has, the number of shocks or sweeps where it changed, and the difference in decibels by band. **Compare** beside an issued revision opens it, and the answer of Issue Revision has it for the revision before. Sine tones are drawn without the table by band, and waveforms are drawn over time without one |

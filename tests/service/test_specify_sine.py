@@ -483,7 +483,7 @@ def test_a_profile_far_over_its_limit_is_told_what_its_forms_have():
     ((found_,),) = [entry['findings'] for entry in last(p)['quality'] if 'findings' in entry]
     ways = ' '.join(ways_out(SpecifyFinding.of(found_['kind'], actions=tuple(found_['actions']))))
     assert found_['kind'] == 'profile_overshoot' and 'band the profile covers' not in ways
-    band = [each.label.split(',')[0] for each in (ops_specify_sine.LOW, ops_specify_sine.HIGH)]
+    band = [each.called for each in (ops_specify_sine.LOW, ops_specify_sine.HIGH)]
     assert all(f'"{each}"' in ways for each in (*band, ops_specify_sine.SHAPE.label))
 
 

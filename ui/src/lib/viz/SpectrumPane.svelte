@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { namesApart } from './segments';
 	import { niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
+	import LinLog from './LinLog.svelte';
+	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
@@ -414,10 +416,9 @@
 		return measureCtx.measureText(text).width;
 	}
 
-	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The plot, axes and curves, as an image on the clipboard. */
-	async function copyImage() {
-		if (!plot) return;
+	function copyImage() {
+		if (!plot) return null;
 		// the regions are elements over the canvas: they are painted onto a copy of it
 		let source = plot.ctx.canvas;
 		if (drawnRegions.length) {
@@ -431,8 +432,7 @@
 				source = copy;
 			}
 		}
-		copiedImage = await copyCanvas(source, plotBackground(plotEl), undefined, view.title);
-		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
+		return copyCanvas(source, plotBackground(plotEl), undefined, view.title);
 	}
 
 	/** The marker line, placed at `marker`. */
@@ -2006,9 +2006,9 @@
 		</span>
 		{/if}
 		{#if onspacing}
-		<div class="seg" role="radiogroup" aria-label="Spectrum drawn on">
-			<button role="radio" aria-checked={spacing === 'lines'} class:on={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
-			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
+		<div class="aq-seg sm" role="radiogroup" aria-label="Spectrum drawn on">
+			<button role="radio" aria-checked={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
+			<button role="radio" aria-checked={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
 		</div>
 		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
 		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
@@ -2018,22 +2018,18 @@
 		</select>
 		{/if}
 		{/if}
+		{#if choosesX || choosesY || copyButton}
+		<span class="plot-tools">
 		{#if choosesX}
-		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">
-			<span class="lbl">{view.x.label}</span>
-			<button role="radio" aria-checked={!logX} class:on={!logX} data-testid="spectrum-x-linear" title="Linear {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', false)}>Lin</button>
-			<button role="radio" aria-checked={logX} class:on={logX} data-testid="spectrum-x-log" title="Log {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', true)}>Log</button>
-		</div>
+		<LinLog label={view.x.label} log={logX} testid="spectrum-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
 		{/if}
 		{#if choosesY}
-		<div class="seg" role="radiogroup" aria-label="{view.y.label} scale">
-			<span class="lbl">{view.y.label}</span>
-			<button role="radio" aria-checked={!logY} class:on={!logY} data-testid="spectrum-y-linear" title="Linear {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', false)}>Lin</button>
-			<button role="radio" aria-checked={logY} class:on={logY} data-testid="spectrum-y-log" title="Log {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', true)}>Log</button>
-		</div>
+		<LinLog label={view.y.label} log={logY} testid="spectrum-y" onpick={(log) => chooseScale(scalesAt, 'y', log)} />
 		{/if}
 		{#if copyButton}
-		<button class="btn ghost sm copyimg" data-testid="spectrum-copy-image" onclick={copyImage} title="Copy the plot as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
+		<CopyImage copy={copyImage} testid="spectrum-copy-image" />
+		{/if}
+		</span>
 		{/if}
 	</div>
 	{/if}
@@ -2126,11 +2122,6 @@
 </div>
 
 <style>
-	.copyimg {
-		flex: none;
-		font-size: var(--text-2xs, 11px);
-	}
-
 	.group {
 		flex: none;
 		max-width: 18em;
@@ -2166,39 +2157,6 @@
 		min-width: 0;
 	}
 
-	.seg {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		align-self: center;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg .lbl {
-		padding: 0 var(--sp-2) 0 var(--sp-1);
-		font-size: var(--text-xs);
-		color: var(--text-3);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
-	}
-
 	.head {
 		display: flex;
 		flex: none;
@@ -2209,15 +2167,22 @@
 		min-height: 22px;
 	}
 
+	/* its own width first, so the toolbar goes to a line below before the title is cut */
 	.title {
-		flex: 1;
+		flex: 1 1 auto;
 		min-width: 0;
+		max-width: 100%;
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	/* the reading is what goes to the right, its tools beside it */
+	.xread ~ .plot-tools {
+		margin-left: 0;
 	}
 
 	.xread {
@@ -2390,7 +2355,7 @@
 	}
 
 	.plot :global(.playline) {
-		--handle: #e69f00;
+		--handle: var(--series-picked);
 		position: absolute;
 		top: 0;
 		bottom: 0;
@@ -2468,11 +2433,11 @@
 
 	/* a line outside an abort limit, across its bin: red over, blue under */
 	.plot :global(.region.over) {
-		background: color-mix(in srgb, #d6453d 45%, transparent);
+		background: color-mix(in srgb, var(--series-abort) 45%, transparent);
 	}
 
 	.plot :global(.region.under) {
-		background: color-mix(in srgb, #3d7fd6 45%, transparent);
+		background: color-mix(in srgb, var(--series-abort-low) 45%, transparent);
 	}
 
 	/* a segment judged on its own: shaded, both edges drawn, its name and verdict written in it */

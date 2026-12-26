@@ -246,7 +246,6 @@
 							acq={host}
 							heading={`PSD of ${label}`}
 							sub={physical ? 'Breakpoints at full level. The bands are this control channel\'s, the same as under Channels.' : 'Breakpoints at full level, in degree-of-freedom space.'}
-							showTitle={false}
 							rowBands={false}
 							showBands={physical}
 							unit={r.method === 'rigid' && qi >= 3 ? `(${r.unit}/${d.reference.rigid.length_unit})²/Hz` : `${r.unit}²/Hz`}

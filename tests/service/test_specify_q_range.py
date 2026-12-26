@@ -29,5 +29,5 @@ def test_a_q_outside_it_is_refused_in_words(op, name, typed):
     project, params = asked(op)
     answer = request(project, op, **{**params, name: typed})
     assert answer.kind == 'refused', answer
-    assert OF_Q[op, name].label.partition(',')[0] in answer.said
+    assert OF_Q[op, name].called in answer.said
     assert any(f'{end:g}' in answer.said for end in Q_RANGE), answer.said

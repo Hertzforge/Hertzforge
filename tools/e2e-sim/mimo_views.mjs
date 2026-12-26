@@ -320,7 +320,7 @@ try {
 	await shot(a, `${PREFIX}_` + 'heatmap');
 
 	// The matrix grid: its window block and its 8 spectra.
-	await tid(a, 'mimo-page-select').selectOption('mp-2');
+	await tid(a, 'page-tab-mp-2').click();
 	await waitFor('the grid data', () => hasData(a, 'mp-2:sdm'), 30_000);
 	await waitFor('the grid spectra', () => hasData(a, 'mp-2:psd:7'), 30_000);
 	const gridSub = await accepted(a);
@@ -351,7 +351,7 @@ try {
 	await waitFor('the open cell let go', async () => !(await accepted(a)).some((s) => s.startsWith('mp-2:open=')), 10_000);
 
 	// Drive and plant.
-	await tid(a, 'mimo-page-select').selectOption('mp-3');
+	await tid(a, 'page-tab-mp-3').click();
 	await waitFor('the plant data', () => hasData(a, 'mp-3:frf'), 30_000);
 	await waitFor('the drive data', () => hasData(a, 'mp-3:drive'), 30_000);
 	const plantSub = await accepted(a);
@@ -360,7 +360,7 @@ try {
 	await shot(a, `${PREFIX}_` + 'plant');
 
 	// Geometry: physical control, nothing subscribed; colors from the status.
-	await tid(a, 'mimo-page-select').selectOption('mp-4');
+	await tid(a, 'page-tab-mp-4').click();
 	await waitFor('the 3-D view', () => a.locator('[data-testid="shape3d-canvas"] canvas').count().then((n) => n > 0), 30_000);
 	await a.waitForTimeout(1200);
 	const geoSub = await accepted(a);
@@ -368,11 +368,13 @@ try {
 	await shot(a, `${PREFIX}_` + 'geometry');
 
 	// A page added and removed during the run.
-	await tid(a, 'mimo-page-add').selectOption('heatmap');
-	const added = await tid(a, 'mimo-page-select').inputValue();
+	await tid(a, 'page-add').click();
+	await tid(a, 'page-add-heatmap').click();
+	const added = await tid(a, 'mimo-page-view').getAttribute('data-page');
 	await waitFor('the added page subscribed', async () => (await accepted(a)).some((s) => s.startsWith(`${added}:heat=`)), 10_000);
 	check('a page added during the run is subscribed', true);
-	await tid(a, 'mimo-page-remove').click();
+	await tid(a, 'page-menu').click();
+	await tid(a, 'page-remove').click();
 	await waitFor('the removed page let go', async () => !(await accepted(a)).some((s) => s.startsWith(`${added}:`)), 10_000);
 	check('a page removed during the run is let go', true, (await accepted(a)).join() || 'nothing');
 	check('the run went on untouched', ctl.status.last?.phase === 'full_level', ctl.status.last?.end?.message ?? ctl.status.last?.phase);

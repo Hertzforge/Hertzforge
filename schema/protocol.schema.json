@@ -699,7 +699,7 @@
         "suggest": {"type": "string"},
         "required_when": {"type": "string"},
         "blank_ok": {"const": true},
-        "shown_with": {"type": "array", "prefixItems": [{"type": "string"}, {}], "minItems": 2, "maxItems": 2},
+        "shown_with": {"type": "array", "prefixItems": [{"type": "string"}, {}], "minItems": 2},
         "multiline": {"const": true},
         "structured": {"enum": ["name_value", "json_object"]},
         "columns": {

@@ -452,7 +452,7 @@ def _form(project: Any, name: str, op: Operation) -> Form:
             continue
         shown = {each.name: each.default for each in op.params
                  if each.default is not REQUIRED} | form.values
-        if param.shown_with and shown[param.shown_with[0]] != param.shown_with[1]:
+        if param.shown_with and shown[param.shown_with[0]] not in param.shown_with[1:]:
             continue
         # of the form as it opens: a value nobody typed in the field is not compared with
         said = _suggest(project, param.suggest, {
@@ -463,7 +463,7 @@ def _form(project: Any, name: str, op: Operation) -> Form:
         form.values[param.name] = said['value']
         value = 'blank' if said['value'] == '' else said['value'] if isinstance(
             said['value'], str) else f'{said["value"]:g} {param.unit or ""}'.rstrip()
-        label = param.label.split(',')[0].split(' (')[0]
+        label = param.called
         form.reasons.append(f'Suggested {label[:1].lower()}{label[1:]}, {value}: '
                             f'{str(said.get("reason", "")).rstrip(".")}.')
     return form

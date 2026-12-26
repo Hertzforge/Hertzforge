@@ -520,7 +520,7 @@ describe('a span dragged on a preview', () => {
 
 describe('a span of another operation dragged on a reading', () => {
 	// Brandon, 2026-11-29: a limit the plot shows is set by dragging it on the plot. The Shocks
-	// reading draws each window as a span that Shock Window moves.
+	// reading draws each window as a span that Mark Shock moves.
 	const shocks = {
 		id: 'project.shocks',
 		title: 'Shocks',

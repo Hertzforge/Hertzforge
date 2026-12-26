@@ -333,7 +333,7 @@ def test_a_record_is_drawn_over_the_band_issued_and_no_further():
 
 
 @pytest.mark.parametrize('label, words, value', [
-    ('Shocks to run on each axis, 0 not stated', 'Shocks to run on each axis', 'not stated'),
+    ('Shocks to run on each axis (0: not stated)', 'Shocks to run on each axis', 'not stated'),
     ('To, 0 for the band they share', 'To', 'the band they share')])
 def test_a_label_that_says_what_zero_is_gives_the_value_its_words(label, words, value):
     assert body._HINT.fullmatch(label).group(1, 3) == (words, value)

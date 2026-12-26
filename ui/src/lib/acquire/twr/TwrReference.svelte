@@ -58,14 +58,6 @@
 	<div class="stack">
 		<section class="aq-panel" aria-labelledby="tr-ref" data-testid="twr-reference">
 			<div class="aq-head"><h2 id="tr-ref">Reference</h2><span class="aq-sub">The recorded time history the run reproduces at the control point.</span></div>
-			<div class="aq-fields one">
-				<div class="sel">
-					<label for="tr-title" class="lbl">Title</label>
-					<input id="tr-title" class="field" bind:value={d.title} disabled={locked} data-testid="twr-title" />
-					<Findings items={errs('title').map((message) => ({ level: 'error' as const, message }))} />
-				</div>
-			</div>
-
 			<div class="aq-group">
 				<h3>Read a Reference</h3>
 				<div class="aq-seg" role="radiogroup" aria-label="Read the reference from">
@@ -208,10 +200,6 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-width: 0;
-	}
-
-	.one {
-		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.sel {

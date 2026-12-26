@@ -7,6 +7,7 @@
 	 * autospectrum is a tile of its own, up to `TILE_MAX` on the page at once.
 	 */
 	import { counted } from '$lib/viz/format';
+	import Icon from '$lib/shell/Icon.svelte';
 	import type { MimoPageSpec } from '$lib/acquire/display/mimoLayout';
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
@@ -155,15 +156,15 @@
 			</div>
 		{/if}
 
-		<div class="seg" role="radiogroup" aria-label="Off the diagonal">
-			<button role="radio" aria-checked={s.off === 'coh_phase'} class:on={s.off === 'coh_phase'} data-testid="grid-coh" onclick={() => setOff('coh_phase')}>Coherence and Phase</button>
-			<button role="radio" aria-checked={s.off === 'csd'} class:on={s.off === 'csd'} data-testid="grid-csd" onclick={() => setOff('csd')}>Cross Spectrum</button>
-			<button role="radio" aria-checked={s.off === 'none'} class:on={s.off === 'none'} data-testid="grid-asd" title="Each control's autospectrum as a tile of its own, the cross terms left out" onclick={() => setOff('none')}>ASDs Only</button>
+		<div class="aq-seg sm" role="radiogroup" aria-label="Off the diagonal">
+			<button role="radio" aria-checked={s.off === 'coh_phase'} data-testid="grid-coh" onclick={() => setOff('coh_phase')}>Coherence and Phase</button>
+			<button role="radio" aria-checked={s.off === 'csd'} data-testid="grid-csd" onclick={() => setOff('csd')}>Cross Spectrum</button>
+			<button role="radio" aria-checked={s.off === 'none'} data-testid="grid-asd" title="Each control's autospectrum as a tile of its own, the cross terms left out" onclick={() => setOff('none')}>ASDs Only</button>
 		</div>
 		{#if bandable}
-			<div class="seg" role="radiogroup" aria-label="Spectra drawn on">
-				<button role="radio" aria-checked={s.spacing === 'lines'} class:on={s.spacing === 'lines'} data-testid="grid-lines" title="Each spectral line" onclick={() => setSpacing('lines')}>Lines</button>
-				<button role="radio" aria-checked={s.spacing === 'bands'} class:on={s.spacing === 'bands'} data-testid="grid-bands" title="Octave bands, each control's lines translucent behind" onclick={() => setSpacing('bands')}>Bands</button>
+			<div class="aq-seg sm" role="radiogroup" aria-label="Spectra drawn on">
+				<button role="radio" aria-checked={s.spacing === 'lines'} data-testid="grid-lines" title="Each spectral line" onclick={() => setSpacing('lines')}>Lines</button>
+				<button role="radio" aria-checked={s.spacing === 'bands'} data-testid="grid-bands" title="Octave bands, each control's lines translucent behind" onclick={() => setSpacing('bands')}>Bands</button>
 			</div>
 			{#if s.spacing === 'bands' && widths.length > 1}
 				<select class="field width" data-testid="grid-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={width} onchange={(e) => setWidth(Number(e.currentTarget.value))}>
@@ -186,7 +187,7 @@
 			<div class="full" bind:this={full} role="dialog" aria-label={openTitle} data-testid="grid-open">
 				<div class="fullhead">
 					<h3>{openTitle}</h3>
-					<button class="btn sm" data-testid="grid-close" onclick={close}>Close</button>
+					<button class="btn ghost icon sm" data-testid="grid-close" onclick={close} aria-label="Close" title="Close (Esc)"><Icon name="close" size={14} /></button>
 				</div>
 				<div class="fullplot">
 					{#if openView}
@@ -262,28 +263,6 @@
 	.width {
 		width: auto;
 		flex: none;
-	}
-	.seg {
-		display: inline-flex;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-		overflow: hidden;
-	}
-
-	.seg button {
-		padding: 4px 10px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		cursor: pointer;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		font-weight: var(--weight-strong);
-		background: var(--accent-weak);
-		box-shadow: inset 0 -2px 0 var(--accent);
 	}
 
 	.body {

@@ -1679,8 +1679,8 @@ export class SpecifyState {
 		const quoted = named ? undefined : /^Do the step again\b.* under "([^"]+)"/i.exec(finding.action)?.[1];
 		const step = named || quoted ? this.stepOf(finding) : null;
 		if (!step || (named && step.again !== named.operation)) return null;
-		const field = this.app.catalog?.operations.find((o) => o.id === step.again)?.params.find((p) => (named ? p.name === named.param : p.label === quoted || p.label.startsWith(`${quoted},`)));
-		return field ? { name: field.name, label: field.label.split(', ')[0] } : null;
+		const field = this.app.catalog?.operations.find((o) => o.id === step.again)?.params.find((p) => (named ? p.name === named.param : p.label === quoted || /^(,| \()/.test(p.label.slice(quoted!.length)) && p.label.startsWith(quoted!)));
+		return field ? { name: field.name, label: field.label.split(/, | \(/)[0] } : null;
 	}
 
 	/** The step of a number, when its operation can be run again at its stage. */

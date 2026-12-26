@@ -804,8 +804,8 @@ export interface ParamDescriptor {
 	multiline?: boolean;
 	/** A text of names and values: `Name: value` to a line, or one JSON object of them. */
 	structured?: 'name_value' | 'json_object';
-	/** Shown only while another param holds a value: [its name, the value]. */
-	shown_with?: [string, unknown];
+	/** Shown only while another param holds a value: [its name, the value, any other value it is shown with]. */
+	shown_with?: [string, unknown, ...unknown[]];
 	/** When a field that may be left blank is needed all the same, in words. */
 	required_when?: string;
 	/** A text whose every line is a row of values, joined by "; ": what each value is. */

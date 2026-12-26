@@ -18,6 +18,8 @@
 	 */
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import CopyImage from './CopyImage.svelte';
+	import { copyCanvas, plotBackground } from './copyImage';
 	import { formatFixed, formatNumber, formatTick, counted } from './format';
 	import { logTicks } from './logTicks';
 	import {
@@ -508,9 +510,13 @@
 		hover = null;
 		e.preventDefault();
 	}
+
+	/** The grid as it stands, as an image on the clipboard. */
+	const copyImage = async () => (canvas ? copyCanvas(canvas, plotBackground(canvas), undefined, 'matrix grid') : null);
 </script>
 
 <div class="grid" data-testid="matrix-grid" data-n={n} data-draw-ms={drawMs.toFixed(2)}>
+	<div class="head">
 	<div class="readout num" aria-live="polite" data-testid="grid-readout">
 		{#if reading}
 			<span class="who">{reading.name}</span>
@@ -519,6 +525,8 @@
 		{:else}
 			<span class="dim">Point at a cell to read it; click it, or select it with the arrow keys and press Enter, to open it full size.</span>
 		{/if}
+	</div>
+	{#if n}<CopyImage copy={copyImage} testid="grid-copy-image" what="grid" />{/if}
 	</div>
 	<div class="canvasbox" class:scrolls={tiles} bind:this={host}>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -558,9 +566,17 @@
 		border-radius: var(--radius-md);
 	}
 
+	.head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--sp-2);
+	}
+
 	/* One line of a fixed height whatever it says, so the grid under it stays where it is as
 	   the cursor moves between cells; what does not fit is cut short, the cell's name last. */
 	.readout {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-wrap: nowrap;
 		gap: 0 12px;

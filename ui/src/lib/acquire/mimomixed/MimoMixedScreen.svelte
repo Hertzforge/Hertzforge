@@ -10,6 +10,7 @@
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import { clock } from '../words';
@@ -22,7 +23,7 @@
 	import MmixRunView from './MmixRunView.svelte';
 	import MmixSchedule from './MmixSchedule.svelte';
 	import MmixSummary from './MmixSummary.svelte';
-	import { MMIX_SECTIONS, type MmixSection } from './mmixSetup';
+	import { MMIX_SECTIONS, mmixTitle, type MmixSection } from './mmixSetup';
 	import { reviewPage, type ReviewPages } from './mmixViews.svelte';
 
 	interface Props {
@@ -80,8 +81,10 @@
 		<MmixLaws {mm} />
 	{:else if section === 'limits'}
 		<MmixLimits {mm} />
-	{:else}
+	{:else if section === 'forecast'}
 		<MmixForecast {mm} />
+	{:else}
+		<RunRecord host={mm} titleHint={mmixTitle(mm.setup)} kept="The setup, the channel table, the log, the identification, the spectra and every part's levels are still kept." />
 	{/if}
 {/snippet}
 

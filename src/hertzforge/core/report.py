@@ -3571,7 +3571,7 @@ def _mimo_drive_blocks(predicted: bool, reported: bool,
     if reported:
         text += f'From the run record, {_rec("drive_rms")}.'
     text += ('\n\nThe force, velocity and travel against the amplifier and shaker '
-             'limits are read with the Drive Prediction reading '
+             'limits are read with the Predict Drive reading '
              '(`core.drive_prediction.predict_drives`).')
     blocks: list[dict[str, Any]] = [{'kind': 'text', 'text': text}]
     if drive_spectra:
@@ -3812,7 +3812,7 @@ def mimo_template(objects: Mapping[str, Any],
               "open loop: each drive's autospectrum, its rms and expected "
               'peak, and the drive, force, velocity and travel against the '
               'amplifier and shaker limits, with the first to run out and '
-              'where, read with the Drive Prediction reading '
+              'where, read with the Predict Drive reading '
               '(`core.drive_prediction.predict_drives`).',
               lacking((frf, 'FRF'), (spec, 'specification')))]),
         {'kind': 'text', 'text':

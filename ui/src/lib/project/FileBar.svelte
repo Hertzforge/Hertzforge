@@ -89,10 +89,7 @@
 	{#if p.asking}
 		<div class="ask" role="dialog" aria-modal="true" aria-label={TITLES[p.asking]} use:trapFocus={{ close }}>
 		<form onsubmit={submit} data-testid="project-path-form">
-			<div class="top">
-				<h2>{TITLES[p.asking]}</h2>
-				<button type="button" class="btn ghost sm" onclick={close}>Close</button>
-			</div>
+			<h2>{TITLES[p.asking]}</h2>
 			{#if p.asking === 'open' && p.recent.length}
 				<ul class="recent" aria-label="Recent projects" data-testid="project-recent">
 					{#each p.recent as r (r.path)}
@@ -114,6 +111,7 @@
 					<input id="project-path" data-first bind:value={typed} class="field mono" data-testid="project-path" placeholder={p.asking === 'save' ? '/path/to/project.hforge' : '/path/to/file'} spellcheck="false" autocomplete="off" />
 				{/if}
 				<button class="btn primary sm" type="submit" disabled={!lines.length || p.busy !== null}>{lines.length > 1 && p.asking === 'import' ? `Import ${lines.length}` : VERBS[p.asking]}</button>
+				<button class="btn ghost sm" type="button" onclick={close}>Cancel</button>
 			</div>
 			{#if p.asking === 'import'}
 				<div class="more">
@@ -153,13 +151,8 @@
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-pop);
 	}
-	.top {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: var(--sp-2);
-	}
 	h2 {
+		margin-bottom: var(--sp-2);
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
 	}

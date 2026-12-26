@@ -91,9 +91,9 @@ _NOBODY = ms.Acceptance('nobody yet')
 #: the shortest band a life is read over, in octaves. This project's own
 _LEAST_OCTAVES = 1.0
 
-EVENTS = Param('events', 'Events, a line each; blank for all', 'string', default='',
+EVENTS = Param('events', 'Events, a line each (blank: all)', 'string', default='',
                multiline=True)
-SPECTRA = Param('spectra', 'Their spectra, a line each; blank for the reduced ones', 'string',
+SPECTRA = Param('spectra', 'Their spectra, a line each (blank: the reduced ones)', 'string',
                 default='', multiline=True,
                 required_when='an event has several spectra to choose from')
 RECORDS = Param('records', 'Their record numbers, a line each', 'string', default='',
@@ -114,9 +114,9 @@ STEADY = Param('steady_gaussian', 'Spectra with no time history are steady and G
                required_when='a spectrum read has no time history behind it')
 KURTOSIS = Param('kurtosis_threshold', 'Hold out over a kurtosis of', 'number',
                  default=ms.KURTOSIS_THRESHOLD, min=3.0, max=ms.KURTOSIS_CEILING, step=0.5)
-LOW = Param('low', 'From, 0 for the band the spectra share', 'number', default=0.0, unit='Hz',
+LOW = Param('low', 'From (0: the band the spectra share)', 'number', default=0.0, unit='Hz',
             min=0.0, step=10.0)
-HIGH = Param('high', 'To, 0 for the band the spectra share', 'number', default=0.0, unit='Hz',
+HIGH = Param('high', 'To (0: the band the spectra share)', 'number', default=0.0, unit='Hz',
              min=0.0, step=100.0)
 PER_OCTAVE = Param('per_octave', 'Natural frequencies per octave', 'integer', default=12, min=3,
                    max=48, step=1)

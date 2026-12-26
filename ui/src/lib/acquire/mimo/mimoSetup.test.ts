@@ -23,6 +23,7 @@ import {
 	livePairs,
 	matrixFromCsv,
 	parseGrid,
+	MIMO_SECTIONS,
 	newVirtualLimit,
 	pasteInto,
 	emptyMatrix,
@@ -283,7 +284,7 @@ describe('virtual limits', () => {
 		const e = channelErrors(rows, d);
 		expect(e['channels.virtual_limits.0.weights']).toEqual(['Give at least one control a weight other than 0.']);
 		expect(e['channels.virtual_limits.0.ceiling']).toEqual(['Enter a number.']);
-		expect(sectionOf('channels.virtual_limits.0.ceiling')).toBe('channels');
+		expect(sectionOf('channels.virtual_limits.0.ceiling')).toBe('limits');
 	});
 
 	it('goes on the wire with one weight per control in their order, and nothing when there is none', () => {
@@ -419,7 +420,7 @@ describe('the setup summary', () => {
 			law: LAW,
 			lawsLoaded: true,
 			check: null,
-			counts: { channels: zero, reference: zero, control: zero, schedule: zero, record: zero, predict: zero },
+			counts: { channels: zero, reference: zero, control: zero, schedule: zero, record: zero, identification: zero, limits: zero },
 			setupStatus: 'none',
 			...over
 		};
@@ -431,6 +432,19 @@ describe('the setup summary', () => {
 		const s = summarize(inputs({ ref: structuredClone(built) as never }));
 		expect(missingList(s)).toEqual([]);
 		expect(s.find((x) => x.section === 'reference')?.state).toBe('Breakpoint tables: 2 by 2 on 491 lines');
+	});
+
+	it('says how a run identifies and what aborts it, on their own sections', () => {
+		const x = inputs();
+		const state = (id: string, more: object = {}) => summarize({ ...x, ...more }).find((s) => s.section === id)!.state;
+		expect(state('identification')).toMatch(/; holds for the prediction$/);
+		x.draft.identification.review = false;
+		expect(state('identification')).toMatch(/; engages by itself$/);
+		expect(state('identification', { model: { ready: true } })).toBe('From a stored model');
+		expect(state('limits')).toBe('Aborts at 10% of lines out');
+		Object.assign(x.draft.control, { abort_on: 'bands', lines_out_as: 'count', max_lines_out: 1 });
+		x.draft.virtual_limits.push(newVirtualLimit(x.draft));
+		expect(state('limits')).toBe('Aborts at 1 band out; 1 virtual limit');
 	});
 
 	it('says that a run goes on until stopped only when it has no time at full level', () => {
@@ -464,7 +478,7 @@ describe('the setup summary', () => {
 			'control: The chosen law does not admit this test; choose another, or change its parameters.'
 		]);
 		// The station is Configure's: no section of the setup asks for it.
-		expect(s.map((x) => x.section)).toEqual(['channels', 'reference', 'control', 'schedule']);
+		expect(s.map((x) => x.section)).toEqual(MIMO_SECTIONS.filter((x) => x.id !== 'record').map((x) => x.id));
 	});
 
 	it('asks for the repair when the service refused lines it can repair', () => {
@@ -489,6 +503,11 @@ describe("the run record's words", () => {
 	it('are a section of their own, where a clause without its document is named', () => {
 		for (const key of ['operator', 'article', 'notes', 'specification.document', 'record.streams']) expect(sectionOf(key)).toBe('record');
 		expect(sectionOf('schedule.levels.0.db')).toBe('schedule');
+		// A control channel's own row is a channel's; the loop's settings and what aborts a run are not.
+		expect(['control.1.alarm_db', 'control.12', 'limit.5.ceiling', 'drive.3.peak_v'].map(sectionOf)).toEqual(Array(4).fill('channels'));
+		expect(['control.cap_up_db', 'control.frf_blend', 'estimation.fs_hz', 'law.params.convergence'].map(sectionOf)).toEqual(Array(4).fill('control'));
+		expect(['control.max_lines_out', 'control.max_lines_out_percent', 'control.max_loops_out', 'control.abort_bands_per_octave', 'channels.reference_limits'].map(sectionOf)).toEqual(Array(5).fill('limits'));
+		expect(['identification.frames', 'identification.condition_limit'].map(sectionOf)).toEqual(Array(2).fill('identification'));
 		// The channel table's findings are the Channels section's: there is no Backend section.
 		expect(sectionOf('table.rows')).toBe('channels');
 		const d = defaultMimoSetup();

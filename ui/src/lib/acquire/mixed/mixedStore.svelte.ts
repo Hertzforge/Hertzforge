@@ -794,7 +794,7 @@ export class MixedStore {
 		} catch (err) {
 			const r = toRefusal('Check the setup', err);
 			if (seq === this.checkSeq && r.reason === 'bad_params') {
-				const field = typeof r.detail?.param === 'string' ? r.detail.param : 'title';
+				const field = typeof r.detail?.param === 'string' ? r.detail.param : 'setup';
 				this.check = { errors: [{ reason: 'out_of_range', field, message: r.message }], warnings: [], derived: null, views: [] };
 				this.checkedKey = key;
 			}

@@ -15,6 +15,7 @@
 	import { untrack } from 'svelte';
 	import { asSentence } from '$lib/forms/told';
 	import ActionTable from './ActionTable.svelte';
+	import Icon from '$lib/shell/Icon.svelte';
 	import { testOfScreen } from '$lib/report/templates';
 
 	interface Props {
@@ -185,7 +186,10 @@
 					<form class="ask" onsubmit={submit} use:trapFocus={{ close: () => (asking = false) }} data-testid="report-path-form">
 						<label class="lbl" for="report-path">Save the page as</label>
 						<input id="report-path" data-first class="field mono" bind:value={path} placeholder="/path/to/report.html" data-testid="report-path" spellcheck="false" />
-						<button class="btn primary sm" type="submit" disabled={!path.trim() || r.busy !== null}>Save</button>
+						<div class="row">
+							<button class="btn primary sm" type="submit" disabled={!path.trim() || r.busy !== null}>Save</button>
+							<button class="btn ghost sm" type="button" onclick={() => (asking = false)}>Cancel</button>
+						</div>
 					</form>
 				{/if}
 				{#if r.exported}<p class="muted" data-testid="report-saved">Saved to <span class="mono">{r.exported}</span>. {r.exportedNote}</p>{/if}
@@ -230,8 +234,8 @@
 			{#if a.reading}
 				<section class="block" data-testid="report-result" aria-label="The reading">
 					<div class="phead">
+						<button class="btn ghost icon sm" data-testid="report-reading-back" aria-label="Back to the report" title="Back to the report" onclick={() => a.endReading()}><Icon name="chevron" size={13} /></button>
 						<h2 class="eyebrow">{a.reading.title}</h2>
-						<button class="btn ghost sm" data-testid="report-reading-back" onclick={() => a.endReading()}>Back</button>
 					</div>
 					{#each a.reading.views as v, i (i)}
 						<ViewRenderer view={v} layout="strip" showTitle={v.view !== 'reading'} minHeight={160} />
@@ -330,6 +334,11 @@
 </div>
 
 <style>
+	/* the chevron points back, as the action table's does */
+	.phead :global(svg) {
+		transform: rotate(180deg);
+	}
+
 	.phead {
 		display: flex;
 		align-items: center;
@@ -352,7 +361,7 @@
 		color: var(--text-2);
 	}
 
-	.held .row {
+	.ask .row {
 		display: flex;
 		gap: var(--sp-2);
 	}

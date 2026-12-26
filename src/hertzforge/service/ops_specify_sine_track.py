@@ -49,7 +49,7 @@ from .whole_steps import all_whole
 
 SOURCE = Param('source', 'Record of the sweep', 'enum', options_from='objects:time_history')
 MORE = Param('more', 'With', 'string', default='', multiline=True)
-CHANNEL = Param('channel', 'Channel, blank for the only one', 'string', default='')
+CHANNEL = Param('channel', 'Channel (blank: the only one)', 'string', default='')
 _STATED = 'no earlier step of the derivation says it'
 LOW = Param('low_hz', 'Sweep between', 'number', default=0.0, unit='Hz', min=0.0, step=1.0,
             required_when=_STATED)
@@ -57,9 +57,9 @@ HIGH = Param('high_hz', 'And', 'number', default=0.0, unit='Hz', min=0.0, step=1
              required_when=_STATED)
 WAY = Param('direction', 'Sweep', 'enum', default='up', options=(
     Option('up', 'Up'), Option('down', 'Down')))
-ONSET = Param('onset_s', 'Begins at, 0 to find it', 'number', default=0.0, unit='s', min=0.0,
+ONSET = Param('onset_s', 'Begins at (0: found in the record)', 'number', default=0.0, unit='s', min=0.0,
               step=1.0)
-FIXED = Param('fixed', 'Fixed band, 0 for the proportional one', 'number', default=0.0, min=0.0,
+FIXED = Param('fixed', 'Fixed band (0: the proportional one)', 'number', default=0.0, min=0.0,
               step=0.5, unit='Hz')
 BAND = Param('proportional', 'Tracking filter, band as a share of the frequency', 'number',
              default=PROPORTIONAL.default, min=1.0, max=199.0, step=5.0, unit='%')
@@ -96,7 +96,7 @@ def _rows(history: TimeHistory, name: str, channel: str) -> tuple[list[int], str
     if not channel and len(there) > 1:
         raise refused(f'{name} has {count_of(len(there), "channel")}, {first_few(there)}, and a '
                       'swept sine specification here is for one control per axis. Name one under '
-                      f'"{CHANNEL.label.split(",")[0]}", and derive each of the others that is a '
+                      f'"{CHANNEL.called}", and derive each of the others that is a '
                       'control as an event of its own', detail=of_param('channel'))
     dof = channel or there[0]
     rows = [k for k, each in enumerate(dofs) if each == dof]
@@ -260,7 +260,7 @@ def track_sweep(project: Any, params: Resolved) -> list[dict]:
     in_order(params['low_hz'], params['high_hz'], LOW.label, HIGH.label)
     rate, law = _rate(params['rate'])
     if params['fixed'] and params['proportional'] != BAND.default:
-        raise bad_request(f'"{BAND.label}" and "{FIXED.label.split(",")[0]}" are both set, and a '
+        raise bad_request(f'"{BAND.label}" and "{FIXED.called}" are both set, and a '
                           'filter has one; clear one')
     with core_refusals():
         setting = SineTracking(fixed=params['fixed']) if params['fixed'] else \
@@ -398,7 +398,7 @@ def _several(name: str, dof: str, onset: float, way: str,
         facts={'read': [way, onset], 'others': [list(each) for each in others]},
         effect=f'It also holds {said}. The one {way} from {digits(onset)} s was read, which has the '
                'most of the sweep stated in it, and it is not always the loudest at every '
-               f'frequency. Type where another begins under "{ONSET.label.split(",")[0]}", and '
+               f'frequency. Type where another begins under "{ONSET.called}", and '
                'track the record again for each that counts.')
 
 

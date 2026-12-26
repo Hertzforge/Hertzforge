@@ -1497,3 +1497,26 @@ def test_a_run_record_shows_what_its_run_was(tmp_path):
     said = {row['label']: row['value'] for row in out['views'][0]['rows']}
     assert said['Test'] == 'MIMO Random' and said['Outcome'].startswith('completed')
     assert 'clause 4.1' in said['Specification']
+
+
+@pytest.mark.parametrize('pref', ['flat', 'limits'])
+def test_the_bar_offers_only_what_changes_the_drawing(pref):
+    """3D and 2D, and Limits, for every object and pair of a random run: each is offered
+    exactly where its two settings draw differently, so no control on the bar does nothing."""
+    import itertools
+    import pickle
+
+    state, _ = projects.import_file(None, {'path': str(PLATE / 'random.nc4')})
+    projects.import_file(state, {'path': str(PLATE / 'geometry.unv'),
+                                 'units': {'length_unit': 'mm'}})
+    state.project.compute_psds('Time History')
+    offered = {}
+    for picked in (pick for n in (1, 2) for pick in itertools.combinations(state.project, n)):
+        both = [shown(state, *picked, prefs={pref: value}) for value in (False, True)]
+        differs = pickle.dumps(both[0]['views']) != pickle.dumps(both[1]['views'])
+        assert [out['offers'][pref] for out in both] == [differs, differs], picked
+        offered[picked] = differs
+    assert set(offered.values()) == {True, False}
+    compared = next(pick for pick in offered
+                    if set(pick) == {'Specification', 'Time History PSDs'})
+    assert offered[compared] is (pref == 'limits')

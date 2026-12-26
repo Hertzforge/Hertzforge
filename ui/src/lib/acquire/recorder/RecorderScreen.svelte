@@ -8,7 +8,8 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import RecorderCapture from './RecorderCapture.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
+	import NumberField from '../NumberField.svelte';
 	import RecorderRunView from './RecorderRunView.svelte';
 	import RecorderSetup from './RecorderSetup.svelte';
 	import RecorderSummary from './RecorderSummary.svelte';
@@ -58,7 +59,11 @@
 	{:else if section === 'analysis'}
 		<RecorderSetup {recorder} part="analysis" />
 	{:else}
-		<RecorderCapture {recorder} />
+		<RunRecord host={recorder} streams={false} holds="Each recording is a folder of its own in the run folder: its samples (every recorded row, at the rate the station ran at) and its facts. Beside them the run keeps its configuration, its log, its marks and how it ended. Monitoring saves nothing.">
+			{#snippet more()}
+				<NumberField id="rc-floor" label="Keep free on the data volume" unit="GiB" step={1} min={1} bind:value={recorder.setup.capture.keep_free_gb} errors={recorder.fieldErrors['capture.keep_free_gb'] ?? []} disabled={recorder.locked} testid="recorder-keep-free" help="At least 1. With a timed length, the floor is also at least twice one recording. A run that would cross it is ended and says so." />
+			{/snippet}
+		</RunRecord>
 	{/if}
 {/snippet}
 

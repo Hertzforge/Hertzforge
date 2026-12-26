@@ -35,7 +35,7 @@ TONE = Param('tone', 'Tone', 'integer', default=1, min=1, step=1)
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 CONTROL = Param('record', 'Control channel', 'integer', default=1, min=1, step=1)
 #: a record counted from 1, or 0 for the one the reading picks itself
-CHOSEN = Param('record', 'Record, 0 for the reading\'s own', 'integer', default=0, min=0,
+CHOSEN = Param('record', 'Record (0: the reading\'s own)', 'integer', default=0, min=0,
                step=1)
 
 #: the most points a trace is drawn with: peak-held, so no extreme is lost
@@ -86,9 +86,11 @@ def _verdict(passed: bool | None) -> str:
 
 SMOOTHING = Param('smoothing', 'Smoothing', 'enum', default='automatic', options=(
     Option('automatic', 'Automatic'), Option('set', 'Set')))
-CYCLES = Param('cycles', 'Cycles', 'number', default=10.0, min=10.0, max=640.0, step=10.0)
+CYCLES = Param('cycles', 'Cycles', 'number', default=10.0, min=10.0, max=640.0, step=10.0,
+               shown_with=('smoothing', 'set'))
 TARGET = Param('target', 'Scatter under', 'number', default=1.0, min=0.1, max=6.0, step=0.5,
-               unit='dB')
+               unit='dB',
+               shown_with=('smoothing', 'automatic'))
 REFINE = Param('refine', 'Follow the clock', 'boolean', default=True)
 
 
@@ -581,11 +583,11 @@ def mixed_mode(project: Any, params: dict[str, Any]) -> list[dict]:
 SHAPE = Param('shape', 'Shape', 'enum', default='half-sine', options=(
     Option('half-sine', 'Half-sine'), Option('sawtooth', 'Sawtooth'),
     Option('trapezoid', 'Trapezoid')))
-PEAK = Param('peak', 'Peak, 0 for the record\'s own', 'number', default=0.0, unit='m/s²',
+PEAK = Param('peak', 'Peak (0: the record\'s own)', 'number', default=0.0, unit='m/s²',
              step=1.0, quantity='acceleration')
-DURATION = Param('duration', 'Duration, 0 for the record\'s own', 'number', default=0.0,
+DURATION = Param('duration', 'Duration (0: the record\'s own)', 'number', default=0.0,
                  min=0.0, unit='s', step=0.0005)
-EDGE_WORDS = 'Edge, 0 for a twentieth of the duration'
+EDGE_WORDS = 'Edge (0: a twentieth of the duration)'
 EDGE = Param('edge', EDGE_WORDS, 'number', default=0.0, min=0.0, unit='s', step=0.0001)
 BAND = Param('band', 'Band', 'number', default=20.0, min=0.1, max=99.0, step=1.0, unit='%')
 DURATION_TOLERANCE = Param('duration_tolerance', 'Duration tolerance', 'number', default=10.0,
@@ -694,7 +696,7 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
     # typed in the display units, as the plots beside the form are drawn in them
-    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit,
+    return Param(name, f'{label} (0: none)', 'number', default=0.0, min=0.0, unit=unit,
                  quantity=quantity)
 
 
@@ -789,10 +791,10 @@ FIT_RATINGS = (
           quantity='velocity'),
     Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg',
           quantity='mass'),
-    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg',
+    Param('body_mass', 'Body mass (0: not counted)', 'number', default=0.0, min=0.0, unit='kg',
           quantity='mass'))
 CUTOFFS = Param('cutoffs', 'Cutoffs', 'string', default='2, 3, 5, 8', unit='Hz')
-DRAWN = Param('cutoff', 'Drawn at, 0 for the lowest that fits', 'number', default=0.0, min=0.0,
+DRAWN = Param('cutoff', 'Drawn at (0: the lowest that fits)', 'number', default=0.0, min=0.0,
               unit='Hz')
 LOGGED = Param('logged', 'Draw the record as logged', 'boolean', default=False)
 
@@ -893,9 +895,9 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     return [travel, *sweep, v.reading(f'Replication Fit of {name}, {fit.dof}', rows)]
 
 
-LOW_HZ = Param('low', 'From, 0 for the record\'s own', 'number', default=0.0, min=0.0,
+LOW_HZ = Param('low', 'From (0: the record\'s own)', 'number', default=0.0, min=0.0,
                unit='Hz')
-HIGH_HZ = Param('high', 'To, 0 for the record\'s own', 'number', default=0.0, min=0.0,
+HIGH_HZ = Param('high', 'To (0: the record\'s own)', 'number', default=0.0, min=0.0,
                 unit='Hz')
 PER_OCTAVE = Param('per_octave', 'Per octave', 'integer', default=12, min=1, max=96, step=1)
 OMEGA0 = Param('omega0', 'Cycles', 'number', default=6.0, min=3.0, max=30.0, step=1.0)
@@ -1152,10 +1154,10 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     return _shock_views(name, history, params)
 
 
-PROPORTIONAL = Param('proportional', 'Proportional band, 0 for a fixed one', 'number',
+PROPORTIONAL = Param('proportional', 'Proportional band (0: a fixed one)', 'number',
                      default=50.0, min=0.0, max=199.0, step=5.0, unit='%')
 FIXED = Param('fixed', 'Fixed band', 'number', default=0.0, min=0.0, step=0.5, unit='Hz')
-AT = Param('at', 'Shown as the drive passes, 0 for the middle', 'number', default=0.0,
+AT = Param('at', 'Shown as the drive passes (0: the middle)', 'number', default=0.0,
            min=0.0, step=1.0, unit='Hz')
 
 
@@ -1236,7 +1238,7 @@ def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
 
 OPERATIONS = (
     Operation(
-        id='project.sine_extraction', title='Sine Levels', workspace='sine',
+        id='project.sine_extraction', title='Extract Sine Levels', workspace='sine',
         summary='How a sweep\'s levels are read out of a time history, stored on it for '
                 'Extract Sine: the smoothing, chosen from the data or set in cycles, and '
                 'the readings it gives sampled along each tone.',
@@ -1283,7 +1285,7 @@ OPERATIONS = (
         params=(HISTORY, FLOOR, SWEEP, CONTROL, EXCLUSION, TRACKING, TONE_TOLERANCE),
         outputs=('spectrum', 'reading'), run=mixed_mode),
     Operation(
-        id='project.pulse_check', title='Pulse Check', workspace='shock',
+        id='project.pulse_check', title='Check Pulse', workspace='shock',
         summary='One acceleration channel against a classical pulse\'s tolerance envelope '
                 'and its velocity change; a peak or duration of zero takes the half-sine the '
                 'record most resembles.',

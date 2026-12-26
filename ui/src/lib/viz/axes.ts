@@ -55,9 +55,10 @@ export function snappedRange(lo: number, hi: number): [number, number] {
 }
 
 /** The x a plot is at when all of it is at one, to within rounding (a tone that dwells); null for a plot with a length. */
-export function oneX(xs: ArrayLike<number>): number | null {
+export function oneX(xs: ArrayLike<number> | undefined): number | null {
+	if (!xs?.length) return null;
 	const [a, b] = [xs[0], xs[xs.length - 1]];
-	return xs.length && Number.isFinite(a) && Number.isFinite(b) && a > 0 && Math.abs(b - a) <= 1e-4 * a ? a : null;
+	return Number.isFinite(a) && Number.isFinite(b) && a > 0 && Math.abs(b - a) <= 1e-4 * a ? a : null;
 }
 
 /** Decades under a plot's highest value that its log axis opens on: below them a measured spectrum is its noise. */

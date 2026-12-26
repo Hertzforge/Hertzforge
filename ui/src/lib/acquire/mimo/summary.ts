@@ -10,7 +10,7 @@ import type { SetupStatus } from '../actions';
 import type { EffectiveSpace, MimoDraft, MimoSection, TestChannels } from './mimoSetup';
 
 export interface SectionSummary {
-	section: Exclude<MimoSection, 'predict'>;
+	section: MimoSection;
 	title: string;
 	state: string;
 	missing: string[];
@@ -65,7 +65,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		out.push({
 			section: 'channels',
 			title: 'Channels',
-			state: `${plural(c.controls.length, 'control', 'controls')}, ${plural(c.drives.length, 'drive', 'drives')}${c.limits.length ? `, ${plural(c.limits.length, 'limit', 'limits')}` : ''}${d.virtual_limits.length ? `, ${plural(d.virtual_limits.length, 'virtual limit', 'virtual limits')}` : ''}; ${space}`,
+			state: `${plural(c.controls.length, 'control', 'controls')}, ${plural(c.drives.length, 'drive', 'drives')}${c.limits.length ? `, ${plural(c.limits.length, 'limit', 'limits')}` : ''}; ${space}`,
 			missing,
 			errors: n,
 			warnings: x.counts.channels.warnings
@@ -94,23 +94,20 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		out.push({ section: 'reference', title: 'Reference', state, missing, errors: n, warnings: x.counts.reference.warnings });
 	}
 
-	// Control.
+	// Identification.
 	{
 		const missing: string[] = [];
-		const law = x.law;
-		if (!x.lawsLoaded) missing.push('The law catalog is read from the control service once it is connected.');
-		else if (!law) missing.push('Choose a control law.');
-		if (x.check?.law && !x.check.law.admitted) missing.push('The chosen law does not admit this test; choose another, or change its parameters.');
-		if (x.model && !x.model.ready) missing.push('Load the stored model, under Identification.');
-		const n = x.counts.control.errors;
+		if (x.model && !x.model.ready) missing.push('Load the stored model.');
+		const n = x.counts.identification.errors;
 		if (n > 0) missing.push(fixWords(n));
+		const i = d.identification;
 		out.push({
-			section: 'control',
-			title: 'Control',
-			state: law ? `${law.name} ${law.version}; FRF ${x.model ? 'from a stored model' : d.frf === 'hold' ? 'held from identification' : 'updated each loop'}` : 'No law chosen',
+			section: 'identification',
+			title: 'Identification',
+			state: x.model ? 'From a stored model' : `${i.level_db} dB, ${plural(i.frames, 'frame', 'frames')}; ${i.review ? 'holds for the prediction' : 'engages by itself'}`,
 			missing,
 			errors: n,
-			warnings: x.counts.control.warnings
+			warnings: x.counts.identification.warnings
 		});
 	}
 
@@ -126,6 +123,40 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 			missing: n > 0 ? [fixWords(n)] : [],
 			errors: n,
 			warnings: x.counts.schedule.warnings
+		});
+	}
+
+	// Control.
+	{
+		const missing: string[] = [];
+		const law = x.law;
+		if (!x.lawsLoaded) missing.push('The law catalog is read from the control service once it is connected.');
+		else if (!law) missing.push('Choose a control law.');
+		if (x.check?.law && !x.check.law.admitted) missing.push('The chosen law does not admit this test; choose another, or change its parameters.');
+		const n = x.counts.control.errors;
+		if (n > 0) missing.push(fixWords(n));
+		out.push({
+			section: 'control',
+			title: 'Control',
+			state: law ? `${law.name} ${law.version}; FRF ${x.model ? 'from a stored model' : d.frf === 'hold' ? 'held from identification' : 'updated each loop'}` : 'No law chosen',
+			missing,
+			errors: n,
+			warnings: x.counts.control.warnings
+		});
+	}
+
+	// Limits.
+	{
+		const c = d.control;
+		const n = x.counts.limits.errors;
+		const what = c.abort_on === 'bands' ? 'bands' : 'lines';
+		out.push({
+			section: 'limits',
+			title: 'Limits',
+			state: `Aborts at ${c.lines_out_as === 'percent' ? `${c.max_lines_out_percent}% of ${what}` : plural(c.max_lines_out, what.slice(0, -1), what)} out${d.virtual_limits.length ? `; ${plural(d.virtual_limits.length, 'virtual limit', 'virtual limits')}` : ''}`,
+			missing: n > 0 ? [fixWords(n)] : [],
+			errors: n,
+			warnings: x.counts.limits.warnings
 		});
 	}
 

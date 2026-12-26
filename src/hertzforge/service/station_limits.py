@@ -32,12 +32,12 @@ SHAKERS = Param('shakers', 'Limits by shaker (blank: the same for all)', 'string
                 default='', multiline=True, reads=(
                     f'one shaker to a line, each number with its unit: {FORM}; "table 101X+" names '
                     'the channel its table is read at'))
-DRIVE_LIMIT = Param('drive_limit', 'Peak drive limit, 0 for none', 'number', default=0.0, min=0.0,
+DRIVE_LIMIT = Param('drive_limit', 'Peak drive limit (0: none)', 'number', default=0.0, min=0.0,
                     step=1.0, reads=(
                         'a bare number is in V for a drive that is a voltage; a force is typed '
                         'with its unit where the project does not display newtons, "50 lbf"'))
 #: how long the test runs, its own where that is known
-RUNS = Param('duration', 'Duration, 0 for the test\'s own time', 'number', default=0.0, unit='s',
+RUNS = Param('duration', 'Duration (0: the test\'s own time)', 'number', default=0.0, unit='s',
              min=0.0, step=10.0)
 #: each limit a line may hold, with the unit it is read in; a drive's is its own
 _READ = {'force': 'N', 'stroke': 'm', 'velocity': 'm/s', 'moving mass': 'kg', 'body mass': 'kg'}

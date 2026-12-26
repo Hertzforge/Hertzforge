@@ -558,13 +558,13 @@ function preparedWords(config: Config, prepared: readonly string[]): string[] {
 	const done = andWords([...prepared]);
 	const band = correction?.band_hz;
 	return [
-		...(again.length ? [`The waveform will be prepared twice. Its specification left it ${done}, and this test also ${andWords(again)}. Turn off what is not wanted under Reference after taking the seed.`] : []),
+		...(again.length ? [`The waveform will be prepared twice. Its specification left it ${done}, and this test also ${andWords(again)}. Turn off what is not wanted under ${conditioning ? 'Reference & Conditioning' : 'Reference'} after taking the seed.`] : []),
 		...(band ? [`${again.length ? '' : `The waveform comes prepared: ${done}. `}The drive is corrected only from ${shownNumber(band[0])} to ${shownNumber(band[1])} Hz, which cannot be turned off: what the waveform holds outside it is not corrected. The band is under Control.`] : [])
 	];
 }
 
 /** Where each module's alarm band is typed: its setup tab. */
-const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile & Schedule', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Tolerances & Limits' };
+export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile & Schedule', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
 
 /** The members that say how long the test lasts at its level. */
 const TIME = /(^|\.)(full_level_s|full_level_duration_s|full_level_pulses|repeats)$|^test\.end$/;

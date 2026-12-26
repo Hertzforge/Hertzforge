@@ -297,9 +297,9 @@ Q = Param('q', 'Q', 'number', default=10.0, min=0.5, step=1.0)
 SRS_KIND = Param('kind', 'Peak', 'enum', default='maximax', options=(
     Option('maximax', 'Maximax'), Option('positive', 'Positive'),
     Option('negative', 'Negative')))
-SRS_LOW = Param('low', 'Lowest line, 0 for the record\'s band', 'number', default=0.0,
+SRS_LOW = Param('low', 'Lowest line (0: the record\'s band)', 'number', default=0.0,
                 unit='Hz', min=0.0, step=10.0)
-SRS_HIGH = Param('high', 'Highest line, 0 for the record\'s band', 'number', default=0.0,
+SRS_HIGH = Param('high', 'Highest line (0: the record\'s band)', 'number', default=0.0,
                  unit='Hz', min=0.0, step=100.0)
 KEEP_DIAGONAL = Param('keep_diagonal', 'Keep the diagonal', 'boolean', default=True)
 
@@ -343,7 +343,7 @@ def extract_sine(project: Any, params: dict[str, Any]) -> list[dict]:
     return views
 
 
-SPACING = Param('spacing', 'Line spacing, 0 for the one its sheet remembers', 'number',
+SPACING = Param('spacing', 'Line spacing (0: the one its sheet remembers)', 'number',
                 default=0.0, unit='Hz', min=0.0, step=1.0)
 
 
@@ -459,7 +459,7 @@ PARTNER_OR_TABLE = Param('shapes', 'Shape set or channel table', 'enum',
 #: how far a node may be from the nearest node of the other geometry, typed in the display
 #: system's length (or the model's own units); 0 for 2 % of the target geometry's size plus
 #: half its thickest plate (`Project.match_distance`), which the action table fills in
-MATCH = Param('distance', "Node match tolerance (0 for 2 % of the target's size)", 'number',
+MATCH = Param('distance', "Node match tolerance (0: 2 % of the target's size)", 'number',
               default=0.0, unit='m', min=0.0, step=0.001, length=True)
 #: DOF Mapping for two shape sets on two geometries, the setting every comparison of the pair
 #: reads: the two sets, whose nodes are matched to whose DOFs, and how far a node may be
@@ -481,7 +481,7 @@ EXPAND_KEEP = Param('keep', 'Add the expanded set (else show it)', 'boolean', de
 #: the sets, and says why the other cannot be made when it cannot (`project.projection_why`)
 DIRECTION = Param('direction', 'Direction', 'enum', default='named', options=(
     Option('named', 'Shape set onto Onto'), Option('reversed', 'Onto onto Shape set')))
-EXPAND_MATCH = Param('distance', 'Node match tolerance, on another geometry (0 for 2 % of '
+EXPAND_MATCH = Param('distance', 'Node match tolerance, on another geometry (0: 2 % of '
                      "the target's size)", 'number', default=0.0, unit='m', min=0.0,
                      step=0.001, length=True)
 
@@ -1153,11 +1153,11 @@ VERB_OPERATIONS = (
     _derives('make_realizable', 'Make Realizable',
              'A cross-spectral matrix repaired where no set of signals could '
              'have it.', (KEEP_DIAGONAL,), workspace='random'),
-    _derives('convert_to_specification', 'Convert to Specification',
+    _derives('convert_to_specification', 'Make Specification',
              'A PSD read as a requirement, which a test is controlled to.', workspace='random',
              picks=False),
     Operation(
-        id='project.convert_to_psd', title='Convert to PSD', workspace='random',
+        id='project.convert_to_psd', title='Make PSD', workspace='random',
         summary='A specification read as a PSD, its limits left out; one written at '
                 'breakpoints is read onto lines at a spacing, 0 for the one its sheet '
                 'remembers.',

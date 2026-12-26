@@ -175,9 +175,9 @@
 					<div class="cardhead">
 						<h4>Resonances Against Level</h4>
 						{#if tracks}
-							<div class="seg" role="radiogroup" aria-label="What is drawn">
-								<button role="radio" aria-checked={of === 'frequency'} class:on={of === 'frequency'} onclick={() => (of = 'frequency')}>Frequency</button>
-								<button role="radio" aria-checked={of === 'damping'} class:on={of === 'damping'} data-testid="model-track-damping" onclick={() => (of = 'damping')}>Damping</button>
+							<div class="aq-seg sm" role="radiogroup" aria-label="What is drawn">
+								<button role="radio" aria-checked={of === 'frequency'} onclick={() => (of = 'frequency')}>Frequency</button>
+								<button role="radio" aria-checked={of === 'damping'} data-testid="model-track-damping" onclick={() => (of = 'damping')}>Damping</button>
 							</div>
 						{/if}
 					</div>
@@ -374,27 +374,6 @@
 		width: auto;
 		height: 24px;
 		font-size: var(--text-xs);
-	}
-
-	.seg {
-		display: inline-flex;
-		overflow: hidden;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-sm);
-	}
-
-	.seg button {
-		padding: 2px 8px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: none;
-		cursor: pointer;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-3);
 	}
 
 	.level:not(.on) {

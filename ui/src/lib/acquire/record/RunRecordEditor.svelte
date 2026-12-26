@@ -1,22 +1,24 @@
 <script lang="ts">
 	/**
-	 * What the run's record says about the test: who runs it, on what, the document and clause it
+	 * What the run's record says about the test: its title, who runs it, on what, the document and clause it
 	 * is run to, and notes, all optional and kept in the run folder as typed; and whether the
 	 * folder keeps the time histories, with what an hour of them takes on disk. Part of the
 	 * configuration the control service accepts; none of it changes how the run drives.
 	 */
 	import UseStationName from '$lib/shell/UseStationName.svelte';
-	import Findings from './Findings.svelte';
-	import { recordBytesPerHour, sizeWords, type RecordHost } from './setup';
+	import Findings from '../Findings.svelte';
+	import { recordBytesPerHour, sizeWords, type RecordHost } from '../setup';
 
 	interface Props {
 		acq: RecordHost;
+		/** The title the run takes while none is typed. */
+		titleHint?: string;
 		/** What the record keeps beside the time histories, in words, for the line under the switch. */
 		kept?: string;
 		/** Whether the module offers to leave the time histories out; one that always keeps them hides the switch. */
 		streams?: boolean;
 	}
-	let { acq, kept = 'The setup, the channel table, the log and the spectra are still kept.', streams = true }: Props = $props();
+	let { acq, titleHint = '', kept = 'The setup, the channel table, the log and the spectra are still kept.', streams = true }: Props = $props();
 
 	const r = $derived(acq.setup.record);
 	const locked = $derived(acq.locked);
@@ -29,10 +31,15 @@
 <section class="aq-panel record" aria-labelledby="record-title" data-testid="record-panel">
 	<div class="aq-head">
 		<h2 id="record-title">Run Record</h2>
-		<span class="aq-sub">Optional. Kept with the run's data.</span>
+		<span class="aq-sub">Kept with the run's data.</span>
 	</div>
 
 	<div class="aq-fields words">
+		<div class="tf wide">
+			<label for="rec-title" class="lbl">Test title</label>
+			<input id="rec-title" class="field" bind:value={acq.setup.title} placeholder={titleHint} disabled={locked} autocomplete="off" aria-invalid={!!E.title?.length} data-testid="rec-title" />
+			<Findings items={(E.title ?? []).map((message) => ({ level: 'error' as const, message }))} />
+		</div>
 		<div class="tf">
 			<label for="rec-operator" class="lbl">Operator</label>
 			<input id="rec-operator" class="field" bind:value={r.operator} disabled={locked} autocomplete="off" data-testid="rec-operator" />

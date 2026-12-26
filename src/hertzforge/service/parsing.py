@@ -142,7 +142,7 @@ def both_ends(params: Mapping[str, Any], low: Param, high: Param) -> None:
     """Refuse a band with one end typed and the other left at 0, naming the one that is absent."""
     if (params[low.name] > 0.0) != (params[high.name] > 0.0):
         given, absent = (low, high) if params[low.name] > 0.0 else (high, low)
-        said, left = (each.label.split(',')[0] for each in (given, absent))
+        said, left = (each.called for each in (given, absent))
         raise bad_request(f'"{said}" is {params[given.name]:g} {given.unit} and "{left}" is 0: '
                           'type both ends of the band, or leave both at 0', of_param(absent.name))
 

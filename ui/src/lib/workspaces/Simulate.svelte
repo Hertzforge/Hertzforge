@@ -128,8 +128,9 @@
 			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The plant is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
 			<button class="btn primary sm" data-testid="sim-flag" disabled={!pickedWords.length} title={pickedWords.length ? `Flag ${pickedWords.join(', ')}` : 'Pick a shape set, a channel table or a specification in the tree.'} onclick={flagPicked}>Flag Picked</button>
 			{#if anyFlagged}<button class="btn ghost sm" data-testid="sim-clear" onclick={() => send({ ...flags, plant: null, table: null, specification: null })}>Clear Flags</button>{/if}
-			<label class="check">
-				<input type="checkbox" data-testid="sim-softening" checked={!!flags.softening} onchange={(e) => send({ ...flags, softening: e.currentTarget.checked ? SOFTENING : null })} />
+			<label class="aq-switch">
+				<input type="checkbox" role="switch" data-testid="sim-softening" checked={!!flags.softening} onchange={(e) => send({ ...flags, softening: e.currentTarget.checked ? SOFTENING : null })} />
+				<span class="track" aria-hidden="true"><span class="thumb"></span></span>
 				<span>Softening modes</span>
 			</label>
 			{#if flags.softening}
@@ -241,12 +242,6 @@
 		font-size: var(--text-xs);
 	}
 
-	.check {
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-		font-size: var(--text-xs);
-	}
 
 	.muted {
 		color: var(--text-3);

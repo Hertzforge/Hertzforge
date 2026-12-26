@@ -241,15 +241,15 @@
 					<p class="meta" data-testid="reading-of">{a.reading.of || (a.shown?.title ?? '')}</p>
 					{#if twoForms(a.reading.views)}
 						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
-							<div class="seg" role="radiogroup" aria-label="Surface or flat">
-								<button role="radio" aria-checked={!a.prefs.flat} class:on={!a.prefs.flat} data-testid="reading-3d" title="The surface, in 3-D" onclick={() => a.prefs.flat && a.setPref('flat', false)}>3D</button>
-								<button role="radio" aria-checked={a.prefs.flat} class:on={a.prefs.flat} data-testid="reading-flat" title="The same values flat, colored by level" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
+							<div class="aq-seg sm" role="radiogroup" aria-label="Surface or flat">
+								<button role="radio" aria-checked={!a.prefs.flat} data-testid="reading-3d" title="The surface, in 3-D" onclick={() => a.prefs.flat && a.setPref('flat', false)}>3D</button>
+								<button role="radio" aria-checked={a.prefs.flat} data-testid="reading-flat" title="The same values flat, colored by level" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
 							</div>
 						</div>
 					{/if}
 				</header>
 				{#snippet readView(v: View, i: number, paned: boolean)}
-					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
+					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" scaleToggle scaleOf={a.readingId ?? undefined} onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
 						onspanmove={v.view === 'spectrum' && v.regions?.some((r) => r.drag?.live) ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag && a.reading) a.spanMovingOnReading(a.reading.views.indexOf(v), drag, x0, x1); } : undefined} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)}
 						onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editReadingCell(v.edit!, row, column, value) : undefined}
 						onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
@@ -303,10 +303,10 @@
 						{@const offers = a.shown.offers}
 						<div class="bar" role="toolbar" aria-label="How the data is read">
 							{#if offers.flat}
-								<div class="seg" role="radiogroup" aria-label="Stage or plot">
-									{#if offers.opens_as === 'matrix_grid'}<button role="radio" aria-checked={asMatrix} class:on={asMatrix} disabled={a.matrixRead === 'failed'} data-testid="read-matrix" title="The matrix, a row and a column per channel: levels on the diagonal, coherence above it, phase below" onclick={() => a.drawAs('matrix')}>Matrix</button>{/if}
-									<button role="radio" aria-checked={!asMatrix && !a.prefs.flat} class:on={!asMatrix && !a.prefs.flat} data-testid="read-3d" title="The 3-D stage, every record at its own depth" onclick={() => a.drawAs('3d')}>3D</button>
-									<button role="radio" aria-checked={!asMatrix && a.prefs.flat} class:on={!asMatrix && a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => a.drawAs('flat')}>2D</button>
+								<div class="aq-seg sm" role="radiogroup" aria-label="Stage or plot">
+									{#if offers.opens_as === 'matrix_grid'}<button role="radio" aria-checked={asMatrix} disabled={a.matrixRead === 'failed'} data-testid="read-matrix" title="The matrix, a row and a column per channel: levels on the diagonal, coherence above it, phase below" onclick={() => a.drawAs('matrix')}>Matrix</button>{/if}
+									<button role="radio" aria-checked={!asMatrix && !a.prefs.flat} data-testid="read-3d" title="The 3-D stage, every record at its own depth" onclick={() => a.drawAs('3d')}>3D</button>
+									<button role="radio" aria-checked={!asMatrix && a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => a.drawAs('flat')}>2D</button>
 								</div>
 							{/if}
 							{#if offers.limits}
@@ -339,15 +339,15 @@
 								</select>
 							{/if}
 							{#if offers.sine_readings}
-								<div class="seg" role="radiogroup" aria-label="Levels or error">
-									<button role="radio" aria-checked={a.prefs.sine_reading === 'curves'} class:on={a.prefs.sine_reading === 'curves'} data-testid="read-sine-curves" title="The extracted levels over the tone's requirement and limits" onclick={() => a.prefs.sine_reading !== 'curves' && a.setPref('sine_reading', 'curves')}>Levels</button>
-									<button role="radio" aria-checked={a.prefs.sine_reading === 'bars'} class:on={a.prefs.sine_reading === 'bars'} data-testid="read-sine-bars" title="Each channel's signed RMS deviation from its tone across the sweep, in dB" onclick={() => a.prefs.sine_reading !== 'bars' && a.setPref('sine_reading', 'bars')}>Level Error</button>
+								<div class="aq-seg sm" role="radiogroup" aria-label="Levels or error">
+									<button role="radio" aria-checked={a.prefs.sine_reading === 'curves'} data-testid="read-sine-curves" title="The extracted levels over the tone's requirement and limits" onclick={() => a.prefs.sine_reading !== 'curves' && a.setPref('sine_reading', 'curves')}>Levels</button>
+									<button role="radio" aria-checked={a.prefs.sine_reading === 'bars'} data-testid="read-sine-bars" title="Each channel's signed RMS deviation from its tone across the sweep, in dB" onclick={() => a.prefs.sine_reading !== 'bars' && a.setPref('sine_reading', 'bars')}>Level Error</button>
 								</div>
 							{/if}
 							{#if offers.coherence_map && a.prefs.flat}
-								<div class="seg" role="radiogroup" aria-label="Curves or map">
-									<button role="radio" aria-checked={a.prefs.coherence_reading === 'curves'} class:on={a.prefs.coherence_reading === 'curves'} data-testid="read-coherence-curves" title="A curve per channel" onclick={() => a.prefs.coherence_reading !== 'curves' && a.setPref('coherence_reading', 'curves')}>Curves</button>
-									<button role="radio" aria-checked={a.prefs.coherence_reading === 'map'} class:on={a.prefs.coherence_reading === 'map'} data-testid="read-coherence-map" title="Frequency across, a row per channel, the coherence as color from 0 to 1" onclick={() => a.prefs.coherence_reading !== 'map' && a.setPref('coherence_reading', 'map')}>Map</button>
+								<div class="aq-seg sm" role="radiogroup" aria-label="Curves or map">
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'curves'} data-testid="read-coherence-curves" title="A curve per channel" onclick={() => a.prefs.coherence_reading !== 'curves' && a.setPref('coherence_reading', 'curves')}>Curves</button>
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'map'} data-testid="read-coherence-map" title="Frequency across, a row per channel, the coherence as color from 0 to 1" onclick={() => a.prefs.coherence_reading !== 'map' && a.setPref('coherence_reading', 'map')}>Map</button>
 								</div>
 							{/if}
 							{#if a.comparison && a.picks.length}
@@ -412,9 +412,9 @@
 											<button class="btn ghost sm" class:on={a.prefs.sensors} aria-pressed={a.prefs.sensors} data-testid="read-sensors" title="Draw the accelerometers and force transducers the channel table names, centered on their nodes" onclick={() => a.setPref('sensors', !a.prefs.sensors)}>Sensors</button>
 										{/if}
 									{:else if v.view === 'matrix'}
-										<div class="seg" role="radiogroup" aria-label="Bars or grid">
-											<button role="radio" aria-checked={a.prefs.bars} class:on={a.prefs.bars} data-testid="read-bars" title="The MAC as 3-D bars, height and color the value" onclick={() => !a.prefs.bars && a.setPref('bars', true)}>Bars</button>
-											<button role="radio" aria-checked={!a.prefs.bars} class:on={!a.prefs.bars} data-testid="read-grid" title="The MAC as a flat grid" onclick={() => a.prefs.bars && a.setPref('bars', false)}>Grid</button>
+										<div class="aq-seg sm" role="radiogroup" aria-label="Bars or grid">
+											<button role="radio" aria-checked={a.prefs.bars} data-testid="read-bars" title="The MAC as 3-D bars, height and color the value" onclick={() => !a.prefs.bars && a.setPref('bars', true)}>Bars</button>
+											<button role="radio" aria-checked={!a.prefs.bars} data-testid="read-grid" title="The MAC as a flat grid" onclick={() => a.prefs.bars && a.setPref('bars', false)}>Grid</button>
 										</div>
 									{:else if shapes && v.view === 'table' && (a.shapeView === 'values' || offers.values_dofs.length > 1)}
 										{#if offers.values_dofs.length > 1}
@@ -694,27 +694,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--sp-2);
-	}
-
-	.seg {
-		display: inline-flex;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-sm);
-		overflow: hidden;
-	}
-
-	.seg button {
-		padding: 2px 8px;
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: none;
-		cursor: pointer;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-3);
 	}
 
 	.selected header .btn.on {

@@ -60,7 +60,7 @@ def kinds(project):
 
 
 def words_of(op, name):
-    return next(each for each in OPERATIONS[op].params if each.name == name).label.split(',')[0]
+    return next(each for each in OPERATIONS[op].params if each.name == name).called
 
 
 def settled(op, given):
@@ -104,7 +104,7 @@ def test_a_value_typed_and_not_used_is_said_once(op):
     assert answer.kind == 'ok', answer.said
     note = note_of(project, op) if 'derivation' in params else words(answer)
     for name in idle:
-        said = '(?i)' + re.escape(words_of(op, name)) + ' of [^|]{1,30}? was not used:'
+        said = '(?i)(?<!in the )' + re.escape(words_of(op, name)) + ' of [^|]{1,30}? was not used:'
         for text in (words(answer), note):
             assert len(re.findall(said, text)) == 1, (name, text)
 

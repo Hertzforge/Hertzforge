@@ -10,11 +10,12 @@
 	import { cardWords, DOCK_SIZE, MAX_PANELS } from './layout';
 	import MenuItem from './MenuItem.svelte';
 	import Popover from './Popover.svelte';
+	import type { DockHost } from './dock';
 	import type { ScreenState } from './screen.svelte';
 	import type { CardKind } from './types';
 
 	interface Props {
-		screen: ScreenState;
+		screen: ScreenState | DockHost;
 		card: Snippet<[CardKind]>;
 		/** Cards never hidden (the run's verbs): in the dock or on a page, always somewhere. */
 		fixed?: CardKind[];
@@ -22,6 +23,8 @@
 	let { screen, card, fixed = ['run'] }: Props = $props();
 
 	const dock = $derived(screen.dock);
+	/** The screen whose pages take cards as panels; null where a page is one whole view. */
+	const panels = $derived('cardToPage' in screen ? screen : null);
 	const side = $derived(dock.side === 'collapsed' ? 'collapsed' : dock.side);
 	const shown = $derived(dock.cards.filter((c) => c.shown));
 	const bounds = $derived(DOCK_SIZE[dock.restore]);
@@ -143,7 +146,7 @@
 
 	function placeOnPage(kind: CardKind) {
 		cardMenu = null;
-		screen.cardToPage(kind);
+		panels?.cardToPage(kind);
 	}
 
 	function openFromRail(kind: CardKind) {
@@ -216,7 +219,7 @@
 	<Popover anchor={dockBtn} label="Controls menu" menu align="end" testid="dock-menu-pop" onclose={() => (dockMenu = false)}>
 		<div class="ws-mh">Cards</div>
 		{#each dock.cards as c (c.kind)}
-			{@const place = screen.cardPlace(c.kind)}
+			{@const place = panels?.cardPlace(c.kind)}
 			{@const locked = fixed.includes(c.kind) && c.shown}
 			<MenuItem
 				kind="check"
@@ -242,7 +245,7 @@
 	<Popover anchor={moreBtns[kind] ?? null} label="{cardWords(kind)} menu" menu align="end" testid="dock-card-menu-pop" onclose={() => (cardMenu = null)}>
 		<MenuItem label="Move {before}" disabled={i <= 0} onclick={() => moveTo(kind, i - 1)} />
 		<MenuItem label="Move {after}" disabled={i < 0 || i >= shown.length - 1} onclick={() => moveTo(kind, i + 1)} />
-		<MenuItem label="Place on the Page" testid="dock-place-{kind}" disabled={screen.page.panels.length >= MAX_PANELS} reason="This page is full." onclick={() => placeOnPage(kind)} />
+		{#if panels}<MenuItem label="Place on the Page" testid="dock-place-{kind}" disabled={panels.page.panels.length >= MAX_PANELS} reason="This page is full." onclick={() => placeOnPage(kind)} />{/if}
 		{#if !fixed.includes(kind)}
 			<MenuItem label="Hide" testid="dock-hide-{kind}" onclick={() => ((cardMenu = null), screen.showCard(kind, false))} />
 		{/if}

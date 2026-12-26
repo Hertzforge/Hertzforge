@@ -77,7 +77,7 @@ LEVEL = Param('level', 'Confidence', 'enum', default=0.9,
               options=(Option(0.9, '90 %'), Option(0.95, '95 %')))
 DOF = Param('dof', 'Equivalent DOF', 'number', default=0.0, min=0.0, max=1.0e6, step=1.0)
 BANDS = Param('per_octave', 'Spacing', 'enum', default=6, options=tuple(
-    Option(n, 'full octave' if n == 1 else f'1/{n} octave') for n in (1, 2, 3, 6, 12, 24)))
+    Option(n, 'Full octave' if n == 1 else f'1/{n} octave') for n in (1, 2, 3, 6, 12, 24)))
 TONE = Param('tone', 'Tone', 'string', default='')
 CONTROL = Param('control', 'Control channel', 'string', default='')
 SLOPE = Param('slope_tolerance', 'Slope within', 'number', default=0.3, unit='dB/oct',
@@ -570,8 +570,8 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
         worst = float(over.frequencies[int(np.nanargmax(over.db))])
         steep = [(f'The profile stands furthest over the limit at {hertz(worst)}, where the levels '
                   'fall away. If only the roll-off of a filter is there, state the band the '
-                  f'limit is for under "{FROM.label.split(",")[0]}" and '
-                  f'"{TO.label.split(",")[0]}": it is over {hertz(f[0], f[-1])} now.')]
+                  f'limit is for under "{FROM.called}" and '
+                  f'"{TO.called}": it is over {hertz(f[0], f[-1])} now.')]
         rows += v.notes(steep, 'warn')
     if limit.kind == 'psd':
         rms_unit = unit_text(fieldset.dim.partition('**')[0])
@@ -660,7 +660,7 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     with core_refusals():
         banded = psd.to_octave(per_octave)
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
-    rows = [v.row('Spacing', spacing, None, 'info'),
+    rows = [v.row('Spacing', spacing[:1].upper() + spacing[1:], None, 'info'),
             v.row('Bands', float(len(banded.abscissa)), '', 'info'),
             v.row('Grid', 'ANSI S1.11, base 10', None, 'info'),
             v.row('From', float(banded.bin_edges()[0]), 'Hz', 'info'),
@@ -900,7 +900,7 @@ def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
 
 RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
                       default='')
-RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
+RESYNTHESIZED_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
                   options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
 RESYNTHESIS = Param('resynthesis', 'Resynthesis', 'enum', default='set',

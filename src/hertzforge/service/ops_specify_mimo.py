@@ -154,7 +154,7 @@ LOW = Param('low', 'From (0: the lowest stated at Screen, else the first line)',
 HIGH = Param('high', 'To (0: the last line)', 'number', default=0.0, min=0.0, unit='Hz')
 EXPONENT = Param('exponent', 'Fatigue exponent, on the rms (the annex: 7)', 'number', min=1.0,
                  max=50.0, step=0.5)
-SERVICE = Param('service_seconds', 'Time in service, 0 for what the environment records',
+SERVICE = Param('service_seconds', 'Time in service (0: what the environment records)',
                 'number', default=0.0, unit='s', min=0.0)
 TEST = Param('test_seconds', 'Time on test', 'number', unit='s', min=0.0, required_when=(
     'the annex\'s method is used: there is no default, and 0 is refused'))
@@ -1630,7 +1630,7 @@ CROSS = Param('cross', 'Cross terms (choose one: none is filled in, since the ch
         ('A specification states them. Three channels or more may have no motion with them, and '
          'the nearest that has one is then taken and said.')))),
     suggest='project.suggest_cross_terms')
-COHERENCE = Param('coherence', 'Coherence of every pair (0 to 1)', 'number', default=0.0, min=0.0,
+COHERENCE = Param('coherence', 'Coherence of every pair, 0 to 1', 'number', default=0.0, min=0.0,
                   max=1.0, shown_with=('cross', 'constant'))
 PHASE = Param('phase_deg', 'Phase of the later channel of a pair against the earlier', 'number',
               default=0.0, unit='deg', min=-180.0, max=180.0, shown_with=('cross', 'constant'))
@@ -2056,8 +2056,8 @@ CEILINGS = Param('ceilings', 'Ceilings of limited motions ("RX: 0.01"; blank: as
                      'a bare number is in g²/Hz for X, Y and Z, and in (g/m)²/Hz for RX, RY and '
                      'RZ, or (rad/s²)²/Hz with the rotations in rad/s², whatever the project '
                      'displays; or type the unit, "RX: 0.01 (g/m)^2/Hz"'))
-ROTATIONS = Param('rotations', 'Rotations in', 'enum', default='sensor', options=(
-    Option('sensor', 'g per meter'), Option('rad/s**2', 'rad/s²')))
+ROTATIONS = Param('rotations', 'Rotations', 'enum', default='sensor', options=(
+    Option('sensor', 'In g per meter'), Option('rad/s**2', 'In rad/s²')))
 RIGID = Param('rigid_share', 'Rigid share asked for', 'number',
               default=1.0 - tc.RESIDUAL_THRESHOLD, min=0.5, max=0.999, step=0.01)
 CONDITION = Param('condition_limit', 'Condition number, at most', 'number',
@@ -2898,7 +2898,7 @@ def _candidates(shapes: Any, name: str, text: str, without: Sequence[str] = ()
     if len(nodes) > MOST_CANDIDATES:
         raise Needs(f'{count_of(len(nodes), "candidate point")} is more than '
                     f'{MOST_CANDIDATES}; name '
-                    f'fewer in "{CANDIDATES.label.split(" (")[0]}", such as those a sensor '
+                    f'fewer in "{CANDIDATES.called}", such as those a sensor '
                     'can be mounted at. Suggest Gauges and Controls chooses both kinds of '
                     'point and shows where they are', 'candidates')
     phi = _phi(shapes, name, [f'{node}{axis}+' for node in nodes for axis in 'XYZ'])

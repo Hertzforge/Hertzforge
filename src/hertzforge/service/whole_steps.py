@@ -112,7 +112,7 @@ def whole(run: Callable[..., Any]) -> Callable[..., Any]:
 def _in_words(operation: Operation) -> Callable[[str], str]:
     """What a refusal calls the operation's params: a name in brackets after its label is left
     out, and one that stands alone is its label."""
-    labels = {each.name: each.label.split(',')[0].split(' (')[0] for each in operation.params}
+    labels = {each.name: each.called for each in operation.params}
     bracketed = re.compile(r' \(`?(' + '|'.join(map(re.escape, labels)) + r')`?\)') if labels else None
     codes = [name for name in labels if '_' in name]
     alone = re.compile(r'(?<![\w."\'])(' + '|'.join(map(re.escape, codes)) + r')(?![\w="\'])') \

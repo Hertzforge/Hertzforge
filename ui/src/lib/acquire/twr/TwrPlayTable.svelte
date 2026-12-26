@@ -70,7 +70,7 @@
 						<tr class:on={open} class:miss={!!p.law && !p.law.used} data-testid="twr-play-{p.index}" onclick={(e) => (e.target as HTMLElement).tagName !== 'BUTTON' && ontoggle(p.index)}>
 							<td class="num">{playNumber(p.index)}</td>
 							<td>{PLAY_KIND_WORDS[p.kind]}</td>
-							<td class="num r">{db(p.level_db)}{#if p.rung !== null}<span class="sub">, rung {p.rung + 1}</span>{/if}</td>
+							<td class="num r">{db(p.level_db)}{#if p.rung !== null}<span class="sub">, level {p.rung + 1}</span>{/if}</td>
 							<td class="num r">{p.iteration ?? '-'}</td>
 							<td class="num r">{n(p.rms_error_pct, 3, '%')}</td>
 							<td class="num r">{n(p.peak_error_pct, 3, '%')}</td>

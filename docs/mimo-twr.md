@@ -23,7 +23,7 @@ channel table, run bar, setup bar and control-law panel with the other test type
   the records' timing between channels as well as each one's shape.
 - **One record, played whole.** Every play is the whole record on every drive. The law corrects
   between plays, never during one.
-- **One ladder for every control.** The rungs scale every record together.
+- **One ladder for every control.** The levels scale every record together.
 
 The first version runs up to 24 controls, 12 drives and 8 limit channels, on records of up to
 1 048 576 frames.
@@ -66,9 +66,9 @@ prediction for the structure as identified, at low level.
 3. **The prediction.** What the drives can reach, shown and recorded, as above.
 4. **Review.** The run waits with the identification and the prediction on screen. Nothing plays
    until you proceed.
-5. **The ladder.** The first rung plays. After each play the controller judges every control,
+5. **The ladder.** The first level plays. After each play the controller judges every control,
    calls the law once (or once per segment, see "Imported Laws") for the next drive, checks its
-   answer, and plays again, rung by rung up to full level.
+   answer, and plays again, level by level up to full level.
 6. **Repeats.** Once full level passes, the run plays the repeats you asked for.
 7. **End.** The repeats finish, or the run stops, aborts or is held, and says why in plain words,
    naming the channel.
@@ -131,13 +131,25 @@ there is one. With the switch on, a control the run would have held reads **Over
 on the reachable reference**, and its note (on the record, and over the answer in the table) says
 the setup's switch skipped the hold.
 
-### Tolerances and Limits
+### Schedule
+
+The levels in dB up to 0, automatic or manual, the most plays at a level, the repeats after full
+level passes (once, a count, or a duration), whether repeats are corrected, and whether a repeat
+that misses ends the run.
+
+### Control
+
+The laws that accept the setup's shape, with each law's parameters, what it states it does, the
+record lengths it takes and its stated limit. The laws the setup does not admit are listed below
+with why.
+
+### Limits
 
 The run's gate (every control's, unless it has its own), the envelope's alarm and abort bands as a
-share of each control's reference peak at the rung (the abort band at most 1, the alarm band at
+share of each control's reference peak at the level (the abort band at most 1, the alarm band at
 most the abort band), how many samples in a row outside the abort band abort (1 to 64, default 1),
 and the guards on any law's drive: how far a drive's peak and any line may rise in one
-play, the first drive's predicted response against the first rung's reference, the plays that
+play, the first drive's predicted response against the first level's reference, the plays that
 diverge before the run stops, and the law misses in a row that end the run. Every setup also
 holds the unseen drive to its own limits: the drive outside the band, and with more drives than
 controls the drive the controls do not see (see "The Unseen Drive").
@@ -148,17 +160,10 @@ sample back inside starts the count again. At 8,192 Hz with a count of 8, a tone
 1,500 Hz reaching 2.6 to 4.2 times the abort band never aborted a 1 s play; at a count of 4 it
 reached up to 2.4 times. Between plays the error and the divergence guard still see it.
 
-### Ladder and Repeats
+### Run Record
 
-The rungs in dB up to 0, automatic or manual, the most plays at a rung, the repeats after full
-level passes (once, a count, or a duration), whether repeats are corrected, and whether a repeat
-that misses ends the run.
-
-### Control Law
-
-The laws that accept the setup's shape, with each law's parameters, what it states it does, the
-record lengths it takes and its stated limit. The laws the setup does not admit are listed below
-with why.
+The test's title, who runs it, on what, the document and clause it is run to, and notes, and whether
+the run's folder keeps the time histories.
 
 ### Where Each Field Goes
 
@@ -172,10 +177,10 @@ with why.
 | Conditioning | `conditioning.remove_mean`, `highpass_hz`, `fix_ends`, `lead_in_s`, `lead_out_s` |
 | Identification | `identification.grid_points`, `level_db`, `max_drive_vrms`, `coherence_floor` |
 | Prediction | `prediction.judge_reachable`, `peak_velocity`, `displacement_pkpk` |
-| Ladder and repeats | `ladder.rungs_db`, `mode`, `max_plays_per_rung`, `repeats`, `correct_between_repeats`, `end_on_repeat_miss` |
-| Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 1, at most 64) |
-| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2, at most 10; each rise at most 120 dB), `divergence_plays`, `law_misses` |
-| Control law and its parameters | `law.id`, `law.params` |
+| Schedule: levels and repeats | `ladder.rungs_db`, `mode`, `max_plays_per_rung`, `repeats`, `correct_between_repeats`, `end_on_repeat_miss` |
+| Limits: gate and envelope | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 1, at most 64) |
+| Limits: guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2, at most 10; each rise at most 120 dB), `divergence_plays`, `law_misses` |
+| Control: the law and its parameters | `law.id`, `law.params` |
 | Run record | `operator`, `article`, `notes`, `specification`, `record`, `metadata` |
 
 ## Default Settings
@@ -205,7 +210,7 @@ the controls), or whose identification is doubtful in its weak directions; it ta
 It steps the drive along the direction that most reduces the weighted error, forming no inverse, so
 it amplifies nothing where the setup is ill-conditioned. Its limit: it is slow in weak directions,
 and a frequency the drives barely reach may take many plays to come up, or not come up within a
-rung's plays.
+level's plays.
 
 **`paired`** pairs each drive with one control and corrects that drive from that control's error
 alone, with no cross terms. It takes as many controls as drives, or more; a setup with more drives
@@ -224,7 +229,7 @@ moves with level. It runs on the simulator only. Its limits: it learns only wher
 the structure, it must be told the measurement noise (a parameter), and a model moved by noise or
 distortion corrects toward the wrong structure. On a record too long for one law call the model
 moves once per play, one play late. Where a play is too short for its estimate (fewer windows than
-drives) the model moves only from pairs of plays at one rung, and where it does not move the law
+drives) the model moves only from pairs of plays at one level, and where it does not move the law
 corrects exactly as `matrix` does. The research behind it, and the law check here, were run at the
 default coherence floor of 0.8.
 
@@ -232,12 +237,12 @@ default coherence floor of 0.8.
 is lowered where the identification's coherence is weak (none at the identification's coherence
 floor, set under Identification), halved on a frequency whose error grew on the last play and
 raised again where it fell, and in each third-octave band the law keeps the drive of the best play
-at the rung and goes back to it when the band's error rises more than a set amount (1 dB) over that
+at the level and goes back to it when the band's error rises more than a set amount (1 dB) over that
 best. It is a guard against divergence, not a better controller: in the research screen, run with
 the floor at 0.8, on strongly nonlinear simulated structures, 14 of 36 runs
 (39 percent) diverged with `matrix` and 2 (6 percent) with `tempered`, but neither law ended any
 of those runs inside tolerance. It runs on the simulator only. Its limits: it does not learn the
-structure, so a run it keeps from diverging may stall at a rung instead; a poor identification
+structure, so a run it keeps from diverging may stall at a level instead; a poor identification
 gives it a small gain; and on a structure that responds as identified it is `matrix` or a little
 slower.
 
@@ -278,7 +283,7 @@ frames is given a taper of one frame, the record's end frame set to 0 V: with a 
 that frame is the margin's, and with no margin (a lead-in of 0 s, or no quiet time after the
 section) it is the section's own end frame, the one frame of the section the taper changes. The
 drive the guards judge is the drive played, the drive recorded and the drive the law is handed back
-as the drive in force; a repeat, a replay or a move to another rung plays that drive again and does
+as the drive in force; a repeat, a replay or a move to another level plays that drive again and does
 not taper it a second time. Without the taper a law's drive ended where its
 correction left it: on the law check's plays the end samples stood at 0.25 % to 4.8 % of the
 drive's peak (22 % on the unseen drive row), a step the shakers were asked to make at the start
@@ -305,7 +310,7 @@ before.
 ## The Unseen Drive
 
 The guard judges drive the error cannot be trusted to see, before every play, where the ceilings
-are checked, on the drive as it will be played at the rung. What it judges depends on the setup:
+are checked, on the drive as it will be played at the level. What it judges depends on the setup:
 
 - **Drive outside the band**, DC included, on every setup. The model is not trusted there to say
   the controls see it, so all of it counts. DC is outside the band even when the band starts at
@@ -325,7 +330,7 @@ Two readings come from it, shown for every play in the readings table:
   given), from the whole unseen record, in the band and out of it. This one is not diluted by the
   rest of the drive.
 
-Each has an alarm and a stop, set under **Unseen Drive** in Tolerances (on a setup with as many
+Each has an alarm and a stop, set under **Unseen Drive** in Limits (on a setup with as many
 controls as drives or more that panel is titled **Drive Outside the Band**):
 
 | Limit | Alarm | Stop |
@@ -335,11 +340,11 @@ controls as drives or more that panel is titled **Drive Outside the Band**):
 
 A limit is reached at or over its value. An alarm is shown with the play and recorded, and changes
 nothing. A stop means the play is not sent; a reading that cannot be made stops the play too. In
-the automatic mode the run ends safe at its rung. In the manual mode the run holds with the
+the automatic mode the run ends safe at its level. In the manual mode the run holds with the
 reason and the refused drive's readings, and offers **Replay Last Drive** (the last drive that was
-played, once more, at the lower of the rung it was played at and the rung in force), **Down One
-Rung** (that drive, one rung below that; the next play is yours) and **End the Run**. No answer
-raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold
+played, once more, at the lower of the level it was played at and the level in force), **Down One
+Level** (that drive, one level below that; the next play is yours) and **End the Run**. No answer
+raises the level: after a move down a level, a replay stays at the level in force. A choice the hold
 does not offer is refused and changes nothing.
 
 The yardstick is always the identified model, whatever model a law keeps for itself: `followed`
@@ -393,7 +398,7 @@ shaker carried, and the worst condition number in the band.
 During every play, block by block as it arrives:
 
 - **A control outside its envelope's abort band** for the set number of samples in a row (the
-  envelope is a band around the control's reference at the rung).
+  envelope is a band around the control's reference at the level).
 - **A limit channel over its peak bound or its running rms bound.** A limit channel only trips:
   the law does not shape the drive for it.
 - **An input overload**, or **a response lost**.
@@ -405,7 +410,7 @@ Drive"); a play at or over a stop is not sent.
 After a play: **the alignment check** (the response no longer lines up with the drive in time) and
 **divergence** (the error grew for the set number of plays). Between plays: **the law missed** the
 set number of times in a row (a late, failed, refused or unusable answer is a miss and the drive in
-force plays again), and a rung that spent its plays without a pass in the automatic mode ends the
+force plays again), and a level that spent its plays without a pass in the automatic mode ends the
 run not converged. Every trip names its channel where it has one, with the value against the bound
 and where in the record it happened; an envelope trip also gives the play's worst excursion, judged
 to the end of the record, which may be another control's and is shown on the end line. **Stop** brings the play in flight to rest; **Abort** ends it
@@ -413,18 +418,18 @@ at once. Every connected screen may stop or abort.
 
 ## The Ladder
 
-The record plays first at the lowest rung, and the law's correction is made at full level and
-scaled down to the rung. In the automatic mode a rung is left on a pass and the run walks up to 0
+The record plays first at the lowest level, and the law's correction is made at full level and
+scaled down to the level. In the automatic mode a level is left on a pass and the run walks up to 0
 dB; in the manual mode each play is **Iterate** (a corrected play) or **Play Again** (the passed
-drive again, uncorrected), and **Rung Down**, **Rung Up** and **Go to Rung** move between rungs
-between plays. Down goes to any lower rung, with the drive in force, and that rung starts afresh; up
-goes one rung, and only once the rung in force has passed, as the automatic ladder does. A move the
+drive again, uncorrected), and the level's **-** and **+** and **Go to level** move between levels
+between plays. Down goes to any lower level, with the drive in force, and that level starts afresh; up
+goes one level, and only once the level in force has passed, as the automatic ladder does. A move the
 ladder does not offer is refused and says why, and every move is on the run's timeline. The run
-card shows each rung's plays and verdict, with the rung in play marked.
+card shows each level's plays and verdict, with the level in play marked.
 
 ## Imported Laws
 
-A law file of the `twr-mimo` world is imported with **Import Law** in the Control Law section; it
+A law file of the `twr-mimo` world is imported with **Import Law** in the Control section; it
 runs on the simulator at once, and arms on hardware only once its check has passed. The check
 runs the file at its default parameters, and its passed record is tied to the file, not to
 parameters: a setup that gives other values arms on hardware on that record, and those values have
@@ -452,8 +457,8 @@ are not timed. The budget is the same as before; the run still holds every call 
 
 ## The Run Screen
 
-The run bar holds the state, the elapsed time, the level, the rung and the plays. The run card
-holds the verbs: Start, Proceed, Resolve the Hold, Iterate, Play Again and the rung moves in the
+The run bar holds the state, the elapsed time, the level, the step of the ladder and the plays. The run card
+holds the verbs: Start, Proceed, Resolve the Hold, Iterate, Play Again and the level moves in the
 manual mode, Stop and Abort. All that holds Start is listed before Start is pressed, each with what
 to do about it: on the run card where there is more than one thing, and at the top of the setup's
 summary. The level card holds the phase, the repeats, the identification's
@@ -482,12 +487,12 @@ switch), the channel table as it was used, and the law. Then:
 | `results/target` | The reference as conditioned and scaled |
 | `results/identification_frf`, `results/identification_coherence`, `results/identification` | Every control's and limit channel's response to every drive, the coherences, the grid, the level, the condition number and the lines trusted |
 | `results/prediction` | Each control's unreachable part on its trusted lines, its share on untrusted lines and the two together, and each drive's predicted peak and rms |
-| `results/plays` | Every play: its rung, each channel's readings, the global readings, the verdict and the rms of its drive at full level |
-| `results/drives` | The passing drive of each rung, and the last |
+| `results/plays` | Every play: its level, each channel's readings, the global readings, the verdict and the rms of its drive at full level |
+| `results/drives` | The passing drive of each level, and the last |
 | `results/law_calls` | Each law call's diagnostics, and any model report |
 
 The run's log holds the arm, the identification and any coherence hold, the prediction and its
-hold with your answers, each play with its rung, each law call, miss and fault, level changes and
+hold with your answers, each play with its level, each law call, miss and fault, level changes and
 your actions, overloads, alarms and trips naming a channel, the repeats, stop or abort, and how the
 run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. **Open in
 Analysis** turns the folder into a project, with each reference as a transient reference and the
@@ -506,5 +511,5 @@ work on the finished run.
   inputs, the bench rows (the record's alignment, the ladder, the ceilings, every guard, stop,
   abort, a dropped controller, the output's cover, a law file arming only once checked, and the
   run record's conversion) passed, and a four by four run from this screen identified, held for
-  review, passed every rung and opened in Analysis. Wires show the timing and the drive path, not a
+  review, passed every level and opened in Analysis. Wires show the timing and the drive path, not a
   structure: nothing has yet been controlled through a shaker.

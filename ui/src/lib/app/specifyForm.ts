@@ -1,5 +1,5 @@
 /** What a form of the Specify workspace asks and says before it is run, as pure functions. */
-import { holdsNothing, objectKinds, optionsFor, type ParamValue, type ParamValues } from '$lib/forms/params';
+import { holdsNothing, objectKinds, optionsFor, shownNow, type ParamValue, type ParamValues } from '$lib/forms/params';
 import { columnsOf, levelAsked, missingIn, motionOf, neededWhen, NO_LEVEL, picksFrom } from '$lib/forms/told';
 import type { ParamDescriptor, ProjectChildren, ProjectObject, ReadingRow, View } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
@@ -9,7 +9,7 @@ const OWN_COVERAGE = new Set(['tolerance', 'distribution_free']);
 
 /** Whether a field stands for something with what is picked: a coverage beside "P99/90" is that choice's own. */
 export function belongs(p: ParamDescriptor, values: ParamValues): boolean {
-	if (p.shown_with && values[p.shown_with[0]] !== p.shown_with[1]) return false;
+	if (!shownNow(p, values)) return false;
 	if (p.shown_when_given && !String(values[p.shown_when_given] ?? '').trim()) return false;
 	const motion = motionOf(p);
 	if (motion && `state_${motion}` in values) return levelAsked(motion, values);

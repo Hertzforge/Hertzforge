@@ -87,7 +87,7 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
 import { asSentence, refusedFields } from '$lib/forms/told';
-import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
+import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
@@ -296,7 +296,7 @@ class AnalyzeState {
 		const row = this.formRow;
 		const values = this.currentValues;
 		return withFieldWords(this.params, row?.fields, values)
-			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
+			.filter((p) => shownNow(p, values))
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
 			.map((p) => (row?.roles?.includes(p.name) ? this.amongPicked(p) : p))
@@ -359,9 +359,9 @@ class AnalyzeState {
 		return Object.fromEntries(this.params.filter((p) => asksCount(p) && holdsNothing(this.currentValues[p.name])).map((p) => [p.name, COUNT_WORDS]));
 	}
 
-	/** The values as they are sent: a number left blank is not. */
+	/** The values as they are sent: a number left blank is not, and a field out of sight holds a value it can take. */
 	private sent(op: OperationDescriptor, values: ParamValues): ParamValues {
-		return withUnitsSent(this.paramsOf(op), Object.fromEntries(Object.entries(values).filter(([, value]) => !holdsNothing(value))));
+		return withUnitsSent(this.paramsOf(op), Object.fromEntries(Object.entries(sendable(this.paramsOf(op), values)).filter(([, value]) => !holdsNothing(value))));
 	}
 
 	/** A project was opened: its tools take its objects. */
@@ -1019,7 +1019,7 @@ class AnalyzeState {
 	 * A span on a reading's plot let go at new edges (a band dragged on a preview): the form's fields
 	 * the span names take them, and the reading is drawn again from them. An operation that commits
 	 * is previewed, never applied, by a drag. A span of another operation than the one open (a shock
-	 * window on the Shocks reading, moved by Shock Window) has no fields here to take the edges: that
+	 * window on the Shocks reading, moved by Mark Shock) has no fields here to take the edges: that
 	 * operation is run with them, and the views it answers with take the reading's place. It is left
 	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
 	 * shows is not stored, and a span run from it would be.

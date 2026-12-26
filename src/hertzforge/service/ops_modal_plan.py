@@ -316,7 +316,7 @@ STATE_SHAPES = Param('shapes', 'Shape set', 'enum', options_from='objects:shape_
 #: filled from the modes picked under the set (`action_table.PICKED`)
 STATE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
-MAXIMUM = Param('maximum', 'Maximum (0 keeps every mode)', 'number', default=0.0, unit='Hz',
+MAXIMUM = Param('maximum', 'Maximum (0: every mode)', 'number', default=0.0, unit='Hz',
                 min=0.0, step=100.0)
 RIGID = Param('rigid', 'Rigid', 'number', default=1.0, unit='Hz', min=0.01, step=0.5)
 PATH = Param('path', 'File (.npz; blank previews only)', 'string', default='')

@@ -2,9 +2,11 @@
 
 Every operation's title stays for its form and the palette; `VERBS` is what
 its row in the table says, in a few words, since the table's column
-already says what it acts on. `HIDDEN` lists the operations that have no
-row: what a selection draws by itself (a default row names it), a cell typed
-into a table, or an act the table offers as its own row.
+already says what it acts on. The title holds every word of the row and may
+add to them, so a form opens under the name it was picked by. `HIDDEN` lists
+the operations that have no row: what a selection draws by itself (a default
+row names it), a cell typed into a table, or an act the table offers as its
+own row.
 
 `MODULES` narrows an operation offered everywhere to the modules whose work
 needs it (Brandon, 2026-11-06: Averaging belongs to Signals, Random and
@@ -66,7 +68,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'tie_elements': 'Tie', 'align_meshes': 'Align', 'remove_internal_nodes': 'Remove Internal Nodes', 'derive_specification': 'Derive Spec',
     'rms_check': 'Check RMS', 'time_statistics': 'Statistics', 'overload': 'Check Overload',
     'spec_rms_error': 'RMS Error', 'spec_lines_out': 'Lines Out', 'spec_chance': 'Chance',
-    'spec_composite': 'Composite', 'comparison_scale': 'Scale', 'spec_rms': 'RMS',
+    'spec_composite': 'Composite', 'comparison_scale': 'Scaling', 'spec_rms': 'RMS',
     'signal_to_noise': 'SNR', 'rms_signal_to_noise': 'RMS SNR', 'signature': 'Signature',
     'half_power': 'Half Power',
     'matrix_comparison': 'Matrix', 'srs_error': 'SRS Error', 'srs_points': 'Points Rule',
@@ -84,7 +86,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'notch_prediction': 'Predict Notch', 'conditioning': 'Conditioning',
     'realizability': 'Realizability', 'view_entities': 'Edit', 'add_node': 'Add Node',
     'add_coordinate_system': 'Add System', 'add_element': 'Add Element',
-    'add_element_group': 'Add Group', 'delete_entities': 'Delete Picks',
+    'add_element_group': 'Add Group', 'delete_entities': 'Delete Entities',
     'rotate_coordinate_system': 'Rotate', 'slide_coordinate_system': 'Slide',
     'reset_rotation': 'Reset Rotation', 'sensors': 'Sensors',
     # one row per kind of test in the one analysis module, so each says which
@@ -95,8 +97,8 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'rename_dofs': 'Paste Labels',
     'set_control': 'Set Control', 'place': 'Place', 'set_role': 'Group Role',
     'move_elements': 'Move Elements',
-    'kurtosis': 'Kurtosis', 'amplitude_spectrum': 'Amplitude', 'resample_reading': 'Resample View',
-    'plan_instrumentation': 'Plan Sensors', 'export_state_space': 'Export Model',
+    'kurtosis': 'Kurtosis', 'amplitude_spectrum': 'Amplitude', 'resample_reading': 'Resample Reading',
+    'plan_instrumentation': 'Plan Instrumentation', 'export_state_space': 'Export Model',
     'create_sensors': 'Fit Sensors',
     'geometry_from_motion': 'Infer Geometry',
     'rigid_body_check': 'Rigid Check',
@@ -109,56 +111,56 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'report_calibration': 'Calibration', 'report_prediction': 'Prediction',
     'report_run_identity': 'Runs', 'report_runs': 'All Runs', 'report_chronology': 'Chronology',
     'accept_chronology': 'Accept Chronology', 'report_flash': 'Flash Report',
-    'index_file': 'Attach File', 'unindex_file': 'Unindex File', 'verify_data_index': 'Verify Index',
+    'index_file': 'Attach File', 'unindex_file': 'Detach File', 'verify_data_index': 'Verify Index',
     'export_report_template': 'Save Template', 'generate_from_template': 'From Template',
     'reports_from_runs': 'From Runs', 'series_report': 'From Series', 'attach_run_log': 'Attach Log', 'refresh_run_log': 'Refresh Log',
     'detach_run_log': 'Detach Log', 'index_run_log_files': 'Index Log', 'report_identity': 'Identity',
     'amend_report': 'Amend', 'new_channel_table': 'New Table', 'add_channels': 'Add Channel',
     'set_sensor_model': 'Sensor Model', 'calibration_check': 'Calibration',
-    'add_controller_settings': 'Add Controller', 'remove_controller_settings': 'Drop Controller',
+    'add_controller_settings': 'Add Controller', 'remove_controller_settings': 'Remove Controller',
     'create_specification': 'Create Spec', 'edit_specification': 'Edit Spec',
     'set_breakpoint': 'Breakpoint', 'add_breakpoint': 'Add Breakpoint',
     'remove_breakpoint': 'Remove Breakpoint', 'scale_specification': 'Scale Spec',
-    'specification_areas': 'Areas', 'predict': 'Predict', 'sine_extraction': 'Extract Levels',
+    'specification_areas': 'Areas', 'predict': 'Enter Prediction', 'sine_extraction': 'Extract Levels',
     'level_error': 'Level Error', 'sine_distortion': 'Distortion', 'sine_frequency': 'Frequency',
     'dwell': 'Dwell', 'tracking_band': 'Tracking Band', 'mixed_mode': 'Data Sheet', 'pulse_check': 'Check Pulse', 'stroke': 'Stroke',
     'replication_fit': 'Fit', 'wavelet': 'Wavelet', 'set_shock': 'Mark Shock',
     'remove_shock': 'Unmark Shock', 'shocks': 'Shocks', 'new_geometry': 'New Geometry',
-    'solids': 'Show Solids', 'add_solid_block': 'Add Block', 'add_solid_cylinder': 'Add Cylinder',
+    'solids': 'Solids', 'add_solid_block': 'Add Block', 'add_solid_cylinder': 'Add Cylinder',
     'add_solid_cone': 'Add Cone', 'add_solid_sphere': 'Add Sphere', 'add_solid_section': 'Add Section',
     'add_solid_plate': 'Add Plate', 'add_solid_disk': 'Add Disk', 'add_solid_hole': 'Add Hole',
     'edit_solid': 'Edit Solid', 'move_solids': 'Move Part', 'copy_solids': 'Copy Solids',
     'reorder_solids': 'Reorder', 'combine_solids': 'Boolean', 'separate_solids': 'Take Apart',
     'delete_solids': 'Delete Solids', 'pattern_solids': 'Pattern', 'mesh_solids': 'Mesh',
     'mate_surfaces': 'Mate',
-    'delete_mated_surfaces': 'Delete Mates', 'set_view': 'Set View', 'tone_readout': 'Tones',
+    'delete_mated_surfaces': 'Delete Mates', 'set_view': 'Set View', 'tone_readout': 'Tone Readout',
     'transmissibility': 'Transmissibility', 'confidence_band': 'Confidence',
     'partial_coherence': 'Partial Coherence', 'rigid_body_residual': 'Rigid Residual',
-    'field_limit': 'Field Limit', 'octave_bands': 'Octaves', 'sine_profile': 'Profile',
+    'field_limit': 'Field Limit', 'octave_bands': 'Octave Bands', 'sine_profile': 'Profile',
     'cmif': 'Mode Indicators', 'drive_points': 'Drive Points',
     'reciprocal_pairs': 'Reciprocal Pairs', 'paired_stage': 'Paired Stage',
     'spec_stage': 'Spec Stage', 'match_modes': 'Match Modes', 'add_matches': 'Add Matches',
-    'delete_matches': 'Delete Matches', 'new_environment': 'New Environment',
+    'delete_matches': 'Delete Matches', 'new_environment': 'Create Environment',
     'add_environment_event': 'Add Event', 'edit_environment_event': 'Edit Event',
     'remove_environment_event': 'Remove Event', 'add_environment_source': 'Add Source',
     'answer_changed_source': 'Changed Source',
     'remove_environment_source': 'Remove Source', 'set_source_origin': 'Set Origin',
     'compare_revisions': 'Compare Revisions',
-    'plan_specifications': 'To Issue',
+    'plan_specifications': 'Issues',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
     'confirm_brought_in': 'Confirm Import',
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
-    'bring_up_to_date': 'Update Steps', 'remove_derivation_step': 'Remove Step',
+    'bring_up_to_date': 'Bring Up-to-Date', 'remove_derivation_step': 'Remove Step',
     'undo_last_step': 'Undo Step', 'withdraw_acceptance': 'Withdraw',
     'same_channels': 'Same Channels', 'import_files': 'Import Files',
-    'set_test_duration': 'Test Duration', 'set_number_of_shocks': 'Shock Count',
+    'set_test_duration': 'Test Duration', 'set_number_of_shocks': 'Set Shocks',
     # check and issue (service.ops_specify_issue)
     'open_findings': 'Findings', 'check_feasibility': 'Feasibility',
     'issue_to_random': 'To Random', 'issue_to_sine': 'To Sine', 'issue_to_srs': 'To SRS',
     'issue_to_classical_shock': 'To Shock', 'issue_to_twr': 'To TWR', 'issue_to_mixed': 'To Mixed',
-    'issue_to_mimo_random': 'To MIMO',
-    'issue_to_mimo_sine': 'To MSine', 'issue_to_mimo_shock': 'To MShock',
-    'issue_to_mimo_mixed': 'To MMixed', 'issue_to_mimo_twr': 'To MTWR',
+    'issue_to_mimo_random': 'MIMO Random',
+    'issue_to_mimo_sine': 'MIMO Sine', 'issue_to_mimo_shock': 'MIMO Shock',
+    'issue_to_mimo_mixed': 'MIMO Mixed', 'issue_to_mimo_twr': 'MIMO TWR',
     'issue_to_playback': 'To Playback',
     # every stage by its own rules (`ops_specify_flow`)
     'run_all_stages': 'Run Stages',
@@ -171,7 +173,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'suggest_test_track': 'Suggest Track',
     # ops_specify_tones: tones and replication
     'find_tones': 'Find Tones', 'lift_tones': 'Lift Tones', 'mixed_specification': 'Add Tones',
-    'margin_on_tones': 'Tone Margin', 'replication_reference': 'Replication Reference',
+    'margin_on_tones': 'Tones Margin', 'replication_reference': 'Replication Reference',
     # shock events in Specify (`ops_specify_shock`)
     'propose_shocks': 'Propose Shocks', 'propose_shocks_of_several': 'Propose Several',
     'suggest_shock_settings': 'Suggest', 'screen_shocks': 'Screen Shocks',
@@ -185,7 +187,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     # specify, several shakers (ops_specify_mimo)
     'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
     'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
-    'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Points',
+    'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Gauges',
     'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',
     # tailoring to an article model, and the test series (`ops_specify_tailor`)
     'import_article_model': 'Import Model', 'set_model_ledger': 'Model Checks',
@@ -193,11 +195,11 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'attach_article_model': 'Attach Model', 'tailor_controls': 'Control Set',
     'tailor_reference': 'Cross Terms', 'tailor_levels': 'Match Field', 'tailor_notches': 'Notch',
     'tailor_feasibility': 'Check Station', 'tailor_response': 'Predict Gauges',
-    'new_test_series': 'New Series', 'add_series_test': 'Add Test',
+    'new_test_series': 'Make Series', 'add_series_test': 'Add Test',
     'edit_series_test': 'Edit Test', 'remove_series_test': 'Remove Test',
     'test_series': 'Test Series', 'sign_test_series': 'Sign Series',
     'build_series_envelope': 'Envelope', 'check_series_envelope': 'Check Envelope',
-    'series_needs': 'Series Needs', 'pretest_exposure': 'Count Exposure',
+    'series_needs': 'Measuring Needs', 'pretest_exposure': 'Count Exposure',
     'write_test_series': 'Write Series', 'read_test_series': 'Read Series',
     'set_series_terms': 'Series Terms',
 }.items()}

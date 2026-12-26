@@ -200,7 +200,7 @@ OPERATIONS = (
                 'in decibels band by band, and the change of the overall level, of the time on '
                 'test, of the number of shocks or sweeps and of the controls. Nothing is changed.',
         params=(Param('revision', 'Revision', 'enum', options_from=_KINDS, issued=True),
-                Param('before', 'Against, blank for the revision before it', 'enum', default='',
+                Param('before', 'Against (blank: the revision before it)', 'enum', default='',
                       options_from=_KINDS, issued=True)),
         outputs=('reading', 'spectrum', 'table'), run=compare_revisions),
 )

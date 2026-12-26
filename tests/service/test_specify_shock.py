@@ -1486,7 +1486,7 @@ def test_several_records_are_one_step_that_replays_each_by_its_own_background(fl
     assert held['Flight (2)'][dof]['rms'] == pytest.approx(2.0 * held['Flight'][dof]['rms'])
     rows = {row[0]: row for row in views[0]['rows']}
     assert rows['Flight'][1] and not rows['Flight'][4]
-    assert not rows['Short'][1] and 'Shock Window' in rows['Short'][4]
+    assert not rows['Short'][1] and 'Mark Shock' in rows['Short'][4]
     assert not rows['Quiet'][1] and rows['Quiet'][4].startswith('no event is marked')
     assert 'Short: not marked' in step['note'] and 'Quiet: not marked' in step['note']
     assert replay(project, project['Record'])['identical']

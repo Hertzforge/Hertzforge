@@ -14,6 +14,8 @@
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
+	import VerbButton from '../verbs/VerbButton.svelte';
+	import VerbRow from '../verbs/VerbRow.svelte';
 	import MsLevelCard from './MsLevelCard.svelte';
 	import MsPulseDetail from './MsPulseDetail.svelte';
 	import MsVerdictGrid from './MsVerdictGrid.svelte';
@@ -80,7 +82,9 @@
 
 {#snippet verbs()}
 	{#if fire.visible}
-		<button class="btn primary" data-testid="act-fire" aria-disabled={!fire.enabled} class:off={!fire.enabled} title={fire.reason ?? 'Fire the next pulse at the level in force.'} onclick={() => fire.enabled && ms.fire()}>Fire</button>
+		<VerbRow label="Manual ladder" eyebrow="Manual" testid="ms-verbs">
+			<VerbButton verb={fire} label="Fire" icon="play" primary testid="act-fire" busy={ms.busy === 'Fire'} does="Fire the next pulse at the level in force." run={() => ms.fire()} />
+		</VerbRow>
 	{/if}
 {/snippet}
 

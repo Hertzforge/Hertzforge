@@ -35,9 +35,11 @@ SOURCE = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
 STATISTIC = Param('statistic', 'Limit', 'enum', default='tolerance', options=(
     Option('tolerance', 'Tolerance limit'), Option('distribution_free', 'Distribution-free'),
     Option('mean_k', 'Mean plus k sigma'), Option('envelope', 'Envelope')))
-COVERAGE = Param('coverage', 'Coverage', 'number', default=0.95, min=0.5, max=0.999, step=0.01)
+COVERAGE = Param('coverage', 'Coverage', 'number', default=0.95, min=0.5, max=0.999, step=0.01,
+                 shown_with=('statistic', 'tolerance', 'distribution_free', 'envelope'))
 CONFIDENCE = Param('confidence', 'Confidence', 'number', default=0.5, min=0.5, max=0.999,
-                   step=0.05)
+                   step=0.05,
+                   shown_with=('statistic', 'tolerance', 'distribution_free'))
 MARGIN = Param('margin_db', 'Margin', 'number', default=0.0, unit='dB', step=1.0)
 DOF = Param('dof', 'Written at DOF', 'string', default='',
             required_when='the records are of more than one channel')
@@ -49,21 +51,23 @@ BREAKPOINTS = Param('max_breakpoints', 'Breakpoints, at most', 'integer', defaul
 #: what a form's Preview and Apply send, false and true; a request without it goes ahead, as one
 #: always has
 KEEP = Param('keep', 'Keep', 'boolean', default=True)
-K = Param('k', 'k', 'number', default=2.0, min=0.0, max=20.0, step=0.1)
+K = Param('k', 'k', 'number', default=2.0, min=0.0, max=20.0, step=0.1,
+          shown_with=('statistic', 'mean_k'))
 SIGMA = Param('sigma_db', 'Std. dev. stated', 'number', default=0.0, unit='dB', min=0.0,
-              max=30.0, step=0.5, required_when='a tolerance limit rests on one record')
+              max=30.0, step=0.5, required_when='a tolerance limit rests on one record',
+              shown_with=('statistic', 'tolerance', 'mean_k'))
 OVERSHOOT = Param('max_overshoot_db', 'Overshoot', 'number', default=3.0, unit='dB',
                   min=0.0, max=40.0, step=0.5)
 RMS = Param('rms', 'RMS of the profile against the limit\'s', 'enum', default='exceed', options=(
     Option('exceed', 'Exceeds it: the profile is nowhere under the limit'),
     Option('conserve', 'Is the same: the profile is under the limit in places')))
 #: the band a limit is taken over: past it a record may hold only the roll-off of its filter
-FROM = Param('low', 'From, 0 for the band the sources share', 'number', default=0.0, unit='Hz',
+FROM = Param('low', 'From (0: the band the sources share)', 'number', default=0.0, unit='Hz',
              min=0.0, step=10.0)
-TO = Param('high', 'To, 0 for the band the sources share', 'number', default=0.0, unit='Hz',
+TO = Param('high', 'To (0: the band the sources share)', 'number', default=0.0, unit='Hz',
            min=0.0, step=10.0)
 #: the same in a derivation, where Screen may have been told the lowest of interest
-SHARED_LOW = Param('low', 'From, 0 for the lowest stated at Screen, else the band the sources share',
+SHARED_LOW = Param('low', 'From (0: the lowest stated at Screen, else the band the sources share)',
                    'number', default=0.0, unit='Hz', min=0.0, step=10.0)
 SHARED_HIGH = TO
 #: what "exceed" is over a limit of bands: what each choice holds and what it costs, before either

@@ -393,7 +393,7 @@ def new(params: Mapping[str, Any]) -> OpenProject:
 def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
     """`project.open`: the project a `.hforge`, `.vdyn`, `.mat` or ESCDF
     file holds, or a new project holding the object when the file holds
-    one (Save As writes those formats for one object), or the project a
+    one (Export writes those formats for one object), or the project a
     control run's folder converts to (`Project.open`). Any other file is
     refused with a pointer to import it. A `received` file, one a browser
     sent by its contents (`uploads`), is a copy: the project has no file

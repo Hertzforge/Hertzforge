@@ -24,15 +24,13 @@
 		verbs?: Snippet;
 		/** A test type's own numbers in place of the time at level (classical shock's pulse counts). */
 		nums?: Snippet;
-		/** Say where the setup came from, unless the setup's own bar on the same screen says it. */
-		origin?: boolean;
 	}
-	let { acq, onoverride, abortKeys, compact = false, verbs, nums, origin = true }: Props = $props();
+	let { acq, onoverride, abortKeys, compact = false, verbs, nums }: Props = $props();
 </script>
 
 <section class="runbar" class:compact aria-label="Run control" data-testid="run-bar">
 	<RunStatus {acq} {compact} {nums} />
-	<RunVerbs {acq} {onoverride} {abortKeys} {compact} {verbs} {origin} />
+	<RunVerbs {acq} {onoverride} {abortKeys} {compact} {verbs} />
 </section>
 
 <style>

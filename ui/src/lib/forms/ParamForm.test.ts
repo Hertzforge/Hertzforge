@@ -97,7 +97,7 @@ describe('a field that asks for one thing a line', () => {
 
 	it('has several lines', () => {
 		expect(render(ParamForm as never, { props: { params: [{ name: 'p', label: 'Conditions', type: 'string', multiline: true }], values: {} } as never }).body).toContain('<textarea');
-		for (const label of ['Breakpoints: "Hz, level" per line', 'Pass conditions, one a line', 'Events, a line each; blank for all']) expect(box(label), label).toContain('<textarea');
+		for (const label of ['Breakpoints: "Hz, level" per line', 'Pass conditions, one a line', 'Events, a line each (blank: all)']) expect(box(label), label).toContain('<textarea');
 		expect(box('Reason')).not.toContain('<textarea');
 	});
 
@@ -141,9 +141,9 @@ describe('a switch of the form', () => {
 	it('keeps its hidden box inside itself, so that pressing it moves no page', () => {
 		// a box placed absolutely with no placed parent hangs from the page: the browser scrolls the
 		// window to it when it takes the focus, and the workspace is gone from sight
-		const source = readFileSync(new URL('./ParamForm.svelte', import.meta.url), 'utf8');
-		expect(source).toMatch(/\.switch input \{[^}]*position: absolute/);
-		expect(source).toMatch(/\.switch \{[^}]*position: relative/);
+		const source = readFileSync(new URL('../theme/base.css', import.meta.url), 'utf8');
+		expect(source).toMatch(/\.aq-switch input \{[^}]*position: absolute/);
+		expect(source).toMatch(/\.aq-switch \{[^}]*position: relative/);
 	});
 });
 
@@ -266,7 +266,7 @@ describe('a choice a person has to make', () => {
 
 	it('keeps its warning sign whole beside a long refusal', () => {
 		const source = readFileSync('src/lib/forms/ParamForm.svelte', 'utf8');
-		expect(source.split('	.err svg {')[1]?.split('}')[0]).toContain('flex: none');
+		expect(source.split('	.err :global(svg) {')[1]?.split('}')[0]).toContain('flex: none');
 	});
 
 	it('carries what the service refused of it, touched or not', () => {

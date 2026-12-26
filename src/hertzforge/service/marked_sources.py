@@ -25,7 +25,7 @@ from . import acting
 from .hand_edits import made_in
 
 #: what each operation that marks a record in place is called in a step
-WINDOW, REMOVED, DETECTED = TITLES = ('Shock Window', 'Remove Shock', 'Detect Shocks')
+WINDOW, REMOVED, DETECTED = TITLES = ('Mark Shock', 'Unmark Shock', 'Detect Shocks')
 
 
 @contextmanager

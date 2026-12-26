@@ -35,11 +35,6 @@
 		<section class="aq-panel" aria-labelledby="sp-title">
 			<div class="aq-head"><h2 id="sp-title">Pulse</h2><span class="aq-sub">The shape, peak and duration the control point should see.</span></div>
 			<div class="aq-fields">
-				<div class="sel wide">
-					<label for="sp-name" class="lbl">Test title</label>
-					<input id="sp-name" class="field" bind:value={d.title} placeholder={shockTitle(d)} title="Follows the pulse until a title is typed" disabled={locked} aria-invalid={errs('title').length > 0} data-testid="shock-title" />
-					<Findings items={errs('title').map((message) => ({ level: 'error' as const, message }))} />
-				</div>
 				<div class="sel">
 					<label for="sp-shape" class="lbl">Shape</label>
 					<select id="sp-shape" class="field" bind:value={d.pulse.shape} disabled={locked} data-testid="shock-shape">

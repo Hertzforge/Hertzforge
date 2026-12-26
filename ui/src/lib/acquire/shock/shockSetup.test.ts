@@ -151,8 +151,8 @@ describe('a configuration through the draft and back', () => {
 		// a clause names its document
 		d.record.clause = '4.2';
 		expect(localErrors(d)['specification.document']).toEqual(['Name the document this clause is from.']);
-		expect(shockSectionOf('specification.document')).toBe('trains');
-		expect(shockSectionOf('record.streams')).toBe('trains');
+		expect(shockSectionOf('specification.document')).toBe('record');
+		expect(shockSectionOf('record.streams')).toBe('record');
 	});
 
 	it('reads a draft saved with the old capture as one with the run record, time histories on', () => {
@@ -249,7 +249,7 @@ describe("where the service's findings land", () => {
 
 	it('and each key has its section', () => {
 		const sections = ['title', 'pulse.compensation', 'acquisition.srs.f_lo_hz', 'standard.overshoot_abort', 'spacing.cooling_s', 'schedule.levels.2.db', 'identification.nfft', 'law.params.beta', 'control.band_hz', 'limits.monitors.0.channel', 'feasibility.shaker', 'gunfire.rounds', 'metadata', 'station.channels'].map(shockSectionOf);
-		expect(sections).toEqual(['pulse', 'pulse', 'standard', 'standard', 'schedule', 'schedule', 'identification', 'control', 'control', 'limits', 'limits', 'trains', 'trains', 'station']);
+		expect(sections).toEqual(['record', 'pulse', 'standard', 'standard', 'schedule', 'schedule', 'identification', 'control', 'control', 'limits', 'limits', 'trains', 'record', 'station']);
 	});
 });
 

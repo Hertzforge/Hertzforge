@@ -39,7 +39,7 @@ def test_marking_by_hand_is_a_step_with_who_and_the_start_and_stop(listed):
     p = listed
     mark(p, 0.012)
     (step,) = by_hand(p)
-    assert step['operation'] == 'Shock Window' and step['stage'] == 'screen'
+    assert step['operation'] == 'Mark Shock' and step['stage'] == 'screen'
     assert (step['params']['start'], step['params']['stop']) == (0.0, 0.012)
     assert step['recorded_by']['by'] == 'person'
     assert 'Short' in step['note'] and 'marked by hand' in step['note'] \
@@ -286,6 +286,6 @@ def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(lis
     accept_no_check(p)
     asked.done(p, 'issue_derivation', derivation='Record', by='A. Person', with_open=True)
     text = '\n'.join(each['text'] for each in told.derivation_blocks(p) if each['kind'] == 'text')
-    line = next(each for each in text.split('\n') if 'Step 2' in each and 'Shock Window' in each)
+    line = next(each for each in text.split('\n') if 'Step 2' in each and 'Mark Shock' in each)
     assert f'changed `{COPY}`' in line and ' made ' not in line, line
     assert '| Stop | 3.25 s |' in text

@@ -13788,7 +13788,13 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free",
+                "envelope"
+              ]
             },
             {
               "name": "confidence",
@@ -13798,7 +13804,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -13807,7 +13818,11 @@
               "default": 2.0,
               "min": 0.0,
               "max": 20.0,
-              "step": 0.1
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
             },
             {
               "name": "sigma_db",
@@ -13819,6 +13834,11 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -13887,7 +13907,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest stated at Screen, else the band the sources share",
+              "label": "From (0: the lowest stated at Screen, else the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -13897,7 +13917,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the sources share",
+              "label": "To (0: the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -14706,7 +14726,7 @@
             },
             {
               "name": "duration",
-              "label": "Duration, 0 for none",
+              "label": "Duration (0: none)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -14722,7 +14742,7 @@
             },
             {
               "name": "test_record",
-              "label": "Against record, 0 for no test",
+              "label": "Against record (0: no test)",
               "type": "integer",
               "default": 0,
               "min": 0,
@@ -14730,7 +14750,7 @@
             },
             {
               "name": "test_duration",
-              "label": "Test duration, 0 for none",
+              "label": "Test duration (0: none)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -14749,7 +14769,7 @@
         },
         {
           "id": "project.drive_prediction",
-          "title": "Drive Prediction",
+          "title": "Predict Drive",
           "summary": "The drives a specification asks for through an FRF's regularized inverse, the response they make, and what they ask of the amplifiers and shakers.",
           "params": [
             {
@@ -14799,7 +14819,11 @@
               "default": 0.01,
               "min": 0.0001,
               "max": 0.5,
-              "step": 0.005
+              "step": 0.005,
+              "shown_with": [
+                "method",
+                "truncated"
+              ]
             },
             {
               "name": "weight",
@@ -14808,7 +14832,11 @@
               "default": 0.001,
               "min": 1e-6,
               "max": 1.0,
-              "step": 0.001
+              "step": 0.001,
+              "shown_with": [
+                "method",
+                "tikhonov"
+              ]
             },
             {
               "name": "duration",
@@ -14822,7 +14850,7 @@
             },
             {
               "name": "drive_limit",
-              "label": "Drive limit, 0 for none",
+              "label": "Drive limit (0: none)",
               "type": "number",
               "default": 0.0,
               "min": 0.0,
@@ -14831,7 +14859,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke, 0 for none",
+              "label": "Stroke (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -14842,7 +14870,7 @@
             },
             {
               "name": "velocity",
-              "label": "Velocity, 0 for none",
+              "label": "Velocity (0: none)",
               "type": "number",
               "unit": "in/s",
               "default": 0.0,
@@ -14853,7 +14881,7 @@
             },
             {
               "name": "force",
-              "label": "Force, 0 for none",
+              "label": "Force (0: none)",
               "type": "number",
               "unit": "lbf",
               "default": 0.0,
@@ -14864,7 +14892,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, 0 for none",
+              "label": "Moving mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -14875,7 +14903,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass, 0 for none",
+              "label": "Body mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -14886,7 +14914,7 @@
             },
             {
               "name": "response",
-              "label": "Response drawn, 0 for the first control channel",
+              "label": "Response drawn (0: the first control channel)",
               "type": "integer",
               "default": 0,
               "min": 0,
@@ -14896,7 +14924,7 @@
         },
         {
           "id": "project.notch_prediction",
-          "title": "Notch Prediction",
+          "title": "Predict Notch",
           "summary": "Where each limit channel would exceed its profile at full level, from a transmissibility from the control channel, and the notch the controller would cut in the control to hold it there.",
           "params": [
             {
@@ -15619,7 +15647,7 @@
         },
         {
           "id": "project.set_shock",
-          "title": "Shock Window",
+          "title": "Mark Shock",
           "summary": "One shock window typed by its start and stop on the record's clock, or dragged on the plot, held off its neighbors; one past the last adds a window.",
           "params": [
             {
@@ -15877,7 +15905,7 @@
             },
             {
               "name": "acceleration",
-              "label": "Acceleration, 0 for none",
+              "label": "Acceleration (0: none)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -15888,7 +15916,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke, 0 for none",
+              "label": "Stroke (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -15899,7 +15927,7 @@
             },
             {
               "name": "velocity",
-              "label": "Velocity, 0 for none",
+              "label": "Velocity (0: none)",
               "type": "number",
               "unit": "in/s",
               "default": 0.0,
@@ -15910,7 +15938,7 @@
             },
             {
               "name": "force",
-              "label": "Force, 0 for none",
+              "label": "Force (0: none)",
               "type": "number",
               "unit": "lbf",
               "default": 0.0,
@@ -15921,7 +15949,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, 0 for none",
+              "label": "Moving mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -15932,7 +15960,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass, 0 for none",
+              "label": "Body mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -15959,7 +15987,7 @@
             },
             {
               "name": "duration",
-              "label": "Duration, 0 for the test's own time",
+              "label": "Duration (0: the test's own time)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -15969,21 +15997,21 @@
             },
             {
               "name": "tones",
-              "label": "Tones, blank for those made with it",
+              "label": "Tones (blank: those made with it)",
               "type": "enum",
               "default": "",
               "options_from": "objects:sine_sweep_specification"
             },
             {
               "name": "frf",
-              "label": "FRF from the drives, blank for none",
+              "label": "FRF from the drives (blank: none)",
               "type": "enum",
               "default": "",
               "options_from": "objects:frf"
             },
             {
               "name": "drive_limit",
-              "label": "Peak drive limit, 0 for none",
+              "label": "Peak drive limit (0: none)",
               "type": "number",
               "default": 0.0,
               "min": 0.0,
@@ -16000,14 +16028,14 @@
             },
             {
               "name": "transmissibility",
-              "label": "Transmissibility, blank for none",
+              "label": "Transmissibility (blank: none)",
               "type": "enum",
               "default": "",
               "options_from": "objects:frf"
             },
             {
               "name": "profiles",
-              "label": "Limit profiles, blank for the specification's own",
+              "label": "Limit profiles (blank: the specification's own)",
               "type": "enum",
               "default": "",
               "options_from": "objects:specification|psd"
@@ -16049,7 +16077,7 @@
             },
             {
               "name": "channel",
-              "label": "Channel, blank where all agree",
+              "label": "Channel (blank: where all agree)",
               "type": "string",
               "default": ""
             }
@@ -16083,7 +16111,7 @@
             },
             {
               "name": "channel",
-              "label": "Channel, blank where all agree",
+              "label": "Channel (blank: where all agree)",
               "type": "string",
               "default": ""
             }
@@ -16117,7 +16145,7 @@
             },
             {
               "name": "channel",
-              "label": "Channel, blank where all agree",
+              "label": "Channel (blank: where all agree)",
               "type": "string",
               "default": ""
             }
@@ -16201,11 +16229,11 @@
               "options": [
                 {
                   "value": "g",
-                  "label": "g"
+                  "label": "In g"
                 },
                 {
                   "value": "m/s^2",
-                  "label": "m/s²"
+                  "label": "In m/s²"
                 }
               ]
             }
@@ -16239,14 +16267,14 @@
             },
             {
               "name": "tones",
-              "label": "Tones, blank for those made with it",
+              "label": "Tones (blank: those made with it)",
               "type": "enum",
               "default": "",
               "options_from": "objects:sine_sweep_specification"
             },
             {
               "name": "channel",
-              "label": "Channel, blank where all agree",
+              "label": "Channel (blank: where all agree)",
               "type": "string",
               "default": ""
             }
@@ -16280,7 +16308,7 @@
             },
             {
               "name": "rate_hz",
-              "label": "Module's sample rate, 0 to keep the specification's lines",
+              "label": "Module's sample rate (0: the specification's lines)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -16289,7 +16317,7 @@
             },
             {
               "name": "frame_points",
-              "label": "Module's frame, 0 to keep the specification's lines",
+              "label": "Module's frame (0: the specification's lines)",
               "type": "integer",
               "unit": "samples",
               "default": 0,
@@ -16382,14 +16410,14 @@
             },
             {
               "name": "tones",
-              "label": "Tones, blank for those made with it",
+              "label": "Tones (blank: those made with it)",
               "type": "enum",
               "default": "",
               "options_from": "objects:sine_sweep_specification"
             },
             {
               "name": "rate_hz",
-              "label": "Module's sample rate, 0 to keep the specification's lines",
+              "label": "Module's sample rate (0: the specification's lines)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -16398,7 +16426,7 @@
             },
             {
               "name": "frame_points",
-              "label": "Module's frame, 0 to keep the specification's lines",
+              "label": "Module's frame (0: the specification's lines)",
               "type": "integer",
               "unit": "samples",
               "default": 0,
@@ -16441,11 +16469,11 @@
               "options": [
                 {
                   "value": "g",
-                  "label": "g"
+                  "label": "In g"
                 },
                 {
                   "value": "m/s^2",
-                  "label": "m/s²"
+                  "label": "In m/s²"
                 }
               ]
             }
@@ -16607,7 +16635,7 @@
             },
             {
               "name": "service_seconds",
-              "label": "Time in service, 0 for what the environment records",
+              "label": "Time in service (0: what the environment records)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -17103,7 +17131,7 @@
             },
             {
               "name": "coherence",
-              "label": "Coherence of every pair (0 to 1)",
+              "label": "Coherence of every pair, 0 to 1",
               "type": "number",
               "default": 0.0,
               "min": 0.0,
@@ -17388,17 +17416,17 @@
             },
             {
               "name": "rotations",
-              "label": "Rotations in",
+              "label": "Rotations",
               "type": "enum",
               "default": "sensor",
               "options": [
                 {
                   "value": "sensor",
-                  "label": "g per meter"
+                  "label": "In g per meter"
                 },
                 {
                   "value": "rad/s**2",
-                  "label": "rad/s²"
+                  "label": "In rad/s²"
                 }
               ]
             },
@@ -17484,7 +17512,7 @@
             },
             {
               "name": "service_seconds",
-              "label": "Time in service, 0 for what the environment records",
+              "label": "Time in service (0: what the environment records)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -17981,7 +18009,7 @@
             },
             {
               "name": "drive_limit",
-              "label": "Peak drive limit, 0 for none",
+              "label": "Peak drive limit (0: none)",
               "type": "number",
               "default": 0.0,
               "min": 0.0,
@@ -17998,7 +18026,7 @@
             },
             {
               "name": "duration",
-              "label": "Duration, 0 for the test's own time",
+              "label": "Duration (0: the test's own time)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -18131,14 +18159,14 @@
             },
             {
               "name": "events",
-              "label": "Events, a line each; blank for all",
+              "label": "Events, a line each (blank: all)",
               "type": "string",
               "default": "",
               "multiline": true
             },
             {
               "name": "spectra",
-              "label": "Their spectra, a line each; blank for the reduced ones",
+              "label": "Their spectra, a line each (blank: the reduced ones)",
               "type": "string",
               "default": "",
               "required_when": "an event has several spectra to choose from",
@@ -18198,7 +18226,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the band the spectra share",
+              "label": "From (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18208,7 +18236,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the spectra share",
+              "label": "To (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18287,14 +18315,14 @@
             },
             {
               "name": "events",
-              "label": "Events, a line each; blank for all",
+              "label": "Events, a line each (blank: all)",
               "type": "string",
               "default": "",
               "multiline": true
             },
             {
               "name": "spectra",
-              "label": "Their spectra, a line each; blank for the reduced ones",
+              "label": "Their spectra, a line each (blank: the reduced ones)",
               "type": "string",
               "default": "",
               "required_when": "an event has several spectra to choose from",
@@ -18354,7 +18382,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the band the spectra share",
+              "label": "From (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18364,7 +18392,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the spectra share",
+              "label": "To (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18545,7 +18573,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the band the spectra share",
+              "label": "From (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18555,7 +18583,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the spectra share",
+              "label": "To (0: the band the spectra share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18866,7 +18894,13 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free",
+                "envelope"
+              ]
             },
             {
               "name": "confidence",
@@ -18876,7 +18910,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -18916,6 +18955,14 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "P95/50",
+                "P99/90",
+                "P99/50",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -18937,7 +18984,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest stated at Screen, else the band the sources share",
+              "label": "From (0: the lowest stated at Screen, else the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -18947,7 +18994,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the sources share",
+              "label": "To (0: the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19005,7 +19052,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the limit's first line",
+              "label": "From (0: the limit's first line)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19015,7 +19062,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the limit's last line",
+              "label": "To (0: the limit's last line)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19487,7 +19534,7 @@
             },
             {
               "name": "before",
-              "label": "Against, blank for the revision before it",
+              "label": "Against (blank: the revision before it)",
               "type": "enum",
               "default": "",
               "options_from": "objects:specification|shock_specification|transient_specification|sine_sweep_specification",
@@ -19747,7 +19794,7 @@
             },
             {
               "name": "corner_hz",
-              "label": "High-pass corner, 0 for the one suggested",
+              "label": "High-pass corner (0: the one suggested)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19903,7 +19950,7 @@
             },
             {
               "name": "frame_s",
-              "label": "Frame length, 0 for the record's own",
+              "label": "Frame length (0: the record's own)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -19982,7 +20029,7 @@
             },
             {
               "name": "low_hz",
-              "label": "Shock from, 0 for the longest cycle held",
+              "label": "Shock from (0: the longest cycle held)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -19994,7 +20041,7 @@
             },
             {
               "name": "high_hz",
-              "label": "Shock to, 0 for a tenth of the rate",
+              "label": "Shock to (0: a tenth of the rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20026,14 +20073,14 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
             },
             {
               "name": "rise_db",
-              "label": "Threshold over the background, 0 for the rule's",
+              "label": "Threshold over the background (0: the rule's)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -20044,7 +20091,7 @@
             },
             {
               "name": "threshold",
-              "label": "Or the threshold as an rms level, 0 for none",
+              "label": "Or the threshold as an rms level (0: none)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20055,7 +20102,7 @@
             },
             {
               "name": "floor",
-              "label": "Background rms, 0 to read it from the record",
+              "label": "Background rms (0: read from the record)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20126,7 +20173,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20163,14 +20210,14 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
             },
             {
               "name": "rise_db",
-              "label": "Threshold over the background, 0 for the rule's",
+              "label": "Threshold over the background (0: the rule's)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -20181,7 +20228,7 @@
             },
             {
               "name": "threshold",
-              "label": "Or the threshold as an rms level, 0 for none",
+              "label": "Or the threshold as an rms level (0: none)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20192,7 +20239,7 @@
             },
             {
               "name": "floor",
-              "label": "Background rms, 0 to read it from the record",
+              "label": "Background rms (0: read from the record)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20263,7 +20310,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20338,7 +20385,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -20354,7 +20401,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest the events hold",
+              "label": "From (0: the lowest the events hold)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20364,7 +20411,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for a tenth of the sample rate",
+              "label": "To (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20380,7 +20427,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20391,7 +20438,7 @@
             },
             {
               "name": "known_change",
-              "label": "Velocity change the event had, blank for none",
+              "label": "Velocity change the event had (blank: none)",
               "type": "string",
               "unit": "in/s",
               "default": "",
@@ -20428,7 +20475,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -20459,7 +20506,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest the events hold",
+              "label": "From (0: the lowest the events hold)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20469,7 +20516,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for a tenth of the sample rate",
+              "label": "To (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20485,7 +20532,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20496,7 +20543,7 @@
             },
             {
               "name": "known_change",
-              "label": "Velocity change the event had, blank for none",
+              "label": "Velocity change the event had (blank: none)",
               "type": "string",
               "unit": "in/s",
               "default": "",
@@ -20559,7 +20606,7 @@
             },
             {
               "name": "high_pass",
-              "label": "High-pass at, 0 for none",
+              "label": "High-pass at (0: none)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20569,7 +20616,7 @@
             },
             {
               "name": "highest",
-              "label": "Highest SRS frequency, 0 for a tenth of the sample rate",
+              "label": "Highest SRS frequency (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20612,7 +20659,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -20643,7 +20690,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest the events hold",
+              "label": "From (0: the lowest the events hold)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20653,7 +20700,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for a tenth of the sample rate",
+              "label": "To (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20669,7 +20716,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20680,7 +20727,7 @@
             },
             {
               "name": "known_change",
-              "label": "Velocity change the event had, blank for none",
+              "label": "Velocity change the event had (blank: none)",
               "type": "string",
               "unit": "in/s",
               "default": "",
@@ -20737,7 +20784,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -20768,7 +20815,7 @@
             },
             {
               "name": "low",
-              "label": "From, 0 for the lowest the events hold",
+              "label": "From (0: the lowest the events hold)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20778,7 +20825,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for a tenth of the sample rate",
+              "label": "To (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20794,7 +20841,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -20805,7 +20852,7 @@
             },
             {
               "name": "known_change",
-              "label": "Velocity change the event had, blank for none",
+              "label": "Velocity change the event had (blank: none)",
               "type": "string",
               "unit": "in/s",
               "default": "",
@@ -20876,7 +20923,13 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free",
+                "envelope"
+              ]
             },
             {
               "name": "confidence",
@@ -20886,7 +20939,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -20895,7 +20953,11 @@
               "default": 2.0,
               "min": 0.0,
               "max": 20.0,
-              "step": 0.1
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
             },
             {
               "name": "sigma_db",
@@ -20907,6 +20969,11 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -20944,7 +21011,7 @@
             },
             {
               "name": "band_low",
-              "label": "Limit from, 0 for the widest valid band",
+              "label": "Limit from (0: the widest valid band)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -20954,7 +21021,7 @@
             },
             {
               "name": "band_high",
-              "label": "Limit to, 0 for the widest valid band",
+              "label": "Limit to (0: the widest valid band)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21060,7 +21127,7 @@
             },
             {
               "name": "band_low",
-              "label": "Band the profile covers, from; 0 for the limit's",
+              "label": "Band the profile covers, from (0: the limit's)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21070,7 +21137,7 @@
             },
             {
               "name": "band_high",
-              "label": "Band the profile covers, to; 0 for the limit's",
+              "label": "Band the profile covers, to (0: the limit's)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21119,7 +21186,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF, blank for the channels' one",
+              "label": "Written at DOF (blank: the channels' one)",
               "type": "string",
               "default": "",
               "required_when": "the limit is of more than one channel",
@@ -21127,7 +21194,7 @@
             },
             {
               "name": "shocks",
-              "label": "Shocks to run on each axis, 0 not stated",
+              "label": "Shocks to run on each axis (0: not stated)",
               "type": "integer",
               "default": 0,
               "min": 0,
@@ -21186,7 +21253,7 @@
             },
             {
               "name": "shocks",
-              "label": "Shocks to run on each axis, 0 not stated",
+              "label": "Shocks to run on each axis (0: not stated)",
               "type": "integer",
               "default": 0,
               "min": 0,
@@ -21259,7 +21326,7 @@
             },
             {
               "name": "sample_rate",
-              "label": "Sample rate, 0 for the one suggested",
+              "label": "Sample rate (0: the one suggested)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21278,7 +21345,7 @@
             },
             {
               "name": "duration",
-              "label": "Effective duration of the data, 0 for the events' median",
+              "label": "Effective duration of the data (0: the events' median)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -21325,7 +21392,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke, 0 for none",
+              "label": "Stroke (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -21336,7 +21403,7 @@
             },
             {
               "name": "velocity",
-              "label": "Velocity, 0 for none",
+              "label": "Velocity (0: none)",
               "type": "number",
               "unit": "in/s",
               "default": 0.0,
@@ -21347,7 +21414,7 @@
             },
             {
               "name": "force",
-              "label": "Force, 0 for none",
+              "label": "Force (0: none)",
               "type": "number",
               "unit": "lbf",
               "default": 0.0,
@@ -21358,7 +21425,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass, 0 for none",
+              "label": "Moving mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -21369,7 +21436,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass, 0 for none",
+              "label": "Body mass (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -21380,7 +21447,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "specification.dofs"
@@ -21424,7 +21491,7 @@
             },
             {
               "name": "dofs",
-              "label": "Channels, blank for all",
+              "label": "Channels (blank: all)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"
@@ -21442,7 +21509,7 @@
             },
             {
               "name": "high_pass",
-              "label": "High-pass at, 0 for none",
+              "label": "High-pass at (0: none)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21452,7 +21519,7 @@
             },
             {
               "name": "highest",
-              "label": "Highest SRS frequency, 0 for a tenth of the sample rate",
+              "label": "Highest SRS frequency (0: a tenth of the sample rate)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21462,7 +21529,7 @@
             },
             {
               "name": "full_scale",
-              "label": "Range where the channel table states none, 0 for not known",
+              "label": "Range where the channel table states none (0: not known)",
               "type": "number",
               "unit": "g",
               "default": 0.0,
@@ -21473,7 +21540,7 @@
             },
             {
               "name": "known_change",
-              "label": "Velocity change the event had, blank for none",
+              "label": "Velocity change the event had (blank: none)",
               "type": "string",
               "unit": "in/s",
               "default": "",
@@ -21565,7 +21632,13 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free",
+                "envelope"
+              ]
             },
             {
               "name": "confidence",
@@ -21575,7 +21648,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -21584,7 +21662,11 @@
               "default": 2.0,
               "min": 0.0,
               "max": 20.0,
-              "step": 0.1
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
             },
             {
               "name": "sigma_db",
@@ -21596,6 +21678,11 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
@@ -21617,7 +21704,7 @@
             },
             {
               "name": "band_low",
-              "label": "Limit from, 0 for the band every source covers",
+              "label": "Limit from (0: the band every source covers)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21627,7 +21714,7 @@
             },
             {
               "name": "band_high",
-              "label": "Limit to, 0 for the band every source covers",
+              "label": "Limit to (0: the band every source covers)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -21637,7 +21724,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF, blank for the source's",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the source is of more than one channel",
@@ -21713,7 +21800,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF, blank for the source's",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the source is of more than one channel",
@@ -21809,7 +21896,7 @@
             },
             {
               "name": "channel",
-              "label": "Limited channel, blank for the only one",
+              "label": "Limited channel (blank: the only one)",
               "type": "string",
               "default": "",
               "shown_with": [
@@ -21952,7 +22039,7 @@
             },
             {
               "name": "sweeps",
-              "label": "Sweeps at full level, up and back is 2, 0 not stated",
+              "label": "Sweeps at full level, up and back is 2 (0: not stated)",
               "type": "integer",
               "default": 0,
               "min": 0,
@@ -21961,7 +22048,7 @@
             },
             {
               "name": "alarm_db",
-              "label": "Tolerance, alarm either way, 0 not stated",
+              "label": "Tolerance, alarm either way (0: not stated)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -21972,7 +22059,7 @@
             },
             {
               "name": "abort_db",
-              "label": "Tolerance, abort either way, 0 not stated",
+              "label": "Tolerance, abort either way (0: not stated)",
               "type": "number",
               "unit": "dB",
               "default": 0.0,
@@ -21983,7 +22070,7 @@
             },
             {
               "name": "frequency_percent",
-              "label": "Tolerance on frequency, either way, 0 not stated",
+              "label": "Tolerance on frequency, either way (0: not stated)",
               "type": "number",
               "unit": "%",
               "default": 0.0,
@@ -21994,7 +22081,7 @@
             },
             {
               "name": "frequency_hz",
-              "label": "Or this much, where it is wider, 0 for none",
+              "label": "Or this much, where it is wider (0: none)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -22005,7 +22092,7 @@
             },
             {
               "name": "article_q",
-              "label": "Highest Q of the test article, 0 not known",
+              "label": "Highest Q of the test article (0: not known)",
               "type": "number",
               "default": 0.0,
               "min": 0.0,
@@ -22014,7 +22101,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF, blank for the source's",
+              "label": "Written at DOF (blank: the source's)",
               "type": "string",
               "default": "",
               "required_when": "the source is of more than one channel",
@@ -22050,7 +22137,7 @@
             },
             {
               "name": "channel",
-              "label": "Channel, blank for the only one",
+              "label": "Channel (blank: the only one)",
               "type": "string",
               "default": ""
             },
@@ -22102,7 +22189,7 @@
             },
             {
               "name": "onset_s",
-              "label": "Begins at, 0 to find it",
+              "label": "Begins at (0: found in the record)",
               "type": "number",
               "unit": "s",
               "default": 0.0,
@@ -22123,7 +22210,7 @@
             },
             {
               "name": "fixed",
-              "label": "Fixed band, 0 for the proportional one",
+              "label": "Fixed band (0: the proportional one)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -23983,7 +24070,7 @@
             },
             {
               "name": "tones",
-              "label": "Sines, blank for those lifted last",
+              "label": "Sines (blank: those lifted last)",
               "type": "enum",
               "default": "",
               "options_from": "objects:sine_sweep_specification"
@@ -24310,7 +24397,13 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.01,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free",
+                "envelope"
+              ]
             },
             {
               "name": "confidence",
@@ -24320,7 +24413,12 @@
               "min": 0.5,
               "max": 0.999,
               "step": 0.05,
-              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
             },
             {
               "name": "k",
@@ -24329,7 +24427,11 @@
               "default": 2.0,
               "min": 0.0,
               "max": 20.0,
-              "step": 0.1
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
             },
             {
               "name": "sigma_db",
@@ -24341,11 +24443,16 @@
               "max": 30.0,
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
               "required_when": "a tolerance limit rests on one record"
             },
             {
               "name": "low",
-              "label": "From, 0 for the band the sources share",
+              "label": "From (0: the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -24355,7 +24462,7 @@
             },
             {
               "name": "high",
-              "label": "To, 0 for the band the sources share",
+              "label": "To (0: the band the sources share)",
               "type": "number",
               "unit": "Hz",
               "default": 0.0,
@@ -24469,7 +24576,7 @@
               "options": [
                 {
                   "value": 1,
-                  "label": "full octave"
+                  "label": "Full octave"
                 },
                 {
                   "value": 2,

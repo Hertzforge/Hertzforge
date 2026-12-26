@@ -2047,7 +2047,7 @@ OPERATIONS = all_whole((
                 'its range; a range no wider than the one stated is a fixed tone in its middle. '
                 + IN_PHASE,
         params=(Param('floor', 'Shaped floor', 'enum', options_from='objects:specification'),
-                Param('tones', 'Sines, blank for those lifted last', 'enum', default='',
+                Param('tones', 'Sines (blank: those lifted last)', 'enum', default='',
                       options_from='objects:sine_sweep_specification'),
                 Param('narrowbands', 'Narrow bands of', 'enum', default='',
                       options_from='objects:specification'),

@@ -119,7 +119,7 @@ def carried(project: Any, params: Any, op_id: str, fields: Sequence[Param],
             continue
         if step['chosen'].get(param.name, {}).get('by') == 'default':
             continue                     # filled in from the data of that step, and told by nobody
-        if param.shown_with and {**params, **values}[param.shown_with[0]] != param.shown_with[1]:
+        if param.shown_with and {**params, **values}[param.shown_with[0]] not in param.shown_with[1:]:
             continue
         values[param.name] = held
         out.chosen[param.name] = step['chosen'][param.name]

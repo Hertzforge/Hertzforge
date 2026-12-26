@@ -7,7 +7,7 @@ fatigue damage spectra of a record; the drives a specification asks for
 through an FRF; the notch a set of limit channels would cut; and the
 conditioning and realizability of a matrix.
 
-Generate Signal, SRS Synthesis, Compute Modal Responses and Synthesize
+Generate Signal, Synthesize to an SRS, Compute Modal Responses and Synthesize
 Modal FRFs add an object, and draw what they added; the others are
 readings of objects that exist and add nothing. Every number is the
 core's: `core.signals`, `core.shock_synthesis`, `core.modal_response`,
@@ -62,35 +62,54 @@ KIND = Param('kind', 'Kind', 'enum', default='random', options=tuple(
     Option(key, label) for key, label in (
         ('random', 'Random'), ('burst', 'Burst random'), ('periodic', 'Periodic random'),
         ('impulse', 'Impulse'), ('pulse', 'Classical pulse'), ('sine', 'Sine'))))
-SAMPLE_RATE = Param('sample_rate', 'Sample rate, 0 for the one suggested', 'number',
+SAMPLE_RATE = Param('sample_rate', 'Sample rate (0: the one suggested)', 'number',
                     default=0.0, unit='Hz', min=0.0, step=1024.0)
-DURATION = Param('duration', 'Duration', 'number', default=10.0, unit='s', min=0.001, step=1.0)
-FRAME = Param('frame_length', 'Frame, 0 for automatic', 'integer', default=0, min=0,
-              step=1024, unit='samples')
-SEED = Param('seed', 'Seed, 0 to draw one', 'integer', default=0, min=0, step=1)
-CROSS_TERMS = Param('correlated', 'Cross terms', 'boolean', default=True)
-BURSTS = Param('bursts', 'Bursts', 'integer', default=10, min=1, step=1)
-BURST = Param('burst', 'On', 'number', default=50.0, unit='%', min=1.0, max=100.0, step=5.0)
-TAPER = Param('taper', 'Taper', 'number', default=5.0, unit='%', min=0.0, max=49.0, step=1.0)
-PERIODS = Param('periods', 'Periods', 'integer', default=10, min=1, step=1)
-REPEATS = Param('repeats', 'Periods per realization, 0 for all', 'integer', default=0, min=0,
-                step=1)
-BAND_LOW = Param('low', 'From', 'number', default=20.0, unit='Hz', min=0.001, step=10.0)
-BAND_HIGH = Param('high', 'To', 'number', default=2000.0, unit='Hz', min=0.001, step=10.0)
+DURATION = Param('duration', 'Duration', 'number', default=10.0, unit='s', min=0.001, step=1.0,
+                 shown_with=('kind', 'random', 'impulse', 'pulse'))
+FRAME = Param('frame_length', 'Frame (0: automatic)', 'integer', default=0, min=0,
+              step=1024, unit='samples',
+              shown_with=('kind', 'random', 'burst', 'periodic'))
+SEED = Param('seed', 'Seed (0: drawn)', 'integer', default=0, min=0, step=1,
+             shown_with=('kind', 'random', 'burst', 'periodic'))
+CROSS_TERMS = Param('correlated', 'Cross terms', 'boolean', default=True,
+                    shown_with=('kind', 'random', 'burst', 'periodic'))
+BURSTS = Param('bursts', 'Bursts', 'integer', default=10, min=1, step=1,
+               shown_with=('kind', 'burst'))
+BURST = Param('burst', 'On', 'number', default=50.0, unit='%', min=1.0, max=100.0, step=5.0,
+              shown_with=('kind', 'burst'))
+TAPER = Param('taper', 'Taper', 'number', default=5.0, unit='%', min=0.0, max=49.0, step=1.0,
+              shown_with=('kind', 'burst'))
+PERIODS = Param('periods', 'Periods', 'integer', default=10, min=1, step=1,
+                shown_with=('kind', 'periodic'))
+REPEATS = Param('repeats', 'Periods per realization (0: all)', 'integer', default=0, min=0,
+                step=1,
+                shown_with=('kind', 'periodic'))
+BAND_LOW = Param('low', 'From', 'number', default=20.0, unit='Hz', min=0.001, step=10.0,
+                 shown_with=('kind', 'random', 'burst', 'periodic'))
+BAND_HIGH = Param('high', 'To', 'number', default=2000.0, unit='Hz', min=0.001, step=10.0,
+                  shown_with=('kind', 'random', 'burst', 'periodic'))
 LEVEL = Param('level', "Level, in the channels' unit squared per Hz", 'number', default=1.0,
-              min=0.0, step=0.1)
-STARTS = Param('at', 'Starts', 'number', default=0.0, unit='s', min=0.0, step=0.01)
-PEAK = Param('peak', "Peak, in the channels' unit", 'number', default=1.0, step=0.1)
+              min=0.0, step=0.1,
+              shown_with=('kind', 'random', 'burst', 'periodic'))
+STARTS = Param('at', 'Starts', 'number', default=0.0, unit='s', min=0.0, step=0.01,
+               shown_with=('kind', 'impulse', 'pulse'))
+PEAK = Param('peak', "Peak, in the channels' unit", 'number', default=1.0, step=0.1,
+             shown_with=('kind', 'impulse', 'pulse'))
 WIDTH = Param('width', 'Impulse width', 'number', default=0.001, unit='s', min=1e-6,
-              step=0.0005)
+              step=0.0005,
+              shown_with=('kind', 'impulse'))
 SHAPE = Param('shape', 'Pulse shape', 'enum', default='half-sine', options=(
     Option('half-sine', 'Half-sine'), Option('sawtooth', 'Sawtooth'),
-    Option('trapezoid', 'Trapezoid')))
+    Option('trapezoid', 'Trapezoid')),
+              shown_with=('kind', 'pulse'))
 PULSE = Param('pulse_duration', 'Pulse duration', 'number', default=0.011, unit='s',
-              min=1e-6, step=0.001)
-EDGE = Param('edge', EDGE_WORDS, 'number', default=0.0, unit='s', min=0.0, step=0.001)
-TONE = Param('tone', 'Tone', 'integer', default=1, min=1, step=1)
-DOFS = Param('dofs', 'DOFs, blank for all', 'string', default='')
+              min=1e-6, step=0.001,
+              shown_with=('kind', 'pulse'))
+EDGE = Param('edge', EDGE_WORDS, 'number', default=0.0, unit='s', min=0.0, step=0.001,
+             shown_with=('kind', 'pulse'))
+TONE = Param('tone', 'Tone', 'integer', default=1, min=1, step=1,
+             shown_with=('kind', 'sine'))
+DOFS = Param('dofs', 'DOFs (blank: all)', 'string', default='')
 
 
 def _settings(source: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -218,15 +237,15 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
     return [*views, v.reading(f'Generate Signal from {name}', rows)]
 
 
-# ---- SRS Synthesis ------------------------------------------------------------------
+# ---- Synthesize to an SRS ------------------------------------------------------------------
 
 REQUIREMENT = Param('requirement', 'Shock specification', 'enum',
                     options_from='objects:shock_specification')
-SYNTHESIS_RATE = Param('sample_rate', 'Sample rate, 0 for the one suggested', 'number',
+SYNTHESIS_RATE = Param('sample_rate', 'Sample rate (0: the one suggested)', 'number',
                        default=0.0, unit='Hz', min=0.0, step=1024.0)
 HALF_CYCLES = Param('half_cycles', 'Half cycles, at least', 'integer', default=5, min=3,
                     max=15, step=2)
-HELD = Param('held_duration', 'Hold an effective duration, 0 for none', 'number', default=0.0,
+HELD = Param('held_duration', 'Hold an effective duration (0: none)', 'number', default=0.0,
              unit='s', min=0.0, step=0.001)
 HELD_LOW = Param('duration_low', 'Duration held, at least', 'number', default=80.0, unit='%',
                  min=1.0, max=1000.0, step=5.0)
@@ -343,8 +362,8 @@ SHAPES = Param('shapes', 'Shape set', 'enum', options_from='objects:shape_set')
 QUANTITY = Param('response', 'Response', 'enum', default='acceleration', options=(
     Option('displacement', 'Displacement'), Option('velocity', 'Velocity'),
     Option('acceleration', 'Acceleration')))
-MODES = Param('modes', 'Modes, blank for all', 'string', default='')
-FORCE_RECORDS = Param('records', 'Force records, blank for all', 'string', default='')
+MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
+FORCE_RECORDS = Param('records', 'Force records (blank: all)', 'string', default='')
 
 
 def compute_modal_responses(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -609,12 +628,12 @@ EXPONENT = Param('b', 'Exponent b', 'number', default=7.5, min=2.0, max=25.0, st
 FATIGUE_Q = Param('q', 'Q', 'number', default=10.0, min=1.0, max=500.0, step=1.0)
 METHOD = Param('method', 'Reading of a spectrum', 'enum', default='narrowband', options=(
     Option('narrowband', 'Narrowband'), Option('rice', 'Rice'), Option('dirlik', 'Dirlik')))
-FIELD_DURATION = Param('duration', 'Duration, 0 for none', 'number', default=0.0, unit='s',
+FIELD_DURATION = Param('duration', 'Duration (0: none)', 'number', default=0.0, unit='s',
                        min=0.0, step=60.0)
 TEST = Param('test', 'Against', 'enum', options_from=ACCELERATION)
-TEST_RECORD = Param('test_record', 'Against record, 0 for no test', 'integer', default=0,
+TEST_RECORD = Param('test_record', 'Against record (0: no test)', 'integer', default=0,
                     min=0, step=1)
-TEST_DURATION = Param('test_duration', 'Test duration, 0 for none', 'number', default=0.0,
+TEST_DURATION = Param('test_duration', 'Test duration (0: none)', 'number', default=0.0,
                       unit='s', min=0.0, step=60.0)
 #: the exaggeration factors the rule's line is drawn over, on the ASD
 FACTORS = (0.5, 8.0)
@@ -750,22 +769,24 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     return [ers, fds, rule, v.reading(f'Fatigue of {name}, {field.label}', rows)]
 
 
-# ---- Drive Prediction ---------------------------------------------------------------
+# ---- Predict Drive ---------------------------------------------------------------
 
 PLANT = Param('frf', 'FRF', 'enum', options_from='objects:frf')
 TARGET = Param('specification', 'Specification', 'enum', options_from='objects:specification')
 INVERSE = Param('method', 'Inverse', 'enum', default='truncated', options=(
     Option('truncated', 'Truncated SVD'), Option('tikhonov', 'Tikhonov')))
 TOLERANCE = Param('tolerance', 'Tolerance', 'number', default=0.01, min=0.0001, max=0.5,
-                  step=0.005)
+                  step=0.005,
+                  shown_with=('method', 'truncated'))
 WEIGHT = Param('weight', 'Tikhonov weight', 'number', default=0.001, min=1e-6, max=1.0,
-               step=0.001)
+               step=0.001,
+               shown_with=('method', 'tikhonov'))
 RUN = Param('duration', 'Duration', 'number', default=60.0, unit='s', min=1.0, step=10.0)
-DRIVE_LIMIT = Param('drive_limit', 'Drive limit, 0 for none', 'number', default=0.0, min=0.0,
+DRIVE_LIMIT = Param('drive_limit', 'Drive limit (0: none)', 'number', default=0.0, min=0.0,
                     step=1.0, reads=(
                         'a bare number is in V for a drive that is a voltage; a force is typed '
                         'with its unit where the project does not display newtons, "50 lbf"'))
-RESPONSE = Param('response', 'Response drawn, 0 for the first control channel', 'integer',
+RESPONSE = Param('response', 'Response drawn (0: the first control channel)', 'integer',
                  default=0, min=0, step=1)
 
 
@@ -849,7 +870,7 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     return [top, middle, v.reading(f'Drive prediction: {spec_name} through {frf_name}', rows)]
 
 
-# ---- Notch Prediction ---------------------------------------------------------------
+# ---- Predict Notch ---------------------------------------------------------------
 
 TRANSMISSIBILITY = Param('frf', 'Transmissibility', 'enum', options_from='objects:frf')
 PROFILES = Param('profiles', 'Limit profiles, the specification for its own', 'enum',
@@ -925,7 +946,7 @@ def notch_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
 
 MATRIX = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd|specification')
 CPSD = Param('data', 'CPSD', 'enum', options_from='objects:psd|specification')
-AT = Param('frequency', 'At, 0 for the first line flagged', 'number', default=0.0, unit='Hz',
+AT = Param('frequency', 'At (0: the first line flagged)', 'number', default=0.0, unit='Hz',
            min=0.0, step=1.0)
 
 
@@ -1076,15 +1097,14 @@ OPERATIONS = (
         id='project.generate_signal', title='Generate Signal', workspace='signals',
         summary='A signal made from a spectrum, a sine specification or a channel table\'s '
                 'reference channels, added beside its source: random, burst random, '
-                'periodic random, an impulse, a classical pulse or a sine. Only the settings '
-                'its kind reads are used.',
+                'periodic random, an impulse, a classical pulse or a sine.',
         params=(SIGNAL_SOURCE, picks_param('source'), KIND, SAMPLE_RATE, DURATION, FRAME, SEED,
                 CROSS_TERMS, BURSTS,
                 BURST, TAPER, PERIODS, REPEATS, BAND_LOW, BAND_HIGH, LEVEL, STARTS, PEAK,
                 WIDTH, SHAPE, PULSE, EDGE, TONE, DOFS),
         outputs=('spectrum', 'reading'), run=generate_signal),
     Operation(
-        id='project.srs_synthesis', title='SRS Synthesis', workspace='shock',
+        id='project.srs_synthesis', title='Synthesize to an SRS', workspace='shock',
         summary='A shock a shaker can play, synthesized as a sum of wavelets to meet a shock '
                 'specification and read against the shaker\'s ratings, added as a time '
                 'history. Holding an effective duration as well spreads the wavelets in '
@@ -1123,7 +1143,7 @@ OPERATIONS = (
                 TEST_RECORD, TEST_DURATION, INSIDE),
         outputs=('spectrum', 'reading'), run=fatigue),
     Operation(
-        id='project.drive_prediction', title='Drive Prediction', workspace='specify',
+        id='project.drive_prediction', title='Predict Drive', workspace='specify',
         summary='The drives a specification asks for through an FRF\'s regularized inverse, '
                 'the response they make, and what they ask of the amplifiers and shakers.',
         params=(PLANT, TARGET, picks_param('frf'), picks_param('specification'), INVERSE,
@@ -1131,7 +1151,7 @@ OPERATIONS = (
                 *STROKE_RATINGS, RESPONSE),
         outputs=('spectrum', 'reading'), run=drive_prediction),
     Operation(
-        id='project.notch_prediction', title='Notch Prediction', workspace='specify',
+        id='project.notch_prediction', title='Predict Notch', workspace='specify',
         summary='Where each limit channel would exceed its profile at full level, from a '
                 'transmissibility from the control channel, and the notch the controller '
                 'would cut in the control to hold it there.',

@@ -153,7 +153,7 @@ def unused(operation: Operation, params: Any) -> list[str]:
         value = params[param.name]
         said = f'{value:g}' if isinstance(value, float) else str(value)
         unit = f' {param.unit}' if param.unit else ''
-        called = param.label.split(',')[0]
+        called = param.called
         out.append(f'{called} of {said}{unit} was not used: {rule.said}.')
     return out
 

@@ -100,21 +100,21 @@ from .whole_steps import all_whole
 SOURCE = Param('source', 'Measured shocks', 'enum', options_from='objects:time_history')
 #: the other records, a name to a line, read with the first as one set
 MORE = Param('more', 'With', 'string', default='')
-DOFS = Param('dofs', 'Channels, blank for all', 'string', default='')
+DOFS = Param('dofs', 'Channels (blank: all)', 'string', default='')
 TABLE = Param('table', 'With a table', 'enum', options_from='objects:shock_specification',
               default='')
 #: the grid has no default in the mathematics, so it has none here: it is chosen
 GRID = Param('per_octave', 'Frequency grid', 'enum', options=(
     Option('12', '1/12 octave'), Option('6', '1/6 octave')))
 Q = Param('q', 'Q', 'number', default=10.0, min=Q_RANGE[0], max=Q_RANGE[1], step=1.0)
-LOW = Param('low', 'From, 0 for the lowest the events hold', 'number', default=0.0, unit='Hz',
+LOW = Param('low', 'From (0: the lowest the events hold)', 'number', default=0.0, unit='Hz',
             min=0.0, step=5.0)
-HIGH = Param('high', 'To, 0 for a tenth of the sample rate', 'number', default=0.0, unit='Hz',
+HIGH = Param('high', 'To (0: a tenth of the sample rate)', 'number', default=0.0, unit='Hz',
              min=0.0, step=100.0)
 PYROSHOCK = Param('pyroshock', 'Pyroshock', 'boolean', default=False)
-FULL_SCALE = Param('full_scale', 'Range where the channel table states none, 0 for not known',
+FULL_SCALE = Param('full_scale', 'Range where the channel table states none (0: not known)',
                    'number', default=0.0, min=0.0, unit='m/s²', quantity='acceleration')
-KNOWN_CHANGE = Param('known_change', 'Velocity change the event had, blank for none', 'string',
+KNOWN_CHANGE = Param('known_change', 'Velocity change the event had (blank: none)', 'string',
                      default='', unit='m/s', quantity='velocity', reads=(
                          'or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s"'))
 CREST = Param('crest', 'Crest factor of the duration', 'number', default=se.CREST, min=1.01,
@@ -131,9 +131,9 @@ FLOOR = Param('floor', 'Floor', 'enum', default='', options=(
       for name, each in se.SHOCK_FLOORS.items())))
 REJECT = Param('reject', 'Leave out', 'string', default='', multiline=True)
 RESTORE = Param('restore', 'Use although rejected', 'string', default='', multiline=True)
-BAND_LOW = Param('band_low', 'Limit from, 0 for the widest valid band', 'number', default=0.0,
+BAND_LOW = Param('band_low', 'Limit from (0: the widest valid band)', 'number', default=0.0,
                  unit='Hz', min=0.0, step=5.0)
-BAND_HIGH = Param('band_high', 'Limit to, 0 for the widest valid band', 'number', default=0.0,
+BAND_HIGH = Param('band_high', 'Limit to (0: the widest valid band)', 'number', default=0.0,
                   unit='Hz', min=0.0, step=100.0)
 
 EACH = Param('limits', 'Take', 'enum', default='pooled', options=(
@@ -150,9 +150,9 @@ SLOPE = Param('slope', 'Slope', 'enum', default='playable', options=(
 POINTS = Param('points', 'Points allowed, the ends too', 'integer', default=None, min=2, max=20,
                step=1, shown_with=('slope', 'straight'),
                required_when='the shape is straight lines of any slope')
-COVER_LOW = Param('band_low', 'Band the profile covers, from; 0 for the limit\'s', 'number',
+COVER_LOW = Param('band_low', 'Band the profile covers, from (0: the limit\'s)', 'number',
                   default=0.0, unit='Hz', min=0.0, step=5.0)
-COVER_HIGH = Param('band_high', 'Band the profile covers, to; 0 for the limit\'s', 'number',
+COVER_HIGH = Param('band_high', 'Band the profile covers, to (0: the limit\'s)', 'number',
                    default=0.0, unit='Hz', min=0.0, step=100.0)
 TOLERANCE = Param('tolerance', 'Tolerance', 'enum',
                   options=tuple(Option(name, name) for name in se.TOLERANCES))
@@ -161,14 +161,14 @@ WIDENING = Param('widening', 'Where the tolerance widens with frequency', 'enum'
                  options=(
     Option('keep', 'Keep it as the document has it; a module is given its tightest band'),
     Option('tightest', 'Hold its tightest band at every frequency')))
-DOF = Param('dof', 'Written at DOF, blank for the channels\' one', 'string', default='',
+DOF = Param('dof', 'Written at DOF (blank: the channels\' one)', 'string', default='',
             required_when='the limit is of more than one channel')
 
 SPECIFICATION = Param('specification', 'Shock specification', 'enum',
                       options_from='objects:shock_specification')
 MARGIN = Param('margin_db', 'Margin', 'number', unit='dB', step=1.0)
 WHY = Param('why', 'Why', 'string', default='')
-SHOCKS = Param('shocks', 'Shocks to run on each axis, 0 not stated', 'integer', default=0, min=0,
+SHOCKS = Param('shocks', 'Shocks to run on each axis (0: not stated)', 'integer', default=0, min=0,
                step=1)
 DIRECTIONS = Param('directions', 'Run them', 'enum', default='both', options=(
     Option('both', 'Each way: that many in the positive and in the negative direction'),
@@ -334,7 +334,7 @@ def _windows(project: Any, name: str) -> list[Any]:
     windows = list(project[name].shocks or ())
     if not windows:
         raise refused(f'{name} has no shocks marked: detect or mark them first '
-                      'with Propose Shocks, Detect Shocks or Shock Window')
+                      'with Propose Shocks, Detect Shocks or Mark Shock')
     return windows
 
 
@@ -665,11 +665,11 @@ def _lines_about(text: str, names: Sequence[str], known: Iterable[str]) -> str:
 
 # ---- finding the shocks ----------------------------------------------------------------------
 
-RISE = Param('rise_db', 'Threshold over the background, 0 for the rule\'s', 'number', default=0.0,
+RISE = Param('rise_db', 'Threshold over the background (0: the rule\'s)', 'number', default=0.0,
              unit='dB', min=0.0, max=120.0, step=1.0)
-THRESHOLD = Param('threshold', 'Or the threshold as an rms level, 0 for none', 'number',
+THRESHOLD = Param('threshold', 'Or the threshold as an rms level (0: none)', 'number',
                   default=0.0, min=0.0, unit='m/s²', quantity='acceleration')
-BACKGROUND = Param('floor', 'Background rms, 0 to read it from the record', 'number', default=0.0,
+BACKGROUND = Param('floor', 'Background rms (0: read from the record)', 'number', default=0.0,
                    min=0.0, unit='m/s²', quantity='acceleration')
 SEPARATION = Param('separation', 'Least separation', 'number', default=se.MERGE, unit='s',
                    min=0.001, step=0.01)
@@ -1219,9 +1219,9 @@ def screen_shocks(project: Any, params: Resolved) -> list[dict]:
 SALVAGE = Param('salvage', 'Fill short gaps in', 'string', default='', multiline=True)
 MOST_MISSING = Param('most_missing', 'Missing in all, at most', 'number',
                      default=100.0 * se.MISSING_SHARE, unit='%', min=0.1, max=50.0, step=1.0)
-HIGH_PASS = Param('high_pass', 'High-pass at, 0 for none', 'number', default=0.0, unit='Hz',
+HIGH_PASS = Param('high_pass', 'High-pass at (0: none)', 'number', default=0.0, unit='Hz',
                   min=0.0, step=0.1)
-HIGHEST = Param('highest', 'Highest SRS frequency, 0 for a tenth of the sample rate', 'number',
+HIGHEST = Param('highest', 'Highest SRS frequency (0: a tenth of the sample rate)', 'number',
                 default=0.0, unit='Hz', min=0.0, step=100.0)
 
 
@@ -1386,7 +1386,7 @@ def _way_out(reads: Sequence[Read]) -> str:
     out = ''
     if 'net_velocity' in kinds:
         out += ('. Where the event had a velocity change of its own, as a drop has, state it under '
-                f'"{KNOWN_CHANGE.label.partition(",")[0]}", or accept each finding of it by name')
+                f'"{KNOWN_CHANGE.called}", or accept each finding of it by name')
     if kinds - {'net_velocity'}:
         out += ('. Accepting a finding of another fault does not put its record back: name the '
                 f'record under "{RESTORE.label}" at Limit Shocks')
@@ -1644,8 +1644,8 @@ def limit_shocks(project: Any, params: Resolved) -> list[dict]:
             len(_windows(project, name)) * (1 if params['limits'] == 'each' else len(
                 held['dofs'] or _acceleration(project[name]))) for name in dict.fromkeys(sources)))
     both_ends(params, BAND_LOW, BAND_HIGH)
-    in_order(params['band_low'], params['band_high'], BAND_LOW.label.split(',')[0],
-             BAND_HIGH.label.split(',')[0])
+    in_order(params['band_low'], params['band_high'], BAND_LOW.called,
+             BAND_HIGH.called)
     terms = source_terms(project, params, order,
                          params['statistic'] in ('envelope', 'distribution_free'))
     terms.notes[:0] = alone
@@ -2210,8 +2210,8 @@ def shape_shock(project: Any, params: Resolved) -> list[dict]:
     if not straight and params['points'] is not None:
         raise refused(f'"{POINTS.label}" is for a shape of Straight lines; choose it under '
                       f'"{SLOPE.label}", or leave the points blank', detail=of_param('slope'))
-    in_order(params['band_low'], params['band_high'], COVER_LOW.label.split(';')[0],
-             COVER_HIGH.label.split(';')[0])
+    in_order(params['band_low'], params['band_high'], COVER_LOW.label.split(' (')[0],
+             COVER_HIGH.label.split(' (')[0])
     band = None
     if params['band_low'] or params['band_high']:
         # an end left at 0 is the limit's own, the same over every control
@@ -2229,7 +2229,7 @@ def shape_shock(project: Any, params: Resolved) -> list[dict]:
             dof = typed_dof(params, name) or None
         elif params['dof'].strip():
             raise refused(f'{name} has a limit for each of {", ".join(limits)}, and each line is '
-                          f'written at its own; leave "{DOF.label.split(",")[0]}" blank')
+                          f'written at its own; leave "{DOF.called}" blank')
         else:
             dof = None
         with core_refusals():
@@ -2295,7 +2295,7 @@ def margin_shock(project: Any, params: dict[str, Any]) -> list[dict]:
 
 WRITTEN_WITH = Param('tolerance', 'Tolerance', 'enum', default='', options=(
     Option('', 'The one it was written with'), *TOLERANCE.options))
-DATA_DURATION = Param('duration', 'Effective duration of the data, 0 for the events\' median',
+DATA_DURATION = Param('duration', 'Effective duration of the data (0: the events\' median)',
                       'number', default=0.0, unit='s', min=0.0, step=0.001,
                       required_when='the specification was not made by Shape Shock')
 HOLD = Param('hold_duration', 'Hold the effective duration', 'boolean', default=False)

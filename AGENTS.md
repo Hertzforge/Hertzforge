@@ -112,7 +112,7 @@ These hold for new and changed screens. A screen that differs is brought to them
 5. Abort has one look on every screen (`.btn.abort`), and nothing that does not abort a run shares it. An act that destroys stored data is `.btn.danger`.
 6. What does not apply is not shown. A control left visible and off says why. Run controls stay in place while a run is live, off with their reason.
 7. Three or fewer short choices are a segmented control, more are a list; on and off is a switch.
-8. A plot's toolbar has the same controls in the same order: the reading, Lin and Log per axis, limits, View All, Copy Image.
+8. A plot's toolbar has the same controls in the same order: the reading, Lin and Log per axis, limits, View All, Copy Image. They sit together at the right of the title's line, or over a 3-D view. A choice that would not change what is drawn is not offered.
 9. An empty field that means something says so in its label, as "(blank: all)"; a zero that does, as "(0: as found)".
 10. A working state is the "-ing" word with no ellipsis. An empty pane is a sentence saying what will fill it.
 11. Colors, sizes, weights and corners come from `ui/src/lib/theme/tokens.css`, and a test fails on a name that is not there. A control drawn in two places is one component or one shared class.

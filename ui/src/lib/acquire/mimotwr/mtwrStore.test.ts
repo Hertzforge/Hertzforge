@@ -110,8 +110,8 @@ describe('the MIMO TWR store', () => {
 	it("sends the run record's operator and article, as MIMO Shock's and TWR's do, and reads them back", async () => {
 		const { mt } = await screen();
 		await withReference(mt);
-		expect(mtwrSectionOf('operator')).toBe('channels');
-		expect(mtwrSectionOf('article')).toBe('channels');
+		expect(mtwrSectionOf('operator')).toBe('record');
+		expect(mtwrSectionOf('article')).toBe('record');
 		mt.setup.record = { operator: 'J. Operator', article: 'Bracket', notes: '', document: 'Test Method 516', clause: '4.2', streams: true };
 		await apply(mt);
 		expect(mt.served?.config?.operator).toBe('J. Operator');

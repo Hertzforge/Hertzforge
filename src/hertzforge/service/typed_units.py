@@ -755,7 +755,7 @@ class Typed:
                     not value and param.name not in out.given):
                 continue
             if not value and param.default == 0.0:
-                # what 0 stands for is in the label: "From, 0 for the lowest the events hold"
+                # what 0 stands for is in the label: "From (0: the lowest the events hold)"
                 stands = re.search(r'\b0(?: for|:)? (?!to \d)(.+?)\)?$', param.label)
                 self.read[param.name] = (value, f'0, {stands[1]}' if stands else '0')
                 continue

@@ -42,7 +42,7 @@ FORCE = Param('force_per_volt', 'Force per volt of drive (a table with Drive row
 #: the object that says where control is; blank leaves the table's own Control flags
 SPECIFICATION = Param('specification', 'Specification (blank: the table\'s controls)', 'string',
                       default='')
-MAXIMUM = Param('maximum', 'Highest mode kept (0 keeps every mode)', 'number', default=0.0,
+MAXIMUM = Param('maximum', 'Highest mode kept (0: every mode)', 'number', default=0.0,
                 unit='Hz', min=0.0, step=100.0)
 RIGID = Param('rigid', 'Rigid', 'number', default=1.0, unit='Hz', min=0.01, step=0.5)
 RATE = Param('sample_rate', 'Sample rate of the run (0: not set)', 'number', default=0.0,

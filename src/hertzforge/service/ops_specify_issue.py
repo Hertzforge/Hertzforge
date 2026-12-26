@@ -216,17 +216,17 @@ CHECK = 'project.check_feasibility'
 CHECKED = Param('specification', 'Specification', 'enum',
                 options_from='objects:specification|shock_specification|'
                              'transient_specification|sine_sweep_specification')
-ACCELERATION = Param('acceleration', 'Acceleration, 0 for none', 'number', default=0.0, min=0.0,
+ACCELERATION = Param('acceleration', 'Acceleration (0: none)', 'number', default=0.0, min=0.0,
                      unit='m/s²', quantity='acceleration')
-TONES = Param('tones', 'Tones, blank for those made with it', 'enum', default='',
+TONES = Param('tones', 'Tones (blank: those made with it)', 'enum', default='',
               options_from='objects:sine_sweep_specification')
-FRF = Param('frf', 'FRF from the drives, blank for none', 'enum', default='',
+FRF = Param('frf', 'FRF from the drives (blank: none)', 'enum', default='',
             options_from='objects:frf')
 FORCE_IS = Param('force_is', 'The force limit is', 'enum', default='peak', options=(
     Option('peak', 'A peak'), Option('rms', 'An rms, for random')))
-TRANSMISSIBILITY = Param('transmissibility', 'Transmissibility, blank for none', 'enum',
+TRANSMISSIBILITY = Param('transmissibility', 'Transmissibility (blank: none)', 'enum',
                          default='', options_from='objects:frf')
-PROFILES = Param('profiles', 'Limit profiles, blank for the specification\'s own', 'enum',
+PROFILES = Param('profiles', 'Limit profiles (blank: the specification\'s own)', 'enum',
                  default='', options_from='objects:specification|psd')
 
 _DIMENSION = {'acceleration': 'acceleration', 'velocity': 'velocity', 'displacement': 'length',
@@ -367,7 +367,7 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
             found += how(project[params[wanted]])
         except ValueError as error:
             typed = '' if wanted != 'frf' or not (params['drive_limit'] or params['shakers']) else (
-                '. The drive limits typed were not held to anything; Drive Prediction predicts the '
+                '. The drive limits typed were not held to anything; Predict Drive predicts the '
                 'drives from the same FRF and says more of what it needs')
             found.append(SpecifyFinding.of(
                 'cannot_check', facts={'what': wanted, 'from': params[wanted]},
@@ -527,13 +527,13 @@ def _issue_to(module: str) -> Any:
     return run
 
 
-CHANNEL = Param('channel', 'Channel, blank where all agree', 'string', default='')
+CHANNEL = Param('channel', 'Channel (blank: where all agree)', 'string', default='')
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 UNITS = Param('units', 'Control unit', 'enum', default='g', options=(
-    Option('g', 'g'), Option('m/s^2', 'm/s²')))
-RATE_HZ = Param('rate_hz', 'Module\'s sample rate, 0 to keep the specification\'s lines',
+    Option('g', 'In g'), Option('m/s^2', 'In m/s²')))
+RATE_HZ = Param('rate_hz', 'Module\'s sample rate (0: the specification\'s lines)',
                 'number', default=0.0, min=0.0, unit='Hz')
-FRAME_POINTS = Param('frame_points', 'Module\'s frame, 0 to keep the specification\'s lines',
+FRAME_POINTS = Param('frame_points', 'Module\'s frame (0: the specification\'s lines)',
                      'integer', default=0, min=0, step=1, unit='samples')
 _MORE = {'random': (CHANNEL,), 'sine': (CHANNEL,), 'srs': (CHANNEL,), 'classical_shock': (RECORD,),
          'twr': (RECORD, UNITS), 'mixed': (TONES, CHANNEL), 'mimo_mixed': (TONES, RATE_HZ, FRAME_POINTS),

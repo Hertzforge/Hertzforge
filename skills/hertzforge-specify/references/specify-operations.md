@@ -273,7 +273,7 @@ Apply Action. Do one thing about the findings numbered in a screened record: mas
 - `data` (the name of an object: `time_history`; required): Screened record.
 - `findings` (string; required): Findings.
 - `action` (one of `mask`, `interpolate`, `remove_mean`, `detrend`, `high_pass`, `align`, `keep`, `reject_channel`, `reject_record`, `limit_band`, `maximax`, `overlap`, `shorten_frames`, `drop_channel`, `drop_cross_terms`, `name_another_pair`, `split`, `state_interval`; required): Action.
-- `corner_hz` (number; default `0.0`): High-pass corner, 0 for the one suggested. Units: a bare number is in Hz, whatever the project displays. Suggested by `project.high_pass_corner`.
+- `corner_hz` (number; default `0.0`): High-pass corner (0: the one suggested). Units: a bare number is in Hz, whatever the project displays. Suggested by `project.high_pass_corner`.
 - `order` (integer; default `3`): Order of the trend.
 - `longest` (integer; default `4`): Longest gap to fill, in samples (a longer one stays masked: a line across it would be invented data).
 - `widen` (integer; default `0`): Widen each spike by, in samples.
@@ -311,20 +311,20 @@ Build Series Envelope. The highest reference any revision of a series may have a
 Check Feasibility. A specification's peak acceleration, velocity, travel and force against a station's limits, and its drives and notches where an FRF is given. It says what it cannot check.
 
 - `specification` (the name of an object: `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Specification.
-- `acceleration` (number; default `0.0`): Acceleration, 0 for none. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `stroke` (number; default `0.0`): Stroke, 0 for none. Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
-- `velocity` (number; default `0.0`): Velocity, 0 for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
-- `force` (number; default `0.0`): Force, 0 for none. Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `acceleration` (number; default `0.0`): Acceleration (0: none). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
+- `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
 - `force_is` (one of `peak`, `rms`; default `"peak"`): The force limit is.
-- `duration` (number; default `0.0`): Duration, 0 for the test's own time. Units: a bare number is in s, whatever the project displays.
-- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones, blank for those made with it.
-- `frf` (the name of an object: `frf`; default `""`): FRF from the drives, blank for none.
-- `drive_limit` (number; default `0.0`): Peak drive limit, 0 for none. Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
+- `duration` (number; default `0.0`): Duration (0: the test's own time). Units: a bare number is in s, whatever the project displays.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones (blank: those made with it).
+- `frf` (the name of an object: `frf`; default `""`): FRF from the drives (blank: none).
+- `drive_limit` (number; default `0.0`): Peak drive limit (0: none). Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
 - `shakers` (string; default `""`): Limits by shaker (blank: the same for all). Units: one shaker to a line, each number with its unit: "24X+: drive 50 N, stroke 25 mm, velocity 1.5 m/s, force 500 N, moving mass 20 kg"; "table 101X+" names the channel its table is read at.
-- `transmissibility` (the name of an object: `frf`; default `""`): Transmissibility, blank for none.
-- `profiles` (the name of an object: `specification` or `psd`; default `""`): Limit profiles, blank for the specification's own.
+- `transmissibility` (the name of an object: `frf`; default `""`): Transmissibility (blank: none).
+- `profiles` (the name of an object: `specification` or `psd`; default `""`): Limit profiles (blank: the specification's own).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 ### `project.check_series_envelope`
@@ -364,8 +364,8 @@ Combine Sources. The limit over the records of one or more sources, by a named s
 - `sigma_db` (number; default `0.0`): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
 - `weights` (string; default `""`): Weight per source.
 - `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
-- `low` (number; default `0.0`): From, 0 for the lowest stated at Screen, else the band the sources share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the sources share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the band the sources share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `dof` (string; default `""`): Written at DOF.
 - `pool_channels` (boolean; default `false`): Pool different channels.
 - `keep` (boolean; default `false`): Keep.
@@ -381,7 +381,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Compare Revisions. Two issued revisions of a specification on one axis, the difference between them in decibels band by band, and the change of the overall level, of the time on test, of the number of shocks or sweeps and of the controls. Nothing is changed.
 
 - `revision` (the name of an object: `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Revision.
-- `before` (the name of an object: `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; default `""`): Against, blank for the revision before it.
+- `before` (the name of an object: `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; default `""`): Against (blank: the revision before it).
 
 ### `project.compress_test`
 
@@ -397,8 +397,8 @@ Compress Test Time. One steady, Gaussian spectrum raised to run in less time, by
 - `allowed_db` (number; required): Extreme response allowed over service. Units: a bare number is in dB; or type it, "3 dB".
 - `steady_gaussian` (boolean; default `false`): Spectra with no time history are steady and Gaussian.
 - `kurtosis_threshold` (number; default `4.0`): Hold out over a kurtosis of.
-- `low` (number; default `0.0`): From, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
 - `per_octave` (integer; default `12`): Natural frequencies per octave.
 - `name` (string; default `""`): Name.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -413,8 +413,8 @@ Condition Shocks. A copy of a record with short gaps away from the peak filled w
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `salvage` (string; default `""`): Fill short gaps in.
 - `most_missing` (number; default `5.0`): Missing in all, at most. Units: a bare number is in %; or type it, "3 %".
-- `high_pass` (number; default `0.0`): High-pass at, 0 for none. Units: a bare number is in Hz, whatever the project displays.
-- `highest` (number; default `0.0`): Highest SRS frequency, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
+- `high_pass` (number; default `0.0`): High-pass at (0: none). Units: a bare number is in Hz, whatever the project displays.
+- `highest` (number; default `0.0`): Highest SRS frequency (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -455,15 +455,15 @@ Test of Equal Damage. The test spectrum that does the life's fatigue damage in t
 - `b` (number; required): Fatigue exponent b, on the rms.
 - `q` (number; required): Q.
 - `basis` (string; required): What b and Q rest on.
-- `events` (string; default `""`): Events, a line each; blank for all.
-- `spectra` (string; default `""`): Their spectra, a line each; blank for the reduced ones.
+- `events` (string; default `""`): Events, a line each (blank: all).
+- `spectra` (string; default `""`): Their spectra, a line each (blank: the reduced ones).
 - `records` (string; default `""`): Their record numbers, a line each.
 - `rest_levels` (string; default `""`): Level a time history rests at, by event; blank to read it from the record. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "Drop: 0.2 g".
 - `together` (one of `series`, `alternatives`; default `"series"`): The Events.
 - `steady_gaussian` (boolean; default `false`): Spectra with no time history are steady and Gaussian.
 - `kurtosis_threshold` (number; default `4.0`): Hold out over a kurtosis of.
-- `low` (number; default `0.0`): From, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
 - `per_octave` (integer; default `12`): Natural frequencies per octave.
 - `form` (one of `closed_form`, `damage_index`; default `"closed_form"`): Inversion.
 - `damage_factor` (number; default `1.0`): Factor on the damage.
@@ -532,7 +532,7 @@ Derive Reference Matrix. A reference matrix for several shakers from measured cr
 - `events` (string; default `""`): Events, one per matrix, with the time in service [s] ("Cruise: 600; Climb: 60"; blank: the environment's). Units: a bare time is in s, whatever the project displays; or type the unit, "Cruise: 10 min; Climb: 60 s".
 - `combine_by` (one of `''`, `annex`, `damage_weighted`; default `""`): Records combined by. Suggested by `project.suggest_combination`.
 - `exponent` (number; required): Fatigue exponent, on the rms (the annex: 7).
-- `service_seconds` (number; default `0.0`): Time in service, 0 for what the environment records. Units: a bare number is in s, whatever the project displays.
+- `service_seconds` (number; default `0.0`): Time in service (0: what the environment records). Units: a bare number is in s, whatever the project displays.
 - `test_seconds` (number; required): Time on test. Units: a bare number is in s, whatever the project displays.
 - `margin_db` (number; required): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `lift_cap` (boolean; default `false`): Go past the 3 dB cap, as accepted.
@@ -563,8 +563,8 @@ Derive Specification. A test specification from measured PSDs or SRSs: the stati
 - `band_rule` (one of `mean_square`, `steps`; default `"mean_square"`): Over a limit of bands, the profile holds.
 - `margin_db` (number; default `0.0`): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `max_breakpoints` (integer; required): Breakpoints, at most.
-- `low` (number; default `0.0`): From, 0 for the lowest stated at Screen, else the band the sources share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the sources share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the band the sources share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `dof` (string; default `""`): Written at DOF.
 - `weights` (string; default `""`): Weight per source.
 - `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
@@ -599,14 +599,14 @@ Reference in Table Coordinates. The motions of a reference point fitted to the s
 - `level_ry` (string; default `""`): Level of RY (blank: from the data; "zero"; or a level). Units: one level for every line, or "Hz: level" breakpoints apart by semicolons, straight lines between them on log axes, held flat outside them; a bare level is in (g/m)²/Hz, or (rad/s²)²/Hz with the rotations in rad/s², whatever the project displays.
 - `level_rz` (string; default `""`): Level of RZ (blank: from the data; "zero"; or a level). Units: one level for every line, or "Hz: level" breakpoints apart by semicolons, straight lines between them on log axes, held flat outside them; a bare level is in (g/m)²/Hz, or (rad/s²)²/Hz with the rotations in rad/s², whatever the project displays.
 - `ceilings` (string; default `""`): Ceilings of limited motions ("RX: 0.01"; blank: as derived). Units: a bare number is in g²/Hz for X, Y and Z, and in (g/m)²/Hz for RX, RY and RZ, or (rad/s²)²/Hz with the rotations in rad/s², whatever the project displays; or type the unit, "RX: 0.01 (g/m)^2/Hz".
-- `rotations` (one of `sensor`, `rad/s**2`; default `"sensor"`): Rotations in.
+- `rotations` (one of `sensor`, `rad/s**2`; default `"sensor"`): Rotations.
 - `rigid_share` (number; default `0.9`): Rigid share asked for. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `condition_limit` (number; default `25.0`): Condition number, at most.
 - `accept_motions` (string; default `""`): Poorly resolved motions to specify, as accepted ("RX, RY").
 - `method` (one of `annex`, `limit_rebuild`; default `"annex"`): Levels.
 - `combine_by` (one of `''`, `annex`, `damage_weighted`; default `""`): Records combined by. Suggested by `project.suggest_combination`.
 - `exponent` (number; default `0.0`): Fatigue exponent, on the rms (the annex: 7).
-- `service_seconds` (number; default `0.0`): Time in service, 0 for what the environment records. Units: a bare number is in s, whatever the project displays.
+- `service_seconds` (number; default `0.0`): Time in service (0: what the environment records). Units: a bare number is in s, whatever the project displays.
 - `test_seconds` (number; default `0.0`): Time on test. Units: a bare number is in s, whatever the project displays.
 - `margin_db` (number; default `0.0`): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `lift_cap` (boolean; default `false`): Go past the 3 dB cap, as accepted.
@@ -639,7 +639,7 @@ Detect Shocks. Mark the shocks in a time history, which Compute SRS reads.
 
 ### `project.drive_prediction`
 
-Drive Prediction. The drives a specification asks for through an FRF's regularized inverse, the response they make, and what they ask of the amplifiers and shakers.
+Predict Drive. The drives a specification asks for through an FRF's regularized inverse, the response they make, and what they ask of the amplifiers and shakers.
 
 - `frf` (the name of an object: `frf`; required): FRF.
 - `specification` (the name of an object: `specification`; required): Specification.
@@ -649,13 +649,13 @@ Drive Prediction. The drives a specification asks for through an FRF's regulariz
 - `tolerance` (number; default `0.01`): Tolerance.
 - `weight` (number; default `0.001`): Tikhonov weight.
 - `duration` (number; default `60.0`): Duration. Units: a bare number is in s, whatever the project displays.
-- `drive_limit` (number; default `0.0`): Drive limit, 0 for none. Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
-- `stroke` (number; default `0.0`): Stroke, 0 for none. Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
-- `velocity` (number; default `0.0`): Velocity, 0 for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
-- `force` (number; default `0.0`): Force, 0 for none. Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `response` (integer; default `0`): Response drawn, 0 for the first control channel.
+- `drive_limit` (number; default `0.0`): Drive limit (0: none). Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
+- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
+- `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `response` (integer; default `0`): Response drawn (0: the first control channel).
 
 ### `project.edit_environment_event`
 
@@ -744,10 +744,10 @@ Fatigue. The extreme response and fatigue damage spectra of one acceleration rec
 - `b` (number; default `7.5`): Exponent b.
 - `q` (number; default `10.0`): Q.
 - `method` (one of `narrowband`, `rice`, `dirlik`; default `"narrowband"`): Reading of a spectrum.
-- `duration` (number; default `0.0`): Duration, 0 for none. Units: a bare number is in s, whatever the project displays.
+- `duration` (number; default `0.0`): Duration (0: none). Units: a bare number is in s, whatever the project displays.
 - `test` (the name of an object: `psd` or `specification` or `time_history`; required): Against.
-- `test_record` (integer; default `0`): Against record, 0 for no test.
-- `test_duration` (number; default `0.0`): Test duration, 0 for none. Units: a bare number is in s, whatever the project displays.
+- `test_record` (integer; default `0`): Against record (0: no test).
+- `test_duration` (number; default `0.0`): Test duration (0: none). Units: a bare number is in s, whatever the project displays.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 ### `project.field_limit`
@@ -761,8 +761,8 @@ Field Limit. The statistical limit over a set of measured PSDs or SRSs and the s
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
 - `sigma_db` (number; default `0.0`): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
-- `low` (number; default `0.0`): From, 0 for the band the sources share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the sources share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `max_overshoot_db` (number; default `3.0`): Overshoot. Units: a bare number is in dB; or type it, "3 dB".
 - `max_breakpoints` (integer; required): Breakpoints, at most.
 - `rms` (one of `exceed`, `conserve`; default `"exceed"`): RMS of the profile against the limit's.
@@ -834,17 +834,17 @@ Issue to Classical Shock. What an issued specification fills of a Classical Shoc
 Issue to MIMO Mixed Mode. What an issued specification fills of a MIMO Mixed Mode setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones, blank for those made with it.
-- `rate_hz` (number; default `0.0`): Module's sample rate, 0 to keep the specification's lines. Units: a bare number is in Hz, whatever the project displays.
-- `frame_points` (integer, in samples; default `0`): Module's frame, 0 to keep the specification's lines.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones (blank: those made with it).
+- `rate_hz` (number; default `0.0`): Module's sample rate (0: the specification's lines). Units: a bare number is in Hz, whatever the project displays.
+- `frame_points` (integer, in samples; default `0`): Module's frame (0: the specification's lines).
 
 ### `project.issue_to_mimo_random`
 
 Issue to MIMO Random. What an issued specification fills of a MIMO Random setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `rate_hz` (number; default `0.0`): Module's sample rate, 0 to keep the specification's lines. Units: a bare number is in Hz, whatever the project displays.
-- `frame_points` (integer, in samples; default `0`): Module's frame, 0 to keep the specification's lines.
+- `rate_hz` (number; default `0.0`): Module's sample rate (0: the specification's lines). Units: a bare number is in Hz, whatever the project displays.
+- `frame_points` (integer, in samples; default `0`): Module's frame (0: the specification's lines).
 
 ### `project.issue_to_mimo_shock`
 
@@ -870,8 +870,8 @@ Issue to MIMO TWR. What an issued specification fills of a MIMO TWR setup, with 
 Issue to Mixed Mode. What an issued specification fills of a Mixed Mode setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones, blank for those made with it.
-- `channel` (string; default `""`): Channel, blank where all agree.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones (blank: those made with it).
+- `channel` (string; default `""`): Channel (blank: where all agree).
 
 ### `project.issue_to_playback`
 
@@ -884,21 +884,21 @@ Issue to Playback. What an issued specification fills of a Playback setup, with 
 Issue to Random. What an issued specification fills of a Random setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `channel` (string; default `""`): Channel, blank where all agree.
+- `channel` (string; default `""`): Channel (blank: where all agree).
 
 ### `project.issue_to_sine`
 
 Issue to Sine. What an issued specification fills of a Sine setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `channel` (string; default `""`): Channel, blank where all agree.
+- `channel` (string; default `""`): Channel (blank: where all agree).
 
 ### `project.issue_to_srs`
 
 Issue to SRS. What an issued specification fills of a SRS setup, with its revision and the hash of its derivation. Nothing is set up here.
 
 - `specification` (enum; required): Issued specification.
-- `channel` (string; default `""`): Channel, blank where all agree.
+- `channel` (string; default `""`): Channel (blank: where all agree).
 
 ### `project.issue_to_twr`
 
@@ -915,15 +915,15 @@ Life Damage and Response. The fatigue damage and the extreme response of each ev
 - `b` (number; required): Fatigue exponent b, on the rms.
 - `q` (number; required): Q.
 - `basis` (string; required): What b and Q rest on.
-- `events` (string; default `""`): Events, a line each; blank for all.
-- `spectra` (string; default `""`): Their spectra, a line each; blank for the reduced ones.
+- `events` (string; default `""`): Events, a line each (blank: all).
+- `spectra` (string; default `""`): Their spectra, a line each (blank: the reduced ones).
 - `records` (string; default `""`): Their record numbers, a line each.
 - `rest_levels` (string; default `""`): Level a time history rests at, by event; blank to read it from the record. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "Drop: 0.2 g".
 - `together` (one of `series`, `alternatives`; default `"series"`): The Events.
 - `steady_gaussian` (boolean; default `false`): Spectra with no time history are steady and Gaussian.
 - `kurtosis_threshold` (number; default `4.0`): Hold out over a kurtosis of.
-- `low` (number; default `0.0`): From, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the band the spectra share. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the band the spectra share). Units: a bare number is in Hz, whatever the project displays.
 - `per_octave` (integer; default `12`): Natural frequencies per octave.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 - `keep` (boolean; default `false`): Make it (else show it).
@@ -963,14 +963,14 @@ Shock Limit. The limit over every event and channel by the statistic chosen, hel
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `more` (string; default `""`): With.
-- `dofs` (string; default `""`): Channels, blank for all.
+- `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
-- `low` (number; default `0.0`): From, 0 for the lowest the events hold. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `known_change` (string; default `""`): Velocity change the event had, blank for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
 - `crest` (number; default `3.0`): Crest factor of the duration.
 - `table` (the name of an object: `shock_specification`; default `""`): With a table.
 - `limits` (one of `pooled`, `each`; default `"pooled"`): Take.
@@ -982,8 +982,8 @@ Shock Limit. The limit over every event and channel by the statistic chosen, hel
 - `floor` (one of `''`, `SMC-S-016`; default `""`): Floor.
 - `reject` (string; default `""`): Leave out.
 - `restore` (string; default `""`): Use although rejected.
-- `band_low` (number; default `0.0`): Limit from, 0 for the widest valid band. Units: a bare number is in Hz, whatever the project displays.
-- `band_high` (number; default `0.0`): Limit to, 0 for the widest valid band. Units: a bare number is in Hz, whatever the project displays.
+- `band_low` (number; default `0.0`): Limit from (0: the widest valid band). Units: a bare number is in Hz, whatever the project displays.
+- `band_high` (number; default `0.0`): Limit to (0: the widest valid band). Units: a bare number is in Hz, whatever the project displays.
 - `weights` (string; default `""`): Weight per source.
 - `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
@@ -1006,9 +1006,9 @@ Sine Limit. One amplitude against frequency over several tables, tracked levels 
 - `sigma_db` (number; default `0.0`): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
 - `weights` (string; default `""`): Weight per source.
 - `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
-- `band_low` (number; default `0.0`): Limit from, 0 for the band every source covers. Units: a bare number is in Hz, whatever the project displays.
-- `band_high` (number; default `0.0`): Limit to, 0 for the band every source covers. Units: a bare number is in Hz, whatever the project displays.
-- `dof` (string; default `""`): Written at DOF, blank for the source's.
+- `band_low` (number; default `0.0`): Limit from (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
+- `band_high` (number; default `0.0`): Limit to (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
+- `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1032,7 +1032,7 @@ Add Shock Margin. A shaped shock specification with a margin added to every leve
 - `specification` (the name of an object: `shock_specification`; required): Shock specification.
 - `margin_db` (number; required): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `why` (string; default `""`): Why.
-- `shocks` (integer; default `0`): Shocks to run on each axis, 0 not stated.
+- `shocks` (integer; default `0`): Shocks to run on each axis (0: not stated).
 - `directions` (one of `both`, `one`; default `"both"`): Run them.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1054,7 +1054,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Add Tones to Floor. A sine-on-random or random-on-random specification: the shaped floor with the tones taken off it laid back at their levels. A tone that moved is swept over its range; a range no wider than the one stated is a fixed tone in its middle. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen.
 
 - `floor` (the name of an object: `specification`; required): Shaped floor.
-- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Sines, blank for those lifted last.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Sines (blank: those lifted last).
 - `narrowbands` (the name of an object: `specification`; default `""`): Narrow bands of.
 - `seconds` (number; default `60.0`): Test time. Units: a bare number is in s, whatever the project displays.
 - `sweep` (one of `linear`, `log`; default `"linear"`): Sweep.
@@ -1094,7 +1094,7 @@ Make Test Series. The tests to run for a service life, one for each specificatio
 
 ### `project.notch_prediction`
 
-Notch Prediction. Where each limit channel would exceed its profile at full level, from a transmissibility from the control channel, and the notch the controller would cut in the control to hold it there.
+Predict Notch. Where each limit channel would exceed its profile at full level, from a transmissibility from the control channel, and the notch the controller would cut in the control to hold it there.
 
 - `frf` (the name of an object: `frf`; required): Transmissibility.
 - `specification` (the name of an object: `specification`; required): Specification.
@@ -1111,7 +1111,7 @@ Notch Sine Profile. A sine profile lowered so that a response stays at its limit
 - `source` (the name of an object: `sine_level`; required): Sine profile.
 - `how` (one of `response`, `hand`; default `"response"`): Notch.
 - `function` (the name of an object: `frf`; default `""`): Frequency response, limited channel to control.
-- `channel` (string; default `""`): Limited channel, blank for the only one.
+- `channel` (string; default `""`): Limited channel (blank: the only one).
 - `response_limit` (number; default `0.0`): Response limit, peak. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `center_hz` (number; default `0.0`): Center. Units: a bare number is in Hz, whatever the project displays.
 - `width_hz` (number; default `0.0`): Width of its floor. Units: a bare number is in Hz, whatever the project displays.
@@ -1166,9 +1166,9 @@ Preview Lab Test. The drives a target takes in the lab, by one of four methods o
 - `target` (the name of an object: `specification` or `psd`; required): Target, at the controls.
 - `frfs` (the name of an object: `frf`; required): Lab FRFs, drives to every gauge.
 - `field` (the name of an object: `psd` or `specification`; default `""`): Field, at every gauge (blank: controls only).
-- `drive_limit` (number; default `0.0`): Peak drive limit, 0 for none. Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
+- `drive_limit` (number; default `0.0`): Peak drive limit (0: none). Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
 - `shakers` (string; default `""`): Limits by shaker (blank: the same for all). Units: one shaker to a line, each number with its unit: "24X+: drive 50 N, stroke 25 mm, velocity 1.5 m/s, force 500 N, moving mass 20 kg"; "table 101X+" names the channel its table is read at.
-- `duration` (number; default `0.0`): Duration, 0 for the test's own time. Units: a bare number is in s, whatever the project displays.
+- `duration` (number; default `0.0`): Duration (0: the test's own time). Units: a bare number is in s, whatever the project displays.
 - `method` (one of `all`, `pseudo_inverse`, `scaled`, `tikhonov`, `iterative_tikhonov`; default `"all"`): Drives by.
 - `weight` (number; default `0.001`): Tikhonov weight.
 - `iterations` (integer; default `10`): Iterations.
@@ -1181,17 +1181,17 @@ Preview Lab Test. The drives a target takes in the lab, by one of four methods o
 Propose Shocks. The transients of a long record, found by a rule on its running rms against its own background: start, end, peak, what is kept ahead, and why each was picked. Only proposed until a person lists events or the rule is picked, and then marked on a copy. Propose Shocks in Several does several records in one step.
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
-- `dofs` (string; default `""`): Channels, blank for all.
-- `rise_db` (number; default `0.0`): Threshold over the background, 0 for the rule's. Units: a bare number is in dB; or type it, "3 dB".
-- `threshold` (number; default `0.0`): Or the threshold as an rms level, 0 for none. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `floor` (number; default `0.0`): Background rms, 0 to read it from the record. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `dofs` (string; default `""`): Channels (blank: all).
+- `rise_db` (number; default `0.0`): Threshold over the background (0: the rule's). Units: a bare number is in dB; or type it, "3 dB".
+- `threshold` (number; default `0.0`): Or the threshold as an rms level (0: none). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `floor` (number; default `0.0`): Background rms (0: read from the record). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `separation` (number; default `0.05`): Least separation. Units: a bare number is in s, whatever the project displays.
 - `shortest` (number; default `0.002`): Least duration. Units: a bare number is in s, whatever the project displays.
 - `longest` (number; default `1.0`): Said to be long from. Units: a bare number is in s, whatever the project displays.
 - `lead` (number; default `0.02`): Kept ahead of each. Units: a bare number is in s, whatever the project displays.
 - `tail` (number; default `0.05`): Kept after each. Units: a bare number is in s, whatever the project displays.
 - `window` (number; default `0.01`): Running rms over. Units: a bare number is in s, whatever the project displays.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `accept` (one of `''`, `clear`, `listed`; default `""`): Mark.
 - `events` (string; default `""`): Events, "1, 3". Suggested by `project.suggest_shock_events`.
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
@@ -1204,17 +1204,17 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Propose Shocks in Several. Find the transients of several long records by one rule, in one step, and mark on a copy of each every one nothing is said against. A record with none to mark is said with why, and holds up no other. Go back to Propose Shocks for a record whose events you want to list yourself.
 
 - `records` (string; required): Records, one to a line.
-- `dofs` (string; default `""`): Channels, blank for all.
-- `rise_db` (number; default `0.0`): Threshold over the background, 0 for the rule's. Units: a bare number is in dB; or type it, "3 dB".
-- `threshold` (number; default `0.0`): Or the threshold as an rms level, 0 for none. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `floor` (number; default `0.0`): Background rms, 0 to read it from the record. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `dofs` (string; default `""`): Channels (blank: all).
+- `rise_db` (number; default `0.0`): Threshold over the background (0: the rule's). Units: a bare number is in dB; or type it, "3 dB".
+- `threshold` (number; default `0.0`): Or the threshold as an rms level (0: none). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `floor` (number; default `0.0`): Background rms (0: read from the record). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `separation` (number; default `0.05`): Least separation. Units: a bare number is in s, whatever the project displays.
 - `shortest` (number; default `0.002`): Least duration. Units: a bare number is in s, whatever the project displays.
 - `longest` (number; default `1.0`): Said to be long from. Units: a bare number is in s, whatever the project displays.
 - `lead` (number; default `0.02`): Kept ahead of each. Units: a bare number is in s, whatever the project displays.
 - `tail` (number; default `0.05`): Kept after each. Units: a bare number is in s, whatever the project displays.
 - `window` (number; default `0.01`): Running rms over. Units: a bare number is in s, whatever the project displays.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1232,13 +1232,13 @@ Reduce Data. The spectra the later stages read, over what the mask leaves of eac
 - `source` (the name of an object: `time_history`; default `""`): Record.
 - `more` (string; default `""`): With.
 - `spectrum` (one of `''`, `random`, `density`, `matrix`, `maximax`, `shock`; default `""`): Spectrum.
-- `frame_s` (number; default `0.0`): Frame length, 0 for the record's own. Units: a bare number is in s, whatever the project displays. Suggested by `project.frame_length`.
+- `frame_s` (number; default `0.0`): Frame length (0: the record's own). Units: a bare number is in s, whatever the project displays. Suggested by `project.frame_length`.
 - `overlap` (number; default `50.0`): Overlap, with a frame length given. Units: a bare number is in %; or type it, "3 %".
 - `stretch_s` (number; default `1.0`): Stretch of a maximax. Units: a bare number is in s, whatever the project displays.
 - `per_octave` (one of `6`, `12`; default `"12"`): Shock lines per octave.
 - `q` (number; default `10.0`): Shock Q.
-- `low_hz` (number; default `0.0`): Shock from, 0 for the longest cycle held. Units: a bare number is in Hz, whatever the project displays.
-- `high_hz` (number; default `0.0`): Shock to, 0 for a tenth of the rate. Units: a bare number is in Hz, whatever the project displays.
+- `low_hz` (number; default `0.0`): Shock from (0: the longest cycle held). Units: a bare number is in Hz, whatever the project displays.
+- `high_hz` (number; default `0.0`): Shock to (0: a tenth of the rate). Units: a bare number is in Hz, whatever the project displays.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 ### `project.reduce_shocks`
@@ -1247,14 +1247,14 @@ Reduce Shocks. The maximax SRS of every valid event and channel at the Q and gri
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `more` (string; default `""`): With.
-- `dofs` (string; default `""`): Channels, blank for all.
+- `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
-- `low` (number; default `0.0`): From, 0 for the lowest the events hold. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `known_change` (string; default `""`): Velocity change the event had, blank for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
 - `crest` (number; default `3.0`): Crest factor of the duration.
 - `signed` (boolean; default `false`): Positive and negative spectra too.
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
@@ -1278,7 +1278,7 @@ Reference from Levels. A reference matrix where only the levels are known. Its c
 - `low_level_origin` (one of `''`, `measured`, `simulated`; default `""`): Origin of the low-level run, where it does not say.
 - `drive_levels` (string; default `""`): Density of each drive in the low-level run (blank: equal). Units: each in its drive's own unit squared per Hz, as the FRFs have the drive; only their ratios count.
 - `unmet` (one of `''`, `none`, `approximate`; default `""`): Where the drives cannot give the levels.
-- `coherence` (number; default `0.0`): Coherence of every pair (0 to 1).
+- `coherence` (number; default `0.0`): Coherence of every pair, 0 to 1.
 - `phase_deg` (number; default `0.0`): Phase of the later channel of a pair against the earlier. Units: a bare number is in deg, whatever the project displays.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1337,12 +1337,12 @@ Replicate Shock. One measured event conditioned to be played as it was: cut to i
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `event` (integer; default `1`): Event.
-- `dofs` (string; default `""`): Channels, blank for all.
+- `dofs` (string; default `""`): Channels (blank: all).
 - `taper` (number; default `5.0`): Taper at each end. Units: a bare number is in %; or type it, "3 %".
-- `high_pass` (number; default `0.0`): High-pass at, 0 for none. Units: a bare number is in Hz, whatever the project displays.
-- `highest` (number; default `0.0`): Highest SRS frequency, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `known_change` (string; default `""`): Velocity change the event had, blank for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
+- `high_pass` (number; default `0.0`): High-pass at (0: none). Units: a bare number is in Hz, whatever the project displays.
+- `highest` (number; default `0.0`): Highest SRS frequency (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1418,14 +1418,14 @@ Screen Shocks. Check every marked event of the records for lost samples, clippin
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `more` (string; default `""`): With.
-- `dofs` (string; default `""`): Channels, blank for all.
+- `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
-- `low` (number; default `0.0`): From, 0 for the lowest the events hold. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `known_change` (string; default `""`): Velocity change the event had, blank for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
 - `crest` (number; default `3.0`): Crest factor of the duration.
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -1492,7 +1492,7 @@ Set Series Terms. Who runs a series, and what a runner does after a check of the
 
 ### `project.set_shock`
 
-Shock Window. One shock window typed by its start and stop on the record's clock, or dragged on the plot, held off its neighbors; one past the last adds a window.
+Mark Shock. One shock window typed by its start and stop on the record's clock, or dragged on the plot, held off its neighbors; one past the last adds a window.
 
 - `history` (the name of an object: `time_history`; required): Time history.
 - `shock` (integer; default `1`): Shock, one past the last adds one.
@@ -1533,8 +1533,8 @@ Set Tolerance. The alarm and the abort of a specification, either way about its 
 Shape Profile. A profile over a limit in at most the breakpoints allowed, over the band stated. It is never under a limit given line by line; it meets a limit given in bands by the reading chosen, each band's mean square or its steps. It says where it stands over the limit, and by how much.
 
 - `limit` (enum; required): Limit.
-- `low` (number; default `0.0`): From, 0 for the limit's first line. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for the limit's last line. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the limit's first line). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the limit's last line). Units: a bare number is in Hz, whatever the project displays.
 - `hold_ends` (boolean; default `false`): Hold the end levels flat out to the band given, past the limit's lines.
 - `shape` (one of `plateau`, `lines`; default `"plateau"`): Shape.
 - `max_breakpoints` (integer; required): Breakpoints, at most. Suggested by `project.suggest_breakpoints`.
@@ -1560,12 +1560,12 @@ Shape Shock. A shock specification over a shock limit: one slope, a knee and a p
 - `limit` (enum; required): Shock limit.
 - `slope` (one of `playable`, `6`, `9`, `12`, `fitted`, `straight`; default `"playable"`): Slope.
 - `points` (integer; required): Points allowed, the ends too.
-- `band_low` (number; default `0.0`): Band the profile covers, from; 0 for the limit's. Units: a bare number is in Hz, whatever the project displays.
-- `band_high` (number; default `0.0`): Band the profile covers, to; 0 for the limit's. Units: a bare number is in Hz, whatever the project displays.
+- `band_low` (number; default `0.0`): Band the profile covers, from (0: the limit's). Units: a bare number is in Hz, whatever the project displays.
+- `band_high` (number; default `0.0`): Band the profile covers, to (0: the limit's). Units: a bare number is in Hz, whatever the project displays.
 - `tolerance` (one of `MIL-STD-810H`, `NASA-STD-7003A`, `SMC-S-016`, `GSFC-STD-7000B`; required): Tolerance.
 - `widening` (one of `keep`, `tightest`; default `"keep"`): Where the tolerance widens with frequency.
-- `dof` (string; default `""`): Written at DOF, blank for the channels' one.
-- `shocks` (integer; default `0`): Shocks to run on each axis, 0 not stated.
+- `dof` (string; default `""`): Written at DOF (blank: the channels' one).
+- `shocks` (integer; default `0`): Shocks to run on each axis (0: not stated).
 - `directions` (one of `both`, `one`; default `"both"`): Run them.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1578,7 +1578,7 @@ Shape Sine Profile. A sine profile over a limit and nowhere under it: constant d
 - `limit` (the name of an object: `sine_level`; required): Sine limit or table.
 - `shape` (one of `dva`, `da`, `va`, `a`, `typed`; default `"dva"`): Hold constant.
 - `segments` (string; default `""`): Segments, one a line. Units: each level has its unit and a displacement its convention, as in "5 to 14 Hz: 0.2 in peak to peak"; without a frequency the crossover is worked out.
-- `dof` (string; default `""`): Written at DOF, blank for the source's.
+- `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1622,13 +1622,13 @@ Suggest Shock Settings. The frequency grid, the band, the highest high-pass corn
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
 - `more` (string; default `""`): With.
-- `dofs` (string; default `""`): Channels, blank for all.
+- `dofs` (string; default `""`): Channels (blank: all).
 - `q` (number; default `10.0`): Q.
-- `low` (number; default `0.0`): From, 0 for the lowest the events hold. Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To, 0 for a tenth of the sample rate. Units: a bare number is in Hz, whatever the project displays.
+- `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
-- `full_scale` (number; default `0.0`): Range where the channel table states none, 0 for not known. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `known_change` (string; default `""`): Velocity change the event had, blank for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
+- `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
 - `crest` (number; default `3.0`): Crest factor of the duration.
 
 ### `project.suggest_test_track`
@@ -1646,13 +1646,13 @@ Set Sweep. The specification of a swept sine test from a profile: sweep rate, di
 - `source` (the name of an object: `sine_level`; required): Sine profile.
 - `rate` (string; default `""`): Sweep rate, with its unit. Units: the unit is typed: "2 oct/min" or "1 Hz/s".
 - `direction` (one of `up`, `down`, `both`; default `"up"`): Sweep.
-- `sweeps` (integer; default `0`): Sweeps at full level, up and back is 2, 0 not stated.
-- `alarm_db` (number; default `0.0`): Tolerance, alarm either way, 0 not stated. Units: a bare number is in dB; or type it, "3 dB".
-- `abort_db` (number; default `0.0`): Tolerance, abort either way, 0 not stated. Units: a bare number is in dB; or type it, "3 dB".
-- `frequency_percent` (number; default `0.0`): Tolerance on frequency, either way, 0 not stated. Units: a bare number is in %; or type it, "3 %".
-- `frequency_hz` (number; default `0.0`): Or this much, where it is wider, 0 for none. Units: a bare number is in Hz, whatever the project displays.
-- `article_q` (number; default `0.0`): Highest Q of the test article, 0 not known.
-- `dof` (string; default `""`): Written at DOF, blank for the source's.
+- `sweeps` (integer; default `0`): Sweeps at full level, up and back is 2 (0: not stated).
+- `alarm_db` (number; default `0.0`): Tolerance, alarm either way (0: not stated). Units: a bare number is in dB; or type it, "3 dB".
+- `abort_db` (number; default `0.0`): Tolerance, abort either way (0: not stated). Units: a bare number is in dB; or type it, "3 dB".
+- `frequency_percent` (number; default `0.0`): Tolerance on frequency, either way (0: not stated). Units: a bare number is in %; or type it, "3 %".
+- `frequency_hz` (number; default `0.0`): Or this much, where it is wider (0: none). Units: a bare number is in Hz, whatever the project displays.
+- `article_q` (number; default `0.0`): Highest Q of the test article (0: not known).
+- `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1663,19 +1663,19 @@ Synthesize Shock Pulse. A pulse of wavelets that meets a shock specification, wi
 
 - `specification` (the name of an object: `shock_specification`; required): Shock specification.
 - `tolerance` (one of `''`, `MIL-STD-810H`, `NASA-STD-7003A`, `SMC-S-016`, `GSFC-STD-7000B`; default `""`): Tolerance.
-- `sample_rate` (number; default `0.0`): Sample rate, 0 for the one suggested. Units: a bare number is in Hz, whatever the project displays.
+- `sample_rate` (number; default `0.0`): Sample rate (0: the one suggested). Units: a bare number is in Hz, whatever the project displays.
 - `half_cycles` (integer; default `5`): Half cycles, at least.
-- `duration` (number; default `0.0`): Effective duration of the data, 0 for the events' median. Units: a bare number is in s, whatever the project displays.
+- `duration` (number; default `0.0`): Effective duration of the data (0: the events' median). Units: a bare number is in s, whatever the project displays.
 - `hold_duration` (boolean; default `false`): Hold the effective duration.
 - `duration_low` (number; default `80.0`): Duration allowed, at least. Units: a bare number is in %; or type it, "3 %".
 - `duration_high` (number; default `120.0`): Duration allowed, at most. Units: a bare number is in %; or type it, "3 %".
 - `crest` (number; default `3.0`): Crest factor of the duration.
-- `stroke` (number; default `0.0`): Stroke, 0 for none. Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
-- `velocity` (number; default `0.0`): Velocity, 0 for none. Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
-- `force` (number; default `0.0`): Force, 0 for none. Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass, 0 for none. Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `dofs` (string; default `""`): Channels, blank for all.
+- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
+- `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `dofs` (string; default `""`): Channels (blank: all).
 - `record` (integer; default `1`): Channel drawn.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1789,14 +1789,14 @@ Track Sine Sweep. The peak acceleration of a measured sine sweep against its fre
 
 - `source` (the name of an object: `time_history`; required): Record of the sweep.
 - `more` (string; default `""`): With.
-- `channel` (string; default `""`): Channel, blank for the only one.
+- `channel` (string; default `""`): Channel (blank: the only one).
 - `low_hz` (number; default `0.0`): Sweep between. Units: a bare number is in Hz, whatever the project displays.
 - `high_hz` (number; default `0.0`): And. Units: a bare number is in Hz, whatever the project displays.
 - `rate` (string; default `""`): Sweep rate, with its unit. Units: the unit is typed: "2 oct/min" or "1 Hz/s".
 - `direction` (one of `up`, `down`; default `"up"`): Sweep.
-- `onset_s` (number; default `0.0`): Begins at, 0 to find it. Units: a bare number is in s, whatever the project displays.
+- `onset_s` (number; default `0.0`): Begins at (0: found in the record). Units: a bare number is in s, whatever the project displays.
 - `proportional` (number; default `50.0`): Tracking filter, band as a share of the frequency. Units: a bare number is in %; or type it, "3 %".
-- `fixed` (number; default `0.0`): Fixed band, 0 for the proportional one. Units: a bare number is in Hz, whatever the project displays.
+- `fixed` (number; default `0.0`): Fixed band (0: the proportional one). Units: a bare number is in Hz, whatever the project displays.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.

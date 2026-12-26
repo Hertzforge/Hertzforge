@@ -32,7 +32,7 @@ import type {
 import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
-import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
+import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
@@ -52,6 +52,7 @@ import {
 	ensureSettings,
 	lawParamError,
 	lawValues,
+	MIMO_SECTIONS,
 	referenceErrors,
 	rigidParams,
 	RIGID_DOFS,
@@ -151,7 +152,7 @@ export class MimoState {
 	setup = $state<MimoDraft>(defaultMimoSetup());
 	section = $state<MimoSection>('channels');
 	/** Where the operator is: the setup, the prediction (after identification) or the run. */
-	step = $state<'setup' | 'predict' | 'run'>('setup');
+	step = $state<ScreenStep>('setup');
 
 	/** Starting from a stored model: what is entered, the model loaded and its check. */
 	readonly model: StoredModel;
@@ -448,7 +449,7 @@ export class MimoState {
 
 	/** Errors and warnings per section. */
 	get counts(): Record<MimoSection, { errors: number; warnings: number }> {
-		const out = Object.fromEntries((['channels', 'reference', 'control', 'schedule', 'record', 'predict'] as MimoSection[]).map((s) => [s, { errors: 0, warnings: 0 }])) as Record<MimoSection, { errors: number; warnings: number }>;
+		const out = Object.fromEntries(MIMO_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<MimoSection, { errors: number; warnings: number }>;
 		for (const [k, v] of Object.entries(this.fieldErrors)) out[sectionOf(k)].errors += v.length;
 		for (const [k, v] of Object.entries(this.fieldWarnings)) out[sectionOf(k)].warnings += v.length;
 		out.channels.errors += this.acq.tableErrorCount;
@@ -480,6 +481,30 @@ export class MimoState {
 		return null;
 	}
 
+	/** Why a run that holds cannot be engaged yet, whoever has control, or null. */
+	private get engageWhy(): string | null {
+		const s = this.status;
+		const p = s?.prediction ?? null;
+		switch (s?.phase) {
+			case 'gate_failed':
+				return 'A gate failed at identification. Engage only through an override, on the Predict page.';
+			case 'earlier_hold':
+				return 'An earlier hold is open on this setup. Give a reason on the Predict page, or stop the run.';
+			case 'model_check':
+				if (s.model?.waiting === 'acknowledge') return 'The check of the stored model holds the run for a person. Give a reason on the Predict page, or stop the run.';
+				if (s.model?.waiting === 'identify') return `${noMoreBursts(s.model)}. Let the run identify instead on the Predict page, or stop it.`;
+				return 'The run holds for the check of the stored model. Run it on the Predict page.';
+		}
+		return s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
+			? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
+			: null;
+	}
+
+	/** What the review hold waits for, for the Run card; null while the stored model's own card says it. */
+	get reviewWords(): string | null {
+		return this.status?.phase === 'model_check' ? null : (this.engageWhy ?? 'Identification passed. Nothing drives at test level until you proceed.');
+	}
+
 	/** The run bar's verbs, by the single-output bar's names. */
 	get actions(): Record<ActionId, ActionState> {
 		const s = this.status;
@@ -505,27 +530,17 @@ export class MimoState {
 		// The service arms nothing on a table it restored across a restart: say so before Start, not after.
 		const unapplied = this.acq.restored ? TABLE_RESTORED_WAIT : null;
 		const start = gate(state === 'configured', 'start', unapplied ?? changed ?? model.startWhy);
-		const p = s?.prediction ?? null;
-		const proceed = gate(
-			state === 'review',
-			'engage',
-			s?.phase === 'gate_failed'
-				? 'A gate failed at identification. Engage only through an override, on the Predict page.'
-				: s?.phase === 'earlier_hold'
-					? 'An earlier hold is open on this setup. Give a reason on the Predict page, or stop the run.'
-				: s?.phase === 'model_check'
-					? s.model?.waiting === 'acknowledge'
-						? 'The check of the stored model holds the run for a person. Give a reason on the Predict page, or stop the run.'
-						: s.model?.waiting === 'identify'
-						? `${noMoreBursts(this.status?.model)}. Let the run identify instead on the Predict page, or stop it.`
-						: 'The run holds for the check of the stored model. Run it on the Predict page.'
-				: s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
-					? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
-					: null
-		);
+		const proceed = gate(state === 'review', 'engage', this.engageWhy);
 		const stop = gate(live, 'stop', state === 'stopping' ? 'The run is already ramping down.' : null, false);
 		const abort = gate(live, 'abort', null, false);
-		return holdForLimits({ apply, arm: hidden, override: hidden, start, proceed, level: hidden, mode: hidden, stop, abort, reset: hidden }, this.acq.limitsWait);
+		// New Run applies the setup again, so it is offered only for the setup the run had: one edited
+		// since, or another screen's, would be replaced without a word.
+		const reset = gate(
+			state === 'finished',
+			'start a new run',
+			this.pending ?? errorWords ?? (status === 'changed' ? 'The setup changed; apply it to start a new run from it.' : status === 'unread' ? 'The run had another setup than this screen shows; apply this one to start a new run from it.' : null)
+		);
+		return holdForLimits({ apply, arm: hidden, override: hidden, start, proceed, level: hidden, mode: hidden, stop, abort, reset }, this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -563,7 +578,7 @@ export class MimoState {
 			afterInCompare: false,
 			takesRecent: false,
 			oneControl: false,
-			places: { source: 'on the Control tab', article: 'on the Run Record tab' },
+			places: { source: 'on the Identification tab', article: 'on the Run Record tab' },
 			get status() {
 				return self.status;
 			},
@@ -690,9 +705,13 @@ export class MimoState {
 		return this.acq.release();
 	}
 
+	/** A new run from the same setup, which the service makes by taking the setup again. */
+	async reset(): Promise<boolean> {
+		return this.actions.reset.enabled ? this.apply() : false;
+	}
+
 	/** Verbs the bar never offers for MIMO Random (no arm step, no manual level yet). */
 	arm() {}
-	reset() {}
 	setMode() {}
 	level() {}
 	goTo() {}

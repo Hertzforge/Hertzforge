@@ -2716,12 +2716,12 @@ describe('a finding that names the field to put right', () => {
 		const found = { ...readFindings(FINDINGS)[1], finding: 'Written at a DOF the records are not of (Flight 1)', action: 'Do the step again with the DOF of the records under "Written at DOF".' };
 		const { app, s } = await make(project(...FULL, record('Record')));
 		expect(s.fieldOf(found)).toBeNull();
-		app.catalog = { operations: app.catalog!.operations.map((o) => (o.id === DERIVE ? { ...o, params: [...o.params, { name: 'dof', label: 'Written at DOF, blank for the source\'s', type: 'string', default: '' }] } : o)) } as never;
+		app.catalog = { operations: app.catalog!.operations.map((o) => (o.id === DERIVE ? { ...o, params: [...o.params, { name: 'dof', label: 'Written at DOF (blank: the source\'s)', type: 'string', default: '' }] } : o)) } as never;
 		expect(s.fieldOf(found)).toEqual({ name: 'dof', label: 'Written at DOF' });
 		expect(s.fieldOf({ ...found, action: 'Add records' })).toBeNull();
 	});
 	it('is read by its step and its name, whatever the advice says', async () => {
-		const DOF = { name: 'dof', label: 'Written at DOF, blank for the source\'s', type: 'string', default: '' };
+		const DOF = { name: 'dof', label: 'Written at DOF (blank: the source\'s)', type: 'string', default: '' };
 		const row = (cell: string) => readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it', 'Step', 'Field'], ['Combine', 'Needs a look', 'Written elsewhere', 'Put the DOF of the records under "Written at DOF" and do step 1 again, or accept it as it is', '', cell])])[0];
 		const { app, s } = await make(project(...FULL, record('Record')));
 		app.catalog = { operations: app.catalog!.operations.map((o) => (o.id === DERIVE ? { ...o, params: [...o.params, DOF] } : o)) } as never;

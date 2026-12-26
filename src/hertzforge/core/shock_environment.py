@@ -859,7 +859,7 @@ def propose_events(history: TimeHistory, mask: TimeMask | None = None, *,
             f'{lasting(FIND_STEPS * step / rate)} the running rms is over. '
             + (f'Put {1e3 * most:.4g} ms or less under "Running rms over", or, if '
                if most >= 5e-4 and size >= 10 * FIND_STEPS else 'If ')
-            + 'the record is one shock, mark it by hand with Shock Window')
+            + 'the record is one shock, mark it by hand with Mark Shock')
     if mask is not None and (mask.samples != size
                              or mask.channels not in (1, history.num_records)):
         raise ValueError('the mask is not of this record')
@@ -936,7 +936,7 @@ def propose_events(history: TimeHistory, mask: TimeMask | None = None, *,
             'stretch the running rms is over. '
             + (f'Put {1e3 * most_held:.4g} ms or less under "Running rms over", or mark'
                if most_held >= 5e-4 else 'Mark')
-            + ' it by hand with Shock Window')
+            + ' it by hand with Mark Shock')
     lost = _runs(lost_all)
     if lost:
         notes.append(f'{lasting(sum(b - a for a, b in lost) / rate)} hold no data '

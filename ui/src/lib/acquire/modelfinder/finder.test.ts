@@ -83,7 +83,7 @@ describe('the Model Finder setup', () => {
 		d.tests.push({ ...newTest(''), source: 'held' });
 		const e = localErrors(d, ROWS);
 		expect(Object.keys(e).sort()).toEqual(['drive.5.ceiling_vrms', 'drive.5.shaker', 'identity.design.name', 'levels.burst_frames', 'levels.ladder_db', 'series.1.name', 'series.1.reference', 'title']);
-		expect(Object.keys(e).map(finderSectionOf).sort()).toEqual(['article', 'article', 'channels', 'channels', 'levels', 'levels', 'tests', 'tests']);
+		expect(Object.keys(e).map(finderSectionOf).sort()).toEqual(['article', 'channels', 'channels', 'levels', 'levels', 'record', 'tests', 'tests']);
 		expect(localErrors(d, [row(1, 'monitor')]).channels).toHaveLength(2);
 	});
 

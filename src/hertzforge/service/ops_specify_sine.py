@@ -76,11 +76,11 @@ MORE = Param('more', 'With', 'string', default='', multiline=True)
 AMPLITUDE = Param('amplitude', 'A table that does not say is', 'enum', default='stated', options=(
     Option('stated', 'Not known: say so and stop'), Option('peak', 'Peak'),
     Option('rms', 'RMS'), Option('peak to peak', 'Peak to peak')))
-LOW = Param('band_low', 'Limit from, 0 for the band every source covers', 'number', default=0.0,
+LOW = Param('band_low', 'Limit from (0: the band every source covers)', 'number', default=0.0,
             unit='Hz', min=0.0, step=1.0)
-HIGH = Param('band_high', 'Limit to, 0 for the band every source covers', 'number', default=0.0,
+HIGH = Param('band_high', 'Limit to (0: the band every source covers)', 'number', default=0.0,
              unit='Hz', min=0.0, step=10.0)
-DOF = Param('dof', 'Written at DOF, blank for the source\'s', 'string', default='',
+DOF = Param('dof', 'Written at DOF (blank: the source\'s)', 'string', default='',
             required_when='the source is of more than one channel')
 
 IN_SHAPE = 'Written at DOF in Shape Sine Profile'
@@ -120,7 +120,7 @@ SIDES = Param('sides_db_per_octave', 'Slope of its sides, in each octave', 'numb
 FUNCTION = Param('function', 'Frequency response, limited channel to control', 'enum', default='',
                  options_from='objects:frf', shown_with=('how', 'response'),
                  required_when='a response limit is held')
-CHANNEL = Param('channel', 'Limited channel, blank for the only one', 'string', default='',
+CHANNEL = Param('channel', 'Limited channel (blank: the only one)', 'string', default='',
                 shown_with=('how', 'response'))
 RESPONSE = Param('response_limit', 'Response limit, peak', 'number', default=0.0, min=0.0,
                  unit='m/s²', quantity='acceleration', shown_with=('how', 'response'),
@@ -131,17 +131,17 @@ RATE = Param('rate', 'Sweep rate, with its unit', 'string', default='',
              reads='the unit is typed: "2 oct/min" or "1 Hz/s"')
 DIRECTION = Param('direction', 'Sweep', 'enum', default='up', options=(
     Option('up', 'Up'), Option('down', 'Down'), Option('both', 'Up and back down')))
-SWEEPS = Param('sweeps', 'Sweeps at full level, up and back is 2, 0 not stated', 'integer',
+SWEEPS = Param('sweeps', 'Sweeps at full level, up and back is 2 (0: not stated)', 'integer',
                default=0, min=0, max=100000, step=1)
-ALARM = Param('alarm_db', 'Tolerance, alarm either way, 0 not stated', 'number', default=0.0,
+ALARM = Param('alarm_db', 'Tolerance, alarm either way (0: not stated)', 'number', default=0.0,
               unit='dB', min=0.0, max=40.0, step=0.5)
-ABORT = Param('abort_db', 'Tolerance, abort either way, 0 not stated', 'number', default=0.0,
+ABORT = Param('abort_db', 'Tolerance, abort either way (0: not stated)', 'number', default=0.0,
               unit='dB', min=0.0, max=40.0, step=0.5)
-FREQUENCY_PERCENT = Param('frequency_percent', 'Tolerance on frequency, either way, 0 not stated',
+FREQUENCY_PERCENT = Param('frequency_percent', 'Tolerance on frequency, either way (0: not stated)',
                           'number', default=0.0, unit='%', min=0.0, max=50.0, step=0.5)
-FREQUENCY_HZ = Param('frequency_hz', 'Or this much, where it is wider, 0 for none', 'number',
+FREQUENCY_HZ = Param('frequency_hz', 'Or this much, where it is wider (0: none)', 'number',
                      default=0.0, unit='Hz', min=0.0, max=100.0, step=0.1)
-ARTICLE_Q = Param('article_q', 'Highest Q of the test article, 0 not known', 'number', default=0.0,
+ARTICLE_Q = Param('article_q', 'Highest Q of the test article (0: not known)', 'number', default=0.0,
                   min=0.0, max=10000.0, step=5.0)
 
 LEVEL = v.axis('Amplitude, peak', unit_text('acceleration'), 'log')
@@ -323,8 +323,8 @@ def limit_sines(project: Any, params: Resolved) -> list[dict]:
     params, taken = carried(project, params, LIMIT_OP, (
         AMPLITUDE, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, LOW, HIGH, DOF), names)
     both_ends(params, LOW, HIGH)
-    in_order(params['band_low'], params['band_high'], LOW.label.split(',')[0],
-             HIGH.label.split(',')[0])
+    in_order(params['band_low'], params['band_high'], LOW.called,
+             HIGH.called)
     dof = typed_dof(params, names[0])
     curves, per_record, asked = [], [], False
     for name in names:
@@ -485,7 +485,7 @@ def shape_sine(project: Any, params: Resolved) -> list[dict]:
                 unused = not_used
         under, dofs = _profile_of(project, name)
         elsewhere = written_elsewhere(name, written, dofs)
-        dofs = [written] if written else one_control(name, dofs, DOF.label.split(',')[0])
+        dofs = [written] if written else one_control(name, dofs, DOF.called)
         with core_refusals():
             if typed:
                 parts = _segments(params['segments'])
@@ -704,14 +704,14 @@ def notch_sine(project: Any, params: Resolved) -> list[dict]:
 def _rate(text: str) -> tuple[float, str]:
     """A sweep rate and its law, by the unit typed."""
     if not text.strip():
-        raise refused(f'type the sweep rate with its unit under "{RATE.label.split(",")[0]}", such '
+        raise refused(f'type the sweep rate with its unit under "{RATE.called}", such '
                       'as "2 oct/min" or "1 Hz/s"', detail=of_param('rate'))
     found = re.match(rf'^\s*({_NUMBER})\s*(.*?)\s*$', text)
     law = None if found is None else _LAWS.get(re.sub(r'\s*/\s*', '/', found[2].lower()))
     if found is None or law is None:
-        raise bad_request(f'{RATE.label.split(",")[0]}: {text.strip()!r} is not a rate with its '
+        raise bad_request(f'{RATE.called}: {text.strip()!r} is not a rate with its '
                           'unit, such as "2 oct/min" or "1 Hz/s"')
-    return quantity(found[1], '', RATE.label.split(',')[0]), law
+    return quantity(found[1], '', RATE.called), law
 
 
 def _missing(name: str, params: Mapping[str, Any]) -> list[SpecifyFinding]:
@@ -721,7 +721,7 @@ def _missing(name: str, params: Mapping[str, Any]) -> list[SpecifyFinding]:
         out.append(SpecifyFinding.of(
             'sweeps_not_stated', record_name=name,
             effect='The specification says no time on test, and a seed leaves the count to the '
-                   f'draft. Set it under "{SWEEPS.label.split(",")[0]}".'))
+                   f'draft. Set it under "{SWEEPS.called}".'))
     blank = [word for word, key in (('alarm', 'alarm_db'), ('abort', 'abort_db'))
              if not params[key]]
     if not (params['frequency_percent'] or params['frequency_hz']):
@@ -828,7 +828,7 @@ def sweep_sine(project: Any, params: Resolved) -> list[dict]:
     name = params['source']
     rate, law = _rate(params['rate'])
     if 0.0 < params['article_q'] <= 0.5:
-        raise bad_request(f'{ARTICLE_Q.label.split(",")[0]}: a Q of {params["article_q"]:g} is no '
+        raise bad_request(f'{ARTICLE_Q.called}: a Q of {params["article_q"]:g} is no '
                           'resonance; one is over 0.5')
     alarm, abort, sweeps = params['alarm_db'], params['abort_db'], params['sweeps']
     if alarm and abort and alarm > abort:
@@ -839,7 +839,7 @@ def sweep_sine(project: Any, params: Resolved) -> list[dict]:
         step.chosen = taken.chosen
         profile, dofs = _profile_of(project, name)
         elsewhere = written_elsewhere(name, dof, dofs)
-        dofs = [dof] if dof else one_control(name, dofs, DOF.label.split(',')[0])
+        dofs = [dof] if dof else one_control(name, dofs, DOF.called)
         if not all(dofs):
             raise refused(f'{name} names no control point; type one under "{DOF.label}"',
                           detail=of_param('dof'))

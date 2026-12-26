@@ -708,7 +708,7 @@ export class MimoTwrStore {
 			const r = toRefusal('Check the setup', err);
 			if (seq === this.checkSeq && (r.reason === 'bad_params' || r.reason === 'config_invalid')) {
 				const d = (r.detail ?? {}) as { errors?: MimoTwrDryRunResult['errors']; warnings?: MimoTwrDryRunResult['warnings']; param?: string };
-				const errors = d.errors ?? [{ reason: 'bad_params', field: typeof d.param === 'string' ? d.param : 'title', message: r.message } as MimoTwrDryRunResult['errors'][number]];
+				const errors = d.errors ?? [{ reason: 'bad_params', field: typeof d.param === 'string' ? d.param : 'setup', message: r.message } as MimoTwrDryRunResult['errors'][number]];
 				this.check = { errors, warnings: d.warnings ?? [], derived: null, views: [] };
 				this.checkedConfig = config;
 				this.checkedKey = key;
@@ -826,12 +826,12 @@ export class MimoTwrStore {
 	}
 
 	stepRung(delta: 1 | -1): Promise<boolean> {
-		return this.moveRung(delta > 0 ? 'Rung Up' : 'Rung Down', { delta_db: delta });
+		return this.moveRung(delta > 0 ? 'Level Up' : 'Level Down', { delta_db: delta });
 	}
 
 	/** Go to a rung of the ladder by its place from 0: down to any lower rung, up to the next after a pass. */
 	toRung(rung: number): Promise<boolean> {
-		return this.moveRung('Go to Rung', { rung });
+		return this.moveRung('Go to Level', { rung });
 	}
 
 	private async moveRung(verb: string, params: MimoTwrLevelParams): Promise<boolean> {

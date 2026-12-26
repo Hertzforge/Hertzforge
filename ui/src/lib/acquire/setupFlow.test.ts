@@ -6,6 +6,9 @@ import { runActions, type RunContext } from './actions';
 import { NO_MODEL, StoredModel, type ModelHost } from './model/storedModel.svelte';
 import { appliesFirst, flowNoteOf, opensNew, proceedHold, runHold, startHold, type FlowHost } from './setupFlow';
 
+/** The screens with a setup footer of their own; every other test's is on the pulse screen's. */
+const SCREENS = ['RandomScreen.svelte', 'pulse/PulseScreen.svelte'];
+
 const TABS = [
 	{ label: 'Channels', errors: 0, warnings: 0 },
 	{ label: 'Targets', errors: 0, warnings: 0 }
@@ -47,7 +50,7 @@ describe('the one state between a setup and its run', () => {
 		expect(appliesFirst({ ...unread, isLive: true }, true)).toBe(false);
 		expect(appliesFirst(host({ setup: 'unread', role: 'observer' }, 'configured'), true)).toBe(false);
 		expect(flowNoteOf(unread, TABS, FREE, null)).toEqual({ tone: 'warn', text: 'The service holds a setup this screen has not read back. Proceed to Run applies this one in its place; Run, above, shows the one it holds.' });
-		for (const screen of ['RandomScreen.svelte', 'mimo/MimoRandomScreen.svelte', 'pulse/PulseScreen.svelte'])
+		for (const screen of SCREENS)
 			expect(readFileSync(resolve(process.cwd(), 'src/lib/acquire', screen), 'utf8'), screen).toMatch(/if \(appliesFirst\(\w+, fresh\)\)/);
 	});
 
@@ -123,7 +126,7 @@ describe('the one state between a setup and its run', () => {
 		expect(opensNew(host({ setup: 'changed' }, 'finished')), 'a changed setup is applied, which makes the new run').toBe(false);
 		expect(opensNew(host({ setup: 'applied' }, 'configured'))).toBe(false);
 		expect(opensNew(host({ setup: 'applied', role: 'observer' }, 'finished'))).toBe(false);
-		for (const screen of ['RandomScreen.svelte', 'mimo/MimoRandomScreen.svelte', 'pulse/PulseScreen.svelte']) {
+		for (const screen of SCREENS) {
 			const text = readFileSync(fileURLToPath(new URL(screen, import.meta.url)), 'utf8');
 			expect(text, screen).toMatch(/fresh && opensNew\(/);
 			expect(text, screen).toMatch(/data-testid="proceed-to-run"[^\n]*onclick=\{\(\) => proceed\(true\)\}/);
@@ -132,7 +135,8 @@ describe('the one state between a setup and its run', () => {
 	});
 
 	it('is what every screen with a setup footer reads', () => {
-		for (const screen of ['RandomScreen.svelte', 'mimo/MimoRandomScreen.svelte', 'pulse/PulseScreen.svelte']) {
+		expect(readFileSync(resolve(process.cwd(), 'src/lib/acquire/mimo/MimoRandomScreen.svelte'), 'utf8')).toContain('<PulseScreen');
+		for (const screen of SCREENS) {
 			const text = readFileSync(fileURLToPath(new URL(screen, import.meta.url)), 'utf8');
 			expect(text, screen).toContain('proceedHold(');
 			expect(text, screen).toContain('flowNoteOf(');

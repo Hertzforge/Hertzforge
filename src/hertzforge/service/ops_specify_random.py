@@ -828,6 +828,8 @@ ABOVE = Param('above_db', 'Above the mean', 'number', default=3.0, unit='dB', mi
               step=0.5, shown_with=('statistic', 'mean_db'))
 K_ABOVE = Param('k', 'k', 'number', default=2.0, min=0.0, max=20.0, step=0.1,
                 shown_with=('statistic', 'mean_k'))
+#: a named limit rests on one record as readily as the tolerance limit it names
+SIGMA_NAMED = replace(SIGMA, shown_with=('statistic', *STATISTIC_PRESETS, 'tolerance', 'mean_k'))
 KEEP = Param('keep', 'Keep', 'boolean', default=False)
 
 def _asked(params: Mapping[str, Any]) -> tuple[dict[str, Any], Resolved, list[str]]:
@@ -1042,9 +1044,9 @@ ALLOWED = Param('max_overshoot_db', 'Overshoot wanted', 'number', default=3.0, u
 RAMPS = Param('slopes', 'Slopes, dB per octave', 'string',
               default=', '.join(f'{each:g}' for each in SLOPES), reads=typed_units.IN_DB,
               shown_with=('shape', 'plateau'), required_when='the slopes are chosen from a list')
-LOW = Param('low', 'From, 0 for the limit\'s first line', 'number', default=0.0, unit='Hz',
+LOW = Param('low', 'From (0: the limit\'s first line)', 'number', default=0.0, unit='Hz',
             min=0.0, step=10.0)
-HIGH = Param('high', 'To, 0 for the limit\'s last line', 'number', default=0.0, unit='Hz',
+HIGH = Param('high', 'To (0: the limit\'s last line)', 'number', default=0.0, unit='Hz',
              min=0.0, step=100.0)
 STEEPEST = Param('max_slope', 'Steepest slope wanted, per octave', 'number', default=STEEPEST_DB,
                  unit='dB', min=0.1, step=1.0)
@@ -2080,7 +2082,7 @@ OPERATIONS = all_whole((
                 '"Name: number; Name: number". Records "12" is read from every source, and a '
                 'limit is over the records of one channel unless they are said to be pooled.',
         params=(Param('source', 'Measured', 'enum', options_from='objects:psd'), RECORDS, MORE,
-                MORE_RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K_ABOVE, ABOVE, SIGMA, WEIGHTS,
+                MORE_RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K_ABOVE, ABOVE, SIGMA_NAMED, WEIGHTS,
                 ADDERS, SHARED_LOW, SHARED_HIGH, DOF, POOL, KEEP, INSIDE),
         outputs=('spectrum', 'reading'), run=combine_sources, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),

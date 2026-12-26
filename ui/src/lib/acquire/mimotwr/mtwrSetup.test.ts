@@ -131,9 +131,9 @@ describe('the MIMO TWR setup', () => {
 	it('names rungs that do not rise to full level, and bands out of order', () => {
 		const d = ready();
 		d.ladder.rungs_db = parseRungs('-12, -6, -3');
-		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The last rung is full level, 0 dB.']);
+		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The last level is full level, 0 dB.']);
 		d.ladder.rungs_db = parseRungs('-6 -9 0');
-		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The rungs rise from one to the next.']);
+		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The levels rise from one to the next.']);
 		d.ladder.rungs_db = [-6, 0];
 		d.tolerances.envelope_alarm_frac = 0.6;
 		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
@@ -395,10 +395,10 @@ describe('the end and the verbs', () => {
 		const manual = ctx({ mode: 'manual', phase: 'waiting', rung: 0 });
 		const own = mtwrOwnActions(manual);
 		expect(own.iterate.enabled).toBe(true);
-		expect(own.play.reason).toBe('The rung has not passed: play a correction first.');
-		expect(own.rung_down.reason).toBe('Already at the first rung.');
+		expect(own.play.reason).toBe('This level has not passed: play a correction first.');
+		expect(own.rung_down.reason).toBe('Already at the first level.');
 		// Up only once the rung in force has passed, as the service's ladder allows.
-		expect(own.rung_up.reason).toBe('The rung has not passed: the ladder goes up after a pass.');
+		expect(own.rung_up.reason).toBe('This level has not passed: the ladder goes up after a pass.');
 		expect(own.rung_to.enabled).toBe(true);
 		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'playing' })).iterate.reason).toBe('A play is in flight.');
 		expect(mtwrOwnActions(ctx({ mode: 'auto' })).iterate.visible).toBe(false);
