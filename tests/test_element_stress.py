@@ -239,6 +239,66 @@ def test_elements_are_matched_by_place_and_volume_and_not_by_number():
         est.compare(stacked, _stress([1.0]))
 
 
+@pytest.fixture(scope='module')
+def tied():
+    """A rod tied in its sleeve, half of whose bore's nodes lie between two of the rod's, so the
+    model is solved with them moved onto the rod; the same parts untied; and the stress of each.
+    The element ids of the untied parts are others."""
+    from test_mate import INCH, _mated, _rod_in_sleeve
+
+    geometry = _mated(_rod_in_sleeve(), tolerance=0.02 * INCH)
+    solved = Model.from_geometry(geometry).eigensolution(num_modes=8)
+    apart = copy.deepcopy(geometry)
+    apart.mates = []
+    apart.elem_id = np.asarray(geometry.elem_id)[::-1].copy()
+    return geometry, apart, *(est.element_stress(
+        es.element_shapes(g, solved, modes=[6, 7]), np.eye(2), (20.0, 2000.0))
+        for g in (geometry, apart))
+
+
+def test_a_stress_is_found_on_the_model_it_was_read_on_with_tied_parts(tied):
+    geometry, _apart, stress, _bare = tied
+    np.testing.assert_array_equal(est.elements_at(geometry, stress), stress.element)
+    np.testing.assert_array_equal(est.elements_at(geometry, est.compare(stress, stress)),
+                                  stress.element)
+    # the case is one the geometry's own nodes do not answer
+    untied = copy.deepcopy(geometry)
+    untied.mates = []
+    with pytest.raises(ValueError, match='read on a model of something else'):
+        est.elements_at(untied, stress)
+
+
+def test_a_stress_read_on_a_part_alone_is_found_where_it_is_tied(tied):
+    """The part's elements are where the geometry has them, and a tie moves their nodes only in
+    the model it is solved as."""
+    geometry, apart, stress, bare = tied
+    np.testing.assert_array_equal(est.elements_at(apart, bare), bare.element)
+    np.testing.assert_array_equal(est.elements_at(geometry, bare), stress.element)
+    # the comparison of the two leaves out the elements the tie made another shape of, and counts
+    # them: it is drawn on either
+    both = est.compare(stress, bare)
+    assert both.unmatched[0] == both.unmatched[1] > 0
+    np.testing.assert_array_equal(est.elements_at(geometry, both), both.element)
+    np.testing.assert_array_equal(est.elements_at(apart, both), both.field_element)
+
+
+def test_a_model_of_something_else_is_refused_tied_or_not(tied):
+    """Every element, one beside the tie or one away from it, moved by 2 % of its size or made
+    3 % larger: it is neither where the geometry has it nor where the tie puts it. The two are up
+    to 1.5 % apart in volume here."""
+    geometry, _apart, stress, bare = tied
+    apart = np.abs(stress.volume / bare.volume - 1.0)
+    assert 0.01 < apart.max() < 0.016
+    size = np.cbrt(stress.volume)
+    for one in (slice(None), int(np.argmax(apart)), int(np.argmin(apart))):
+        moved, larger = copy.deepcopy(stress), copy.deepcopy(stress)
+        moved.xyz[one, 2] += 0.02 * size[one]
+        larger.volume[one] *= 1.03
+        for other in (moved, larger):
+            with pytest.raises(ValueError, match='read on a model of something else'):
+                est.elements_at(geometry, other)
+
+
 def test_an_element_with_no_field_stress_is_not_judged():
     out = est.compare(_stress([1.0, 2.0]), _stress([0.0, 2.0]))
     assert np.isnan(out.ratio_db[0]) and out.judged == 1 and out.within == 1.0

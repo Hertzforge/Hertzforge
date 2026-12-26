@@ -377,39 +377,58 @@ def _same_elements(xyz: np.ndarray, volume: np.ndarray, others: np.ndarray,
 def elements_at(geometry: Geometry, stress: ElementStress | StressComparison) -> np.ndarray:
     """The ids `geometry` gives the elements of a stress or a comparison, found by their places
     and volumes: another model of the same component numbers them apart, and its element 12 may be
-    one of this geometry's too, elsewhere. ValueError when one of them is not there."""
-    from .fem import SOLID_CODES, _solid_gradients
+    one of this geometry's too, elsewhere. ValueError when one of them is not there.
 
-    nodes = np.asarray(geometry.node_xyz, dtype=np.float64)
+    An element on mated surfaces has two places here: the geometry's own, where a model of the
+    component alone has it, and the one with its tied nodes moved (`fem.solved_positions`), where
+    a stress of this model was read. Either is that element."""
+    from .fem import SOLID_CODES, _solid_gradients, solved_positions
+
     order = np.argsort(geometry.node_id)
     ranked = np.asarray(geometry.node_id)[order]
     ids = np.asarray(geometry.elem_id)
+    out = np.zeros(len(stress.element), dtype=ids.dtype)
+    left = np.arange(len(stress.element))
 
-    def found(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def corners_of(rows: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+        """The rows of each kind of solid among `rows`, and the node rows of their corners."""
         sizes = np.array([len(geometry.elem_conn[r]) for r in rows], dtype=np.int64)
-        rows, sizes = (each[np.isin(sizes, list(SOLID_CODES))] for each in (rows, sizes))
-        if not len(rows):
-            return np.zeros(len(stress.element), dtype=bool), rows
-        xyz, volume = np.empty((len(rows), 3)), np.empty(len(rows))
-        for size in np.unique(sizes):
-            at = np.flatnonzero(sizes == size)
-            conn = np.array([geometry.elem_conn[r] for r in rows[at]], dtype=np.int64)
-            corners = nodes[order[np.searchsorted(ranked, conn)]]
-            # the centroid as the strain was read at it
-            shapes, weights, _gradients, _bubbles = _solid_gradients(corners, centroid=True)
-            xyz[at] = np.einsum('n,enk->ek', shapes[0], corners)
-            volume[at] = weights.sum(axis=1)
-        same, near = _same_elements(stress.xyz, stress.volume, xyz, volume)
-        return same, rows[near]
+        return [(kind, order[np.searchsorted(ranked, np.array(
+            [geometry.elem_conn[r] for r in kind], dtype=np.int64))])
+            for size in np.unique(sizes) if size in SOLID_CODES
+            for kind in (rows[sizes == size],)]
 
+    def find(kinds: list[tuple[np.ndarray, np.ndarray]], nodes: np.ndarray) -> None:
+        """Those still to find that are among the elements of `kinds` with `nodes` for places."""
+        nonlocal left
+        if not len(left) or not sum(len(rows) for rows, _corners in kinds):
+            return
+        xyz, volume = [], []
+        for _rows, corners in kinds:
+            # the centroid as the strain was read at it
+            shapes, weights, _gradients, _bubbles = _solid_gradients(nodes[corners], centroid=True)
+            xyz.append(np.einsum('n,enk->ek', shapes[0], nodes[corners]))
+            volume.append(weights.sum(axis=1))
+        same, near = _same_elements(stress.xyz[left], stress.volume[left],
+                                    np.concatenate(xyz), np.concatenate(volume))
+        out[left[same]] = ids[np.concatenate([rows for rows, _corners in kinds])[near[same]]]
+        left = left[~same]
+
+    stored = np.asarray(geometry.node_xyz, dtype=np.float64)
     # the elements of the same numbers first: a pass over a large model's elements is slow
-    same, rows = found(np.flatnonzero(np.isin(ids, stress.element)))
-    if not same.all():
-        same, rows = found(np.arange(len(ids)))
-    if not same.all():
-        raise ValueError(f'no element is where element {int(stress.element[~same][0])} of the '
+    find(corners_of(np.flatnonzero(np.isin(ids, stress.element))), stored)
+    if len(left):
+        every = corners_of(np.arange(len(ids)))
+        find(every, stored)
+        if len(left) and getattr(geometry, 'mates', None):
+            solved = solved_positions(geometry)
+            moved = (solved != stored).any(axis=1)
+            tied = [moved[corners].any(axis=1) for _rows, corners in every]
+            find([(rows[on], corners[on]) for (rows, corners), on in zip(every, tied)], solved)
+    if len(left):
+        raise ValueError(f'no element is where element {int(stress.element[left[0]])} of the '
                          'stress is, so it was read on a model of something else')
-    return ids[rows]
+    return out
 
 
 def _matched(test: ElementStress, field: ElementStress) -> tuple[np.ndarray, np.ndarray]:

@@ -184,7 +184,9 @@ stress read in another project can be added to this one first, as below.
 The two models number their elements differently, so elements are matched by their place and volume:
 the centroids within 1 % of the element's size, and the volumes within 1 %. The component has to
 have the same mesh and be at the same place in both models. An element that only one stress has is
-left out, and the reading says how many there were.
+left out, and the reading says how many there were. Solving a model moves the nodes of a mated
+surface onto the surface they are tied to, so an element beside a tie that only one of the models
+has can differ in volume by more than 1 %, and is then left out too.
 
 On the model, an element within the tolerance is gray, one where the test is higher is red and one
 where it is lower is blue. The tolerance is 3 dB unless another is typed, and each step of color is
