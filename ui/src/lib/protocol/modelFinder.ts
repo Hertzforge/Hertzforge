@@ -376,7 +376,7 @@ export interface FinderModel {
 export type FinderOutcome = 'completed' | 'budget' | 'refused_level' | 'climb_ended' | 'operator_stop' | 'safe_stop' | 'aborted' | 'tripped' | 'failed';
 
 /** What ended the run, by name. */
-export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'ceiling_lowered', 'far_over', 'limit_gauge', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed', 'record_incomplete'] as const;
+export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'ceiling_lowered', 'far_over', 'limit_gauge', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_line_over', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed', 'record_incomplete'] as const;
 export type FinderEndReason = (typeof FINDER_END_REASONS)[number];
 
 export interface FinderEnd {

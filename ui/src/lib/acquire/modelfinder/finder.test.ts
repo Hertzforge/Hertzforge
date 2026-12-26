@@ -244,6 +244,15 @@ describe('a gauge that fell, and a hold left open', () => {
 		expect(CONTINUE_WORDS.control_gauge).toContain('No higher level');
 	});
 
+	it('suspects a sharp resonance and no gauge when one line read over its limit in the opening survey', () => {
+		const said = endWords({ outcome: 'failed', reason: 'survey_line_over', part: 'opening_survey_1' }, [], undefined, null);
+		expect(said.title).toBe('Failed: One Line Read Over Its Limit in the Opening Survey');
+		expect(said.next).toContain('a sharp resonance there is the likely cause');
+		expect(said.next).toContain('Set Frame to 8192 samples');
+		expect(said.next).not.toMatch(/cable|sensitivity/);
+		expect(endWords({ outcome: 'failed', reason: 'control_gauge' }, [], undefined, null).next).toBe("Check that gauge, its cable and its channel's sensitivity. Then start again.");
+	});
+
 	it('says of every hold an end can leave open why, and what a person does', () => {
 		const schema = JSON.parse(readFileSync(`${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/protocol.schema.json`, 'utf-8'));
 		const names = schema.$defs.modelFinderEnd.properties.hold.oneOf[0].properties.what.enum as never[];
@@ -317,7 +326,7 @@ describe('words, shapes and lines', () => {
 		expect(JSON.parse(listed)).toEqual([...FINDER_END_REASONS, null]);
 		expect(Object.keys(END_REASON_WORDS).sort()).toEqual([...FINDER_END_REASONS].sort());
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
-		expect(new Set(titles).size).toBe(18);
+		expect(new Set(titles).size).toBe(19);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
 		expect(endWords({ outcome: 'aborted', reason: null }, [], undefined, null).title).toBe('Aborted on Command');
 		// a limit gauge dead at a survey is not one that fell in the climb: the first left no model

@@ -179,7 +179,8 @@ that was there. The methods are `series.build`, `series.load`, `series.sign`, `s
 Random run's log that says an alarm ended.
 Its `2.3` adds the ceiling a person types for an article: `operator` in `model_finder.set_ceiling`,
 `ceiling.needed` and `ceiling.typed` in the state, the refusals `ceiling_not_typed` and `ceiling_raise`,
-the burst outcome `lowered` and the end reason `ceiling_lowered`. It also adds `told_percent`, the
+the burst outcome `lowered` and the end reasons `ceiling_lowered` and `survey_line_over`, which was
+`control_gauge` before. It also adds `told_percent`, the
 smallest change that can be told, to each of the state's `resonances`, and `sample_rate` to the
 `differences` a stored model's `identity` lists. Since `2.3` a check's `sorting` gives
 `delay_changed` only for a delay over one sample of the slower of the two measurements
@@ -10677,6 +10678,7 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `failed` | `limit_in_noise` | A gauge's noise with the drives at zero is too near its limit for the limit to be watched |
 | `failed` | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `failed` | `control_gauge` | A control gauge does not answer the drives, or reads far under the others or its reference while another gauge is near its limit |
+| `failed` | `survey_line_over` | One reading of the opening survey's search had a line of a gauge over its full-level limit while the controls stood at or over the survey's level. No control reads low, so no gauge is suspected first: a sharp resonance does it, or a survey that starts too high. `end.message` has the line, how far over it was and the survey's level |
 | `failed` | `survey_too_low` | The survey did not reach its level |
 | `failed` | `law_failed` | The control law could not work out a burst's drive |
 | `failed` | `not_worked_out` | A result could not be worked out from what was measured |

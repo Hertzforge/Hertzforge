@@ -369,6 +369,7 @@ drives are at zero, no model is stored, and `end.message` says what to check:
 | `limit_in_noise` | A gauge's noise is too near its limit for the limit to be watched |
 | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `control_gauge` | A control gauge does not answer the drives, or reads far too low |
+| `survey_line_over` | One reading of the opening survey had a line over its full-level limit while the controls stood at or over the survey's level: a sharp resonance, or a survey that starts too high |
 | `survey_too_low` | The survey did not reach its level |
 | `law_failed`, `not_worked_out`, `station_failed` | The control law, the arithmetic or the station failed |
 

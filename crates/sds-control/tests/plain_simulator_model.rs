@@ -309,6 +309,49 @@ async fn a_narrow_resonance_needs_the_longer_frame_for_mixed_mode() {
     }
 }
 
+/// What docs/model-finder-screens.md says of a very sharp structure: one high reading at the
+/// survey's level ends the run by a name of its own, which suspects no gauge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_very_sharp_structure_ends_the_opening_survey_by_its_line_and_not_by_a_gauge() {
+    let b = Bench::new(&TWR, "sharp");
+    let mut m = softening(StandardPlant::Modal4x4.build(), 1.0);
+    m.softening.as_mut().unwrap().fraction = 0.0;
+    // 2 Hz wide at half power, up to 1621 Hz.
+    m.modes.iter_mut().for_each(|k| k.q = k.f_hz / 2.0);
+    let file = structure_file(&b.dir, "sharp", &m);
+    let mut c = serving(&b, (TWR.rows)(), true).await;
+    select(&mut c, Some(&file)).await;
+    let mut config = filled_in(&mut c, 16384).await;
+    config["record"] = json!({"streams": false});
+    c.ok("model_finder.configure", json!({ "config": config }))
+        .await;
+    c.ok("model_finder.arm", json!({})).await;
+    c.ok("model_finder.start", json!({})).await;
+    let over = |s: &Value| s["state"] == "finished" || s["state"] == "held";
+    let state = finder::until(&mut c, "the end", over).await;
+    let end = &state["end"];
+    assert_eq!(
+        (&end["outcome"], &end["reason"], &end["part"]),
+        (
+            &json!("failed"),
+            &json!("survey_line_over"),
+            &json!("opening_survey_1")
+        ),
+        "{end}"
+    );
+    let said = end["message"].as_str().unwrap();
+    for words in [
+        "over its full-level limit at 1621.0 Hz",
+        "it looks for -22.5 dB",
+        "a sharp resonance there is the likely cause",
+        "Another frame length or another seed plays another",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!said.contains("sensitivity"), "{said}");
+    assert_eq!(state["model"], Value::Null, "no model is stored");
+}
+
 /// The same on a station of several drives, for MIMO Random.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_shells_defaults_lead_from_model_finder_into_mimo_random() {

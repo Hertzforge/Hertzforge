@@ -747,6 +747,7 @@ sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_met_by_a_start_f
 sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_kept_while_another_service_has_the_register  arm-gate  a Model Finder hold raised while another service has the register is kept and written, and an abort is answered meanwhile
 sds-control  src/mimo/holds.rs  a_hold_that_met_a_busy_register_is_tried_until_it_is_written  arm-gate  a hold that met a busy register is tried again until it is written
 sds-control  tests/mimo_stored_model.rs  a_stored_models_hold_is_met_by_model_finder_before_it_drives  arm-gate  a hold a stored model's check raised holds the next Model Finder run on its channels before any drive
+sds-control  tests/plain_simulator_model.rs  a_very_sharp_structure_ends_the_opening_survey_by_its_line_and_not_by_a_gauge  envelope  a line over its full-level limit in the survey's search ends the run, with its line and the survey's level named
 sds-control  tests/plain_simulator_model.rs  a_model_of_another_simulated_structure_is_refused_before_anything_drives  arm-gate  a model measured on one simulated structure starts no run on another: it is refused at the load and at the arm, with nothing driven
 sds-control  src/model_finder/run_tests.rs  a_stop_while_a_cut_survey_rings_down_leaves_its_hold  arm-gate  a stop or an abort after a survey was cut on a limit leaves the hold for the next run
 sds-control  src/model_finder/run_tests.rs  a_stop_after_a_cut_burst_leaves_its_hold  arm-gate  a stop or an abort after a burst was cut on a limit leaves the hold for the next run
@@ -1136,6 +1137,7 @@ hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt
 hertzforge-model-finder  tests/run.rs  a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst  envelope  the frames that cut a burst are read for a change, and it stops the climb
 hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
 hertzforge-model-finder  tests/run.rs  a_control_that_does_not_answer_stops_the_survey_search_by_name  envelope  a dead control stops the survey search
+hertzforge-model-finder  tests/run.rs  a_weak_control_is_named_though_the_others_bring_the_survey_to_its_level  envelope  a weak control is named when a survey stops at a limit, though the others read at the survey's level
 hertzforge-model-finder  tests/run.rs  a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down  envelope  a survey over a limit stops the run
 hertzforge-model-finder  tests/run.rs  a_limit_under_a_gauges_noise_stops_the_run_before_any_drive  envelope  a limit under the noise stops the run
 hertzforge-model-finder  tests/run.rs  the_survey_search_rises_by_no_more_than_its_step  envelope  the survey search rises in bounded steps

@@ -1294,6 +1294,9 @@ fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
     let FinderError::Refused(Refusal::ControlUnderLimit { control: 1, .. }) = why else {
         panic!("{why}");
     };
+    let said = why.to_string();
+    assert!(said.contains("near its limit"), "{said}");
+    assert!(said.contains("Check the control's sensitivity"), "{said}");
     let over = FinderState::Done(Ending::Failed(why));
     assert_eq!(*f.state(), over);
     assert!(f.opening().is_empty(), "no survey is taken");
@@ -1331,9 +1334,50 @@ fn a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down() {
     let mut cfg = c.config();
     cfg.survey.start_vrms = 20.0;
     let mut f = c.finder(cfg);
-    let words = f.run(|| 1.7e9).expect_err("over the limit").to_string();
-    assert!(words.contains("near its limit"), "{words}");
+    let why = f.run(|| 1.7e9).expect_err("over the limit");
+    let words = why.to_string();
+    let FinderError::Refused(Refusal::SurveyLineOver {
+        channel: 1,
+        over_db,
+        level_db,
+        ceiling_db,
+        ..
+    }) = why
+    else {
+        panic!("{words}");
+    };
+    assert!(over_db > 0.0 && level_db >= ceiling_db, "{words}");
+    assert!(words.contains("over its full-level limit"), "{words}");
+    assert!(
+        words.contains("starts over the climb's own ceiling"),
+        "{words}"
+    );
+    assert!(!words.contains("sharp resonance"), "{words}");
     assert_eq!(f.survey_steps(), 1);
+}
+
+#[test]
+fn a_weak_control_is_named_though_the_others_bring_the_survey_to_its_level() {
+    let mut c = Case::new(
+        Recipe {
+            controls: 2,
+            drives: 2,
+            ..recipe(Family::Unchanged)
+        },
+        Grid::quick(),
+    );
+    let modes = &mut c.structure.modes;
+    modes.iter_mut().for_each(|m| m.output_shape[0] *= 1e-3);
+    let mut cfg = c.config();
+    cfg.survey.start_vrms = 20.0;
+    let why = c.finder(cfg).run(|| 1.7e9).expect_err("over the limit");
+    assert!(
+        matches!(
+            why,
+            FinderError::Refused(Refusal::ControlUnderLimit { control: 1, .. })
+        ),
+        "{why}"
+    );
 }
 
 #[test]

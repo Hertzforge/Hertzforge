@@ -2333,6 +2333,7 @@ fn failure_name(e: &FinderError) -> Option<&'static str> {
             Refusal::ControlUnderLimit { .. }
             | Refusal::ControlSilent { .. }
             | Refusal::ControlLow { .. } => "control_gauge",
+            Refusal::SurveyLineOver { .. } => "survey_line_over",
             Refusal::SurveyTooLow { .. } => "survey_too_low",
         },
         FinderError::Law(_) => "law_failed",

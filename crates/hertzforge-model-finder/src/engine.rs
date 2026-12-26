@@ -2582,7 +2582,7 @@ impl ModelFinder {
         let looks = ((self.band.1 - self.band.0) * watched * s.max_steps) as f64;
         let scatter = 10.0 * scatter_ratio(e.frames, SURVEY_FALSE_STOP / looks).log10();
         if at.over_db > scatter {
-            return Err(self.over_limit(&at, &e.auto, gauges));
+            return Err(self.over_limit(&at, &e.auto, gauges, level));
         }
         if !settled {
             self.playing = Some(p);
@@ -2595,7 +2595,7 @@ impl ModelFinder {
         let up = short.min(s.most_step_db).min(room);
         let near = short > s.tolerance_db && up < s.tolerance_db;
         if near && short > s.most_short_db {
-            return Err(self.over_limit(&at, &e.auto, gauges));
+            return Err(self.over_limit(&at, &e.auto, gauges, level));
         }
         if short.abs() <= s.tolerance_db || near {
             self.controls_answer(&e.auto, gauges, true)?;
@@ -2649,12 +2649,24 @@ impl ModelFinder {
         share.map(|(r, m)| 10.0 * (r * r / m).log10()).collect()
     }
 
-    /// A gauge is at its limit while the controls are far under the survey's level.
-    fn over_limit(&self, at: &WorstLine, auto: &[f64], gauges: usize) -> FinderError {
+    /// Why the search stops for a gauge at its limit, with the controls at `level` overall: a
+    /// control is suspected when they are under the survey's level or it is far under the others.
+    fn over_limit(&self, at: &WorstLine, auto: &[f64], gauges: usize, level: f64) -> FinderError {
+        let target = self.cfg.ceiling_db() - self.cfg.survey.below_ceiling_db;
         let shares = self.control_shares(auto, gauges);
         let low = (0..shares.len()).min_by(|a, b| shares[*a].total_cmp(&shares[*b]));
         let low = low.expect("a control");
         let names = self.cfg.gauges();
+        if level >= target && shares[low] >= middle_of(&shares) - LOW_CONTROL_DB {
+            return FinderError::Refused(Refusal::SurveyLineOver {
+                channel: names[at.gauge],
+                hz: at.line as f64 * self.df_hz,
+                over_db: at.over_db,
+                level_db: level,
+                target_db: target,
+                ceiling_db: self.cfg.ceiling_db(),
+            });
+        }
         FinderError::Refused(Refusal::ControlUnderLimit {
             control: names[low],
             share_db: shares[low],
@@ -2810,9 +2822,7 @@ impl ModelFinder {
             }
         }
         let shares = self.control_shares(auto, gauges);
-        let mut sorted = shares.clone();
-        sorted.sort_by(f64::total_cmp);
-        let middle = sorted[sorted.len() / 2];
+        let middle = middle_of(&shares);
         let low = controls.find(|g| shares[*g] < middle - LOW_CONTROL_DB);
         match low.filter(|_| at_end) {
             Some(g) => Err(FinderError::Refused(Refusal::ControlLow {
@@ -3815,6 +3825,13 @@ fn leading(g: &HermitianStack, n: usize) -> HermitianStack {
         }
     }
     out
+}
+
+/// The middle of the controls' shares, the upper one of an even number.
+fn middle_of(shares: &[f64]) -> f64 {
+    let mut sorted = shares.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
 }
 
 #[cfg(test)]

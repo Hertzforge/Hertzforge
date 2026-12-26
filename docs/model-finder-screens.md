@@ -91,12 +91,13 @@ long at each level. If the model is already measured, give Mixed Mode a frame of
 are then the model's own, 1 Hz apart, and its control is that much coarser.
 
 A very sharp structure can stop the opening survey, with either frame: at the survey's level one line of a
-control already stands over its full-level limit. The survey mostly finds that and turns itself down, but one
-high reading in its first steps ends the run. The card then says **Failed: A Control Gauge Does Not Answer**, and
-that the gauge "is near its limit" at a frequency. When a sharp resonance stands there and the gauge is sound,
-starting again unchanged plays the same signal and is likely to stop again. Go back to 8192 samples, which plays
-another, and give Mixed Mode 8192 samples too. Lowering the amplifier's gain is no cure: the survey raises the
-drive to the same response.
+control already stands over its full-level limit. The survey mostly finds that and turns itself down, but
+one high reading in its first steps ends the run. The card then says **Failed: One Line Read Over Its Limit
+in the Opening Survey**, and which gauge read how far "over its full-level limit", at what frequency and at
+what survey level. When a sharp resonance stands there and the gauge is sound, starting again unchanged
+plays the same signal and is likely to stop again. Go back to 8192 samples, which plays another, and give
+Mixed Mode 8192 samples too. Lowering the amplifier's gain is no cure: the survey raises the drive to the
+same response.
 
 ### The Levels Tab
 
@@ -271,6 +272,7 @@ Under how the run ended the card says what to do next. A run that ends short of 
 | The gauges did not follow the drives | Check the wiring and the sensitivities, or lower the noise |
 | A limit is too near the noise | Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it |
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
+| One line read over its limit in the opening survey | If the gauge is sound, a sharp resonance there is the likely cause. The same setup plays the same signal again: go back to 8192 samples, or choose another frame. If the survey stood far over the level it looks for, lower the amplifier's gain |
 | A limit gauge does not answer in an opening survey | Check that gauge, its cable and its input. No level was played. A person may turn its limit off, and the run records who |
 | A limit gauge fell far under its prediction in the climb | Check that gauge and its mounting. The model holds the levels measured |
 | A control gauge fell far under its prediction in the climb | Suspect that gauge, its cable or its mounting, not the article. The model holds the levels measured before it fell |
