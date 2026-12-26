@@ -130,6 +130,9 @@ describe('a result as Specify shows it', () => {
 		const axis = { label: 'Frequency', unit: 'Hz', scale: 'log' };
 		const one = { view: 'waterfall', title: 'Bands', x: axis, z: { ...axis, label: 'PSD', unit: 'g^2/Hz' }, records: ['1Z+'], offsets: new Uint32Array([0, 2]), x_values: new Float32Array([10, 20]), z_values: new Float32Array([1, 2]), x_range: [10, 20] } as unknown as View;
 		expect(plainly(one)).toMatchObject({ view: 'spectrum', title: 'Bands', x: axis, y: { label: 'PSD' }, series: [{ name: '1Z+', role: 'measured' }] });
+		// the events marked on a record are marked on its plot
+		const regions = [{ x0: 11, x1: 12, kind: 'segment', label: 'Event 1, marked' }];
+		expect(plainly({ ...one, regions } as never)).toMatchObject({ view: 'spectrum', regions });
 		expect(plainly({ ...one, records: ['1Z+', '2Z+'] } as never)).toMatchObject({ view: 'waterfall' });
 	});
 });

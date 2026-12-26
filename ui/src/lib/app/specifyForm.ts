@@ -145,8 +145,8 @@ export function plainly(view: View): View {
 function plain(view: View): View {
 	if (view.view === 'reading') return { ...view, rows: together(view.rows.map((row) => (typeof row.value === 'number' && row.unit && !Number.isInteger(row.value) ? { ...row, value: Number(row.value.toPrecision(4)) } : row))) };
 	if (view.view === 'waterfall' && view.records.length === 1 && !view.stations && !view.y && !view.zones?.length) {
-		const { title, pane, x, z, x_values, z_values, records } = view;
-		return { view: 'spectrum', title, ...(pane ? { pane } : {}), x, y: z, series: [{ name: records[0], role: 'measured', x: x_values, y: z_values }] };
+		const { title, pane, x, z, x_values, z_values, records, regions } = view;
+		return { view: 'spectrum', title, ...(pane ? { pane } : {}), x, y: z, series: [{ name: records[0], role: 'measured', x: x_values, y: z_values }], ...(regions ? { regions } : {}) };
 	}
 	if (view.view !== 'table') return view;
 	const total = view.columns.indexOf('Total [s]');
