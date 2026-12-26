@@ -95,6 +95,29 @@ def _reading(objects: Objects, groups: Groups, judged: bool) -> str:
     return f' {lines}**RMS Error** is how far the level over the band sits from the specification\'s.'
 
 
+def framed_before(objects: Objects, groups: Groups = None) -> str:
+    """One sentence for a run whose project was converted before a recording was framed over its
+    time at full level, with what to do; '' for any other. It shows by its frames: they are where
+    a conversion leaves them when it does not look for that time, though one fits in it."""
+    from ..report.run_readings import full_level_span
+
+    record, history = _holds_record(objects, groups), objects.get(
+        resolve_binding(TIME, objects, groups) or '')
+    averaging = getattr(history, 'averaging', None)
+    span = None if record is None else full_level_span(record)
+    if averaging is None or averaging.start_set or averaging.start or span is None:
+        return ''
+    axis, rate = history.abscissa, history.sample_rate
+    held = min(span[1], float(axis[-1])) - max(span[0], float(axis[0]))
+    if held * rate < averaging.frame_length + 1:      # none fits, by a sample either way
+        return ''
+    count = averaging.frames
+    return (' The run was converted to this project by an earlier version, which set the spectra '
+            f'of its recording to the first {count} frame{"" if count == 1 else "s"} and not to '
+            'its time at full level: convert the run again for the averaged estimate. What the '
+            'controller measured and judged is its own and stays as it is.')
+
+
 def random_run(objects: Objects, groups: Groups = None) -> Report:
     """A recorded Random run: the control estimate at full level against the specification, as the
     controller judged it, with each control channel's own spectrum where there are several."""
@@ -130,7 +153,7 @@ def random_run(objects: Objects, groups: Groups = None) -> Report:
               'so no limit is read against it.'
               + (f' At full level: {_rec("run_judgment")}.' if judged else
                  ' The run judged none of it at full level.')
-              + _reading(objects, groups, judged)),
+              + _reading(objects, groups, judged) + framed_before(objects, groups)),
         *figure]
     if several and figure:
         blocks += [

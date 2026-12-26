@@ -3755,6 +3755,7 @@ def mimo_template(objects: Mapping[str, Any],
     """
     from ..report.run_figures import MOST_ACROSS
     from .compliance import LINES_PERCENT
+    from .run_reports import framed_before
 
     time = '@basis:TimeHistory'
     psd = '@basis:Psd'
@@ -3918,15 +3919,20 @@ def mimo_template(objects: Mapping[str, Any],
               'A run controlled on its channels as measured says so here.'),
         {'kind': 'text', 'text':
             '## Measured Data\n\nThe measured time histories, one '
-            'figure per quantity, with the frames the spectra are '
-            'averaged over marked on them ({{figure:Measured}}): which '
-            'part of the run was analyzed, and under what window.'},
-        *time_data_blocks(
-            time, objects, object_groups,
-            'Measured time histories, with the frames the spectra '
-            'are averaged over',
-            'Measured {quantity} time histories, with the frames '
-            'the spectra are averaged over'),
+            'figure per quantity'
+            + (' ({{figure:Measured}}).' + framed_before(objects, object_groups)
+               if record is not None else
+               ', with the frames the spectra are '
+               'averaged over marked on them ({{figure:Measured}}): which '
+               'part of the run was analyzed, and under what window.')},
+        *(time_data_blocks(time, objects, object_groups, 'Measured time histories',
+                           'Measured {quantity} time histories', averaging=False)
+          if record is not None else time_data_blocks(
+              time, objects, object_groups,
+              'Measured time histories, with the frames the spectra '
+              'are averaged over',
+              'Measured {quantity} time histories, with the frames '
+              'the spectra are averaged over')),
         realizability,
         *conditioning,
         *(drives_blocks if (drives_blocks := _mimo_drive_blocks(
@@ -4253,11 +4259,9 @@ def run_record_block(objects: Mapping[str, Any],
 
 def _averaged(objects: Mapping[str, Any], object_groups: Sequence[Mapping[str, Any]] | None,
               time: str) -> str:
-    """How the control spectra were averaged: the framing of the record they are of, or that the
-    controller made them, for a recorded run nobody has framed."""
-    history = objects.get(resolve_binding(time, objects, object_groups) or '')
-    if (getattr(history, 'averaging', None) is None
-            and _holds_record(objects, object_groups) is not None):
+    """How the control spectra were averaged: the framing of the record they are of, or, for a
+    recorded run, that the controller made them, whatever frames its recording is set to."""
+    if _holds_record(objects, object_groups) is not None:
         return 'the controller\'s own, as its loop averaged them'
     return (f'averaged over {_ref(time, "num_frames")} frames of {_ref(time, "frame_length")} '
             f'samples with a {_ref(time, "window")} window at {_ref(time, "overlap")} overlap')
@@ -4342,6 +4346,8 @@ def mixed_template(objects: Mapping[str, Any],
     residual = _named(objects, 'residual_psd', 'Psd') or (
         'residual_psd' if not objects else '')
     drive = _named(objects, 'drive_psd', 'Psd') or ('drive_psd' if not objects else '')
+    from .run_reports import NO_ESTIMATE, framed_before, judged_against, verdict_sentence
+
     blocks: list[dict[str, Any]] = [
         _summary(objects, object_groups,
                  'A Mixed Mode vibration test was run: a random floor with sine '
@@ -4355,12 +4361,10 @@ def mixed_template(objects: Mapping[str, Any],
         run_record_block(objects, object_groups),
         {'kind': 'text', 'text':
             '## Measured Data\n\nThe measured time histories, one figure per '
-            'quantity ({{figure:Measured}}).'},
+            'quantity ({{figure:Measured}}).' + framed_before(objects, object_groups)},
         *time_data_blocks(time, objects, object_groups, 'Measured time histories',
                           'Measured {quantity} time histories'),
     ]
-    from .run_reports import NO_ESTIMATE, judged_against, verdict_sentence
-
     record = _holds_record(objects, object_groups)
     if residual:
         figure, judged = judged_against(objects, object_groups, residual,

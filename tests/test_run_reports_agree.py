@@ -151,3 +151,38 @@ def test_one_tests_run_is_not_reported_as_anothers(projects):
     # a recording made with no requirement is data for whichever analysis is wanted
     assert _page(projects['recorder'], 'random')[0].title == 'Random Vibration Test Report'
     assert reports.default_template(projects['sine'], 'signals') == 'run'
+
+
+def test_a_run_converted_before_says_so_beside_its_figure(projects, tmp_path, monkeypatch):
+    """Its recording is framed over its first frames; the verdict is the controller's as ever."""
+    note = 'converted to this project by an earlier version'
+    _report, blocks, now = _page(projects['random'])
+    assert note not in now
+    monkeypatch.setattr(run_convert, '_held_at_level', lambda *_args, **_more: None)
+    folder = str(tmp_path / 'random')
+    shutil.copytree(os.path.join(GOLDEN, 'random'), folder)
+    before = Project.open(run_convert.convert(folder).path)
+    _report, held, text = _page(before)
+    count = next(obj for obj in before.values() if type(obj).__name__ == 'TimeHistory'
+                 ).averaging.frames
+    assert f'{note}, which set the spectra of its recording to the first {count} frames' in text
+    assert 'convert the run again' in text
+    judgment = re.sub(r'\s+', ' ', rec.field_value(before['Run Record'], 'run_judgment'))
+    assert judgment in text and judgment in now
+    drawn, again = (_figure(each, 'Control against specification') for each in (held, blocks))
+    assert drawn['channels'][0]['response'] == again['channels'][0]['response']
+
+
+def test_a_mimo_random_run_marks_no_frames_as_its_controllers(projects):
+    """Its control spectra are its controller's, whatever its recording is framed to."""
+    from hertzforge.core.averaging import Averaging
+
+    project = copy.deepcopy(projects['mimo_random'])
+    for obj in project.values():
+        if type(obj).__name__ == 'TimeHistory':
+            obj.averaging = Averaging(16, frames=4)
+    report, _blocks, text = _page(project)
+    assert "The control spectra are the controller's own" in text and 'averaged over 4' not in text
+    assert 'frames the spectra' not in text
+    marked = [b for b in report.blocks if str(b.get('caption')).startswith('Measured time')]
+    assert marked and all(b['averaging'] is False for b in marked)
