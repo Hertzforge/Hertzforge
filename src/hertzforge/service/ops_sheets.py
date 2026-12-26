@@ -955,15 +955,13 @@ def _tones_beside(project: Any, name: str) -> str | None:
     """The sines of a floor, which its tolerance is stated on with it; None for one with none, and
     in the replay of a step recorded when a tolerance was the floor's alone."""
     from hertzforge.core.derivation import being_replayed
-    from hertzforge.io.seeds import SeedRefused, sines_of
+    from hertzforge.io.seeds import sines_of
 
     replayed = being_replayed()
     if replayed is not None and len(replayed.record.steps[replayed.step]['produced']) < 2:
         return None
-    try:
+    with core_refusals():
         return sines_of(project, name)
-    except SeedRefused as error:
-        raise refused(str(error)) from None
 
 
 def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:

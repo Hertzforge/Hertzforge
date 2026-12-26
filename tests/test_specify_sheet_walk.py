@@ -353,7 +353,7 @@ def test_the_sheet_is_in_the_units_the_project_is_shown_in(compressed, system, d
 
 def test_a_setting_typed_in_other_units_is_printed_in_those_shown():
     label, said = body.setting_said('project.synthesize_shock_pulse', 'stroke', 0.0254)
-    assert label == 'Stroke'
+    assert label == 'Stroke, peak to peak'
     assert in_units(said, SYSTEMS['in-slinch-lbf-s (g)']) == '1 in'
     assert in_units(said, SYSTEMS['m-kg-N-s']) == '0.0254 m'
 
