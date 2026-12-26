@@ -107,10 +107,11 @@ def _inside(limit: FieldLimit, wanted: float, slopes: Sequence[float], band_rule
 
 def binding(limit: FieldLimit, shape: str, most: int, wanted: float, slopes: Sequence[float],
             ceiling: int, progress: Callable[[int, int], None] | None = None, *,
-            band_rule: str = MEAN_SQUARE) -> Binding:
+            band_rule: str = MEAN_SQUARE, most_overshoot: float = np.inf) -> Binding:
     """What keeps a profile of `shape` from holding `wanted` dB over `limit` with `most`
-    breakpoints; `ceiling` is the most a form takes, and `band_rule` how a profile is held to a
-    limit of bands."""
+    breakpoints; `ceiling` is the most a form takes, `band_rule` how a profile is held to a limit of
+    bands, and `most_overshoot` the most that can be allowed, past which no more is advised."""
+    can_allow = wanted < most_overshoot
     if shape != 'plateau':
         need = fewest_breakpoints(limit, wanted, ceiling, progress, band_rule=band_rule)
     else:
@@ -124,7 +125,8 @@ def binding(limit: FieldLimit, shape: str, most: int, wanted: float, slopes: Seq
                                                  f'{count_of(need, "breakpoint")}.', breakpoints=need)
     if need is not None or shape != 'plateau':
         return Binding('breakpoints', f'It takes more than the {ceiling} breakpoints a profile may '
-                       f'have to keep within {wanted:g} dB.', 'Allow more overshoot, or band the '
+                       f'have to keep within {wanted:g} dB.', ('Allow more overshoot, or b' if can_allow
+                                                               else 'B') + 'and the '
                        'sources first (Octave Bands, at Reduce).', 'smooth_limit', need)
     stated = _inside(limit, wanted, slopes, band_rule)
     if stated is not None:
@@ -150,7 +152,7 @@ def binding(limit: FieldLimit, shape: str, most: int, wanted: float, slopes: Seq
         if _held(limit, wanted, sorted(more), band_rule) is not None:
             return Binding('slopes', base, f'Allow steeper slopes ({_said(more)} holds it), or '
                            'choose Straight lines.', 'steepen_slopes')
-    return Binding('slopes', base, 'Choose Straight lines, or allow more overshoot.',
+    return Binding('slopes', base, 'Choose Straight lines' + (', or allow more overshoot.' if can_allow else '.'),
                    'steepen_slopes')
 
 
