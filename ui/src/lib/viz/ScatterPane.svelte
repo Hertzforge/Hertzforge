@@ -8,6 +8,8 @@
 	 */
 	import type { ScatterView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import CopyImage from './CopyImage.svelte';
+	import LinLog from './LinLog.svelte';
 	import { niceTicks } from './axes';
 	import { place } from './coherenceMap';
 	import { copyCanvas, plotBackground } from './copyImage';
@@ -38,7 +40,6 @@
 	let height = $state(0);
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let pointed = $state<number | null>(null);
-	let copied = $state<'copied' | 'saved' | null>(null);
 
 	const scalesAt = $derived(scaleKey('scatter', view.x.label));
 	const log = $derived((controls ? scaleChoice(scalesAt).x : undefined) ?? view.x.scale === 'log');
@@ -203,24 +204,18 @@
 		pointed = nearest(at.x, at.y, e.clientX - box.left, e.clientY - box.top, REACH);
 	}
 
-	async function copyImage() {
-		if (!canvas) return;
-		copied = await copyCanvas(canvas, plotBackground(canvas), undefined, view.title);
-		if (copied) setTimeout(() => (copied = null), 1500);
-	}
+	const copyImage = async () => (canvas ? copyCanvas(canvas, plotBackground(canvas), undefined, view.title) : null);
 </script>
 
 <div class="scatter" data-testid="view-scatter" data-points={laid?.points.length ?? 0} style:min-height="{minHeight}px">
-	{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
-	{#if controls}
+	{#if showTitle || controls}
 		<div class="head">
-			<div class="seg" role="radiogroup" aria-label="Scale of both axes">
-				<span class="lbl">Both axes</span>
-				<button role="radio" aria-checked={!log} class:on={!log} data-testid="scatter-linear" title="Linear axes" onclick={() => chooseScale(scalesAt, 'x', false)}>Lin</button>
-				<button role="radio" aria-checked={log} class:on={log} data-testid="scatter-log" title="Log axes" onclick={() => chooseScale(scalesAt, 'x', true)}>Log</button>
-			</div>
-			{#if laid}
-				<button class="btn ghost sm copyimg" data-testid="scatter-copy-image" onclick={copyImage} title="Copy the plot as an image">{copied === 'copied' ? 'Copied' : copied === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
+			{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+			{#if controls}
+				<span class="plot-tools">
+					<LinLog label="Both axes" hover="axes" {log} testid="scatter-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
+					{#if laid}<CopyImage copy={copyImage} testid="scatter-copy-image" />{/if}
+				</span>
 			{/if}
 		</div>
 	{/if}
@@ -261,7 +256,7 @@
 	}
 
 	.title {
-		margin: 0 4px 4px;
+		margin: 0;
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
 	}
@@ -296,38 +291,6 @@
 	.readout .dim {
 		font-family: var(--font-ui);
 		color: var(--text-3);
-	}
-
-	.seg {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		padding: 2px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-md);
-	}
-
-	.seg .lbl {
-		padding: 0 var(--sp-2) 0 var(--sp-1);
-		font-size: var(--text-xs);
-		color: var(--text-3);
-	}
-
-	.seg button {
-		height: 20px;
-		padding: 0 var(--sp-2);
-		font-size: var(--text-xs);
-		color: var(--text-2);
-		background: transparent;
-		border: 0;
-		border-radius: 4px;
-	}
-
-	.seg button.on {
-		color: var(--text-1);
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--line-3);
 	}
 
 	.body {

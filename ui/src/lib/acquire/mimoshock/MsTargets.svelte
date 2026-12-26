@@ -47,11 +47,6 @@
 			<div class="aq-head"><h2 id="ms-t-title">Targets</h2><span class="aq-sub">What each control point should see at full level.</span></div>
 			<div class="aq-fields">
 				<div class="sel wide">
-					<label for="ms-title" class="lbl">Test title</label>
-					<input id="ms-title" class="field" bind:value={d.title} disabled={locked} aria-invalid={errs('title').length > 0} data-testid="ms-title" />
-					<Findings items={errs('title').map((message) => ({ level: 'error' as const, message }))} />
-				</div>
-				<div class="sel wide">
 					<span class="lbl" id="ms-kind-l">Target at every control</span>
 					<div class="aq-seg" role="radiogroup" aria-labelledby="ms-kind-l">
 						<button type="button" role="radio" aria-checked={d.kind === 'waveform'} disabled={locked} onclick={() => ms.setKind('waveform')} data-testid="ms-kind-waveform">Classical pulse</button>

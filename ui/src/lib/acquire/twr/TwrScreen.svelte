@@ -13,7 +13,7 @@
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import ModelCard from '../model/ModelCard.svelte';
 	import ModelSourceLine from '../model/ModelSourceLine.svelte';
-	import TwrCapture from './TwrCapture.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import TwrControl from './TwrControl.svelte';
 	import TwrIdentification from './TwrIdentification.svelte';
 	import TwrLimits from './TwrLimits.svelte';
@@ -89,7 +89,7 @@
 	{:else if section === 'limits'}
 		<TwrLimits {twr} />
 	{:else}
-		<TwrCapture {twr} />
+		<RunRecord host={twr} kept="The setup, the channel table, the log, the reference, every play's results and every law call are still kept." />
 	{/if}
 {/snippet}
 

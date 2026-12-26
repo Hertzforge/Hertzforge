@@ -23,7 +23,7 @@ ParamType = Literal['number', 'integer', 'enum', 'boolean', 'string']
 #: The analysis modules split the work by
 #: what is being studied (Brandon, 2026-11-04), so a user doing a sine test
 #: is not offered shock tools; an operation every module needs (Plot
-#: Records, Save As, the averaging settings) says `everywhere`.
+#: Records, Export, the averaging settings) says `everywhere`.
 Workspace = Literal['acquire', 'simulate', 'signals', 'sysid', 'random', 'shock', 'transient',
                     'sine', 'modal', 'geometry', 'specify', 'report']
 ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table', 'bars',
@@ -87,10 +87,11 @@ class Param:
     #: button beside it is pressed (Mesh's element size, detected for the parts and the
     #: element type chosen): `{'value'}` comes back, in the display units
     suggest: str | None = None
-    #: shown only while another param holds a value, as (its name, the value): one of
-    #: two ways to say a thing, the other's field out of sight (Solve Modes asks for a
-    #: number of modes or a highest frequency, not both)
-    shown_with: tuple[str, Any] | None = None
+    #: shown only while another param holds a value, as (its name, the value, any other
+    #: value it is shown with): one of two ways to say a thing, the other's field out of
+    #: sight (Solve Modes asks for a number of modes or a highest frequency, not both), or
+    #: a setting some of the choices do not read (a low-pass filter has no low edge)
+    shown_with: tuple[Any, ...] | None = None
 
     def __post_init__(self) -> None:
         source = self.options_from
@@ -246,7 +247,7 @@ class Operation:
     edits_when: Callable[[dict[str, Any]], bool] | None = field(default=None, repr=False,
                                                                 compare=False)
     #: offered in every analysis module, not only its own: an act any
-    #: study needs (Plot Records, Save As, a table's cell edit)
+    #: study needs (Plot Records, Export, a table's cell edit)
     everywhere: bool = False
     #: the form can show this while it is typed: `op.run` with `preview` runs it on
     #: copies of the objects it takes, so nothing in the project changes

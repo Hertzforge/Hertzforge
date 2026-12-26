@@ -28,10 +28,6 @@
 <div class="stack narrow">
 	<section class="aq-panel" aria-labelledby="xs-tone" data-testid="explorer-tone">
 		<div class="aq-head"><h2 id="xs-tone">Tone</h2><span class="aq-sub">One sine you steer by hand.</span></div>
-		<div class="sel">
-			<label for="xs-title" class="lbl">Title</label>
-			<input id="xs-title" class="field" bind:value={d.title} disabled={locked} data-testid="explorer-title" />
-		</div>
 		<div class="aq-fields spaced">
 			<NumberField id="xs-lo" label="Band from" unit="Hz" step={1} min={0} bind:value={d.band_hz[0]} errors={errs('band_hz')} warnings={warns('band_hz')} disabled={locked} testid="explorer-band-lo" />
 			<NumberField id="xs-hi" label="Band to" unit="Hz" step={10} min={0} bind:value={d.band_hz[1]} disabled={locked} testid="explorer-band-hi" help="Under 0.45 times the rate." />

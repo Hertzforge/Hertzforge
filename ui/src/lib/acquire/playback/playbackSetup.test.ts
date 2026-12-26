@@ -63,7 +63,7 @@ describe('the Playback draft', () => {
 		expect(at('peak_over_ceiling', 'level_db')).toBe('check');
 		expect(at('ceiling_over_range', 'ceiling_v')).toBe('level');
 		expect(at('out_of_range', 'config.pre_roll_s')).toBe('level');
-		expect(at('out_of_range', 'capture.run_name')).toBe('capture');
+		expect(at('out_of_range', 'capture.run_name')).toBe('record');
 	});
 });
 

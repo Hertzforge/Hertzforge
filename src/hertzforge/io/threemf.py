@@ -5,7 +5,7 @@ A ``.3mf`` is a zip holding one XML model: triangles that are already
 tessellated (read as `tri3` face elements as they are), named objects
 for an assembly's parts, each of which becomes a named element group,
 and a declared unit, so there is nothing to ask at import. SolidWorks
-writes it from Save As, so a SolidWorks model can be imported by
+writes it from Export, so a SolidWorks model can be imported by
 exporting it to 3MF; the native format is closed. STEP (`io.step`)
 is read through a CAD kernel; 3MF needs none.
 

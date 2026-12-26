@@ -2,9 +2,11 @@
 
 Every operation's title stays for its form and the palette; `VERBS` is what
 its row in the table says, in a few words, since the table's column
-already says what it acts on. `HIDDEN` lists the operations that have no
-row: what a selection draws by itself (a default row names it), a cell typed
-into a table, or an act the table offers as its own row.
+already says what it acts on. The title holds every word of the row and may
+add to them, so a form opens under the name it was picked by. `HIDDEN` lists
+the operations that have no row: what a selection draws by itself (a default
+row names it), a cell typed into a table, or an act the table offers as its
+own row.
 
 `MODULES` narrows an operation offered everywhere to the modules whose work
 needs it (Brandon, 2026-11-06: Averaging belongs to Signals, Random and
@@ -61,7 +63,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'tie_elements': 'Tie', 'align_meshes': 'Align', 'remove_internal_nodes': 'Remove Internal Nodes', 'derive_specification': 'Derive Spec',
     'rms_check': 'Check RMS', 'time_statistics': 'Statistics', 'overload': 'Check Overload',
     'spec_rms_error': 'RMS Error', 'spec_lines_out': 'Lines Out', 'spec_chance': 'Chance',
-    'spec_composite': 'Composite', 'comparison_scale': 'Scale', 'spec_rms': 'RMS',
+    'spec_composite': 'Composite', 'comparison_scale': 'Scaling', 'spec_rms': 'RMS',
     'signal_to_noise': 'SNR', 'rms_signal_to_noise': 'RMS SNR', 'signature': 'Signature',
     'half_power': 'Half Power',
     'matrix_comparison': 'Matrix', 'srs_error': 'SRS Error', 'srs_points': 'Points Rule',
@@ -80,7 +82,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'notch_prediction': 'Predict Notch', 'conditioning': 'Conditioning',
     'realizability': 'Realizability', 'view_entities': 'Edit', 'add_node': 'Add Node',
     'add_coordinate_system': 'Add System', 'add_element': 'Add Element',
-    'add_element_group': 'Add Group', 'delete_entities': 'Delete Picks',
+    'add_element_group': 'Add Group', 'delete_entities': 'Delete Entities',
     'rotate_coordinate_system': 'Rotate', 'slide_coordinate_system': 'Slide',
     'reset_rotation': 'Reset Rotation', 'sensors': 'Sensors',
     # one row per kind of test in the one analysis module, so each says which
@@ -91,8 +93,8 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'rename_dofs': 'Paste Labels',
     'set_control': 'Set Control', 'place': 'Place', 'set_role': 'Group Role',
     'move_elements': 'Move Elements',
-    'kurtosis': 'Kurtosis', 'amplitude_spectrum': 'Amplitude', 'resample_reading': 'Resample View',
-    'plan_instrumentation': 'Plan Sensors', 'export_state_space': 'Export Model',
+    'kurtosis': 'Kurtosis', 'amplitude_spectrum': 'Amplitude', 'resample_reading': 'Resample Reading',
+    'plan_instrumentation': 'Plan Instrumentation', 'export_state_space': 'Export Model',
     'create_sensors': 'Fit Sensors',
     'geometry_from_motion': 'Infer Geometry',
     'rigid_body_check': 'Rigid Check',
@@ -105,32 +107,32 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'report_calibration': 'Calibration', 'report_prediction': 'Prediction',
     'report_run_identity': 'Runs', 'report_runs': 'All Runs', 'report_chronology': 'Chronology',
     'accept_chronology': 'Accept Chronology', 'report_flash': 'Flash Report',
-    'index_file': 'Attach File', 'unindex_file': 'Unindex File', 'verify_data_index': 'Verify Index',
+    'index_file': 'Attach File', 'unindex_file': 'Detach File', 'verify_data_index': 'Verify Index',
     'export_report_template': 'Save Template', 'generate_from_template': 'From Template',
     'reports_from_runs': 'From Runs', 'series_report': 'From Series', 'attach_run_log': 'Attach Log', 'refresh_run_log': 'Refresh Log',
     'detach_run_log': 'Detach Log', 'index_run_log_files': 'Index Log', 'report_identity': 'Identity',
     'amend_report': 'Amend', 'new_channel_table': 'New Table', 'add_channels': 'Add Channel',
     'set_sensor_model': 'Sensor Model', 'calibration_check': 'Calibration',
-    'add_controller_settings': 'Add Controller', 'remove_controller_settings': 'Drop Controller',
+    'add_controller_settings': 'Add Controller', 'remove_controller_settings': 'Remove Controller',
     'create_specification': 'Create Spec', 'edit_specification': 'Edit Spec',
     'set_breakpoint': 'Breakpoint', 'add_breakpoint': 'Add Breakpoint',
     'remove_breakpoint': 'Remove Breakpoint', 'scale_specification': 'Scale Spec',
-    'specification_areas': 'Areas', 'predict': 'Predict', 'sine_extraction': 'Extract Levels',
+    'specification_areas': 'Areas', 'predict': 'Enter Prediction', 'sine_extraction': 'Extract Levels',
     'level_error': 'Level Error', 'sine_distortion': 'Distortion', 'sine_frequency': 'Frequency',
     'dwell': 'Dwell', 'tracking_band': 'Tracking Band', 'mixed_mode': 'Data Sheet', 'pulse_check': 'Check Pulse', 'stroke': 'Stroke',
     'replication_fit': 'Fit', 'wavelet': 'Wavelet', 'set_shock': 'Mark Shock',
     'remove_shock': 'Unmark Shock', 'shocks': 'Shocks', 'new_geometry': 'New Geometry',
-    'solids': 'Show Solids', 'add_solid_block': 'Add Block', 'add_solid_cylinder': 'Add Cylinder',
+    'solids': 'Solids', 'add_solid_block': 'Add Block', 'add_solid_cylinder': 'Add Cylinder',
     'add_solid_cone': 'Add Cone', 'add_solid_sphere': 'Add Sphere', 'add_solid_section': 'Add Section',
     'add_solid_plate': 'Add Plate', 'add_solid_disk': 'Add Disk', 'add_solid_hole': 'Add Hole',
     'edit_solid': 'Edit Solid', 'move_solids': 'Move Part', 'copy_solids': 'Copy Solids',
     'reorder_solids': 'Reorder', 'combine_solids': 'Boolean', 'separate_solids': 'Take Apart',
     'delete_solids': 'Delete Solids', 'pattern_solids': 'Pattern', 'mesh_solids': 'Mesh',
     'mate_surfaces': 'Mate',
-    'delete_mated_surfaces': 'Delete Mates', 'set_view': 'Set View', 'tone_readout': 'Tones',
+    'delete_mated_surfaces': 'Delete Mates', 'set_view': 'Set View', 'tone_readout': 'Tone Readout',
     'transmissibility': 'Transmissibility', 'confidence_band': 'Confidence',
     'partial_coherence': 'Partial Coherence', 'rigid_body_residual': 'Rigid Residual',
-    'field_limit': 'Field Limit', 'octave_bands': 'Octaves', 'sine_profile': 'Profile',
+    'field_limit': 'Field Limit', 'octave_bands': 'Octave Bands', 'sine_profile': 'Profile',
     'cmif': 'Mode Indicators', 'drive_points': 'Drive Points',
     'reciprocal_pairs': 'Reciprocal Pairs', 'paired_stage': 'Paired Stage',
     'spec_stage': 'Spec Stage', 'match_modes': 'Match Modes', 'add_matches': 'Add Matches',

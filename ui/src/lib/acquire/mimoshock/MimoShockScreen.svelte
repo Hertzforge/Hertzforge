@@ -8,6 +8,7 @@
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import { clock } from '../words';
 	import MsChannels from './MsChannels.svelte';
@@ -78,8 +79,10 @@
 		<MsLadder {ms} />
 	{:else if section === 'law'}
 		<MsLaw {ms} />
-	{:else}
+	{:else if section === 'limits'}
 		<MsLimits {ms} />
+	{:else}
+		<RunRecord host={ms} kept="The setup, the channel table, the log, the targets, the identification, every pulse's results and the law's calls are still kept." />
 	{/if}
 {/snippet}
 

@@ -1159,6 +1159,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 more['omit'] = [*more.get('omit', []), 'correlation']
         if op.id == 'project.set_filter':
             fill.update(_filter_fill(project, fill.get('source')))
+        if op.id == 'project.generate_signal':
+            offered, unread = _signal_kinds(op, project[fill['source']])
+            fill['kind'] = next(iter(offered))
+            more['labels'] = {**more.get('labels', {}), 'kind': offered}
+            more['omit'] = list(dict.fromkeys([*more.get('omit', []), *unread]))
         if op.id == 'project.set_shock':
             fill.update(_shock_fill(project, fill.get('history')))
         if op.id == 'project.drive_points':
@@ -1322,6 +1327,21 @@ def _mapped(project: Any, first: str, second: str, method: str) -> tuple[str, st
     return (source, onto) if method == 'reduction' else (onto, source)
 
 
+def _signal_kinds(op: Operation, source: Any) -> tuple[dict[str, str], list[str]]:
+    """(the kinds of signal `source` can make, with their words; the fields Generate Signal
+    does not ask for it): a spectrum holds the band and level a channel table is asked for,
+    and a kind is not asked where there is only one."""
+    from hertzforge.core.channel_table import ChannelTable
+    from hertzforge.core.signals import kinds_for
+
+    kinds = kinds_for(source)
+    words = {str(option.value): option.label
+             for param in op.params if param.name == 'kind' for option in param.options
+             if option.value in kinds}
+    unread = [] if isinstance(source, ChannelTable) else ['low', 'high', 'level']
+    return words, [*unread, *(['kind'] if len(words) == 1 else [])]
+
+
 def _filter_fill(project: Any, name: str | None) -> dict[str, str]:
     """The Filter form's fields for the history `name`: the filter it holds, or the one
     suggested for its sample rate when it has none (`TimeHistory.suggest_filtering`), so the
@@ -1346,7 +1366,7 @@ def _filter_fill(project: Any, name: str | None) -> dict[str, str]:
 
 
 def _shock_fill(project: Any, name: str | None) -> dict[str, str]:
-    """The Shock Window form's fields for the history `name`: its first window as it
+    """The Mark Shock form's fields for the history `name`: its first window as it
     stands, so the form opens on a window the record has and running it unchanged moves
     nothing. With none marked it opens on shock 1 over the first tenth of the record, on
     the record's own clock, which a record that does not start at zero needs. Nothing for

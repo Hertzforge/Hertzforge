@@ -9,7 +9,7 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
-	import PlaybackCapture from './PlaybackCapture.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PlaybackCheck from './PlaybackCheck.svelte';
 	import PlaybackDrive from './PlaybackDrive.svelte';
 	import PlaybackLevel from './PlaybackLevel.svelte';
@@ -57,7 +57,7 @@
 	{:else if section === 'level'}
 		<PlaybackLevel {playback} />
 	{:else}
-		<PlaybackCapture {playback} />
+		<RunRecord host={playback} kept="The setup with the drive file's check, the channel table, the log and the outcome are still kept." holds="The run folder holds every enabled input and every drive as played, at the drive file's rate, from the first sample of the pre-roll to the last of the post-roll. Beside them it keeps the setup with the drive folder's sidecar, the drive file's check, the channel table, the log and how the run ended." />
 	{/if}
 {/snippet}
 

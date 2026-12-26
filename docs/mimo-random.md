@@ -7,7 +7,7 @@ in any shape: as many controls as drives, more controls than drives, or fewer.
 
 This guide is written for the test engineer running the test. It follows the order of a run:
 channels, reference, control settings, schedule, backend, the prediction, the run views, and what
-is kept afterwards. The single-output Random test and MIMO Random share their run bar, schedule
+is kept afterwards. The single-output Random test and MIMO Random share their header, schedule
 editor and level ladder, so an engineer who has run one will find the other
 familiar.
 
@@ -46,11 +46,14 @@ every law behaves the same way on the ladder and no law can raise the level.
 ## Opening the Test
 
 In Acquire & Control, choose **MIMO Random** from the test types. The screen has three steps,
-**Setup**, **Predict** and **Run**, shown in the breadcrumb at the top. The run bar (state, elapsed
-time, level, time at level, and Stop and Abort once a run is live) stays in view on every step.
-The setup has five sections as tabs: **Channels**, **Reference**, **Control**, **Schedule** and
-**Run Record**. The summary beside every section lists what each section holds and what is still
-missing before a run, and each item opens its section.
+**Setup**, **Predict** and **Run**, in the header at the top. The header also has the run's state,
+its elapsed time, the level, the time at level and who is in control, and it stays in view on every
+step. Once a run is live, Stop and Abort are in view on every step too: in the header on Setup and
+Predict, and on the **Run** card on Run (in the header when that card is folded away).
+The setup has seven sections as tabs: **Channels**, **Reference**, **Identification**,
+**Schedule**, **Control**, **Limits** and **Run Record**. The summary beside every section lists
+what each section holds and what is still missing before a run, and each item opens its section.
+**Show Explanations** adds a paragraph to each section on what it is for.
 
 **Apply Setup** sends the setup to the control service, which checks it and holds it for the run.
 **Proceed to Run** applies the setup (with any channel table edits first) and moves on. The setup
@@ -239,6 +242,41 @@ Analysis module writes, and the validation and repair apply as for any import, s
 from too few averages, or combined from several records in a way that broke its definiteness, is
 caught before the test.
 
+## Identification
+
+Identify at the Start of the Run, or Start From a Stored Model (see "Starting From a Stored Model"
+below).
+
+The identification level (of the control response, relative to the reference; uncorrelated random
+on every drive steps up until the response is there, never above the drives' ceilings), the
+identification frames (at least twice the number of drives, ten times is better), and the
+noise-floor frames, measured with the drives off before identification.
+
+**Hold for the prediction after identification** is on by default: nothing drives at test level
+until the prediction has been read and the run engaged. With it off, the run engages by itself
+when the gates pass.
+
+### Gates
+
+Checked once identification is done:
+
+- **Coherence floor.** Each control's multiple coherence over the band must reach it (default 0.5).
+  A control the drives cannot explain, such as a broken sensor or a response dominated by noise,
+  fails here.
+- **Condition limit.** The FRF's condition number on every line must stay under it (default
+  1,000). Above it, the inverse the laws rely on is not trusted: two drives look alike to the
+  controls on that line, and a small error asks for a large drive.
+
+A failed gate holds the run until it is overridden in the operator's own words or the setup is
+changed.
+
+## Schedule
+
+The single-output schedule editor, unchanged. Each level is in dB relative to the reference, in
+rising order, and the last is full level. With **Automatic**, the run steps up through the levels,
+holds each for its dwell, holds full level for its time, and ends complete. **Add Level** adds a
+rung; the level ramp under Control sets how fast the level moves between rungs.
+
 ## Control Settings
 
 ### The Control Law
@@ -290,30 +328,30 @@ rectangular), the overlap (half a frame is usual with Hann), the frames averaged
 loop, and the averaging memory, the number of loops the estimate remembers (1 uses only the latest
 loop). More frames per loop make each loop's estimate steadier and each loop longer.
 
-### Identification
+### Caps and Budgets
 
-The identification level (of the control response, relative to the reference; uncorrelated random
-on every drive steps up until the response is there, never above the drives' ceilings), the
-identification frames (at least twice the number of drives, ten times is better), and the
-noise-floor frames, measured with the drives off before identification.
+The controller holds every law to these, whichever law it is:
 
-**Hold for the prediction after identification** is on by default: nothing drives at test level
-until the prediction has been read and the run engaged. With it off, the run engages by itself
-when the gates pass.
+| Setting | Default | Meaning |
+|---|---|---|
+| Rise cap, fall cap | 3.5 and 6 dB per loop | The most any drive's PSD may rise or fall on a line from one loop to the next |
+| Law time budget | 0.25 of a loop | How long the law may take on one call |
+| Misses before a stop | 3 | Unusable law calls in a row (late, failed, or with a drive the controller refuses) that end the run in a controlled stop |
+| Level ramp, shutdown ramp | 3 s each | How fast the level moves between rungs, and down at a stop |
 
-### Gates
+The law's first solve, the one behind the Prediction page, is not held to the law time budget. It
+has 120 s, once, with the outputs stopped; a first solve that takes longer is not used and the run
+goes no further. This budget is not a setting on this page yet.
 
-Checked once identification is done:
+A cap on one drive is applied so that the drive matrix stays realizable and every pair's coherence
+is unchanged. Limit channels act the same way on the drives the law computes: where a limit
+channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
+down. During system identification there is no prediction yet, and only the measured abort acts.
 
-- **Coherence floor.** Each control's multiple coherence over the band must reach it (default 0.5).
-  A control the drives cannot explain, such as a broken sensor or a response dominated by noise,
-  fails here.
-- **Condition limit.** The FRF's condition number on every line must stay under it (default
-  1,000). Above it, the inverse the laws rely on is not trusted: two drives look alike to the
-  controls on that line, and a small error asks for a large drive.
+## Limits
 
-A failed gate holds the run until it is overridden in the operator's own words or the setup is
-changed.
+What ends a run besides each control's own bands and each limit channel's ceiling, which are on the
+channel's row under Channels.
 
 ### Envelope Abort
 
@@ -332,28 +370,12 @@ numbers, as in "Control 2 was outside its abort lines on 13 of 120 lines". Fewer
 are reported in the alarm. The drive's cap divergence check keeps its own count of 10 lines
 whatever is set here.
 
-### Caps and Budgets
+### Divergence Abort
 
-The controller holds every law to these, whichever law it is:
+**Diverging loops to abort** is how many loops in a row the controller judges the error to be
+growing before it aborts, 5 by default.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| Rise cap, fall cap | 3.5 and 6 dB per loop | The most any drive's PSD may rise or fall on a line from one loop to the next |
-| Law time budget | 0.25 of a loop | How long the law may take on one call |
-| Misses before a stop | 3 | Unusable law calls in a row (late, failed, or with a drive the controller refuses) that end the run in a controlled stop |
-| Diverging loops to abort | 5 | Consecutive loops the controller judges the error to be growing before it aborts |
-| Level ramp, shutdown ramp | 3 s each | How fast the level moves between rungs, and down at a stop |
-
-The law's first solve, the one behind the Prediction page, is not held to the law time budget. It
-has 120 s, once, with the outputs stopped; a first solve that takes longer is not used and the run
-goes no further. This budget is not a setting on this page yet.
-
-A cap on one drive is applied so that the drive matrix stays realizable and every pair's coherence
-is unchanged. Limit channels act the same way on the drives the law computes: where a limit
-channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
-down. During system identification there is no prediction yet, and only the measured abort acts.
-
-### Virtual limits
+### Virtual Limits
 
 A virtual limit holds a linear combination of the control channels under a ceiling: for example a
 table's yaw, which the reference leaves out and which should still stay under a level. It is one
@@ -382,7 +404,7 @@ A limit on one control with a weight of 1 is the same as a limit channel on that
   arming, and the message names the channels.
 - Limited motions are held only when the setup asks. When a reference carries them and the setup
   does not, its check warns and names them ("carried by the reference, not held in this run").
-- **Limits on Combinations of Controls**, under Channels, has the editor: a name, a unit, a weight
+- **Limits on Combinations of Controls**, under Limits, has the editor: a name, a unit, a weight
   for each control, one ceiling or a spectrum, and the abort margin. When the reference's folder
   carries limited motions, the choice to hold them is there too, off unless switched on, with a
   warning naming them while it is off.
@@ -419,13 +441,6 @@ the run. The default law keeps asking for the drive the limit takes away, and th
 abort then stops it. Lower the reference, or leave the motion more room, when the prediction shows
 a limit acting over a wide part of the band.
 
-## Schedule
-
-The single-output schedule editor, unchanged. Each level is in dB relative to the reference, in
-rising order, and the last is full level. With **Automatic**, the run steps up through the levels,
-holds each for its dwell, holds full level for its time, and ends complete. **Add Level** adds a
-rung; the level ramp under Control sets how fast the level moves between rungs.
-
 ## Feasibility per Drive
 
 **Feasibility per Drive** sits under Channels, below the channel wiring. The station, the
@@ -439,8 +454,8 @@ every record.
 
 ## Running the Test
 
-Start the run from the run bar. The status beside it reads the phase in words: the noise floor,
-identification, holding for review, engaged, full level.
+**Start** is on the Run card of the Run step. The **Level** card reads the phase in words: the noise
+floor, identification, holding for review, engaged, full level.
 
 ### Noise Floor and Identification
 
@@ -494,15 +509,18 @@ law (the shape-constrained law usually needs much less drive).
 
 ### During the Run
 
-The Run step shows the run view: the level card, the drives table, and the run pages. The **level
-card** reads the level the controller is at, the loop count, how many controls have an rms error
+The Run step shows the run pages, and beside them the **Controls** dock with four cards: **Run**
+(Start, Stop, Abort, where the run is recorded, and what a hold waits for), **Level**, **Drives** and
+**Limits** (the limits in force). A card folds, moves or is put away from its menu, and the dock can be
+at the right or the bottom, or folded away. The **Level** card reads the level the controller is at, the loop count, how many controls have an rms error
 beyond their alarm and abort bands, the largest rms error and where it is, the time at this level
-and the time left, and the gates measured at identification. The **drives table** lists each drive's
+and the time left, and the gates measured at identification. The **Drives** card lists each drive's
 rms against its ceiling, and its cap factor this loop (1 when the controller did not hold it down;
 a warning mark when it did).
 
-The run pages are chosen from the **Page** drop-down. **Add Page**, **Rename** and **Remove Page**
-build a set of pages, and **Updates** sets how often the pages refresh (up to 10 a second). A page
+The run pages are the tabs along the bottom. **+** adds a page of the kind chosen, and the page menu
+at the end of the tabs renames, moves or removes a page, sets how often the pages refresh (up to 10
+a second) and opens a page in a new window for another monitor. A page
 asks the control service only for what it draws, so a 72-control test costs no more to watch than
 a small one.
 
@@ -575,8 +593,8 @@ DOFs, the sensors move with the rigid-body motion the DOF rms values describe. *
 ### Stopping and Aborting
 
 **Stop** (ramped) brings the level down over the shutdown ramp and ends the run. **Abort**
-(immediate) takes the drive to zero at once; its keyboard shortcut is shown on the button. Both are
-on the run bar on every step of the screen, and any screen connected to the control service can
+(immediate) takes the drive to zero at once; its keyboard shortcut is shown when the pointer is on
+it. Both are in view on every step of the screen, and any screen connected to the control service can
 stop or abort a run, including one that is only watching. If the screen in control is lost during
 a run, the controller makes the same ramped stop by itself, and the run ends as a safe stop.
 
@@ -697,7 +715,7 @@ definition are refused in Step and Start at Level, each by name: neither is a me
 article. A measured model is refused there too for now, see "What is not built" below. The load also
 shows the last verdict the model had on its own unit and setup.
 
-**On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
+**On the screen.** The choice is on the Identification tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
 stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
 levels and its last verdict, and compares it with the setup the control service holds. Say what is

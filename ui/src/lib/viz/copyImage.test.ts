@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyBounds, drawMarks, gradientColors, transparent, type Mark, type MarkContext } from './copyImage';
+import { copyBounds, shownBox, drawMarks, gradientColors, transparent, type Mark, type MarkContext } from './copyImage';
 
 /** A 2-D context that writes down what is drawn on it. */
 function recorder() {
@@ -65,5 +65,16 @@ describe('what is drawn over a 3-D view, drawn into its copy', () => {
 		const farOff = { box: { left: 900, top: 900, right: 950, bottom: 910 } };
 		const edge = { box: { left: -20, top: 100, right: 20, bottom: 110 } };
 		expect(copyBounds(canvas, [legend, farOff, edge], pane)).toEqual({ left: 0, top: 0, right: 400, bottom: 350 });
+	});
+});
+
+describe('a canvas drawn only to be copied', () => {
+	it('is copied at its own size, since it has none on the page', () => {
+		const off = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+		expect(shownBox(off, { width: 620, height: 300 })).toEqual({ left: 0, top: 0, right: 620, bottom: 300, width: 620, height: 300 });
+	});
+	it('leaves a canvas on the page where it is', () => {
+		const on = { left: 5, top: 6, right: 105, bottom: 56, width: 100, height: 50 };
+		expect(shownBox(on, { width: 200, height: 100 })).toBe(on);
 	});
 });

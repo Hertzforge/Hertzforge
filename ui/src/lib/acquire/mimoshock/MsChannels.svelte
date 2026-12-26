@@ -11,7 +11,6 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import RunRecordEditor from '../RunRecordEditor.svelte';
 	import { limitRows, MAX_CONTROLS, MAX_DRIVES, setControl } from './msSetup';
 	import type { MimoShockStore } from './msStore.svelte';
 
@@ -125,7 +124,6 @@
 		{/if}
 	</section>
 	<!-- The run's record is Random's: the operator's words and whether the folder keeps the time histories. -->
-	<RunRecordEditor acq={ms} kept="The setup, the channel table, the log, the targets, the identification, every pulse's results and the law's calls are still kept." />
 </div>
 
 <style>

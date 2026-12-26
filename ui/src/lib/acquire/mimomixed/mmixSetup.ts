@@ -548,16 +548,17 @@ export function toMmixConfig(d: MmixDraft, reference: MimoReference | null, laws
 // ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
-export type MmixSection = 'channels' | 'reference' | 'parts' | 'schedule' | 'laws' | 'limits' | 'forecast';
+export type MmixSection = 'channels' | 'reference' | 'parts' | 'schedule' | 'laws' | 'limits' | 'forecast' | 'record';
 
 export const MMIX_SECTIONS: { id: MmixSection; label: string }[] = [
 	{ id: 'channels', label: 'Channels' },
 	{ id: 'reference', label: 'Floor Reference' },
 	{ id: 'parts', label: 'Parts' },
 	{ id: 'schedule', label: 'Schedule & Identification' },
-	{ id: 'laws', label: 'Laws' },
-	{ id: 'limits', label: 'Limits & Protections' },
-	{ id: 'forecast', label: 'Prediction & Budget' }
+	{ id: 'laws', label: 'Control' },
+	{ id: 'limits', label: 'Limits' },
+	{ id: 'forecast', label: 'Prediction & Budget' },
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /** A finding's name in words, for the list of refusals: every name the service gives a setup finding. */
@@ -678,6 +679,7 @@ export function mmixSectionOf(key: string): MmixSection {
 	if (/^laws(\.|$)/.test(key)) return 'laws';
 	if (/^(limits|protections|control)(\.|$)/.test(key)) return 'limits';
 	if (/^forecast(\.|$)/.test(key)) return 'forecast';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	return 'channels';
 }
 

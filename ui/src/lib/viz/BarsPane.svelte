@@ -8,6 +8,8 @@
 	 * plots shade their abort zones. A row with no number draws no bar and keeps its name and its note.
 	 */
 	import type { BarsView } from '$lib/protocol/types';
+	import CopyImage from './CopyImage.svelte';
+	import { copySvg, plotBackground } from './copyImage';
 	import { titled } from './format';
 	import { barSpan, barsAxis, barsSummary, barText, place } from './bars';
 
@@ -32,18 +34,22 @@
 	const height = $derived(TOP + BOTTOM + view.labels.length * ROW);
 	const x = (v: number) => place(axis, left, plotW, v);
 	const valueTitle = $derived(titled(view.value.label, view.value.unit));
+
+	let svg = $state<SVGSVGElement | null>(null);
+	const copyImage = async () => (svg ? copySvg(svg, plotBackground(svg), view.title) : null);
 </script>
 
 <div class="bars" data-testid="view-bars">
-	{#if showTitle}
-		<h3 class="title">{view.title}</h3>
-	{/if}
+	<div class="head">
+		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+		<span class="plot-tools"><CopyImage copy={copyImage} testid="bars-copy-image" what="bars" /></span>
+	</div>
 	<p class="summary" aria-live="polite">
 		{barsSummary(view)}
 	</p>
 	<div class="plot" bind:clientWidth={width}>
 		{#if width > 0}
-			<svg {width} {height} role="img" aria-label={`${view.title}: ${valueTitle}, one bar a row`}>
+			<svg bind:this={svg} {width} {height} role="img" aria-label={`${view.title}: ${valueTitle}, one bar a row`}>
 				{#if view.over !== null && view.over !== undefined && view.over < axis.hi}
 					<rect class="beyond over" x={x(view.over)} y={TOP} width={left + plotW - x(view.over)} height={view.labels.length * ROW} />
 				{/if}
@@ -85,6 +91,12 @@
 		flex-direction: column;
 		min-width: 0;
 		gap: 2px;
+	}
+
+	.head {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
 	}
 
 	.title {
@@ -160,10 +172,10 @@
 	}
 
 	.over .state {
-		fill: #e5534b;
+		fill: var(--series-abort);
 	}
 
 	.under .state {
-		fill: #4c92d9;
+		fill: var(--series-abort-low);
 	}
 </style>

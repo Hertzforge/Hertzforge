@@ -133,9 +133,21 @@ export function validate(p: ParamDescriptor, value: unknown): string | null {
 	}
 }
 
+/** Whether the choice made in the form leaves a field in it: one no choice governs, or one the choice made is listed with. */
+export function shownNow(p: ParamDescriptor, values: ParamValues): boolean {
+	return !p.shown_with || p.shown_with.slice(1).includes(values[p.shown_with[0]]);
+}
+
+/** The values as they are sent: a field out of sight that holds nothing usable goes as its default, since no one can see it to mend it. */
+export function sendable(params: ParamDescriptor[], values: ParamValues): ParamValues {
+	const mended = params.filter((p) => p.name in values && !shownNow(p, values) && validate(p, values[p.name]));
+	return mended.length ? { ...values, ...Object.fromEntries(mended.map((p) => [p.name, defaultValues([p])[p.name]])) } : values;
+}
+
 export function validateAll(params: ParamDescriptor[], values: ParamValues): Record<string, string> {
 	const errors: Record<string, string> = {};
 	for (const p of params) {
+		if (!shownNow(p, values)) continue;
 		const e = validate(p, values[p.name]);
 		if (e) errors[p.name] = e;
 	}

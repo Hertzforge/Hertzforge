@@ -26,21 +26,22 @@
 </script>
 
 <section class="aq-panel" aria-labelledby="mtwr-lad-title" data-testid="mtwr-ladder">
-	<div class="aq-head"><h2 id="mtwr-lad-title">Ladder and Repeats</h2><span class="aq-sub">Rungs up to full level, then the repeats.</span></div>
+	<div class="aq-head"><h2 id="mtwr-lad-title">Level Ladder</h2><span class="aq-sub">The levels the run climbs, then the repeats.</span></div>
 	<div class="aq-fields">
 		<div class="tf wide">
-			<label class="lbl" for="mtwr-rungs">Rungs, dB under the reference</label>
+			<label class="lbl" for="mtwr-rungs">Levels</label>
 			<input id="mtwr-rungs" class="field" class:invalid={errs('ladder.rungs_db').length > 0} type="text" value={shown} disabled={locked} oninput={(e) => { text = e.currentTarget.value; l.rungs_db = parseRungs(text); }} onblur={() => (text = null)} aria-describedby="mtwr-rungs-help" data-testid="mtwr-rungs" />
-			<span id="mtwr-rungs-help" class="aq-small aq-muted">Rising, the last at 0 dB. For example -12, -9, -6, -3, 0.</span>
+			<span id="mtwr-rungs-help" class="aq-small aq-muted">In dB under the reference, rising, the last at 0. For example -12, -9, -6, -3, 0.</span>
 		</div>
 		<div class="tf">
-			<label class="lbl" for="mtwr-mode">Between plays</label>
-			<select id="mtwr-mode" class="field" bind:value={l.mode} disabled={locked} data-testid="mtwr-mode">
-				<option value="auto">The run goes on by itself</option>
-				<option value="manual">Wait for the operator</option>
-			</select>
+			<span class="lbl" id="mtwr-mode-l">Ladder</span>
+			<div class="aq-seg sm" role="radiogroup" aria-labelledby="mtwr-mode-l" data-testid="mtwr-mode">
+				<button type="button" role="radio" aria-checked={l.mode === 'auto'} disabled={locked} onclick={() => (l.mode = 'auto')}>Automatic</button>
+				<button type="button" role="radio" aria-checked={l.mode === 'manual'} disabled={locked} onclick={() => (l.mode = 'manual')}>Manual</button>
+			</div>
+			<span class="aq-small aq-muted">{l.mode === 'auto' ? 'The run goes on by itself after each play.' : 'The run waits for you after each play.'}</span>
 		</div>
-		<NumberField id="mtwr-max-plays" label="Plays a rung, at most" integer step={1} min={1} max={8} bind:value={l.max_plays_per_rung} errors={errs('ladder.max_plays_per_rung')} help="A rung that has not passed after these ends the run." disabled={locked} testid="mtwr-max-plays" />
+		<NumberField id="mtwr-max-plays" label="Plays a level, at most" integer step={1} min={1} max={8} bind:value={l.max_plays_per_rung} errors={errs('ladder.max_plays_per_rung')} help="A level that has not passed after these ends the run." disabled={locked} testid="mtwr-max-plays" />
 	</div>
 	<Findings items={errs('ladder.rungs_db').map((message) => ({ level: 'error' as const, message }))} />
 

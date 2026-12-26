@@ -3,7 +3,7 @@
 	 * The screen of a test type on the pulse page layer, in two steps as Random's: Setup (the setup
 	 * in sections with its summary beside every one, so whatever is missing is one click away, and
 	 * Apply Setup and Proceed to Run in the bar at the bottom), then Run (the pages of plots and the
-	 * control dock). One header line heads both: the way back to the test types while no run is
+	 * control dock). A test that holds for its prediction has a Predict step between them. One header line heads them all: the way back to the test types while no run is
 	 * live, the steps, the run's state, clock, level and the type's own numbers, where the data comes
 	 * from, and who holds control.
 	 */
@@ -11,15 +11,15 @@
 	import '$lib/acquire/acquire.css';
 	import { readyNote } from '$lib/acquire/words';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
+	import Findings from '../Findings.svelte';
 	import Notices from '../Notices.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
-	import type { ScreenState } from '../screen/screen.svelte';
 	import type { PulseScreenHost } from './pulseScreen';
 
 	interface Props {
 		host: PulseScreenHost;
 		/** The run's screen, for whether its Run card is in view. */
-		screen: ScreenState;
+		screen: { cardInView(kind: string): boolean };
 		/** The test's name. */
 		name: string;
 		/** The screen's test id (`sine-screen`). */
@@ -31,6 +31,8 @@
 		setup: Snippet<[string]>;
 		/** The setup's summary, beside every section; it opens a section by its id. */
 		summary: Snippet<[(id: string) => void]>;
+		/** The prediction, a step between Setup and Run; absent on a test with none. */
+		predict?: Snippet;
 		/** The run: its pages and its dock. */
 		run: Snippet;
 		/** The type's own numbers in the header, in place of the time at level. */
@@ -51,7 +53,7 @@
 		/** Notices take room of their own over the page, for a screen that scrolls, and cover nothing. */
 		clearNotices?: boolean;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -62,6 +64,8 @@
 	/** The run holds for its stored model's check, which is then the next thing to press. */
 	const checking = $derived(host.run?.phase === 'model_check');
 	const section = $derived(host.section);
+	/** What the check says about the setup as a whole, which no field shows. */
+	const general = $derived([...(host.fieldErrors.setup ?? []).map((message) => ({ level: 'error' as const, message })), ...(host.fieldWarnings.setup ?? []).map((message) => ({ level: 'warning' as const, message }))]);
 	const tabs = $derived(sections.map((s) => ({ ...s, errors: host.counts[s.id]?.errors ?? 0, warnings: host.counts[s.id]?.warnings ?? 0 })));
 
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
@@ -82,6 +86,11 @@
 
 	/** Setup to Run: apply the setup if this screen holds control and it changed, then show the run. */
 	async function proceed() {
+		// Past Setup the step is only a look at the run: the setup is not sent again from there.
+		if (step !== 'setup') {
+			host.step = 'run';
+			return;
+		}
 		if (proceedWhy || proceeding) return;
 		if (host.isController && !host.isLive && host.setupStatus !== 'applied' && host.setupStatus !== 'unread' && host.actions.apply.enabled) {
 			proceeding = true;
@@ -142,7 +151,7 @@
 </script>
 
 <div class="acquire" data-testid={testid}>
-	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={proceed} runWhy={proceedWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
+	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onpredict={predict ? () => (host.step = 'predict') : null} onrun={proceed} runWhy={step === 'setup' ? proceedWhy : null} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
 	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
 	<div class="notices" class:clear={clearNotices}><div class="stack"><Notices acq={host} /></div></div>
 
@@ -179,7 +188,10 @@
 
 		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
 			<div class="withsum">
-				<div class="main">{@render setup(section)}</div>
+				<div class="main">
+					<Findings items={general} testid="setup-findings" />
+					{@render setup(section)}
+				</div>
 				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
 				     two grid items the summary wrapped under the section, half a screen down (HMI
 				     review, 2026-12-12). -->
@@ -207,6 +219,8 @@
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>
 		</footer>
+	{:else if step === 'predict' && predict}
+		<div class="body" bind:this={body} data-testid="predict-step">{@render predict()}</div>
 	{:else}
 		<div class="run" id="{ids}-panel-live" data-testid="run-view">{@render run()}</div>
 	{/if}

@@ -110,6 +110,8 @@
 	--series-tolerance: #d9a441;
 	--series-abort: #d6453d;
 	--series-abort-low: #3d7fd6;
+	/* what is picked or dragged on a plot (viz/roles.ts PICKED) */
+	--series-picked: #e69f00;
 	--series-limit: #e0a8f0;
 	--series-drive: #7f93a8;
 	--series-other: #8ac6f2;
@@ -172,6 +174,7 @@
 		--series-tolerance: #d9a441;
 		--series-abort: #d6453d;
 		--series-abort-low: #3d7fd6;
+		--series-picked: #e69f00;
 		--series-limit: #7a3d8f;
 		--series-drive: #6b7f93;
 		--series-other: #3d8bd0;
@@ -233,6 +236,7 @@
 	--series-tolerance: #d9a441;
 	--series-abort: #d6453d;
 	--series-abort-low: #3d7fd6;
+	--series-picked: #e69f00;
 	--series-limit: #7a3d8f;
 	--series-drive: #6b7f93;
 	--series-other: #3d8bd0;

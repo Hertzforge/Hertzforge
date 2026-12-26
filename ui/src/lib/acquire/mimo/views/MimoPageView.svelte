@@ -22,7 +22,7 @@
 	const page = $derived(views.page);
 </script>
 
-<div class="pageview" data-testid="mimo-page-view" data-page={page.id} data-kind={page.kind}>
+<div class="pageview" data-testid="mimo-page" data-kind={page.kind}>
 	{#key page.id}
 		{#if page.kind === 'grid'}
 			<GridPage {views} {page} />

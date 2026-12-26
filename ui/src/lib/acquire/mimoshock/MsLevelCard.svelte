@@ -35,7 +35,7 @@
 	<div class="statusline {st.tone}" role="status" data-testid="ms-level-status">
 		<StatusMark status={st.tone} word={false} />
 		<span class="words">{st.text}</span>
-		{#if status?.mode}<span class="mode">{status.mode === 'auto' ? 'Automatic' : 'On Fire'}</span>{/if}
+		{#if status?.mode}<span class="mode">{status.mode === 'auto' ? 'Automatic' : 'Manual'}</span>{/if}
 	</div>
 	{#if status?.state === 'running' && status.level_db !== null}
 		<p class="coming" data-testid="ms-level-now">At {db(status.level_db)}: pulse {status.pulses.at_level + (status.phase === 'firing' ? 0 : 1)} of at most {status.pulses.of_level}</p>

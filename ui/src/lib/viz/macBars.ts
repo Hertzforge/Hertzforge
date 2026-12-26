@@ -60,15 +60,19 @@ export function named(count: number): number[] {
 	return namedRecords(count, LABEL_LIMIT);
 }
 
-/** The bars' home view: from the front left, high enough that a full bar does not hide the far edge. */
+/** The bars' home view: from the front left, high enough that a full bar does not hide the far edge.
+ * The names beside the bars take the same room whatever the count, so few bars are seen from farther. */
 export function homeCamera(
 	rows: number,
 	columns: number
 ): { position: [number, number, number]; target: [number, number, number] } {
 	const extent = Math.max(rows, columns);
+	const away = Math.max(1, 4 / extent);
+	const target: [number, number, number] = [columns * 0.5, rows * 0.42, 0.12 * extent];
+	const seen = [columns * 0.5 - 1.1 * extent, -1.4 * extent, 1.2 * extent];
 	return {
-		position: [columns * 0.5 - 1.1 * extent, -1.4 * extent, 1.2 * extent],
-		target: [columns * 0.5, rows * 0.42, 0.12 * extent]
+		position: target.map((at, i) => at + (seen[i] - at) * away) as [number, number, number],
+		target
 	};
 }
 

@@ -72,7 +72,9 @@ export const CARD_WORDS: Record<string, string> = {
 	recmarks: 'Marks',
 	play: 'Play',
 	checked: 'Drive Check',
-	parts: 'Parts'
+	parts: 'Parts',
+	drives: 'Drives',
+	limits: 'Limits'
 };
 
 export function cardWords(kind: CardKind): string {
@@ -325,8 +327,9 @@ export interface Offer {
 	cards: CardKind[];
 }
 
-function readDock(v: unknown, offer: Offer, placed: Set<string>): Dock {
-	const d = defaultDock(offer.cards);
+/** A dock read from storage: the cards offered, each once, those on a page (`placed`) not in the dock. */
+export function readDock(v: unknown, offered: CardKind[], placed: Set<string> = new Set()): Dock {
+	const d = defaultDock(offered);
 	if (!isObj(v)) return { ...d, cards: d.cards.map((c) => ({ ...c, shown: !placed.has(c.kind) })) };
 	const side = oneOf(v.side, ['right', 'bottom', 'collapsed'], d.side);
 	const restore = side === 'collapsed' ? oneOf(v.restore, ['right', 'bottom'], d.restore) : side;
@@ -334,10 +337,10 @@ function readDock(v: unknown, offer: Offer, placed: Set<string>): Dock {
 	const size = finiteOrNull(v.size);
 	const cards: DockCard[] = [];
 	for (const c of Array.isArray(v.cards) ? v.cards : []) {
-		if (!isObj(c) || typeof c.kind !== 'string' || !offer.cards.includes(c.kind) || cards.some((x) => x.kind === c.kind)) continue;
+		if (!isObj(c) || typeof c.kind !== 'string' || !offered.includes(c.kind) || cards.some((x) => x.kind === c.kind)) continue;
 		cards.push({ kind: c.kind, open: c.open !== false, shown: c.shown !== false });
 	}
-	for (const kind of offer.cards) if (!cards.some((c) => c.kind === kind)) cards.push({ kind, open: true, shown: true });
+	for (const kind of offered) if (!cards.some((c) => c.kind === kind)) cards.push({ kind, open: true, shown: true });
 	// A card on a page is not in the dock as well.
 	for (const c of cards) if (placed.has(c.kind)) c.shown = false;
 	return { side, restore, size: size === null ? bounds.start : Math.round(Math.min(bounds.max, Math.max(bounds.min, size))), cards };
@@ -383,7 +386,7 @@ export function readScreen(raw: unknown, offer: Offer, aspect = DEFAULT_ASPECT):
 	if (!pages.length) return null;
 	const rate = typeof raw.rate === 'number' && RATES.includes(raw.rate) ? raw.rate : DEFAULT_RATE;
 	const serial = Math.max(highest(ids), Number.isInteger(raw.serial) && (raw.serial as number) >= 0 ? (raw.serial as number) : 0);
-	return { version: 2, pages, dock: readDock(raw.dock, offer, placed), rate, serial };
+	return { version: 2, pages, dock: readDock(raw.dock, offer.cards, placed), rate, serial };
 }
 
 export function fromSaved(text: string | null, offer: Offer, aspect = DEFAULT_ASPECT): ScreenLayout | null {
