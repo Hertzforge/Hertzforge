@@ -700,11 +700,11 @@ def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
                  quantity=quantity)
 
 
-STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm', 'length'),
+STROKE_RATINGS = (_rating('stroke', 'Stroke, peak to peak', 'm', 'length'),
                   _rating('velocity', 'Velocity', 'm/s', 'velocity'),
                   _rating('force', 'Force', 'N', 'force'),
-                  _rating('moving_mass', 'Moving mass', 'kg', 'mass'),
-                  _rating('body_mass', 'Body mass', 'kg', 'mass'))
+                  _rating('moving_mass', 'Moving mass, as "40 lb"', 'kg', 'mass'),
+                  _rating('body_mass', 'Body mass, as "2000 lb"', 'kg', 'mass'))
 
 
 def stroke(project: Any, params: dict[str, Any]) -> list[dict]:

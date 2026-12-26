@@ -240,6 +240,14 @@ def test_a_source_and_a_margin_take_dB_as_they_are_typed(walk):
     assert '1 dB of uncertainty added to Model' in str(views)
 
 
+def test_a_mass_is_said_back_in_pounds_where_the_system_has_slinches():
+    from hertzforge.service.typed_units import in_words
+
+    # 40 lb x 0.45359237 kg/lb = 18.14 kg
+    assert in_words(40 * 0.45359237, 'mass', 'in-slinch-lbf-s (g)') == '40 lb (18.14 kg)'
+    assert in_words(2.0, 'mass', 'm-kg-N-s') == '2 kg'
+
+
 def test_the_bands_of_a_policy_take_their_units():
     from hertzforge.service.ops_specify_tailor import _policy_bands
 

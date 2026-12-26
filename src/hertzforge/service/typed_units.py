@@ -165,8 +165,8 @@ def _as_typed(text: str, unit: str) -> str:
 
 
 def short_label(label: str) -> str:
-    """A label without what it says of 0 and of blank."""
-    return re.split(r',? \(?(?:0|blank)\b| \(', label)[0].rstrip(',')
+    """A label without what it says of 0 and of blank, and without its example."""
+    return re.split(r',? \(?(?:0|blank)\b| \(|, as "', label)[0].rstrip(',')
 
 
 def in_words(value: float, dimension: str, system: str) -> str:
@@ -174,6 +174,9 @@ def in_words(value: float, dimension: str, system: str) -> str:
     from hertzforge.units import SI, SYSTEMS
 
     shown = SYSTEMS[system]
+    if shown.label_text(dimension) == 'slinch':
+        # the coherent unit of the system, which nobody weighs a part in
+        return f'{_figures(value / 0.45359237)} lb ({_figures(value)} kg)'
     words = f'{_figures(float(shown.from_si(value, dimension)))} {shown.label_text(dimension)}'
     si = SI.label_text(dimension)
     return words if shown.label_text(dimension) == si else f'{words} ({_figures(value)} {si})'
