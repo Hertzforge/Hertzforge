@@ -18,7 +18,7 @@ import numpy as np
 
 from hertzforge.core.band_cover import BAND_RULE_SAID, BAND_RULES, DIP_DB, MEAN_SQUARE, fits_over
 from hertzforge.core.breakpoints import segment_slopes
-from hertzforge.core.compliance import log_interpolate
+from hertzforge.core.compliance import log_interpolate, specification_rms
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.environment import content_hash
@@ -1452,6 +1452,8 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
         found.append(_over_wanted(limit, fit, strip, name, wanted, most, params['band_rule'],
                                   _binding(limit, params, bar.within)))
     rows = [v.row('Breakpoints', f'{fit.breakpoints} of {most} allowed', None, 'info'),
+            v.row('Overall level, rms', float(specification_rms(spec, 0)),
+                  unit_text(limit.fieldset.dim.removesuffix('**2/frequency')), 'info'),
             v.row('Most over the limit', float(fit.overshoot_db), 'dB',
                   'warn' if over else 'pass'),
             v.row('Area added', float(fit.added_db), 'dB', 'info'),
@@ -1510,9 +1512,19 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     views += [v.table(f'Over by more than {strip.amount_db:g} dB', ('Hz', 'Most over [dB]', 'At [Hz]'),
                       [[f'{low_to_high(low, high):.4g}', f'{most:.2f}', f'{at:.4g}']
                        for low, high, most, at in ranges]),
+              _points_table(spec.abscissa, levels, limit.fieldset.dim),
               *([trade.slopes()] if params['shape'] == 'plateau' else []), trade.table(),
               v.reading('Shaped Profile', rows)]
     return views
+
+
+def _points_table(f: np.ndarray, levels: np.ndarray, dim: str) -> dict[str, Any]:
+    """The breakpoints of a profile, what a person writes in a test procedure."""
+    slopes = [f'{0.0 if abs(each) < 5e-3 else each:.2f}' for each in segment_slopes(f, levels)]
+    return v.table('Breakpoints of the profile', ('Frequency [Hz]', f'Level [{unit_text(dim)}]',
+                                   'Slope to the next [dB/octave]'),
+                   [[f'{at:.4g}', f'{level:.4g}', slope]
+                    for at, level, slope in zip(f, levels, [*slopes, ''], strict=True)])
 
 
 def needs_count() -> Exception:
@@ -1678,11 +1690,18 @@ class Trade:
         return '. '.join(said)
 
     def table(self) -> dict[str, Any]:
-        """A row a count."""
+        """A row a count, or a range of counts that are given the same profile."""
+        rows: list[tuple[int, int, list[str]]] = []
+        for k, (count, fit) in enumerate(self.rows):
+            costs = [f'{fit.breakpoints}', *self.costs(k)]
+            if rows and rows[-1][2] == costs:
+                rows[-1] = (rows[-1][0], count, costs)
+            else:
+                rows.append((count, count, costs))
         return v.table(f'Breakpoints against what they add, {SHAPED_AS[self.shape]}',
                        ('Breakpoints allowed', 'Used', *self.columns),
-                       [[f'{count}', f'{fit.breakpoints}', *self.costs(k)]
-                        for k, (count, fit) in enumerate(self.rows)])
+                       [[f'{low}' if low == high else f'{low} to {high}', *costs]
+                        for low, high, costs in rows])
 
     def slopes(self) -> dict[str, Any]:
         """The profile held to the slopes given beside straight lines of any slope with the same

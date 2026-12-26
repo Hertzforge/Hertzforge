@@ -4,6 +4,9 @@ no count offered as enough."""
 
 from __future__ import annotations
 
+import itertools
+import math
+
 import numpy as np
 import pytest
 
@@ -77,7 +80,9 @@ def test_straight_lines_over_a_shock_need_a_count_of_points():
 def test_without_a_count_the_trade_is_shown_and_nothing_can_be_kept(project):
     limit, _ = combine(project)
     views = run(project, rnd.SHAPE, limit=limit, derivation='Record', max_overshoot_db=1.0)
-    counts = [int(row[0]) for row in rows_of(table(views, TRADE))]
+    # a row a count, or a range of them, with none left out
+    ends = [[int(each) for each in row[0].split(' to ')] for row in rows_of(table(views, TRADE))]
+    counts = [count for each in ends for count in range(each[0], each[-1] + 1)]
     assert len(counts) > 3 and counts == list(range(counts[0], counts[-1] + 1))
     before = list(project)
     with pytest.raises(ProtocolError, match='choose how many breakpoints'):
@@ -219,11 +224,33 @@ def test_the_counts_listed_are_of_the_profile_that_is_kept(project, what):
     assert listed['title'] == TRADE + called
     assert (list(project), len(project['Record'].steps)) == (before, steps)
     rows = rows_of(listed)
+    assert all(one[1:] != other[1:] for one, other in itertools.pairwise(rows)), \
+        'counts given the same profile are one row'
     for row in (rows[0], rows[len(rows) // 2], rows[-1]):
-        views = run(project, op, **given, keep=True, max_breakpoints=int(row[0]),
-                    derivation='Record')
-        costs = costs_kept(project, op, given, views)
-        assert row[1:1 + len(costs)] == costs
+        # a range of counts is of one profile: both its ends are kept as it says
+        for count in {row[0].split(' to ')[0], row[0].split(' to ')[-1]}:
+            views = run(project, op, **given, keep=True, max_breakpoints=int(count),
+                        derivation='Record')
+            costs = costs_kept(project, op, given, views)
+            assert row[1:1 + len(costs)] == costs
+
+
+def test_a_shaped_profile_lists_its_breakpoints_and_its_overall_level(project):
+    limit, _ = combine(project)
+    views = run(project, rnd.SHAPE, limit=limit, derivation='Record', max_breakpoints=8, keep=True)
+    made = project[last(project)['produced'][0]['name']]
+    points = [[float(cell) for cell in row[:2]] for row in rows_of(table(views, 'Breakpoints of the profile'))]
+    assert points == [pytest.approx([f, level], rel=1e-3)
+                      for f, level in zip(made.abscissa, np.abs(made.ordinate[0]), strict=True)]
+    # by hand: under a line of slope m between two points on log axes the area is
+    # (f2 G2 - f1 G1) / (m + 1), and f1 G1 ln(f2 / f1) where m is -1
+    area = 0.0
+    for (f1, g1), (f2, g2) in itertools.pairwise(points):
+        m = math.log(g2 / g1) / math.log(f2 / f1)
+        area += f1 * g1 * math.log(f2 / f1) if abs(m + 1) < 1e-6 else (f2 * g2 - f1 * g1) / (m + 1)
+    (overall,) = [row for row in views[-1]['rows'] if row['label'] == 'Overall level, rms']
+    assert overall['unit'] == 'm/s²'
+    assert overall['value'] == pytest.approx(math.sqrt(area), rel=2e-3)
 
 
 @pytest.mark.parametrize('what', CHOICES)
