@@ -81,8 +81,8 @@ station's own rules carry it out. You need no approval in it, and you start noth
    `series.propose` with `{"choice":"...","reason":"<what you saw and why it bears on this>"}`.
    It releases nothing. A person takes it or puts it aside. Then wait.
 4. `series.stop` stops it, at any level. It can be resumed, by a person.
-5. Never send `series.load`, `series.sign`, `series.start`, `series.release` or
-   `series.put_aside`. They are a person's, and each is refused `person_only`.
+5. Never send `series.build`, `series.load`, `series.sign`, `series.decline`, `series.start`,
+   `series.release`, `series.unload` or `series.put_aside`. They are a person's, and each is refused `person_only`.
 
 ## Walk-Away Rules
 

@@ -221,8 +221,8 @@ def analysis_tools(interface: Mapping[str, Any], schema: Mapping[str, Any],
                    only: Iterable[str] = ()) -> list[MethodTool]:
     """A tool for every analysis request the description gives a level, a person's alone left
     out; with `only`, for those that match a pattern. A request with a params definition
-    (`opRunParams` for `op.run`) has it as its schema, any other takes an object as the protocol
-    description says."""
+    (`opRunParams` for `op.run`) has it as its schema; any other has the names of its params and
+    the words `schema/PROTOCOL.md` says of them, which the description carries."""
     patterns = tuple(only)
     defs = schema.get('$defs', {})
     tools = []
@@ -234,14 +234,20 @@ def analysis_tools(interface: Mapping[str, Any], schema: Mapping[str, Any],
         first, *rest = method.replace('_', '.').split('.')
         named = first + ''.join(word.capitalize() for word in rest) + 'Params'
         known = named in defs
-        top = input_schema({'$ref': f'#/$defs/{named}'} if known else {'type': 'object'}, defs)
+        # a request with no definition has the names its description lists, of any type, and what
+        # must be given is in the words: the service checks each request whole
+        top = input_schema({'$ref': f'#/$defs/{named}'} if known else {
+            'type': 'object', 'properties': {each: {} for each in entry.get('names', ())}}, defs)
         text = (f'The sds/1 method {method} on the analysis service; seat level {level} or above '
                 'for an agent client.')
         if method == interface['analysis']['operations_called_by']:
             text += (' It runs the operation "op" with "params" on the open project; each '
                      'operation has a level of its own, and catalog_list describes them.')
         elif not known:
-            text += ' Its params are in schema/PROTOCOL.md.'
+            said = entry.get('params')
+            text += (' It takes no params.' if said == '`{}`' else
+                     f' Params, "?" after one that may be left out: {said}.' if said else
+                     ' Its params are in schema/PROTOCOL.md.')
         if isinstance(top.get('description'), str):
             text += f' Params: {top["description"]}'
         tools.append(MethodTool(name=tool_name(method), method=method, description=text,

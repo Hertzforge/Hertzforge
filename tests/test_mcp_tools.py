@@ -304,3 +304,16 @@ def test_the_analysis_service_has_a_tool_for_each_request_an_agent_may_send(desc
     assert list(run.iter_errors({'params': {}}))
     assert [t.method for t in tools.analysis_tools(interface, schema, ['recipe.r*'])] == [
         'recipe.report', 'recipe.run']
+
+
+def test_each_analysis_tool_names_its_params(described):
+    """A request with no definition lists the names `PROTOCOL.md` gives it, or says it takes
+    none."""
+    made = {t.method: t for t in tools.analysis_tools(*described)}
+    bare = [t.method for t in made.values()
+            if not t.input_schema.get('properties') and 'takes no params' not in t.description]
+    assert not bare
+    assert list(made['fit.find'].input_schema['properties']) == ['low', 'high']
+    assert set(made['project.delete_parts'].input_schema['properties']) == {'parts'}
+    # a form's values are the params of the operations the form is of
+    assert 'derivation' in made['project.suggest_tone_band'].input_schema['properties']
