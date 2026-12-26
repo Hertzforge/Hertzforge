@@ -67,7 +67,7 @@ const BASE_KEY = 'hertzforge.acquire.setup.base.v1';
 /** Most log entries kept on screen; the service keeps the full log with the run. */
 const LOG_LIMIT = 500;
 
-export type AcquireTab = 'station' | 'test' | 'control' | 'live';
+export type AcquireTab = 'station' | 'test' | 'control' | 'record' | 'live';
 
 /** The station as Configure drafts it: the kind, its devices, and the simulator's models. */
 export interface StationDraft {

@@ -91,6 +91,17 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   pulse's shock response spectrum (SRS), its band, bands per octave and an informational band about
   the reference's SRS. The SRS is shown on its own page; the run is judged on the pulse.
 
+## Identification
+
+The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
+of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
+hold on, the run waits after identification with the identified system on the Identification page;
+**Proceed** in the run bar goes on.
+
+**Not from a stored model.** A Classical Shock test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## The Schedule
 
 - **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
@@ -126,16 +137,12 @@ a run on the NI chassis stopped on an output underflow before its record was thr
 inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
 train play in full.
 
-## Identification
+## Trains and Gunfire
 
-The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
-of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
-hold on, the run waits after identification with the identified system on the Identification page;
-**Proceed** in the run bar goes on.
-
-**Not from a stored model.** A Classical Shock test identifies at every start. A stored model
-([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
-here.
+On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
+between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
+rounds at a rate. Each fires the drive in force,
+with no law call inside it, and every pulse is judged.
 
 ## Control
 
@@ -172,19 +179,13 @@ the pulses in a row with a growing error that end the run.
   displacement the pulse may leave. Checked at arm; the shaker's ratings are also the run's
   kinematic aborts. Without them, feasibility is not evaluated and the run says so.
 
-## Trains and the Run Record
-
-On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
-between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
-rounds at a rate. Each fires the drive in force,
-with no law call inside it, and every pulse is judged. Fields kept with the run (a run number, an
-operator) are listed here.
+## The Run Record
 
 Every run is recorded in a run folder from the moment it arms, as a Random run is
-(`docs/run-folder.md`, "What a Classical Shock Run Saves"). The **Run Record** panel takes the
-operator, the test article, the specification document and clause, and notes, and whether the
+(`docs/run-folder.md`, "What a Classical Shock Run Saves"). The **Run Record** section takes the
+test's title, the operator, the test article, the specification document and clause, and notes, and whether the
 folder keeps the time histories: every enabled input and the drive, a shot for identification and
-one for each pulse. With them off, the setup, the table, the log and every pulse's results are
+one for each pulse. Fields kept with the run (a run number, a serial number) are listed there too. With them off, the setup, the table, the log and every pulse's results are
 still kept. A run whose folder cannot be written does not arm, and says which folder and why.
 Once armed, the Run card names the folder; when recording has a problem the card says so and the
 run goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and

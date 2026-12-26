@@ -93,6 +93,21 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		out.push({ section: 'reference', title: 'Reference', state, missing, errors: n, warnings: x.counts.reference.warnings });
 	}
 
+	// Schedule.
+	{
+		const s = d.schedule;
+		const n = x.counts.schedule.errors;
+		const full = s.levels[s.levels.length - 1];
+		out.push({
+			section: 'schedule',
+			title: 'Schedule',
+			state: `${plural(s.levels.length, 'level', 'levels')}, ${s.mode === 'auto' ? 'automatic' : 'manual'}; full level ${full ? `${full.db} dB` : '-'}${s.mode === 'auto' ? (s.full_level_s > 0 ? ` for ${s.full_level_s} s` : ', runs until stopped') : ''}`,
+			missing: n > 0 ? [fixWords(n)] : [],
+			errors: n,
+			warnings: x.counts.schedule.warnings
+		});
+	}
+
 	// Control.
 	{
 		const missing: string[] = [];
@@ -110,21 +125,6 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 			missing,
 			errors: n,
 			warnings: x.counts.control.warnings
-		});
-	}
-
-	// Schedule.
-	{
-		const s = d.schedule;
-		const n = x.counts.schedule.errors;
-		const full = s.levels[s.levels.length - 1];
-		out.push({
-			section: 'schedule',
-			title: 'Schedule',
-			state: `${plural(s.levels.length, 'level', 'levels')}, ${s.mode === 'auto' ? 'automatic' : 'manual'}; full level ${full ? `${full.db} dB` : '-'}${s.mode === 'auto' ? (s.full_level_s > 0 ? ` for ${s.full_level_s} s` : ', runs until stopped') : ''}`,
-			missing: n > 0 ? [fixWords(n)] : [],
-			errors: n,
-			warnings: x.counts.schedule.warnings
 		});
 	}
 

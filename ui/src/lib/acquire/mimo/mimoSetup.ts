@@ -688,8 +688,8 @@ export function byKey(items: ReportItem[], setup: MimoSetup | null): FieldErrors
 export type MimoSection = 'channels' | 'reference' | 'control' | 'schedule' | 'record' | 'predict';
 
 export function sectionOf(key: string): MimoSection {
-	if (/^(operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
-	if (/^(channel|drive|control|limit)\.|^channels|^space|^title|^table/.test(key)) return 'channels';
+	if (/^(title|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'record';
+	if (/^(channel|drive|control|limit)\.|^channels|^space|^table/.test(key)) return 'channels';
 	if (/^reference/.test(key)) return 'reference';
 	if (/^schedule/.test(key)) return 'schedule';
 	return 'control';

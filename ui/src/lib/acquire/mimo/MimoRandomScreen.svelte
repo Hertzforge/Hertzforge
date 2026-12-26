@@ -2,7 +2,7 @@
 	/**
 	 * The operator's screen for MIMO Random, in the format single-output Random set: a link back
 	 * to the test-type chooser, three steps (Setup, Predict, Run), the run bar always in view, and
-	 * the setup in sections (Channels, Reference, Control, Schedule, Run Record) with the setup
+	 * the setup in sections (Channels, Reference, Schedule, Control, Run Record) with the setup
 	 * summary beside every section, so whatever is missing is one click away. After
 	 * identification the service holds for the prediction, which comes forward by itself; engaging
 	 * brings the run forward.
@@ -16,7 +16,7 @@
 	import Findings from '../Findings.svelte';
 	import Notices from '../Notices.svelte';
 	import RunBar from '../RunBar.svelte';
-	import RunRecordEditor from '../RunRecordEditor.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import ScheduleEditor from '../ScheduleEditor.svelte';
 	import MimoChannels from './MimoChannels.svelte';
 	import MimoControl from './MimoControl.svelte';
@@ -49,8 +49,8 @@
 	const SECTIONS: { id: SetupSection; label: string }[] = [
 		{ id: 'channels', label: 'Channels' },
 		{ id: 'reference', label: 'Reference' },
-		{ id: 'control', label: 'Control' },
 		{ id: 'schedule', label: 'Schedule' },
+		{ id: 'control', label: 'Control' },
 		{ id: 'record', label: 'Run Record' }
 	];
 
@@ -198,11 +198,6 @@
 				<div class="main">
 					{#if section === 'channels'}
 						<div class="stack">
-							<section class="aq-panel titlep">
-								<label for="mm-title" class="lbl">Test title</label>
-								<input id="mm-title" class="field" bind:value={mimo.setup.title} disabled={mimo.locked} aria-invalid={(mimo.fieldErrors.title ?? []).length > 0} data-testid="mimo-title" />
-								<Findings items={(mimo.fieldErrors.title ?? []).map((message) => ({ level: 'error' as const, message }))} />
-							</section>
 							<MimoChannels {mimo} />
 							<MimoSpace {mimo} />
 							<MimoVirtualLimits {mimo} />
@@ -218,9 +213,7 @@
 							<ScheduleEditor acq={mimo} />
 						</div>
 					{:else if section === 'record'}
-						<div class="narrow">
-							<RunRecordEditor acq={mimo} kept="The setup, the channel table, the log, the reference, the identification, every loop's spectra and the law's calls are still kept." />
-						</div>
+						<RunRecord host={mimo} kept="The setup, the channel table, the log, the reference, the identification, every loop's spectra and the law's calls are still kept." />
 					{/if}
 				</div>
 				<MimoSummary {mimo} onopen={open} />
@@ -455,6 +448,11 @@
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
 	}
 
+	/* the section stands clear of the setup file bar over it */
+	.body > :not(:first-child) {
+		margin-top: var(--sp-3);
+	}
+
 	.body:focus {
 		outline: none;
 	}
@@ -486,17 +484,6 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-width: 0;
-	}
-
-	.titlep {
-		display: grid;
-		grid-template-columns: auto minmax(0, 420px);
-		align-items: center;
-		gap: 4px var(--sp-3);
-	}
-
-	.titlep :global(.aq-findings) {
-		grid-column: 2;
 	}
 
 	.lbl {

@@ -48,7 +48,7 @@ every law behaves the same way on the ladder and no law can raise the level.
 In Acquire & Control, choose **MIMO Random** from the test types. The screen has three steps,
 **Setup**, **Predict** and **Run**, shown in the breadcrumb at the top. The run bar (state, elapsed
 time, level, time at level, and Stop and Abort once a run is live) stays in view on every step.
-The setup has five sections as tabs: **Channels**, **Reference**, **Control**, **Schedule** and
+The setup has five sections as tabs: **Channels**, **Reference**, **Schedule**, **Control** and
 **Run Record**. The summary beside every section lists what each section holds and what is still
 missing before a run, and each item opens its section.
 

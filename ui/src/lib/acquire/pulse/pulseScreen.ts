@@ -27,6 +27,9 @@ export interface PulseScreenHost extends RunBarHost, NoticesHost {
 	counts: Record<string, { errors: number; warnings: number }>;
 	locked: boolean;
 	setupStatus: SetupStatus;
+	/** Findings by the editor's key; `setup` is the setup as a whole. */
+	readonly fieldErrors: Record<string, string[]>;
+	readonly fieldWarnings: Record<string, string[]>;
 }
 
 /** How a quantity is offered as a plot type. */

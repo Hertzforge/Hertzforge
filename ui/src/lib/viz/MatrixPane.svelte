@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
 	/**
 	 * One colored cell per value (a MAC, say), drawn on a 2-D canvas: a few thousand cells at most,
@@ -307,12 +308,10 @@
 		draw();
 	});
 
-	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The cells, as an image on the clipboard. */
-	async function copyImage() {
-		if (!canvas) return;
-		copiedImage = await copyCanvas(canvas, plotBackground(canvas), undefined, view.title);
-		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
+	function copyImage() {
+		if (!canvas) return null;
+		return copyCanvas(canvas, plotBackground(canvas), undefined, view.title);
 	}
 </script>
 
@@ -320,7 +319,7 @@
 	<div class="mhead">
 		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
 		{#if zoomed}<button class="btn ghost sm" data-testid="matrix-view-all" onclick={viewAll} title="Show the whole matrix (A, or a double-click)">View All</button>{/if}
-		<button class="btn ghost sm copyimg" data-testid="matrix-copy-image" onclick={copyImage} title="Copy the matrix as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
+		<CopyImage copy={copyImage} testid="matrix-copy-image" what="matrix" />
 	</div>
 	<div class="plot" bind:this={host}>
 		<canvas

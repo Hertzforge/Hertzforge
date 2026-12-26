@@ -55,7 +55,7 @@
 
 	{#if rungs.length}
 		<table class="ladder" aria-label="The ladder" data-testid="mtwr-ladder-card">
-			<thead><tr><th>Rung</th><th class="num">Level</th><th class="num">Plays</th><th>Verdict</th></tr></thead>
+			<thead><tr><th>Step</th><th class="num">Level</th><th class="num">Plays</th><th>Verdict</th></tr></thead>
 			<tbody>
 				{#each rungs as r, i (i)}
 					<tr class:now={r.now} aria-current={r.now ? 'step' : undefined}>

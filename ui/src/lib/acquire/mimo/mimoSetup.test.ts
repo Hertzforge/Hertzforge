@@ -452,7 +452,7 @@ describe('the setup summary', () => {
 			'control: The chosen law does not admit this test; choose another, or change its parameters.'
 		]);
 		// The station is Configure's: no section of the setup asks for it.
-		expect(s.map((x) => x.section)).toEqual(['channels', 'reference', 'control', 'schedule']);
+		expect(s.map((x) => x.section)).toEqual(['channels', 'reference', 'schedule', 'control']);
 	});
 
 	it('asks for the repair when the service refused lines it can repair', () => {

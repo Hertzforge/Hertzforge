@@ -394,8 +394,8 @@
 					'Scale',
 					[
 						['auto', 'Auto'],
-						['log', 'Log'],
-						['linear', 'Linear']
+						['linear', 'Lin'],
+						['log', 'Log']
 					],
 					d[k].scale,
 					(v) => setAxis(k, { scale: v }),

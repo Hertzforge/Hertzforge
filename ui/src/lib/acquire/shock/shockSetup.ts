@@ -412,17 +412,18 @@ export function newMonitor(row: ChannelRow | undefined): ShockMonitor {
 // Where a finding belongs
 
 /** The setup's sections, in the screen's order. */
-export type ShockSection = 'station' | 'pulse' | 'standard' | 'schedule' | 'identification' | 'control' | 'limits' | 'trains';
+export type ShockSection = 'station' | 'pulse' | 'standard' | 'schedule' | 'identification' | 'control' | 'limits' | 'trains' | 'record';
 
 export const SHOCK_SECTIONS: { id: ShockSection; label: string }[] = [
 	{ id: 'station', label: 'Channels' },
 	{ id: 'pulse', label: 'Pulse' },
 	{ id: 'standard', label: 'Standard' },
-	{ id: 'schedule', label: 'Schedule' },
 	{ id: 'identification', label: 'Identification' },
+	{ id: 'schedule', label: 'Schedule' },
+	{ id: 'trains', label: 'Trains & Gunfire' },
 	{ id: 'control', label: 'Control' },
 	{ id: 'limits', label: 'Limits' },
-	{ id: 'trains', label: 'Trains & Record' }
+	{ id: 'record', label: 'Run Record' }
 ];
 
 /**
@@ -460,13 +461,14 @@ export function shockByKey(items: { field?: string | null; channel?: number | nu
 /** The section a key belongs to. */
 export function shockSectionOf(key: string): ShockSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
-	if (/^(title|pulse)(\.|$)/.test(key)) return 'pulse';
+	if (/^pulse(\.|$)/.test(key)) return 'pulse';
 	if (/^(standard|acquisition)(\.|$)/.test(key)) return 'standard';
 	if (/^(schedule|spacing)(\.|$)/.test(key)) return 'schedule';
 	if (/^identification(\.|$)/.test(key)) return 'identification';
 	if (/^(law|control)(\.|$)/.test(key)) return 'control';
 	if (/^(limits|feasibility)(\.|$)/.test(key)) return 'limits';
-	if (/^(train|gunfire|metadata|operator|article|notes|specification|record)(\.|$)/.test(key)) return 'trains';
+	if (/^(train|gunfire)(\.|$)/.test(key)) return 'trains';
+	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	return 'pulse';
 }
 

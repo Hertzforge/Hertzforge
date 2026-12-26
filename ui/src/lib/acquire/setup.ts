@@ -520,7 +520,14 @@ export interface ProfileHost {
 
 /** What the run record editor reads and edits: the record fields, the sample rate, and the channels a stream would hold. */
 export interface RecordHost {
-	setup: { record: RecordDraft };
+	setup: {
+		title: string;
+		record: RecordDraft;
+		/** The words kept with the run, for a test that takes them. */
+		metadata?: { key: string; label: string; value: string }[];
+		/** The run folder's name, for a test that lets it be chosen. */
+		capture?: { run_name: string };
+	};
 	locked: boolean;
 	fieldErrors: FieldErrors;
 	/** Enabled inputs plus drives in the channel table being edited. */

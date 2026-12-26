@@ -9,6 +9,7 @@
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import MsineChannels from './MsineChannels.svelte';
@@ -19,7 +20,7 @@
 	import MsineSchedule from './MsineSchedule.svelte';
 	import MsineSummary from './MsineSummary.svelte';
 	import MsineTest from './MsineTest.svelte';
-	import { MSINE_SECTIONS, type MsineSection } from './msineSetup';
+	import { MSINE_SECTIONS, msineTitleOf, type MsineSection } from './msineSetup';
 	import { reviewPage, type ReviewPages } from './msineViews.svelte';
 	import { hz } from './msineWords';
 
@@ -78,8 +79,10 @@
 		<MsineSchedule {ms} />
 	{:else if section === 'law'}
 		<MsineLaw {ms} />
-	{:else}
+	{:else if section === 'limits'}
 		<MsineLimits {ms} />
+	{:else}
+		<RunRecord host={ms} titleHint={msineTitleOf(ms.setup)} kept="The setup, the channel table, the log, the levels, the identification and the control traces are still kept." />
 	{/if}
 {/snippet}
 

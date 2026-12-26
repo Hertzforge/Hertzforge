@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { rangedColumns, snappedRange } from './axes';
+	import LinLog from './LinLog.svelte';
+	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
@@ -358,10 +360,9 @@
 		return measureCtx.measureText(text).width;
 	}
 
-	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The plot, axes and curves, as an image on the clipboard. */
-	async function copyImage() {
-		if (!plot) return;
+	function copyImage() {
+		if (!plot) return null;
 		// the regions are elements over the canvas: they are painted onto a copy of it
 		let source = plot.ctx.canvas;
 		if (drawnRegions.length) {
@@ -375,8 +376,7 @@
 				source = copy;
 			}
 		}
-		copiedImage = await copyCanvas(source, plotBackground(plotEl), undefined, view.title);
-		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
+		return copyCanvas(source, plotBackground(plotEl), undefined, view.title);
 	}
 
 	/** The marker line, placed at `marker`. */
@@ -1849,21 +1849,13 @@
 		{/if}
 		{/if}
 		{#if choosesX}
-		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">
-			<span class="lbl">{view.x.label}</span>
-			<button role="radio" aria-checked={!logX} class:on={!logX} data-testid="spectrum-x-linear" title="Linear {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', false)}>Lin</button>
-			<button role="radio" aria-checked={logX} class:on={logX} data-testid="spectrum-x-log" title="Log {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', true)}>Log</button>
-		</div>
+		<LinLog label={view.x.label} log={logX} testid="spectrum-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
 		{/if}
 		{#if choosesY}
-		<div class="seg" role="radiogroup" aria-label="{view.y.label} scale">
-			<span class="lbl">{view.y.label}</span>
-			<button role="radio" aria-checked={!logY} class:on={!logY} data-testid="spectrum-y-linear" title="Linear {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', false)}>Lin</button>
-			<button role="radio" aria-checked={logY} class:on={logY} data-testid="spectrum-y-log" title="Log {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', true)}>Log</button>
-		</div>
+		<LinLog label={view.y.label} log={logY} testid="spectrum-y" onpick={(log) => chooseScale(scalesAt, 'y', log)} />
 		{/if}
 		{#if copyButton}
-		<button class="btn ghost sm copyimg" data-testid="spectrum-copy-image" onclick={copyImage} title="Copy the plot as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
+		<CopyImage copy={copyImage} testid="spectrum-copy-image" />
 		{/if}
 	</div>
 	{/if}
@@ -1927,11 +1919,6 @@
 </div>
 
 <style>
-	.copyimg {
-		flex: none;
-		font-size: var(--text-2xs, 11px);
-	}
-
 	.group {
 		flex: none;
 		max-width: 18em;
@@ -1976,12 +1963,6 @@
 		background: var(--bg-2);
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-md);
-	}
-
-	.seg .lbl {
-		padding: 0 var(--sp-2) 0 var(--sp-1);
-		font-size: var(--text-xs);
-		color: var(--text-3);
 	}
 
 	.seg button {

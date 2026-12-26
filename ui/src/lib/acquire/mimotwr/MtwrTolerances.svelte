@@ -23,10 +23,10 @@
 
 	type Guard = 'max_peak_rise_db' | 'max_line_rise_db' | 'first_drive_ratio' | 'divergence_plays' | 'law_misses';
 	const GUARDS: { key: Guard; label: string; unit?: string; integer?: boolean; step: number; min?: number; max?: number; help: string }[] = [
-		{ key: 'max_peak_rise_db', label: "A drive's peak rise a play", unit: 'dB', step: 1, min: 0, max: 120, help: "The most a drive's peak may rise from one play to the next beyond the rung step. A correction over it is not played." },
+		{ key: 'max_peak_rise_db', label: "A drive's peak rise a play", unit: 'dB', step: 1, min: 0, max: 120, help: "The most a drive's peak may rise from one play to the next beyond the step in level. A correction over it is not played." },
 		{ key: 'max_line_rise_db', label: "A line's rise a play", unit: 'dB', step: 1, min: 0, max: 120, help: 'The same for any line of a drive.' },
 		{ key: 'first_drive_ratio', label: 'First drive bound, times the reference', step: 0.25, min: 1, max: 10, help: "The first play's predicted response at each control is at most this times its reference's peak; a first drive over it is not played." },
-		{ key: 'divergence_plays', label: 'Plays with a growing error', integer: true, step: 1, min: 1, help: 'Plays in a row at one rung with the error rising that stop the run.' },
+		{ key: 'divergence_plays', label: 'Plays with a growing error', integer: true, step: 1, min: 1, help: 'Plays in a row at one level with the error rising that stop the run.' },
 		{ key: 'law_misses', label: 'Law misses before a stop', integer: true, step: 1, min: 1, help: 'Unusable answers in a row (late, failed, or refused by these guards) that stop the run.' }
 	];
 

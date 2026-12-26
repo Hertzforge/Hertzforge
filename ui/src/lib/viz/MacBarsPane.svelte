@@ -32,6 +32,8 @@
 		Vector3,
 		WebGLRenderer
 	} from 'three';
+	import CopyImage from './CopyImage.svelte';
+	import { copyCanvas, plotBackground } from './copyImage';
 	import { TrackballControls } from './trackball';
 	import { StageCamera } from './projection';
 	import type { MatrixView } from '$lib/protocol/types';
@@ -363,10 +365,21 @@
 		checker?.dispose();
 		renderer.dispose();
 	});
+
+	/** The bars with their names and color legend, as an image on the clipboard. */
+	async function copyImage() {
+		const drawer = renderer;
+		const pane = canvasHost?.closest('[data-testid="view-mac-bars"]');
+		if (!drawer || !pane) return null;
+		return copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, { roots: [...pane.querySelectorAll('.overlay, .legend')], within: pane });
+	}
 </script>
 
 <section class="bars" data-testid="view-mac-bars" aria-label={view.title}>
-	{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+	<div class="head">
+		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
+		<CopyImage copy={copyImage} testid="mac-bars-copy-image" what="bars" />
+	</div>
 	<div class="stage">
 		<div
 			class="canvas"
@@ -418,6 +431,11 @@
 		flex-direction: column;
 		min-height: 0;
 		height: 100%;
+		gap: var(--sp-2);
+	}
+	.head {
+		display: flex;
+		align-items: center;
 		gap: var(--sp-2);
 	}
 	.title {

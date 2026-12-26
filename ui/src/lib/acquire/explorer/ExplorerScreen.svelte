@@ -8,7 +8,7 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import ExplorerCapture from './ExplorerCapture.svelte';
+	import RunRecord from '../record/RunRecord.svelte';
 	import ExplorerRunView from './ExplorerRunView.svelte';
 	import ExplorerSetup from './ExplorerSetup.svelte';
 	import ExplorerSummary from './ExplorerSummary.svelte';
@@ -59,7 +59,7 @@
 	{:else if section === 'test'}
 		<ExplorerSetup {explorer} />
 	{:else}
-		<ExplorerCapture {explorer} />
+		<RunRecord host={explorer} kept="The setup, the channel table, the log with every steering verb, the survey line, the spectra and how the run ended are still kept." holds="The run's folder holds its configuration, the channel table, the log with every steering verb the run took, every input and the drive as time histories, the survey line and the spectra at the end, and how the run ended." />
 	{/if}
 {/snippet}
 

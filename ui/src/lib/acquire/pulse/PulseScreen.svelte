@@ -11,6 +11,7 @@
 	import '$lib/acquire/acquire.css';
 	import { readyNote } from '$lib/acquire/words';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
+	import Findings from '../Findings.svelte';
 	import Notices from '../Notices.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
 	import type { ScreenState } from '../screen/screen.svelte';
@@ -60,6 +61,8 @@
 	/** The run holds for its stored model's check, which is then the next thing to press. */
 	const checking = $derived(host.run?.phase === 'model_check');
 	const section = $derived(host.section);
+	/** What the check says about the setup as a whole, which no field shows. */
+	const general = $derived([...(host.fieldErrors.setup ?? []).map((message) => ({ level: 'error' as const, message })), ...(host.fieldWarnings.setup ?? []).map((message) => ({ level: 'warning' as const, message }))]);
 	const tabs = $derived(sections.map((s) => ({ ...s, errors: host.counts[s.id]?.errors ?? 0, warnings: host.counts[s.id]?.warnings ?? 0 })));
 
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
@@ -177,7 +180,10 @@
 
 		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
 			<div class="withsum">
-				<div class="main">{@render setup(section)}</div>
+				<div class="main">
+					<Findings items={general} testid="setup-findings" />
+					{@render setup(section)}
+				</div>
 				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
 				     two grid items the summary wrapped under the section, half a screen down (HMI
 				     review, 2026-12-12). -->

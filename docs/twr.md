@@ -213,6 +213,20 @@ card gives the burst and the identification against the test before either is pl
 simulator figures; no hardware has run them. The other modules' are in [random.md](random.md), "What a
 Start From a Model Costs".
 
+## The Schedule
+
+- **Automatic** corrects at each level until a play meets the gate, then moves to the next; once
+  full level has gated, playback runs by itself. **Manual** waits between plays for the operator:
+  **Iterate** plays one correction play, the level steps 1 dB or goes to a level of the table, and
+  **Play** begins playback once the level has gated. The mode is fixed for the run.
+- **Levels:** in dB, from -60 to 12, rising; the last is full level.
+- **When a level does not meet its gate:** end the run (not converged), or hold at the level for a
+  level move or an abort.
+- **Playback:** once, a number of times, or for a time of section played (the section played that
+  long over its length times, rounded up). The control service gives the number of playback plays.
+- **Keep correcting during playback:** off, the converged drive replays unchanged; on, the law is
+  called after each playback play too.
+
 ## Control
 
 The **control law** panel lists the laws of the TWR world from the control service: the built-in law
@@ -244,20 +258,6 @@ are the correction share, the growth limit, and a backoff for the first drive.
   least its growth limit plus 1 dB. A drive of the wrong length, with a value that is not a number,
   over a cap, or predicted to answer over the envelope's abort band is unusable, as is a late answer:
   the drive in force plays again.
-
-## The Schedule
-
-- **Automatic** corrects at each level until a play meets the gate, then moves to the next; once
-  full level has gated, playback runs by itself. **Manual** waits between plays for the operator:
-  **Iterate** plays one correction play, the level steps 1 dB or goes to a level of the table, and
-  **Play** begins playback once the level has gated. The mode is fixed for the run.
-- **Levels:** in dB, from -60 to 12, rising; the last is full level.
-- **When a level does not meet its gate:** end the run (not converged), or hold at the level for a
-  level move or an abort.
-- **Playback:** once, a number of times, or for a time of section played (the section played that
-  long over its length times, rounded up). The control service gives the number of playback plays.
-- **Keep correcting during playback:** off, the converged drive replays unchanged; on, the law is
-  called after each playback play too.
 
 ## Limits
 

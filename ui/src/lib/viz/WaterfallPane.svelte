@@ -4,6 +4,8 @@
 </script>
 
 <script lang="ts">
+	import LinLog from './LinLog.svelte';
+	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
@@ -1014,16 +1016,14 @@
 		return `${fraction(view.x_values[p], xRange, logX) * STAGE.x},${depthAt(p, r) - 0.03 * STAGE.y},${z + 0.04 * STAGE.z}`;
 	};
 
-	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The view as it stands, as an image on the clipboard: drawn and copied in one task. */
-	async function copyImage() {
+	function copyImage() {
 		const drawer = renderer;
-		if (!drawer) return;
+		if (!drawer) return null;
 		const pane = drawer.domElement.closest('[data-testid="view-waterfall"]');
 		// the tick labels, titles, color legend and key are page elements over the canvas: drawn into the copy too
 		const over = pane ? { roots: [...pane.querySelectorAll('.overlay, .note, .legend, .key')], within: pane } : undefined;
-		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
-		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
+		return copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 	}
 </script>
 
@@ -1098,20 +1098,6 @@
 
 	<div class="top">
 		<div class="toolbar" role="toolbar" aria-label="Waterfall display">
-			<button class="btn ghost sm copyimg" data-testid="waterfall-copy-image" onclick={copyImage} title="Copy the 3-D view as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
-			<button class="btn icon sm" data-testid="waterfall-reset" onclick={resetView} title="Reset view (R)" aria-label="Reset view">
-				<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8a5 5 0 105-5H5.5M5.5 1.2V5H9.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-			</button>
-			<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">
-				<span class="lbl">{view.x.label}</span>
-				<button role="radio" data-testid="waterfall-x-linear" aria-checked={!logX} class:on={!logX} onclick={() => setLog('x', false)} title="Linear (X)">Lin</button>
-				<button role="radio" data-testid="waterfall-x-log" aria-checked={logX} class:on={logX} onclick={() => setLog('x', true)} title="Log (X)">Log</button>
-			</div>
-			<div class="seg" role="radiogroup" aria-label="{view.z.label} scale">
-				<span class="lbl">{view.z.label}</span>
-				<button role="radio" data-testid="waterfall-z-linear" aria-checked={!logZ} class:on={!logZ} onclick={() => setLog('y', false)} title="Linear (L)">Lin</button>
-				<button role="radio" data-testid="waterfall-z-log" aria-checked={logZ} class:on={logZ} onclick={() => setLog('y', true)} title="Log (L)">Log</button>
-			</div>
 			{#if view.quantities && onparams}
 				<div class="seg" role="radiogroup" aria-label="Quantity">
 					<span class="lbl">Quantity</span>
@@ -1127,6 +1113,10 @@
 					{/each}
 				</div>
 			{/if}
+			<LinLog label={view.x.label} log={logX} testid="waterfall-x" key="X" onpick={(log) => setLog('x', log)} />
+			<LinLog label={view.z.label} log={logZ} testid="waterfall-z" key="L" onpick={(log) => setLog('y', log)} />
+			<button class="btn ghost sm" data-testid="waterfall-view-all" onclick={resetView} title="Show the whole view as it opened (R)">View All</button>
+			<CopyImage copy={copyImage} testid="waterfall-copy-image" what="3-D view" />
 		</div>
 		{#if view.note}<div class="note">{view.note}</div>{/if}
 	</div>
@@ -1174,11 +1164,6 @@
 </div>
 
 <style>
-	.copyimg {
-		flex: none;
-		font-size: var(--text-2xs, 11px);
-	}
-
 	.waterfall {
 		position: relative;
 		height: 100%;

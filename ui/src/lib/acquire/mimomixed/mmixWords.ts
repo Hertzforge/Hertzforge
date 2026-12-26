@@ -45,12 +45,12 @@ export const MMIX_PHASE_WORDS: Record<MimoMixedPhase, string> = {
 };
 
 export const MMIX_STATE_WORDS: Record<string, string> = {
-	unconfigured: 'No Setup',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Arm',
 	blocked: 'Blocked',
 	armed: 'Armed',
 	running: 'Running',
-	review: 'Waiting for Review',
+	review: 'Holding for Review',
 	stopping: 'Stopping',
 	finished: 'Finished'
 };

@@ -36,7 +36,7 @@
 		<div><dt>Identification</dt><dd>At {db(d.identification.level_db)}, coherence floor {formatNumber(d.identification.coherence_floor, 3)}</dd></div>
 		<div><dt>Out of reach</dt><dd>{d.prediction.judge_reachable ? 'Judged against the reachable reference' : 'Hold and ask'}</dd></div>
 		<div><dt>Gate</dt><dd class="num">{formatNumber(d.tolerances.gate_pct, 3)} % rms</dd></div>
-		<div><dt>Ladder</dt><dd>{rungs.length} {rungs.length === 1 ? 'rung' : 'rungs'}{rungs.length ? ` from ${db(rungs[0])}` : ''}, {d.ladder.mode === 'auto' ? 'by itself' : 'on the operator'}; repeats {repeats}</dd></div>
+		<div><dt>Ladder</dt><dd>{rungs.length} {rungs.length === 1 ? 'level' : 'levels'}{rungs.length ? ` from ${db(rungs[0])}` : ''}, {d.ladder.mode === 'auto' ? 'automatic' : 'manual'}; repeats {repeats}</dd></div>
 		<div><dt>Control law</dt><dd data-testid="mtwr-summary-law">{mt.law ? `${mt.law.name} ${mt.law.version}` : '-'}</dd></div>
 	</dl>
 
