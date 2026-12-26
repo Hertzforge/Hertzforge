@@ -860,6 +860,9 @@ pub struct PlantLoop {
     /// A stop the gap feed met (a watchdog trip, a fault): the next segment reports
     /// it instead of playing.
     gap_stop: Option<StopReason>,
+    /// Why the delay measured before the last pause is not the next start's, when it is
+    /// not: the next segment is refused its start.
+    delay_lost: Option<String>,
     /// Whether the last segment ended in a trip or a fault: no gap feed follows one.
     last_segment_stopped: bool,
     /// Drive frames the station has accepted since the output last started from cold.
@@ -1312,6 +1315,7 @@ impl PlantLoop {
             overloads_at_end: Vec::new(),
             recent_gaps: VecDeque::new(),
             gap_stop: None,
+            delay_lost: None,
             last_segment_stopped: false,
             accepted: 0,
             block_observer: None,
@@ -1435,10 +1439,18 @@ impl PlantLoop {
     }
 
     /// [`Self::suspend`] for a hold the run goes on from: the lag it has measured is the
-    /// lag it resumes with ([`Backend::pause`]).
+    /// lag it resumes with ([`Backend::pause`]). A station that holds the drive itself and
+    /// could not keep that lag would be started anew: the next segment is a fault instead.
     pub fn pause(&mut self) {
         let _ = self.halt_feeder();
-        let _ = self.backend.pause();
+        let paused = self.backend.pause();
+        if self.output_primed && self.held_ahead() > 0 {
+            self.delay_lost = match paused {
+                Ok(true) => None,
+                Ok(false) => Some("it was stopped".into()),
+                Err(e) => Some(e.to_string()),
+            };
+        }
         self.mark_drive_discontinuity();
     }
 
@@ -1730,6 +1742,15 @@ impl PlantLoop {
                 fault_message(other).unwrap_or_else(|| format!("{other:?}"))
             )),
         };
+        self.not_played(watchdog_trip, faulted)
+    }
+
+    /// The segment of which nothing was played and nothing acquired.
+    fn not_played(
+        &mut self,
+        watchdog_trip: Option<AbortTrip>,
+        faulted: Option<String>,
+    ) -> SegmentResult {
         SegmentResult {
             interleaved: Vec::new(),
             frames_in: 0,
@@ -1811,8 +1832,29 @@ impl PlantLoop {
                     }
                 }
             }
+            // After the arm, which says it when somebody asked for the end.
+            let start_r = match self.delay_lost.take() {
+                None => self.backend.start(),
+                Some(why) => Err(HalError::Io(format!(
+                    "the output was not held in a pause, and how late it is heard next is not \
+                     known: {why}"
+                ))),
+            };
+            // A cold start the station refused plays nothing. Read on, it would end as a
+            // clean segment of no frames, and the next one would start the station anew as
+            // if the drive had never paused: without its lead-in, and heard after a delay
+            // no one has measured.
+            if let (true, Err(start)) = (cold, &start_r) {
+                let _ = self.backend.emergency_stop();
+                let arm = arm_r.as_ref().err().map(|e| format!("arming: {e}; "));
+                let faulted = format!(
+                    "station {} did not start ({}starting: {start})",
+                    self.station,
+                    arm.unwrap_or_default()
+                );
+                return self.not_played(None, Some(faulted));
+            }
             self.accepted += prefilled_frames as u64;
-            let start_r = self.backend.start();
             let space_before = self.backend.output_space();
             if cold && station_diag_enabled() {
                 // Cold-start diagnostic, behind the station diagnostics switch:

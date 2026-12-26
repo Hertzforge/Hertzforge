@@ -831,3 +831,34 @@ async fn the_delay_of_a_station_is_found_again_at_each_start() {
     assert_eq!(end["surveys"].as_array().unwrap().len(), 2);
     assert!(!end["bursts"][0].is_null(), "{:#}", end["end"]);
 }
+
+/// The stream of an input lost between two plays, as the climb begins, is the station's
+/// fault, by name. Read on, the climb's first burst was played by a station that had begun
+/// anew, and its response, read against the wrong part of the drive, held the run as a
+/// change in the article.
+///
+/// RED-MUTATION: go on when a cold start is refused, in `run_segment`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_lost_as_the_climb_begins_is_no_change_in_the_article() {
+    let _one = ONE.lock().await;
+    let (d, end) = until_on_time("lost at a start", |d| async {
+        d.go().await;
+        d.climbing().await;
+        d.module.inject(Fault::DropStream(1));
+        let v = d
+            .until(|v| v["state"] == "held" || v["state"] == "finished")
+            .await;
+        assert_ne!(v["state"], "held", "{:#}", v["hold"]);
+        let end = d.finished().await;
+        (d, end)
+    })
+    .await;
+    assert_eq!(d.module.output().last(), Some(&0.0), "the output is on");
+    // Seen to be lost before the start, it is begun anew and its delay is found again.
+    if end["end"]["outcome"] != "completed" {
+        assert_eq!(end["end"]["outcome"], "tripped", "{:#}", end["end"]);
+        let why = end["end"]["message"].as_str().unwrap();
+        assert!(why.contains(&format!("{}/ai1", d.module.addr())), "{why}");
+        assert!(end["model"].is_null(), "{:#}", end["model"]);
+    }
+}

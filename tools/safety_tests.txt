@@ -459,6 +459,7 @@ hertzforge-engine       tests/engine.rs                        drive_underrun_ra
 hertzforge-engine       tests/delivery.rs                      an_output_that_reports_no_space_from_the_first_tick_still_faults  underrun  an output with no space from the start faults
 hertzforge-hal-ni       src/ffi.rs                             only_output_underrun_warnings_count_as_underruns          underrun       the hardware's underrun warnings are counted
 hertzforge-random       tests/cold_prefill.rs                  cold_start_plays_drive_from_the_first_clocked_sample      underrun       a Random cold start has its drive ready from the first sample
+hertzforge-random       tests/cold_prefill.rs                  a_cold_start_the_station_refuses_is_a_fault_and_never_a_clean_segment  run-thread-failure  a start the station refuses ends a Random or Model Finder play as a fault
 # Not listed: hertzforge-mimo-random tests/output_seams.rs
 # identification_keeps_a_real_time_output_fed_across_every_seam keeps a real-time
 # output fed across identification's seams, but it is ignored in debug builds
@@ -772,6 +773,7 @@ sds-control  src/model_finder/hardware_tests.rs  a_station_is_cleared_by_its_cla
 sds-control  src/model_finder/hardware_tests.rs  a_station_the_gate_did_not_pass_is_not_armed  arm-gate  a Model Finder run arms no station but the one the gate passed
 sds-control  src/model_finder/hardware_tests.rs  a_station_another_program_holds_is_not_opened  arm-gate  a Model Finder run opens no station whose hardware lock another program holds
 sds-control  src/model_finder/hardware_tests.rs  the_lock_is_let_go_of_on_every_way_out  run-thread-failure  a Model Finder run holds the hardware lock to its end and lets go of it on a stop, an abort, a lost station, a panic and a hold
+sds-control  src/model_finder/hardware_tests.rs  a_stream_lost_as_the_climb_begins_is_no_change_in_the_article  run-thread-failure  an input stream lost as a Model Finder climb begins ends the run by name and is not read as a change in the article
 sds-control  src/model_finder/hardware_tests.rs  no_station_is_opened_without_a_typed_ceiling  drive-ceiling  a Model Finder run opens no hardware station without a ceiling a person typed
 sds-control  src/model_finder/hardware_tests.rs  a_ceiling_lowered_in_the_climb_holds_on_the_station  drive-ceiling  a ceiling lowered in a climb on a station holds for all that is played after it, and is not raised
 sds-control  src/model_finder/hardware_tests.rs  a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator  drive-ceiling  a climb on a station plays that station, and nothing over the ceiling a person typed
@@ -1127,6 +1129,7 @@ hertzforge-mimo-random  tests/long_delay.rs                    a_requested_end_t
 sds-control             tests/lanxi_drive.rs                  a_module_lost_mid_run_ends_it_on_a_fault_with_the_output_at_zero run-thread-failure  a run whose LAN-XI module is lost ends on a fault with the output at zero
 sds-control             tests/lanxi_drive.rs                  an_unattended_run_ends_with_the_safe_stop_and_the_output_at_zero dropped-controller  a LAN-XI run whose controller goes away is ramped down to zero
 hertzforge-mimo-random  tests/long_delay.rs                    a_check_burst_is_judged_on_what_was_heard                  arm-gate       a step of a check burst is heard before a louder one is played, on a station that is behind
+hertzforge-mimo-random  tests/long_delay.rs                    a_stream_lost_between_two_plays_ends_the_run_by_name       run-thread-failure  an input stream lost before a stored model's check burst or in a pause ends a multiple-output run by name, with nothing recorded
 hertzforge-model-finder  src/shape.rs  a_line_grows_no_further_than_the_cap  drive-ceiling  a line of a Model Finder burst grows no further than its cap
 hertzforge-model-finder  src/shape.rs  a_dip_is_as_wide_as_the_shift_a_step_may_bring  drive-ceiling  a burst's dips cover a resonance that moves
 hertzforge-model-finder  src/shape.rs  a_spike_is_held_to_its_neighbors  drive-ceiling  a spike in a burst's drive is held to its neighbors
