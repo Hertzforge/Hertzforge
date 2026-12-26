@@ -3,7 +3,7 @@
 	 * What the service said no to, by its reason, with its own words verbatim and the facts behind
 	 * it; and short notes about what just happened (control resumed, a table applied).
 	 */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import Icon from '$lib/shell/Icon.svelte';
 	import type { NoticesHost } from './actions';
 	import { recordProblem } from './words';
@@ -21,8 +21,9 @@
 	let dismissed = $state<string | null>(null);
 
 	// what went well here is not news on the next screen; a warning stays until it is read
+	const host = untrack(() => acq);
 	onDestroy(() => {
-		if (acq.note && acq.note.tone !== 'warn') acq.dismissNote();
+		if (host.note && host.note.tone !== 'warn') host.dismissNote();
 	});
 </script>
 
