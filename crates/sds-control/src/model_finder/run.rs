@@ -1972,18 +1972,24 @@ impl FinderRun {
             let e = refuse("nothing_to_survey", "What this run measured is gone.");
             return refused(v, e, true);
         };
-        let hardware = match guarded(|| self.begin_again(&mut kept, &ctx)) {
-            Ok(Ok(hardware)) => hardware,
+        // Kept out here, so that a fault in the beginning does not let go of it before the
+        // station.
+        let mut hardware = None;
+        match guarded(|| self.begin_again(&mut kept, &ctx, &mut hardware)) {
+            Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 *lock(&self.kept) = Some(kept);
+                drop(hardware);
                 return refused(v, e, false);
             }
             Err(why) => {
                 let e = MethodError::internal(format!("the survey failed as it began: {why}"));
+                // The station goes with the engine, and then the lock.
                 drop(kept);
+                drop(hardware);
                 return refused(v, e, true);
             }
-        };
+        }
         self.shared.add_log_data(
             "operator",
             format!("survey taken again by {by}"),
@@ -2050,19 +2056,21 @@ impl FinderRun {
         self.finished_again(v);
     }
 
-    /// The station opened again and the survey begun on it, with the lock on its hardware.
-    /// Nothing is driven yet.
+    /// The station opened again and the survey begun on it, with the lock on its hardware in
+    /// `held`. Nothing is driven yet.
     fn begin_again(
         &self,
         kept: &mut Kept,
         ctx: &ArmContext,
-    ) -> Result<Option<LockGuard>, MethodError> {
+        held: &mut Option<LockGuard>,
+    ) -> Result<(), MethodError> {
         // A hold this survey raises has to have a place, as at an arm.
         kept.origin.holds.gate(&[])?;
         let finder = &mut kept.finder;
         let Station {
             hardware, built, ..
         } = self.station(ctx)?;
+        *held = hardware;
         self.ceiling_rule(built.station, &ctx.table)?;
         // Its samples are not kept: the record's streams are closed.
         let tap = |n: usize| tap::pair(n, rrec::TAP_BLOCK_FRAMES, 1).0;
@@ -2086,7 +2094,7 @@ impl FinderRun {
         if let (Some(_), Some(ramp)) = (self.requested(), finder.drive_ramp()) {
             ramp.request_stop();
         }
-        Ok(hardware)
+        Ok(())
     }
 
     fn play_again(&self, kept: &mut Kept, was: &FinderView, speed: f64) {
