@@ -500,7 +500,7 @@
 		{:else if each.steps.length > 1}
 			<ul class="steps" data-testid="finding-steps">
 				{#each s.stepsOf(each) as one, i (i)}
-					<li><button class="link" onclick={() => showStep(one.number)}>Step {one.number}{one.step ? `, ${one.step.stage}: ${one.step.done}${madeSaid(one.step)}` : ''}</button>{#if s.openRecord && one.again && !each.actions.length}{' '}<button class="btn sm" onclick={() => (s.doAgain(each, one.number), void toForm())}>Do step {one.number} again</button>{/if}</li>
+					<li><button class="link" onclick={() => showStep(one.number)}>Step {one.number}{one.step ? `, ${one.step.stage}: ${one.step.done}${madeSaid(one.step)}` : ''}</button>{#if s.openRecord && one.again && !each.actions.length}{' '}<button class="btn sm" onclick={() => (s.doAgain(each, one.number), void toForm())}>Do Step {one.number} Again</button>{/if}</li>
 				{/each}
 			</ul>
 		{/if}
@@ -514,12 +514,12 @@
 				{#each each.offers as answer, i (i)}<button class="btn sm" data-testid="finding-answer" disabled={s.settling} onclick={() => void openAccept(each, '', answer)}>{answer.label}</button>{/each}
 				{#each each.opens as named, i (i)}<button class="btn sm" data-testid="finding-opens" onclick={() => (s.openNamed(named), void toForm())}>Open {named.label}</button>{/each}
 				{#each s.actionsFor(each) as act (act.value)}<button class="btn sm" disabled={s.settling} title={act.value === 'keep' ? LEAVES : undefined} onclick={() => void openAccept(each, act.value)}>{act.label}</button>{/each}
-				{#if step && !s.derivationOf(each) && !each.actions.length && (stale || each.steps.length < 2)}<button class="btn sm" onclick={() => (s.doAgain(each), void toForm(field?.name))}>Do step {step.number} again{field ? `, at "${field.label}"` : ''}</button>{/if}
-				{#if bringsUp(each) && s.toRun.length}<button class="btn sm" data-testid="finding-bring-up" disabled={s.settling || !!s.byHandFirst.length} onclick={() => void press(s.bringUpToDate())}>Bring everything up to date: runs {s.runsAgain} again</button>{/if}
-				{#if s.approves(each)}<button class="btn sm" data-testid="finding-approve" onclick={() => s.openIssue()}>Open Issue Revision to approve</button>{/if}
+				{#if step && !s.derivationOf(each) && !each.actions.length && (stale || each.steps.length < 2)}<button class="btn sm" onclick={() => (s.doAgain(each), void toForm(field?.name))}>Do Step {step.number} Again{field ? `, at "${field.label}"` : ''}</button>{/if}
+				{#if bringsUp(each) && s.toRun.length}<button class="btn sm" data-testid="finding-bring-up" disabled={s.settling || !!s.byHandFirst.length} onclick={() => void press(s.bringUpToDate())}>Bring Everything Up to Date: Runs {s.runsAgain.replace('step', 'Step')} Again</button>{/if}
+				{#if s.approves(each)}<button class="btn sm" data-testid="finding-approve" onclick={() => s.openIssue()}>Open Issue Revision to Approve</button>{/if}
 				{#if s.takesAccept(each) && s.accepting !== each.id}<button class="btn sm" data-testid="finding-accept" title={ACCEPTS} onclick={() => void openAccept(each)}>Accept</button>{/if}
 				{#if s.derivationOf(each)}{@const other = s.derivationOf(each)!}<button class="btn sm" data-testid="finding-derivation" onclick={() => void toDerivation(other)}>Open {other}</button>{/if}
-				{#if !stale && each.steps.length === 1}<button class="link" data-testid="finding-step" onclick={() => showStep(each.steps[0])}>Show step {each.steps[0]}</button>{/if}
+				{#if !stale && each.steps.length === 1}<button class="link" data-testid="finding-step" onclick={() => showStep(each.steps[0])}>Show Step {each.steps[0]}</button>{/if}
 			</div>
 			{#if s.accepting === each.id}
 				{@const alike = s.alike(each).length}
@@ -534,22 +534,22 @@
 					{#if s.by.trim() && s.why.trim() && !answer}<p data-testid="accept-shown">The record will say: {s.acting ? 'left' : 'accepted'} by <strong>{s.by.trim()}</strong>: {s.why.trim()}</p>{/if}
 					{#if s.findingError}<p class="error" role="alert">{sentence(s.findingError)}</p>{/if}
 					<div class="acts">
-						<button class="btn primary sm" type="submit" disabled={s.settling}>{s.running ? 'Recording' : answer ? word : `${word}${s.every && alike > 1 ? ` all ${alike}` : ' it'}`}</button>
+						<button class="btn primary sm" type="submit" disabled={s.settling}>{s.running ? 'Recording' : answer ? word : `${word}${s.every && alike > 1 ? ` All ${alike}` : ' It'}`}</button>
 						<button class="btn ghost sm" type="button" onclick={() => void closeAccept(each)}>Cancel</button>
 					</div>
 				</form>
 			{/if}
 		{:else if !stale && each.steps.length === 1}
-			<button class="link" data-testid="finding-step" onclick={() => showStep(each.steps[0])}>Show step {each.steps[0]}</button>
+			<button class="link" data-testid="finding-step" onclick={() => showStep(each.steps[0])}>Show Step {each.steps[0]}</button>
 		{/if}
 	</li>
 {/snippet}
 
 {#snippet sheet()}
 	<section class="panel" data-testid="sheet">
-		<header><h3>{issuedHere.length === 1 ? 'The specification sheet' : 'Specification sheets'}</h3></header>
+		<header><h3>{issuedHere.length === 1 ? 'Specification Sheet' : 'Specification Sheets'}</h3></header>
 		{#each s.named(s.event?.name ?? '', issuedHere) as each, i (i)}
-			<p class="sheetrow"><span>{each.label}</span><button class="btn sm" data-testid="make-sheet-here" aria-label="Make the sheet of {each.specification}, revision {each.revision}" disabled={!!s.sheetBusy || !app.analysis.isOpen} onclick={() => void s.makeSheet(each.object)}>{s.sheetBusy === each.object ? 'Making the sheet' : 'Make specification sheet'}</button> <button class="btn sm" aria-expanded={testsOf === each.object} data-testid="tests-of" aria-label="Tests for {each.specification}, revision {each.revision}" onclick={() => (testsOf = testsOf === each.object ? null : each.object)}>Tests for it</button>{#if s.canCompare} <button class="btn sm" data-testid="compare-revision" aria-label="Compare {each.specification}, revision {each.revision}, with another revision" onclick={() => (s.compare(each.object), void toForm())}>Compare</button>{/if}</p>
+			<p class="sheetrow"><span>{each.label}</span><button class="btn sm" data-testid="make-sheet-here" aria-label="Make the sheet of {each.specification}, revision {each.revision}" disabled={!!s.sheetBusy || !app.analysis.isOpen} onclick={() => void s.makeSheet(each.object)}>{s.sheetBusy === each.object ? 'Making the Sheet' : 'Make Specification Sheet'}</button> <button class="btn sm" aria-expanded={testsOf === each.object} data-testid="tests-of" aria-label="Tests for {each.specification}, revision {each.revision}" onclick={() => (testsOf = testsOf === each.object ? null : each.object)}>Tests for It</button>{#if s.canCompare} <button class="btn sm" data-testid="compare-revision" aria-label="Compare {each.specification}, revision {each.revision}, with another revision" onclick={() => (s.compare(each.object), void toForm())}>Compare</button>{/if}</p>
 			{#if testsOf === each.object}<div class="testlinks"><TestLinks {app} name={each.object} /></div>{/if}
 		{/each}
 		<p class="muted">One page of the specification alone. It opens in Report, to save as a web page or print.</p>
@@ -620,7 +620,7 @@
 		{/if}
 		{#if testid === 'specify-result' && s.resultOld && !s.listOld}<p class="note" role="status" data-testid="result-old"><strong>The project has changed since this was run.</strong>{s.op && title.startsWith(s.op.title) ? (title === s.op.title ? ' Apply runs it again.' : ' Preview runs it again.') : ''}</p>{/if}
 		{#if testid === 'specify-result' && s.listOld}
-			<p class="note" role="status" data-testid="list-old">{#if s.listOld.asks && s.running}Listing again for the choices in the form now.{:else}<strong>For the values before your last change.</strong> <button class="btn sm" disabled={s.running} onclick={() => void runForm(true)}>Preview again</button>{/if}</p>
+			<p class="note" role="status" data-testid="list-old">{#if s.listOld.asks && s.running}Listing again for the choices in the form now.{:else}<strong>For the values before your last change.</strong> <button class="btn sm" disabled={s.running} onclick={() => void runForm(true)}>Preview Again</button>{/if}</p>
 		{/if}
 		{#if !(testid === 'specify-result' && s.listOld?.asks)}{@render viewsOf(testid, title, views, read, uncut)}{/if}
 	</section>
@@ -636,7 +636,7 @@
 			<div class="lifename">
 				<select class="field" aria-label="Environment" data-testid="environment-picker" value={s.environment.name} onchange={(e) => pickEnvironment(e.currentTarget)}>
 					{#each s.environments as life (life.name)}<option value={life.name}>{life.name}</option>{/each}
-					<option value={NEW_ENVIRONMENT}>New environment…</option>
+					<option value={NEW_ENVIRONMENT}>New Environment</option>
 				</select>
 				{#if s.environments.length > 1}<span class="meta">{s.environments.findIndex((o) => o.name === s.environment?.name) + 1} of {s.environments.length}</span>{/if}
 			</div>
@@ -672,11 +672,11 @@
 		</div>
 		<footer class="colfoot">
 			{#if s.environment}
-				<button class="btn sm" data-testid="add-event" onclick={() => openForm('project.add_environment_event')}>Add event</button>
-				<button class="btn sm" data-testid="add-source" disabled={!s.event} title={s.event ? undefined : 'Add an event first'} onclick={() => openForm('project.add_environment_source')}>Add source</button>
-				<button class="btn ghost sm" data-testid="from-run" disabled={!s.event} title={s.event ? 'Import a run, or any file, and name what it holds as a source of the event' : 'Add an event first'} onclick={() => void s.fromRun()}>From a run</button>
+				<button class="btn sm" data-testid="add-event" onclick={() => openForm('project.add_environment_event')}>Add Event</button>
+				<button class="btn sm" data-testid="add-source" disabled={!s.event} title={s.event ? undefined : 'Add an event first'} onclick={() => openForm('project.add_environment_source')}>Add Source</button>
+				<button class="btn ghost sm" data-testid="from-run" disabled={!s.event} title={s.event ? 'Import a run, or any file, and name what it holds as a source of the event' : 'Add an event first'} onclick={() => void s.fromRun()}>From a Run</button>
 			{:else}
-				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment')}>Create environment</button>
+				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment')}>Create Environment</button>
 			{/if}
 		</footer>
 	</aside>
@@ -709,14 +709,14 @@
 			</ol>
 			{#if s.openRecord}
 				<div class="runall">
-					<button class="btn sm" data-testid="run-all" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="Run each stage left with the values its own Suggest gives, as far as the rules go. Accepting and issuing stay yours" onclick={(e) => runAll(e)}>{s.runningAll ? 'Running' : 'Run all stages'}</button>
-					<button class="btn ghost sm" data-testid="run-all-preview" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="List what would be run, without running it" onclick={(e) => runAll(e, true)}>What would run</button>
+					<button class="btn sm" data-testid="run-all" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="Run each stage left with the values its own Suggest gives, as far as the rules go. Accepting and issuing stay yours" onclick={(e) => runAll(e)}>{s.runningAll ? 'Running' : 'Run All Stages'}</button>
+					<button class="btn ghost sm" data-testid="run-all-preview" disabled={!app.analysis.isOpen} aria-disabled={s.running} title="List what would be run, without running it" onclick={(e) => runAll(e, true)}>What Would Run</button>
 					{#if s.canUndo}<button class="btn ghost sm" data-testid="undo-last" aria-keyshortcuts="{isMac ? 'Meta' : 'Control'}+Z" disabled={s.settling || !app.analysis.isOpen} title="Take back {s.undoes}: the project is as it was before it, and the record keeps that it was undone ({isMac ? 'Cmd' : 'Ctrl'} Z)" onclick={() => void press(s.undoLast())}>{s.undoLabel}</button>{/if}
 				</div>
 				{#if s.toRun.length}
 					{@const cannot = s.byHandFirst}
 					<section class="uptodate" data-testid="bring-up">
-						<button class="btn sm" data-testid="bring-up-to-date" disabled={s.settling || !!cannot.length || !app.analysis.isOpen} title="Run each step that rests on something changed since, and every step after it, on its own recorded values" onclick={() => void press(s.bringUpToDate())}>Bring up to date: runs {s.runsAgain} again</button>
+						<button class="btn sm" data-testid="bring-up-to-date" disabled={s.settling || !!cannot.length || !app.analysis.isOpen} title="Run each step that rests on something changed since, and every step after it, on its own recorded values" onclick={() => void press(s.bringUpToDate())}>Bring Up to Date: Runs {s.runsAgain.replace('step', 'Step')} Again</button>
 						<details><summary>Which {s.toRun.length === 1 ? 'step' : 'steps'}</summary><ul class="openlist">{#each s.toRun as each, i (i)}<li>Step {each.step}, {each.operation}{each.why ? `. It is not run by itself: ${each.why}` : ''}</li>{/each}</ul></details>
 						{#if cannot.length}<p class="muted" data-testid="bring-up-not">Step {cannot.map((each) => each.step).join(', ')} needs a person: {sentence(cannot[0].why)}</p>{/if}
 					</section>
@@ -727,7 +727,7 @@
 			{:else if s.record && s.operations.length}
 				<div class="runall">
 					<span class="meta">Issued as revision {s.record.derives?.revision}: it takes no more steps.{s.record.derives?.superseded_by ? ` Superseded by revision ${s.record.derives.superseded_by}.` : ''}</span>
-					<button class="btn sm" data-testid="next-revision" onclick={() => openForm('project.start_derivation')}>Start next revision</button>
+					<button class="btn sm" data-testid="next-revision" onclick={() => openForm('project.start_derivation')}>Start Next Revision</button>
 				</div>
 			{/if}
 		{/if}
@@ -737,24 +737,24 @@
 				{#if stage?.summary}<p class="muted" data-testid="stage-summary">{stage.summary}</p>{/if}
 				{#if s.stage === 0 && s.alikeChannels.length}
 					<section class="suggested" data-testid="alike-channels">
-						<h4>These may be one channel under two names</h4>
+						<h4>One Channel Under Two Names?</h4>
 						{#each s.alikeChannels as each, i (i)}
 							<ul class="openlist">{#each each.pairs as pair, k (k)}<li>{pair.its} in {each.source}, and {pair.known} in {pair.as}</li>{/each}</ul>
-							<p><button class="btn sm" aria-label="Say they are the same, in {each.source}" onclick={() => s.openSame(each.source)}>Say they are the same</button></p>
+							<p><button class="btn sm" aria-label="Say they are the same, in {each.source}" onclick={() => s.openSame(each.source)}>Say They Are the Same</button></p>
 						{/each}
 					</section>
 				{/if}
 				{#if (s.stage === 0 || atIssue) && s.changedFiles.length}
 					<section class="suggested" data-testid="changed-files">
 						<h4>{count(s.changedFiles.length, 'file')} changed on disk since {s.changedFiles.length === 1 ? 'it was' : 'they were'} imported</h4>
-						{#each s.changedFiles as each, i (i)}<p>{each.source}: <span class="path">{each.file}</span>. {sentence(each.todo)} <button class="btn sm" aria-label="Import {each.file} again" disabled={!!app.project.busy || s.running} onclick={() => void app.project.importFile(each.file)}>Import it again</button></p>{/each}
+						{#each s.changedFiles as each, i (i)}<p>{each.source}: <span class="path">{each.file}</span>. {sentence(each.todo)} <button class="btn sm" aria-label="Import {each.file} again" disabled={!!app.project.busy || s.running} onclick={() => void app.project.importFile(each.file)}>Import It Again</button></p>{/each}
 					</section>
 				{/if}
 				{#if atIssue && s.broughtIn.length}
 					<section class="suggested" data-testid="brought-in">
 						<h4>An import by an agent waits for a person</h4>
 						{#each s.broughtIn as each, i (i)}
-							<p>{broughtSaid(each)} <button class="btn sm" aria-label="Confirm the import from {each.file}" onclick={() => s.confirmImport(each)}>Confirm import</button></p>
+							<p>{broughtSaid(each)} <button class="btn sm" aria-label="Confirm the import from {each.file}" onclick={() => s.confirmImport(each)}>Confirm Import</button></p>
 							{#if each.names.length > 1}<details><summary>Which objects</summary><p class="muted">{each.names.join(', ')}</p></details>{/if}
 						{/each}
 					</section>
@@ -763,10 +763,10 @@
 					{@const elsewhere = s.blockers.filter((each) => each.stage !== stage?.name).length}
 					<section class="suggested" data-testid="issue-blockers">
 						<h4>This cannot be issued yet: {count(s.blockers.length, 'finding')} {s.blockers.length === 1 ? 'blocks' : 'block'} it{elsewhere === s.blockers.length ? ', at another stage' : elsewhere ? `, ${elsewhere} of them at another stage` : ''}</h4>
-						<button class="btn sm" onclick={() => void showFindings()}>Show what blocks it</button>
+						<button class="btn sm" onclick={() => void showFindings()}>Show What Blocks It</button>
 					</section>
 				{:else if s.findings.length}
-					<p class="note" data-testid="stage-findings">{count(s.findings.length, 'finding')} open at this stage. <button class="link" onclick={() => void showFindings()}>Show {s.findings.length === 1 ? 'it' : 'them'}</button></p>
+					<p class="note" data-testid="stage-findings">{count(s.findings.length, 'finding')} open at this stage. <button class="link" onclick={() => void showFindings()}>Show {s.findings.length === 1 ? 'It' : 'Them'}</button></p>
 				{/if}
 				{#if s.operations.length > 1}
 					<label class="choose">
@@ -781,7 +781,7 @@
 				{#if s.op}
 					{#key s.op.id}
 						<h3 data-testid="form-title" tabindex="-1">{s.op.title}</h3>
-						{#if s.restored}<p class="note" data-testid="restored">What you typed here before is still in the form. <button class="link" onclick={() => (s.reset(), void toForm())}>Start over</button></p>{/if}
+						{#if s.restored}<p class="note" data-testid="restored">What you typed here before is still in the form. <button class="link" onclick={() => (s.reset(), void toForm())}>Start Over</button></p>{/if}
 						{#if !s.byHand}{#if opened(s.op.summary)[1]}
 							{@const [first, more] = opened(s.op.summary)}
 							<p class="muted">{first}</p>
@@ -802,7 +802,7 @@
 							<p class="note" data-testid="again">These are the values step {s.again.number} was run with. A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
 						{/if}
 						{#if s.byHand}<p class="note" data-testid="by-hand">{s.byHand}</p>{/if}
-						{#if s.unrecorded}<p class="note" data-testid="unrecorded">{s.unrecorded} <button class="btn sm" onclick={() => (s.startNext(), void toForm())}>{s.record ? 'Start next revision' : 'Start a derivation'}</button></p>{/if}
+						{#if s.unrecorded}<p class="note" data-testid="unrecorded">{s.unrecorded} <button class="btn sm" onclick={() => (s.startNext(), void toForm())}>{s.record ? 'Start Next Revision' : 'Start a Derivation'}</button></p>{/if}
 						{#if s.readsSeveral}
 							<fieldset class="reads" data-testid="reads">
 								<legend>{legend}</legend>
@@ -814,8 +814,8 @@
 								{/each}
 							</fieldset>
 						{/if}
-						{#if s.cheaper?.said}<p class="muted" data-testid="cheaper">{s.cheaper.said}{#if s.couldBeCheaper}{' '}<button class="link" onclick={() => (s.takeCheaper(), void toForm())}>Use the quicker values</button>{/if}</p>{/if}
-						{#if s.nothingToAdd}<p><button class="btn sm" data-testid="import-first" onclick={() => void s.fromRun()}>Import a file</button></p>{/if}
+						{#if s.cheaper?.said}<p class="muted" data-testid="cheaper">{s.cheaper.said}{#if s.couldBeCheaper}{' '}<button class="link" onclick={() => (s.takeCheaper(), void toForm())}>Use the Quicker Values</button>{/if}</p>{/if}
+						{#if s.nothingToAdd}<p><button class="btn sm" data-testid="import-first" onclick={() => void s.fromRun()}>Import a File</button></p>{/if}
 						<PaneGuard of={s.formParams}><ParamForm required={s.required} choices={s.choices} heads={s.heads} offers={Object.fromEntries((s.offers ?? []).filter((each) => s.changes(each)).map((each) => [each.name, each.shown]))} ontake={(name) => s.take(name)} onedit={(name) => s.edit(name)} params={s.formParams} bind:values={s.values} notes={s.notes} problems={s.problems} refusals={s.refusals} readAs={s.readAs} showAllErrors={s.tried} choosers={s.byHand ? HAND_CHOOSERS : undefined} idPrefix="specify-{s.op.id.replace('.', '-')}" /></PaneGuard>
 						{#if s.kept}
 							{@const { steps, out } = s.kept}
@@ -830,7 +830,7 @@
 						{#if s.openAtIssue.length}
 							<fieldset class="reads" data-testid="issue-open">
 								<legend>{count(s.openAtIssue.length, 'finding')} still open, and the sheet prints {s.openAtIssue.length === 1 ? 'it' : 'them'}</legend>
-								<p><button class="btn sm" type="button" onclick={() => void showFindings()}>Show {s.openAtIssue.length === 1 ? 'it' : 'them'} in the list</button></p>
+								<p><button class="btn sm" type="button" onclick={() => void showFindings()}>Show {s.openAtIssue.length === 1 ? 'It' : 'Them'} in the List</button></p>
 								<label class="tickrow"><input type="checkbox" data-testid="issue-knowing" aria-invalid={s.tried && !s.knowing} bind:checked={s.knowing} /> <span>Issue with {s.openAtIssue.length === 1 ? 'this finding' : `these ${s.openAtIssue.length} findings`} open</span></label>
 							</fieldset>
 						{/if}
@@ -859,8 +859,8 @@
 						{:else}<h4 role="status">Nothing to change in the form</h4>{@render reasons()}{/if}
 						<div class="acts">
 							{#if s.offersSee}<button class="btn ghost sm" data-testid="offers-see" onclick={() => (s.openSeen(), void toForm())}>Open {s.seeTitle()}</button>{/if}
-							{#if differ.length}<button class="btn sm" data-testid="take-suggested" onclick={() => (s.take(), goBack(suggestButton()))}>Use {differ.length === 1 ? 'this' : `these ${differ.length}`}</button>{/if}
-							<button class="btn ghost sm" onclick={() => ((s.offers = null), goBack(suggestButton()))}>{differ.length ? 'Keep what is in the form' : 'Close'}</button>
+							{#if differ.length}<button class="btn sm" data-testid="take-suggested" onclick={() => (s.take(), goBack(suggestButton()))}>Use {differ.length === 1 ? 'This' : `These ${differ.length}`}</button>{/if}
+							<button class="btn ghost sm" onclick={() => ((s.offers = null), goBack(suggestButton()))}>{differ.length ? 'Keep What Is in the Form' : 'Close'}</button>
 						</div>
 					{/if}
 				</section>
@@ -870,19 +870,19 @@
 					{#if s.refusedBefore}<strong>Said of the values before your last change.</strong>{' '}{/if}{s.refusedAt ?? sentence(s.runError)}
 					{#if s.asksVoid}
 						<div class="acts" data-testid="void-signatures">
-							<button class="btn sm" onclick={() => (void s.run(false, true), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Go on: the signatures no longer stand</button>
-							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave it as it is</button>
+							<button class="btn sm" onclick={() => (void s.run(false, true), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Go On: the Signatures No Longer Stand</button>
+							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave It as It Is</button>
 						</div>
 					{/if}
 					{#if s.replacing}
 						<div class="acts" data-testid="replace-step">
-							<button class="btn sm" onclick={() => (void s.replaceStep(), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Run it again and replace step {s.replacing}</button>
-							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave it as it is</button>
+							<button class="btn sm" onclick={() => (void s.replaceStep(), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Run It Again and Replace Step {s.replacing}</button>
+							<button class="btn ghost sm" onclick={() => ((s.runError = null), goBack(foot?.querySelector<HTMLElement>('[data-testid="specify-apply"]') ?? null))}>Leave It as It Is</button>
 						</div>
 					{/if}
 					{#if s.toRename}
 						{@const twin = s.toRename}
-						<div class="acts">{#each twin.records as record, i (i)}{#if i}<button class="btn sm" data-testid="rename-record-{record}" onclick={() => s.openRename(twin.object, record, twin.dof)}>Rename record {record}</button>{/if}{/each}</div>
+						<div class="acts">{#each twin.records as record, i (i)}{#if i}<button class="btn sm" data-testid="rename-record-{record}" onclick={() => s.openRename(twin.object, record, twin.dof)}>Rename Record {record}</button>{/if}{/each}</div>
 					{/if}
 				</div>
 			{/if}
@@ -910,7 +910,7 @@
 			{@const flow = s.flow}
 			<PaneGuard of={flow}><section class="panel views" data-testid="flow">
 				<header>
-					<h3>{flow.preview ? 'Run all stages, preview' : 'Run all stages'}</h3>
+					<h3>{flow.preview ? 'Run All Stages, Preview' : 'Run All Stages'}</h3>
 					<button class="btn ghost icon sm" aria-label="Close" title="Close" data-testid="flow-close" onclick={() => void closed(() => s.closeFlow())}><Icon name="close" size={13} /></button>
 				</header>
 				<p data-testid="flow-sentence">{flow.sentence}</p>
@@ -923,7 +923,7 @@
 				{#if s.flowFindings.length}
 					<ul class="findings">
 						{#each s.flowFindings as each, i (i)}
-							{#if each.open}<li>{words(each.finding.said)} <button class="link" onclick={() => void showFindings()}>Show it in the list</button></li>
+							{#if each.open}<li>{words(each.finding.said)} <button class="link" onclick={() => void showFindings()}>Show It in the List</button></li>
 							{:else}<li class="finding" data-testid="flow-would-find"><span class="chip blocks">{each.finding.matters}</span> {words(each.finding.said)}<p><span class="does">What clears it:</span> {sentence(each.finding.action)}</p></li>{/if}
 						{/each}
 					</ul>
@@ -941,12 +941,12 @@
 		{#if atIssue && (s.toIssue.length || s.tolerance.length)}
 			{@const alone = [...new Set(s.tolerance.map((each) => each.specification))].filter((name) => !s.toIssue.some((each) => each.specification === name))}
 			<section class="panel" data-testid="to-issue">
-				<header><h3>What will be issued</h3></header>
+				<header><h3>What Will Be Issued</h3></header>
 				{#snippet bands(specification: string)}
 					{@const held = s.tolerance.filter((each) => each.specification === specification)}
 					{#if held.length}
 						<ul class="openlist">{#each held as each, k (k)}<li>{each.band} {each.about}. {#if each.by === 'Default'}<strong>DEFAULT.</strong> Nobody chose it.{:else if each.by === 'A source'}From a source.{:else}Chosen by {each.by === 'Person' ? 'a person who gave no name' : each.by}.{/if}</li>{/each}</ul>
-						{#if s.canSetTolerance}<p><button class="btn sm" data-testid="set-tolerance" aria-label="Set the tolerance of {specification}" onclick={() => (s.setTolerance(specification), void toForm())}>Set tolerance</button></p>{/if}
+						{#if s.canSetTolerance}<p><button class="btn sm" data-testid="set-tolerance" aria-label="Set the tolerance of {specification}" onclick={() => (s.setTolerance(specification), void toForm())}>Set Tolerance</button></p>{/if}
 					{/if}
 				{/snippet}
 				{#each s.toIssue as each, i (i)}<p><strong>{each.name || each.specification}</strong>{each.revision ? `, revision ${each.revision}` : ''}{each.name && each.name !== each.specification ? `, from ${each.specification}` : ''}.{each.level ? ` Overall level: ${sentence(each.level)}` : ''}{each.duration ? ` Time on test: ${sentence(each.duration)}` : ''}</p>{#if each.against}<p>{sentence(each.against)}</p>{/if}{@render bands(each.specification)}{/each}
@@ -956,7 +956,7 @@
 		{#if s.allFindings.length}
 			<PaneGuard of={s.allFindings}><section class="panel" data-testid="findings">
 				<header>
-					<h3 tabindex="-1">{s.openRecord ? 'Open findings' : 'Findings left open at the issue'}</h3>
+					<h3 tabindex="-1">{s.openRecord ? 'Open Findings' : 'Findings Left Open at the Issue'}</h3>
 					<span class="meta">{count(s.allFindings.length, 'finding')}{s.openRecord && blocksAmong ? `, ${blocksAmong} to settle before the issue` : ''}{notesAmong ? `, ${notesAmong} to know only` : ''}</span>
 				</header>
 				{#if s.settledSaid}<p class="note" role="status" data-testid="settled-said">{s.settledSaid}</p>{/if}
@@ -992,7 +992,7 @@
 		{#if s.accepted.length}
 			<PaneGuard of={s.accepted}><section class="panel" data-testid="accepted">
 				<header>
-					<h3>Accepted findings</h3>
+					<h3>Accepted Findings</h3>
 					<span class="meta">who accepted each, and why</span>
 				</header>
 				<ul class="findings">
@@ -1014,7 +1014,7 @@
 									<label>Withdrawn by<input class="field" autocomplete="off" aria-label="Withdrawn by" data-testid="withdraw-by" bind:value={s.by} /></label>
 									<label>Why (may be blank)<input class="field" autocomplete="off" aria-label="Why" data-testid="withdraw-why" bind:value={s.why} /></label>
 									{#if s.notDone}<p class="error" role="alert">{sentence(s.notDone)}</p>{/if}
-									<div class="acts"><button class="btn primary sm" type="submit" disabled={s.settling}>{s.running ? 'Withdrawing' : 'Withdraw it'}</button><button class="btn ghost sm" type="button" onclick={() => void closeWithdraw(i)}>Cancel</button></div>
+									<div class="acts"><button class="btn primary sm" type="submit" disabled={s.settling}>{s.running ? 'Withdrawing' : 'Withdraw It'}</button><button class="btn ghost sm" type="button" onclick={() => void closeWithdraw(i)}>Cancel</button></div>
 								</form>
 							{/if}
 						</li>
@@ -1039,7 +1039,7 @@
 			{#if s.record?.derives?.revision && issuedHere.length && !atIssue}{@render sheet()}{/if}
 			<PaneGuard of={s.steps}><section class="panel" data-testid="record">
 				<header>
-					<h3>The record</h3>
+					<h3>Record</h3>
 					<span class="meta">every step, what it made, and who chose it</span>
 				</header>
 				{#if s.steps.length}
@@ -1067,7 +1067,7 @@
 											<div class="ask" role="group" aria-label="Remove step {step.number}" data-testid="remove-ask" onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), void askRemove(null))}>
 												<p>Remove step {step.number}?{removal(step)} The record keeps the step and who removed it.</p>
 												{#if s.notDone}<p class="error" role="alert">{sentence(s.notDone)}</p>{/if}
-												<div class="acts"><button class="btn sm" data-testid="remove-step" disabled={s.settling} onclick={() => void press(s.removeStep())}>Remove step {step.number}</button><button class="btn ghost sm" onclick={() => void askRemove(null)}>Keep it</button></div>
+												<div class="acts"><button class="btn sm" data-testid="remove-step" disabled={s.settling} onclick={() => void press(s.removeStep())}>Remove Step {step.number}</button><button class="btn ghost sm" onclick={() => void askRemove(null)}>Keep It</button></div>
 											</div>
 										{/if}
 										{#if step.chosen.length}
@@ -1081,7 +1081,7 @@
 											</details>
 										{/if}
 									</td>
-									<td class="by">{#each choosers(step) as by (by)}<span class="chip {by.toLowerCase()}" data-testid="chosen-{by.toLowerCase()}">{by}</span>{' '}{/each}<div class="again">{#if s.canDoAgain(step.number)}<button class="btn sm" data-testid="step-again-{step.number}" title="Open the form of this step on the values it was run with" onclick={() => (s.doStepAgain(step.number), void toForm())}>Do again</button>{/if}{#if s.canRemove}{' '}<button class="btn ghost sm" data-testid="step-remove-{step.number}" aria-label="Remove step {step.number}" title="Take this step out. The record keeps that it was there" disabled={s.settling} onclick={() => void askRemove(step.number)}>Remove</button>{/if}</div></td>
+									<td class="by">{#each choosers(step) as by (by)}<span class="chip {by.toLowerCase()}" data-testid="chosen-{by.toLowerCase()}">{by}</span>{' '}{/each}<div class="again">{#if s.canDoAgain(step.number)}<button class="btn sm" data-testid="step-again-{step.number}" title="Open the form of this step on the values it was run with" onclick={() => (s.doStepAgain(step.number), void toForm())}>Do Again</button>{/if}{#if s.canRemove}{' '}<button class="btn ghost sm" data-testid="step-remove-{step.number}" aria-label="Remove step {step.number}" title="Take this step out. The record keeps that it was there" disabled={s.settling} onclick={() => void askRemove(step.number)}>Remove</button>{/if}</div></td>
 								</tr>
 							{/each}
 						</tbody>
@@ -1098,7 +1098,7 @@
 			</section></PaneGuard>
 
 			<PaneGuard of={s.planned}><section class="panel" data-testid="will-issue">
-				<header><h3>What this environment issues</h3>{#if s.canCompare}<button class="btn sm" data-testid="compare-revisions" title="Two issued revisions on one axis, and the difference between them" onclick={() => (s.compare(), void toForm())}>Compare Revisions</button>{/if}</header>
+				<header><h3>What This Environment Issues</h3>{#if s.canCompare}<button class="btn sm" data-testid="compare-revisions" title="Two issued revisions on one axis, and the difference between them" onclick={() => (s.compare(), void toForm())}>Compare Revisions</button>{/if}</header>
 				<table class="plan">
 					<thead><tr><th>Event</th><th>Specified as</th><th>In the life</th><th>Status</th><th>Issued</th><th>Needs</th></tr></thead>
 					<tbody>

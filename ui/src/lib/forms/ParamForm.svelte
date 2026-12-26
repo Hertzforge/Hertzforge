@@ -417,7 +417,7 @@
 				<button type="button" class="btn ghost sm suggest" data-testid="{tid}-suggest" {disabled} aria-disabled={suggesting !== null} title="Fill in the value {word === 'Detect' ? 'detected' : 'suggested'} for what is picked" onclick={() => suggestFor(p)}>{suggesting === p.name ? doing : word}</button>
 			{/if}
 			{#if offers[p.name] !== undefined}
-				<p class="offer" data-testid="{tid}-offer"><span><strong>Suggested:</strong> {offers[p.name]}</span> <button type="button" class="btn sm" aria-label="Use {offers[p.name]} for {p.label}" onclick={() => (delete drafts[p.name], ontake?.(p.name), void toField(id))}>Use this</button></p>
+				<p class="offer" data-testid="{tid}-offer"><span><strong>Suggested:</strong> {offers[p.name]}</span> <button type="button" class="btn sm" aria-label="Use {offers[p.name]} for {p.label}" onclick={() => (delete drafts[p.name], ontake?.(p.name), void toField(id))}>Use This</button></p>
 			{/if}
 			{#if p.type === 'number' && shareOf(p, drafts[p.name]) !== null}<p class="note" data-testid="{tid}-share">Read as {shareOf(p, drafts[p.name])}.</p>{/if}
 			{#if neededWhen(p) && !required.includes(p.name) && !err}<p class="note" data-testid="{tid}-needed-when"><strong>Needed when</strong> {neededWhen(p)}.</p>{/if}

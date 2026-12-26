@@ -116,7 +116,7 @@ describe('a project an agent saved', () => {
 		const said = text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: 'steps 7 and 8 of Climb Level' } } } });
 		expect(said).toMatch(/The agent preparer saved this project at .*Its own: steps 7 and 8 of Climb Level\. Dismiss/);
 		const objects = ['Life', 'Record'].map((name) => ({ name, brought_from: { file: 'climb.hforge', agent: 'helper' } }));
-		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm import is in Specify, under Check and issue\. Dismiss/);
+		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm Import is in Specify, under Check and issue\. Dismiss/);
 		expect(text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: '', name: 'A. Person', at: '2026-03-04 12:02 UTC' } } } })).not.toContain('saved this project');
 	});
 });

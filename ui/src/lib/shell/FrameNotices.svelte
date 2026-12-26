@@ -91,7 +91,7 @@
 		{@const by = p.summary.saved_by}
 		<div class="notice" role="status" data-testid="notice-saved-by-agent">
 			<strong>The agent {by.agent} saved this project {keptAt(by.at)}.</strong>
-			<span>{[by.steps ? `Its own: ${by.steps}.` : '', ...broughtTogether(p.summary.objects ?? []).map((each) => `${broughtSaid(each)} Confirm import is in Specify, under Check and issue.`)].filter(Boolean).join(' ')}</span>
+			<span>{[by.steps ? `Its own: ${by.steps}.` : '', ...broughtTogether(p.summary.objects ?? []).map((each) => `${broughtSaid(each)} Confirm Import is in Specify, under Check and issue.`)].filter(Boolean).join(' ')}</span>
 			<span class="acts"><button class="btn ghost sm" onclick={() => (savedSeen = p.replaced)}>Dismiss</button></span>
 		</div>
 	{/if}

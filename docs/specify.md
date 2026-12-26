@@ -68,7 +68,7 @@ Sources, for work done by an operation that does not record itself, such as Inte
 this way is marked as recorded by hand. It stands in for no operation's own step: it screens nothing,
 applies no weight and clears no finding. An operation that records itself is refused here. The workspace
 cannot run such a step again, since it did not run it the first time: a finding of one offers **Accept**
-alone, and not *Do step again*. To redo the work, do it again by hand and add it as a new step.
+alone, and not *Do Step Again*. To redo the work, do it again by hand and add it as a new step.
 
 An object a derivation made can also be edited without naming that derivation, on the sheet or from
 the tree. The edit is then written into the derivation as a step recorded by hand, and the finding
@@ -207,7 +207,7 @@ gets a copy with a mask, its findings and any repair.
 | Apply Action | Does one thing about the findings numbered: mask, repair, high-pass, or leave a channel or record out. To use a record as it is, a person accepts the finding by name, which says who |
 | Propose Shocks in Several | Propose Shocks on several records by one rule, as one step, marking in each every event nothing is said against. A record with none to mark is said with why, and holds up no other |
 | Detect Shocks | Marks the shocks in a time history, in place |
-| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring up to date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring Up to Date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
 | Propose Shocks | Finds the transients of a long record by a rule, and proposes each with its start, end, peak and why. Marks the ones a person lists, or every one nothing is said against, on a copy |
 | Suggest Shock Settings | The grid, band, high-pass corner and records to leave out, each with why. Nothing is applied |
 | Screen Shocks | Checks every marked shock for lost samples, clipping, zero shift, velocity, polarity and noise |
@@ -1489,9 +1489,9 @@ open is a choice you tick. A specification with no time on test, no number of sh
 is told among them.
 
 **To change something after an issue**, start the next revision first. While the record on screen is an
-issued one, its findings show no button, so *Do step again* is not there. At Sources, open Start Derivation,
+issued one, its findings show no button, so *Do Step Again* is not there. At Sources, open Start Derivation,
 choose the issued record under *Next revision of*, say how many first steps to keep, and press Apply. The
-findings of the new revision then offer *Do step again*, which opens that step's form with the values it was
+findings of the new revision then offer *Do Step Again*, which opens that step's form with the values it was
 run with.
 
 The record's SHA-256 is kept with it and shows a later change. It is a hash and not a

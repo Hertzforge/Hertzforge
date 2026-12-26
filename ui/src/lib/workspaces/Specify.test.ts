@@ -129,7 +129,7 @@ describe('the Specify workspace on the page', () => {
 		const box = text(part(html, 'findings').split('</section>')[0]);
 		expect(box).toMatch(/Blocks issue Spikes\. It raises the level\. What clears it: Mask it\. Mask Leave Accept/);
 		// one that accepting would not settle is not offered it
-		expect(box).toMatch(/Changed in place\. What clears it: Do the step again\. Do step 1 again Show step 1/);
+		expect(box).toMatch(/Changed in place\. What clears it: Do the step again\. Do Step 1 Again Show Step 1/);
 		expect(box).toMatch(/Reduce Note Few averages\. What clears it: Use a longer record\. Accept/);
 	});
 
@@ -176,7 +176,7 @@ describe('the Specify workspace on the page', () => {
 		expect(html).not.toContain('finding-accept');
 		const list = text(part(html, 'findings').split('</section>')[0]);
 		// what nobody settled is still said after the issue, with nothing to press and no way out
-		expect(list).toContain('Findings left open at the issue');
+		expect(list).toContain('Findings Left Open at the Issue');
 		expect(list).not.toMatch(/Leave|Accept|What clears it/);
 	});
 
@@ -235,7 +235,7 @@ describe('the Specify workspace on the page', () => {
 		const said = text(part(html, 'flow').split('</section>')[0]);
 		expect(said).toMatch(/Ran 1 step and stopped at Screen\. Ran Screen : Screen Data made Flight Screened ?\. Suggested so\. Stopped Screen : A finding blocks the issue\./);
 		// the finding is in the list alone, and this leads to it
-		expect(said).toMatch(/Spikes\. Show it in the list.*Not read: Model/);
+		expect(said).toMatch(/Spikes\. Show It in the List.*Not read: Model/);
 		// a choice no rule makes has no finding to open: it says what a person supplies
 		const choice = text(part((await page(null, false, { ...flow, preview: true, finding: '', supplies: 'The margin.' }))(), 'flow').split('</section>')[0]);
 		expect(choice).toMatch(/Would run Screen.*Would stop Screen.*A person supplies: The margin\./);
@@ -264,7 +264,7 @@ describe('the Specify workspace on the page', () => {
 		expect(said).toContain('Low by 0.4 dB.');
 		expect(said).toContain('What clears it: Do each of these steps again, or accept it.');
 		const steps = part(html, 'finding-steps').split('</ul>')[0].split('<li').slice(1).map((li) => text('<li' + li));
-		expect(steps).toEqual(['Step 1, Screen: Screen Data made Flight Screened Do step 1 again', 'Step 7']);
+		expect(steps).toEqual(['Step 1, Screen: Screen Data made Flight Screened Do Step 1 Again', 'Step 7']);
 	});
 
 	it('says in the steps of a finding, as in the record, that a step changed what it read', async () => {
@@ -296,8 +296,8 @@ describe('the Specify workspace on the page', () => {
 		const issue = draw((app) => app.specify.pickStage(3));
 		const blockers = text(part(issue, 'issue-blockers').split('</section>')[0]);
 		expect(blockers).toContain('This cannot be issued yet: 1 finding blocks it, at another stage');
-		expect(blockers).toContain('Show what blocks it');
-		expect(text(part(issue, 'findings').split('</section>')[0])).toMatch(/What blocks the issue .*Do step 1 again/);
+		expect(blockers).toContain('Show What Blocks It');
+		expect(text(part(issue, 'findings').split('</section>')[0])).toMatch(/What blocks the issue .*Do Step 1 Again/);
 		// once, and not beside the form too
 		expect(issue.split('data-testid="finding"')).toHaveLength(2);
 		expect(text(part(issue, 'will-issue-product').split('</p>')[0])).toContain('No step has made a specification yet');
@@ -327,7 +327,7 @@ describe('the Specify workspace on the page', () => {
 		}, undefined, [of]);
 		const row = part(html(), 'finding').split('</li>')[0];
 		expect(text(row)).toContain('Open Other');
-		expect(row).not.toContain('Do step 1 again');
+		expect(row).not.toContain('Do Step 1 Again');
 	});
 
 	it('says why a stale step that cannot be done again here cannot, and what is left to do', async () => {
@@ -346,7 +346,7 @@ describe('the Specify workspace on the page', () => {
 		const draw = await page();
 		expect(draw()).not.toContain('make-sheet-here');
 		const at = draw((app) => app.specify.pickStage(3));
-		expect(text('<' + part(at, 'sheet').split('</section>')[0])).toMatch(/Spec, revision B Make specification sheet Tests for it Spec, revision A, superseded by revision B Make specification sheet Tests for it One page .*opens in Report/);
+		expect(text('<' + part(at, 'sheet').split('</section>')[0])).toMatch(/Spec, revision B Make Specification Sheet Tests for It Spec, revision A, superseded by revision B Make Specification Sheet Tests for It One page .*opens in Report/);
 		expect(at.split('data-testid="make-sheet-here"')).toHaveLength(3);
 		// each button makes the sheet of the revision beside it, by the object that revision is
 		expect(readFileSync(new URL('./Specify.svelte', import.meta.url), 'utf8')).toContain('s.makeSheet(each.object)');
@@ -361,7 +361,7 @@ describe('the Specify workspace on the page', () => {
 			const read = app.specify['read'];
 			app.specify['read'] = { ...read, steps: [{ ...read.steps[0], facts: [{ fact: 'Ends held', said: 'Held flat from 24 to 20 Hz' }], byHand: true, notAgain: 'It was recorded by hand, and nothing runs it' }] };
 		});
-		expect(text('<' + part(html, 'specify-error').split('</section>')[0])).toContain('Rename record 2');
+		expect(text('<' + part(html, 'specify-error').split('</section>')[0])).toContain('Rename Record 2');
 		const row = text(part(html, 'record-step').split('</tr>')[0]);
 		expect(row).toContain('Ends held: Held flat from 24 to 20 Hz.');
 		expect(row).toContain('◇ Recorded by hand. It cannot be done again: nothing runs it');
@@ -718,11 +718,11 @@ describe('what is done to the steps, on the page', () => {
 	it('has a button for each that says in words what it does, where the derivation is open', async () => {
 		const html = (await page(null, false, null, able))();
 		for (const each of ['undo-last', 'bring-up-to-date', 'step-remove-1', 'withdraw']) expect(html, each).toContain(`data-testid="${each}"`);
-		expect(text('<' + part(html, 'bring-up').split('</section>')[0])).toMatch(/Bring up to date: runs 2 steps again Which steps .*Step 4 needs a person: It was recorded by hand\./);
+		expect(text('<' + part(html, 'bring-up').split('</section>')[0])).toMatch(/Bring Up to Date: Runs 2 Steps Again Which steps .*Step 4 needs a person: It was recorded by hand\./);
 		const open = (app: AppState) => (able(app), Object.defineProperty(app.analysis, 'isOpen', { get: () => true }));
 		expect((await page(null, false, null, open))(), 'the service runs none while one needs a person').toMatch(/<button[^>]*data-testid="bring-up-to-date"[^>]* disabled/);
 		const all = (await page(null, false, null, (app) => { open(app); app.specify['read'] = { ...app.specify['read'], toRun: [{ step: '3', operation: 'Reduce Data', why: '' }] }; }))();
-		expect(text('<' + part(all, 'bring-up').split('</section>')[0])).toContain('Bring up to date: runs 1 step again Which step');
+		expect(text('<' + part(all, 'bring-up').split('</section>')[0])).toContain('Bring Up to Date: Runs 1 Step Again Which step');
 		expect(all).not.toMatch(/<button[^>]*data-testid="bring-up-to-date"[^>]* disabled/);
 		expect(text('<' + part(html, 'no-longer').split('</details>')[0])).toContain('1 entry no longer in the record Removed Step 2, Trim Data. By A. Person');
 		const issued = (await page('A', false, null, able))();
@@ -760,7 +760,7 @@ describe('what is done to the steps, on the page', () => {
 describe('what is said of a form and its result, on the page', () => {
 	it('makes a new environment from the list of them, though there is one', async () => {
 		const picker = part((await page())(), 'environment-picker').split('</select>')[0];
-		expect(picker).toContain('New environment');
+		expect(picker).toContain('New Environment');
 	});
 
 	it('says the title of the environment where the service lists one, and nothing where it does not', async () => {
@@ -848,7 +848,7 @@ describe('the words of the page', () => {
 
 	it('heads what is issued and what is to be with one word for both', async () => {
 		const html = (await page())();
-		expect(text(part(html, 'will-issue').split('</header>')[0])).toContain('What this environment issues');
+		expect(text(part(html, 'will-issue').split('</header>')[0])).toContain('What This Environment Issues');
 		expect(html).not.toContain('environment will issue');
 	});
 
@@ -892,14 +892,14 @@ describe('what waits for a press on the page', () => {
 		app.specify['refuse'](refusal('replaces_step', 'Step 1 was done before. Run it again and replace step 1?', { step: 1 }));
 		Object.assign(app.specify, { replaces: '1' });
 		const box = text('<' + part(html(), 'replace-step').split('</div>')[0]);
-		expect(box).toMatch(/^<> Run it again and replace step 1 Leave it as it is$/);
+		expect(box).toMatch(/^<> Run It Again and Replace Step 1 Leave It as It Is$/);
 	});
 	it('offers the way to bring a changed file in again, by its whole path', async () => {
 		const { app, html } = await opened();
 		app.specify.pickStage(0);
 		Object.assign(app.specify, { read: { ...app.specify['read'], changedFiles: [{ source: 'Flight', file: '/data/flight1.unv', todo: 'Import the file again' }] } });
 		const box = part(html(), 'changed-files').split('</section>')[0];
-		expect(text('<' + box)).toMatch(/Flight: \/data\/flight1\.unv.*Import it again/);
+		expect(text('<' + box)).toMatch(/Flight: \/data\/flight1\.unv.*Import It Again/);
 		// and where it is issued, and beside what would run, which is of the file as it was
 		app.specify.pickStage(app.specify.stages.findIndex((each) => each.name === 'Check and issue'));
 		expect(html()).toContain('data-testid="changed-files"');
@@ -981,9 +981,9 @@ describe('what the page says of revisions, replications and results', () => {
 	it('starts a derivation from the note that says nothing is recorded', async () => {
 		const { app, html } = await opened();
 		Object.defineProperty(app.specify, 'unrecorded', { get: () => 'No derivation is started for this event.' });
-		expect(text(part(html(), 'unrecorded').split('</p>')[0])).toContain('Start next revision');
+		expect(text(part(html(), 'unrecorded').split('</p>')[0])).toContain('Start Next Revision');
 		app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.filter((each) => !each.derives) };
-		expect(text(part(html(), 'unrecorded').split('</p>')[0])).toMatch(/No derivation is started for this event\. Start a derivation/);
+		expect(text(part(html(), 'unrecorded').split('</p>')[0])).toMatch(/No derivation is started for this event\. Start a Derivation/);
 	});
 	it('says of a result that is out of date that it is', async () => {
 		const { app, html } = await opened(null, false, null, (app) => { app.specify.result = { title: 'What It Issues', views: [table(['Now'], ['As issued'])] }; });

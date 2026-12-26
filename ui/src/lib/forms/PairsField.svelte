@@ -58,7 +58,7 @@
 			<button type="button" class="btn ghost sm" aria-label="Remove row {k + 1}" title="Remove this row" disabled={disabled || rows.length < 2} onclick={() => (rows.splice(k, 1), changed())}>Remove</button>
 		</div>
 	{/each}
-	<button type="button" class="btn sm add" data-testid="{testid}-add" {disabled} onclick={() => rows.push({ name: '', value: '', by: 'person' })}>Add a row</button>
+	<button type="button" class="btn sm add" data-testid="{testid}-add" {disabled} onclick={() => rows.push({ name: '', value: '', by: 'person' })}>Add a Row</button>
 </div>
 
 <style>

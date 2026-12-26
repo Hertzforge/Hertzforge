@@ -50,7 +50,7 @@
 	{:else}
 		<p class="none">None.</p>
 	{/each}
-	<button type="button" class="btn sm add" data-testid="{testid}-add" {disabled} onclick={() => rows.push(columns.map(() => ''))}>Add a row</button>
+	<button type="button" class="btn sm add" data-testid="{testid}-add" {disabled} onclick={() => rows.push(columns.map(() => ''))}>Add a Row</button>
 </div>
 
 <style>
