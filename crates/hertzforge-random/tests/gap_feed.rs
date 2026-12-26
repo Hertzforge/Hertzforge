@@ -391,6 +391,24 @@ fn wire_peak(log: &Arc<Mutex<WriteLog>>) -> f64 {
     log.wire.iter().fold(0.0, |m, v| f64::from(v.abs()).max(m))
 }
 
+/// A list of another length than the outputs is refused by name, and the bound that was
+/// in force still holds what is sent.
+/// Mutation: take such a list as no bound in `PlantLoop::set_peak_limits`.
+#[test]
+fn a_peak_limit_list_of_the_wrong_length_is_refused_and_the_bound_stays() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_peak_limits(vec![PEAK_V]).unwrap();
+    let e = plant.set_peak_limits(vec![PEAK_V; 2]).unwrap_err();
+    assert_eq!(e, "2 peak limits were given for 1 outputs");
+    let lead: Vec<f64> = near_peak(plant.cold_leadin_frames())
+        .iter()
+        .map(|v| 4.0 * v)
+        .collect();
+    plant.run_segment(lead, near_peak(cfg.window_len()));
+    assert_eq!(wire_peak(&log), PEAK_V, "the bound in force is gone");
+}
+
 /// The level climbs over a segment and on through the feed after it; the drive was
 /// synthesized at the level the climb started from.
 /// Mutation: drop the `hold_at_peaks` call in `PlaybackStep::process`.
@@ -399,7 +417,7 @@ fn a_climbing_level_takes_no_sample_over_the_peak_limit() {
     let log = Arc::new(Mutex::new(WriteLog::default()));
     let (mut plant, cfg) = open(&log);
     plant.set_gap_feed(true);
-    plant.set_peak_limits(vec![PEAK_V]);
+    plant.set_peak_limits(vec![PEAK_V]).unwrap();
     let ramp = Arc::new(DriveRamp::new(40.0, 1.0));
     ramp.set(-12.0);
     ramp.ramp_to(0.0, 12.0 / (2.0 * cfg.segment_seconds()));
@@ -425,7 +443,7 @@ fn an_instant_level_step_during_the_feed_takes_no_sample_over_the_peak_limit() {
     let log = Arc::new(Mutex::new(WriteLog::default()));
     let (mut plant, cfg) = open(&log);
     plant.set_gap_feed(true);
-    plant.set_peak_limits(vec![PEAK_V]);
+    plant.set_peak_limits(vec![PEAK_V]).unwrap();
     let ramp = Arc::new(DriveRamp::new(40.0, 1.0));
     ramp.set(-12.0);
     plant.set_drive_ramp(Some((Arc::clone(&ramp), -12.0)));
@@ -448,7 +466,7 @@ fn an_instant_level_step_during_the_feed_takes_no_sample_over_the_peak_limit() {
 fn a_cold_starts_lead_in_takes_no_sample_over_the_peak_limit() {
     let log = Arc::new(Mutex::new(WriteLog::default()));
     let (mut plant, cfg) = open(&log);
-    plant.set_peak_limits(vec![PEAK_V]);
+    plant.set_peak_limits(vec![PEAK_V]).unwrap();
     let lead: Vec<f64> = near_peak(plant.cold_leadin_frames())
         .iter()
         .map(|v| 2.0 * v)

@@ -1226,7 +1226,9 @@ impl MimoRandomService {
         if let Some(on) = self.gap_feed {
             plant.set_gap_feed(on);
         }
-        plant.set_peak_limits(self.cfg.drives.iter().map(|d| d.peak_v).collect());
+        plant
+            .set_peak_limits(self.cfg.drives.iter().map(|d| d.peak_v).collect())
+            .map_err(MimoError::Plant)?;
         self.plant_loop = Some(plant);
         let mut lc = self.loop_cfg.clone();
         lc.cola_seed = self.cfg.seed;

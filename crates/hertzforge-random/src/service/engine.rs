@@ -1468,14 +1468,18 @@ impl PlantLoop {
 
     /// Hold every sample this loop sends at `peak_limits`, one magnitude per output
     /// in drive-row order, after the level ramp: in a segment, in the gap feed and
-    /// in a cold start's lead-in. Empty (the default) or of another length than the
-    /// outputs: no bound here.
-    pub fn set_peak_limits(&mut self, peak_limits: Vec<f64>) {
-        self.peak_limits = if peak_limits.len() == self.n_out {
-            peak_limits
-        } else {
-            Vec::new()
-        };
+    /// in a cold start's lead-in. Empty (the default): no bound here. A list of another
+    /// length than the outputs is refused, and the bound in force stays.
+    pub fn set_peak_limits(&mut self, peak_limits: Vec<f64>) -> Result<(), String> {
+        if !peak_limits.is_empty() && peak_limits.len() != self.n_out {
+            return Err(format!(
+                "{} peak limits were given for {} outputs",
+                peak_limits.len(),
+                self.n_out
+            ));
+        }
+        self.peak_limits = peak_limits;
+        Ok(())
     }
 
     /// Drive-to-response pipeline lag, frames. See the field doc; consumers that
