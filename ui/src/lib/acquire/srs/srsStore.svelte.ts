@@ -136,7 +136,7 @@ export class SrsStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<SrsDraft>(defaultSrsSetup());
-	section = $state<SrsSection>('target');
+	section = $state<SrsSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -757,7 +757,6 @@ export class SrsStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPulses(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

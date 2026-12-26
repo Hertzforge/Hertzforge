@@ -136,7 +136,7 @@ export class PlaybackStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<PlaybackDraft>(defaultPlaybackSetup());
-	section = $state<PlaybackSection>('drive');
+	section = $state<PlaybackSection>('station');
 	step = $state<'setup' | 'run'>('setup');
 
 	// ---- the file being converted (not the setup: the folder's sidecar keeps where it came from)

@@ -140,7 +140,7 @@ export class MixedStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<MixedDraft>(defaultMixedSetup());
-	section = $state<MixedSection>('floor');
+	section = $state<MixedSection>('station');
 	step = $state<'setup' | 'run'>('setup');
 
 	// ---- from the service ------------------------------------------------------------------

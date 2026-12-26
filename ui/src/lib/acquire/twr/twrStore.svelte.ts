@@ -156,7 +156,7 @@ export class TwrStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<TwrDraft>(defaultTwrSetup());
-	section = $state<TwrSetupSection>('reference');
+	section = $state<TwrSetupSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -839,7 +839,6 @@ export class TwrStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPlays(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

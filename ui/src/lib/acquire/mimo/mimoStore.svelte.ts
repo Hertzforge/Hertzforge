@@ -1026,7 +1026,6 @@ export class MimoState {
 		this.status = res.state;
 		this.model.onState(was, res.state);
 		this.setHeld({ runId: res.state.run_id, key });
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

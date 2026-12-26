@@ -131,7 +131,7 @@ export class ExplorerStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<ExplorerDraft>(defaultExplorerSetup());
-	section = $state<ExplorerSection>('test');
+	section = $state<ExplorerSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -576,7 +576,6 @@ export class ExplorerStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 
