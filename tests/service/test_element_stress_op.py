@@ -1,0 +1,173 @@
+"""RMS Stress and Compare Stress in the window: offered on the pair picked in the tree, drawn as
+the form opens with nothing added, the band dragged on the density's plot, added on Apply, and
+drawn from the tree afterward."""
+
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hertzforge.core.data import Psd
+from hertzforge.service import projects
+from hertzforge.service.protocol import ProtocolError
+
+from .test_element_shapes_op import _row, _run, _stage
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_element_shapes import _cells
+from test_element_stress import _forces
+
+STRESS, COMPARE = 'project.compute_element_stress', 'project.compare_element_stresses'
+SET = 'Bar Modes Strain/Stress'
+LINES = np.arange(80.0, 151.0, 2.0)
+
+
+@pytest.fixture
+def state():
+    made = projects.new({'title': 'p'})
+    project = made.project
+    project.add('Bar', _cells())
+    project.solve_modes('Bar', num_modes=12)
+    project['Bar Modes'].frequency[6:] = 100.0 + 6.0 * np.arange(6)
+    project['Bar Modes'].damping[:] = 0.05
+    project.element_shapes('Bar Modes')
+    project.add('Forces', _forces(LINES)[0])
+    return made
+
+
+def _rows(views):
+    return {row['label']: row for view in views if view['view'] == 'reading'
+            for row in view['rows']}
+
+
+def _pair(state):
+    """A stress and one of twice it, both added as Apply adds them."""
+    project = state.project
+    test = _rows(_run(state, STRESS, {'source': SET, 'response': 'Forces', 'keep': True})
+                 )['Added']['value']
+    half = copy.deepcopy(project[test])
+    half.rms = half.rms / 2.0
+    return test, project.add('Field', half)
+
+
+def test_the_form_draws_before_anything_is_added_and_apply_adds(state):
+    row = _row(state, [SET, 'Forces'], STRESS)
+    assert row['ready'] and row['fill'] == {'source': SET, 'response': 'Forces'}
+    before = list(state.project)
+    views = _run(state, STRESS, row['fill'])
+    assert list(state.project) == before
+    assert [view['view'] for view in views] == ['shape3d', 'spectrum', 'reading']
+    rows = _rows(views)
+    assert 'Added' not in rows and rows['Band']['value'] == '79 to 151 Hz'
+    added = _rows(_run(state, STRESS, {**row['fill'], 'keep': True}))['Added']['value']
+    held = state.project[added]
+    np.testing.assert_allclose(_stage({'views': views})['element_map']['values'], held.rms,
+                               rtol=1e-6)
+    assert rows['Highest RMS']['value'] == pytest.approx(held.rms.max())
+    assert rows['At element']['value'] == str(held.element[held.rms.argmax()])
+    assert rows['RMS over the volume']['value'] == pytest.approx(
+        np.sqrt((held.volume * held.rms ** 2).sum() / held.volume.sum()))
+
+
+def test_the_band_is_dragged_on_the_densitys_plot(state):
+    fill = {'source': SET, 'response': 'Forces'}
+    plot = _run(state, STRESS, fill)[1]
+    # the three forces' own densities, and none of the terms between them
+    assert len(plot['series']) == 3
+    [region] = plot['regions']
+    assert (region['x0'], region['x1']) == (79.0, 151.0) and region['kind'] == 'span'
+    drag = region['drag']
+    assert drag['op'] == STRESS
+    moved = _run(state, STRESS, {**fill, drag['low']: 100.0, drag['high']: 120.0})
+    assert (moved[1]['regions'][0]['x0'], moved[1]['regions'][0]['x1']) == (100.0, 120.0)
+    assert _stage({'views': moved})['element_map']['label'].endswith('100 to 120 Hz')
+    # one end left at 0 is the density's own
+    assert _rows(_run(state, STRESS, {**fill, 'low': 100.0}))['Band']['value'] == '100 to 151 Hz'
+    with pytest.raises(ProtocolError, match='no line from 200 to 300 Hz'):
+        _run(state, STRESS, {**fill, 'low': 200.0, 'high': 300.0})
+
+
+def test_a_density_that_moves_nothing_it_can_read_is_not_offered(state):
+    project = state.project
+    project.add('Moved', Psd(LINES, np.ones((1, len(LINES))), response_dof=['1Z+'],
+                             reference_dof=['1Z+'], ordinate_dim='acceleration**2/frequency'))
+    row = _row(state, [SET, 'Moved'], STRESS)
+    assert not row['ready'] and row['reason'] == 'It needs a CPSD of forces or modal displacements'
+    # the set alone names the densities that would complete it
+    assert _row(state, [SET], STRESS)['candidates'] == ['Forces']
+
+
+def test_a_comparison_is_the_first_picked_over_the_second(state):
+    test, field = _pair(state)
+    row = _row(state, [test, field], COMPARE)
+    assert row['fill'] == {'test': test, 'field': field}
+    views = _run(state, COMPARE, row['fill'])
+    held = _stage({'views': views})['element_map']
+    np.testing.assert_allclose(held['values'], 20 * np.log10(2.0), rtol=1e-5)
+    rows = _rows(views)
+    for label in ('RMS error', 'Mean'):
+        assert rows[label]['value'] == pytest.approx(6.0206, abs=1e-3)
+    assert rows['Within ±3 dB']['value'] == 0.0
+    assert 'Furthest above' in rows and 'Furthest below' not in rows
+    other = _row(state, [field, test], COMPARE)['fill']
+    assert _rows(_run(state, COMPARE, other))['Mean']['value'] == pytest.approx(-6.0206, abs=1e-3)
+    wide = _rows(_run(state, COMPARE, {**row['fill'], 'tolerance': 7.0, 'keep': True}))
+    assert wide['Within ±7 dB']['value'] == pytest.approx(100.0)
+    assert state.project[wide['Added']['value']].tolerance_db == 7.0
+    with pytest.raises(ProtocolError, match='above 0 dB'):
+        _run(state, COMPARE, {**row['fill'], 'tolerance': 0.0})
+
+
+def test_a_test_read_on_another_model_is_drawn_on_the_fields(state):
+    """A stress from another project, linked with nothing here or with a model that lacks the
+    component: the comparison is on the field's model, and its elements are the right ones."""
+    test, field = _pair(state)
+    project = state.project
+    theirs = copy.deepcopy(project[test])
+    theirs.element = theirs.element[::-1].copy()
+    project.add('Theirs', theirs)
+    plate = _cells()
+    plate.node_xyz = np.asarray(plate.node_xyz) + 5.0
+    project.add('Plate', plate)
+    project.link('Plate', 'Theirs')
+    project.link('Bar', field)
+    want = _stage({'views': _run(state, COMPARE, {'test': test, 'field': field})})['element_map']
+    views = _run(state, COMPARE, {'test': 'Theirs', 'field': field, 'keep': True})
+    np.testing.assert_array_equal(_stage({'views': views})['element_map']['owner'], want['owner'])
+    kept = _rows(views)['Added']['value']
+    shown = projects.show(state, {'objects': [kept], 'records': {}, 'part': None})
+    assert _stage(shown)['title'].endswith('on Bar')
+    # alone it has no model here, and says so
+    with pytest.raises(ProtocolError, match='Theirs cannot be drawn: on Plate, no element is '
+                                            'where element'):
+        projects.show(state, {'objects': ['Theirs'], 'records': {}, 'part': None})
+
+
+def test_scores_that_are_not_finite_are_said_in_words(state):
+    test, field = _pair(state)
+    project = state.project
+    project[test].rms[0] = 0.0
+    rows = _rows(_run(state, COMPARE, {'test': test, 'field': field}))
+    assert rows['RMS error']['value'].startswith('not finite: the test has no stress')
+    project[field].rms[:] = 0.0
+    rows = _rows(_run(state, COMPARE, {'test': test, 'field': field}))
+    assert rows['Result']['value'].startswith('No element was judged') and 'Mean' not in rows
+
+
+def test_both_are_drawn_when_picked_alone_or_with_their_model(state):
+    test, field = _pair(state)
+    ratio = state.project.compare_element_stresses(test, field)
+    for name in (test, ratio):
+        alone = projects.show(state, {'objects': [name], 'records': {}, 'part': None})
+        assert [view['view'] for view in alone['views']] == ['shape3d', 'reading']
+        assert _stage(alone)['element_map']['elements'] == 14
+        with_model = projects.show(state, {'objects': ['Bar', name], 'records': {}, 'part': None})
+        assert _stage(with_model)['element_map']['label'] == _stage(alone)['element_map']['label']
+        row = _row(state, [name], 'show.map')
+        assert row is not None
+    kinds = {entry['name']: entry['kind'] for entry in projects.summary(state)['objects']}
+    assert kinds[test] == 'element_stress' and kinds[ratio] == 'stress_comparison'

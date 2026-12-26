@@ -148,6 +148,9 @@ def test_a_band_holds_the_hertz_a_channels_rms_does(model):
         c, read = est.covariance_of_responses(responses, [6], band)
         assert c[0, 0] == pytest.approx(responses.area(0, *(band or (None, None))), rel=1e-12)
     assert read == (79.0, 100.0), 'the band read is the part the density has'
+    # a line at 0 Hz has half its bin below 0 Hz, which no band says
+    from_zero = _forces(np.arange(0.0, 151.0, 2.0))[0]
+    assert est.covariance_of_forces(from_zero, solved, range(6, 12))[1] == (0.0, 151.0)
     for band in ((200.0, 300.0), (120.0, 100.0), (np.nan, 100.0)):
         with pytest.raises(ValueError, match='no line from 200 to 300 Hz|lower frequency'):
             est.covariance_of_forces(forces, solved, [6], band)

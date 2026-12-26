@@ -575,10 +575,15 @@ def _alone(project: Any, name: str, picks: list[int],
         _faced(views, obj)
         return views, []
     from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.report import Report
 
     if isinstance(obj, ElementShapeSet):
         return _element_stage(project, name, picks, _coloring_of(name, prefs))
+    if isinstance(obj, (ElementStress, StressComparison)):
+        from .ops_element_stress import stress_views
+
+        return stress_views(project, name), []
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -1807,6 +1812,7 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         TimeHistory,
         TransientSpecification,
     )
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -1840,6 +1846,9 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
             # its scores on the test's geometry, a point at each station (Score Map)
             return _run(project, 'project.time_comparison_map', comparison=other,
                         geometry=geometry), []
+        if isinstance(obj, (ElementStress, StressComparison)):
+            # drawn on its own model, which picking the geometry too does not change
+            return _alone(project, other, [], prefs)
         if isinstance(obj, ChannelTable):
             # the geometry alone; `_marks` draws the table's arrows over it
             return _run(project, 'project.view_geometry', geometry=geometry), []

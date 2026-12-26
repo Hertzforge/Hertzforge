@@ -31,15 +31,17 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any
 
 import numpy as np
 
 from .data import Psd
 from .element_shapes import ElementShapeSet
-from .shapes import ShapeSet
+from .geometry import Geometry
+from .shapes import ShapeSet, _split_sign
 from .stress_scalars import mean_square_von_mises
+from .transform import MODAL
 
 #: the most elements' stress shapes formed at once, which bounds the working arrays
 CHUNK = 4096
@@ -53,8 +55,33 @@ REACH = 0.01
 TOLERANCE_DB = 3.0
 
 
-@dataclass(frozen=True)
-class ElementStress:
+class _Held:
+    """What the two results share as objects a project keeps: equal by value, and told in a line."""
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return all(_same(getattr(self, f.name), getattr(other, f.name))
+                   for f in fields(self))  # type: ignore[arg-type]
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f'{type(self).__name__}({self.describe()})'  # type: ignore[attr-defined]
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, (np.ndarray, float)):
+        return np.array_equal(a, b, equal_nan=True)
+    return a == b
+
+
+def _elements_said(count: int) -> str:
+    return f'{count:,} element{"s" * (count != 1)}'
+
+
+@dataclass(eq=False, repr=False)
+class ElementStress(_Held):
     """Each element's rms von Mises stress over a band.
 
     Attributes:
@@ -65,6 +92,7 @@ class ElementStress:
             its volume.
         band: The band it was summed over, Hz.
         comment: One line, what it was read from.
+        source: 'SIM' when the response came from a simulated run, else None.
     """
 
     element: np.ndarray
@@ -73,10 +101,15 @@ class ElementStress:
     rms: np.ndarray
     band: tuple[float, float]
     comment: str = ''
+    source: str | None = None
+
+    def describe(self) -> str:
+        """How many elements, and the band."""
+        return f'{_elements_said(len(self.element))}, {self.band[0]:g} to {self.band[1]:g} Hz'
 
 
-@dataclass(frozen=True)
-class StressComparison:
+@dataclass(eq=False, repr=False)
+class StressComparison(_Held):
     """One stress over another on the elements both hold, in the test's order.
 
     `ratio_db` is 20 log10 of the test's rms over the field's: not a number where the field has no
@@ -87,6 +120,7 @@ class StressComparison:
     Attributes:
         element: The matched elements, by the test's ids.
         field_element: The same elements, by the field's ids.
+        xyz: Each one's centroid, (elements, 3).
         volume: Each one's volume, m^3.
         test: The test's rms stress, Pa.
         field: The field's rms stress, Pa.
@@ -97,10 +131,12 @@ class StressComparison:
         within: The share of the judged volume whose ratio is within the tolerance, 0 to 1.
         judged: How many elements were judged.
         unmatched: How many of the test's elements, and of the field's, the other does not hold.
+        source: 'SIM' when the test or the field came from a simulated run, else None.
     """
 
     element: np.ndarray
     field_element: np.ndarray
+    xyz: np.ndarray
     volume: np.ndarray
     test: np.ndarray
     field: np.ndarray
@@ -111,6 +147,12 @@ class StressComparison:
     within: float
     judged: int
     unmatched: tuple[int, int]
+    source: str | None = None
+
+    def describe(self) -> str:
+        """How many elements, and the error when any was judged."""
+        said = _elements_said(len(self.element))
+        return f'{said}, {self.error_db:.1f} dB RMS error' if self.judged else f'{said}, none judged'
 
 
 def _widths(density: Psd, band: tuple[float, float] | None) -> tuple[np.ndarray, tuple[float, float]]:
@@ -131,7 +173,8 @@ def _widths(density: Psd, band: tuple[float, float] | None) -> tuple[np.ndarray,
     if not width.any():
         raise ValueError(f'the density has no line from {low:g} to {high:g} Hz: it runs from '
                          f'{density.abscissa[0]:g} to {density.abscissa[-1]:g} Hz')
-    return width, (max(low, float(left[0])), min(high, float(right[-1])))
+    # the line at 0 Hz is centered in its bin, half of which is below 0 Hz
+    return width, (max(low, float(left[0]), 0.0), min(high, float(right[-1])))
 
 
 def _at_lines(density: Psd, lines: Any) -> Psd:
@@ -149,7 +192,7 @@ def covariance_of_responses(density: Psd, modes: Sequence[int],
 
     Every pair of the modes has to be there. A density of modal velocity or acceleration, and a
     value in the band that is not a number, are refused by name."""
-    from .transform import MODAL, _hermitian_block
+    from .transform import _hermitian_block
 
     wanted = f'{MODAL["length"]}**2/frequency'
     names = [f'M{int(m) + 1}' for m in modes]
@@ -172,14 +215,31 @@ def covariance_of_responses(density: Psd, modes: Sequence[int],
     return np.einsum('f,fmn->mn', width[lines], block.real), read
 
 
+def drives_of(density: Psd) -> list[str]:
+    """The DOFs a density has forces at, in order; modal forces are at none."""
+    from .data import channel_quantities
+    from .validate import modal_coordinate
+
+    return list(dict.fromkeys(
+        dof for i, dof in enumerate(density.response_dof)
+        if channel_quantities(density.known_dim(i))[0] == 'force'
+        and modal_coordinate(dof) is None))
+
+
 def covariance_of_forces(forces: Psd, shapes: ShapeSet, modes: Sequence[int],
                          band: tuple[float, float] | None = None
                          ) -> tuple[np.ndarray, tuple[float, float]]:
     """The covariance of the modal displacements of `modes` (from 0, in rising order) that a
     force CPSD at the DOFs of `shapes` makes over a band, and the band read. The modal response
-    CPSD (`modal_response.modal_response_density`) is formed some lines at a time and summed."""
+    CPSD (`modal_response.modal_response_density`) is formed some lines at a time and summed.
+    A force at a DOF the shapes do not hold is refused: left out, the stress would read low."""
     from .modal_response import modal_response_density
 
+    held = shapes._dof_lookup()
+    outside = [dof for dof in drives_of(forces) if _split_sign(dof)[0] not in held]
+    if outside:
+        raise ValueError(f'the modes have no motion at {", ".join(outside[:6])}'
+                         f'{", ..." if len(outside) > 6 else ""}, where the CPSD has forces')
     width, read = _widths(forces, band)
     lines = np.flatnonzero(width)
     bad = ~np.isfinite(np.asarray(forces.ordinate)[:, lines])
@@ -196,6 +256,54 @@ def covariance_of_forces(forces: Psd, shapes: ShapeSet, modes: Sequence[int],
         # every picked mode against every other, in order, as it lays them out
         total += (part.ordinate.real @ width[at]).reshape(total.shape)
     return total, read
+
+
+def stress_of(shapes: ElementShapeSet, modes: Sequence[int], response: Psd,
+              modal_set: ShapeSet | None = None, band: tuple[float, float] | None = None,
+              comment: str = '') -> ElementStress:
+    """Each element's rms von Mises stress under a random response: a CPSD of the forces, or of
+    the modal displacements they make.
+
+    Parameters
+    ----------
+    shapes : ElementShapeSet
+        The stress shapes.
+    modes : sequence of int
+        The mode, from 0, each of the set's is in the shape set it was read from, which is how a
+        modal response's records are numbered.
+    response : Psd
+        The CPSD, every cross term with it. One with a force record is read as the forces.
+    modal_set : ShapeSet, optional
+        That shape set, which forces are answered through; not needed for modal displacements.
+    band : tuple of float, optional
+        The band to sum over, Hz; every line when omitted.
+    comment : str, optional
+        What it was read from.
+    """
+    from .data import channel_quantities
+    from .validate import modal_coordinate
+
+    # a rigid-body mode strains nothing, so a response computed without it is a whole one
+    used = np.flatnonzero(shapes.frequency > 0.0)
+    if not len(used):
+        raise ValueError('every mode of the set is at 0 Hz, and a rigid-body mode strains nothing')
+    # rising, as a force CPSD's modes are answered
+    used = used[np.argsort(np.asarray(modes)[used])]
+    picked = [int(modes[k]) for k in used]
+    if any(channel_quantities(response.known_dim(i))[0] in ('force', MODAL['force'])
+           for i in range(response.num_records)):
+        if modal_set is None:
+            raise ValueError('the shape set the strain was read from is gone, and forces are '
+                             'answered through its modes')
+        part, read = covariance_of_forces(response, modal_set, picked, band)
+    elif any(modal_coordinate(dof) is not None for dof in response.response_dof):
+        part, read = covariance_of_responses(response, picked, band)
+    else:
+        raise ValueError('the density holds neither forces nor modal responses: stress is read '
+                         'from a CPSD of the forces, or of the modal displacements they make')
+    whole = np.zeros((shapes.num_shapes, shapes.num_shapes))
+    whole[np.ix_(used, used)] = part
+    return element_stress(shapes, whole, read, comment)
 
 
 def element_stress(shapes: ElementShapeSet, covariance: Any, band: tuple[float, float],
@@ -255,13 +363,58 @@ def element_stress(shapes: ElementShapeSet, covariance: Any, band: tuple[float, 
                          np.sqrt(total / volume), (float(band[0]), float(band[1])), comment)
 
 
-def _matched(test: ElementStress, field: ElementStress) -> tuple[np.ndarray, np.ndarray]:
-    """The rows of the test's elements, and of the field's, that are the same element."""
+def _same_elements(xyz: np.ndarray, volume: np.ndarray, others: np.ndarray,
+                   volumes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Which elements, by centroid and volume, are among `others`: whether each is, and the row
+    there of the one nearest it."""
     from scipy.spatial import cKDTree
 
-    size = np.cbrt(test.volume)
-    gap, near = cKDTree(field.xyz).query(test.xyz)
-    same = (gap <= REACH * size) & (np.abs(field.volume[near] / test.volume - 1.0) <= REACH)
+    gap, near = cKDTree(others).query(xyz)
+    return ((gap <= REACH * np.cbrt(volume))
+            & (np.abs(volumes[near] / volume - 1.0) <= REACH)), near
+
+
+def elements_at(geometry: Geometry, stress: ElementStress | StressComparison) -> np.ndarray:
+    """The ids `geometry` gives the elements of a stress or a comparison, found by their places
+    and volumes: another model of the same component numbers them apart, and its element 12 may be
+    one of this geometry's too, elsewhere. ValueError when one of them is not there."""
+    from .fem import SOLID_CODES, _solid_gradients
+
+    nodes = np.asarray(geometry.node_xyz, dtype=np.float64)
+    order = np.argsort(geometry.node_id)
+    ranked = np.asarray(geometry.node_id)[order]
+    ids = np.asarray(geometry.elem_id)
+
+    def found(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        sizes = np.array([len(geometry.elem_conn[r]) for r in rows], dtype=np.int64)
+        rows, sizes = (each[np.isin(sizes, list(SOLID_CODES))] for each in (rows, sizes))
+        if not len(rows):
+            return np.zeros(len(stress.element), dtype=bool), rows
+        xyz, volume = np.empty((len(rows), 3)), np.empty(len(rows))
+        for size in np.unique(sizes):
+            at = np.flatnonzero(sizes == size)
+            conn = np.array([geometry.elem_conn[r] for r in rows[at]], dtype=np.int64)
+            corners = nodes[order[np.searchsorted(ranked, conn)]]
+            # the centroid as the strain was read at it
+            shapes, weights, _gradients, _bubbles = _solid_gradients(corners, centroid=True)
+            xyz[at] = np.einsum('n,enk->ek', shapes[0], corners)
+            volume[at] = weights.sum(axis=1)
+        same, near = _same_elements(stress.xyz, stress.volume, xyz, volume)
+        return same, rows[near]
+
+    # the elements of the same numbers first: a pass over a large model's elements is slow
+    same, rows = found(np.flatnonzero(np.isin(ids, stress.element)))
+    if not same.all():
+        same, rows = found(np.arange(len(ids)))
+    if not same.all():
+        raise ValueError(f'no element is where element {int(stress.element[~same][0])} of the '
+                         'stress is, so it was read on a model of something else')
+    return ids[rows]
+
+
+def _matched(test: ElementStress, field: ElementStress) -> tuple[np.ndarray, np.ndarray]:
+    """The rows of the test's elements, and of the field's, that are the same element."""
+    same, near = _same_elements(test.xyz, test.volume, field.xyz, field.volume)
     rows, partners = np.flatnonzero(same), near[same]
     held, counts = np.unique(partners, return_counts=True)
     if (counts > 1).any():
@@ -304,6 +457,7 @@ def compare(test: ElementStress, field: ElementStress,
         scores = (float(np.sqrt(share @ r ** 2)), float(share @ r),
                   float(share @ (judged & (np.abs(r) <= tolerance_db))))
     return StressComparison(
-        test.element[rows], field.element[partners], volume, got, want, ratio,
+        test.element[rows], field.element[partners], test.xyz[rows], volume, got, want, ratio,
         float(tolerance_db), *scores, int(judged.sum()),
-        (len(test.element) - len(rows), len(field.element) - len(rows)))
+        (len(test.element) - len(rows), len(field.element) - len(rows)),
+        test.source or field.source)

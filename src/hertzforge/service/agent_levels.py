@@ -203,6 +203,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.waveform_error': PLAN,
     'project.replication_segments': PLAN,
     'project.element_shapes': PLAN,
+    'project.compute_element_stress': PLAN,
+    'project.compare_element_stresses': PLAN,
     'project.save_as': PREPARE,
     'project.rattlesnake_preview': PLAN,
     'project.import_rattlesnake_part': PLAN,

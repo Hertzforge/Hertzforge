@@ -43,6 +43,16 @@ def model():
     return project, geometry, stress
 
 
+def _still(project, stress=None, **settings):
+    """The view of a still of `stress`, added to the project for it."""
+    name = None if stress is None else project.add('Drawn', stress)
+    try:
+        return still_view(project, Still('Bar', stress=name, **settings))
+    finally:
+        if name:
+            project.remove(name)
+
+
 def _scaled(stress, factors):
     return est.ElementStress(stress.element, stress.xyz, stress.volume,
                              stress.rms * np.asarray(factors), stress.band)
@@ -82,19 +92,19 @@ def test_alone_draws_the_elements_and_nothing_else(model):
 
 def test_a_stress_is_in_the_units_asked_for_and_a_ratio_in_db(model):
     project, _geometry, stress = model
-    pa = still_view(project, Still('Bar', stress=stress))['element_map']
-    psi = still_view(project, Still('Bar', stress=stress, units='in-slinch-lbf-s'))['element_map']
+    pa = _still(project, stress)['element_map']
+    psi = _still(project, stress, units='in-slinch-lbf-s')['element_map']
     assert psi['unit'] == 'psi'
     si = pa['max'] * {'Pa': 1.0, 'MPa': 1e6}[pa['unit']]
     assert si == pytest.approx(stress.rms.max())
     np.testing.assert_allclose(psi['values'], stress.rms / PSI, rtol=1e-5)
     assert psi['max'] == pytest.approx(stress.rms.max() / PSI) and 'stated' not in psi
     assert psi['label'] == 'RMS von Mises stress, 20 to 2000 Hz'
-    stated = still_view(project, Still('Bar', stress=stress, units='in-slinch-lbf-s', color_max=500.0))
+    stated = _still(project, stress, units='in-slinch-lbf-s', color_max=500.0)
     assert stated['element_map']['max'] == pytest.approx(500.0)
     assert stated['element_map']['stated'] is True
     ratio = est.compare(_scaled(stress, 2.0), stress)
-    held = still_view(project, Still('Bar', stress=ratio, units='in-slinch-lbf-s'))['element_map']
+    held = _still(project, ratio, units='in-slinch-lbf-s')['element_map']
     assert held['unit'] == 'dB' and held['tolerance_db'] == 3.0
     np.testing.assert_allclose(held['values'], 20 * np.log10(2.0), rtol=1e-6)
 
@@ -117,23 +127,44 @@ def test_the_legend_says_the_scores_and_what_was_not_judged(model):
         'No element was judged: the field has no stress in any of them']
 
 
+@pytest.mark.parametrize('numbers', ['others', 'reversed'])
+def test_a_stress_of_another_model_is_drawn_where_its_elements_are(model, numbers):
+    """Read on a model that numbers the elements otherwise: not in this one at all, or, what no
+    missing number would show, each number another element's."""
+    project, _geometry, stress = model
+    ids = stress.element + 100_000 if numbers == 'others' else stress.element[::-1].copy()
+    other = est.ElementStress(ids, stress.xyz, stress.volume, stress.rms, BAND)
+    for drawn, same in ((other, stress), (est.compare(other, _scaled(stress, 0.5)),
+                                          est.compare(stress, _scaled(stress, 0.5)))):
+        got, want = (_still(project, each)['element_map'] for each in (drawn, same))
+        for part in ('triangles', 'owner', 'values'):
+            np.testing.assert_array_equal(got[part], want[part])
+
+
 def test_what_cannot_be_drawn_is_refused(model):
     project, _geometry, stress = model
-    elsewhere = est.ElementStress(stress.element + 100_000, stress.xyz, stress.volume, stress.rms,
-                                  BAND)
-    with pytest.raises(StillError, match=f'Bar has no element {elsewhere.element[0]}'):
-        still_view(project, Still('Bar', stress=elsewhere))
+    for moved in (est.ElementStress(stress.element, stress.xyz + 0.05, stress.volume, stress.rms,
+                                    BAND),
+                  est.ElementStress(stress.element, stress.xyz, 1.1 * stress.volume, stress.rms,
+                                    BAND)):
+        with pytest.raises(StillError, match='on Bar, no element is where element '
+                                             f'{stress.element[0]} of the stress is'):
+            _still(project, moved)
     ratio = est.compare(stress, stress)
     with pytest.raises(StillError, match='set by its tolerance'):
-        still_view(project, Still('Bar', stress=ratio, color_max=3.0))
+        _still(project, ratio, color_max=3.0)
     for bad in (0.0, -1.0, np.nan):
         with pytest.raises(StillError, match='above 0'):
-            still_view(project, Still('Bar', stress=stress, color_max=bad))
+            _still(project, stress, color_max=bad)
     with pytest.raises(StillError, match="not 'furlongs'"):
-        still_view(project, Still('Bar', stress=stress, units='furlongs'))
+        _still(project, stress, units='furlongs')
+    with pytest.raises(StillError, match='Bar is not an element stress'):
+        still_view(project, Still('Bar', stress='Bar'))
+    with pytest.raises(StillError, match='Gone'):
+        still_view(project, Still('Bar', stress='Gone'))
     for setting in ({'alone': True}, {'color_max': 5.0}, {'units': 'in-slinch-lbf-s'}):
         with pytest.raises(StillError, match='need a stress'):
-            still_view(project, Still('Bar', **setting))
+            _still(project, **setting)
 
 
 def test_the_view_is_one_the_protocol_allows(model):
@@ -143,7 +174,7 @@ def test_the_view_is_one_the_protocol_allows(model):
     check = jsonschema.Draft202012Validator(
         {'$schema': schema['$schema'], '$defs': schema['$defs'], '$ref': '#/$defs/views'})
     for drawn, top in ((stress, 2e6), (est.compare(stress, _scaled(stress, 0.5)), None)):
-        view = still_view(project, Still('Bar', stress=drawn, color_max=top, alone=True))
+        view = _still(project, drawn, color_max=top, alone=True)
         wire, _arrays = frames.to_wire({'views': [view]})
         check.validate(wire['views'])
         wire['views'][0]['element_map']['max'] = 'high'

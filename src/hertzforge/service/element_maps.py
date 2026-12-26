@@ -56,13 +56,17 @@ def element_map(stress: Any, color_max: float = 0.0) -> dict:
 
 def map_view(geometry: Any, name: str, stress: Any, color_max: float = 0.0,
              alone: bool = False) -> dict:
-    """A stress or a comparison drawn on `geometry` (`name`), the model its elements are of; with
-    `alone`, those elements and nothing else. ValueError for an element the geometry lacks."""
+    """A stress or a comparison drawn on `geometry` (`name`), a model that holds its elements,
+    found by where they are (`core.element_stress.elements_at`); with `alone`, those elements and
+    nothing else. ValueError when the geometry lacks one."""
+    from hertzforge.core.element_stress import elements_at
+
     held = element_map(stress, color_max)
-    missing = np.setdiff1d(stress.element, geometry.elem_id)
-    if len(missing):
-        raise ValueError(f'{name} has no element {int(missing[0])}, which the stress was read at')
-    faces = outside_faces(geometry, stress.element)
+    try:
+        elements = elements_at(geometry, stress)
+    except ValueError as error:
+        raise ValueError(f'on {name}, {error}') from None
+    faces = outside_faces(geometry, elements)
     skin, owner = fanned(faces)
     if alone:
         rows, empty = np.zeros(0, dtype=np.int64), np.zeros((0, 3), dtype=np.int64)

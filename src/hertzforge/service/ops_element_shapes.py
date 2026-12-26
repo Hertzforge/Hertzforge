@@ -97,26 +97,14 @@ def largest_component(shapes: Any, quantity: str) -> str:
     return COMPONENTS[int(np.argmax(held.max(axis=(0, 1))))]
 
 
-def _source_modes(project: Any, name: str, shapes: Any) -> tuple[Any, list[int] | None]:
+def _source_modes(project: Any, name: str) -> tuple[Any, list[int] | None]:
     """The shape set an element shape set was read from and the index there
     of each of its modes, or (None, None) when that set is gone or no
     longer has them."""
-    from hertzforge.core.shapes import ShapeSet
-
-    record = (getattr(project, 'provenance', {}) or {}).get(name) or {}
-    source = record.get('source')
-    if record.get('verb') != 'element_shapes' or source not in project:
+    found = project.modes_of_elements(name)
+    if found is None or found[0] is None:
         return None, None
-    modal = project[source]
-    if not isinstance(modal, ShapeSet):
-        return None, None
-    chosen = (record.get('params') or {}).get('modes')
-    picks = list(chosen) if chosen is not None else list(range(shapes.num_shapes))
-    if len(picks) != shapes.num_shapes or max(picks, default=-1) >= modal.num_shapes:
-        return None, None
-    if not np.allclose(modal.frequency[picks], shapes.frequency):
-        return None, None
-    return modal, picks
+    return project[found[0]], found[1]
 
 
 def color_scalar(shapes: Any, quantity: str, component: str) -> str:
@@ -278,7 +266,7 @@ def element_view(project: Any, name: str, picked: list[int] | None = None,
     every, triangles, lines, remap = with_rows(rows, triangles, lines, field['triangles'],
                                                geometry.num_nodes)
     field['triangles'] = np.ascontiguousarray(remap[field['triangles']], np.uint32)
-    modal, source_modes = _source_modes(project, name, shapes)
+    modal, source_modes = _source_modes(project, name)
     if modal is not None:
         moved = translations(geometry, modal, modal.shape_matrix, every,
                              [source_modes[k] for k in picks])
@@ -315,8 +303,7 @@ def played_rows(project: Any, name: str, basis: str, played: list[int]) -> list[
     """The set's mode for each mode of `basis` a clip plays (`played`, from 0),
     in that order; ValueError when the set was not read from `basis` or does
     not hold one of them."""
-    shapes = project[name]
-    modal, picks = _source_modes(project, name, shapes)
+    modal, picks = _source_modes(project, name)
     source = ((getattr(project, 'provenance', {}) or {}).get(name) or {}).get('source')
     if modal is None or source != basis:
         said = f'from {source}' if source else 'from no shape set still in the project'

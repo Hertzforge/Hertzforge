@@ -26,6 +26,8 @@ export const KIND_COLORS: Record<string, string> = {
 	multiple_coherence: '#bcbd22',
 	shape_set: '#d94f8a',
 	element_shape_set: '#a0306b',
+	element_stress: '#a0306b',
+	stress_comparison: '#a0306b',
 	channel_table: '#4bb3fd',
 	report: '#d2c14e',
 	photos: '#b07d62',
@@ -85,6 +87,8 @@ export const KIND_ORDER = [
 	'multiple_coherence',
 	'shape_set',
 	'element_shape_set',
+	'element_stress',
+	'stress_comparison',
 	'matched_modes',
 	'predictions',
 	'run_log_extract',
@@ -271,6 +275,10 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 		rect(12, 14, 40, 36, c, 4, null, 2) +
 		line([32, 14], [32, 50], c, 4) +
 		line([12, 32], [52, 32], c, 4),
+	// one element of a model, solid: its stress as one number
+	element_stress: (c) => rect(12, 14, 40, 36, c, 4, null, 2) + rect(12, 14, 20, 18, c, 0, 1) + line([32, 14], [32, 50], c, 4) + line([12, 32], [52, 32], c, 4),
+	// one model's elements over another's
+	stress_comparison: (c) => rect(8, 8, 32, 28, c, 4, null, 2) + rect(24, 28, 32, 28, c, 0, 1, 2),
 	matched_modes: (c) => {
 		let out = '';
 		for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out += rect(12 + j * 14, 12 + i * 14, 11, 11, c, 0, 70 / 255);

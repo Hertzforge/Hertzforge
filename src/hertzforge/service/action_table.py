@@ -31,6 +31,8 @@ JOINT: dict[tuple[str, str], tuple[str, ...]] = {
     ('geometry', 'time_history'): ('Animate',),
     ('geometry', 'time_comparison'): ('Map',),
     ('geometry', 'psd'): ('Animate',),
+    ('element_stress', 'geometry'): ('Map',),
+    ('geometry', 'stress_comparison'): ('Map',),
     ('geometry', 'specification'): ('Animate',),
     ('frf', 'geometry'): ('Animate',),
     ('shape_set', 'shape_set'): ('MAC',),
@@ -48,6 +50,9 @@ STACKED = frozenset(('time_history', 'frf', 'coherence', 'multiple_coherence', '
 
 #: objects with nothing of their own to draw (`show._alone`'s last answers)
 NO_VIEW = frozenset(('report', 'run_log_extract', 'predictions'))
+
+#: objects drawn as one value on each element of their model
+STRESSES = ('element_stress', 'stress_comparison')
 
 _HISTORY = ('time_history',)
 _RECORDS = ('time_history', 'spectrum', 'frf', 'psd', 'coherence', 'multiple_coherence', 'srs',
@@ -94,6 +99,9 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'expand_modes': (('shape_set',), "It needs a model's shape set to expand through"),
     'synthesize_modal_frfs': (('shape_set',), 'It needs real modes'),
     'element_shapes': (('shape_set',), 'It needs real modes on a model with a group of solids'),
+    'compute_element_stress': (('element_shape_set',),
+                               'Nothing says which modes it was read from: read it again'),
+    'compare_element_stresses': (('element_stress',), ''),
     'overload_check': (_HISTORY, 'No linked channel table gives its ranges'),
 }
 
@@ -181,6 +189,9 @@ WHOLE = {
     'project.add_matches': 'it is sent the squares picked on the MAC, named by their modes',
     'project.place': 'it moves the object itself',
     'project.set_role': 'it gives the object itself a role',
+    'project.compute_element_stress': 'every mode and every cross term of the density moves '
+                                      'each element',
+    'project.compare_element_stresses': 'its elements are not picked in the tree',
     'project.merge': 'it joins whole objects into one',
     'project.convert_to_specification': 'it changes the object itself into a specification',
     'project.convert_to_psd': 'it changes the object itself into a PSD',
@@ -377,7 +388,8 @@ WHEN: dict[str, tuple[str, Callable[[Any, str], str]]] = {
 #: why the core (`Project.selection_verbs`) turns down a pair, where the verb's own reason
 #: in `VERB_WHEN` does not cover it
 PAIR_WHY = {'project.compute_modal_responses': 'It needs a force channel and real shapes',
-            'project.export_state_space': 'It needs real shapes with a mass unit and a drive point'}
+            'project.export_state_space': 'It needs real shapes with a mass unit and a drive point',
+            'project.compute_element_stress': 'It needs a CPSD of forces or modal displacements'}
 
 
 def _will_not_take(project: Any, op: Operation, fill: dict[str, str]) -> str:
@@ -457,6 +469,8 @@ def defaults(project: Any, kinds: list[str], names: list[str],
             return ['Animate' if names and _on_geometry(project, names[0]) else 'Table']
         if kind == 'element_shape_set':
             return ['Animate'] if names and _on_geometry(project, names[0]) else []
+        if kind in STRESSES:
+            return ['Map'] if names and _on_geometry(project, names[0]) else []
         if kind in ('channel_table', 'matched_modes'):
             return ['Table']
         if kind == 'time_comparison':

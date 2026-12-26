@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7 or 8   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8 or 9   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -38,7 +38,9 @@ element shape set (`element_shapes/`, below) with its stress stored, which
 is read and no longer written. Schema 7 adds the time comparison (`time_comparison/`, below),
 and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
-stamped 8.
+stamped 8. Schema 9 adds the element stress (`element_stress/`, below) and
+the comparison of two (`stress_comparison/`, below), and only a file holding
+one of them is stamped 9.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -66,7 +68,8 @@ every earlier file starts with the first release that is not an alpha.
 A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
-`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `element_shapes/` or `scan/`. The loader recognizes the file by
+`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `element_shapes/`,
+`element_stress/`, `stress_comparison/` or `scan/`. The loader recognizes the file by
 the group it finds.
 
 A breakpoint table file is a single-object file too, holding one of a
@@ -403,6 +406,49 @@ The stress is worked out when it is asked for: lame times the sum of the
 three normal strains, plus twice shear times each normal strain; shear
 times each shear strain. A schema 6 or 7 file stores `strain` and `stress`
 and no elasticity. Its elasticity is found from the two when it is opened.
+
+## `element_stress/`
+
+Each element's rms von Mises stress under a random response, summed over a
+band.
+
+    attributes
+      band        float64 (2,), the band summed over, Hz
+      comment     one line, what it was read from
+      source      optional, 'SIM' when the response came from a simulated
+                  run
+    datasets
+      element     (elements,) integer, the element ids
+      xyz         float64 (elements, 3), each element's centroid
+      volume      float64 (elements,), each element's volume
+      rms         float64 (elements,), the rms von Mises stress, Pa
+
+The centroid and the volume say which element each value belongs to, so two
+stresses read on two models that hold one component can be compared though
+their elements are numbered otherwise.
+
+## `stress_comparison/`
+
+One element stress over another, the test over the field, on the elements
+both hold.
+
+    attributes
+      tolerance_db   the ratio, up or down, that counts as agreement
+      error_db       the RMS of the ratio weighted by volume, dB
+      mean_db        its mean weighted by volume, dB
+      within         the share of the volume within the tolerance, 0 to 1
+      judged         how many elements the scores cover
+      unmatched      integer (2,), how many of the test's elements, and of
+                     the field's, the other does not hold
+      source         optional, 'SIM' when either stress has it
+    datasets
+      element        (matched,) integer, the test's element ids
+      field_element  (matched,) integer, the field's
+      xyz            float64 (matched, 3), the elements' centroids
+      volume         float64 (matched,), the elements' volumes
+      test, field    float64 (matched,), the two rms stresses, Pa
+      ratio_db       float64 (matched,), 20 log10(test / field), NaN where
+                     the element was not judged
 
 ## `channel_table/`
 
