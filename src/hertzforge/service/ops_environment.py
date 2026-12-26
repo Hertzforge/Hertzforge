@@ -193,6 +193,8 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     request sent (`Resolved.given`), and `reads` the objects it reads, by the param
     that names them. They are hashed before the body runs, and an issued derivation is refused
     before it, so a refused step leaves nothing behind."""
+    from .ops_specify_tailor import keeps_notches  # it reads this module
+
     step = Step()
     name = params.get('derivation') or ''
     if not name:
@@ -223,8 +225,10 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                       'replaces_step', {'step': again + 1, 'operation': op_id, 'title': title,
                                         'reads': of})
     aside = None if again is None else MadeAgain(project, name, again, read, held)
+    kept_notches = keeps_notches(project, op_id, [each['name'] for each in read])
     with nullcontext() if aside is None else aside.running():
         yield step
+    kept_notches(step.produced)
     for each in read:
         if each['name'] in step.models:
             each.update({'class': 'model', 'predicted': True})
@@ -776,6 +780,9 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     hand, and by whom, and stands in for no operation's own; the workspace's operations record
     themselves, so nobody records one of those by hand. With `run` the operation named is run
     now with the parameters given, and what it makes is what the step made."""
+    from .exports import named_in
+    from .ops_specify_tailor import keeps_notches  # they read this module
+
     given, note = _in_si(project, params['operation'].strip(), _json(params['params'], 'params'))
     said = _json(params['chosen'], 'chosen')
     agent = acting.agent()
@@ -790,8 +797,12 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
         said = {}
     reads: list[Any] = _named(project, params['reads'])
     produced = _named(project, params['produced'])
+    # what it was given to work on is not always what the step says it read
+    kept_notches = keeps_notches(project, params['operation'].strip(), [
+        *reads, *produced, *(named_in(project, given) if params['run'] else ())])
     if params['run']:
         reads, produced = _run_for(project, params, given, reads)
+    kept_notches(produced)
     with core_refusals():
         try:
             project.append_step(params['derivation'], params['stage'], params['operation'], given,

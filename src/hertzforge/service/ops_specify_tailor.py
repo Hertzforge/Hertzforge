@@ -690,11 +690,24 @@ def _outside(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch
         if notches or acting.agent() is not None else []
     agent = acting.agent()
     if agent is not None and being_replayed() is None:
-        undone = _undone(project, params, notches)
-        if undone:
-            raise refused(f'{undone}. That is for a person to loosen; agent "{agent}" may add to it '
-                          'or deepen it inside the policy', 'person_only')
+        if undone := _undone(project, params, notches):
+            raise _a_persons_to_loosen(undone, agent)
     return outside
+
+
+def _a_persons_to_loosen(undone: str, agent: str) -> ProtocolError:
+    """The refusal of what would take from a notch or a limit a person set, whatever operation
+    was to do it. `undone` says what of it, and at what frequency or gauge."""
+    return refused(f'{undone}. That is for a person to loosen; agent "{agent}" may add to it or '
+                   'deepen it inside the policy. Tell the person: what you want loosened and why, '
+                   f'and that they do it with {_op_title(NOTCHES)} or on the specification',
+                   'person_only')
+
+
+def _set_by_a_person(record: DerivationRecord, step: Mapping[str, Any]) -> bool:
+    """Whether a step is a notching a person did, approved or issued."""
+    return step['operation'] == NOTCHES and (record.frozen or any(
+        who['by'] == 'person' or who.get('approved_by') for who in step['chosen'].values()))
 
 
 def _persons_notching(project: Any, name: str) -> tuple[DerivationRecord, Mapping[str, Any]] | None:
@@ -706,9 +719,7 @@ def _persons_notching(project: Any, name: str) -> tuple[DerivationRecord, Mappin
              for k, record in enumerate(project.values()) if isinstance(record, DerivationRecord)
              and record.aliases.get(record.environment, record.environment) == life
              and record.event_now(record.event) == mine.event_now(mine.event)
-             for j, step in enumerate(record.steps) if step['operation'] == NOTCHES
-             and (record.frozen or any(who['by'] == 'person' or who.get('approved_by')
-                                       for who in step['chosen'].values()))]
+             for j, step in enumerate(record.steps) if _set_by_a_person(record, step)]
     return max(found, key=lambda each: each[:3])[3:] if found else None
 
 
@@ -725,11 +736,10 @@ def _undone(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch]
     for gauge, value in theirs.items():
         if gauge not in mine or mine[gauge] > value * (1.0 + tl.ROUNDING):
             return f'a person set the limit {digits(value)} at {gauge}'
-    was, made = (next((project.get(record.aliases.get(entry['name'], entry['name']))
-                       for entry in step[key] if entry.get('param', 'specification')
-                       == 'specification'), None) for key in ('reads', 'produced'))
-    if not isinstance(was, Psd) or not isinstance(made, Psd):
-        return ''
+    was, made = _notched_from(project, record, step)
+    if was is None or made is None:
+        # with either gone, how deep theirs is cannot be read, so nothing says this is as deep
+        return 'a person notched the specification, and what they notched is not in the project'
     spec = project[params['specification']]
     out = tl.notched(spec, notches)
     lines = np.unique(np.concatenate([each.abscissa for each in (was, made, spec, out)]))
@@ -742,6 +752,123 @@ def _undone(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch]
     at = int(np.argmax(short))
     return ('' if short[at] <= tl.SAME_DB else
             f'a person lowered the specification at {hertz(lines[at])} by {short[at]:.2f} dB more')
+
+
+def _notched_from(project: Any, record: DerivationRecord, step: Mapping[str, Any]
+                  ) -> tuple[Psd | None, Psd | None]:
+    """The specification a notching read and the one it made, each as it is now; None for one the
+    project does not have."""
+    held = (next((project.get(record.aliases.get(entry['name'], entry['name']))
+                  for entry in step[key] if entry.get('param', 'specification')
+                  == 'specification'), None) for key in ('reads', 'produced'))
+    was, made = (each if isinstance(each, Psd) else None for each in held)
+    return was, made
+
+
+def _notched_by_a_person(project: Any, sha256: str
+                         ) -> tuple[DerivationRecord, Mapping[str, Any]] | None:
+    """The last notching of a person's that the object of this content comes of, by the steps of
+    every derivation, with the record it is in. None for one that comes of none."""
+    records = [each for each in project.values() if isinstance(each, DerivationRecord)]
+    steps = [(record, step) for record in records for step in record.steps]
+    of, found = {sha256}, []
+    grew = True
+    while grew:
+        grew = False
+        for record, step in steps:
+            if not of & {entry['sha256'] for entry in step['produced']}:
+                continue
+            if _set_by_a_person(record, step):
+                if not any(step is each for _record, each in found):
+                    found.append((record, step))
+                continue                                # what it was notched from is not notched
+            new = {entry['sha256'] for entry in step['reads']} - of
+            of |= new
+            grew = grew or bool(new)
+    return max(found, key=lambda each: each[1]['at']) if found else None
+
+
+def keeps_notches(project: Any, op_id: str, names: Sequence[str]
+                  ) -> Callable[[Sequence[str]], None]:
+    """Asked before a step that reads the objects `names`: what to call with the names of what it
+    made, which refuses an agent a specification that takes from a notch or a limit a person set.
+
+    Any operation a derivation records is asked (`ops_environment.step_of`), since a level a
+    person lowered can be raised by typing it, by a margin or by a fit as well as by a notch. The
+    steps of a tailoring ask for themselves (`_outside`), with the notches they are about to make.
+    What a person set and has since loosened is held to where they left it."""
+    agent = acting.agent()
+    if agent is None or being_replayed() is not None or op_id in (*STEPS, *BESIDE):
+        return lambda _made: None
+    held = []
+    for name in dict.fromkeys(names):
+        if not isinstance(project.get(name), Psd):
+            continue
+        notching = _notched_by_a_person(project, content_hash(project[name]))
+        if notching is not None:
+            # as it stands now: an edit in place writes over it
+            held.append((*notching, copy.deepcopy(project[name])))
+
+    def made(products: Sequence[str]) -> None:
+        for record, step, before in held:
+            for name in products:
+                if isinstance(out := project.get(name), Psd):
+                    if undone := _raised(project, record, step, before, out):
+                        raise _a_persons_to_loosen(undone, agent)
+    return made
+
+
+def _raised(project: Any, record: DerivationRecord, step: Mapping[str, Any], before: Psd,
+            out: Psd) -> str:
+    """What `out`, made from `before`, takes from a notching of a person's, in words: a gauge
+    taken further over a limit they set, or a level raised where they lowered it."""
+    limits = _limits(step['params'].get('limits', ''))
+    model = next((project.get(record.aliases.get(entry['name'], entry['name']))
+                  for entry in step['reads'] if entry.get('param') == 'article_model'), None)
+    if limits and isinstance(model, ArticleModel):
+        then, now = (_over_limits(model, step['params'], limits, each) for each in (before, out))
+        for gauge, value in limits.items():
+            if now.get(gauge, 0.0) > max(then.get(gauge, 0.0), 1.0) * 10.0 ** (tl.SAME_DB / 10.0):
+                return (f'a person set the limit {digits(value)} at {gauge}, and this takes the '
+                        f'response there {10.0 * np.log10(now[gauge]):.2f} dB over it')
+    was, theirs = _notched_from(project, record, step)
+    lines = np.unique(np.concatenate([each.abscissa for each in (was, theirs, before, out)
+                                      if each is not None]))
+    raised = tl.depth_ratio(out, before, lines)
+    if not len(raised):
+        return 'a person notched the specification, and this has none of its channels to compare'
+    # where they lowered it, by what they made or by what it is now; everywhere, where what they
+    # notched is gone and nothing says where that was
+    lowered = np.ones(len(lines), dtype=bool) if was is None else np.zeros(len(lines), dtype=bool)
+    least = 10.0 ** (tl.SAME_DB / 10.0)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        for each in (theirs, before) if was is not None else ():
+            ratio = np.empty((0,)) if each is None else tl.depth_ratio(was, each, lines)
+            if len(ratio):
+                lowered |= np.any(ratio > least, axis=0)
+        up = 10.0 * np.log10(np.max(np.where(np.isfinite(raised), raised, 1.0), axis=0))
+    up = np.where(lowered, up, 0.0)
+    at = int(np.argmax(up))
+    return ('' if up[at] <= tl.SAME_DB else
+            f'a person lowered the specification at {hertz(lines[at])}, and this raises it there '
+            f'by {up[at]:.2f} dB')
+
+
+def _over_limits(model: ArticleModel, params: Mapping[str, Any], limits: Mapping[str, float],
+                 spec: Psd) -> dict[str, float]:
+    """{gauge: the most its response to `spec` is of its limit, as a ratio of densities}; empty
+    where the model predicts none, and the levels alone are then compared."""
+    try:
+        predicted = tl.predict(model, tc.controlled(spec, _names_typed(params.get('controls', ''))),
+                               model.level(_level({'level': -1, **params})))
+        held = tl.response_limits(model, predicted, limits)
+    except ValueError:
+        return {}
+    with np.errstate(invalid='ignore', divide='ignore'):
+        over = {predicted.rows[row]: predicted.asd[:, row] / values
+                for row, (values, _whose) in held.items()}
+    return {gauge: float(np.max(each[np.isfinite(each)], initial=0.0))
+            for gauge, each in over.items()}
 
 
 # ---- the model ------------------------------------------------------------------------------
