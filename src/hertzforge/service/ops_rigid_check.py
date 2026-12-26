@@ -36,8 +36,7 @@ from .protocol import core_refusals
 
 OP = 'project.rigid_body_check'
 
-GEOMETRY = Param('geometry', 'Geometry (blank: the one it is drawn on)', 'enum', default='',
-                 options_from='objects:geometry')
+GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
 LOW = Param('low', 'Band from (0: no lower edge)', 'number', default=0.0, unit='Hz', min=0.0)
 HIGH = Param('high', 'Band to (0 with from 0: chosen)', 'number', default=0.0, unit='Hz',
              min=0.0)
@@ -206,9 +205,9 @@ def rigid_body_check(project: Any, params: dict[str, Any]) -> list[dict]:
     band = None if not params['low'] and not params['high'] else (params['low'], params['high'])
     with core_refusals():
         check = project.rigid_body_check(
-            name, params['geometry'] or None, band=band,
+            name, params['geometry'], band=band,
             records=picked_records(project, name, params['records']))
-    on = params['geometry'] or project.geometry_for(name)[0]
+    on = params['geometry']
     scored = check.scored
     judged = [one for one in scored if not one.reason]
     wrong = [one for one in judged if one.off]

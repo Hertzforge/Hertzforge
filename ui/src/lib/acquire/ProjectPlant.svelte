@@ -64,23 +64,23 @@
 	</div>
 	<div class="fields">
 		<div class="one">
-			<label for="plant-source" class="lbl">Shape Set</label>
+			<label for="plant-source" class="lbl">Shape set</label>
 			<select id="plant-source" class="field" value={chosenSource} onchange={(e) => (source = e.currentTarget.value)} disabled={!sets.length} data-testid="plant-source">
 				{#each sets as name (name)}<option value={name}>{name}</option>{/each}
 			</select>
 		</div>
 		<div class="one">
-			<label for="plant-table" class="lbl">Channel Table</label>
+			<label for="plant-table" class="lbl">Channel table</label>
 			<select id="plant-table" class="field" value={chosenTable} onchange={(e) => (table = e.currentTarget.value)} disabled={!tables.length} data-testid="plant-table">
 				{#each tables as name (name)}<option value={name}>{name}</option>{/each}
 			</select>
 		</div>
 		<div class="one">
-			<label for="plant-force" class="lbl">Force per Volt of Drive [{forceUnit}]</label>
+			<label for="plant-force" class="lbl">Force per volt of drive ({forceUnit})</label>
 			<input id="plant-force" class="field" type="number" min="0" step="any" bind:value={force} data-testid="plant-force" />
 		</div>
 		<div class="one">
-			<label for="plant-maximum" class="lbl">Highest Mode Kept [Hz] (blank keeps every mode)</label>
+			<label for="plant-maximum" class="lbl">Highest mode kept, Hz (blank: every mode)</label>
 			<input id="plant-maximum" class="field" type="number" min="0" step="100" bind:value={maximum} data-testid="plant-maximum" />
 		</div>
 	</div>
@@ -95,7 +95,7 @@
 		<div class="aq-actions">
 			{#if why}<span class="aq-muted aq-small">{why}</span>{/if}
 			{#if canClaim && !acq.locked}<button class="btn sm" data-testid="plant-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>{/if}
-			<button class="btn primary sm" data-testid="plant-use" disabled={!!why || acq.busy !== null} onclick={use}>{acq.busy === 'Use Plant' ? 'Building…' : 'Use This Plant'}</button>
+			<button class="btn primary sm" data-testid="plant-use" disabled={!!why || acq.busy !== null} onclick={use}>{acq.busy === 'Use Plant' ? 'Building' : 'Use This Plant'}</button>
 		</div>
 	</div>
 	{#if acq.simSpeed !== null}

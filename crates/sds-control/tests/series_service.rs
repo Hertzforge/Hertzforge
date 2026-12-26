@@ -746,16 +746,18 @@ async fn under_way(b: &Bench, c: &mut Client) {
     sign(c, &s, untouched).await;
 }
 
-/// A series' folder once the service has written the last of it: the status says a series
-/// rests a moment before that.
-async fn written(folder: &Path) -> Opened {
-    for _ in 0..100 {
-        if let Ok(o) = SeriesRecord::look(folder) {
-            return o;
+/// A series' folder once the service has written the last of it. The status says that a series
+/// rests a moment before that, and takes no word to put it down until then.
+async fn written(c: &mut Client, folder: &Path) -> Opened {
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let s = c.ok("series.status", json!({})).await;
+        if s["takes"].as_array().unwrap().iter().any(|t| t == "unload") {
+            return SeriesRecord::look(folder).unwrap_or_else(|e| panic!("{e:?}"));
         }
+        assert!(std::time::Instant::now() < until, "{s}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    SeriesRecord::look(folder).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 async fn entries(c: &mut Client) -> Vec<Value> {
@@ -868,7 +870,7 @@ async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signatu
 
     // The same is in its folder, and the folder reads back whole.
     let folder = b.folder(&s);
-    let opened = written(&folder).await;
+    let opened = written(&mut c, &folder).await;
     assert_eq!(opened.prepared, b.prepared());
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     let lines: Vec<Value> = text
@@ -1382,7 +1384,10 @@ async fn a_check_ended_in_its_burst_is_not_a_check_that_read_nothing() {
         b.fault = Some(Arc::default());
         let (mut c, _a) = b.service(9).await;
         under_way(&b, &mut c).await;
-        run_until(&mut c, "a burst", |d| d["model"]["playing"].is_object()).await;
+        // Once some of it has driven: one that is ended before that is no check, and is written
+        // nowhere.
+        let drove = |d: &Value| d["model"]["playing"]["seconds"].as_f64() > Some(0.0);
+        run_until(&mut c, "a burst that drives", drove).await;
         if name == "late" {
             let svc = b.svc.lock().unwrap().upgrade().unwrap();
             svc.set_series_check_limit(Duration::ZERO);
@@ -1785,7 +1790,7 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(stop["release"]["by"], PERSON, "{stop}");
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     assert_eq!(text.matches("\"kind\":\"resumed\"").count(), 1);
-    written(&folder).await;
+    written(&mut c, &folder).await;
 }
 
 /// A series stopped with its first run held at a check that read Changed. A release that stops
@@ -1852,12 +1857,29 @@ async fn lost_the_seat_while_it_waited() -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_asked_while_a_release_is_carried_out_wins() {
+    // On a computer held up the release can be over before the stop is asked. The stop must win
+    // then too, and only that is tried again.
+    for _ in 0..6 {
+        if stopped_while_it_was_released().await {
+            return;
+        }
+    }
+    panic!("the release was over before the stop, every time");
+}
+
+async fn stopped_while_it_was_released() -> bool {
     let (b, mut c, mut a) = held_at_a_change("race").await;
     let id = c.send("series.release", again()).await;
     stopping_the_run(&mut a).await;
     let s = a.ok("series.stop", json!({})).await;
     b.schema.assert_valid(&s, Some("seriesStatus"));
     let r = c.answer(id, LONG).await.unwrap();
+    if r["result"].is_object() {
+        let s = rests(&mut c).await;
+        assert_eq!(s["state"], "stopped", "{s}");
+        assert_eq!(s["stop"]["asked_by"], json!({"agent": AGENT}), "{s}");
+        return false;
+    }
     assert_eq!(r["error"]["reason"], "stopped_meanwhile", "{r}");
     let s = c.ok("series.status", json!({})).await;
     assert_eq!(s["state"], "stopped", "{s}");
@@ -1871,6 +1893,7 @@ async fn a_stop_asked_while_a_release_is_carried_out_wins() {
     assert_eq!(s["stop"]["step"], 3, "{s}");
     let e = a.refused("series.stop", json!({})).await;
     assert_eq!(e["reason"], "not_running", "{e}");
+    true
 }
 
 /// Stopping a held run does not answer its hold, and a series the service knows it would stop
@@ -2192,7 +2215,7 @@ async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until
     SeriesRecord::look(&in_test).unwrap_or_else(|e| panic!("{e:?}"));
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");
-    written(&folder).await;
+    written(&mut c, &folder).await;
     done.store(1, Ordering::SeqCst);
     let taken = copies.join().unwrap();
     assert!(taken >= 8, "{taken} stages");
@@ -2769,6 +2792,55 @@ async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_si
 
 /// The station faults with a test at full level: the drive is let go, the series says what
 /// happened and waits, and nothing plays until a person has let it check the article again.
+/// A number that turns into its neighbor and back for ever as it is written and read is taken as
+/// one of the two, whichever a file holds: it is what is signed, and what a restart reads back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reference_with_a_number_that_never_settles_is_signed_and_read_back_the_same() {
+    let b = Bench::new("neighbors", &["step"]).await;
+    let mut series = b.given();
+    let text = std::fs::read_to_string(b.prepared().join("revisions/1.json")).unwrap();
+    let mut revision: Value = serde_json::from_str(&text).unwrap();
+    // Between two gauges, at the first line. The files hold the digits themselves.
+    let mark = json!("the number");
+    series["tests"][0]["setup"]["reference"]["im"][1] = mark.clone();
+    revision["setup"]["reference"]["im"][1] = mark.clone();
+    let hold = |number: &str| {
+        for (name, v) in [("series.json", &series), ("revisions/1.json", &revision)] {
+            let text = v.to_string().replace(&mark.to_string(), number);
+            assert!(text.contains(number), "{name}");
+            std::fs::write(b.prepared().join(name), text).unwrap();
+        }
+    };
+    let (mut c, a) = b.service(9).await;
+    hold("-2.391738419532595e-9");
+    let one = b.load(&mut c).await;
+    hold("-2.3917384195325952e-9");
+    let s = b.load(&mut c).await;
+    assert!(one["digest"].is_string(), "{one}");
+    assert_eq!(s["digest"], one["digest"]);
+    assert_eq!(s["to_sign"]["digest"], one["to_sign"]["digest"]);
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    let second = s["to_sign"]["digest"].clone();
+    assert!(
+        second.is_string() && second != one["to_sign"]["digest"],
+        "{s}"
+    );
+    let folder = b.folder(&s);
+    written(&mut c, &folder).await;
+    copy(&folder, &b.dir.join("series/restarted"));
+    drop((c, a));
+
+    let (mut c, _a) = b.service(9).await;
+    let s = c.ok("series.load", json!({"resume": "restarted"})).await;
+    assert_eq!(s["digest"], one["digest"], "{s}");
+    assert_eq!(s["to_sign"]["digest"], second, "{s}");
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(&mut c, &s, untouched).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_station_fault_during_a_test_stops_the_series_for_a_person() {
     let mut b = Bench::new("fault", &["step"]).await;

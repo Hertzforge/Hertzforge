@@ -422,7 +422,7 @@
 	}
 	.title {
 		margin: 0;
-		font-size: var(--fs-2);
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 	.stage {
@@ -430,7 +430,7 @@
 		flex: 1 1 auto;
 		min-height: 260px;
 		overflow: hidden;
-		border-radius: var(--radius);
+		border-radius: var(--radius-md);
 		background: var(--bg-2);
 	}
 	.canvas {
@@ -475,11 +475,11 @@
 		left: 0;
 		top: 0;
 		padding: 2px 6px;
-		font-size: var(--fs-0);
+		font-size: var(--text-2xs);
 		color: var(--text-1);
 		background: var(--bg-1);
 		border: 1px solid var(--line-1);
-		border-radius: var(--radius);
+		border-radius: var(--radius-md);
 		pointer-events: none;
 		white-space: nowrap;
 	}
@@ -495,7 +495,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
-		font-size: var(--fs-0);
+		font-size: var(--text-2xs);
 		color: var(--text-2);
 	}
 	.legend .bar {

@@ -8,6 +8,7 @@
 	 * plots shade their abort zones. A row with no number draws no bar and keeps its name and its note.
 	 */
 	import type { BarsView } from '$lib/protocol/types';
+	import { titled } from './format';
 	import { barSpan, barsAxis, barsSummary, barText, place } from './bars';
 
 	interface Props {
@@ -30,7 +31,7 @@
 	const plotW = $derived(Math.max(40, width - left - RIGHT));
 	const height = $derived(TOP + BOTTOM + view.labels.length * ROW);
 	const x = (v: number) => place(axis, left, plotW, v);
-	const unit = $derived(view.value.unit ? ` (${view.value.unit})` : '');
+	const valueTitle = $derived(titled(view.value.label, view.value.unit));
 </script>
 
 <div class="bars" data-testid="view-bars">
@@ -42,7 +43,7 @@
 	</p>
 	<div class="plot" bind:clientWidth={width}>
 		{#if width > 0}
-			<svg {width} {height} role="img" aria-label={`${view.title}: ${view.value.label}${unit}, one bar a row`}>
+			<svg {width} {height} role="img" aria-label={`${view.title}: ${valueTitle}, one bar a row`}>
 				{#if view.over !== null && view.over !== undefined && view.over < axis.hi}
 					<rect class="beyond over" x={x(view.over)} y={TOP} width={left + plotW - x(view.over)} height={view.labels.length * ROW} />
 				{/if}
@@ -72,7 +73,7 @@
 						{/if}
 					</g>
 				{/each}
-				<text class="axis-label" x={left + plotW / 2} y={height - 4} text-anchor="middle">{view.value.label}{unit}</text>
+				<text class="axis-label" x={left + plotW / 2} y={height - 4} text-anchor="middle">{valueTitle}</text>
 			</svg>
 		{/if}
 	</div>

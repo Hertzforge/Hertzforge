@@ -311,7 +311,7 @@ try {
 		sections.map((t) => t.toLowerCase()).join('|') === 'single output|mimo|specialized' &&
 			inGroup('single') === 'random,sine,mixed,shock,srs,twr' &&
 			inGroup('mimo') === 'mimo_random,mimo_shock,mimo_sine,mimo_mixed,mimo_twr' &&
-			inGroup('specialized') === 'recorder,explorer,playback,modal_test,series' &&
+			inGroup('specialized') === 'recorder,explorer,playback,modal_test,series,model_finder' &&
 			cards.every((c) => c.offered && !/\bcoming\b/i.test(c.text)),
 		`${sections.join(' | ')}: ${cards.map((c) => `${c.id} ${c.offered ? 'offered' : 'coming'}`).join(', ')}`
 	);
@@ -328,7 +328,7 @@ try {
 	const across = await focused();
 	await a.keyboard.press('ArrowLeft');
 	const back = await focused();
-	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'series' && atHome === 'random' && across === 'mimo_random' && back === 'twr', `End ${atEnd}, Home ${atHome}, right of TWR ${across}, back ${back}`);
+	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'model_finder' && atHome === 'random' && across === 'mimo_random' && back === 'twr', `End ${atEnd}, Home ${atHome}, right of TWR ${across}, back ${back}`);
 	await shot(a, '00-test-type-chooser');
 
 	// The workspace rail minimizes, giving the workspace the width, and stays so across a reload.
@@ -578,7 +578,6 @@ try {
 	check('pages: renamed, and a new one with a plot of its own, in the page tabs', pagesNow.join('|') === 'Control|Limits|All Inputs|Drive Detail', pagesNow.join(', '));
 	await shot(a, '05d-new-page-with-a-plot');
 	await pageMenu(a, 'page-remove');
-	await tid(a, 'page-remove-yes').click();
 	await until(a, 'the page removed', async (p) => (await pageNames(p)).length === 3);
 	await choosePage(a, 'Control');
 	check('the page removed; the run carries on', (await stateOf(a)) === 'running' && (await serviceCall(servicePort, 'random.state')).run_id === runId);

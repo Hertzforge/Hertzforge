@@ -122,19 +122,19 @@
 			<h2 class="eyebrow" id="sim-flags-title">Simulation</h2>
 			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The plant is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
 			<button class="btn primary sm" data-testid="sim-flag" disabled={!pickedWords.length} title={pickedWords.length ? `Flag ${pickedWords.join(', ')}` : 'Pick a shape set, a channel table or a specification in the tree.'} onclick={flagPicked}>Flag Picked</button>
-			<button class="btn ghost sm" data-testid="sim-clear" disabled={!anyFlagged} onclick={() => send({ ...flags, plant: null, table: null, specification: null })}>Clear Flags</button>
+			{#if anyFlagged}<button class="btn ghost sm" data-testid="sim-clear" onclick={() => send({ ...flags, plant: null, table: null, specification: null })}>Clear Flags</button>{/if}
 			<label class="check">
 				<input type="checkbox" data-testid="sim-softening" checked={!!flags.softening} onchange={(e) => send({ ...flags, softening: e.currentTarget.checked ? SOFTENING : null })} />
-				<span>Softening Modes</span>
+				<span>Softening modes</span>
 			</label>
 			{#if flags.softening}
 				{@const softening = flags.softening}
 				<label class="fld">
-					<span>Largest Frequency Drop [%]</span>
+					<span>Largest frequency drop (%)</span>
 					<input class="field" type="number" min="1" max="90" step="1" data-testid="sim-softening-percent" value={softening.percent} onchange={(e) => send({ ...flags, softening: { ...softening, percent: numberIn(e.currentTarget, softening.percent) } })} />
 				</label>
 				<label class="fld">
-					<span>Modes That Soften Are Above [Hz]</span>
+					<span>Modes that soften are above (Hz)</span>
 					<input class="field" type="number" min="1" step="1" data-testid="sim-softening-above" value={softening.above} onchange={(e) => send({ ...flags, softening: { ...softening, above: numberIn(e.currentTarget, softening.above) } })} />
 				</label>
 				<p class="muted">A mode's frequency falls as it responds: by about half the largest drop at the specification's full level, and hardly at all 20 dB below it. Rigid-body modes do not soften: for a structure on soft supports, give a frequency above them.</p>
@@ -233,30 +233,30 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
-		font-size: var(--fs-sm, 12px);
+		font-size: var(--text-xs);
 	}
 
 	.check {
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
-		font-size: var(--fs-sm, 12px);
+		font-size: var(--text-xs);
 	}
 
 	.muted {
-		color: var(--fg-3);
-		font-size: var(--fs-sm, 12px);
+		color: var(--text-3);
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
 	.said {
 		margin: 0;
-		font-size: var(--fs-sm, 12px);
+		font-size: var(--text-xs);
 		overflow-wrap: anywhere;
 	}
 
 	.problem {
-		color: var(--warn, #d9a441);
+		color: var(--amber-2);
 	}
 
 	.frame {

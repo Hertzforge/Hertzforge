@@ -49,6 +49,11 @@ def state():
 
 
 def shown(state, *objects, records=None, prefs=None, validate=None):
+    """What the selection draws; the modal FRFs' own shape set is picked with them unless
+    another is, since the response is computed through it."""
+    if 'Modal FRFs' in objects and not {'Modes', 'Other Modes', 'No Set'} & set(objects):
+        objects = (*objects, 'Modes')
+    objects = tuple(name for name in objects if name != 'No Set')
     out = projects.show(state, {'objects': list(objects), 'records': records or {},
                                 'part': None, **({'prefs': prefs} if prefs else {})})
     if validate:
@@ -129,13 +134,19 @@ def test_several_force_references_offer_the_drive(state, validate):
         shown(state, 'Modal FRFs', 'Two', 'Plate', prefs={'drive': 5})
 
 
+def test_without_their_shape_set_nothing_is_computed(state):
+    lacking = shown(state, 'Modal FRFs', 'Force', 'Plate', 'No Set')
+    assert not any(view.get('modes') for view in lacking['views'])
+    assert 'select their shape set' in lacking['note'] and lacking['offers']['drives'] == []
+
+
 def test_without_a_force_it_says_what_is_missing(state):
     alone = shown(state, 'Modal FRFs', 'Plate')
     assert 'select a channel table with a force reference too' in alone['note']
     assert alone['offers']['drives'] == []
     quiet = shown(state, 'Modal FRFs', 'Quiet', 'Plate')
     assert 'Quiet has no reference channel measuring force' in quiet['note']
-    assert not any(view['view'] == 'shape3d' and view.get('modes') for view in quiet['views'])
+    assert 'the response to a force' not in quiet['note']
 
 
 def test_a_shape_set_selected_with_them_has_to_be_theirs(state, validate):
@@ -200,7 +211,7 @@ def test_the_force_arrow_is_placed_from_the_tables_own_geometry(state, validate)
     project.link('Sparse', 'Linked')
     try:
         for drive, node in (('101Z+', 505), ('7Z+', 303)):
-            out = shown(state, 'Modal FRFs', 'Linked', 'Plate', prefs={'drive': drive},
+            out = shown(state, 'Modal FRFs', 'Linked', 'Plate', 'Sparse', prefs={'drive': drive},
                         validate=validate)
             stage = out['views'][0]
             arrows = stage['arrows']
@@ -213,7 +224,7 @@ def test_the_force_arrow_is_placed_from_the_tables_own_geometry(state, validate)
             assert 'the force is not drawn' not in out['note']
         # the same shape as the force put straight on the model's own node
         direct = shown(state, 'Modal FRFs', 'Two', 'Plate', prefs={'drive': '505Z+'})
-        linked = shown(state, 'Modal FRFs', 'Linked', 'Plate', prefs={'drive': '101Z+'})
+        linked = shown(state, 'Modal FRFs', 'Linked', 'Plate', 'Sparse', prefs={'drive': '101Z+'})
         assert np.allclose(direct['views'][0]['modes'][0]['shape'],
                            linked['views'][0]['modes'][0]['shape'], atol=1e-6)
     finally:
@@ -241,7 +252,7 @@ def test_the_arrow_points_along_the_tables_nodes_own_system(state):
     project.add('Pushed', table)
     project.link('On End', 'Pushed')
     try:
-        out = shown(state, 'Modal FRFs', 'Pushed', 'Plate')
+        out = shown(state, 'Modal FRFs', 'Pushed', 'Plate', 'On End')
         arrows = out['views'][0]['arrows']
         assert arrows['labels'] == ['9X+'] and list(arrows['axes']) == [0]
         assert np.asarray(arrows['directions'])[0] == pytest.approx([0, 0, 1], abs=1e-6)

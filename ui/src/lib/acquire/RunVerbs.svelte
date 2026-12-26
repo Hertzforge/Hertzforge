@@ -275,26 +275,6 @@
 		border-color: var(--amber-line);
 	}
 
-	/* The same color wherever Abort is, in the header and on every test's own screen. */
-	.abort {
-		font-weight: var(--weight-strong);
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
-		border: 2px solid var(--amber-1);
-	}
-
-	/* The strongest button there is: filled, in the ink its key is written in. */
-	.abort:not(.off) {
-		color: var(--abort-ink);
-		background: var(--status-fail-fill);
-		border-color: var(--status-fail-fill);
-	}
-
-	.abort:hover:not(.off) {
-		background: var(--amber-1) !important;
-		border-color: var(--amber-1) !important;
-	}
-
 	.abort kbd {
 		margin-left: 4px;
 		color: inherit;
@@ -347,7 +327,6 @@
 
 	/* A Run card: the verbs large and stacked, Stop and Abort side by side across the bottom. */
 	.actions.card {
-		--abort-ink: var(--status-fail-text);
 		flex-direction: column;
 		flex-wrap: nowrap;
 		align-items: stretch;

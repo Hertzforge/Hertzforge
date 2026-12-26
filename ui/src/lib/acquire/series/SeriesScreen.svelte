@@ -480,12 +480,6 @@
 		border-color: var(--amber-line);
 	}
 
-	.abort {
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
-		border-color: var(--status-fail-fill);
-	}
-
 	.btn.off {
 		opacity: 0.5;
 		cursor: default;

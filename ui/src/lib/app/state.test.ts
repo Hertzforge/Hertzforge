@@ -6,7 +6,7 @@ import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
 import { abortAny } from '$lib/app/liveRun';
-import type { ActionColumn, ActionRow, OperationDescriptor, ParamDescriptor, ProjectSummary, View } from '$lib/protocol/types';
+import type { ActionTable, ActionRow, OperationDescriptor, ParamDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
 // `$effect` in Analyze.svelte would run it again: what it does given the state is proved here,
@@ -58,7 +58,7 @@ function make() {
 			if (params.op === editSolid.id && !params.params?.length) throw new RequestError('refused', 'type what changes', method);
 			return { views: [{ view: 'reading', title: params.preview ? 'PREVIEW' : 'REAL', rows: [] }], project: params.preview ? undefined : summary };
 		}
-		if (method === 'project.actions') return { table: { columns: [{ kinds: ['geometry'], current: true, rows: [] }] } };
+		if (method === 'project.actions') return { table: { kinds: ['geometry'], rows: [], more: [] } };
 		if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 		return {};
 	});
@@ -69,7 +69,7 @@ function make() {
 }
 
 const row = (op: OperationDescriptor) => ({ id: op.id, verb: op.title, kind: 'run', ready: true, fill: { geometry: 'G' } }) as unknown as ActionRow;
-const column = { kinds: ['geometry'], current: true, rows: [] } as unknown as ActionColumn;
+const bare: ActionTable = { kinds: ['geometry'], rows: [], more: [] };
 const said = (a: ReturnType<typeof make>['a']) => (a.reading?.views[0] as { title?: string } | undefined)?.title;
 const rest = () => vi.advanceTimersByTimeAsync(400);
 
@@ -163,7 +163,7 @@ describe('an action that runs on a click', () => {
 		app.catalog = { operations: [strain] } as never;
 		// element groups picked beside the shape set make it an action on that part too
 		const picked = { id: strain.id, verb: strain.title, kind: 'run', ready: true, instant: true, part: true, fill: { source: 'H', groups: '2, 5', modes: '1' }, omit: ['groups', 'modes'] } as unknown as ActionRow;
-		await a.perform(picked, column);
+		await a.perform(picked);
 		await vi.waitFor(() => expect(runs.length).toBe(1));
 		expect(runs[0]).toMatchObject({ op: strain.id, params: { source: 'H', groups: '2, 5', modes: '1' } });
 		expect(a.formOpen).toBe(false);
@@ -176,7 +176,7 @@ describe('a form that previews', () => {
 
 	it('draws what it would do once the typing rests', async () => {
 		const { a } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		expect(a.reading?.title).toBe('Add Block, preview');
@@ -185,7 +185,7 @@ describe('a form that previews', () => {
 
 	it('runs nothing once the form is closed, whatever the selection does', async () => {
 		const { app, a, runs } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		a.closeForm();
@@ -206,8 +206,8 @@ describe('a form that previews', () => {
 		let offered = true;
 		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
 		stub.request = async (method, params) =>
-			method === 'project.actions' ? { table: { columns: [{ ...column, rows: offered ? [row(addBlock)] : [] }] } } : answer(method, params);
-		await a.perform(row(addBlock), column);
+			method === 'project.actions' ? { table: { ...bare, rows: offered ? [row(addBlock)] : [] } } : answer(method, params);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		const drawn = a.reading;
@@ -235,7 +235,7 @@ describe('a form that previews', () => {
 		stub.request = async (method, params) => {
 			if (method !== 'project.actions') return answer(method, params);
 			const part = (params as unknown as { part: { id: number; ids?: number[] } | null }).part;
-			return { table: { columns: [{ ...column, rows: takes ? [planRow(part ? (part.ids ?? [part.id]).join(', ') : '')] : [] }] } };
+			return { table: { ...bare, rows: takes ? [planRow(part ? (part.ids ?? [part.id]).join(', ') : '')] : [] } };
 		};
 		const pick = async (act: () => void) => {
 			act();
@@ -243,7 +243,7 @@ describe('a form that previews', () => {
 			await vi.advanceTimersByTimeAsync(0);
 		};
 		await pick(() => app.project.clickObject('H', ['G', 'H']));
-		await a.perform(planRow(''), column);
+		await a.perform(planRow(''));
 		a.openForm();
 		await pick(() => app.project.clickPart('G', 'group', 2, { toggle: true }));
 		expect(app.project.selection.objects).toEqual(['G', 'H']);
@@ -259,7 +259,7 @@ describe('a form that previews', () => {
 
 	it('Back takes a preview off the stage', async () => {
 		const { a } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		a.closeForm();
@@ -269,7 +269,7 @@ describe('a form that previews', () => {
 
 	it('Back leaves a reading that ran', async () => {
 		const { a } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		await a.run();
 		expect(said(a)).toBe('REAL');
 		a.closeForm();
@@ -278,7 +278,7 @@ describe('a form that previews', () => {
 
 	it('Back before the typing rests: nothing goes out', async () => {
 		const { a, runs } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await vi.advanceTimersByTimeAsync(50);
 		a.closeForm();
@@ -289,11 +289,11 @@ describe('a form that previews', () => {
 
 	it('opened again, it draws again', async () => {
 		const { a } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		a.closeForm();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		expect(said(a)).toBe('PREVIEW');
@@ -301,7 +301,7 @@ describe('a form that previews', () => {
 
 	it('a Run inside the debounce is not overwritten by its own preview', async () => {
 		const { a, runs } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		a.values = { ...a.values, [addBlock.id]: { ...a.currentValues, x: 5 } };
@@ -316,7 +316,7 @@ describe('a form that previews', () => {
 
 	it('opening a form that waits for typing says nothing', async () => {
 		const { a, runs } = make();
-		await a.perform(row(editSolid), column);
+		await a.perform(row(editSolid));
 		a.followPreview();
 		await rest();
 		expect(runs.length).toBe(1);
@@ -327,7 +327,7 @@ describe('a form that previews', () => {
 	it('nor does the row filling in the part picked in the tree count as typing', async () => {
 		const { a } = make();
 		const picked = { ...row(editSolid), fill: { geometry: 'G', solid: '2' } } as ActionRow;
-		await a.perform(picked, column);
+		await a.perform(picked);
 		expect(a.currentValues.solid).toBe(2);
 		a.followPreview();
 		await rest();
@@ -336,7 +336,7 @@ describe('a form that previews', () => {
 
 	it('what was typed being refused says why, and takes the last preview down', async () => {
 		const { a, answers } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		a.followPreview();
 		await rest();
 		expect(said(a)).toBe('PREVIEW');
@@ -352,7 +352,7 @@ describe('a form that previews', () => {
 describe('a drag in a reading', () => {
 	it('refused, draws the same views anew, so the handle goes back to where it is', async () => {
 		const { a, answers } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		await a.run();
 		const before = a.reading!.views[0];
 		answers.refuse = 'not there';
@@ -367,7 +367,7 @@ describe('a row picked in a reading\'s table', () => {
 	it('leaves the form holding what the answered 3-D view says is picked, so a field changed next keeps it', async () => {
 		// Rigid Body Check: a channel picked in the scores, then Color by changed, still draws that channel
 		const { app, a } = make();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		await a.run();
 		const stub = app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> };
 		stub.request = async (_method, params) => ({
@@ -397,7 +397,7 @@ describe('a span dragged on a preview', () => {
 	async function opened() {
 		const made = make();
 		made.app.catalog = { operations: [addBlock, editSolid, inferGeometry] } as never;
-		await made.a.perform(row(inferGeometry), column);
+		await made.a.perform(row(inferGeometry));
 		await made.a.run(true);
 		return made;
 	}
@@ -452,7 +452,7 @@ describe('a span of another operation dragged on a reading', () => {
 	async function shown() {
 		const made = make();
 		made.app.catalog = { operations: [addBlock, editSolid, shocks] } as never;
-		await made.a.perform({ ...row(shocks), live: true, shows: true } as ActionRow, column);
+		await made.a.perform({ ...row(shocks), live: true, shows: true } as ActionRow);
 		return made;
 	}
 
@@ -508,13 +508,13 @@ describe('a form with a Preview button', () => {
 
 	it('does not ask the go-ahead param', async () => {
 		const { a } = withMesh();
-		await a.perform(row(meshSolids), column);
+		await a.perform(row(meshSolids));
 		expect(a.formParams.map((p) => p.name)).toEqual(['size']);
 	});
 
 	it('Preview sends it false and Apply sends it true', async () => {
 		const { a, runs } = withMesh();
-		await a.perform(row(meshSolids), column);
+		await a.perform(row(meshSolids));
 		await a.run(true);
 		expect(runs.at(-1)?.params?.keep).toBe(false);
 		expect(a.reading?.title).toBe('Mesh Solids, preview');
@@ -527,29 +527,43 @@ describe('a form with a Preview button', () => {
 		const fitSensors = { ...meshSolids, id: 'project.create_sensors', title: 'Fit Sensors', opens_previewed: true, params: [geometry, { name: 'keep', label: 'Create', type: 'boolean', default: false }] } as unknown as OperationDescriptor;
 		const { a, runs, app } = withMesh();
 		app.catalog = { operations: [addBlock, meshSolids, fitSensors] } as never;
-		await a.perform(row(fitSensors), column);
+		await a.perform(row(fitSensors));
 		expect(a.formOpen).toBe(true);
 		expect(runs.map((r) => [r.op, r.params?.keep])).toEqual([['project.create_sensors', false]]);
 		expect(a.reading?.title).toBe('Fit Sensors, preview');
 		// it asks nothing, so there is nothing a Preview button would draw differently
 		expect(a.previewButton).toBe(false);
 		a.closeForm();
-		await a.perform(row(meshSolids), column);
+		await a.perform(row(meshSolids));
 		expect(runs.length).toBe(1);
 		expect(a.previewButton).toBe(true);
 		a.closeForm();
 		// one that opens on its preview and has a setting has the button, to draw it again
 		const inferGeometry = { ...fitSensors, id: 'project.geometry_from_motion', title: 'Infer Geometry', params: [...fitSensors.params, { name: 'mirror', label: 'The other mirror image', type: 'boolean', default: false }] } as unknown as OperationDescriptor;
 		app.catalog = { operations: [addBlock, meshSolids, fitSensors, inferGeometry] } as never;
-		await a.perform(row(inferGeometry), column);
+		await a.perform(row(inferGeometry));
 		expect(a.formParams.map((p) => p.name)).toEqual(['mirror']);
 		expect(a.previewButton).toBe(true);
 		a.closeForm();
 	});
 
+	it('asks which selected object plays a part, and lists no other', async () => {
+		const { app, a } = withMesh();
+		const known = { name: 'known', label: 'Known geometry', type: 'enum', default: '', options_from: 'objects:geometry' };
+		const infer = { ...meshSolids, id: 'project.geometry_from_motion', title: 'Infer Geometry', params: [known] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [infer] } as never;
+		app.project.summary = { ...summary, objects: ['G', 'H'].map((name) => ({ ...summary.objects[0], name, kind: 'geometry' })) } as never;
+		app.project.selection = { ...app.project.selection, objects: ['G'] };
+		const filled = { ...row(infer), fill: { known: 'G' }, roles: ['known'] } as ActionRow;
+		await a.perform(filled);
+		expect(a.formOpen).toBe(true);
+		expect(a.formParams[0].options?.map((o) => o.value)).toEqual(['', 'G']);
+		a.closeForm();
+	});
+
 	it('Preview does nothing on a form without one', async () => {
 		const { a, runs } = withMesh();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		const before = runs.length;
 		await a.run(true);
 		expect(runs.length).toBe(before);
@@ -575,7 +589,7 @@ describe('a long operation', () => {
 			sent.push(method);
 			if (method === 'op.run') return new Promise((resolve) => (finish = resolve));
 			if (method === 'op.cancel') return Promise.resolve({ op: solve.id });
-			if (method === 'project.actions') return Promise.resolve({ table: { columns: [{ kinds: ['geometry'], current: true, rows: [] }] } });
+			if (method === 'project.actions') return Promise.resolve({ table: { kinds: ['geometry'], rows: [], more: [] } });
 			return Promise.resolve({});
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
@@ -588,7 +602,7 @@ describe('a long operation', () => {
 
 	it('follows its progress while it runs and forgets it after', async () => {
 		const { a, emit, finish } = slowly();
-		await a.perform(row(solve), column);
+		await a.perform(row(solve));
 		const running = a.run();
 		await Promise.resolve();
 		emit({ op: solve.id, done: 0, total: -1 });
@@ -604,7 +618,7 @@ describe('a long operation', () => {
 
 	it('Cancel asks the service once, and only while it runs', async () => {
 		const { a, sent, finish } = slowly();
-		await a.perform(row(solve), column);
+		await a.perform(row(solve));
 		await a.cancel();
 		expect(sent).not.toContain('op.cancel');
 		const running = a.run();
@@ -642,7 +656,7 @@ describe('a value typed into an open form', () => {
 			}
 			if (method === 'project.actions') {
 				const rows = [{ id: mesh.id, verb: 'Mesh', kind: 'run', ready: true, fill: { geometry: 'G', size: detected.size } }];
-				return { table: { columns: [{ kinds: ['geometry'], current: true, rows }] } };
+				return { table: { kinds: ['geometry'], rows, more: [] } };
 			}
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
@@ -659,7 +673,7 @@ describe('a value typed into an open form', () => {
 
 	it('stays through a Preview and the reload after it, and is what Apply sends', async () => {
 		const { a, runs, detected } = meshing();
-		await a.perform(opened(detected), column);
+		await a.perform(opened(detected));
 		expect(a.formOpen).toBe(true);
 		expect(a.currentValues.size).toBe(0.01);
 		a.values = { ...a.values, [mesh.id]: { ...a.currentValues, size: 0.005 } };
@@ -672,7 +686,7 @@ describe('a value typed into an open form', () => {
 
 	it('follows the selection when what it would be filled with changes', async () => {
 		const { a, detected } = meshing();
-		await a.perform(opened(detected), column);
+		await a.perform(opened(detected));
 		a.values = { ...a.values, [mesh.id]: { ...a.currentValues, size: 0.005 } };
 		detected.size = '0.02';
 		await a.loadActions();
@@ -704,7 +718,7 @@ describe('the Averaging form, another history picked', () => {
 		const request = vi.fn(async (method: string) => {
 			if (method === 'project.actions') {
 				const rows = [{ id: averaging.id, verb: 'Averaging', kind: 'run', ready: true, live: true, fill: { ...fills[picked] } }];
-				return { table: { columns: [{ kinds: ['time_history'], current: true, rows }] } };
+				return { table: { kinds: ['time_history'], rows, more: [] } };
 			}
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
@@ -714,7 +728,7 @@ describe('the Averaging form, another history picked', () => {
 		app.catalog = { operations: [averaging] } as never;
 		app.project.summary = histories;
 		const a = app.analyze;
-		await a.perform({ id: averaging.id, verb: 'Averaging', kind: 'run', ready: true, live: true, fill: { ...fills.X } } as unknown as ActionRow, column);
+		await a.perform({ id: averaging.id, verb: 'Averaging', kind: 'run', ready: true, live: true, fill: { ...fills.X } } as unknown as ActionRow);
 		expect(a.currentValues.frame_length).toBe(1024);
 		// a frame typed for X, which the form stores on X alone
 		a.values = { ...a.values, [averaging.id]: { ...a.currentValues, frame_length: 512 } };
@@ -782,7 +796,7 @@ describe('Defaults on an open form', () => {
 				runs.push(params);
 				return { views: [{ view: 'reading', title: 'r', rows: [] }] };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [] }] } };
+			if (method === 'project.actions') return { table: { kinds: ['time_history'], rows: [], more: [] } };
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
 		});
@@ -795,7 +809,7 @@ describe('Defaults on an open form', () => {
 
 	it('leaves the form on the several objects picked, and Preview reads them', async () => {
 		const { a, runs } = picked();
-		await a.perform(opened(infer, { fill: { source: 'Table X', more: 'Table Y\nTable Z' }, omit: ['source', 'more'] }), column);
+		await a.perform(opened(infer, { fill: { source: 'Table X', more: 'Table Y\nTable Z' }, omit: ['source', 'more'] }));
 		a.values = { ...a.values, [infer.id]: { ...a.currentValues, low: 40 } };
 		a.resetParams();
 		expect(a.currentValues).toEqual({ source: 'Table X', more: 'Table Y\nTable Z', low: 0, keep: false });
@@ -806,7 +820,7 @@ describe('Defaults on an open form', () => {
 	it('leaves the form on one object that is not the first of its kind, and on the records picked under it', async () => {
 		const { a } = picked();
 		// the row fills the edge too, which the form asks: that field goes back to the operation's default
-		await a.perform(opened(filter, { fill: { source: 'Table Y', records: '2-3', low: '10' }, omit: ['records'] }), column);
+		await a.perform(opened(filter, { fill: { source: 'Table Y', records: '2-3', low: '10' }, omit: ['records'] }));
 		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 10 });
 		a.resetParams();
 		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 1 });
@@ -815,12 +829,12 @@ describe('Defaults on an open form', () => {
 	it('holds a record its row offers by name, where the default is not one picked', async () => {
 		const { a } = picked();
 		const labels = { record: { '2': '2Z+', '3': '3Z+' } };
-		await a.perform(opened(wavelet, { fill: { history: 'Table Z', record: '3' }, labels }), column);
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z', record: '3' }, labels }));
 		a.values = { ...a.values, [wavelet.id]: { ...a.currentValues, per_octave: 24 } };
 		a.resetParams();
 		expect(a.currentValues).toEqual({ history: 'Table Z', record: 3, per_octave: 12 });
 		// with nothing filled for it, the first record offered
-		await a.perform(opened(wavelet, { fill: { history: 'Table Z' }, labels }), column);
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z' }, labels }));
 		a.resetParams();
 		expect(a.currentValues.record).toBe(2);
 	});
@@ -828,7 +842,7 @@ describe('Defaults on an open form', () => {
 	it('holds a format the object can be written in', async () => {
 		const { a } = picked();
 		const formats = [{ value: 'csv', label: 'CSV', suffix: '.csv' }];
-		await a.perform(opened(write, { fill: { object: 'Table Y' }, formats }), column);
+		await a.perform(opened(write, { fill: { object: 'Table Y' }, formats }));
 		expect(a.formOpen).toBe(true);
 		a.resetParams();
 		expect(a.currentValues).toEqual({ object: 'Table Y', format: 'csv', path: 'out' });
@@ -870,7 +884,7 @@ describe('a reading drawn as its form opens', () => {
 				runs.push(params);
 				return { views: [{ view: 'reading', title: `record ${params.params?.record}`, rows: [] }], project: held };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [opened()] }] } };
+			if (method === 'project.actions') return { table: { kinds: ['time_history'], rows: [opened()], more: [] } };
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
 		});
@@ -884,7 +898,7 @@ describe('a reading drawn as its form opens', () => {
 
 	it('is drawn as the form opens, with no Apply to press', async () => {
 		const { a, runs, opened } = reading();
-		await a.perform(opened(), column);
+		await a.perform(opened());
 		expect(a.formOpen).toBe(true);
 		expect(records(runs)).toEqual([1]);
 		expect(said(a)).toBe('record 1');
@@ -892,7 +906,7 @@ describe('a reading drawn as its form opens', () => {
 
 	it('asks the record by the names its row gives, valued as the record is typed', async () => {
 		const { a, opened } = reading();
-		await a.perform(opened(), column);
+		await a.perform(opened());
 		const record = a.formParams.find((p) => p.name === 'record');
 		expect(record?.type).toBe('enum');
 		expect(record?.options).toEqual([
@@ -904,7 +918,7 @@ describe('a reading drawn as its form opens', () => {
 
 	it('is drawn again when a change of picks fills it differently, and not when nothing changed', async () => {
 		const { a, runs, offer, opened } = reading();
-		await a.perform(opened(), column);
+		await a.perform(opened());
 		await a.loadActions();
 		expect(records(runs), 'the same picks run nothing again').toEqual([1]);
 		offer.fill = { history: 'T', record: '3' };
@@ -916,7 +930,7 @@ describe('a reading drawn as its form opens', () => {
 
 	it('gives way to a record still offered when the one it holds is no longer picked', async () => {
 		const { a, opened, offer } = reading();
-		await a.perform(opened(), column);
+		await a.perform(opened());
 		a.values = { ...a.values, [wavelet.id]: { ...a.currentValues, record: 2 } };
 		offer.labels = { '1': '1Z+', '3': '3Z+' };
 		await a.loadActions();
@@ -925,7 +939,7 @@ describe('a reading drawn as its form opens', () => {
 
 	it('keeps the reading when the 3D/2D toggle is set', async () => {
 		const { a, opened } = reading();
-		await a.perform(opened(), column);
+		await a.perform(opened());
 		a.setPref('flat', !a.prefs.flat);
 		expect(said(a)).toBe('record 1');
 		a.setPref('flat', !a.prefs.flat);
@@ -960,7 +974,7 @@ describe('a form that opens with its object', () => {
 				runs.push(params);
 				return { views: [{ view: 'reading', title: 'scores', rows: [] }], project: held };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_comparison'], current: true, rows: [row] }] } };
+			if (method === 'project.actions') return { table: { kinds: ['time_comparison'], rows: [row], more: [] } };
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
 		});
@@ -1060,7 +1074,7 @@ describe('the action pane, another object picked', () => {
 				runs.push(params);
 				return { views: [{ view: 'reading', title: `${params.op} ${JSON.stringify(params.params)}`, rows: [] }] };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: [], current: true, rows: offered() }] } };
+			if (method === 'project.actions') return { table: { kinds: [], rows: offered(), more: [] } };
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
 		});
@@ -1080,7 +1094,7 @@ describe('the action pane, another object picked', () => {
 		const m = modal();
 		await m.pick(['F', 'S']);
 		const row = m.offered()[0];
-		await m.a.perform(row, { ...column, rows: [row] } as ActionColumn);
+		await m.a.perform(row);
 		expect(m.a.formOpen).toBe(true);
 		expect(m.a.opId).toBe(indicator.id);
 		expect(m.a.readingId).toBe(indicator.id);
@@ -1093,7 +1107,7 @@ describe('the action pane, another object picked', () => {
 		expect(a.formOpen, 'the indicator form must not follow onto other FRFs').toBe(false);
 		expect(a.formRow).toBeNull();
 		expect(a.reading).toBeNull();
-		expect(a.actions?.table.columns[0].rows.map((r) => r.id)).toEqual([indicator.id]);
+		expect(a.actions?.table.rows.map((r) => r.id)).toEqual([indicator.id]);
 	});
 
 	it('returns to the table when an object is added to the picks or one is left out', async () => {
@@ -1130,7 +1144,7 @@ describe('the action pane, another object picked', () => {
 		const { app, a, offered } = modal();
 		app.project.selection = { objects: ['S'], records: {}, part: null, anchor: 'S' };
 		const reciprocal = { id: indicator.id, verb: 'Mode Indicator', kind: 'run', ready: true, live: true, shows: true, fill: { frf: 'F', shapes: 'S' }, picks: { F: [1, 3] } } as unknown as ActionRow;
-		await a.perform(reciprocal, { ...column, rows: [reciprocal] } as ActionColumn);
+		await a.perform(reciprocal);
 		expect(app.project.selection.objects).toEqual(['S', 'F']);
 		await a.showSelection();
 		expect(offered().map((r) => r.id)).toEqual([indicator.id]);
@@ -1174,7 +1188,7 @@ describe('a finished run opened in Analysis', () => {
 				const before = method === 'project.import' ? (app.project.summary?.objects ?? []) : [];
 				return { added: runObjects.map((o) => o.name), project: { ...summary, title: 'run', file: null, objects: [...before, ...runObjects] } };
 			}
-			if (method === 'project.actions') return { table: { columns: [] } };
+			if (method === 'project.actions') return { table: { kinds: [], rows: [], more: [] } };
 			return {};
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
@@ -1259,7 +1273,7 @@ describe('the force of a modal FRF response moved', () => {
 		const made = make();
 		const asked: { drive: string | null; line: number | null }[] = [];
 		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: { prefs?: { drive: string | null; line: number | null } }) => {
-			if (method !== 'project.show') return { table: { columns: [] } };
+			if (method !== 'project.show') return { table: { kinds: [], rows: [], more: [] } };
 			const prefs = params.prefs!;
 			asked.push({ drive: prefs.drive, line: prefs.line });
 			const frequency_hz = prefs.line ?? strongest[prefs.drive ?? '101Z+'];
@@ -1475,7 +1489,7 @@ describe('a projection, whose distance its row fills in', () => {
 
 	it('opens its form on the distance rather than running at once', async () => {
 		const { a, runs } = projecting();
-		await a.perform(filled, column);
+		await a.perform(filled);
 		expect(a.formOpen).toBe(true);
 		expect(runs).toHaveLength(0);
 		expect(a.currentValues.distance).toBe(2.5);
@@ -1484,10 +1498,10 @@ describe('a projection, whose distance its row fills in', () => {
 
 	it('shows the display unit when its geometries have units, and none when they have not', async () => {
 		const shown = projecting();
-		await shown.a.perform(filled, column);
+		await shown.a.perform(filled);
 		expect(shown.a.formParams[0].unit).toBe('mm');
 		const own = projecting(false);
-		await own.a.perform(filled, column);
+		await own.a.perform(filled);
 		expect(own.a.formParams[0].unit).toBeUndefined();
 	});
 });
@@ -1514,7 +1528,7 @@ describe('the display system changed', () => {
 				runs.push(params);
 				return { views: [{ view: 'reading', title: `${params.preview ? 'PREVIEW' : 'REAL'} in ${system}`, rows: [] }] };
 			}
-			return { table: { columns: [] } };
+			return { table: { kinds: [], rows: [], more: [] } };
 		});
 		made.app.project.selection = { objects: ['Test Modes', 'FEM Modes'], records: {} } as never;
 		return { ...made, shows, runs };
@@ -1539,7 +1553,7 @@ describe('the display system changed', () => {
 	it('keeps a reading that was applied, and draws a preview again', async () => {
 		const { app, a, runs } = unitsMade();
 		await app.units.sync();
-		await a.perform(row(addBlock), column);
+		await a.perform(row(addBlock));
 		await a.run();
 		await app.units.choose('in-slinch-lbf-s');
 		await rest();
@@ -1580,7 +1594,7 @@ describe("Add Node's coordinates, named by its placement system", () => {
 		made.app.catalog = { operations: [addNode] } as never;
 		made.app.project.summary = { ...summary, objects: [{ name: 'Model', kind: 'geometry', records: 0, groups: [], verbs: [], units_defined: true }] } as unknown as ProjectSummary;
 		made.app.units.length = { unit: 'in', to_m: 0.0254 } as never;
-		await made.a.perform(nodeRow, column);
+		await made.a.perform(nodeRow);
 		return made.a;
 	}
 
@@ -1635,7 +1649,7 @@ describe("Project's direction, worded by its row", () => {
 
 	it('names each way after the two sets, the one that cannot be made with why', async () => {
 		const { a } = directed();
-		await a.perform(row('reversed'), column);
+		await a.perform(row('reversed'));
 		const direction = a.formParams.find((p) => p.name === 'direction');
 		expect(direction?.options?.map((o) => o.label)).toEqual([labels.direction.named, 'Model onto Test']);
 		expect(a.currentValues.direction).toBe('reversed');
@@ -1645,7 +1659,7 @@ describe("Project's direction, worded by its row", () => {
 	it('offers only the ways its row names', async () => {
 		const { a } = directed();
 		const one = { ...row('named'), labels: { direction: { named: 'Test at the nodes of Model' } } } as unknown as ActionRow;
-		await a.perform(one, column);
+		await a.perform(one);
 		const direction = a.formParams.find((p) => p.name === 'direction');
 		expect(direction?.options?.map((o) => [o.value, o.label])).toEqual([['named', 'Test at the nodes of Model']]);
 	});
@@ -1654,7 +1668,7 @@ describe("Project's direction, worded by its row", () => {
 		vi.useFakeTimers();
 		try {
 			const { a, answers } = directed();
-			await a.perform(row('reversed'), column);
+			await a.perform(row('reversed'));
 			answers.refuse = 'Test cannot be projected onto Model: Test has 2 nodes measured in fewer than three directions';
 			a.values = { ...a.values, [project.id]: { ...a.currentValues, direction: 'named' } };
 			a.followPreview();
@@ -1667,7 +1681,7 @@ describe("Project's direction, worded by its row", () => {
 
 	it('asks which way when its row chose neither, and runs nothing until one is chosen', async () => {
 		const { a, runs } = directed();
-		await a.perform(row(''), column);
+		await a.perform(row(''));
 		expect(a.formOpen).toBe(true);
 		expect(a.errors.direction).toBe('Choose one of the options.');
 		await a.run();
@@ -1682,7 +1696,7 @@ describe('the quantity a picked object draws', () => {
 		const made = make();
 		const asked: (string | null)[] = [];
 		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: { prefs?: { quantity: string | null } }) => {
-			if (method !== 'project.show') return { table: { columns: [] } };
+			if (method !== 'project.show') return { table: { kinds: [], rows: [], more: [] } };
 			asked.push(params.prefs!.quantity);
 			return { title: 'shown', note: '', views: [] };
 		});
@@ -1809,7 +1823,7 @@ describe("the Truncation form, on the history's own plot", () => {
 				const draft = (params.prefs as { truncation: { start?: number; stop?: number } | null }).truncation;
 				return { title: 'shown', note: draft ? 'kept' : '', views: [{ view: 'waterfall', title: 'STAGE', ...(draft ? { regions: regions(draft) } : {}) }] };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [theRow] }] } };
+			if (method === 'project.actions') return { table: { kinds: ['time_history'], rows: [theRow], more: [] } };
 			return {};
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
@@ -1825,7 +1839,7 @@ describe("the Truncation form, on the history's own plot", () => {
 	async function opened() {
 		const m = made();
 		await m.a.showSelection();
-		await m.a.perform(theRow, column);
+		await m.a.perform(theRow);
 		m.a.followSource();
 		m.a.followSetting();
 		await rest();
@@ -1959,7 +1973,7 @@ describe('the Filter form, its pass band dragged on the plot', () => {
 				const given = params.params as { high: number; keep?: boolean };
 				return { views: views(given.high), project: params.preview ? undefined : { ...summary, objects: [{ name: 'Run', kind: 'time_history' }] } };
 			}
-			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [theRow] }] } };
+			if (method === 'project.actions') return { table: { kinds: ['time_history'], rows: [theRow], more: [] } };
 			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
 			return {};
 		});
@@ -1975,7 +1989,7 @@ describe('the Filter form, its pass band dragged on the plot', () => {
 	/** The form opened, its preview drawn once the debounce has run. */
 	async function opened() {
 		const m = made();
-		await m.a.perform(theRow, column);
+		await m.a.perform(theRow);
 		m.a.followPreview();
 		await rest();
 		return m;
@@ -2126,7 +2140,7 @@ describe('an act that only picks', () => {
 		const { app, a, runs } = make();
 		app.project.clickObject('G', ['G', 'H']);
 		const drive = { id: 'project.drive_points', verb: 'Drive Points', kind: 'run', ready: true, fill: { data: 'H' }, picks: { H: [0, 3] } } as unknown as ActionRow;
-		await a.perform(drive, column);
+		await a.perform(drive);
 		expect(app.project.selection.objects).toEqual(['G', 'H']);
 		expect(app.project.selection.records).toEqual({ H: [0, 3] });
 		expect(app.project.expanded.has('H')).toBe(true);
@@ -2159,7 +2173,7 @@ describe('an act that only picks', () => {
 			return answer;
 		});
 		const reciprocal = { id: pairs.id, verb: 'Reciprocal Pairs', kind: 'run', ready: true, live: true, shows: true, fill: { frf: 'F', records: '' }, picks: { F: [1, 4] } } as unknown as ActionRow;
-		await a.perform(reciprocal, column);
+		await a.perform(reciprocal);
 		expect(app.project.selection.records).toEqual({ F: [1, 4] });
 		expect(runs.map((sent) => sent.op)).toEqual([pairs.id]);
 		expect(said(a)).toBe('REAL');
@@ -2230,7 +2244,7 @@ describe('what the selection can take', () => {
 		const request = vi.fn(async (method: string) => {
 			if (method === 'project.actions') {
 				if (answers.refuse) throw new RequestError('internal', answers.refuse, method);
-				return { table: { columns: [{ kinds: ['geometry'], current: true, rows: [] }] } };
+				return { table: { kinds: ['geometry'], rows: [], more: [] } };
 			}
 			return {};
 		});
@@ -2248,7 +2262,7 @@ describe('what the selection can take', () => {
 		expect(a.actionsError).toBe(answers.refuse);
 		answers.refuse = '';
 		await a.loadActions();
-		expect(a.actions?.table.columns[0].current).toBe(true);
+		expect(a.actions?.table.kinds).toEqual(['geometry']);
 		expect(a.actionsError, 'an answer takes the reason down').toBeNull();
 	});
 });

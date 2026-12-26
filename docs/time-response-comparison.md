@@ -66,7 +66,7 @@ TRAC Overlay.
 
 ## In the app
 
-Pick the test's time history, then TRAC Overlay in the column beside the model's. A test and a
+Select the test's time history and the model's together, then TRAC Overlay. A test and a
 model exported one channel to a history, as some programs write a Universal file, are compared by
 their groups: an imported file's histories share a group named for the file. A group of time
 histories and nothing else is listed under a row of its own in the tree, with the group's name and
@@ -96,13 +96,12 @@ picked, so the views come up with their settings beside them; Back closes it unt
 is picked. TRAC start and TRAC end set the scoring
 window in seconds, kept on the comparison as they are typed or as the window's edges are dragged
 on the plot. Geometry correlation says how the scores are drawn on the geometry the comparison is
-linked with (Off, TRAC or sTRAC points, contour or smooth contour), and FEM overlay picks a finite
-element model to draw under them. A comparison linked with no geometry leaves those two settings
-off its form, and its summary says to link one.
+selected with (Off, TRAC or sTRAC points, contour or smooth contour). With no geometry selected the
+form leaves it off, and the summary says to select one.
 
 ## Scores on the geometry
 
-Link the comparison with the test's geometry and its reading opens with the scores drawn on it,
+Select the comparison and the test's geometry together and the reading opens with the scores drawn on it,
 titled with the average: each station a shaded ball at its node, the same size on screen at any zoom, colored by its TRAC from 0 to 1 on the
 app's color scale. A station with no score is gray, the picked station is drawn larger, and the
 note gives the mean over the stations scored and how many stations are not on the geometry. sTRAC
@@ -121,13 +120,12 @@ columns by dragging the one between the columns; a double click on a divider put
 their default sizes. The sizes are kept for the next time the comparison is picked. On a narrow
 frame the panes are stacked at fixed heights and the frame scrolls.
 
-A finite element model of the same structure, in the same frame, picked as FEM overlay, is drawn
+A finite element model of the same structure, in the same frame, selected with them, is drawn
 gray and see-through under the points. A contour colors the model instead: each of its nodes takes
 the score of the station nearest it, or, smoothed, an inverse-distance-squared mean of every
 station's score, which is a station's own score on top of it. The model is drawn see-through under
-the stations and the test geometry's lines. With no FEM overlay a contour is drawn on the test
-geometry itself, if it has faces. Picking the comparison and a geometry together draws the same
-scores with the Score Map.
+the stations and the test geometry's lines. With no model selected a contour is drawn on the test
+geometry itself, if it has faces.
 
 ## From a script
 

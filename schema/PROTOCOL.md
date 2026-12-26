@@ -1436,15 +1436,22 @@ listed under it: MAC, Animate Projection, Match Modes, Add Matches, Reduce
 (`project.project_onto_basis`, asking nothing) and Expand (`project.expand_modes`), which fits the
 set whose DOFs are matched with the other's modes. Expand is filled with the modes picked under each
 set, `modes` and `basis`, every one of a set picked whole; it opens on what it would add, shows it
-again as the picks change, and adds it on Apply. A shape set picked with a geometry it does not
-belong on is offered DOF Mapping too, the set's nodes matched to the geometry's, with Reduce under
-it, filled with the distance kept. Its view shows what Reduce would add, or why it cannot be made
+again as the picks change, and adds it on Apply. These all read where the two sets' nodes stand, so
+the geometries the sets are on are picked with them. A shape set picked with its own geometry and one it
+does not belong on is offered DOF Mapping too, the set's nodes matched to the other geometry's, with Reduce
+under it, filled with the distance kept. Its view shows what Reduce would add, or why it cannot be made
 and which shape set to pick the set with to expand it.
 
 **The actions a selection takes.** `project.actions`, with the same `objects` and `records`, answers
-for the action table beside the project tree, as `{"table":{"columns":[...]}}`. An operation is offered
-when the selected objects fill its object params: each object on a param that takes its kind (or whose
-verb applies to it), every object used and every required object param filled. With nothing selected, the first column is the project: the acts that take no object
+for the action table beside the project tree, as `{"table":{"kinds","rows","more","parts"?}}`: `kinds`
+is the kind of each object selected, in order. An action is offered
+when it uses every object selected and needs no other: each object on a param that takes its kind (or whose
+verb applies to it), and every required object param filled. An operation that also reads an object it
+does not name (the geometry a shape set is linked to, the table of a history's sensors) is offered once that object is
+selected too, and what it reads is checked against the link: a set linked to one geometry is not offered on
+another. No row names an object that is not selected. `more` lists the kinds that the project holds
+and that could be used with the selection, which the shell says in one line under the rows. With
+nothing selected, the rows are the project's: the acts that take no object
 and the project's files. `fill` is the params to set from the selection. An action runs on what is picked in the tree, so
 the params that number an object's channels, records or rows are filled from the picks under it and
 named in `omit`, which keeps them off the form: a list (`records`, `channels`, `rows`) as `'1-3, 7'`,
@@ -1456,16 +1463,16 @@ than one object has a list for each one it reads picks under: `<param>_records` 
 operation that reads an object whole whatever is picked under it says why in the service's own table
 (`action_table.WHOLE`, `WHOLE_OBJECTS`).
 
-The first column has `"current": true` and is the selection; each other column is the selection with one
-more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"fields"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
+A row is
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"roles"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"fields"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
-operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
+operation's) or another of a shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
 `self.`). A row that cannot run has `ready` false and a `reason` to show, including one whose operation
-would refuse what the selection holds, as far as that can be told with nothing typed. In the selection's column a row may be listed `under` another, by that row's id: the setting or the reading it works from (Compute PSDs under Averaging, Resample under Resample View, the breakpoint acts under Edit Spec), and the shell draws it under that row, which opens and closes. A row is put under another only while that other can run. A row with `open` shows what is under it to start with. Rows that go together and have no action to sit under are under a row of kind `group`, which is not an action and only opens; it stands where the first of its rows stood. They are `group.calculus` (Integrate, Differentiate), and with nothing selected `group.auto_compute` (the six computations by kind of test), `group.index`, `group.reports` and `group.new`. The acts every object has on itself and its group (Export, Units, Group Role, Name Group, Basis, Unlink, Recompute, Duplicate, Rename) are under `group.object`, the last row. A row without `modules` is
-offered in every module. In a combination column, `candidates` names the project's objects that
-complete the row, and a row with none is not ready. `part`, the part of a geometry picked in the tree
+would refuse what the selection holds, as far as that can be told with nothing typed. A row may be listed `under` another, by that row's id: the setting or the reading it works from (Compute PSDs under Averaging, Resample under Resample View, the breakpoint acts under Edit Spec), and the shell draws it under that row, which opens and closes. A row is put under another only while that other can run. A row with `open` shows what is under it to start with. Rows that go together and have no action to sit under are under a row of kind `group`, which is not an action and only opens; it stands where the first of its rows stood. They are `group.calculus` (Integrate, Differentiate), and with nothing selected `group.auto_compute` (the six computations by kind of test), `group.index`, `group.reports` and `group.new`. The acts every object has on itself and its group (Export, Units, Group Role, Name Group, Basis, Unlink, Recompute, Duplicate, Rename) are under `group.object`, the last row. A row without `modules` is
+offered in every module. `roles` names the object params the form still asks, because the objects selected could
+play more than one part (Infer Geometry takes a geometry as the known one, the shape, or both); its drop-downs offer the
+selected objects and blank, nothing else. `part`, the part of a geometry picked in the tree
 as `project.show` takes it, offers the operations on that part alone, each carrying `"part": true`,
 and none of the geometry's own: the shapes to build from on the Solids row, Edit and Add Group on
 an element family (the family filled in; its elements are added in Edit's Add mode), and on element groups what sets their
@@ -1478,18 +1485,17 @@ Instrumentation), filled into `groups`, blank for every group when none is picke
 `omit` either way. Plan Instrumentation's row has `reads`, `{"groups":["Beam (800 elements)"],"picked"}`,
 which its form shows in place of the field: the groups it would take, by name, and whether they were
 picked in the tree. Strain/Stress has no form: its row is `instant`, and `tip` is what to know before
-clicking it, shown on hover. With a part picked, the first column has `parts`, the part's kind
-once for each one picked, and the only other column is that part with one more of its kind (`parts`
-one longer): what two or more picked together offer (merging, aligning and mating element groups;
-combining solids), its `candidates` the ids of the geometry's other groups or standing solids. Picked
-together, those rows move to the first column. A row that acts on one part (Edit Solid) is not ready
+clicking it, shown on hover. With a part picked, `parts` is the part's kind
+once for each one picked. What takes two or more (merging, aligning and mating element groups;
+combining solids) is offered once they are picked together, and `more` names the part's kind while the
+geometry holds others. A row that acts on one part (Edit Solid) is not ready
 with several picked. A shape's Add on the Solids row has `"instant": true`: the shell runs it at once
 with its defaults and picks the new solid. New Geometry on the project row is instant too: it adds a
 geometry named Geometry (then Geometry (2) and on) in the display system's length unit, unless its
 `unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. Reciprocal Pairs on an FRF has `picks` too, the records measured both ways round (H_jk and H_kj) among those picked, and also `shows`: the shell picks them and goes on to draw its reading of them, each reverse following its first record. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
-it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A row with `"opens": true` is opened by the shell as soon as its object is picked alone, with no click, so its settings sit beside the views the selection draws (a time comparison's Scores); closed with Back, it stays closed until another selection is picked. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
+it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A row with `"opens": true` is opened by the shell as soon as its object is picked, alone or with its geometry, with no click, so its settings sit beside the views the selection draws (a time comparison's Scores); closed with Back, it stays closed until another selection is picked. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
 booleans and patterns. A solid added, edited or picked is drawn in the view's `bodies`, in its own
 color, with the gimbal (`gizmo`) on it. A row's `omit` names params its form leaves out, because the tree's picks fill them (above) or because they
 do not apply to what is picked: Set Properties on element groups with no shells is not asked for a

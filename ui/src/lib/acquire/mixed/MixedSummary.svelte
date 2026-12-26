@@ -79,7 +79,7 @@
 		{#if todo.length || mixed.model.missing}
 			<h3>Left to Fix</h3>
 			<ul>
-				{#if mixed.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('schedule')} data-testid="mixed-todo-model">Load the stored model</button></li>{/if}
+				{#if mixed.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('schedule')} data-testid="mixed-todo-model">Load the Stored Model</button></li>{/if}
 				{#each todo as s (s.id)}
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)} data-testid="mixed-todo-{s.id}">{s.label}: {mixed.counts[s.id].errors} {mixed.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>
 				{/each}

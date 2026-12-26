@@ -51,9 +51,9 @@
 
 	<div class="ready" data-testid="twr-ready" data-ready={todo.length === 0 && !twr.model.missing && !!dry}>
 		{#if todo.length || twr.model.missing}
-			<h3>To Fix</h3>
+			<h3>Left to Fix</h3>
 			<ul>
-				{#if twr.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('identification')} data-testid="twr-todo-model">Load the stored model</button></li>{/if}
+				{#if twr.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('identification')} data-testid="twr-todo-model">Load the Stored Model</button></li>{/if}
 				{#each todo as s (s.id)}
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)}>{s.label}: {twr.counts[s.id].errors} {twr.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>
 				{/each}

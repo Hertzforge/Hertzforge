@@ -43,6 +43,9 @@ async fn run() -> (Bench, PathBuf) {
     assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
     record_log(&end).await;
     let f = folder(&end);
+    // A disk nearly full turns the streams off, and the run goes on and says why.
+    let recording = &read_json(&f.join("run.json"))["recording"];
+    assert_eq!(recording["streams"], "on", "{recording}");
     (b, f)
 }
 

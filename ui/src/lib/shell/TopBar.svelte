@@ -83,7 +83,7 @@
 					<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
 					<span class="which">{app.tests.type(live ?? 'random')?.title}</span> {runState(away)}{#if level !== null}<span class="num lv">{db(level)}</span>{/if}
 				</button>
-				<button class="abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
+				<button class="btn abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
 			</span>
 		{/if}
 		{#if seriesAway}
@@ -302,11 +302,11 @@
 	}
 
 	.runpill .abort {
+		height: auto;
 		padding: 0 10px;
-		font-weight: var(--weight-strong);
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
+		font-size: inherit;
 		border: 0;
+		border-radius: 0;
 	}
 
 	@keyframes pulse {
