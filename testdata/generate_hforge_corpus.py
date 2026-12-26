@@ -20,7 +20,8 @@ free brick's two lowest elastic modes read as strain and stress. From
 schema 7 it also holds a time comparison of two small sets of time
 responses, with its pairs and scoring window. From schema 10 it also holds
 a service life with one event and a specification issued from it, with
-its derivation record. The run
+its derivation record. From schema 11 it also holds a region of two channels
+and a component, one of whose data sets says what stood in its place. The run
 log extract is
 taken from the frozen run log in `vdlog_corpus/` and stored as if the
 log sat beside the project file, so the file holds a relative path and
@@ -55,6 +56,7 @@ from hertzforge.core.sine import (
     SineTone,
 )
 from hertzforge.io.native import (
+    COMPONENT_SCHEMA,
     ELEMENT_SHAPES_SCHEMA,
     ENVIRONMENT_SCHEMA,
     RUN_RECORD_SCHEMA,
@@ -209,7 +211,21 @@ def build_project() -> hertzforge.Project:
         add_time_comparison(project)
     if SCHEMA_VERSION >= ENVIRONMENT_SCHEMA:
         add_environment(project)
+    if SCHEMA_VERSION >= COMPONENT_SCHEMA:
+        add_component(project)
     return project
+
+
+def add_component(project: hertzforge.Project) -> None:
+    """Schema 11 is the component and the region."""
+    from hertzforge.core.component import Component, Region
+
+    project.add('Interface', Region(['1Z+', '2Z+'], 'schema exercise'))
+    component = Component('Box', interface=[
+        {'label': 'Foot 1', 'xyz': [0.0, 0.0, 0.0]}, {'label': 'Foot 2', 'xyz': [0.1, 0.0, 0.0]}],
+        mass_kg=2.5)
+    component.state_stood('Environment', 'Cruise', 'Flight 1', 'mass_simulator')
+    project.add('Component', component)
 
 
 def add_environment(project: hertzforge.Project) -> None:

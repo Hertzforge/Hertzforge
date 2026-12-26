@@ -35,6 +35,7 @@ from .core.band_cover import MEAN_SQUARE as _FIELD_BAND_RULE
 from .core.calibration import CalibrationCheck
 from .core.canonical import text as file_text
 from .core.channel_table import ChannelTable
+from .core.component import Component, Region
 from .core.data import (
     SIM,
     DataArray,
@@ -112,7 +113,7 @@ TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spect
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
               RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
-              ArticleModel, TailoringPolicy, TestSeries, Report)
+              ArticleModel, TailoringPolicy, TestSeries, Component, Region, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -169,7 +170,7 @@ def describe(obj: Any) -> str:
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
     elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord, ArticleModel,
-                          TailoringPolicy, TestSeries)):
+                          TailoringPolicy, TestSeries, Component, Region)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -424,6 +425,8 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('article_model', 'article_models', ArticleModel),
     ('tailoring_policy', 'tailoring_policies', TailoringPolicy),
     ('test_series', 'all_test_series', TestSeries),
+    ('component', 'components', Component),
+    ('region', 'regions', Region),
     ('report', 'reports', Report),
 )
 
@@ -523,6 +526,10 @@ class Selection:
         tailoring_policies: list[TailoringPolicy]
         test_series: TestSeries
         all_test_series: list[TestSeries]
+        component: Component
+        components: list[Component]
+        region: Region
+        regions: list[Region]
         report: Report
         reports: list[Report]
 
@@ -716,6 +723,10 @@ class Project(dict):
         tailoring_policies: list[TailoringPolicy]
         test_series: TestSeries
         all_test_series: list[TestSeries]
+        component: Component
+        components: list[Component]
+        region: Region
+        regions: list[Region]
         report: Report
         reports: list[Report]
 
@@ -12461,10 +12472,46 @@ class Project(dict):
         """
         return self.add(name, Environment(title, notes))
 
+    def new_component(self, name: str = 'Component', **said: Any) -> str:
+        """Add what a specification is written for (`core.component.Component`).
+
+        Parameters
+        ----------
+        name : str, default 'Component'
+            What to call it in the project.
+        **said
+            As `Component` takes them.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Component(**said))
+
+    def new_region(self, name: str, channels: Iterable[str], notes: str = '') -> str:
+        """Add a named set of channels on the system (`core.component.Region`).
+
+        Parameters
+        ----------
+        name : str
+            What to call it in the project.
+        channels : iterable of str
+            The channels, each as a matrix names it.
+        notes : str, optional
+            Free text.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Region(channels, notes))
+
     def edit_event(self, environment: Any, event: str, **change: Any) -> str:
         """Change an event of an environment (`Environment.edit_event`), with
-        every derivation of that environment following a new name
-        (`DerivationRecord.rename_event`).
+        every derivation of that environment and every component that names
+        the event following a new name (`DerivationRecord.rename_event`).
 
         Parameters
         ----------
@@ -12486,6 +12533,8 @@ class Project(dict):
             if isinstance(record, DerivationRecord) \
                     and record.aliases.get(record.environment, record.environment) == name:
                 record.rename_event(event, called)
+            elif isinstance(record, Component):
+                record.rename_event(name, event, called)
         return called
 
     def add_source(self, environment: Any, event: str, source: Any, source_class: str,
@@ -12524,7 +12573,7 @@ class Project(dict):
         _name, held = self._of_kind(environment, Environment, 'an environment')
         source = self.name_of(source)
         if isinstance(self[source], (Environment, DerivationRecord, ArticleModel,
-                                     TailoringPolicy, TestSeries)):
+                                     TailoringPolicy, TestSeries, Component, Region)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
                         self._all_behind(source), by, unit, origin,
@@ -14571,7 +14620,7 @@ _JOURNALED_VERBS = (
     'transform_responses', 'follow_averaging',
     'convert_to_specification', 'convert_to_psd',
     'author_specification', 'scale_levels', 'derive_specification',
-    'new_environment', 'edit_event', 'add_source', 'take_changed_source',
+    'new_environment', 'new_component', 'new_region', 'edit_event', 'add_source', 'take_changed_source',
     'start_derivation', 'append_step', 'issue_derivation',
     'transform', 'expand', 'project_onto_basis', 'set_projection', 'expand_modes',
     'match_modes',

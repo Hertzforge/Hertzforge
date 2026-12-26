@@ -215,11 +215,11 @@ def _is(mark: str, entry: Mapping[str, Any]) -> bool | None:
 
 def _without_data(record: DerivationRecord, entry: Mapping[str, Any]) -> bool:
     """Whether what a step read holds no data, so that it is neither measured nor simulated: a
-    geometry, a channel table or a tailoring policy (`core.environment.holds_data`), by where its
-    fingerprint's values are."""
+    geometry, a channel table, a tailoring policy, a component or a region
+    (`core.environment.holds_data`), by where its fingerprint's values are."""
     held = (record.fingerprint(entry['name'], entry['sha256']) or {}).get('fields', {})
     return bool(held) and {re.split('[/@]', place)[0] for place in held if place[0] != '@'} <= {
-        'geometry', 'channel_table', 'tailoring_policy'}
+        'geometry', 'channel_table', 'tailoring_policy', 'component', 'region'}
 
 
 def _simulated(record: DerivationRecord, objects: Mapping[str, Any] | None) -> list[str]:
@@ -608,14 +608,15 @@ def _presets_labeled(step: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _no_data(record: DerivationRecord) -> dict[str, str]:
     """{name: what it is} of what the steps read that holds no data: a policy, a model of the test
-    article, a geometry or a channel table is counted as no source."""
+    article, a geometry, a channel table or a region is counted as no source."""
     out = {}
     for step in record.steps:
         for entry in step['reads']:
             held = (record.fingerprint(entry['name'], entry['sha256']) or {}).get('fields', {})
             of = {re.split('[/@]', place)[0] for place in held if place[0] != '@'}
             words = {'policy': 'tailoring policy', 'model': 'article model'}.get(entry.get('param'))
-            if words is None and of and of <= {'geometry', 'channel_table', 'tailoring_policy'}:
+            if words is None and of and of <= {
+                    'geometry', 'channel_table', 'tailoring_policy', 'component', 'region'}:
                 words = min(of).replace('_', ' ')
             if words:
                 out[entry['name']] = words

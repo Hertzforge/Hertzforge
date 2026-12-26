@@ -17,6 +17,7 @@ import pytest
 import run_folders
 import scipy.io
 import scipy.sparse
+import test_component
 import test_derivation_article_model
 import test_tailoring_policy
 from importer_files import OTHERS, TWO, WRITERS, history, project_file, rich_mat
@@ -24,6 +25,7 @@ from importer_files import OTHERS, TWO, WRITERS, history, project_file, rich_mat
 from hertzforge import Project, io
 from hertzforge.core import article_model, sensor_record, station_record, test_series
 from hertzforge.core.canonical import shared_digest
+from hertzforge.core.component import Component, Region
 from hertzforge.core.progress import Cancelled
 from hertzforge.core.report import Report
 from hertzforge.core.tailoring_policy import TailoringPolicy
@@ -370,7 +372,9 @@ FORMS = {
     'article model': (lambda: test_derivation_article_model.model().header, _model_again),
     'ledger': (lambda: test_derivation_article_model.model().ledger, _ledger),
     'test series': (lambda: _series().as_dict(), test_series.TestSeries.from_dict),
-    'policy': (lambda: test_tailoring_policy.whole().as_dict(), TailoringPolicy.from_dict)}
+    'policy': (lambda: test_tailoring_policy.whole().as_dict(), TailoringPolicy.from_dict),
+    'component': (lambda: test_component.component().as_dict(), Component.from_dict),
+    'region': (lambda: Region(['1X+', '2Z+'], 'The face').as_dict(), Region.from_dict)}
 
 
 @pytest.mark.parametrize('kind', FORMS)

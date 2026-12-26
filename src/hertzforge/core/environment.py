@@ -171,8 +171,9 @@ def content_hash(obj: Any) -> str:
 
 def holds_data(obj: Any) -> bool:
     """Whether an object can be measured or simulated at all: a geometry, a
-    channel table and a tailoring policy hold no data."""
-    return type(obj).__name__ not in ('Geometry', 'ChannelTable', 'TailoringPolicy')
+    channel table, a tailoring policy, a component and a region hold no data."""
+    return type(obj).__name__ not in ('Geometry', 'ChannelTable', 'TailoringPolicy', 'Component',
+                                      'Region')
 
 
 def stated_label(name: str, obj: Any, origin: str = '') -> str | None:

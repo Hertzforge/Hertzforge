@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -42,7 +42,9 @@ stamped 8. Schema 9 adds the article model (`article_model/`, below), and only
 a file holding one is stamped 9. Schema 10 adds the service life (`environment/`,
 below), the record of a derivation from one (`derivation/`, below), the
 tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
-and only a file holding one of them is stamped 10.
+and only a file holding one of them is stamped 10. Schema 11 adds the component
+(`component/`, below) and the region (`region/`), and only a file holding one
+of them is stamped 11.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -71,7 +73,7 @@ A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
 `predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
-`article_model/`, `tailoring_policy/`, `test_series/`, `element_shapes/` or
+`article_model/`, `tailoring_policy/`, `test_series/`, `component/`, `region/`, `element_shapes/` or
 `scan/`. The loader recognizes the file by
 the group it finds.
 
@@ -906,6 +908,31 @@ nothing is asked for), `revisions` (the hashes it was built from) and
 power law. `chosen` is every change made to the series, oldest first, each
 `operation`, `test` ('' for the series), `at` and `chosen`, `{name: who chose
 it}` as a derivation's step says it.
+
+## `component/`, `region/`
+
+    component/  dsets: held  UTF-8 string, JSON
+    region/     dsets: held  UTF-8 string, JSON
+
+A component, `{"format": "hertzforge-component/1", "title", "notes",
+"interface", "reference", "responses", "mass_kg", "stood"}`, is what a
+specification is written for. `interface` holds the points it is mounted at and
+`responses` those its own response is read at, each with a `label` and either
+`geometry` and `node`, or `xyz` in meters. `reference` is the point its motions are referred
+to, `[x, y, z]`, or null where nobody typed one: it is then the center of the
+interface points. `mass_kg` is null where the mass is not known. `stood` says
+what stood in its place when each data set was taken: `environment`, `event` and
+`source` name the data set, `sha256` is the content the environment held it by
+('' where that was not at hand), `stood` is `component`, `same_design`,
+`mass_simulator` or `nothing`, and `chosen` is who said so (`by`, `name`,
+`approved_by`, `at`). A data set with no entry is not stated, and no reader
+fills it in.
+
+A region, `{"format": "hertzforge-region/1", "channels", "notes"}`, is a named
+set of channels, each as a matrix names it ("12X+").
+
+A member this version does not know is refused by its name in either. `brought`
+is as in `test_series/`.
 
 ## Run Folders and Their Conversion
 
