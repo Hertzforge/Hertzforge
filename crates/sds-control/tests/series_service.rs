@@ -337,7 +337,6 @@ struct Bench {
     /// How long a check may take, when not the service's own time.
     check_limit: Option<Duration>,
     /// The last service, which this does not keep alive.
-    #[cfg(target_os = "macos")]
     svc: std::sync::Mutex<std::sync::Weak<Service>>,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
@@ -367,7 +366,6 @@ impl Bench {
             line: None,
             start_limit: None,
             check_limit: None,
-            #[cfg(target_os = "macos")]
             svc: std::sync::Mutex::default(),
             at: std::sync::Mutex::new(None),
         };
@@ -560,10 +558,7 @@ impl Bench {
         if let Some(most) = self.start_limit {
             svc.set_series_start_limit(most);
         }
-        #[cfg(target_os = "macos")]
-        {
-            *self.svc.lock().unwrap() = Arc::downgrade(&svc);
-        }
+        *self.svc.lock().unwrap() = Arc::downgrade(&svc);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let agents = listener.local_addr().unwrap();
         tokio::spawn(server::serve_as_agent(
@@ -1367,8 +1362,39 @@ async fn a_check_that_is_not_read_in_its_time_is_ended() {
     assert_eq!(s["stop"]["rule"], "before_failed", "{s}");
     let why = s["stop"]["why"][0].as_str().unwrap();
     assert!(why.contains("not read in the time it has"), "{why}");
+    println!("{why}");
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["state"], "finished", "{run}");
+}
+
+/// A burst that is ended before it is read is no reading: the series says why there is none and
+/// repeats nothing, as when the run ends before its burst.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_ended_in_its_burst_is_not_a_check_that_read_nothing() {
+    for (name, says) in [
+        ("late", "not read in the time it has"),
+        ("stopped", "before the check was read"),
+    ] {
+        let mut b = Bench::new(&format!("cut-{name}"), &["step"]).await;
+        b.fault = Some(Arc::default());
+        let (mut c, _a) = b.service(9).await;
+        under_way(&b, &mut c).await;
+        run_until(&mut c, "a burst", |d| d["model"]["playing"].is_object()).await;
+        if name == "late" {
+            let svc = b.svc.lock().unwrap().upgrade().unwrap();
+            svc.set_series_check_limit(Duration::ZERO);
+        } else {
+            c.ok("mimo_random.stop", json!({})).await;
+        }
+        let s = rests(&mut c).await;
+        let last = b.ledger().last().unwrap().clone();
+        assert_eq!(last["verdict"], "not_judged_burst", "it was cut: {last}");
+        assert_eq!(s["stop"]["rule"], "before_failed", "{name}: {s}");
+        assert!(s["stop"]["why"].to_string().contains(says), "{name}: {s}");
+        let made = entries(&mut c).await;
+        let again = made.iter().any(|e| e["rule"] == "before_burst_again");
+        assert!(!again, "{name}: {made:?}");
+    }
 }
 
 /// A run that would start higher than the checks allow is ended where it holds, before it leaves

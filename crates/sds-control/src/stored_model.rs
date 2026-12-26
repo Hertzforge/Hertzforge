@@ -1361,6 +1361,10 @@ impl Answered {
     }
 }
 
+/// The note of the entry of a burst that was ended before it was read, whatever ended it. Such
+/// an entry says what was driven. It is no reading.
+pub const CUT_SHORT: &str = "the burst was ended before it was read, so nothing is known from it";
+
 impl<B> ModelRun<B> {
     pub fn new(loaded: Arc<Loaded>) -> Self {
         let r = &loaded.request;
@@ -1840,7 +1844,6 @@ impl<B> ModelRun<B> {
         };
         self.last = Some((self.loaded.not_judged(Verdict::NotJudgedBurst), exposure));
         self.peaks = None;
-        let words = "the burst was ended before it was read, so nothing is known from it";
         let out = Outcome {
             kind: if after {
                 CheckKind::AfterTest
@@ -1848,7 +1851,7 @@ impl<B> ModelRun<B> {
                 CheckKind::BeforeTest
             },
             action: Action {
-                note: Some(words.into()),
+                note: Some(CUT_SHORT.into()),
                 ..action(ActionKind::Recorded)
             },
             repeat: false,

@@ -30,6 +30,7 @@ use crate::series::{
 use crate::series_parts::SeriesParts;
 use crate::series_record::{settled, Opened, SeriesRecord};
 use crate::session::ConnId;
+use crate::stored_model::CUT_SHORT;
 use hertzforge_article_model::ledger::{Entry, Ledger};
 use hertzforge_article_model::ArticleModel;
 use hertzforge_mimo_random::service::CHECK_BURST_S;
@@ -2720,7 +2721,7 @@ impl Service {
         stop: &mut watch::Receiver<bool>,
     ) -> Result<(Entry, Value), NoCheck> {
         let mut asked = false;
-        let until = Instant::now() + self.series_check_limit();
+        let from = Instant::now();
         // Since when it holds for something other than this check.
         let mut rests: Option<Instant> = None;
         // Why the run was ended from here.
@@ -2737,17 +2738,25 @@ impl Service {
                 ));
             }
             let model = &st["model"];
-            // A reading that was taken comes first, whatever ended the run since.
+            // A reading that was taken comes first, whatever ended the run since. A burst that
+            // was ended before it was read is written as a check too and is no reading: what
+            // ended the run is said then, as when it ends before its burst.
             if let Some(c) = model["checks"].as_array().and_then(|c| c.get(held.taken)) {
-                self.series_hold_run(Some(Held {
-                    taken: held.taken + 1,
-                    live: ending.is_none(),
-                    ..held.clone()
-                }));
-                if c["kind"] != kind {
-                    return Err(format!("The run answered a check of kind {}.", c["kind"]).into());
+                let entry = ledger_entry(&st, c).await;
+                let cut = |e: &Entry| e.action.note.as_deref() == Some(CUT_SHORT);
+                if !entry.as_ref().is_ok_and(cut) {
+                    self.series_hold_run(Some(Held {
+                        taken: held.taken + 1,
+                        live: ending.is_none(),
+                        ..held.clone()
+                    }));
+                    if c["kind"] != kind {
+                        return Err(
+                            format!("The run answered a check of kind {}.", c["kind"]).into()
+                        );
+                    }
+                    return Ok((entry?, check_shown(&st, c)));
                 }
-                return Ok((ledger_entry(&st, c).await?, check_shown(&st, c)));
             }
             if st["end"].is_object() || st["state"] == "finished" {
                 self.series_run_over(&held.run_id);
@@ -2773,7 +2782,9 @@ impl Service {
                 Some(Some(
                     "The run's identification did not pass its gates.".to_owned(),
                 ))
-            } else if now >= until || rests.is_some_and(|t| now >= t + ENDS) {
+            } else if now >= from + self.series_check_limit()
+                || rests.is_some_and(|t| now >= t + ENDS)
+            {
                 Some(Some(format!(
                     "The check was not read in the time it has: its run was {}, and it was ended.",
                     st["phase"].as_str().unwrap_or("?").replace('_', " ")
