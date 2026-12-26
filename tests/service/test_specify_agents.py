@@ -652,6 +652,19 @@ def test_a_re_run_keeps_what_a_person_decided_and_accepted(ranged, agent):
     assert ranged['Record'].steps[-1]['params']['full_scale'] == 0.0
 
 
+def test_an_agents_re_run_keeps_the_name_of_the_person_who_decided(ranged):
+    scr.act(ranged, 'spike', 'mask', by='A. Person', why='A connector was bumped')
+    for _twice in range(2):
+        again(ranged, 'helper')
+        step = ranged['Record'].steps[-1]
+        assert step['operation'] == scr.APPLY
+        assert 'Decided by A. Person: A connector was bumped.' in step['note']
+        assert 'Decided by helper' not in step['note']
+        assert 'agent helper, which screened the record again' in step['note']
+    again(ranged)
+    assert 'helper' not in ranged['Record'].steps[-1]['note']
+
+
 def test_an_agent_cannot_lose_a_persons_screen_with_its_copy(ranged):
     before = blocking(ranged)
     held = ranged['Flight Screened']

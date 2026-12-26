@@ -969,6 +969,11 @@ def suggested_corner(samples: int, rate: float, signal: str, highest: float) -> 
     return corner, why
 
 
+def _decider(chosen: Mapping[str, Any]) -> str:
+    who = chosen.get('action', {})
+    return f'agent {who.get("name", "")}'.strip() if who.get('by') == 'agent' else 'a person'
+
+
 def _decided_again(project: Any, params: Resolved, name: str, given: Mapping[str, Any],
                    who: Mapping[str, Any], findings: Sequence[Mapping[str, Any]],
                    instead: int | None = None) -> tuple[list[dict], list[str]]:
@@ -991,7 +996,7 @@ def _decided_again(project: Any, params: Resolved, name: str, given: Mapping[str
         # a step of its own: what is said of the screening it follows is not said of it
         with by_rules('', {}), doing_again(instead):
             return apply_action(project, again, dict(who)), [*notes, (
-                f'Done again on {name}, as a person decided: {_action(given["action"])}.')]
+                f'Done again on {name}, as {_decider(who)} decided: {_action(given["action"])}.')]
     except ProtocolError as error:
         if project[name] is not as_screened:
             with in_place_of(project, [name]):
@@ -1436,15 +1441,20 @@ def _as_read(history: TimeHistory) -> tuple[Any, ...]:
             repr(kept.bands_of(screen)))
 
 
-def _said_why(params: Mapping[str, Any]) -> list[str]:
-    """Who decided it and why, as they typed it."""
+def _said_why(params: Mapping[str, Any], chosen: Mapping[str, Mapping[str, Any]] | None = None
+              ) -> list[str]:
+    """Who decided it and why, as they typed it. `chosen` is who chose each value of an action
+    decided before, which a new screen does again: whoever runs that screen decided nothing."""
+    agent, why = acting.agent(), params['why'].strip()
+    before = None if chosen is None else chosen.get('action', {})
     # an agent is named as itself, whatever it sends
-    by, why = acting.agent() or params['by'].strip(), params['why'].strip()
-    if acting.agent() is not None and not why:
-        return []
-    if not by and not why:
-        return []
-    return [f'{"Decided by " + by if by else "Decided"}{": " + why if why else ""}.']
+    theirs = agent if before is None else before.get('name') if before.get('by') == 'agent' else None
+    by = theirs or params['by'].strip() or (before or {}).get('name', '')
+    said = [f'{"Decided by " + by if by else "Decided"}{": " + why if why else ""}.'] \
+        if why or by and not theirs else []
+    if before is not None and agent is not None:
+        said.append(f'Done again by agent {agent}, which screened the record again.')
+    return said
 
 
 def apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None = None
@@ -1486,7 +1496,7 @@ def _apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None)
                                 f'{name!r} is not replayable'):
             project[name] = made
         step.produced.append(name)
-        step.note = joined([*work.notes, *_said_why(params)])
+        step.note = joined([*work.notes, *_said_why(params, chosen)])
         step.quality.append({**_judged(name, work.held, made.source, _labels(made)),
                              'repairs': [each.as_dict() for each in work.made],
                              **({'findings': [replace(each, record_name=name).as_dict()
