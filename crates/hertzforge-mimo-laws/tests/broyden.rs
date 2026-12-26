@@ -175,6 +175,7 @@ impl Toy {
                 sysid_response: None,
                 sysid_drive: None,
                 sysid_noise: None,
+                loop_spectra: None,
             };
             let out = if k == 0 {
                 law.seed(&inputs)
@@ -1043,6 +1044,54 @@ fn the_resonance_schedule_cuts_a_peak_and_nothing_else() {
         resonance_gains(&low, 1, &[true; 20], 1.0 / 3.0, 0.5, 0.0)[2],
         1.0
     );
+}
+
+/// The gains against a plain copy of the rule: every line's window sorted afresh,
+/// where the law keeps one sorted window and moves it.
+#[test]
+fn the_moving_window_gives_the_gains_of_a_window_sorted_on_every_line() {
+    let (nb, nc, first, halfwidth) = (400usize, 5usize, 7usize, 1.0 / 3.0);
+    let mut rng = Rng::new(77);
+    // Repeated sizes, a dead control, and stretches with no specification, so the
+    // window meets ties, zeros and gaps.
+    let sizes: Vec<f64> = (0..nb * nc)
+        .map(|at| match at % nc {
+            4 => 0.0,
+            0 => (rng.normal() * 2.0).round().abs(),
+            _ => rng.normal().exp(),
+        })
+        .collect();
+    let h = rows(nb, nc, |i, k| sizes[i * nc + k]);
+    let spec: Vec<bool> = (0..nb * nc)
+        .map(|at| !(at % nc == 2 && (120..260).contains(&(at / nc))))
+        .collect();
+    let got = resonance_gains(&h, first, &spec, halfwidth, 0.5, 0.0);
+    let mut cut = 0;
+    for i in 0..nb {
+        let mut ratio = 1.0f64;
+        let line = (first + i) as f64;
+        // The lines within the half-width below are never more than those above.
+        let reach = (line - line / 2f64.powf(halfwidth)).floor() as usize;
+        let k = reach.min(i).min(nb - 1 - i);
+        for c in 0..nc {
+            if 2 * k + 1 < 5 || !spec[i * nc + c] {
+                continue;
+            }
+            let mut w: Vec<f64> = (i - k..=i + k).map(|j| sizes[j * nc + c]).collect();
+            w.sort_by(f64::total_cmp);
+            if w[k] > 0.0 {
+                ratio = ratio.max(sizes[i * nc + c] / w[k]);
+            }
+        }
+        let want = 1.0 / (1.0 + 0.5 * (ratio - 1.0));
+        assert!(
+            (got[i] - want).abs() < 1e-14,
+            "line {i}: {} against {want}",
+            got[i]
+        );
+        cut += usize::from(want < 0.9);
+    }
+    assert!(cut > 50, "only {cut} lines were cut");
 }
 
 #[test]

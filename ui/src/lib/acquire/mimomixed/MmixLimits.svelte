@@ -71,7 +71,15 @@
 	<section class="aq-panel" aria-labelledby="mmix-prot" data-testid="mmix-protections">
 		<div class="aq-head"><h2 id="mmix-prot">Protections</h2><span class="aq-sub">Each ends the run with a ramp down, named in the log.</span></div>
 		<div class="aq-fields">
-			<NumberField id="mmix-p-env" label="Lines over abort before a stop" integer min={1} bind:value={d.protections.envelope_abort_lines} errors={E['protections.envelope_abort_lines']} disabled={locked} testid="mmix-p-env" />
+			<div class="aq-seg" role="radiogroup" aria-label="The floor's lines out are given as">
+				<button type="button" role="radio" aria-checked={d.protections.lines_out_as === 'percent'} disabled={locked} onclick={() => (d.protections.lines_out_as = 'percent')} data-testid="mmix-lines-out-percent">%</button>
+				<button type="button" role="radio" aria-checked={d.protections.lines_out_as === 'count'} disabled={locked} onclick={() => (d.protections.lines_out_as = 'count')} data-testid="mmix-lines-out-count">Count</button>
+			</div>
+			{#if d.protections.lines_out_as === 'percent'}
+				<NumberField id="mmix-p-env-pct" label="Lines out to abort, %" step={1} min={0} max={100} bind:value={d.protections.envelope_abort_percent} errors={E['protections.envelope_abort_percent']} disabled={locked} testid="mmix-p-env-pct" help="Percent of the floor's lines judged on one control that, outside its abort lines in one loop, abort the run; rounded up, at least 1. Lines a tone or band occupies are not judged. Usual: 10." />
+			{:else}
+				<NumberField id="mmix-p-env" label="Lines out to abort" integer min={1} bind:value={d.protections.envelope_abort_lines} errors={E['protections.envelope_abort_lines']} disabled={locked} testid="mmix-p-env" help="Lines of the floor outside one control's abort lines in one loop that abort the run." />
+			{/if}
 			<NumberField id="mmix-p-div" label="Diverging loops before a stop" integer min={1} bind:value={d.protections.divergence_loops} errors={E['protections.divergence_loops']} disabled={locked} testid="mmix-p-div" />
 			<NumberField id="mmix-p-divdb" label="Divergence counted from" unit="dB" min={0} step={0.5} bind:value={d.protections.divergence_floor_db} errors={E['protections.divergence_floor_db']} disabled={locked} testid="mmix-p-divdb" help="A loop diverges when its error grows past this many dB." />
 			<NumberField id="mmix-p-settle" label="Loops to settle before the checks" integer min={0} bind:value={d.protections.settle_loops} errors={E['protections.settle_loops']} disabled={locked} testid="mmix-p-settle" />

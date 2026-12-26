@@ -144,7 +144,6 @@ export interface MimoDraft {
 	};
 	law: { id: string; params: Record<string, LawValue> };
 	frf: 'hold' | 'update';
-	frf_blend: number;
 	estimation: { fs_hz: number; n_pts: number; frames_per_loop: number; window: 'hann' | 'rectangular'; overlap: number; memory_loops: number };
 	identification: { level_db: number; frames: number; noise_frames: number; coherence_floor: number; condition_limit: number; review: boolean };
 	control: {
@@ -214,7 +213,6 @@ export function defaultMimoSetup(): MimoDraft {
 		},
 		law: { id: DEFAULT_LAW, params: {} },
 		frf: 'hold',
-		frf_blend: 0.5,
 		// 12800 Hz is on the NI 9234's grid (51200 over 4); 8192 Hz was refused at Start on the first NI run
 		// (HMI pass, 2026-12-14). 8192 points keep the lines 1.5625 Hz apart.
 		estimation: { fs_hz: 12800, n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
@@ -619,7 +617,6 @@ export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 		identification: { ...d.identification },
 		control: {
 			frf: d.frf,
-			frf_blend: d.frf_blend,
 			level_ramp_s: d.control.level_ramp_s,
 			shutdown_ramp_s: d.control.shutdown_ramp_s,
 			max_loops_out: d.control.max_loops_out,
@@ -820,7 +817,6 @@ export function settingErrors(d: MimoDraft): FieldErrors {
 	if (c.lines_out_as === 'percent') need(out, 'control.max_lines_out_percent', c.max_lines_out_percent);
 	else need(out, 'control.max_lines_out', c.max_lines_out, true);
 	need(out, 'control.law_misses', c.law_misses, true);
-	if (d.frf === 'update') need(out, 'control.frf_blend', d.frf_blend);
 	const last = d.schedule.levels.length - 1;
 	d.schedule.levels.forEach((l, k) => {
 		need(out, `schedule.levels.${k}.db`, l.db);

@@ -251,6 +251,27 @@ describe('what the editor says first', () => {
 		expect(localErrors(d)['estimation.n_pts']).toEqual(['A power of two from 64.']);
 	});
 
+	it("aborts the floor on a percent of its lines or a count, and keeps an older draft's count", () => {
+		const d = filled();
+		const wire = () => toMmixConfig(d, null, { floor: null, tones: null }).protections!;
+		expect(wire()).toMatchObject({ envelope_abort_percent: 10, envelope_abort_lines: 10 });
+		expect('lines_out_as' in wire()).toBe(false);
+		d.protections.envelope_abort_lines = 25;
+		expect(wire().envelope_abort_lines).toBe(10);
+		for (const bad of [0, 101, NaN]) {
+			d.protections.envelope_abort_percent = bad;
+			expect(localErrors(d)['protections.envelope_abort_percent']).toBeTruthy();
+		}
+		d.protections.lines_out_as = 'count';
+		expect(localErrors(d)).toEqual({});
+		expect(wire().envelope_abort_lines).toBe(25);
+		expect('envelope_abort_percent' in wire()).toBe(false);
+
+		const older = mergeMmixSetup({ protections: { envelope_abort_lines: 10, divergence_loops: 7 } } as never).protections;
+		expect(older).toMatchObject({ lines_out_as: 'count', envelope_abort_lines: 10, divergence_loops: 7 });
+		expect(mergeMmixSetup({}).protections.lines_out_as).toBe('percent');
+	});
+
 	it('wants no controls or drives before anything is sent', () => {
 		const e = localErrors(defaultMmixSetup());
 		expect(e['channels.controls']).toBeDefined();

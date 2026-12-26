@@ -144,7 +144,7 @@ impl BuiltinMimoLaw for OpenLoopLaw {
         params.push(weighting_param());
         LawSpec {
             name: "pseudo-inverse, open loop",
-            version: "1.0.0",
+            version: "1.1.0",
             author: "Hertzforge",
             summary: "The regularized pseudo-inverse drive, H+ G_ref H+^H, computed again every \
                       loop from the plant estimate and nothing else: least squares with more \

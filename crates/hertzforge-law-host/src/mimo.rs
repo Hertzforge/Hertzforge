@@ -19,13 +19,15 @@ use crate::error::{LawError, MimoOutputRule};
 use crate::host::LawHost;
 use crate::mimo_bindings::hertzforge::control_law::mimo_types as wit;
 use crate::mimo_bindings::{RandomMimo, RandomMimoPre};
+use crate::mimo_spectra_bindings::exports::hertzforge::control_law::random_mimo_spectra as wit_spectra;
+use crate::mimo_spectra_bindings::{RandomMimoMeasured, RandomMimoMeasuredPre};
 use crate::sandbox::{HostState, Sandbox};
 use crate::ticker::Ticker;
 use crate::types::{GuestOutput, LawIdentity, Manifest, Param};
 use crate::validate::{self, MAX_CONTROL_CHANNELS};
 use hertzforge_sdm::law::{
-    DiagnosticData, DiagnosticValue, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs,
-    MimoSetup, MimoShape, Tolerances,
+    DiagnosticData, DiagnosticValue, LoopSpectra, MimoControlLaw, MimoInput, MimoLoopInputs,
+    MimoLoopOutputs, MimoSetup, MimoShape, Tolerances,
 };
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 use std::collections::HashSet;
@@ -43,6 +45,9 @@ pub const HERMITIAN_TOLERANCE: f64 = 1e-9;
 
 /// Most drives a multiple-output law may command.
 pub const MAX_DRIVES: usize = 1024;
+
+/// The export of a law that takes each loop's own spectra.
+const SPECTRA_INTERFACE: &str = "hertzforge:control-law/random-mimo-spectra@0.1.0";
 
 // ---------------------------------------------------------------------------
 // Plain types
@@ -434,6 +439,26 @@ pub fn validate_mimo_inputs(
                     lines,
                     nc,
                 )?,
+                // Absent while the FRF is held.
+                MimoInput::LoopSpectra => {
+                    if let Some(s) = i.loop_spectra {
+                        herm("the loop's response", &s.response, lines, nc)?;
+                        rect(
+                            "the loop's response-drive cross spectrum",
+                            &s.response_drive,
+                            lines,
+                            nc,
+                            nd,
+                        )?;
+                        herm("the loop's drive", &s.drive, lines, nd)?;
+                        if u32::try_from(s.frames).is_err() {
+                            return Err(format!(
+                                "{} frames is more than the interface carries",
+                                s.frames
+                            ));
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -707,6 +732,16 @@ fn inputs_wit(i: &MimoLoopInputs<'_>, needs: &[MimoInput]) -> wit::MimoInputs {
     }
 }
 
+/// Checked spectra (`validate_mimo_inputs` passed).
+fn spectra_wit(s: &LoopSpectra) -> wit_spectra::LoopSpectra {
+    wit_spectra::LoopSpectra {
+        response: hermitian_wit(&s.response),
+        response_drive: matrix_wit(&s.response_drive),
+        drive: hermitian_wit(&s.drive),
+        frames: s.frames as u32,
+    }
+}
+
 /// Outputs as the law returned them, unchecked.
 fn outputs_from_wit(o: wit::MimoOutputs) -> (PackedDrive, Vec<DiagnosticValue>) {
     let drive = PackedDrive {
@@ -747,6 +782,8 @@ pub struct LoadedMimoLaw {
     identity: LawIdentity,
     manifest: MimoManifest,
     pre: RandomMimoPre<HostState>,
+    /// The law's `random-mimo-spectra` export, when it has one.
+    spectra: Option<RandomMimoMeasuredPre<HostState>>,
     engine: Engine,
     memory_limit_bytes: usize,
     capture_bytes: usize,
@@ -760,6 +797,20 @@ impl LoadedMimoLaw {
         sha256: String,
         pre: RandomMimoPre<HostState>,
     ) -> Result<Self, LawError> {
+        // A file built before the interface had it exports nothing by that name.
+        let has_spectra = pre
+            .instance_pre()
+            .component()
+            .get_export_index(None, SPECTRA_INTERFACE)
+            .is_some();
+        let spectra = has_spectra
+            .then(|| RandomMimoMeasuredPre::new(pre.instance_pre().clone()))
+            .transpose()
+            .map_err(|e| {
+                LawError::NotALaw(format!(
+                    "its {SPECTRA_INTERFACE} export is not the interface's: {e:#}"
+                ))
+            })?;
         let mut sb = host.sandbox();
         let _active = host.ticker.active();
         sb.arm(host.config.describe_budget);
@@ -769,7 +820,11 @@ impl LoadedMimoLaw {
         let manifest = bindings
             .call_describe(&mut sb.store)
             .map_err(|e| sb.classify(&e))?;
-        let manifest = manifest_from_wit(manifest);
+        let mut manifest = manifest_from_wit(manifest);
+        // The interface's list of inputs has no case for them: the export declares it.
+        if spectra.is_some() {
+            manifest.needs.push(MimoInput::LoopSpectra);
+        }
         validate_mimo_manifest(&manifest)?;
         Ok(LoadedMimoLaw {
             identity: LawIdentity {
@@ -780,6 +835,7 @@ impl LoadedMimoLaw {
             },
             manifest,
             pre,
+            spectra,
             engine: host.engine.clone(),
             memory_limit_bytes: host.config.memory_limit_bytes,
             capture_bytes: host.config.capture_bytes,
@@ -826,10 +882,20 @@ impl LoadedMimoLaw {
         let ticker = Arc::clone(&self.ticker);
         let _active = ticker.active();
         sb.arm(budget);
-        let bindings = self
+        // One instance behind both sets of bindings: the spectra must reach the law
+        // that iterates.
+        let instance = self
             .pre
+            .instance_pre()
             .instantiate(&mut sb.store)
             .map_err(|e| sb.classify(&e))?;
+        let bindings = RandomMimo::new(&mut sb.store, &instance).map_err(|e| sb.classify(&e))?;
+        let spectra = match &self.spectra {
+            Some(_) => Some(
+                RandomMimoMeasured::new(&mut sb.store, &instance).map_err(|e| sb.classify(&e))?,
+            ),
+            None => None,
+        };
         let law = bindings
             .hertzforge_control_law_random_mimo_law()
             .law()
@@ -843,6 +909,7 @@ impl LoadedMimoLaw {
             dims: MimoDims::of(setup),
             sandbox: sb,
             bindings,
+            spectra,
             law,
             ticker,
             poisoned: None,
@@ -867,6 +934,7 @@ pub struct MimoLawInstance {
     dims: MimoDims,
     sandbox: Sandbox,
     bindings: RandomMimo,
+    spectra: Option<RandomMimoMeasured>,
     law: ResourceAny,
     ticker: Arc<Ticker>,
     poisoned: Option<String>,
@@ -936,6 +1004,22 @@ impl MimoLawInstance {
         let ticker = Arc::clone(&self.ticker);
         let _active = ticker.active();
         self.sandbox.arm(budget);
+        // Within the loop's one budget, right before the call that uses them.
+        if let (LoopCall::Iterate, Some(export), Some(s)) =
+            (which, &self.spectra, inputs.loop_spectra)
+        {
+            let told = export
+                .hertzforge_control_law_random_mimo_spectra()
+                .call_measured(&mut self.sandbox.store, &spectra_wit(s));
+            match told {
+                Ok(r) => r.map_err(LawError::Law)?,
+                Err(e) => {
+                    let err = self.sandbox.classify(&e);
+                    self.poisoned = Some(err.to_string());
+                    return Err(err);
+                }
+            }
+        }
         let guest = self.bindings.hertzforge_control_law_random_mimo_law().law();
         let r = match which {
             LoopCall::Seed => guest.call_seed(&mut self.sandbox.store, self.law, &wit_inputs),
@@ -1359,6 +1443,7 @@ mod tests {
             sysid_response: None,
             sysid_drive: None,
             sysid_noise: None,
+            loop_spectra: None,
         };
         assert!(validate_mimo_inputs(&i, &d, &[]).is_ok());
         let e = validate_mimo_inputs(&i, &d, &[MimoInput::SysidResponse]).unwrap_err();
@@ -1394,6 +1479,7 @@ mod tests {
             sysid_response: Some(&h),
             sysid_drive: Some(&h),
             sysid_noise: Some(&h),
+            loop_spectra: None,
         };
         let w = inputs_wit(&i, &[MimoInput::SysidDrive]);
         assert!(w.sysid_drive.is_some());

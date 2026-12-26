@@ -285,32 +285,19 @@ fn the_getters_return_what_the_law_is_handed() {
     assert!(calls.iter().all(|h| h == &ident));
     assert!(svc.frf_law().unwrap() == calls.last().unwrap());
 
-    // Updated: the getter after a loop is what the law is handed on the next.
-    let (mut svc, handed) =
-        recorded_service("frf-law-update", Some(FrfMode::Update { blend: 1.0 }));
+    // Updated: the law averages the FRF itself, so what it is handed stays the
+    // identification's.
+    let (mut svc, handed) = recorded_service("frf-law-update", Some(FrfMode::Update));
     to_gate(&mut svc);
     let ident = svc.frf_law().unwrap().clone();
     svc.proceed().unwrap();
     svc.proceed().unwrap();
-    // The update is made from a loop's measurement before the law is called in that
-    // loop, so after each loop the getter holds what the law was just handed.
-    let mut changed = 0;
-    for _ in 0..6 {
-        let before = handed.lock().unwrap().len();
+    for _ in 0..3 {
         svc.loop_tick().unwrap();
-        let calls = handed.lock().unwrap().clone();
-        if calls.len() > before {
-            let last = calls.last().unwrap();
-            assert!(
-                svc.frf_law().unwrap() == last,
-                "the getter is not what the law was handed"
-            );
-            if last != &ident {
-                changed += 1;
-            }
-        }
     }
-    assert!(changed > 0, "the update never changed the response");
+    let calls = handed.lock().unwrap().clone();
+    assert!(calls.len() >= 3, "{} calls", calls.len());
+    assert!(calls.iter().all(|h| h == &ident));
 
     // A drive transformation: the law works in its own space, and the getter says so.
     let grid = Grid::standard();

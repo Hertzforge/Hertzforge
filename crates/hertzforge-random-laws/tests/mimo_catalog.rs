@@ -81,6 +81,7 @@ impl Small {
             sysid_response: Some(response),
             sysid_drive: None,
             sysid_noise: None,
+            loop_spectra: None,
         }
     }
 }

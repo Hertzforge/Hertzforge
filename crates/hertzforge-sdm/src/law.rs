@@ -58,6 +58,11 @@ pub enum MimoInput {
     /// System identification: the control response SDM with the drives off (the
     /// noise floor), controls by controls.
     SysidNoise,
+    /// Each loop's own spectra while the operator has the FRF updated during the run,
+    /// so the law forms and averages the FRF itself ([`LoopSpectra`]). Declaring it is
+    /// what lets a law run with the FRF updated; it is absent at the seed and while
+    /// the FRF is held, and a law that declares it runs both ways.
+    LoopSpectra,
 }
 
 /// Alarm and abort lines per control channel, as power spectral densities on the
@@ -159,6 +164,21 @@ impl MimoSetup {
     }
 }
 
+/// One loop's own spectra, not averaged with any other loop's, at full level: what
+/// a law forms its own FRF from. One loop is often fewer frames than there are
+/// drives, so an FRF needs these averaged over several loops first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoopSpectra {
+    /// The control response SDM, controls by controls.
+    pub response: HermitianStack,
+    /// The response-to-drive cross spectrum, controls by drives.
+    pub response_drive: MatrixStack,
+    /// The measured drive SDM over the same frames, drives by drives.
+    pub drive: HermitianStack,
+    /// Welch frames averaged in the loop.
+    pub frames: usize,
+}
+
 /// Everything a law sees on one loop. All stacks are on the setup's grid, in line
 /// order, at full level.
 #[derive(Clone, Debug)]
@@ -197,6 +217,10 @@ pub struct MimoLoopInputs<'a> {
     pub sysid_drive: Option<&'a HermitianStack>,
     /// Present only when the law declared [`MimoInput::SysidNoise`].
     pub sysid_noise: Option<&'a HermitianStack>,
+    /// This loop's own spectra, only when the law declared
+    /// [`MimoInput::LoopSpectra`] and while the FRF is updated during the run;
+    /// absent at the seed and while the FRF is held.
+    pub loop_spectra: Option<&'a LoopSpectra>,
 }
 
 impl MimoLoopInputs<'_> {
@@ -280,6 +304,18 @@ impl MimoLoopInputs<'_> {
                         ))
                     }
                 },
+                MimoInput::LoopSpectra => {
+                    if let Some(s) = self.loop_spectra {
+                        herm("the loop's response", &s.response, nc)?;
+                        herm("the loop's drive", &s.drive, nd)?;
+                        if s.response_drive.dims() != (lines, nc, nd) {
+                            return Err(ShapeError(format!(
+                                "the loop's response_drive is {:?}, expected ({lines}, {nc}, {nd})",
+                                s.response_drive.dims()
+                            )));
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -437,6 +473,7 @@ mod tests {
             sysid_response: None,
             sysid_drive: None,
             sysid_noise: None,
+            loop_spectra: None,
         };
         assert!(inputs.check(&s, &[]).is_ok());
         let e = inputs.check(&s, &[MimoInput::LastDrive]).unwrap_err();

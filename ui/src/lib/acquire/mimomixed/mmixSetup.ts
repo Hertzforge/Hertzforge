@@ -142,7 +142,8 @@ export interface MmixDraft {
 		cap_up_db: number;
 		cap_down_db: number;
 	};
-	protections: { envelope_abort_lines: number; divergence_loops: number; divergence_floor_db: number; overload_fraction: number; settle_loops: number };
+	/** The floor's lines out before a stop are a percent of those judged or a count, as `lines_out_as` says. */
+	protections: { lines_out_as: 'percent' | 'count'; envelope_abort_percent: number; envelope_abort_lines: number; divergence_loops: number; divergence_floor_db: number; overload_fraction: number; settle_loops: number };
 	laws: { floor: LawDraft; tones: LawDraft; bands: MimoMixedBandLaw; ceiling_rule: MimoMixedCeilingRule; fill_rule: MimoMixedFillRule };
 	record: RecordDraft;
 }
@@ -249,7 +250,7 @@ export function defaultMmixSetup(): MmixDraft {
 			full_level_s: 120
 		},
 		control: { part_ramp_s: 3, floor_settle_s: 30, level_ramp_s: 3, shutdown_ramp_s: 3, soft_start_db: 9, soft_start_relax_db: 6, crest_factor: 3, cap_up_db: 3.5, cap_down_db: 6 },
-		protections: { envelope_abort_lines: 10, divergence_loops: 5, divergence_floor_db: 3, overload_fraction: 0.9, settle_loops: 1 },
+		protections: { lines_out_as: 'percent', envelope_abort_percent: 10, envelope_abort_lines: ENVELOPE_ABORT_LINES, divergence_loops: 5, divergence_floor_db: 3, overload_fraction: 0.9, settle_loops: 1 },
 		laws: {
 			floor: { id: MIMO_MIXED_DEFAULTS.floor_law, params: {} },
 			tones: { id: MIMO_MIXED_DEFAULTS.tone_law, params: {} },
@@ -271,6 +272,14 @@ const pick = <T extends object>(base: T, saved: unknown): T => {
 /** A sweep saved with no end ends after its sweeps: the controller's sweeps always end. */
 const everyEnds = (s: ScheduleDraft): ScheduleDraft => (s.end_by === 'none' ? { ...s, end_by: 'sweeps' } : s);
 const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
+
+/** The count the controller holds beside a percent: it refuses any other there. */
+const ENVELOPE_ABORT_LINES = 10;
+
+/** The wire's protections: the percent, or the count alone. */
+function protectionsOf({ lines_out_as, envelope_abort_percent, envelope_abort_lines, ...rest }: MmixDraft['protections']): NonNullable<MimoMixedConfig['protections']> {
+	return lines_out_as === 'percent' ? { ...rest, envelope_abort_lines: ENVELOPE_ABORT_LINES, envelope_abort_percent } : { ...rest, envelope_abort_lines };
+}
 
 /** A draft read back from storage, every section filled from the defaults where it is missing. */
 export function mergeMmixSetup(saved: Partial<MmixDraft> | null): MmixDraft {
@@ -297,7 +306,8 @@ export function mergeMmixSetup(saved: Partial<MmixDraft> | null): MmixDraft {
 	out.schedule = { ...base.schedule, ...s, levels: arr<LevelDraft>(s.levels, base.schedule.levels) } as MmixDraft['schedule'];
 	if (!out.schedule.levels.length) out.schedule.levels = base.schedule.levels;
 	out.control = pick(base.control, saved.control);
-	out.protections = pick(base.protections, saved.protections);
+	// A draft saved before the percent held a count: it keeps its count.
+	out.protections = pick({ ...base.protections, ...('envelope_abort_lines' in obj(saved.protections) ? { lines_out_as: 'count' as const } : {}) }, saved.protections);
 	const l = obj(saved.laws);
 	out.laws = {
 		floor: { ...base.laws.floor, ...obj(l.floor) } as LawDraft,
@@ -521,7 +531,7 @@ export function toMmixConfig(d: MmixDraft, reference: MimoReference | null, laws
 		identification: { ...d.identification },
 		gates: { ...d.gates },
 		caps: { up_db: c.cap_up_db, down_db: c.cap_down_db },
-		protections: { ...d.protections },
+		protections: protectionsOf(d.protections),
 		schedule: levelScheduleOf(d),
 		full_level_duration_s: d.schedule.full_level_s,
 		level_ramp_s: c.level_ramp_s,
@@ -795,7 +805,12 @@ export function localErrors(d: MmixDraft): FieldErrors {
 	need(out, 'schedule.full_level_s', d.schedule.full_level_s);
 	for (const [k, v] of Object.entries(d.control)) need(out, `control.${k}`, v as number);
 	for (const k of ['level_ramp_s', 'part_ramp_s'] as const) if (Number.isFinite(d.control[k]) && d.control[k] < MIMO_MIXED_DEFAULTS.min_ramp_s) add(out, `control.${k}`, `At least ${MIMO_MIXED_DEFAULTS.min_ramp_s} s: two control ticks.`);
-	for (const [k, v] of Object.entries(d.protections)) need(out, `protections.${k}`, v as number, k === 'envelope_abort_lines' || k === 'divergence_loops' || k === 'settle_loops');
+	const { lines_out_as, envelope_abort_percent, envelope_abort_lines, ...rest } = d.protections;
+	if (lines_out_as === 'percent') {
+		need(out, 'protections.envelope_abort_percent', envelope_abort_percent);
+		if (envelope_abort_percent <= 0 || envelope_abort_percent > 100) add(out, 'protections.envelope_abort_percent', 'Above 0 and at most 100 %.');
+	} else need(out, 'protections.envelope_abort_lines', envelope_abort_lines, true);
+	for (const [k, v] of Object.entries(rest)) need(out, `protections.${k}`, v, k === 'divergence_loops' || k === 'settle_loops');
 	if (d.record.clause.trim() && !d.record.document.trim()) add(out, 'specification.document', 'Name the document this clause is from.');
 	return out;
 }

@@ -34,17 +34,8 @@ pub enum CrossSolve {
     Fit,
 }
 
-/// How an accepted FRF update enters the band sensitivity.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub enum TfUpdateBlend {
-    /// Each update is weighted as one new frame of information.
-    #[default]
-    Cumulative,
-    /// Exponential forgetting with this weight on the update.
-    Beta(f64),
-}
-
-/// Every option of the law, with the Python defaults.
+/// Every option of the law, with the Python defaults. The Python's own averaging of
+/// FRF updates (`tf_update_blend`, `n_e_seed`) is not here: the caller averages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
     /// Frequency resolution [Hz]. Required by the Python; `default()` leaves it
@@ -58,7 +49,8 @@ pub struct Params {
     pub drive_reduction: f64,
     /// Automatic or no regularization.
     pub regularization: Regularization,
-    /// Re-solve from the caller's running FRF estimate.
+    /// Condition every drive for the FRF's measurement, and solve again from each FRF
+    /// the caller passes.
     pub use_tf_update: bool,
     /// kappa_d: per-band bound on the emitted drive CPSD condition number.
     pub drive_condition_number: f64,
@@ -68,10 +60,6 @@ pub struct Params {
     pub hold_capped_bands: bool,
     /// Multiple coherence below which a channel's line is left out of the FRF update.
     pub min_coherence: Option<f64>,
-    /// How accepted updates are blended.
-    pub tf_update_blend: TfUpdateBlend,
-    /// Override of the cumulative blend's seed count.
-    pub n_e_seed: Option<f64>,
     /// 1-based channel numbers treated as narrowband response limits.
     pub limit_channel_indices: Vec<usize>,
     /// An explicit threshold kappa, bypassing the sweep.
@@ -114,8 +102,6 @@ impl Default for Params {
             min_drive_fraction: 0.02,
             hold_capped_bands: false,
             min_coherence: None,
-            tf_update_blend: TfUpdateBlend::Cumulative,
-            n_e_seed: None,
             limit_channel_indices: Vec::new(),
             condition_number: None,
             constrained_solve: true,
@@ -218,11 +204,6 @@ impl Params {
                 ))
             }
         };
-        let tf_update_blend = match get("tf_update_blend").map(str::to_lowercase) {
-            None => TfUpdateBlend::Cumulative,
-            Some(v) if v == "cumulative" => TfUpdateBlend::Cumulative,
-            Some(v) => TfUpdateBlend::Beta(number("tf_update_blend", &v)?),
-        };
         let drive_rms_limit = match get("drive_rms_limit").map(str::to_lowercase) {
             None => d.drive_rms_limit,
             Some(v) if matches!(v.as_str(), "none" | "off" | "inf" | "") => None,
@@ -256,8 +237,6 @@ impl Params {
             min_drive_fraction: float("min_drive_fraction", d.min_drive_fraction)?,
             hold_capped_bands: flag("hold_capped_bands", d.hold_capped_bands),
             min_coherence: optional("min_coherence", &["none", "off", ""], None)?,
-            tf_update_blend,
-            n_e_seed: get("n_e_seed").map(|v| number("n_e_seed", v)).transpose()?,
             limit_channel_indices,
             condition_number: get("condition_number")
                 .map(|v| number("condition_number", v))
@@ -302,8 +281,8 @@ mod tests {
     fn every_other_option_parses() {
         let p = Params::parse(
             " DF : 2.5 \noct_order:3\nkappa_rule:KNEE\nregularization:none\ndrive_condition_number:50\n\
-             min_drive_fraction:0.1\nhold_capped_bands:yes\nmin_coherence:0.8\ntf_update_blend:0.2\n\
-             n_e_seed:10\nlimit_channel_indices:3, 5\ncondition_number:300\nconstrained_solve:off\n\
+             min_drive_fraction:0.1\nhold_capped_bands:yes\nmin_coherence:0.8\n\
+             limit_channel_indices:3, 5\ncondition_number:300\nconstrained_solve:off\n\
              gain_correction:False\ngain_correction_rate:1\nchannel_check_db:none\n\
              drive_rms_limit:1.0,2.0\nuse_buzz:1\ncross_solve:FIT\ncross_weight:0.5\ndrive_price:3\nsomething_unknown:ignored",
         )
@@ -315,8 +294,6 @@ mod tests {
         assert_eq!(p.drive_condition_number, 50.0);
         assert!(p.hold_capped_bands);
         assert_eq!(p.min_coherence, Some(0.8));
-        assert_eq!(p.tf_update_blend, TfUpdateBlend::Beta(0.2));
-        assert_eq!(p.n_e_seed, Some(10.0));
         assert_eq!(p.limit_channel_indices, vec![3, 5]);
         assert_eq!(p.condition_number, Some(300.0));
         assert!(!p.constrained_solve);

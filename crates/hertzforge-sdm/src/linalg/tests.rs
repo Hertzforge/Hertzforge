@@ -928,3 +928,87 @@ fn h1_plus_the_unexcited_part_is_the_estimate_where_excited_and_the_prior_elsewh
     let wrong = MatrixStack::zeros(lines, c, d + 1);
     assert!(h1_unexcited_part(&gxx, reg, &wrong).is_err());
 }
+
+/// The band-average law's products against sums written out: the lower triangle of
+/// `a a^H` of a complex matrix and of `a^T a` of a real one, and nothing written above it.
+#[test]
+fn the_triangular_products_are_the_sums_they_replace() {
+    let mut rng = Rng(41);
+    let (m, k) = (37, 23);
+    let a: Vec<C64> = (0..m * k).map(|_| rng.cplx()).collect();
+    let want = mul(&a, &adj(&a, m, k), m, k, m);
+    let got = outer_lower(&a, m, k);
+    for i in 0..m {
+        for j in 0..m {
+            let want = if j <= i { want[i * m + j] } else { ZERO };
+            assert!((got[i * m + j] - want).norm() < 1e-12, "{i}, {j}");
+        }
+    }
+    let real: Vec<f64> = (0..m * k).map(|_| rng.gauss()).collect();
+    let mut out = vec![7.0; k * k];
+    gram_lower(&real, m, 2.0, &mut out);
+    for i in 0..k {
+        for j in 0..k {
+            let sum: f64 = (0..m).map(|r| real[i * m + r] * real[j * m + r]).sum();
+            let want = if j <= i { 2.0 * sum } else { 7.0 };
+            assert!((out[i * k + j] - want).abs() < 1e-12, "{i}, {j}");
+        }
+    }
+}
+
+/// `|a x - y|^2` is `|r x - z|^2` and a part that no `x` changes, over blocks of columns
+/// and in the last, short one.
+#[test]
+fn a_tall_problem_reduces_to_its_triangle() {
+    let mut rng = Rng(42);
+    let (height, width) = (300, 75);
+    let a: Vec<f64> = (0..height * width).map(|_| rng.gauss()).collect();
+    let y: Vec<f64> = (0..height).map(|_| rng.gauss()).collect();
+    let qr = TallQr::new(&a, height);
+    let z = qr.reduce(y.clone());
+    assert_eq!(z.len(), width);
+    let cost = |x: &[f64]| {
+        let full: f64 = (0..height)
+            .map(|r| (0..width).map(|c| a[c * height + r] * x[c]).sum::<f64>() - y[r])
+            .map(|e| e * e)
+            .sum();
+        let small: f64 = (0..width)
+            .map(|r| (0..width).map(|c| qr.r(r, c) * x[c]).sum::<f64>() - z[r])
+            .map(|e| e * e)
+            .sum();
+        full - small
+    };
+    let left = cost(&vec![0.0; width]);
+    for _ in 0..3 {
+        let x: Vec<f64> = (0..width).map(|_| rng.gauss()).collect();
+        assert!((cost(&x) - left).abs() < 1e-8 * left, "{}", cost(&x));
+    }
+}
+
+/// The solution of a positive definite system, and a refusal, with the right-hand side
+/// left alone, of one that is indefinite or not finite.
+#[test]
+fn a_positive_system_is_solved_and_another_refused() {
+    let mut rng = Rng(43);
+    let n = 40;
+    let f: Vec<f64> = (0..n * n).map(|_| rng.gauss()).collect();
+    let mut a = vec![0.0; n * n];
+    gram_lower(&f, n, 1.0, &mut a);
+    let full = |i: usize, j: usize| a[i.max(j) * n + i.min(j)];
+    let x: Vec<f64> = (0..n).map(|_| rng.gauss()).collect();
+    let b: Vec<f64> = (0..n)
+        .map(|i| (0..n).map(|j| full(i, j) * x[j]).sum())
+        .collect();
+    let mut got = b.clone();
+    assert!(solve_positive(&a, &mut got));
+    for (g, x) in got.iter().zip(&x) {
+        assert!((g - x).abs() < 1e-7, "{g} against {x}");
+    }
+    for bad in [-1.0, f64::NAN] {
+        let mut a = a.clone();
+        a[5 * n + 5] = bad;
+        let mut got = b.clone();
+        assert!(!solve_positive(&a, &mut got), "{bad}");
+        assert_eq!(got, b);
+    }
+}

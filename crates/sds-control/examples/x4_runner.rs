@@ -55,7 +55,9 @@
 //!   and name only); `frf_identified.c16` stays the measured one and `frf_loaded.c16` is
 //!   the one adopted.
 //! - every run writes `frf_final.c16`: the frequency response the service hands the law
-//!   when the run ends (`frf_law`), controls by drives as `frf_identified.c16` (this
+//!   when the run ends (`frf_law`: the identification's, or the one adopted; with the FRF
+//!   updated the law measures its own from the loops' spectra, and this is not that
+//!   one), controls by drives as `frf_identified.c16` (this
 //!   runner sets no transformation; were one set, the file would be
 //!   `frf_final_law_space.c16` and say so).
 //! - `run.stop_after_loops`: after that many control loops (loops.csv's `loop`), the run
@@ -1598,12 +1600,10 @@ fn main() {
         None => FrfMode::Hold,
         Some(v) => {
             let m = obj(v, "run.frf_mode");
-            only(m, &["kind", "blend"], "run.frf_mode");
+            only(m, &["kind"], "run.frf_mode");
             match gets(m, "kind").unwrap_or("") {
                 "hold" => FrfMode::Hold,
-                "update" => FrfMode::Update {
-                    blend: getf(m, "blend").unwrap_or(0.5),
-                },
+                "update" => FrfMode::Update,
                 other => die(format!("frf_mode \"{other}\" is not known (hold, update)")),
             }
         }
@@ -2131,12 +2131,12 @@ fn main() {
             );
         }
     }
-    // The FRF the law has in force at the end (the service's own, after any update).
+    // The FRF the service hands the law at the end.
     let frf_final_physical = svc.law_space_is_physical();
     if let Some(f) = svc.frf_law() {
         if let Some(d) = mat_band(f, &grid) {
             let (file, what) = if frf_final_physical {
-                ("frf_final.c16", "the FRF the service hands the law at the end of the run (its frf_law, after any update), controls by drives, same units as frf_identified.c16")
+                ("frf_final.c16", "the FRF the service hands the law at the end of the run (its frf_law; an updating law measures its own), controls by drives, same units as frf_identified.c16")
             } else {
                 ("frf_final_law_space.c16", "the FRF the service hands the law at the end of the run, in the law's transformed space (NOT controls by drives)")
             };

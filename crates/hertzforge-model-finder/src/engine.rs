@@ -3129,6 +3129,8 @@ impl ModelFinder {
             sysid_response: want(MimoInput::SysidResponse).then_some(&sysid_response),
             sysid_drive: want(MimoInput::SysidDrive).then_some(&survey.measured.est.g_dd),
             sysid_noise: noise.as_ref().filter(|_| want(MimoInput::SysidNoise)),
+            // a first drive: no loop has run for the law to update its FRF from
+            loop_spectra: None,
         };
         let out = guarded_call(law.as_mut(), self.clock.as_ref(), LAW_BUDGET_S, |l| {
             l.seed(&inputs)

@@ -577,9 +577,7 @@ pub fn config_of(
     }
     cfg.law = law;
     cfg.frf_mode = if setup.control.frf_update {
-        FrfMode::Update {
-            blend: setup.control.frf_blend,
-        }
+        FrfMode::Update
     } else {
         FrfMode::Hold
     };
@@ -3294,11 +3292,12 @@ impl Actor {
         let kept = svc.take_kept();
         for c in &kept.law_calls {
             let with = *k.with_csd.get_or_insert(c.response_drive_csd.is_some());
+            let spectra = self.setup.control.frf_update && !svc.model_held();
             let law = c
                 .seed
                 .then(|| json!({"id": svc.law_choice().id, "values": law_values(svc)}));
             let ((name, d, arrays), line) =
-                mrec::law_call_result(k.law_seq, c, k.band, k.df, &names, with, law);
+                mrec::law_call_result(k.law_seq, c, k.band, k.df, &names, (with, spectra), law);
             k.law_seq += 1;
             k.record.put_result(&name, d, arrays, Some(line));
         }

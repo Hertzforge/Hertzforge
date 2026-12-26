@@ -8,8 +8,8 @@
 
 use hertzforge_law_host::{HostConfig, LawHost, LoadedMimoLaw, Param, WasmMimoLaw};
 use hertzforge_sdm::law::{
-    DiagnosticData, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs, MimoSetup,
-    Tolerances,
+    DiagnosticData, LoopSpectra, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs,
+    MimoSetup, Tolerances,
 };
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 use std::path::PathBuf;
@@ -144,6 +144,9 @@ pub struct Synthetic {
     /// semi-definite).
     pub eps: f64,
     pub seed: u64,
+    /// The spectra a law that averages its own FRF is given on each loop, while
+    /// the FRF is updated ([`Self::measure`]); `None` while it is held.
+    pub loop_spectra: Option<LoopSpectra>,
 }
 
 impl Synthetic {
@@ -207,6 +210,7 @@ impl Synthetic {
             sysid_noise,
             eps,
             seed,
+            loop_spectra: None,
         }
     }
 
@@ -250,7 +254,21 @@ impl Synthetic {
             sysid_response: has(MimoInput::SysidResponse).then_some(&self.sysid_response),
             sysid_drive: has(MimoInput::SysidDrive).then_some(&self.sysid_drive),
             sysid_noise: has(MimoInput::SysidNoise).then_some(&self.sysid_noise),
+            loop_spectra: self
+                .loop_spectra
+                .as_ref()
+                .filter(|_| l > 0 && has(MimoInput::LoopSpectra)),
         }
+    }
+
+    /// The next loop's own spectra: `drive` through the true plant.
+    pub fn measure(&mut self, response: &HermitianStack, drive: &HermitianStack) {
+        self.loop_spectra = Some(LoopSpectra {
+            response: response.clone(),
+            response_drive: cross(&self.plant, drive),
+            drive: drive.clone(),
+            frames: 8,
+        });
     }
 }
 
@@ -362,9 +380,12 @@ pub fn diag_rel(a: &MimoLoopOutputs, b: &MimoLoopOutputs) -> f64 {
         if va.len() != vb.len() {
             return f64::INFINITY;
         }
+        // A level in dB is compared by its difference in dB: near 0 dB, a gain's last digit
+        // is a large part of the level.
+        let least = if da.key.ends_with("_db") { 1.0 } else { 0.0 };
         let scale = va.iter().chain(&vb).fold(0.0f64, |m, x| m.max(x.abs()));
         for (x, y) in va.iter().zip(&vb) {
-            let den = x.abs().max(y.abs()).max(1e-300 + scale * 1e-12);
+            let den = x.abs().max(y.abs()).max(1e-300 + scale * 1e-12).max(least);
             worst = worst.max((x - y).abs() / den);
         }
     }
@@ -383,6 +404,11 @@ pub struct Parity {
     /// The largest drive line norm seen, so a comparison of zeros is visible.
     pub drive_scale: f64,
 }
+
+/// The bar for band average's direct cross-term solve, native against the law file. It
+/// steps to a tolerance, so rounding in its input is amplified: an FRF changed by 1e-15
+/// moves the native law's own drive by 3e-12, and the law file rounds differently.
+pub const DIRECT_SOLVE_PARITY: f64 = 1e-10;
 
 /// Run `native` and `file` side by side over `loops` iterations of the
 /// synthetic run `s` (plus the seed): every loop both laws get exactly the

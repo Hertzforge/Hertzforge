@@ -5012,7 +5012,6 @@
           "type": "object", "additionalProperties": false,
           "properties": {
             "frf": {"enum": ["hold", "update"]},
-            "frf_blend": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
             "cap_up_db": {"type": "number", "exclusiveMinimum": 0, "maximum": 6},
             "cap_down_db": {"type": "number", "exclusiveMinimum": 0, "maximum": 60},
             "law_budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
@@ -6025,7 +6024,8 @@
         "max": {"type": "number"},
         "step": {"type": "number"},
         "options": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "default": {}
+        "default": {},
+        "applies_with": {"enum": ["frf_update"]}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"enum": ["number", "integer", "per_channel"]}}},
@@ -6082,7 +6082,7 @@
             "layout": {"enum": ["scalar", "per_line", "per_control_line", "per_drive_line", null]}
           }}},
         "shapes": {"oneOf": [{"type": "array", "items": {"$ref": "#/$defs/mimoShape"}}, {"type": "null"}]},
-        "needs": {"oneOf": [{"type": "array", "items": {"enum": ["last_drive", "response_drive_csd",
+        "needs": {"oneOf": [{"type": "array", "items": {"enum": ["last_drive", "response_drive_csd", "loop_spectra",
                    "sysid_response", "sysid_drive", "sysid_noise"]}}, {"type": "null"}]},
         "live": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
       },

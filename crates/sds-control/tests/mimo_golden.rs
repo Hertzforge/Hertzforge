@@ -82,7 +82,7 @@ fn law_ref() -> LawRef {
     LawRef {
         id: "pinv_closed".into(),
         name: "pseudo-inverse, closed loop".into(),
-        version: "1.1.0".into(),
+        version: "1.2.0".into(),
         sha256: String::new(),
     }
 }
@@ -873,7 +873,7 @@ fn the_virtual_setup_golden_carries_every_field_to_the_setup() {
     assert_eq!(s.limits.len(), 1);
     assert_eq!(s.limits[0].channel, 5);
     assert_eq!(s.article_mass_lb, 40.0);
-    assert_eq!(s.control.frf_blend, 0.25);
+    assert!(s.control.frf_update);
     assert_eq!(s.control.law_misses, 2);
     // The setup as the service echoes it carries the bands and the new fields.
     let echo = setup::setup_json(&s);
@@ -895,4 +895,103 @@ fn the_achievable_reference_subscribes_as_a_block() {
         vec![QuantitySelector::PredSdmBlock(vec![0, 1])]
     );
     assert_eq!(sub.plots[1].quantity, "pred_drive_accel");
+}
+
+/// Setup words for the FRF during the run, checked with a law that measures it, one
+/// that does not, and too few loops for the drives.
+#[test]
+fn the_frf_during_the_run_is_checked_against_the_law() {
+    use hertzforge_sdm::law::MimoInput;
+    use serde_json::json;
+    let cat = catalog();
+    let table = two_by_two();
+    let base = golden("request_mimo_random_setup.json")["params"]["setup"].clone();
+    let findings = |edit: &dyn Fn(&mut Value), spectra: bool| {
+        let mut s = base.clone();
+        s["control"]["frf"] = json!("update");
+        edit(&mut s);
+        let lookup = |id: &str| {
+            cat.entry(id).map(|e| {
+                let mut i = laws::law_info(&e);
+                if !spectra {
+                    if let Some(m) = i.mimo.as_mut() {
+                        m.needs.retain(|n| *n != MimoInput::LoopSpectra);
+                    }
+                }
+                i
+            })
+        };
+        let ctx = SetupContext {
+            table: &table,
+            selected_kind: "sim",
+            law: &lookup,
+        };
+        setup::parse(&s, &ctx).map(|(_, r)| {
+            let names = |v: &[sds_control::table::Item]| {
+                v.iter()
+                    .map(|i| i.to_json()["reason"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            (names(&r.errors), names(&r.warnings))
+        })
+    };
+    let has = |v: &[String], w: &str| v.iter().any(|x| x == w);
+
+    let (e, w) = findings(&|_| (), true).unwrap();
+    assert!(e.is_empty(), "{e:?}");
+    assert!(!has(&w, "frf_updates_too_few"), "{w:?}");
+
+    let (e, _) = findings(&|_| (), false).unwrap();
+    assert!(has(&e, "law_holds_frf"), "{e:?}");
+    let (e, _) = findings(&|s| s["control"]["frf"] = json!("hold"), false).unwrap();
+    assert!(!has(&e, "law_holds_frf"), "held, any law runs: {e:?}");
+
+    let few = |s: &mut Value| {
+        s["estimation"]["frames_per_loop"] = json!(4);
+        s["law"]["params"]["frf_updates"] = json!(2);
+    };
+    let (e, w) = findings(&few, true).unwrap();
+    assert!(e.is_empty(), "{e:?}");
+    assert!(has(&w, "frf_updates_too_few"), "8 frames, 2 drives: {w:?}");
+    let enough = |s: &mut Value| {
+        few(s);
+        s["law"]["params"]["frf_updates"] = json!(3);
+    };
+    let (_, w) = findings(&enough, true).unwrap();
+    assert!(
+        !has(&w, "frf_updates_too_few"),
+        "12 frames, 2 drives: {w:?}"
+    );
+    let held = |s: &mut Value| {
+        few(s);
+        s["control"]["frf"] = json!("hold");
+    };
+    let (_, w) = findings(&held, true).unwrap();
+    assert!(!has(&w, "frf_updates_too_few"), "held: {w:?}");
+
+    // The setting's old place is refused with where it went, not as an unknown key.
+    let old = findings(&|s| s["control"]["frf_blend"] = json!(0.5), true).unwrap_err();
+    let words = format!("{old:?}");
+    assert!(words.contains("frf_updates"), "{words}");
+}
+
+/// The shared update's settings say they apply with it, for every law that has it, and
+/// nothing else does.
+#[test]
+fn the_catalog_marks_the_settings_of_the_frf_update() {
+    let cat = catalog();
+    let mut seen = 0;
+    for e in cat.entries_for(hertzforge_random_laws::LawWorld::Mimo) {
+        let j = laws::entry_json(&e);
+        let updates = j["needs"]
+            .as_array()
+            .is_some_and(|n| n.iter().any(|x| x == "loop_spectra"));
+        for p in j["params"].as_array().unwrap() {
+            let ours =
+                hertzforge_random_laws::FRF_UPDATE_PARAMS.contains(&p["key"].as_str().unwrap());
+            assert_eq!(p.get("applies_with").is_some(), ours && updates, "{p}");
+            seen += usize::from(ours && updates);
+        }
+    }
+    assert_eq!(seen, 30, "three settings on each of the ten built-in laws");
 }

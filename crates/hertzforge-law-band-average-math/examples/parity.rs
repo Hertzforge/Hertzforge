@@ -177,13 +177,14 @@ fn main() {
                 specification: Some(&spec),
                 transfer_function: if call == 0 {
                     &h_id
-                } else {
+                } else if frames[call] >= total_frames {
                     &estimates[call - 1]
+                } else {
+                    // The Python waits for a full window; here the caller does.
+                    &[]
                 },
                 sysid_response_cpsd: Some(&sysid),
                 multiple_coherence: Some(&coherence),
-                frames: frames[call],
-                total_frames,
                 last_response_asd: (call > 0).then_some(asd.as_slice()),
                 last_output_cpsd: (call > 0).then_some(output.as_slice()),
             };

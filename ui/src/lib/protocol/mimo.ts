@@ -111,7 +111,6 @@ export interface MimoIdentification {
 export interface MimoControl {
 	frf?: 'hold' | 'update';
 	/** Under update, the weight of each loop's estimate (above 0, at most 1; default 0.5). */
-	frf_blend?: number;
 	/** Per-loop rise and fall caps on each drive's PSD, dB (defaults 3.5 and 6). */
 	cap_up_db?: number;
 	cap_down_db?: number;
@@ -901,7 +900,11 @@ export interface MimoModelEvent {
 /** Which test a law is for: single-output Random, MIMO Random, classical shock, SRS shock, Sine, TWR, MIMO Shock or MIMO Sine. */
 export type LawWorld = 'single' | 'mimo' | 'shock_classical' | 'shock_srs' | 'sine' | 'twr' | 'shock_mimo' | 'sine_mimo' | 'twr_mimo';
 
-export type LawParam = { key: string; label: string; help: string } & (
+/**
+ * `applies_with`: the parameter does something only with that choice of the test's own
+ * (`frf_update`: the FRF is updated during the run); absent, it always applies.
+ */
+export type LawParam = { key: string; label: string; help: string; applies_with?: 'frf_update' } & (
 	| { kind: 'number' | 'per_channel'; unit: string; min: number; max: number; step: number; default: number }
 	| { kind: 'integer'; unit: string; min: number; max: number; step: number; default: number }
 	| { kind: 'toggle'; default: boolean }
@@ -932,7 +935,7 @@ export interface LawEntry {
 	params: LawParam[];
 	diagnostics: { key: string; label: string; unit: string; help: string; layout: LawDiagnosticLayout | null }[];
 	shapes: MimoShape[] | null;
-	needs: ('last_drive' | 'response_drive_csd' | 'sysid_response' | 'sysid_drive' | 'sysid_noise')[] | null;
+	needs: ('last_drive' | 'response_drive_csd' | 'loop_spectra' | 'sysid_response' | 'sysid_drive' | 'sysid_noise')[] | null;
 	/** A Sine law's live parameters (the keys `sine.adjust` takes); only a Sine law's entry has it. */
 	live?: string[];
 }

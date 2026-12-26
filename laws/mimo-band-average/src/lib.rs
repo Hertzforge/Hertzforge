@@ -2,6 +2,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::BandAverageLaw;
+use hertzforge_mimo_laws::{BandAverageLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<BandAverageLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<BandAverageLaw>>, loop_spectra);

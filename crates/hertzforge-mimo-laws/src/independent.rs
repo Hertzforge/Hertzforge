@@ -1629,7 +1629,7 @@ impl BuiltinMimoLaw for IndependentDrivesLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "independent drives",
-            version: "1.1.0",
+            version: "1.2.0",
             author: "Hertzforge; refinements by N. Hunter",
             summary: "Uncorrelated drives, a diagonal drive matrix on every line. The seed solves \
                       the real system of squared frequency-response magnitudes for the drive \
@@ -2077,7 +2077,7 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "nearly independent drives",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge; refinements by N. Hunter",
             summary: "Keeps the specified autospectra and takes each pair's coherence and phase \
                       from the response that independent drives would produce: the drive \

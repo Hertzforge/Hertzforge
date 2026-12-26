@@ -725,6 +725,7 @@ pub struct OwnedInputs {
     pub sysid_response: Option<HermitianStack>,
     pub sysid_drive: Option<HermitianStack>,
     pub sysid_noise: Option<HermitianStack>,
+    pub loop_spectra: Option<hertzforge_sdm::law::LoopSpectra>,
 }
 
 impl OwnedInputs {
@@ -745,6 +746,7 @@ impl OwnedInputs {
             sysid_response: self.sysid_response.as_ref(),
             sysid_drive: self.sysid_drive.as_ref(),
             sysid_noise: self.sysid_noise.as_ref(),
+            loop_spectra: self.loop_spectra.as_ref(),
         }
     }
 
@@ -854,6 +856,17 @@ impl LawCallRecorder {
                 parts.push((name, one(&|p| p.herm(name, g))));
             }
         }
+        if let Some(s) = inputs.loop_spectra {
+            parts.push((
+                "loop_response",
+                one(&|p| p.herm("loop_response", &s.response)),
+            ));
+            parts.push((
+                "loop_response_drive",
+                one(&|p| p.mat("loop_response_drive", &s.response_drive)),
+            ));
+            parts.push(("loop_drive", one(&|p| p.herm("loop_drive", &s.drive))));
+        }
         if let Ok(out) = outcome {
             parts.push(("out_drive", one(&|p| p.herm("out_drive", &out.drive))));
         }
@@ -882,6 +895,9 @@ impl LawCallRecorder {
         index.insert("call".into(), if seed { "seed" } else { "iterate" }.into());
         index.insert("loop_index".into(), inputs.loop_index.into());
         index.insert("response_dof".into(), inputs.response_dof.into());
+        if let Some(s) = inputs.loop_spectra {
+            index.insert("loop_frames".into(), s.frames.into());
+        }
         index.insert("df_hz".into(), inputs.df_hz.into());
         index.insert(
             "band".into(),
@@ -1014,6 +1030,25 @@ pub fn read_law_calls(dir: &Path) -> Result<Vec<RecordedCall>, String> {
             sysid_response: herm("sysid_response")?,
             sysid_drive: herm("sysid_drive")?,
             sysid_noise: herm("sysid_noise")?,
+            loop_spectra: match (
+                herm("loop_response")?,
+                mat("loop_response_drive")?,
+                herm("loop_drive")?,
+            ) {
+                (Some(response), Some(response_drive), Some(drive)) => {
+                    Some(hertzforge_sdm::law::LoopSpectra {
+                        response,
+                        response_drive,
+                        drive,
+                        frames: index
+                            .get("loop_frames")
+                            .and_then(|v| v.as_u64())
+                            .ok_or("the entry has a loop's spectra and no `loop_frames`")?
+                            as usize,
+                    })
+                }
+                _ => None,
+            },
         };
         let outcome = match index.get("outcome").and_then(|v| v.as_str()) {
             Some("ok") => {

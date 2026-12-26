@@ -26,6 +26,19 @@ export function lawsOfWorld(laws: readonly LawEntry[] | null | undefined, world:
 	return (laws ?? []).filter((l) => l.world === world);
 }
 
+/**
+ * The parameters that apply as the test is set: those that act only while the FRF is updated
+ * during the run are left out while it is held, and for a test type that always holds it.
+ */
+export function appliedParams(law: LawEntry | null, frfUpdated: boolean): LawParam[] {
+	return (law?.params ?? []).filter((p) => frfUpdated || p.applies_with !== 'frf_update');
+}
+
+/** The law's settings of the FRF's update during the run: numbers, every one. */
+export function frfUpdateParams(law: LawEntry | null): Extract<LawParam, { kind: 'number' | 'integer' }>[] {
+	return (law?.params ?? []).flatMap((p) => (p.applies_with === 'frf_update' && (p.kind === 'number' || p.kind === 'integer') ? [p] : [])) as Extract<LawParam, { kind: 'number' | 'integer' }>[];
+}
+
 /** A law parameter the shared form draws, or null for one the panel draws itself. */
 export function lawParamDescriptor(p: LawParam): ParamDescriptor | null {
 	switch (p.kind) {

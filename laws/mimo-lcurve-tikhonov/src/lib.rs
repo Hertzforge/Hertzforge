@@ -5,6 +5,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::LCurveTikhonovLaw;
+use hertzforge_mimo_laws::{LCurveTikhonovLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<LCurveTikhonovLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<LCurveTikhonovLaw>>, loop_spectra);

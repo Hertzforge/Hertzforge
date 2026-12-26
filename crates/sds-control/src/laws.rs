@@ -8,6 +8,7 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use hertzforge_law_host::{DiagnosticKind, ParamKind, ParamSpec};
 use hertzforge_random_laws::{
     may_arm_on_hardware, CatalogEntry, CatalogError, CheckStatus, LawCatalog, LawWorld,
+    FRF_UPDATE_PARAMS,
 };
 use hertzforge_sdm::law::{MimoInput, MimoShape};
 use serde_json::{json, Map, Value};
@@ -39,6 +40,7 @@ fn input_name(i: MimoInput) -> &'static str {
         MimoInput::SysidResponse => "sysid_response",
         MimoInput::SysidDrive => "sysid_drive",
         MimoInput::SysidNoise => "sysid_noise",
+        MimoInput::LoopSpectra => "loop_spectra",
     }
 }
 
@@ -155,6 +157,19 @@ pub fn entry_json(e: &CatalogEntry) -> Value {
 
 fn entry_json_common(e: &CatalogEntry) -> Value {
     let layout = |key: &str| e.mimo.as_ref().and_then(|m| m.layout(key)).map(layout_name);
+    // The settings of the shared FRF update do nothing while the FRF is held, so a form
+    // shows them with the choice to update it.
+    let updates = e
+        .mimo
+        .as_ref()
+        .is_some_and(|m| m.needs(MimoInput::LoopSpectra));
+    let param = |p: &ParamSpec| {
+        let mut v = param_json(p);
+        if updates && FRF_UPDATE_PARAMS.contains(&p.key.as_str()) {
+            v["applies_with"] = json!("frf_update");
+        }
+        v
+    };
     json!({
         "id": e.id,
         "world": world_name(e.world),
@@ -165,7 +180,7 @@ fn entry_json_common(e: &CatalogEntry) -> Value {
         "summary": e.manifest.summary,
         "sha256": if e.identity.sha256.is_empty() { Value::Null } else { Value::from(e.identity.sha256.as_str()) },
         "check": check_json(e),
-        "params": e.manifest.params.iter().map(param_json).collect::<Vec<_>>(),
+        "params": e.manifest.params.iter().map(param).collect::<Vec<_>>(),
         "diagnostics": e.manifest.diagnostics.iter().map(|d| json!({
             "key": d.key, "label": d.label, "unit": d.unit, "help": d.help,
             "layout": layout(&d.key),

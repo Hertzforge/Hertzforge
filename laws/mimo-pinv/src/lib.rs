@@ -6,6 +6,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::PseudoInverseLaw;
+use hertzforge_mimo_laws::{PseudoInverseLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<PseudoInverseLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<PseudoInverseLaw>>, loop_spectra);
