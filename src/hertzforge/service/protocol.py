@@ -14,7 +14,7 @@ PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
 #: the interface version in `hello`, major.minor: the minor raised for an additive change, the
 #: major for a breaking one (`schema/PROTOCOL.md`, "Interface Version")
-INTERFACE = '1.5'
+INTERFACE = '1.6'
 
 try:
     VERSION = _version('hertzforge')
@@ -91,7 +91,9 @@ def core_refusals() -> Iterator[None]:
         raise refused(str(error), detail=of_param(*asked) if asked else None) from None
     except OSError as error:
         where = f': {error.filename}' if error.filename else ''
-        raise refused(no_folder(error) or f'{error.strerror or error}{where}') from None
+        away = no_folder(error)
+        raise refused(f'{away} ({error.strerror})' if away
+                      else f'{error.strerror or error}{where}') from None
 
 
 def no_folder(error: OSError) -> str | None:

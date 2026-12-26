@@ -69,6 +69,7 @@
      },
      "why": "the reading is over the upper gate",
      "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+     "test": "mixed",
      "folder": "/home/operator/hertzforge/models/bracket"
     },
     "open_holds": [
@@ -92,6 +93,7 @@
       },
       "why": "the reading is over the upper gate",
       "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+      "test": "mixed",
       "folder": "/home/operator/hertzforge/models/bracket"
      },
      {
@@ -114,6 +116,7 @@
       },
       "why": "the reading is over the upper gate",
       "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+      "test": "mixed",
       "folder": "/home/operator/hertzforge/models/bracket"
      }
     ],
@@ -129,7 +132,7 @@
     "identification_s": 102,
     "check_burst_s": 54,
     "default_mode": "step",
-    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s. What step is for is a verdict on the test article before the test: the run also holds for the check, so it may start no sooner."
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in Step takes about 54 s. What Step is for is a verdict on the test article before the test: the run also holds for the check, so it may start no sooner."
    },
    "burst": {
     "seconds": 54,

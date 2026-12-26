@@ -152,7 +152,8 @@ async fn random_on_the_simulator_runs_end_to_end_through_the_protocol() {
     assert_eq!(stale["detail"], json!({"current": 2, "provided": 1}));
 
     // Configure: a dry run, then the real one.
-    let config = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 2.0);
+    // Long enough at full level that a computer held up still gets a live frame there.
+    let config = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 6.0);
     let dry = c
         .ok(
             "random.configure",
@@ -373,11 +374,13 @@ async fn manual_levels_mode_and_the_controlled_stop() {
     ));
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
-    let config = sim_config(
+    let mut config = sim_config(
         "manual",
         json!([{"db": -9, "dwell_s": 1}, {"db": -6, "dwell_s": 1}, {"db": 0}]),
         60.0,
     );
+    // Long enough that a computer held up still gets a live frame of the ramp.
+    config["control"]["shutdown_ramp_s"] = json!(12.0);
     configured(&mut c, config).await;
     let e = c.refused("random.level", json!({"delta_db": 1})).await;
     assert_eq!(e["reason"], "wrong_state", "no level before the run drives");
@@ -567,7 +570,8 @@ async fn the_end_of_the_schedule_ramps_down_and_reads_completed() {
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
     let mut config = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 2.0);
-    config["control"]["shutdown_ramp_s"] = json!(2.0);
+    // Long enough that a computer held up still gets live frames of the ramp.
+    config["control"]["shutdown_ramp_s"] = json!(6.0);
     config["control"]["soft_start_db"] = json!(0);
     configured(&mut c, config).await;
     c.ok("random.start", json!({})).await;
@@ -1707,11 +1711,13 @@ async fn full_level_waits_for_the_level_to_arrive() {
     ));
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
-    let config = sim_config(
+    let mut config = sim_config(
         "manual",
         json!([{"db": -9, "dwell_s": 1}, {"db": -6, "dwell_s": 1}, {"db": 0}]),
         60.0,
     );
+    // Long enough that a computer held up still gets a live frame of the ramp.
+    config["control"]["level_ramp_s"] = json!(12.0);
     configured(&mut c, config).await;
     c.ok("random.start", json!({})).await;
     c.wait_phase("engaged", LONG).await;

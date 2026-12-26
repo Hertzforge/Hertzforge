@@ -255,10 +255,24 @@ CAP = {'asd': 4.0, 'rms': 2.0}
 #: so a fine grid at a high Q is never held against every frequency
 CHUNK = 16
 
+#: ratios this close, relatively, are one ratio (`first_extreme`)
+_TIE = 1e-9
+
 #: the quadrature grid Rice's peak distribution is integrated on, in
 #: standard deviations: u^b exp(-u^2 / 2) peaks at sqrt(b + 1), at most
 #: 5.1 in `B_RANGE`, and is negligible long before 40
 _U = np.linspace(0.0, 40.0, 16001)
+
+
+def first_extreme(values: Any, judged: Any, most: bool = False) -> int:
+    """The index of the least of `values` among those `judged` (of the most, with `most`), and
+    the first of them where several tie to nine digits. A test with the field's own shape has
+    one ratio at every natural frequency to the last bit or two, and which of them is least in
+    the last bit differs from one platform's math library to another's."""
+    held = np.where(judged, np.asarray(values, dtype=float), -np.inf if most else np.inf)
+    edge = held.max() if most else held.min()
+    near = held >= edge - abs(edge) * _TIE if most else held <= edge + abs(edge) * _TIE
+    return int(np.flatnonzero(near)[0])
 
 
 def _checked(name: str, value: Any, bounds: tuple[float, float]) -> float:
@@ -1254,9 +1268,9 @@ class Equivalence:
     @property
     def governs(self) -> float:
         """The natural frequency where the test's FDS falls furthest
-        below the field's (or stands least above it), Hz."""
-        ratio = np.where(self._judged, self.damage_ratio, np.inf)
-        return float(self.frequency[int(np.argmin(ratio))])
+        below the field's (or stands least above it), Hz; the first of
+        them where several tie (`first_extreme`)."""
+        return float(self.frequency[first_extreme(self.damage_ratio, self._judged)])
 
     @property
     def least_ratio(self) -> float:
@@ -1307,8 +1321,7 @@ class Equivalence:
         """The trade the test makes at the governing frequency: the
         field's time over the test's, at the exaggeration it carries
         there."""
-        index = int(np.argmin(np.where(self._judged, self.damage_ratio,
-                                       np.inf)))
+        index = first_extreme(self.damage_ratio, self._judged)
         return TimeCompression(self.field.b, self.time_ratio,
                                float(self.exaggeration[index]), self.cap)
 

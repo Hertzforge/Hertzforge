@@ -19,6 +19,7 @@ import type {
 	MimoModelMode,
 	MimoModelPreview,
 	MimoModelPreviewParams,
+	MimoModelRow,
 	MimoModelSetupState,
 	MimoModelSorting,
 	MimoModelStatus,
@@ -141,7 +142,7 @@ export function remember(recent: RecentModel[], m: RecentModel): RecentModel[] {
 }
 
 /** A model's design and unit in a line: "Bracket, B-1, revision A, serial SN 1". */
-export function modelName(m: Pick<ModelStatus, 'design' | 'unit'>): string {
+export function modelName(m: { design: { name?: string | null; part_number?: string | null; revision?: string | null }; unit?: { serial?: string | null } | null }): string {
 	const d = m.design;
 	return [d.name, d.part_number, d.revision ? `revision ${d.revision}` : '', m.unit?.serial ? `serial ${m.unit.serial}` : ''].filter(Boolean).join(', ') || 'Design not stated';
 }
@@ -246,9 +247,11 @@ export function saidByPreview(p: MimoModelPreview, key: string): ModelSaid | nul
  * comparison of this model with what is entered now, or its refusal. Until it has said the setup is
  * the same, the mode is not offered.
  */
-export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual: boolean; refused: { key: string; message: string } | null }): string | null {
+export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual: boolean; refused: { key: string; message: string } | null; unnamed?: string | null }): string | null {
 	if (x.manual) return 'Start at Level shortens an automatic schedule; this one is manual.';
 	if (x.refused && x.refused.key === x.key) return x.refused.message;
+	// Without the article's design the service compares nothing, applied setup or not.
+	if (!x.said && x.unnamed) return `${x.unnamed} Then preview the model again.`;
 	if (!x.said) return 'Preview the model with the setup applied first: the control service then says whether this setup allows it.';
 	if (x.said.key !== x.key) return 'What is entered has changed since the control service compared it. Preview the model again.';
 	if (x.said.setup !== 'same') return `Only for the same unit on a setup nobody has touched. ${x.said.because.length ? sentence(inFormWords(x.said.because[0])) : SETUP_WORDS[x.said.setup].text}`;
@@ -306,6 +309,10 @@ export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark;
 	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is given no verdict." }
 };
 
+/** A verdict as a run's own screen says it: Compare plays no check burst, so none is named there. */
+export const verdictOf = (verdict: MimoModelVerdict, m: Pick<MimoModelStatus, 'mode'> | null): { word: string; mark: Mark } =>
+	verdict === 'not_judged_burst' && m?.mode === 'compare' ? { ...VERDICT_WORDS[verdict], word: 'Not Judged' } : VERDICT_WORDS[verdict];
+
 export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark; text: string }> = {
 	same: { word: 'Same Setup', mark: 'pass', text: 'The same unit, on a setup declared untouched since the model was measured.' },
 	remounted: { word: 'Re-mounted', mark: 'compared', text: 'The same unit, on a setup not declared untouched.' },
@@ -314,7 +321,7 @@ export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark
 };
 
 const MADE_WORDS: Record<MimoModelPreview['made']['by'], string> = {
-	model_finder: 'By a survey made for the model',
+	model_finder: 'By Model Finder',
 	stored_from_test: 'Stored from a test',
 	refreshed: 'A refresh, kept from a check after a run',
 	converted: 'Converted from another file',
@@ -403,7 +410,10 @@ export const holdKey = (h: Pick<ModelOpenHold, 'seq' | 'run_uid' | 'folder'>) =>
 export function openHoldWords(h: ModelOpenHold): string {
 	// What the check itself found is its own; the holds before it are in this list by themselves.
 	const why = h.why?.split(/, and (?:an earlier check|\d+ earlier checks) of this model/)[0];
-	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.decided ? `, ${decidedWords(h.decided)}` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
+	const unit = h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated';
+	// A climb has no model to read against yet, and no ledger.
+	if (h.test === 'model_finder') return `${when(h.at_unix)}: a Model Finder run held, on ${unit}${why ? `. ${sentence(why)}` : '.'} Run ${h.run_uid}, in ${h.folder}.`;
+	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.decided ? `, ${decidedWords(h.decided)}` : ''}, on ${unit}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
 }
 
 /** The holds a person's word closed. */
@@ -432,7 +442,7 @@ export function openHoldsEffect(n: number): string {
 
 /** What a run that identifies by itself is told beside Start. */
 export function openHoldsBeside(n: number, started = false): string {
-	return `This run is not held. The next run from a stored model will be, until somebody gives a reason for ${n === 1 ? 'it' : 'them'} at its check.${started ? '' : ' Look at the article before you start.'}`;
+	return `This run is not held. The next run that starts from a stored model will be, until somebody gives a reason for ${n === 1 ? 'it' : 'them'} at its check.${started ? '' : ' Look at the article before you start.'}`;
 }
 
 /** A ledger that cannot be used, and what it does to the next run. */
@@ -527,15 +537,15 @@ export function signed(v: number, digits: number): string {
 	return Number(t) === 0 ? (0).toFixed(digits) : `${v > 0 ? '+' : ''}${t}`;
 }
 
-/** A difference from the model as a share of the response. */
+/** A difference from the model as a share of the response, to a tenth of a percent wherever it is told: here, in a series, on the model's page and in its report. */
 export function change(v: number): string {
 	const p = v * 100;
-	return p > 0 && p < 0.01 ? 'under 0.01%' : `${p.toFixed(p < 20 ? 2 : 1)}%`;
+	return p > 0 && p < 0.05 ? 'under 0.1%' : `${p.toFixed(1)}%`;
 }
 
 /** A gate, as the readings beside it are written. */
 export function gateValue(v: number): string {
-	return `${formatNumber(v * 100, 3)}%`;
+	return `${(v * 100).toFixed(1)}%`;
 }
 
 /** A frequency, the same everywhere on the cards: to a tenth under 1 kHz. */
@@ -576,7 +586,8 @@ const ITEM_WORDS: Record<string, string> = {
 	'sensor.serial': 'sensor serial number',
 	calibration_record_sha256: 'calibration record',
 	part_number: 'part number',
-	amplifier_gains: 'amplifier settings'
+	amplifier_gains: 'amplifier settings',
+	sample_rate: 'sample rate'
 };
 
 /** A phrase of the service's with its item names as the form writes them. */
@@ -595,11 +606,17 @@ export function differenceWords(i: MimoModelIdentityItem): { where: string; mode
 	return { where: i.part === 'design' || i.part === 'unit' || i.part === 'declared' ? sentence(`${i.part === 'design' && i.name === 'name' ? 'design' : name}`).slice(0, -1) : `${part}: ${name}`, model: i.model ?? 'Not stated', test: i.test ?? 'Not stated' };
 }
 
+/** A test at another sample rate than the model's can read as a change with nothing touched. */
+export function rateWords(differences: MimoModelIdentityItem[] | undefined): string | null {
+	const d = differences?.find((x) => x.part === 'station' && x.name === 'sample_rate');
+	return d ? `The model was measured at ${d.model} and this test samples at ${d.test}. The response can read differently for that alone, with nothing touched. Sample at the model's rate to compare like with like.` : null;
+}
+
 /** The level read, of those stored. */
 export function levelWords(m: Pick<ModelStatus, 'level'>): string {
 	const l = m.level;
 	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;
-	return `${of}, ${signed(l.overall_db, 1)} dB from the reference`;
+	return `${of}, ${signed(l.overall_db, 1)} dB from the model's own reference`;
 }
 
 export function lastCheck(m: ModelStatus | null | undefined): MimoModelCheck | null {
@@ -634,17 +651,21 @@ export function otherReadings(c: MimoModelCheck, used?: RefreshUsed): OtherReadi
 }
 
 /** Which measurement the run starts from: the model's own, or the refresh kept from a later check. */
-export function refreshWords(r: ModelStatus['refresh'] | null | undefined): string | null {
+export function refreshWords(r: ModelStatus['refresh'] | null | undefined, mode?: MimoModelMode | null): string | null {
 	if (!r) return null;
+	// In Compare the run identifies for itself.
+	const does = mode === 'compare' ? 'The run is compared with' : 'The run starts from';
 	const used = r.used
-		? `The run starts from the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
-		: 'The run starts from the model as it was measured.';
+		? `${does} the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
+		: `${does} the model as it was measured.`;
 	return r.problem ? `${used} A newer refresh could not be used: ${sentence(r.problem)}` : used;
 }
 
 /** The setup's standing, with the unit first: a unit nobody can tell is not "the same unit". */
-export function setupWords(setup: MimoModelSetupState, unit?: Pick<MimoModelIdentityItem, 'outcome'> | null): { word: string; mark: Mark; text: string } {
+export function setupWords(setup: MimoModelSetupState, unit?: Pick<MimoModelIdentityItem, 'outcome'> | null, because: string[] = []): { word: string; mark: Mark; text: string } {
 	if (setup === 'remounted' && unit && unit.outcome !== 'same') return { word: 'Unit Not Known', mark: 'unknown', text: 'Give the serial number: the model and this test must both state it to say this is the same unit.' };
+	// Declared untouched, and not the model's setup all the same: say what differs.
+	if (setup === 'remounted' && because.length && !because.some((b) => /declared the setup untouched/.test(b))) return { ...SETUP_WORDS.remounted, word: 'Not the Same Setup', text: `The same unit, declared untouched, but the setup is not the model's. ${sentence(inFormWords(because[0]))}` };
 	return SETUP_WORDS[setup];
 }
 
@@ -866,8 +887,17 @@ function otherRole(row: { channel: number; label: string }, rows: TableRow[]): T
 
 /** The channels only one side has, each in a sentence that says what to do. */
 export function channelWords(i: Pick<Compared['identity'], 'only_in_model' | 'only_in_test'>, rows: TableRow[], oneControl: boolean): string[] {
+	const placeless = (side: MimoModelRow[]) => side.filter((r) => r.has_place === false).map((r) => r.label || `channel ${r.channel}`);
+	const [inModel, inTest] = [placeless(i.only_in_model), placeless(i.only_in_test)];
+	const place = 'a node and direction, and a gauge a channel type';
+	const fix = [
+		inModel.length ? `The model was stored with no whole place for ${inModel.join(', ')}, so no test can match it. Give each channel ${place} in the channel table, then measure the model again.` : '',
+		inTest.length ? `This test has no whole place for ${inTest.join(', ')}. Give each channel ${place} in the channel table.` : ''
+	].filter(Boolean);
+	if (fix.length) return fix;
 	const model = i.only_in_model.map((r) => {
 		const here = otherRole(r, rows);
+		if (here?.role === 'control') return `The model's ${r.label} is at another node or direction, or is another channel type, than this test's channel of that name.`;
 		if (!here) return `The model's ${r.label || `channel ${r.channel}`} is not among the control and limit channels of this test.`;
 		return `${r.label} is a control or limit channel in the model and ${ROLE_WORDS[here.role] ?? here.role} in this test.${oneControl ? ' This test type takes a model stored with one control.' : ''}`;
 	});

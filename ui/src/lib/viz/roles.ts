@@ -21,8 +21,8 @@ export interface RoleStyle {
 	z: number;
 }
 
-/** The patterns a series may ask for by name (`Series.dash`), in CSS pixels. */
-export const NAMED_DASHES: Record<NonNullable<Series['dash']>, number[]> = { dashed: [8, 5], dotted: [2, 3], 'dash-dot': [9, 3, 2, 3] };
+/** The patterns limits are told apart by, by name, in CSS pixels: the analysis service sends the same ones (`report.views.DASHES`). */
+export const NAMED_DASHES: Record<'dashed' | 'dotted' | 'dash-dot', number[]> = { dashed: [8, 5], dotted: [2, 3], 'dash-dot': [9, 3, 2, 3] };
 
 export const ROLE_STYLES: Record<Role, RoleStyle> = {
 	measured: { dash: [], width: 1.6, colorVar: '--series-measured', styleName: 'solid', z: 5 },
@@ -102,10 +102,10 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * follower (`follows`, an earlier series that is not itself a follower) takes its measurement's
  * color dashed and draws just above it. A plot of two lines alone, one following the other, is
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
- * `follows` that names no such series is ignored. A `color` or a `dash` the service sends
- * replaces the role's.
+ * `follows` that names no such series is ignored. A `color` the service sends replaces the role's,
+ * and a `dash` its line style.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash'> & { name?: string })[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
@@ -130,7 +130,7 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' |
 		const nth = (counts[s.role] = (counts[s.role] ?? -1) + 1);
 		const color = s.color ?? (spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined);
 		const own = ROLE_STYLES[s.role] ?? ROLE_STYLES.other;
-		const style = s.dash ? { ...own, dash: NAMED_DASHES[s.dash], styleName: s.dash } : own;
+		const style = s.dash ? { ...own, dash: s.dash, styleName: s.dash_name ?? 'dashed' } : own;
 		looks.push({ style, colorVar: limitColorVar(s, nth), color, follows: false });
 	});
 	return looks;
@@ -158,7 +158,10 @@ export function traceColor(hex: string | null | undefined): { id: string; words:
 	return h ? TRACE_COLORS.find((c) => c.hex === h) : undefined;
 }
 
-/** The dash patterns a line may be given, the role patterns' own, with their words. */
+/**
+ * The dash patterns a line may be given, with their words. Dotted and dash-dot are written out
+ * here and not taken from a role: the limits that once drew them are thin solid lines now.
+ */
 export const DASH_STYLES = {
 	solid: { dash: ROLE_STYLES.measured.dash, words: 'solid' },
 	dashed: { dash: ROLE_STYLES.reference.dash, words: 'dashed' },

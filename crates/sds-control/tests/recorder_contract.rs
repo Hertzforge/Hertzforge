@@ -15,7 +15,7 @@ use hertzforge_recorder::{
     AcquisitionConfig, AveragingKind, LevelTrigger, RecorderConfig, Slope, TriggerMode, WindowKind,
 };
 use sds_control::protocol::ErrorCode;
-use sds_control::server::Service;
+use sds_control::server::{Service, ServiceOptions};
 use serde_json::Map;
 
 /// The methods of the contract's table, in its order.
@@ -40,7 +40,12 @@ const RECORDER_METHODS: [&str; 16] = [
 
 #[tokio::test]
 async fn recorder_methods_are_served() {
-    let svc = Service::new();
+    let root = std::env::temp_dir().join(format!("sds-recorder-contract-{}", std::process::id()));
+    let svc = Service::with_options(ServiceOptions {
+        data_root: root.clone(),
+        capture_root: Some(root),
+        ..ServiceOptions::default()
+    });
     let conn = svc.connect("recorder contract".into());
     // Every method of the contract's table answers as itself: an answer, or a refusal
     // of its own (no configuration, no control), never `unknown_method`.

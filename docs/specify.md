@@ -5,11 +5,10 @@ specification, one stage at a time, and keeps a record of every step so the resu
 questioned and run again. It writes specifications for random, random with tones, swept sine,
 shock and replication, for one control point or several shakers.
 
-**To turn it on**, click the version number at the bottom left of the window, below the list of
-workspaces, and tick **Show the Specify workspace** in the menu that opens. Specify then stands in the
-list with the others, and the choice is kept on this computer. Untick it to take the workspace out of
-the list again. It is off until you ask for it because it is still being built: no specification it
-made has been run on hardware.
+Specify stands in the list of workspaces at the left with the others. **To take it out of the list**,
+click the version number at the bottom left of the window, below the list of workspaces, and untick
+**Show the Specify workspace** in the menu that opens; the choice is kept on this computer, and ticking
+it puts the workspace back.
 
 Everything on this page was checked on simulated or synthetic data. No specification it made has been
 run on hardware. [Limits](#limits-and-what-has-not-been-verified) lists what else has not been

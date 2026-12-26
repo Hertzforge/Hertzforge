@@ -166,8 +166,8 @@
 		{abortKeys}
 		bind:heading
 	/>
-	<!-- Over the run they float, so one never pushes the plots down; over the setup they take their own room, or they would cover its tabs. -->
-	<div class="notices" class:flow={!running}><div class="float"><Notices {acq} /></div></div>
+	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
+	<div class="notices" class:clear={!running}><div class="float"><Notices {acq} /></div></div>
 
 	{#if !running}
 	<div class="tabs" role="tablist" aria-label="Acquire and control sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
@@ -377,6 +377,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
@@ -395,6 +397,20 @@
 		z-index: 40;
 	}
 
+	.notices.clear {
+		height: auto;
+	}
+
+	.notices.clear .float {
+		position: static;
+		margin: 0 auto;
+		transform: none;
+	}
+
+	.notices.clear .float:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
+	}
+
 	.float {
 		position: absolute;
 		top: var(--sp-2);
@@ -405,21 +421,6 @@
 		flex-direction: column;
 		gap: var(--sp-2);
 		pointer-events: none;
-	}
-
-	.notices.flow {
-		height: auto;
-	}
-
-	.flow .float {
-		position: static;
-		transform: none;
-		width: auto;
-		margin: 0 var(--sp-5);
-	}
-
-	.flow .float:has(> :global(*)) {
-		margin-top: var(--sp-3);
 	}
 
 	.float > :global(*) {

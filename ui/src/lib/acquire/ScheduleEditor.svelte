@@ -8,7 +8,7 @@
 	 */
 	import Findings from './Findings.svelte';
 	import NumberField from './NumberField.svelte';
-	import { holdWords, under } from './setup';
+	import { holdWords, scheduleWords, under } from './setup';
 	import type { ScheduleHost } from './setup';
 
 	interface Props {
@@ -45,13 +45,7 @@
 			<button type="button" role="radio" aria-checked={s.mode === 'manual'} disabled={locked} onclick={() => (s.mode = 'manual')} data-testid="schedule-manual">Manual</button>
 		</div>
 	</div>
-	<p class="aq-muted aq-small lead">
-		{#if s.mode === 'auto'}
-			The run steps up through the levels, holds each for its dwell, holds full level for its time, and ends complete.
-		{:else}
-			The run starts at the first level and moves only when you step it, between the first and the last level, until stopped.
-		{/if}
-	</p>
+	<p class="aq-muted aq-small lead" data-testid="schedule-words">{scheduleWords(s.mode, !!acq.fixedLadder, s.full_level_s)}</p>
 
 	<Findings items={(E['schedule.levels'] ?? []).map((message) => ({ level: 'error' as const, message }))} />
 

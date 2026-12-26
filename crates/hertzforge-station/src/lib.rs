@@ -1448,13 +1448,7 @@ fn build_ni(
                 table_index: Some(i as u32 + 1),
             })
             .collect(),
-        outputs
-            .iter()
-            .map(|p| AoAssign {
-                physical: p.clone(),
-                table_index: None,
-            })
-            .collect(),
+        outputs.iter().map(|p| AoAssign::new(p.clone())).collect(),
     );
     cfg.validate()
         .map_err(|e| StationBuildError::Ni(e.to_string()))?;

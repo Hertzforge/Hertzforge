@@ -52,7 +52,7 @@ def main(name, folder):
     path, options = {**WRITERS, **OTHERS}[name](folder)
     importer = name.rpartition('@')[2]
     whole, results = path.read_bytes(), folder / 'results.txt'
-    bad = folder / f'broken{path.suffix}'
+    bad = path if path.parent.name == 'broken' else folder / f'broken{path.suffix}'
     with open(results, 'w', encoding='utf-8') as out:
         for what, data in cases(whole, zlib.crc32(name.encode())):
             bad.write_bytes(data)

@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 72,
+ "method": "article_model.resonances",
+ "params": {
+  "object": "Article Model"
+ }
+}

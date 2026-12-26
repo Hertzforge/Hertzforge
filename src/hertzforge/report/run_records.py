@@ -46,7 +46,8 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
               'srs': 'SRS Shock', 'twr': 'Time Waveform Replication',
               'mimo_shock': 'MIMO Shock', 'explorer': 'Explorer',
               'recorder': 'Recorder', 'playback': 'Playback',
-              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication'}
+              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication',
+              'model_finder': 'Model Finder'}
 
 #: and the tests a report made before had no name for, whose own word it goes on giving
 TEST_TYPES = {**TEST_NAMES, 'mimo_sine': 'MIMO Sine', 'mimo_mixed': 'MIMO Mixed Mode'}
@@ -391,6 +392,9 @@ def facts(record: Any, events: Sequence[Event] | None = None) -> RunFacts:
     if outcome:
         words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
         message = str(end.get('message') or '').strip()
+        left_out = end.get('left_out')  # what the end broke off, which gave no reading
+        if isinstance(left_out, Mapping) and left_out.get('message'):
+            message = f'{message} {left_out["message"]}'.strip()
         outcome_text = f'{words}: {message}' if message else words
         if end.get('emergency_stop') is True:
             outcome_text += '; the emergency stop was issued'

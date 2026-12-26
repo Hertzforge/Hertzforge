@@ -88,6 +88,7 @@ deny = [
     "hertzforge-explorer-host",
     "hertzforge-playback",
     "hertzforge-modal-test",
+    "hertzforge-model-finder",
     "hertzforge-random",
     "hertzforge-random-laws",
     "hertzforge-shock-laws",

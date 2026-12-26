@@ -132,7 +132,7 @@ def test_a_page_keeps_the_pattern_of_every_line():
     name = project.generate_report('specify')
     views = [view for block in page_blocks(project[name], project, INCHES)
              for view in block.get('views') or () if view.get('view') == 'spectrum']
-    assert any({'dash-dot', 'dashed'} <= {each.get('dash') for each in view['series']}
+    assert any({'dash-dot', 'dashed'} <= {each.get('dash_name') for each in view['series']}
                for view in views)
     assert 'dash-dot' in render_html(project[name], project)
 

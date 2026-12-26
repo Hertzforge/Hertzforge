@@ -29,6 +29,55 @@ class Refused(Exception):
     """What is wrong with the file, for a person."""
 
 
+def held() -> int:
+    """The most memory this process has held, in bytes; 0 where the system
+    does not say. The library keeps what a file made it take, so the most it
+    held is close to what it holds."""
+    if sys.platform == 'linux':
+        # not `getrusage`: on Linux its figure carries over the most the process that
+        # started this one had held, gigabytes for one started by a large program
+        try:
+            with open('/proc/self/status', encoding='ascii') as status:
+                for line in status:
+                    if line.startswith('VmHWM:'):
+                        return int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            pass
+        return 0
+    try:
+        import resource
+    except ImportError:
+        return _held_windows()
+    most = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return most if sys.platform == 'darwin' else most * 1024
+
+
+def _held_windows() -> int:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
+                        *((name, ctypes.c_size_t) for name in (
+                            'PeakWorkingSetSize', 'WorkingSetSize', 'QuotaPeakPagedPoolUsage',
+                            'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
+                            'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage'))]
+
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)       # type: ignore[attr-defined]
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters),
+                                                   wintypes.DWORD]
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        if kernel.K32GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(counters),
+                                          counters.cb):
+            return int(counters.PeakWorkingSetSize)
+    except (OSError, AttributeError, ImportError):
+        pass
+    return 0
+
+
 def _hdf5(path: str, tick: Callable[[], None]) -> None:
     import h5py
     import numpy as np
@@ -176,12 +225,14 @@ def serve() -> None:
         except EOFError:
             return
         ticked = 0.0
+        # each answer says how much this process has held, for the one that
+        # keeps it to judge whether to keep it for another file
         try:
-            answer('done', JOBS[job](tick, *args))
+            answer('done', JOBS[job](tick, *args), held())
         except Refused as said:
-            answer('refused', str(said))
+            answer('refused', str(said), held())
         except MemoryError:
-            answer('refused', 'it says it holds more than this computer has memory for')
+            answer('refused', 'it says it holds more than this computer has memory for', held())
 
 
 if __name__ == '__main__':

@@ -1,0 +1,10 @@
+{
+  "type": "request",
+  "id": 7,
+  "method": "series.put_aside",
+  "params": {
+    "proposal": 9,
+    "reason": "The bolt is tight",
+    "operator": "A. Engineer"
+  }
+}

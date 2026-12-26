@@ -148,8 +148,15 @@ def _across(text: Any, size: float) -> float:
 
 def _facts(page: Drawn, facts: Sequence[tuple[str, str]]) -> float:
     names = min(max(_across(name, page.size) for name, _line in facts), _NAMES)
+    room = WIDTH - names - 2 * page.pad
+    # where an entry needs more than its line, a browser gives the names less than the widest
+    # of them asks, down to their longest word: a name of several words wider than that is
+    # then broken, the widest always
+    pressed = any(lines(line, page.size, room) > 1 for _name, line in facts)
+    least = min(names, max(page.size * max(_widths(name)) for name, _line in facts)
+                ) if pressed else names
     return page.rules + page.row * (len(facts) + 1) + page.line * sum(
-        max(lines(name, page.size, names), lines(line, page.size, WIDTH - names - 2 * page.pad))
+        max(lines(name, page.size, least), lines(line, page.size, room))
         - 1 for name, line in facts)
 
 

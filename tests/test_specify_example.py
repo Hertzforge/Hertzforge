@@ -318,8 +318,9 @@ def test_more_breakpoints_are_as_steep_and_a_wider_overshoot_is_gentler(
     assert said in guide and least in guide
 
 
-def test_the_guide_says_how_to_turn_the_workspace_on_before_anything_else():
+def test_the_guide_says_where_the_workspace_is_and_how_to_take_it_out_before_anything_else():
     text = ' '.join(GUIDE.read_text(encoding='utf-8').split())
     opening = text[:text.index('## What It Is For')]
-    for words in ('Show the Specify workspace', 'version number at the bottom left', 'It is off until'):
+    for words in ('Show the Specify workspace', 'version number at the bottom left',
+                  'To take it out of the list'):
         assert words in opening, words

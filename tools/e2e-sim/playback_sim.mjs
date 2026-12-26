@@ -4,14 +4,14 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/playback_sim.mjs [--exe <sds-control>] [--python <python with hertzforge installed>]
-//                                       [--data <dir>] [--shots <dir>] [--headed]
+//                                       [--data <dir>] [--shots <dir>] [--headed] [--abort-key]
 //
 // Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service
 // (loopback, a free port, its data folder `--data`, else a new temporary folder), the analysis
 // service (`python -m hertzforge serve`, a free port) and the shell's dev server, and stops all
 // three. It writes two small CSV drives beside the data folder. Not part of `npm --prefix ui test`.
 //
-// 1. The chooser's Specialized section holds the Recorder, Explorer and Playback; Playback opens on
+// 1. The chooser's Specialized section holds Playback among its types; Playback opens on
 //    Setup, and the screen takes control on the simulator.
 // 2. Drive File: a CSV by its full path is read (its signal, its rate from the time column) and
 //    converted; the drive plays on the table's drive row.
@@ -44,6 +44,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-playback'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-playback-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -131,7 +133,8 @@ async function section(page, id) {
 }
 
 async function neverLive(page, where) {
-	check(`no LIVE badge (${where})`, (await page.locator('[data-testid="live-badge"]').count()) === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 // ---- the drive files --------------------------------------------------------------------------
@@ -212,7 +215,7 @@ try {
 
 	// ---- 1. The chooser ---------------------------------------------------------------------------
 	const specialized = await a.locator('[data-testid="test-group-specialized"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
-	check('the Specialized section holds the Recorder, Explorer and Playback', specialized.join() === 'recorder,explorer,playback', specialized.join());
+	check('the Specialized section holds the Recorder, Explorer, Playback, Modal Test, Series and Model Finder', specialized.join() === 'recorder,explorer,playback,modal_test,series,model_finder', specialized.join());
 	check('the section is named Specialized', ((await a.locator('#tg-specialized').textContent()) ?? '').trim() === 'Specialized');
 	const single = await a.locator('[data-testid="test-group-single"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
 	check('Explorer is no longer under Single Output', !single.includes('explorer'), single.join());
@@ -269,6 +272,14 @@ try {
 	await tid(a, 'proceed-to-run').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step' && (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	await tid(a, 'act-start').click();
+	if (ABORT_KEY) await until(a, 'the drive playing', async (p) => (await attr(p, 'playback-run-view', 'data-phase')) === 'playing', 30_000);
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'aborted', by);
+		throw null;
+	}
 	let shotRunning = false;
 	await until(a, 'the play', async (p) => {
 		const phase = await attr(p, 'playback-run-view', 'data-phase');
@@ -324,9 +335,10 @@ try {
 	const fixedSidecar = JSON.parse(fs.readFileSync(path.join(fixed, 'drive.json'), 'utf8'));
 	check("the fix is kept in the copy's sidecar", fixedSidecar.fixes.length === 1 && fixedSidecar.fixes[0].kind === 'fix_ends', JSON.stringify(fixedSidecar.fixes.map((f) => f.kind)));
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

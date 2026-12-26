@@ -364,6 +364,7 @@ try {
 	// ---- 2: start from it on the same structure ---------------------------------------------------
 	await control(a);
 	await tid(a, 'source-model').click();
+	check('beside Proceed to Run it says that the model is not loaded, and not that nothing is missing', /load the stored model/.test(await text(a, 'flow-check')), await text(a, 'flow-check'));
 	await tid(a, 'model-recent').selectOption(MODEL);
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
 	check('a stored model is picked from the recent ones and previewed: its hash, how it was made, no check yet', (await text(a, 'model-hash')) === hash && /Stored from a test, on the simulator/.test(await text(a, 'model-made')) && (await attr(a, 'model-last-verdict', 'data-verdict')) === '', `${await text(a, 'model-made')}; ${await text(a, 'model-last-verdict')}`);
@@ -604,7 +605,7 @@ try {
 	await tid(a, 'model-not-recorded').scrollIntoViewIfNeeded();
 	await shot(a, 'check_not_recorded');
 	await reason(a, 'The article was looked at');
-	await until(a, 'the refusal', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
+	await until(a, 'the refusal', async (p) => /The Register of Holds Cannot Be Written/.test(await p.locator('body').innerText()), 30_000);
 	check('a reason is not taken while it cannot be kept', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge');
 	await a.keyboard.press('Escape');
 	check('Escape still closes the dialog after a refusal', !(await tid(a, 'model-reason').isVisible()));
@@ -615,7 +616,7 @@ try {
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview says so', (p) => tid(p, 'model-preview-not-recorded').isVisible(), 30_000);
 	await tid(a, 'model-load').click();
-	await until(a, 'the load refused', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
+	await until(a, 'the load refused', async (p) => /The Register of Holds Cannot Be Written/.test(await p.locator('body').innerText()), 30_000);
 	check('nothing starts from the model meanwhile, and the preview says why', /Hold Not Recorded.*Each load in Step or Start at Level tries again/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
 	await shot(a, 'load_not_recorded');
 	registerWritable(true);

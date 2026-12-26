@@ -3,8 +3,8 @@ import { theme } from '$lib/theme/theme.svelte';
 import { PAIR_COLORS, ROLE_STYLES, roleWords, seriesLooks } from './roles';
 
 describe('series looks', () => {
-	it('draws a series in the pattern it names, whatever its color', () => {
-		const [plain, dashed, dotted] = seriesLooks([{ role: 'measured' }, { role: 'tolerance', dash: 'dashed' }, { role: 'abort', dash: 'dotted' }]);
+	it('draws a series in the pattern it is sent, whatever its color', () => {
+		const [plain, dashed, dotted] = seriesLooks([{ role: 'measured' }, { role: 'tolerance', dash: [8, 5], dash_name: 'dashed' }, { role: 'abort', dash: [2, 3], dash_name: 'dotted' }]);
 		expect(plain.style.dash).toEqual([]);
 		expect(dashed.style.dash.length && dotted.style.dash.length).toBeTruthy();
 		expect(dashed.style.dash).not.toEqual(dotted.style.dash);
@@ -134,6 +134,12 @@ describe('many measured curves', () => {
 		expect(looks[4].follows).toBe(true);
 		expect(looks[4].color).toBe(looks[1].color);
 		expect(new Set(looks.slice(0, 4).map((l) => l.color)).size).toBe(4);
+	});
+
+	it('draws a curve in the pattern the service gives it, and says it in the legend', () => {
+		const looks = seriesLooks([{ role: 'measured', dash: [], dash_name: 'solid' }, { role: 'measured', dash: [1.5, 3], dash_name: 'dotted' }, { role: 'measured' }]);
+		expect(looks.map((l) => l.style.dash)).toEqual([[], [1.5, 3], []]);
+		expect(looks.map((l) => l.style.styleName)).toEqual(['solid', 'dotted', 'solid']);
 	});
 
 	it('draws a curve in the color the service sends, solid as its role is, and listed', () => {

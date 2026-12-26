@@ -26,6 +26,8 @@ export interface SeriesOverride {
 	offRamp?: boolean;
 	/** Null draws none, even where the role's look would. */
 	marker?: MarkerShape | null;
+	/** The marker at every point, for a curve of a few values, in place of one every few dozen pixels. */
+	markEvery?: boolean;
 	/** Drawn translucent at this opacity (0 to 1), behind every other line. */
 	alpha?: number;
 	/** A thin gap in the plot's background color drawn around the line, parting it from the lines under it. */

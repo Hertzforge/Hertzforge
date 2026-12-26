@@ -279,9 +279,163 @@
       "bytes": [[1960, "0000000000000000"]]
     },
     {
+      "why": "a climb in a model of minor version 0",
+      "base": "article_model_climb",
+      "set": {"/format_minor": 0}
+    },
+    {
+      "why": "an error of a resonance in a model of minor version 0",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/f_error_hz": 0.2}
+    },
+    {
+      "why": "an error of a resonance under zero",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/f_error_hz": -0.2, "/format_minor": 1}
+    },
+    {
+      "why": "a burst that left a level that is not there",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/0/level": 2}
+    },
+    {
+      "why": "a burst judged at a gauge that is no row",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/0/worst/channel": 4}
+    },
+    {
+      "why": "exposure of a burst that is not there",
+      "base": "article_model_climb",
+      "set": {"/climb/exposure/1/burst": 3}
+    },
+    {
+      "why": "a survey counted as a burst",
+      "base": "article_model_climb",
+      "set": {"/climb/exposure/0/burst": 0}
+    },
+    {
+      "why": "a negative time over a limit",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/1/over_limit/time_s": -0.5}
+    },
+    {
+      "why": "an exponent of zero for the time over a limit",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/1/over_limit/exponents/0": 0}
+    },
+    {
+      "why": "a time over a limit with no exponents",
+      "base": "article_model_climb",
+      "set": {
+        "/climb/bursts/1/over_limit/exponents": [],
+        "/climb/bursts/1/over_limit/equivalent_s": []
+      }
+    },
+    {
+      "why": "more exponents than times at the limit",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/1/over_limit/equivalent_s": [1.25]}
+    },
+    {
+      "why": "a negative time at the limit",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/1/over_limit/equivalent_s/1": -1}
+    },
+    {
+      "why": "a resonance that may move by more than its frequency",
+      "base": "article_model_climb",
+      "set": {"/climb/protections/measured_limit/move_shift": 1.5}
+    },
+    {
+      "why": "a negative rise for a moved resonance",
+      "base": "article_model_climb",
+      "set": {"/climb/protections/measured_limit/move_db": -3}
+    },
+    {
+      "why": "a negative margin for the first frames",
+      "base": "article_model_climb",
+      "set": {"/climb/protections/measured_limit/early_db": -1}
+    },
+    {
+      "why": "a level played over every ceiling that was typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/highest_share": 0.9}
+    },
+    {
+      "why": "a plan over the ceiling that was typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed/0/share": 0.7}
+    },
+    {
+      "why": "a typed ceiling with no name",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed/0/by": ""}
+    },
+    {
+      "why": "a typed ceiling nobody typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed": []}
+    },
+    {
+      "why": "a closing state its reading does not give",
+      "base": "article_model_climb",
+      "set": {"/climb/closing_state": "different"}
+    },
+    {
+      "why": "an unchanged article whose closing reading is over the gates",
+      "base": "article_model_climb",
+      "set": {"/surveys/closing_reading/worst_third_octave/value": 0.5}
+    },
+    {
+      "why": "a closing state with no closing survey",
+      "base": "article_model_climb",
+      "remove": ["/surveys/closing", "/surveys/closing_reading"]
+    },
+    {
       "why": "a measured direction with no power",
       "base": "article_model_partial",
       "bytes": [[28416, "01000000"]]
+    },
+    {
+      "why": "a later minor version with a null for a member left out",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/sensor": null}
+    },
+    {
+      "why": "a later minor version with a new word in a closed list",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/polarity": "either"}
+    },
+    {
+      "why": "a later minor version with a value out of range",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/level_reference/rms/0": -1}
+    },
+    {
+      "why": "a later minor version with a new word for a step",
+      "base": "article_model_climb",
+      "set": {"/format_minor": 99, "/climb/bursts/1/verdict/step": "unsure"}
+    },
+    {
+      "why": "a later minor version with a null for the time over a limit",
+      "base": "article_model_climb",
+      "set": {"/format_minor": 99, "/climb/bursts/1/over_limit": null}
+    },
+    {
+      "why": "a later minor version with a negative time over a limit",
+      "base": "article_model_climb",
+      "set": {"/format_minor": 99, "/climb/bursts/1/over_limit/time_s": -0.5}
+    },
+    {
+      "why": "a later minor version with a list for an object",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/unit": ["001"]}
+    },
+    {
+      "why": "a later minor version without a member every model has",
+      "base": "article_model",
+      "set": {"/format_minor": 99},
+      "remove": ["/identity/setup/channels/0/label"]
     }
   ],
   "writer_cases": [

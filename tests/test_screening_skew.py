@@ -174,6 +174,20 @@ def test_a_tone_over_a_random_signal_still_gives_its_skew():
     assert read.skew_unknown == '' and read.seconds == pytest.approx(late, abs=1e-6)
 
 
+def test_no_line_past_the_signal_is_read_beside_a_strong_tone():
+    """Far from a strong tone what the window leaks is under the rounding of a product of
+    transforms, which once said nothing leaks there: a few lines near the top of the frame were
+    read, and which of them changed with the last digit of the samples."""
+    from scipy.signal import welch
+
+    from hertzforge.core.screening import _clear_of_leakage
+
+    x = 30.0 * one_tone(TIME) + tones(RATE, 32.0)       # a tone at 50 Hz over a signal to 512 Hz
+    _f, power = welch(x, RATE, 'hann', 4096, scaling='spectrum')
+    clear = _clear_of_leakage(power)
+    assert clear[20:512].sum() > 400 and not clear[600:].any()
+
+
 def test_a_signal_that_repeats_is_a_finding_that_says_so():
     held = TimeHistory(TIME, repeating(many_tones, 1e-3), response_dof=['1Z+', '2Z+'],
                        ordinate_dim='acceleration')

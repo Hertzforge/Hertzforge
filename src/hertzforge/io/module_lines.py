@@ -32,6 +32,8 @@ RATE_OVER_TOP = 2.56
 LONGEST_FRAME = 1 << 20
 #: the longest frame offered here. This project's own
 LONGEST_OFFERED = 65_536
+#: a change of a level in decibels, or of a coherence, under this is none
+_NOTHING = 1e-9
 
 
 def number_of(value: Any) -> float:
@@ -123,7 +125,8 @@ def on_lines(spec: Any, fs_hz: float, n_pts: int) -> tuple[Any, dict[str, Any]]:
     tuple
         The specification on the new lines, and `fs_hz`, `n_pts`, `df_hz`, `band_hz` (the first
         and last line holding it now), `band_before_hz`, `largest_change_db` (signed: the new
-        lines read back at the old ones, over the old), `at_hz`, `channel`, and
+        lines read back at the old ones, over the old), `at_hz`, `channel` (where that change
+        is; the first line and the first channel when no level changed), and
         `largest_coherence_change`.
 
     Raises
@@ -202,7 +205,9 @@ def on_lines(spec: Any, fs_hz: float, n_pts: int) -> tuple[Any, dict[str, Any]]:
         if both.any():
             change = 10.0 * np.log10(now[both] / was[both])
             at = int(np.argmax(np.abs(change)))
-            if abs(change[at]) > abs(worst[0]):
+            # a change under `_NOTHING` is the arithmetic's last bit, not a change: where it
+            # is largest differs from one platform's math library to another's
+            if abs(change[at]) > max(abs(worst[0]), _NOTHING):
                 worst = (float(change[at]), float(f[held][kept][both][at]), dof)
     moved = 0.0
     for k, (a, b) in enumerate(zip(spec.response_dof, refs, strict=True)):
@@ -215,9 +220,9 @@ def on_lines(spec: Any, fs_hz: float, n_pts: int) -> tuple[Any, dict[str, Any]]:
             moved = max(moved, float(off.max(initial=0.0)))
     return out, {'fs_hz': float(fs_hz), 'n_pts': int(n_pts), 'df_hz': df,
                  'band_hz': [float(g[0]), float(g[-1])], 'band_before_hz': [lo, hi],
-                 'largest_change_db': 0.0 if abs(worst[0]) < 1e-9 else worst[0],
+                 'largest_change_db': 0.0 if abs(worst[0]) < _NOTHING else worst[0],
                  'at_hz': worst[1], 'channel': worst[2],
-                 'largest_coherence_change': 0.0 if moved < 1e-9 else moved}
+                 'largest_coherence_change': 0.0 if moved < _NOTHING else moved}
 
 
 def said(change: dict[str, Any]) -> str:

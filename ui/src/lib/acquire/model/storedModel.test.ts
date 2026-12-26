@@ -227,7 +227,7 @@ describe('the words', () => {
 
 	it('has a line for every reason to hold, and a title for every refusal', () => {
 		expect(HOLD_WORDS).toMatchObject({ added_up: expect.any(String), changed_in_run: expect.any(String), earlier_hold: expect.any(String) });
-		for (const r of ['model_is_refresh', 'model_hardware_off', 'no_recent_check', 'start_at_level_not_offered']) expect(refusalTitle(r)).not.toBe(refusalTitle(null, 'refused'));
+		for (const r of ['model_is_refresh', 'model_other_structure', 'model_hardware_off', 'no_recent_check', 'start_at_level_not_offered']) expect(refusalTitle(r)).not.toBe(refusalTitle(null, 'refused'));
 	});
 
 	it('gives the time with and without the burst as the service gives it', () => {
@@ -240,6 +240,8 @@ describe('the words', () => {
 
 	it('says which refresh a run starts from, and nothing when there is none', () => {
 		expect(refreshWords(undefined)).toBeNull();
+		expect(refreshWords({ used: null, problem: null }, 'step')).toBe('The run starts from the model as it was measured.');
+		expect(refreshWords({ used: null, problem: null }, 'compare')).toBe('The run is compared with the model as it was measured.');
 	});
 
 	it('knows a mode the test type does not offer from one that waits', () => {

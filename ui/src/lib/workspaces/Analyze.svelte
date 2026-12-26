@@ -7,6 +7,8 @@
 	import type { Snippet } from 'svelte';
 	import { paneKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
+	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
+	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import ActionTable from './ActionTable.svelte';
 	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
@@ -40,6 +42,12 @@
 	const a = $derived(app.analyze);
 	/** The selection is drawn as its matrix, or will be once it is read. */
 	const asMatrix = $derived(a.asMatrix && a.shown?.offers?.opens_as === 'matrix_grid' && a.matrixRead !== 'failed');
+	/** The article model selected by itself, which is shown on a page of its own. */
+	const articleModel = $derived.by(() => {
+		const { objects } = app.project.selection;
+		return objects.length === 1 && app.project.summary?.objects.find((o) => o.name === objects[0])?.kind === 'article_model' ? objects[0] : null;
+	});
+	const articleModels = new ArticleModelStore({ request: (method, params) => app.analysis.request(method, params) });
 	/** What the selection plots, as a plot's choice of scales is kept: the kinds of its objects. */
 	const scaleOf = $derived.by(() => {
 		const kinds = new Map((app.project.summary?.objects ?? []).map((o) => [o.name, o.kind]));
@@ -282,6 +290,8 @@
 				</div>
 				{/if}
 			</section>
+		{:else if articleModel !== null}
+			<ArticleModelPage store={articleModels} name={articleModel} revision={app.project.summary} onclose={() => app.project.clearSelection()} onreport={() => { app.go('report'); void app.report.generate('article_model'); }} />
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>

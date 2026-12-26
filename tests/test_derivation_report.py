@@ -588,6 +588,24 @@ def test_what_fits_on_the_sheet_is_what_a_browser_lays_out(kind, tmp_path):
         assert whole, 'a table is wider than the page'
 
 
+def test_a_name_of_two_words_is_broken_where_an_entry_needs_more_than_its_line():
+    """A browser gives the names' column less than its widest name asks once an entry beside
+    them runs over its line, and that name, of two words, is then set on two lines. The sheet
+    for tones has such a name (`Tone tolerance`), and was a line taller than it was said to be."""
+    names = [('Environment', 'Life'), ('Tone tolerance', 'not stated'), ('Issued', 'Revision A')]
+    for style in one_page.DRAWN:
+        alone = one_page._facts(style, names)
+        wide = 'a tone beside a floor, and what each of them is worth ' * 6
+        room = one_page.WIDTH - min(one_page._across('Tone tolerance', style.size),
+                                    one_page._NAMES) - 2 * style.pad
+        more = one_page.lines(wide, style.size, room) - 1
+        pressed = one_page._facts(style, [*names, ('Specified as', wide)])
+        # the long entry's own row and lines, and one line more for the name that is broken
+        broken = one_page.lines('Tone tolerance', style.size, one_page._NAMES) == 1
+        assert more >= 1
+        assert pressed == pytest.approx(alone + style.row + style.line * (more + broken))
+
+
 @pytest.mark.parametrize('controls', [1, 6, 12])
 def test_the_columns_of_the_sheet_have_a_gap_between_them(controls, tmp_path):
     """On the page that prints: no text of a cell comes nearer the next than two letters."""
@@ -740,7 +758,7 @@ def test_a_short_specifications_sheet_has_its_table_and_its_plot():
     (view,) = next(block['views'] for block in page_blocks(Report('One', sheet), project)
                    if block['kind'] == 'figure')
     assert (view['x']['scale'], view['y']['scale']) == ('log', 'log')
-    dashes = {series['name']: series.get('dash') for series in view['series']}
+    dashes = {series['name']: series.get('dash_name') for series in view['series']}
     assert {name: dash for name, dash in dashes.items() if dash} == {
         'Alarm, lower': 'dashed', 'Alarm, upper': 'dashed',
         'Abort, lower': 'dotted', 'Abort, upper': 'dotted'}
@@ -926,7 +944,7 @@ def test_every_channel_is_drawn_with_a_legend_that_tells_its_limits_apart(channe
     assert said in figure['caption'] and len(figure['views']) == channels
     assert 'drop-down' not in figure['caption']
     for view in figure['views']:
-        dashes = {each['name'].split(', ')[0].split(' ')[0].lower(): each.get('dash')
+        dashes = {each['name'].split(', ')[0].split(' ')[0].lower(): each.get('dash_name')
                   for each in view['series'] if each['role'] in ('tolerance', 'abort')}
         assert dashes == {'alarm': 'dashed', 'abort': 'dotted'}
     if channels > 1:

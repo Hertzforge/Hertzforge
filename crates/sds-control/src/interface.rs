@@ -74,6 +74,19 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("seat.decline", "result", &["seatDeclined"]),
     ("seat.why", "result", &["seatWhy"]),
     ("seat.answer", "result", &["seatAnswer"]),
+    ("series.load", "result", &["seriesStatus"]),
+    ("series.sign", "result", &["seriesStatus"]),
+    ("series.decline", "result", &["seriesStatus"]),
+    ("series.unload", "result", &["seriesStatus"]),
+    ("series.start", "params", &["ignoredParams"]),
+    ("series.start", "result", &["seriesStatus"]),
+    ("series.status", "params", &["ignoredParams"]),
+    ("series.status", "result", &["seriesStatus"]),
+    ("series.stop", "params", &["ignoredParams"]),
+    ("series.stop", "result", &["seriesStatus"]),
+    ("series.release", "result", &["seriesStatus"]),
+    ("series.propose", "result", &["seriesStatus"]),
+    ("series.put_aside", "result", &["seriesStatus"]),
     ("sequence.start", "params", &["ignoredParams"]),
     ("sequence.start", "result", &["sequenceStatus"]),
     ("sequence.status", "params", &["ignoredParams"]),
@@ -398,6 +411,52 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("modal_test.drive_start", "result", &["modalTestCallResult"]),
     ("modal_test.drive_stop", "result", &["modalTestCallResult"]),
     ("modal_test.sim_hit", "result", &["modalTestCallResult"]),
+    ("model_finder.arm", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.start", "params", &["modelFinderEmptyParams"]),
+    (
+        "model_finder.survey_again",
+        "params",
+        &["modelFinderSurveyAgainParams"],
+    ),
+    ("model_finder.stop", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.abort", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.reset", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.clear", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.status", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.config", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.arm", "result", &["modelFinderStatus"]),
+    ("model_finder.start", "result", &["modelFinderStatus"]),
+    ("model_finder.release", "result", &["modelFinderStatus"]),
+    (
+        "model_finder.survey_again",
+        "result",
+        &["modelFinderStatus"],
+    ),
+    ("model_finder.stop", "result", &["modelFinderStatus"]),
+    ("model_finder.abort", "result", &["modelFinderStatus"]),
+    ("model_finder.reset", "result", &["modelFinderStatus"]),
+    ("model_finder.clear", "result", &["modelFinderStatus"]),
+    ("model_finder.status", "result", &["modelFinderStatus"]),
+    (
+        "model_finder.configure",
+        "dry_run_result",
+        &["modelFinderCheckResult"],
+    ),
+    (
+        "model_finder.validate",
+        "result",
+        &["modelFinderCheckResult"],
+    ),
+    (
+        "model_finder.set_ceiling",
+        "result",
+        &["modelFinderConfigureResult"],
+    ),
+    (
+        "model_finder.set_protection",
+        "result",
+        &["modelFinderConfigureResult"],
+    ),
     // A check may name the law's world, or its role in a Mixed or MIMO Mixed test.
     (
         "laws.check",
@@ -808,6 +867,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.approved", &["seatApproved"]),
     ("seat.declined", &["seatDeclined"]),
     ("sequence.changed", &["sequenceStatus"]),
+    ("series.changed", &["seriesStatus"]),
     ("instrument.limit", &["instrumentLimitEvent"]),
     ("calibrate.state", &["calibrateState"]),
     ("calibrate.sensor.state", &["calibrateSensorState"]),
@@ -887,6 +947,8 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("modal_test.state", &["modalTestState"]),
     ("modal_test.live", &["modalTestLive"]),
     ("modal_test.log", &["modalTestLogEvent"]),
+    ("model_finder.status", &["modelFinderStatus"]),
+    ("model_finder.log", &["runLogEvent"]),
 ];
 
 /// The marker an [`EVENT_TOPICS`] row names in place of definitions when its data
@@ -1006,6 +1068,24 @@ pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
         ],
     ),
     ("sequence.stop", &["not_running"]),
+    ("series.stop", &["no_series", "not_running"]),
+    ("series.record", &["no_series"]),
+    ("series.read", &["no_series", "no_such_test"]),
+    (
+        "series.propose",
+        &[
+            "no_series",
+            "not_stopped",
+            "not_offered",
+            "no_reason",
+            "reason_too_long",
+            "already_proposed",
+            "proposal_limit",
+            "record_not_written",
+            "stopped_meanwhile",
+        ],
+    ),
+    ("run.judge", &["no_run"]),
     // The approval's: a request with nothing configured to ask for, or one bound to
     // a sequence that is not loaded or cannot run here; an answer about a request
     // that is not there or is another agent's.
@@ -1031,6 +1111,17 @@ const OWN_REFUSAL_SOURCES: &[(&str, &str)] = &[
     ),
     ("seat.answer", include_str!("approvals.rs")),
     ("session.claim", include_str!("session.rs")),
+    ("series.stop", include_str!("server_series.rs")),
+    ("series.record", include_str!("server_series.rs")),
+    ("series.read", include_str!("server_series.rs")),
+    (
+        "series.propose",
+        concat!(
+            include_str!("server_series.rs"),
+            include_str!("series/runner.rs")
+        ),
+    ),
+    ("run.judge", include_str!("server_series.rs")),
 ];
 
 /// The reasons the seat refuses `entry` to an agent client, found by asking

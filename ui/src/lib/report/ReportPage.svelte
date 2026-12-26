@@ -175,9 +175,9 @@
 					{:else}
 					{#each block.views ?? [] as view, i (i)}
 						{@const parts = printedIn(view)}
-						<!-- a plot has its legend under it: in a box as high as the plot alone, the legend was cut and the caption behind it -->
+						<!-- a plot has its legend and its readout under it: in a box as high as the plot alone, the legend was cut and the caption behind it -->
 						<div class="view" class:onscreen={parts.length > 0} style:height={height(block) && (block.short || view.view !== 'spectrum') ? `${height(block)}px` : undefined}>
-							<ViewRenderer {view} showTitle={false} minHeight={block.short ? 200 : view.view === 'spectrum' ? 240 : height(block) || 160} whole />
+							<ViewRenderer {view} showTitle={false} minHeight={block.short ? 200 : height(block) || (view.view === 'spectrum' ? 240 : 160)} whole />
 						</div>
 						{#each parts as part, p (p)}
 							<div class="view onpaper" data-testid="report-table-part">
@@ -400,6 +400,27 @@
 	.block.picked,
 	.editing .block.picked:hover {
 		outline-color: var(--accent);
+	}
+
+	/* a text block's own tables, as a series report has them: a wide one scrolls in its place. A
+	   derivation's (`.tight`, `.reads`) have the report's own style, which its printed sheets are fitted to */
+	.text :global(.tablewrap) {
+		overflow-x: auto;
+	}
+
+	.text :global(table:not(:is(.tight, .reads) *)) {
+		border-collapse: collapse;
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.text :global(:is(th, td):not(:is(.tight, .reads) *)) {
+		max-width: 42ch;
+		padding: 3px var(--sp-3) 3px 0;
+		border-bottom: 1px solid var(--line-2);
+		text-align: left;
+		vertical-align: top;
+		overflow-wrap: anywhere;
 	}
 
 	.text :global(h2),

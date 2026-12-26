@@ -3,6 +3,8 @@ the work its findings take as sources are added."""
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from hertzforge.core import derivation
@@ -97,9 +99,11 @@ def _work(monkeypatch, count: int) -> tuple[int, int]:
         return sum(map(entries, held.values() if isinstance(held, dict) else held)) + 1 \
             if isinstance(held, (dict, list)) else 1
 
+    # `copy.deepcopy` is the whole process's: a thread another test left running is not counted
+    here = threading.get_ident()
     with monkeypatch.context() as patch:
-        patch.setattr(derivation.copy, 'deepcopy',
-                      lambda held, *a: copied.append(entries(held)) or whole(held, *a))
+        patch.setattr(derivation.copy, 'deepcopy', lambda held, *a: (
+            threading.get_ident() == here and copied.append(entries(held))) or whole(held, *a))
         patch.setattr(derivation, '_made_by', lambda *a: made_by.append(1) or asked(*a))
         derivation.open_findings(project, record, life, life.event('E'))
     return sum(copied), len(made_by)

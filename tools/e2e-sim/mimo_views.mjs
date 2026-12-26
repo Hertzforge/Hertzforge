@@ -229,7 +229,7 @@ const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-const service = start('sds-control', exe, ['--port', String(servicePort)]);
+const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-data-')) } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], { shell: process.platform === 'win32' });
 const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&theme=light`;
@@ -271,7 +271,9 @@ const set = await ctl.call('mimo_random.setup', {
 			drives: rows.filter((r) => r.role === 'drive').map((r) => ({ channel: r.index, ceiling_vrms: 5, peak_v: 10 }))
 		},
 		reference: inlineReference(CONTROLS, 1e-3),
-		estimation: { fs_hz: 4096, n_pts: 2048, frames_per_loop: 8 },
+		// 24 drives cannot hold 72 controls, so the divergence guard ends the run at its 11th loop: loops
+		// long enough that a slow computer has looked at every view before that.
+		estimation: { fs_hz: 4096, n_pts: 2048, frames_per_loop: 32 },
 		identification: { review: false, frames: 48, noise_frames: 8 },
 		schedule: { mode: 'auto', levels: [{ db: 0 }], full_level_s: 3600 },
 		backend: { kind: 'sim' }
@@ -367,13 +369,13 @@ try {
 
 	// A page added and removed during the run.
 	await tid(a, 'mimo-page-add').selectOption('heatmap');
-	await waitFor('the added page subscribed', async () => (await accepted(a)).some((s) => /^mp-5:heat=/.test(s)), 10_000);
+	const added = await tid(a, 'mimo-page-select').inputValue();
+	await waitFor('the added page subscribed', async () => (await accepted(a)).some((s) => s.startsWith(`${added}:heat=`)), 10_000);
 	check('a page added during the run is subscribed', true);
 	await tid(a, 'mimo-page-remove').click();
-	await tid(a, 'mimo-page-remove-yes').click();
-	await waitFor('the removed page let go', async () => !(await accepted(a)).some((s) => s.startsWith('mp-5:')), 10_000);
+	await waitFor('the removed page let go', async () => !(await accepted(a)).some((s) => s.startsWith(`${added}:`)), 10_000);
 	check('a page removed during the run is let go', true, (await accepted(a)).join() || 'nothing');
-	check('the run went on untouched', ctl.status.last?.phase === 'full_level', ctl.status.last?.phase);
+	check('the run went on untouched', ctl.status.last?.phase === 'full_level', ctl.status.last?.end?.message ?? ctl.status.last?.phase);
 	await ctxA.close();
 
 	// ============ 2. Two monitors ===============================================================

@@ -27,10 +27,10 @@ GOLDEN = ROOT / 'schema' / 'golden'
 SCHEMA = json.loads((ROOT / 'schema' / 'article-model.schema.json').read_text(encoding='utf-8'))
 LEDGER_SCHEMA = json.loads((ROOT / 'schema' / 'model-ledger.schema.json')
                            .read_text(encoding='utf-8'))
-NAMES = ('article_model', 'article_model_partial')
+NAMES = ('article_model', 'article_model_partial', 'article_model_climb')
 TEXTS = {name: (GOLDEN / name / 'model.json').read_text(encoding='utf-8') for name in NAMES}
 RAWS = {name: (GOLDEN / name / 'model.bin').read_bytes() for name in NAMES}
-MODEL, PARTIAL = (json.loads(TEXTS[name]) for name in NAMES)
+MODEL, PARTIAL, CLIMB = (json.loads(TEXTS[name]) for name in NAMES)
 RAW = RAWS['article_model']
 BAD = json.loads((GOLDEN / 'article_model_bad.json').read_text(encoding='utf-8'))
 VECTORS = json.loads((GOLDEN / 'canonical_json.json').read_text(encoding='utf-8'))
@@ -235,6 +235,35 @@ def _problems(written: str, raw: bytes) -> list[str]:
                       'noise_diagonal': few, 'drive': (b, d * (d + 1) // 2), 'cross': (b, g, d),
                       'directions': (b, d, d), 'direction_source': (b, d)}
             shapes += [(at, wanted[name]) for name, at in level['random']['matrices'].items()]
+    climb = m.get('climb', {'bursts': [], 'exposure': []})
+    need('climb' not in m or m['format_minor'] >= 1, 'a climb at minor version 0')
+    for burst in climb['bursts']:
+        if 'shaped' in burst:
+            shapes.append((burst['shaped'], (b, 4)))
+        need(burst.get('level', random[0]) in random, 'the level of a burst')
+        need(burst.get('worst', {}).get('channel', order[0]) in order, 'the gauge of a burst')
+        over = burst.get('over_limit', {'exponents': [], 'equivalent_s': []})
+        need(len(over['exponents']) == len(over['equivalent_s']), 'over_limit: unequal lists')
+        need(len(burst.get('verdict', {}).get('error_db', of['control'])) == len(of['control']),
+             'the verdict of a burst')
+    need(all(row.get('burst', -1) < len(climb['bursts']) for row in climb['exposure']),
+         'the exposure of a burst')
+    if 'typed_ceiling' in climb:
+        shares = [entry['share'] for entry in climb['typed_ceiling']['typed']]
+        need(shares and climb['ceiling_share'] <= 1.001 * shares[0], 'the ceiling of the plan')
+        need(shares and climb['typed_ceiling'].get('highest_share', 0) <= 1.002 * max(shares),
+             'the highest level played')
+    if 'closing_state' in climb:
+        read, gates = m['surveys'].get('closing_reading'), m['surveys']['gates']
+        need(read is not None, 'a closing state with no closing survey')
+        if read is not None:
+            worst = max(at['value'] for at in (read['worst_third_octave'],
+                                               read.get('worst_gauge', {'value': 0})))
+            same = (worst < gates['current_below'] and worst <= gates['changed_above']
+                    and not (read['resonances_appeared'] or read['resonances_gone']
+                             or read.get('gauges_not_judged')))
+            need({'unchanged': same, 'not_judged': True}.get(climb['closing_state'], not same),
+                 'the closing state')
     need(len(shapes) == len(list(_pointers(m))), 'every array has a shape')
     size = {'f8': 8, 'c16': 16, 'i4': 4, 'u1': 1}
     end = filled = 8
@@ -253,6 +282,8 @@ def _problems(written: str, raw: bytes) -> list[str]:
 
     spectra = [at['spectrum'] for at in limits['response'] if 'spectrum' in at]
     need(all(np.isfinite(_read(at, raw)).all() for at, _ in shapes if at not in spectra), 'finite')
+    for burst in climb['bursts']:
+        need('shaped' not in burst or (_read(burst['shaped'], raw) <= 1).all(), 'shaped lines')
     knows = {}
     for i in random:
         r = levels[i]['random']
@@ -618,7 +649,7 @@ def test_sine_and_pulse_levels_and_transformations_are_valid():
 @pytest.mark.parametrize('change, field', [
     (lambda m: m.update(surprise=1), 'surprise'),
     (lambda m: m.update(format='hertzforge-article-model/2'), 'format'),
-    (lambda m: m.update(format_minor=1), 'format_minor'),
+    (lambda m: m.update(format_minor=2), 'format_minor'),
     (lambda m: m.update(content_hash='15342742'), 'content_hash'),
     (lambda m: m['provenance'].pop('source'), 'source'),
     (lambda m: m['provenance'].update(source='simulated'), 'source'),

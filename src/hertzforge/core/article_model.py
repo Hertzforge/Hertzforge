@@ -1,110 +1,96 @@
-"""A measured model of the test article, as a derivation reads one: the
-input a specification is tailored to.
+"""An article model as a project holds it: a test article's measured response
+at rising levels, and the record of the checks made of it.
 
-An `ArticleModel` holds what was measured of one article on one station:
-who it is, its drives and gauges as channel rows, the spectral matrices at
-each level it was driven to, the resonances found there, the band the result
-is valid over, and the station's limits. Nothing here measures anything.
+`docs/article-model.md` lays the format out, and `hertzforge.io.article_model`
+reads it. This object keeps the parts as they were read (the header, the block
+of arrays and the check ledger) and checks nothing when it is made, so a
+project with a model that was altered still opens. What the model says is read
+through `read`, which refuses a model whose hashes do not match; `refusal` is
+that reason in words, None for a model that reads.
 
-**File form** (`FORMAT`). A folder with `model.json`, the header, and
-`model.bin`, one block of little-endian arrays the header points at. The
-model is written once and is named by its `content_hash`, the SHA-256 of
-the header's values, which include the block's own hash. In a project file
-the same two parts are one object (`io.native`). One reader judges the
-format, Model Finder's (`io.article_model`), and every model here goes
-through it, from a folder, a project or an array: what it refuses is refused
-here in its words. What is added is that a project can save the header and
-open it again.
+A model is written once and never edited. Checks add to its ledger, which the
+model's hash does not cover.
 
-**Conventions.** A spectral matrix is `G = E[X X^H]` per line, one-sided, in
-its channels' units squared per hertz, with `X(f)` the sum of
-`x(t) exp(-2j pi f t)`. A response is `H = G_rd G_dd^-1`, a gauge's unit per
-volt, once the delay a level states has been taken out of `G_rd`.
-
-**Level** means the response reached and not the drive asked for, in dB
-against the reference the model states. The level read unless another is
-asked for is the highest.
-
-**The check ledger** (`LEDGER_FORMAT`) says whether the model still
-describes the article: an entry for each later check, with its verdict. A
-check changes nothing that was measured, so the ledger is outside the
-content hash, in the file and in a derivation's record alike. The last
-verdict is that of the last check made on the model's own setup; a model
-never checked has none, which is not `CURRENT`.
+A derivation tailors a specification to a model, and reads one through the
+members below `checks`. Each goes through `read`, so nothing is tailored to a
+model that is refused; `parent`, `is_refresh` and `last_check` alone answer for
+one, since every model of a project is asked them. The highest level is read
+unless another is asked for. A model never checked has no verdict, which is not
+`CURRENT`.
 """
 
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import math
 import os
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
 from .brought_in import waits
 from .data import SIM, Frf
-from .ranges import hertz
 from .wording import count_of
 
-FORMAT = 'hertzforge-article-model/1'
+if TYPE_CHECKING:
+    from ..io.article_model import ArticleModel as ReadModel
+    from ..io.article_model import ArticleModelError
+
 LEDGER_FORMAT = 'hertzforge-model-ledger/1'
-HEADER_FILE, BLOCK_FILE = 'model.json', 'model.bin'
-MAGIC = b'HFMDL01\0'
-CONVENTION = 'G = E[X X^H] per line'
 
 #: the verdict that says a model still describes its article
 CURRENT = 'current'
+#: said in place of a verdict for a ledger that is not one, or is another model's
+REFUSED = 'refused'
 
-_DTYPES = {'f8': '<f8', 'c16': '<c16', 'i4': '<i4', 'u1': 'u1'}
 #: the figures a station limit can have, each above zero
 STATION_FIGURES = ('voltage_peak_v', 'voltage_rms_v', 'force_random_rms_n',
                    'force_sine_peak_n', 'force_shock_peak_n', 'velocity_peak_m_per_s',
                    'stroke_peak_to_peak_m', 'moving_mass_kg')
 
 
-class ArticleModelError(ValueError):
-    """An article model that cannot be taken, with what is wrong."""
+def empty_ledger(model_hash: str) -> dict[str, Any]:
+    """The ledger of a model that has not been checked."""
+    return {'format': LEDGER_FORMAT, 'format_minor': 0, 'model': model_hash, 'entries': []}
 
 
 #: what taking a part apart raises when it is missing or is something else
 _MISSHAPEN = (KeyError, TypeError, IndexError, AttributeError, ValueError, OverflowError)
 
 
+def _refused(reason: str) -> ArticleModelError:
+    """The refusal of the format's own reader, which imports what holds a model here."""
+    from ..io.article_model import ArticleModelError
+
+    return ArticleModelError(reason)
+
+
 def _misshapen(error: Exception, what: str) -> ArticleModelError:
     from ..io.refusals import form_words
 
-    return ArticleModelError(form_words(error, what, 'something every model has'))
+    return _refused(form_words(error, what, 'something every model has'))
 
 
 def _need(holds: Any, reason: str) -> None:
     if not holds:
-        raise ArticleModelError(reason)
-
-
-# ---- through the format's own reader -------------------------------------------------------
+        raise _refused(reason)
 
 
 @contextmanager
 def _its_words(what: str) -> Iterator[Any]:
-    """The format's own reader (`io.article_model`), with what it refuses refused here in its
-    words, and what it trips over in `what` said to be misshapen."""
+    """The format's own reader (`io.article_model`), with what it trips over in `what` said to
+    be misshapen."""
     from ..io import article_model as finder
 
     try:
         yield finder
-    except finder.ArticleModelError as error:
-        raise ArticleModelError(str(error)) from None
+    except finder.ArticleModelError:
+        raise
     except _MISSHAPEN as error:
         raise _misshapen(error, what) from None
-
-
-def _sha256(data: bytes) -> str:
-    return 'sha256:' + hashlib.sha256(data).hexdigest()
 
 
 def header_hash(header: Mapping[str, Any]) -> str:
@@ -122,9 +108,9 @@ def _held_to(value: Any, form: Mapping[str, Any], what: str) -> None:
         holdable(value)
         of_form(value, form)
     except Missing as error:
-        raise ArticleModelError(f'{what} lacks something: {error}') from None
+        raise _refused(f'{what} lacks something: {error}') from None
     except ValueError as error:
-        raise ArticleModelError(f'{what} cannot be taken: {error}') from None
+        raise _refused(f'{what} cannot be taken: {error}') from None
 
 
 def _header_form() -> dict[str, Any]:
@@ -159,17 +145,6 @@ def _ledger_form() -> dict[str, Any]:
             'entries': [{'seq': COUNT, 'verdict': TEXT, 'setup': TEXT}]}
 
 
-def _parsed(data: bytes, what: str) -> dict[str, Any]:
-    from ..io.strict_json import parsed
-
-    held = parsed(data, what, ArticleModelError)
-    _need(isinstance(held, dict), f'{what} is not a JSON object')
-    return held
-
-
-# ---- the model -----------------------------------------------------------------------------
-
-
 class Resonance(NamedTuple):
     """A resonance at one level: its frequency in Hz, its damping ratio, and
     its peak response at each gauge as the header gives it (None where it was
@@ -197,111 +172,173 @@ class Check(NamedTuple):
         """The check in words."""
         if self.verdict is None:
             return 'never checked on its own setup'
+        if self.verdict == REFUSED:
+            return 'held with a check ledger that is refused'
         return f'{self.verdict.replace("_", " ")} at check {self.seq}'
 
 
 class ArticleModel:
-    """What was measured of a test article. The module text gives the
-    conventions.
+    """An article model in a project.
 
     Parameters
     ----------
     header : mapping
-        The header, as `model.json` holds it.
+        The model's header, as `model.json` holds it.
     block : bytes
-        The arrays, as `model.bin` holds them.
+        Its arrays, as `model.bin` holds them.
     ledger : mapping, optional
-        The check ledger kept beside it.
-
-    Raises
-    ------
-    ArticleModelError
-        When the header, the block or the ledger is not one of this format,
-        or they do not agree.
+        The ledger of the checks made of it. A model with none has not been
+        checked, and holds a ledger with no entries.
     """
 
     def __init__(self, header: Mapping[str, Any], block: bytes,
                  ledger: Mapping[str, Any] | None = None) -> None:
         self.header: dict[str, Any] = copy.deepcopy(dict(header))
         self.block: bytes = bytes(block)
-        _check(self.header, self.block)
-        self.ledger: dict[str, Any] = {}
-        self.set_ledger(ledger)
-        #: who chose to bring it into the project (`core.canonical.choice`), not part of what
-        #: the model is; None where nothing says
+        self.ledger: dict[str, Any] = (
+            copy.deepcopy(dict(ledger)) if ledger else empty_ledger(self.model_hash))
+        #: who brought it into the project, when a file says; kept as read
         self.imported_by: dict[str, Any] | None = None
-        #: how it came by import (`core.brought_in`), not part of what it says; None for one never imported
+        #: the surveys a person took of the article after the climb that made
+        #: it, from its run's log, oldest first. The model does not change with
+        #: them and its hash does not cover them
+        self.later_surveys: list[dict[str, Any]] = []
+        #: how it came by import (`core.brought_in`), not part of what it says; None for one
+        #: never imported
         self.brought: dict[str, Any] | None = None
-
-    # ---- who it is ---------------------------------------------------------
+        self._read: ReadModel | None = None
+        self._formed = False
+        self._refusal: str | None = None
 
     @property
     def model_hash(self) -> str:
-        """The model's name: `sha256:` and 64 hex digits. The ledger is not
-        in it."""
-        return self.header['content_hash']
+        """The content hash the header states, which names the model; empty
+        when it states none."""
+        return str(self.header.get('content_hash', ''))
 
     @property
     def source(self) -> str:
-        """`SIM` or `HARDWARE`, as its provenance says."""
-        return self.header['provenance']['source']
+        """`SIM` or `HARDWARE`, as its provenance says; empty when it does not."""
+        held = self.header.get('provenance')
+        return str(held.get('source', '')) if isinstance(held, Mapping) else ''
+
+    def read(self) -> ReadModel:
+        """The model with every rule of its format checked, its hashes among
+        them. Checked once: a model does not change.
+
+        Returns
+        -------
+        hertzforge.io.article_model.ArticleModel
+            The model as its reader gives it.
+
+        Raises
+        ------
+        hertzforge.io.article_model.ArticleModelError
+            When the format does not let a reader take it, saying what failed.
+        """
+        from ..io import article_model
+
+        if self._refusal is not None:
+            raise article_model.ArticleModelError(self._refusal)
+        if self._read is None:
+            try:
+                self._read = article_model.from_parts(self.header, self.block)
+            except article_model.ArticleModelError as error:
+                self._refusal = str(error)
+                raise
+        return self._read
+
+    @property
+    def refusal(self) -> str | None:
+        """Why the model is refused, in words; None for one that reads."""
+        from ..io.article_model import ArticleModelError
+
+        try:
+            self.read()
+        except ArticleModelError as error:
+            return str(error)
+        return None
+
+    def checks(self) -> dict[str, Any]:
+        """The check ledger, once it is found to be one of the format and this
+        model's.
+
+        Returns
+        -------
+        dict
+            The ledger: `model`, and `entries`, oldest first.
+
+        Raises
+        ------
+        hertzforge.io.article_model.ArticleModelError
+            When it is not a ledger, or is another model's.
+        """
+        from ..io import article_model
+
+        return article_model.ledger_of(self.ledger, self.model_hash)
+
+    # ---- as a derivation reads it --------------------------------------------
+
+    def _whole(self) -> ReadModel:
+        """The model, read, with every part a derivation reads in it. The form is for a later
+        minor version, of which the format's reader lets such a part be missing."""
+        with _its_words('the header'):
+            model = self.read()
+        if not self._formed:
+            _held_to(self.header, _header_form(), 'the header')
+            self._formed = True
+        return model
 
     @property
     def parent(self) -> str | None:
         """The hash of the model this one replaces, or is a refresh of; None
         for a first."""
-        return self.header['provenance'].get('parent_model')
+        held = self.header.get('provenance')
+        said = held.get('parent_model') if isinstance(held, Mapping) else None
+        return said if isinstance(said, str) else None
 
     @property
     def is_refresh(self) -> bool:
         """Whether a check after a test left it beside the model that was
         measured, its parent. That model stays the one to use."""
-        return self.header['provenance'].get('made_by') == 'refreshed'
+        held = self.header.get('provenance')
+        return isinstance(held, Mapping) and held.get('made_by') == 'refreshed'
 
     @property
     def channels(self) -> list[dict[str, Any]]:
         """Every row, in order."""
-        return self.header['identity']['setup']['channels']
+        return self._whole().channels
 
     @property
     def gauges(self) -> list[dict[str, Any]]:
         """The rows that are not drives."""
-        return [row for row in self.channels if row['role'] != 'drive']
+        return self._whole().gauges
 
     @property
     def drives(self) -> list[dict[str, Any]]:
         """The rows that are drives."""
-        return [row for row in self.channels if row['role'] == 'drive']
-
-    @property
-    def transformations(self) -> dict[str, Any]:
-        """The response and drive transformations it was controlled with;
-        empty when it was controlled at its gauges."""
-        return self.header['identity']['setup'].get('transformations', {})
+        return self._whole().drives
 
     @property
     def station_limits(self) -> list[dict[str, Any]]:
         """What the station can give, an entry for each drive."""
-        return self.header.get('station_limits', [])
-
-    # ---- levels ------------------------------------------------------------
+        return self._whole().header.get('station_limits', [])
 
     @property
     def levels(self) -> list[dict[str, Any]]:
         """Every level it was measured at, in the order the header has them."""
-        return self.header['levels']
+        return self._whole().levels
 
     @property
     def random_levels(self) -> list[int]:
         """The levels with spectral matrices, which a response is read from."""
-        return [k for k, level in enumerate(self.levels) if 'random' in level]
+        return self._whole().random_levels
 
     @property
     def highest_level(self) -> int:
         """The random level that reached the highest response, the later one
         of two that reached the same."""
-        return max(self.random_levels,
-                   key=lambda k: (self.levels[k]['reached']['overall_db'], k))
+        return self._whole().highest_level()
 
     @property
     def lowest_level(self) -> int:
@@ -334,27 +371,19 @@ class ArticleModel:
         return [(k, float(level['time_at_level_s']), level['reached'].get('overall_db'))
                 for k, level in enumerate(self.levels)]
 
-    # ---- lines and arrays --------------------------------------------------
-
     def array(self, pointer: Mapping[str, Any]) -> np.ndarray:
         """The array a pointer of the header names, read only."""
-        kind = _DTYPES[pointer['dtype']]
-        count = math.prod(pointer['shape'])
-        return np.frombuffer(self.block, kind, count, pointer['offset']).reshape(
-            pointer['shape'])
+        return self._whole().array(pointer)
 
     @property
     def frequency(self) -> np.ndarray:
         """The lines measured, in Hz."""
-        low, high = self.header['grid']['band']
-        return np.arange(low, high) * float(self.header['grid']['df_hz'])
+        return self._whole().frequency
 
     @property
     def valid(self) -> np.ndarray:
         """Which of the lines the model is valid at."""
-        low, high = self.header['validity']['band']
-        lines = np.arange(*self.header['grid']['band'])
-        return (lines >= low) & (lines < high)
+        return self._whole().usable
 
     @property
     def valid_band(self) -> tuple[float, float]:
@@ -362,80 +391,24 @@ class ArticleModel:
         there = self.frequency[self.valid]
         return float(there[0]), float(there[-1])
 
-    def _random(self, level: int) -> dict[str, Any]:
-        return self.levels[level]['random']
-
-    def drive_matrix(self, level: int) -> np.ndarray:
-        """`G_dd`, lines by drives by drives."""
-        return unpacked(self.array(self._random(level)['matrices']['drive']), len(self.drives))
-
     def autospectra(self, level: int, of: str = 'response') -> np.ndarray | None:
         """Each gauge's autospectrum, lines by gauges, in its unit squared
         per hertz, not a number at one only its cross spectra were kept of;
         `of` 'noise' for the noise floor, None when the level has none."""
-        held, storage = self._random(level)['matrices'], self.header['storage']
-        if of not in held:
-            return None
-        place = {row['channel']: k for k, row in enumerate(self.gauges)}
-        whole = unpacked(self.array(held[of]), len(storage['full_gauges']))
-        out = np.full((len(whole), len(place)), np.nan)
-        out[:, [place[c] for c in storage['full_gauges']]] = np.einsum('lii->li', whole).real
-        if storage['diagonal_gauges']:
-            out[:, [place[c] for c in storage['diagonal_gauges']]] = \
-                self.array(held[f'{of}_diagonal'])
-        return out
+        held = self._whole().matrices(level)
+        return held.autospectra if of == 'response' else held.noise_autospectra
 
     def coherence(self, level: int | None = None) -> np.ndarray:
         """Each gauge's multiple coherence with the drives, lines by gauges,
         0 to 1, 0 where there is no response, and not a number at a gauge
         whose autospectrum was not kept."""
-        level = self.level(level)
-        cross = self.array(self._random(level)['matrices']['cross'])
-        value, vector = np.linalg.eigh(self.drive_matrix(level))
-        kept = _driven(value)
-        along = np.abs(np.einsum('lgd,ldj->lgj', cross, vector)) ** 2
-        explained = np.einsum('lgj,lj->lg', along, np.divide(1.0, value, where=kept,
-                                                             out=np.zeros_like(value)))
-        whole = self.autospectra(level)
-        assert whole is not None
-        return np.clip(np.divide(explained, whole, where=whole > 0.0,
-                                 out=np.where(np.isnan(whole), np.nan, 0.0)), 0.0, 1.0)
-
-    def _directions(self, level: int) -> tuple[np.ndarray, np.ndarray]:
-        """The level's drive directions, a column each, and the level each
-        one's response is from (-1 where none measured it)."""
-        held = self._random(level)['matrices']
-        if 'directions' in held:
-            return self.array(held['directions']), self.array(held['direction_source'])
-        value, vector = np.linalg.eigh(self.drive_matrix(level))
-        return vector, np.where(_driven(value), level, -1)
+        return self._whole().multiple_coherence(self.level(level))
 
     def response(self, level: int | None = None) -> np.ndarray:
         """The frequency response at a level, lines by gauges by drives, in
-        each gauge's unit per volt: the level's own estimate in the drive
-        directions it measured, and an earlier level's in those its record
-        says it carried. Not a number at a line with a direction nobody
-        measured, and nothing is put in its place."""
-        level = self.level(level)
-        _vector, source = self._directions(level)
-        whole = (source >= 0).all(axis=1)
-        return np.where(whole[:, None, None], self._known(level), np.nan)
-
-    def _known(self, level: int) -> np.ndarray:
-        """The response over the directions the level knows."""
-        held = self._random(level)
-        turn = np.exp(2j * np.pi * self.frequency * float(held['delay']['applied_s']))
-        cross = self.array(held['matrices']['cross']) * turn[:, None, None]
-        vector, source = self._directions(level)
-        own = source == level
-        power = np.einsum('lij,lik,lkj->lj', vector.conj(), self.drive_matrix(level),
-                          vector).real
-        along = np.einsum('lgd,ldj->lgj', cross, vector)
-        along = np.where(own[:, None], along / np.where(own, power, 1.0)[:, None], 0.0)
-        for other in np.unique(source[(source >= 0) & ~own]):
-            carried = np.einsum('lgd,ldj->lgj', self._known(int(other)), vector)
-            along = np.where((source == other)[:, None], carried, along)
-        return np.einsum('lgj,ldj->lgd', along, vector.conj())
+        each gauge's unit per volt, as the format's reader forms it: not a
+        number at a line with a direction nobody measured."""
+        return self._whole().response(self.level(level)).frf
 
     def placed(self) -> list[int]:
         """The gauges, by place, with a node and a direction, which are the
@@ -479,21 +452,14 @@ class ArticleModel:
         made.source = self.source
         return made
 
-    # ---- its ledger --------------------------------------------------------
-
     def set_ledger(self, ledger: Mapping[str, Any] | None) -> None:
         """Keep this ledger beside the model. One that is another model's, or
         that does not begin with the entries kept now, is refused: a ledger
         is only added to."""
-        if ledger is None:
-            held: dict[str, Any] = {'format': LEDGER_FORMAT, 'format_minor': 0,
-                                    'model': self.model_hash, 'entries': []}
-        else:
-            held = copy.deepcopy(dict(ledger))
-            _check_ledger(held, 'the ledger')
-            _need(held['model'] == self.model_hash,
-                  f'the ledger is of the model {held["model"]}, and this one is '
-                  f'{self.model_hash}')
+        held = copy.deepcopy(dict(ledger)) if ledger is not None else empty_ledger(self.model_hash)
+        _check_ledger(held, 'the ledger')
+        _need(held['model'] == self.model_hash,
+              f'the ledger is of the model {held["model"]}, and this one is {self.model_hash}')
         before = self.ledger.get('entries', [])
         _need(held['entries'][:len(before)] == before,
               f'the ledger does not begin with the {count_of(len(before), "entry", "entries")} '
@@ -504,33 +470,40 @@ class ArticleModel:
     @property
     def last_check(self) -> Check:
         """The last check on the model's own setup; none while the checks wait
-        for a person to confirm the import that brought them."""
+        for a person to confirm the import that brought them. A ledger that is
+        refused, or another model's, says nothing of it either."""
         if waits(self):
             return Check(0, None)
+        try:
+            _check_ledger(self.ledger, 'the ledger')
+        except ValueError:
+            return Check(0, REFUSED)
+        if self.ledger['model'] != self.model_hash:
+            return Check(0, REFUSED)
         for entry in reversed(self.ledger['entries']):
             if entry['setup'] == 'same':
                 return Check(int(entry['seq']), entry['verdict'])
         return Check(0, None)
 
-    # ---- in a project ------------------------------------------------------
-
     def describe(self) -> str:
-        """A few words on it."""
-        low, high = self.valid_band
-        g, d, n = len(self.gauges), len(self.drives), len(self.levels)
-        return (f'{self.header["identity"]["design"]["name"]}, {count_of(g, "gauge")}, '
-                f'{count_of(d, "drive")}, {count_of(n, "level")}, {hertz(low, high)}, '
-                f'{self.last_check.describe()}')
+        """A few words on what it holds, for the project tree."""
+        if self.refusal is not None:
+            return 'refused, not what was written'
+        model = self.read()
+        g, d, n = len(model.gauges), len(model.drives), len(model.levels)
+        return (f'{model.header["identity"]["design"]["name"]}, {g} gauge{"s" * (g != 1)}, '
+                f'{d} drive{"s" * (d != 1)}, {n} level{"s" * (n != 1)}')
+
+    def __eq__(self, other: object) -> bool:
+        """The same measurement with the same checks and later surveys."""
+        return (isinstance(other, ArticleModel) and self.header == other.header
+                and self.block == other.block and self.ledger == other.ledger
+                and self.later_surveys == other.later_surveys)
+
+    __hash__ = None  # type: ignore[assignment]
 
     def __repr__(self) -> str:
         return f'ArticleModel({self.describe()})'
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, ArticleModel):
-            return NotImplemented
-        return (self.model_hash, self.ledger) == (other.model_hash, other.ledger)
-
-    __hash__ = None                                      # type: ignore[assignment]
 
 
 def dof_of(row: Mapping[str, Any]) -> str:
@@ -538,51 +511,24 @@ def dof_of(row: Mapping[str, Any]) -> str:
     return f'{row["node"]}{row["direction"]}'
 
 
-def unpacked(packed: np.ndarray, n: int) -> np.ndarray:
-    """Hermitian matrices from their upper triangles, stored row by row."""
-    row, column = np.triu_indices(n)
-    out = np.zeros((len(packed), n, n), dtype=complex)
-    out[:, column, row] = packed.conj()
-    out[:, row, column] = packed
-    return out
-
-
-def packed(matrices: np.ndarray) -> np.ndarray:
-    """The upper triangles of Hermitian matrices, row by row, the diagonal
-    real."""
-    row, column = np.triu_indices(matrices.shape[-1])
-    out = matrices[:, row, column].astype(complex)
-    out[:, row == column] = out[:, row == column].real
-    return out
-
-
-def _driven(value: np.ndarray) -> np.ndarray:
-    """Which eigenvalues of `G_dd` are more than rounding."""
-    most = np.maximum(value.max(axis=1, keepdims=True), 0.0)
-    return (value > 0.0) & (value > value.shape[1] * 2.0 ** -52 * most)
-
-
-# ---- what a reader holds a model to --------------------------------------------------------
-
-
-def _check(header: dict[str, Any], block: bytes) -> None:
-    """Hold a header and its block to Model Finder's reader, and then to what a
-    project can save. The form is for a later minor version, of which that
-    reader lets a missing member by that a derivation reads."""
-    with _its_words('the header') as finder:
-        finder._checked('', header, block)
-    _held_to(header, _header_form(), 'the header')
-
-
 def _check_ledger(ledger: dict[str, Any], what: str) -> None:
     """Hold a ledger to the format's own reader, and then to what a project can save, as
-    `_check` does a header."""
+    a header is held."""
     with _its_words(what) as finder:
         finder._check_ledger(ledger, what)
     _held_to(ledger, _ledger_form(), what)
 
 
 # ---- files ---------------------------------------------------------------------------------
+
+
+def _parsed(data: bytes, what: str) -> dict[str, Any]:
+    from ..io.article_model import ArticleModelError
+    from ..io.strict_json import parsed
+
+    held = parsed(data, what, ArticleModelError)
+    _need(isinstance(held, dict), f'{what} is not a JSON object')
+    return held
 
 
 def read(folder: str | os.PathLike, ledger: str | os.PathLike | None = None) -> ArticleModel:
@@ -596,13 +542,14 @@ def read(folder: str | os.PathLike, ledger: str | os.PathLike | None = None) -> 
     ArticleModelError
         When what it holds is not one, saying what is wrong.
     """
+    from ..io.article_model import BINARY_FILE, HEADER_FILE, ArticleModelError
     from ..io.strict_json import bytes_of
 
     if '\0' in os.fspath(folder) or os.fspath(folder) != os.fspath(folder).encode(
             'utf-8', 'replace').decode('utf-8'):
         raise ArticleModelError(f'{os.fspath(folder)!a} cannot be the path of a folder')
     folder = os.path.abspath(os.path.expanduser(os.fspath(folder)))
-    paths = [os.path.join(folder, name) for name in (HEADER_FILE, BLOCK_FILE)]
+    paths = [os.path.join(folder, name) for name in (HEADER_FILE, BINARY_FILE)]
     for path in paths:
         if not os.path.isfile(path):
             raise FileNotFoundError(f'{folder} is not an article model: it has no '
@@ -611,13 +558,17 @@ def read(folder: str | os.PathLike, ledger: str | os.PathLike | None = None) -> 
     block = bytes_of(paths[1], ArticleModelError)
     held = None if ledger is None else read_ledger(ledger)
     try:
-        return ArticleModel(header, block, held)
+        made = ArticleModel(header, block)
+        made._whole()
+        made.set_ledger(held)
+        return made
     except ArticleModelError as error:
         raise ArticleModelError(f'{os.path.basename(folder)}: {error}') from None
 
 
 def read_ledger(path: str | os.PathLike) -> dict[str, Any]:
     """Read a check ledger."""
+    from ..io.article_model import ArticleModelError
     from ..io.strict_json import bytes_of
 
     name = os.path.basename(os.fspath(path))
@@ -630,16 +581,17 @@ def write(model: ArticleModel, folder: str | os.PathLike) -> str:
     """Write a model to a folder, made when it is not there. A folder that
     holds one is refused: a model is written once. Its ledger is not the
     model's and is not written there. The folder is returned."""
+    from ..io.article_model import BINARY_FILE, HEADER_FILE, ArticleModelError
+    from ..io.atomic import asked_first
+
     folder = os.path.abspath(os.path.expanduser(os.fspath(folder)))
-    if any(os.path.lexists(os.path.join(folder, name)) for name in (HEADER_FILE, BLOCK_FILE)):
+    if any(os.path.lexists(os.path.join(folder, name)) for name in (HEADER_FILE, BINARY_FILE)):
         raise ArticleModelError(f'{folder} already holds an article model, which is not written '
                                 'over')
     os.makedirs(folder, exist_ok=True)
-    from ..io.atomic import asked_first
-
     asked_first()
     # the header last: a folder without one is not a model
-    for name, data in ((BLOCK_FILE, model.block),
+    for name, data in ((BINARY_FILE, model.block),
                        (HEADER_FILE, json.dumps(model.header, ensure_ascii=False, indent=1,
                                                 allow_nan=False).encode('utf-8') + b'\n')):
         part = os.path.join(folder, f'{name}.partial')
@@ -664,14 +616,16 @@ def assemble(header: Mapping[str, Any], ledger: Mapping[str, Any] | None = None)
     ledger : mapping, optional
         As `ArticleModel` takes it.
     """
-    block = bytearray(MAGIC)
+    from ..io import article_model as finder
+
+    block = bytearray(finder.MAGIC)
     placed: dict[int, dict[str, Any]] = {}
 
     def put(value: Any) -> Any:
         if isinstance(value, np.ndarray):
             if id(value) not in placed:
                 kind = {'c': 'c16', 'f': 'f8', 'i': 'i4', 'u': 'u1', 'b': 'u1'}[value.dtype.kind]
-                raw = np.ascontiguousarray(value).astype(_DTYPES[kind]).tobytes()
+                raw = np.ascontiguousarray(value).astype(finder._DTYPES[kind]).tobytes()
                 placed[id(value)] = {'dtype': kind, 'shape': list(value.shape),
                                      'offset': len(block), 'length': len(raw)}
                 block.extend(raw + bytes(-len(raw) % 8))
@@ -683,11 +637,15 @@ def assemble(header: Mapping[str, Any], ledger: Mapping[str, Any] | None = None)
         return value.item() if isinstance(value, np.generic) else value
 
     body = put(header)
-    made = {'format': FORMAT, 'format_minor': 0, 'content_hash': '',
-            'binary': {'file': BLOCK_FILE, 'bytes': len(block), 'sha256': _sha256(bytes(block))},
-            'convention': CONVENTION, **body}
+    made = {'format': finder.FORMAT, 'format_minor': 0, 'content_hash': '',
+            'binary': {'file': finder.BINARY_FILE, 'bytes': len(block),
+                       'sha256': finder._sha256(bytes(block))},
+            'convention': finder.CONVENTION, **body}
     made['content_hash'] = header_hash(made)
-    return ArticleModel(made, bytes(block), ledger)
+    model = ArticleModel(made, bytes(block))
+    model._whole()
+    model.set_ledger(ledger)
+    return model
 
 
 def simulated(frequency: Sequence[float] | np.ndarray, response: np.ndarray,
@@ -737,6 +695,8 @@ def simulated(frequency: Sequence[float] | np.ndarray, response: np.ndarray,
     checked : bool, default True
         Whether its ledger has a first check that found it current.
     """
+    from ..io.article_model import packed
+
     frequency = np.asarray(frequency, dtype=float)
     response = np.asarray(response, dtype=complex)
     df = float(np.median(np.diff(frequency)))

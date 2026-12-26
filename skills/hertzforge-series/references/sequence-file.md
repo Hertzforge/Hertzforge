@@ -38,7 +38,8 @@ as it is; change the file only if the person asks.
 
 - The file: `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`,
   `after_end_of_setup`, `no_run_step`.
-- A run step: `unknown_module`, `no_setup`, `setup_file_unreadable`.
+- A run step: `unknown_module`, `no_setup`, `setup_file_unreadable`, `module_not_carried_out`
+  (Model Finder is not run by a sequence; run it by itself).
 - Hooks and instruments: `bad_hook`, `no_instrument_provider`, `unknown_instrument`,
   `bad_condition`, `bad_action`.
 - A confirm step: `no_confirm_provider`, `unknown_confirmation`, `confirm_unpinned`,

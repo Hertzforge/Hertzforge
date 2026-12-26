@@ -1,0 +1,9 @@
+{
+  "type": "request",
+  "id": 6,
+  "method": "series.propose",
+  "params": {
+    "choice": "again",
+    "reason": "The band at 400 Hz moved down, as after a loose bolt"
+  }
+}

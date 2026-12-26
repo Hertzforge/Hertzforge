@@ -228,6 +228,16 @@ def _named_for(path: str | os.PathLike, kind: str, alone: bool, before: bool) ->
     return f'{stem} {kind}'.strip() if before else kind
 
 
+def _single_name(obj: Any) -> str:
+    """The name the one object of a file takes: what it is, and for an
+    article model the article it is of, so two models are told apart."""
+    if isinstance(obj, ArticleModel) and obj.refusal is None:
+        design = str(obj.header['identity']['design']['name']).strip()
+        if design and '/' not in design:
+            return f'{design} Model'
+    return display_name(type(obj).__name__)
+
+
 def holds_of_names(project: Mapping[str, Any], names: Sequence[str]) -> str:
     """`holds` for the objects of `project` called `names`; refuses an
     empty selection, since an index entry has to say what it holds."""
@@ -1233,9 +1243,13 @@ class Project(dict):
                 with contextlib.suppress(ValueError):
                     self.link(*added, name=shown_name(os.path.basename(str(path))))
         else:
+            held = self._held_already(result)
+            if held is not None:
+                return [held]
             added = [self.add(self._unique(_named_for(
-                path, display_name(type(result).__name__), True, False)) if named_for_file
-                else display_name(type(result).__name__), result)]
+                path, display_name(type(result).__name__), True, False))
+                if named_for_file and not isinstance(result, ArticleModel)
+                else _single_name(result), result)]
             if large:
                 refer(added[0], '')
         self._index_import(local, result, added, checksum, received,
@@ -1244,6 +1258,23 @@ class Project(dict):
         # computed from the file's objects, not read from it, so the
         # index lists what the file holds and these follow it
         return added + self._transformed_on_import(added)
+
+    def _held_already(self, read: Any) -> str | None:
+        """For an article model the project already holds, its name: it is
+        one measurement, and a second copy of it would say nothing new. One
+        read with more of the surveys taken after its run gives them to the
+        held one. None for anything else."""
+        if not isinstance(read, ArticleModel):
+            return None
+        for name, obj in self.items():
+            if not isinstance(obj, ArticleModel) or obj.model_hash != read.model_hash:
+                continue
+            if len(read.later_surveys) > len(obj.later_surveys):
+                obj.later_surveys = read.later_surveys
+                return name
+            if obj == read:
+                return name
+        return None
 
     def _transformed_on_import(self, added: Sequence[str]) -> list[str]:
         """For a run read with its channel table, the rows of each

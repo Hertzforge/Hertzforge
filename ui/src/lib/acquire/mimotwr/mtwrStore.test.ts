@@ -336,7 +336,7 @@ describe('the MIMO TWR store', () => {
 		const { mt } = await screen();
 		await withReference(mt);
 		// The service's check carries the table's warnings; a drive row's is advisory, shown as a note.
-		const note = { reason: 'drive_channel_present', message: 'channel 3 is a drive output (sensitivity/range are advisory)', channel: 3 };
+		const note = { reason: 'drive_channel_present', message: 'channel 3 is a drive output; a hardware station checks Range x Sensitivity at arming', channel: 3 };
 		mt.check = { errors: [], warnings: [note], derived: null, views: [] } as unknown as typeof mt.check;
 		mt.checkedKey = mt.key;
 		expect(mt.counts.channels.warnings).toBe(0);

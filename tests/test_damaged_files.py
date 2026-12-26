@@ -66,8 +66,10 @@ def test_a_damaged_file_is_read_or_refused_in_words(name, tmp_path):
     whole = [got for case, got in pairs if case['case'] == 'nothing']
     assert not whole[-1]['said'], whole
     wrong = [(case, got) for case, got in pairs
-             if LIBRARY.search(got['said']) or not got['kept'] or got['took'] > 30
-             or (got['said'] and 'broken' not in got['said'])]
+             # Model Finder's reader says what is no JSON in the words of the library it reads with
+             if LIBRARY.search(re.sub(r'^model\.json is not JSON: .*', '', got['said']))
+             or not got['kept'] or got['took'] > 30
+             or (got['said'] and 'broken' not in got['said'] and 'model.json' not in got['said'])]
     assert not wrong, wrong[:5]
     empty = [got for case, got in pairs if case['case'] == 'emptied']
     assert all('empty' in got['said'] for got in empty), empty
@@ -184,6 +186,29 @@ def test_a_reader_that_dies_is_a_refusal_and_the_next_file_reads(tmp_path):
     assert 'stops the library' in refused(path)
     os.utime(path, (2, 2))
     projects.import_file(projects.OpenProject(Project('p')), {'path': str(path)})
+
+
+def test_a_reader_a_file_made_grow_is_not_kept_for_the_next_file(tmp_path, monkeypatch):
+    """The library keeps the memory a file made it take: one of 20 MB with a
+    great many small chunks leaves the process holding a gigabyte, as long as
+    the program runs. A process that holds more than `_SPENT` is let go."""
+    first, second = tmp_path / 'first.h5', tmp_path / 'second.h5'
+    for path in (first, second):
+        with h5py.File(path, 'w') as f:
+            f['x'] = np.arange(8.0)
+    apart.check(first)
+    kept = apart._walker._worker
+    assert kept is not None and 0 < kept.held <= apart._SPENT
+    apart.check(second)
+    assert apart._walker._worker is kept                 # a small file: the same process
+    monkeypatch.setattr(apart, '_SPENT', kept.held - 1)
+    os.utime(first, (1, 1))                              # not the file that was checked
+    apart.check(first)
+    assert apart._walker._worker is None
+    assert kept._process.poll() is not None              # and it is gone, not left running
+    os.utime(second, (1, 1))
+    apart.check(second)                                  # the next file starts another
+    assert apart._walker._worker is not None and apart._walker._worker is not kept
 
 
 def test_a_damaged_project_file_is_refused(tmp_path):
@@ -333,7 +358,8 @@ def _model_again(header):
     # the hash made right, so that what is refused is the change
     with contextlib.suppress(OverflowError):
         header = {**header, 'content_hash': article_model.header_hash(header)}
-    return article_model.ArticleModel(header, test_derivation_article_model.model().block)
+    # a model is checked where it is read, and not where a project's file is opened
+    article_model.ArticleModel(header, test_derivation_article_model.model().block).exposure()
 
 
 def _ledger(held):

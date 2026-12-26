@@ -12,10 +12,11 @@ from test_article_model_schema import BAD, _edited
 
 from hertzforge import Project
 from hertzforge.core import article_model as am
-from hertzforge.core.article_model import ArticleModel, ArticleModelError
+from hertzforge.core.article_model import ArticleModel
 from hertzforge.core.data import SIM
 from hertzforge.core.environment import content_hash
 from hertzforge.io import article_model as finder
+from hertzforge.io.article_model import ArticleModelError
 
 F = np.arange(10.0, 501.0)
 ROWS = [{'node': '101', 'direction': 'Z+', 'role': 'control'},
@@ -35,12 +36,14 @@ def model(**more):
 
 
 def again(held, change):
-    """The model with its header changed and its hash made right, so that what is refused is the
-    change."""
+    """The model with its header changed and its hash made right, read, so that what is refused is
+    the change."""
     header = copy.deepcopy(held.header)
     change(header)
     header['content_hash'] = am.header_hash(header)
-    return ArticleModel(header, held.block)
+    made = ArticleModel(header, held.block)
+    made.exposure()
+    return made
 
 
 def test_it_says_what_it_was_made_from():
@@ -56,7 +59,7 @@ def test_it_says_what_it_was_made_from():
     (found,) = m.resonances()
     assert (found.frequency, found.damping) == (120.0, 0.03)
     assert [round(db - m.exposure()[0][2]) for _k, _s, db in m.exposure()] == [0, 10]
-    assert m.last_check.current and '20 to 400 Hz' in m.describe()
+    assert m.last_check.current and 'Simulated Article' in m.describe()
     assert m.station_limits[0]['voltage_peak_v'] == 10.0
     with pytest.raises(ValueError, match='no random level 7'):
         m.level(7)
@@ -105,7 +108,7 @@ def test_a_direction_nobody_drove_is_not_a_number():
     held = header['levels'][1]['random']['matrices']
     one = np.zeros((F.size, 2, 2), dtype=complex)
     one[:, 0, 0] = 1.0
-    held['drive'], held['cross'] = am.packed(one), response() @ one
+    held['drive'], held['cross'] = finder.packed(one), response() @ one
     assert np.isnan(am.assemble(header).response(1)).all()
     # carried from the level below, it is that level's own
     held['directions'] = np.broadcast_to(np.eye(2, dtype=complex), (F.size, 2, 2))
@@ -193,17 +196,17 @@ def test_what_model_finder_refuses_a_derivation_refuses_in_its_words(tmp_path, c
 
 def test_a_later_minor_version_without_a_part_a_derivation_reads_is_refused():
     def change(header):
-        header['format_minor'] = 1
+        header['format_minor'] = 2
         header['levels'][0].pop('time_at_level_s')
 
-    assert again(model(), lambda header: header.update(format_minor=1, more=1)).exposure()
-    with pytest.raises(ArticleModelError, match="no 'time_at_level_s'"):
+    assert again(model(), lambda header: header.update(format_minor=2, more=1)).exposure()
+    with pytest.raises(ArticleModelError, match='has no "time_at_level_s"'):
         again(model(), change)
 
 
 def test_a_ledger_is_its_models_own_and_only_grows():
     m = model(checked=False)
-    assert not m.last_check.current and 'never checked' in m.describe()
+    assert not m.last_check.current and 'never checked' in m.last_check.describe()
     before = content_hash(m)
     m.set_ledger(am.checked_now(m, 'current'))
     m.set_ledger(am.checked_now(m, 'compared_only', 'remounted'))

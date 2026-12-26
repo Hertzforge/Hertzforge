@@ -326,13 +326,17 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     let mut blocks = rebuilt(&m);
     let extra = blocks.f64s(&[2], &[1.0, 2.0]).unwrap();
     let mut header: Value = serde_json::from_str(m.text()).unwrap();
-    header["format_minor"] = json!(1);
+    header["format_minor"] = json!(2);
     header["levels"][0]["later"] = serde_json::to_value(extra).unwrap();
     header["novel"] = json!({"a": null});
+    header["void"] = json!(null);
     let bytes = blocks.bytes().to_vec();
     let newer = parts(header, bytes.clone()).unwrap();
     assert!(newer.is_newer());
-    assert_eq!(newer.unknown_members(), ["levels[0].later", "novel"]);
+    assert_eq!(
+        newer.unknown_members(),
+        ["levels[0].later", "novel", "void"]
+    );
     assert_eq!(newer.response(1).unwrap().frf, m.response(1).unwrap().frf);
     // A copy keeps them, and the name.
     let scratch = Scratch::new("newer");
@@ -517,6 +521,27 @@ fn what_is_not_there_is_named() {
     let m = golden();
     let e = m.response(5).unwrap_err().to_string();
     assert!(e.contains("no level 5"), "{e}");
+}
+
+/// A model that cannot be opened is met after a folder was moved or renamed, or when the folder
+/// of the run is named and not the one of the model: each says what to do.
+#[test]
+fn a_folder_that_is_no_model_says_what_to_do() {
+    let scratch = Scratch::new("no-model");
+    let run = scratch.at("run");
+    let why = |at: &std::path::Path| ArticleModel::read(at).unwrap_err().to_string();
+    let gone = why(&run);
+    assert!(gone.contains("moved, renamed or deleted"), "{gone}");
+    golden().copy_to(&run.join("model")).unwrap();
+    let outer = why(&run);
+    assert!(
+        outer.contains("The folder \"model\" inside it is one"),
+        "{outer}"
+    );
+    let empty = scratch.at("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let bare = why(&empty);
+    assert!(bare.contains("may not have finished"), "{bare}");
 }
 
 /// The golden model with only its control in the full matrix, its second gauge on
@@ -873,7 +898,7 @@ fn every_listed_bad_model_is_refused() {
 /// minor version, and the refusal says where it is.
 #[test]
 fn a_list_is_not_taken_for_an_object() {
-    for minor in [0, 1] {
+    for minor in [0, 1, 2] {
         for (path, list) in [
             ("/identity/unit", json!(["x"])),
             ("/provenance/measured", json!([1.0, 0])),

@@ -635,7 +635,13 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     (`core.fatigue.compared`): the ERS, the FDS and the time-compression rule
     with the cap and the exaggeration the test carries."""
     from hertzforge.core.data import TimeHistory
-    from hertzforge.core.fatigue import CAP, compared, compression_ratio, fatigue_spectra
+    from hertzforge.core.fatigue import (
+        CAP,
+        compared,
+        compression_ratio,
+        fatigue_spectra,
+        first_extreme,
+    )
 
     name = params['source']
     data = project[name]
@@ -693,8 +699,8 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
         exaggeration = np.asarray(pair.exaggeration, dtype=float)
         judged = v.can_draw(exaggeration, above_zero=True)
         if judged.any():
-            low = int(np.argmin(np.where(judged, exaggeration, np.inf)))
-            high = int(np.argmax(np.where(judged, exaggeration, -np.inf)))
+            low = first_extreme(exaggeration, judged)
+            high = first_extreme(exaggeration, judged, most=True)
             rule_lines.append(v.series(
                 f'{params["test"]}: {exaggeration[low]:.3g} at {pair.frequency[low]:.4g} Hz '
                 f'to {exaggeration[high]:.3g} at {pair.frequency[high]:.4g} Hz', 'reference',

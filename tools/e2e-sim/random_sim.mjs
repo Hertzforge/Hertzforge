@@ -9,11 +9,11 @@
 // (a free port), runs three Random runs on the simulator, and stops both. It takes about three
 // minutes, because the simulator runs in real time. It is not part of `npm --prefix ui test`.
 //
-// 0. Acquire opens on the test-type chooser, in three sections (Single Output, MIMO, Data
-//    Acquisition), with Random, Classical Shock and MIMO Random offered and the keyboard moving across the
-//    sections; each screen picks Random there.
+// 0. Acquire opens on the test-type chooser, in three sections (Single Output, MIMO,
+//    Specialized), with every test type offered and the keyboard moving across the sections;
+//    each screen picks Random there.
 //    The workspace rail minimizes and stays minimized across a reload.
-// 1. One screen takes control, selects the simulator, sets the channel table (a control input, a
+// 1. One screen takes control, selects the simulator on the Configure screen, sets the channel table (a control input, a
 //    drive and a monitored input with a response limit) and the bench loopback setup, sees the
 //    service draw the profile, applies, proceeds to the Run step, arms, starts, holds for review
 //    (identification at the reference -20 dB, read from the run log) and proceeds. During the run:
@@ -189,9 +189,8 @@ async function shot(page, name) {
 
 /** Every check of the data source: the simulator is never shown as LIVE. */
 async function simBadge(page, where) {
-	const live = await page.locator('[data-testid="live-badge"]').count();
-	const sim = await tid(page, 'sim-badge').isVisible();
-	check(`${where}: the badge says SIM, never LIVE`, sim && live === 0, `sim ${sim}, live ${live}`);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`${where}: the screen names the simulator`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 async function fill(page, selector, value) {
@@ -307,19 +306,14 @@ try {
 		}))
 	);
 	const sections = await a.locator('[data-testid^="test-group-"] h2').allInnerTexts();
-	// A test type still to come cannot be opened (forced past the browser's own refusal to click it).
-	await tid(a, 'test-type-mimo_mixed').click({ force: true });
-	const stayed = await tid(a, 'test-type-chooser').isVisible();
 	const inGroup = (g) => cards.filter((c) => c.group === g).map((c) => c.id).join();
 	check(
-		'Acquire opens on the test-type chooser: Single Output, MIMO and Data Acquisition sections, Random, Sine, Mixed Mode, Classical Shock, SRS, TWR, Explorer, MIMO Random, MIMO Shock, MIMO Sine and Recorder offered, the rest "Coming"',
-		sections.map((t) => t.toLowerCase()).join('|') === 'single output|mimo|data acquisition' &&
-			inGroup('single') === 'random,sine,mixed,shock,srs,twr,explorer' &&
+		'Acquire opens on the test-type chooser: the Single Output, MIMO and Specialized sections, every test type offered',
+		sections.map((t) => t.toLowerCase()).join('|') === 'single output|mimo|specialized' &&
+			inGroup('single') === 'random,sine,mixed,shock,srs,twr' &&
 			inGroup('mimo') === 'mimo_random,mimo_shock,mimo_sine,mimo_mixed,mimo_twr' &&
-			inGroup('acquisition') === 'recorder' &&
-			cards.filter((c) => c.offered).map((c) => c.id).join() === 'random,sine,mixed,shock,srs,twr,explorer,mimo_random,mimo_shock,mimo_sine,recorder' &&
-			cards.filter((c) => !c.offered).every((c) => /\bcoming\b/i.test(c.text)) &&
-			stayed,
+			inGroup('specialized') === 'recorder,explorer,playback,modal_test,series,model_finder' &&
+			cards.every((c) => c.offered && !/\bcoming\b/i.test(c.text)),
 		`${sections.join(' | ')}: ${cards.map((c) => `${c.id} ${c.offered ? 'offered' : 'coming'}`).join(', ')}`
 	);
 	// The keyboard moves across the sections: End to the last card, Home to the first, and the arrow
@@ -330,16 +324,16 @@ try {
 	const atEnd = await focused();
 	await a.keyboard.press('Home');
 	const atHome = await focused();
-	await tid(a, 'test-type-explorer').focus();
+	await tid(a, 'test-type-twr').focus();
 	await a.keyboard.press('ArrowRight');
 	const across = await focused();
 	await a.keyboard.press('ArrowLeft');
 	const back = await focused();
-	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'recorder' && atHome === 'random' && across === 'mimo_random' && back === 'explorer', `End ${atEnd}, Home ${atHome}, right of Explorer ${across}, back ${back}`);
+	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'model_finder' && atHome === 'random' && across === 'mimo_random' && back === 'twr', `End ${atEnd}, Home ${atHome}, right of TWR ${across}, back ${back}`);
 	await shot(a, '00-test-type-chooser');
 
 	// The workspace rail minimizes, giving the workspace the width, and stays so across a reload.
-	const railWidth = (p) => p.evaluate(() => document.querySelector('nav.rail')?.getBoundingClientRect().width ?? 0);
+	const railWidth = (p) => p.evaluate(() => document.querySelector('.rail')?.getBoundingClientRect().width ?? 0);
 	const wideBefore = await a.evaluate(() => document.querySelector('.workspace')?.getBoundingClientRect().width ?? 0);
 	const railBefore = await railWidth(a);
 	await tid(a, 'rail-toggle').click();
@@ -358,13 +352,17 @@ try {
 	await until(a, 'control', async (p) => (await roleOf(p)) === 'controller');
 	check('Take Control: this screen holds control', true);
 
-	// Station: the simulator.
+	// Station: the simulator, on the Configure screen every test type shares.
 	await tab(a, 'station');
+	await tid(a, 'configure-open').click();
+	await until(a, 'the Configure screen', async (p) => tid(p, 'configure-screen').isVisible());
 	await tid(a, 'station-sim').click();
 	// "Use This Station" is offered only when the choice differs from the station in use.
 	if ((await a.locator('[data-testid="station-use"]').count()) > 0) await tid(a, 'station-use').click();
 	await until(a, 'the simulator in use', async (p) => /simulat/i.test(await text(p, 'station-current')));
 	check('station: the simulator is in use', true, await text(a, 'station-current'));
+	await tid(a, 'configure-back').click();
+	await until(a, 'the setup again', async (p) => tid(p, 'tab-station').isVisible());
 	await simBadge(a, 'station');
 
 	// Channel table: one control input (1 g reads as 1 V, abort at 1.0 g), one drive (1 V range).
@@ -470,7 +468,11 @@ try {
 	// steps it took to get there from the starting drive.
 	const sysLog = (await serviceCall(servicePort, 'random.log')).entries.map((e) => e.text);
 	const steps = sysLog.filter((t) => t.startsWith('identification level step'));
-	const at = sysLog.map((t) => t.match(/^identification at ([\d.]+) V rms: .* ([+-]\d+(?:\.\d+)?) dB against the reference/)).find(Boolean);
+	const volts = { uV: 1e-6, mV: 1e-3, V: 1 };
+	const at = sysLog
+		.map((t) => t.match(/^identification at ([\d.]+) (uV|mV|V) rms: .* ([+-]\d+(?:\.\d+)?) dB against the reference/))
+		.filter(Boolean)
+		.map(([, drive, unit, level]) => [null, String(Number(drive) * volts[unit]), level])[0];
 	check(
 		'identification: the control response sits at the reference less 20 dB',
 		at !== undefined && Math.abs(Number(at[2]) + 20) <= 1.0,
@@ -540,7 +542,7 @@ try {
 	const runId = await serviceCall(servicePort, 'random.state').then((x) => x.run_id);
 	await choosePage(a, 'Limits');
 	await until(a, 'the limit plot', async (p) => (await panes(p, 'pl-3')) > 0 && /Limit/.test(await text(p, 'plot-pl-3')));
-	check('Limits page: the limited channel drawn against its limit line', /Channel 3: Fixture/.test(await text(a, 'plot-pl-3')), (await text(a, 'plot-pl-3')).slice(0, 80));
+	check('Limits page: the limited channel drawn against its limit line', /Channel 3 .*Limit/.test(await text(a, 'plot-pl-3')), (await text(a, 'plot-pl-3')).slice(0, 80));
 	await shot(a, '05b-limits-page');
 	await choosePage(a, 'Responses');
 	await until(a, 'the response plots', async (p) => (await panes(p, 'pl-4')) === 2);
@@ -551,6 +553,7 @@ try {
 	const loopBefore = await loopOf(a);
 	await addPlot(a, 'Time History');
 	await until(a, 'the added time plot', async (p) => (await tid(p, 'page-view').getAttribute('data-plots')) === '2' && (await panes(p, 'pl-5')) > 0);
+	await until(a, 'the next loop', async (p) => (await loopOf(p)) > loopBefore, 15_000);
 	const midState = await serviceCall(servicePort, 'random.state');
 	const loopAfter = await loopOf(a);
 	check('a time-history plot, added during the run, fills at once; the run carries on', midState.run_id === runId && midState.state === 'running' && loopAfter > loopBefore, `${midState.run_id} ${midState.state}, loop ${loopBefore} to ${loopAfter}`);
@@ -576,7 +579,6 @@ try {
 	check('pages: renamed, and a new one with a plot of its own, in the page tabs', pagesNow.join('|') === 'Control|Limits|All Inputs|Drive Detail', pagesNow.join(', '));
 	await shot(a, '05d-new-page-with-a-plot');
 	await pageMenu(a, 'page-remove');
-	await tid(a, 'page-remove-yes').click();
 	await until(a, 'the page removed', async (p) => (await pageNames(p)).length === 3);
 	await choosePage(a, 'Control');
 	check('the page removed; the run carries on', (await stateOf(a)) === 'running' && (await serviceCall(servicePort, 'random.state')).run_id === runId);
@@ -627,7 +629,7 @@ try {
 	const sawStopping = (await stateOf(a)) === 'stopping';
 	await until(a, 'finished', async (p) => (await stateOf(p)) === 'finished', 30_000);
 	check('Stop: ramps down, then ends by the operator', (await outcomeOf(a)) === 'operator_stop', `stopping seen ${sawStopping}, outcome ${await outcomeOf(a)}`);
-	check('the end is shown in words', /Stopped by the Operator/.test(await text(a, 'run-end')));
+	check('the end is shown in words', /Stopped on Command/.test(await text(a, 'run-end')));
 	await shot(a, '07-stopped-ramped');
 
 	// The run has ended: "Test type" leads back to the chooser, and Random comes back as it was left.
@@ -697,10 +699,9 @@ try {
 	await chooser(b, 'the chooser on the second screen');
 	await tid(b, 'test-type-random').click();
 	await until(b, 'the observer to connect', async (p) => (await roleOf(p)) === 'observer');
-	// The observer line reads as one phrase: no gap before the comma (the role badge lays its
-	// parts out with a gap, so the word and the holder must be one part of it).
-	await until(b, 'the observer line to name the holder', async (p) => /has control/.test(await tid(p, 'session-role').innerText()));
-	const seatLine = (await tid(b, 'session-role').innerText()).trim();
+	// The observer line reads as one phrase to a screen reader, and its title names the holder.
+	await until(b, 'the observer line to name the holder', async (p) => /has control$/.test((await tid(p, 'session-role').getAttribute('title')) ?? ''));
+	const seatLine = await text(b, 'session-role');
 	check('observer: the seat line reads "Observing, <holder> has control"', /^Observing, \S.* has control$/.test(seatLine), JSON.stringify(seatLine));
 	await tab(b, 'test');
 	await until(b, 'the observer to read the setup back', async (p) => (await tid(p, 'setup-status').getAttribute('data-status')) === 'applied');

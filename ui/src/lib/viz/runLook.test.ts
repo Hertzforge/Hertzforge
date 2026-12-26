@@ -126,13 +126,13 @@ describe('a plot drawn in the run look only where it has limits', () => {
 		const looked = marksApart({ view: { ...control(), series: ['A', 'B', 'C'].map(line) }, styles: [] as (SeriesOverride | undefined)[] });
 		expect(looked.styles.map((s) => s?.marker)).toEqual([undefined, 'circle', 'square']);
 		// a level drawn as steps is a curve like another; one sent with a pattern has its own cue
-		const steps = marksApart({ view: { ...control(), series: [stepped('A', 'measured', 1), stepped('B', 'measured', 2), { ...stepped('C', 'measured', 3), dash: 'dotted' as const }] }, styles: [] as (SeriesOverride | undefined)[] });
+		const steps = marksApart({ view: { ...control(), series: [stepped('A', 'measured', 1), stepped('B', 'measured', 2), { ...stepped('C', 'measured', 3), dash: [2, 3], dash_name: 'dotted' }] }, styles: [] as (SeriesOverride | undefined)[] });
 		expect(steps.styles.map((s) => s?.marker)).toEqual([undefined, 'circle', undefined]);
 	});
 
 	it('leaves a limit sent with its own pattern beside the zones the view brings', () => {
 		const bands: SpectrumView['bands'] = [{ kind: 'over', x: [10, 14], lower: [4, 4], upper: null }];
-		const line: Series = { ...stepped('Abort, upper', 'abort', 4), dash: 'dotted' };
+		const line: Series = { ...stepped('Abort, upper', 'abort', 4), dash: [2, 3], dash_name: 'dotted' };
 		const sent: SpectrumView = { ...control(), series: [stepped('Level', 'reference', 1), line], bands };
 		const { view, styles } = limitLook(sent);
 		expect(view.series).toEqual(sent.series);

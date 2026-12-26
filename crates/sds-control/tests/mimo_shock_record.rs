@@ -213,7 +213,7 @@ async fn a_mimo_shock_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(run["specification"]["clause"], "4.2");
     assert!(run["build"]["commit"].is_string());
     assert!(run["armed"]["unix"].as_f64().unwrap() > 1.7e9);
-    assert!(run["start"]["utc_offset_s"].is_number() || run["start"]["utc_offset_s"].is_null());
+    assert!(run["start"]["utc_offset_s"].is_number());
     assert_eq!(run["recording"]["streams"], "on");
     assert_eq!(run["complete"], true);
     assert_eq!(run["run_id"], end["run_id"]);

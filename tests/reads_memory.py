@@ -20,6 +20,7 @@ import warnings
 from pathlib import Path
 
 from hertzforge import io
+from hertzforge.io import apart_worker
 
 #: this program stops past this, bytes
 MOST = 2 * 2**30
@@ -43,9 +44,10 @@ def watch():
 
 
 def held():
-    """The most this process has held, and the most any child that ended has, bytes."""
-    unit = 1 if sys.platform == 'darwin' else 1024
-    return unit * resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    """The most this process has held, bytes. The package's own reading: on Linux
+    `getrusage` carries over the most the process that started this one had held, which is
+    the test worker's gigabytes."""
+    return apart_worker.held()
 
 
 def main(folder):

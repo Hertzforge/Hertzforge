@@ -8,10 +8,13 @@ const schema = JSON.parse(readFileSync(new URL('../../../../schema/protocol.sche
 describe('the test a report template is chosen by', () => {
 	it('names every test screen as the service names its test', () => {
 		const tests: string[] = schema.$defs.testSetupModule.enum;
-		const named = TEST_TYPES.map((t) => testOfScreen(t.id));
+		// A series is of many tests, and is none itself.
+		const single = TEST_TYPES.filter((t) => t.id !== 'series');
+		expect(testOfScreen('series')).toBeNull();
+		const named = single.map((t) => testOfScreen(t.id));
 		expect(named.filter((t) => t === null || !tests.includes(t))).toEqual([]);
 		expect(testOfScreen('shock')).toBe('classical_shock');
-		expect(new Set(named).size).toBe(TEST_TYPES.length);
+		expect(new Set(named).size).toBe(single.length);
 	});
 
 	it('names no test off a test screen', () => {

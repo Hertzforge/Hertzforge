@@ -53,6 +53,10 @@ describe('wheel zoom and pan', () => {
 });
 
 describe('marker places', () => {
+	it('marks every point when no gap is asked for', () => {
+		expect(markerIndices([1, null, 2, 3], (i) => i * 2, 0, 0)).toEqual([0, 2, 3]);
+	});
+
 	it('keeps markers a gap apart however dense the samples are', () => {
 		const values = Array.from({ length: 101 }, (_, i) => i);
 		expect(markerIndices(values, (i) => i * 2, 50)).toEqual([0, 25, 50, 75, 100]);
@@ -79,11 +83,17 @@ describe('the colours a line may be given', () => {
 		expect(traceColor('#123456')).toBeUndefined();
 	});
 
-	it('draws the dashes the roles draw', () => {
+	it('gives every pattern offered its own line, and only solid none', () => {
+		expect(DASH_STYLES.solid.dash).toEqual([]);
 		expect(DASH_STYLES.dashed.dash).toEqual(ROLE_STYLES.reference.dash);
 		expect(DASH_STYLES.dotted.dash).toEqual(ROLE_STYLES.abort.dash);
 		// a pattern of its own: the four a person may choose are four
 		expect(new Set(Object.values(DASH_STYLES).map((d) => d.dash.join())).size).toBe(Object.keys(DASH_STYLES).length);
+		const lines = Object.values(DASH_STYLES).map((s) => s.dash.join(' '));
+		expect(new Set(lines).size).toBe(lines.length);
+		expect(Object.entries(DASH_STYLES).filter(([, s]) => !s.dash.length).map(([name]) => name)).toEqual(['solid']);
+		// a line of the service's own pattern may be on the same plot: the limit's is not one of these
+		expect(lines).not.toContain(ROLE_STYLES.limit.dash.join(' '));
 	});
 });
 

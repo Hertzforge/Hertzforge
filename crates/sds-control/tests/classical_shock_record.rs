@@ -162,7 +162,7 @@ async fn a_classical_shock_run_leaves_a_complete_self_describing_folder() {
     assert!(run["sim"]["seed"].is_u64(), "{run}");
     assert_eq!(run["station"]["class"], "sim");
     assert!(run["build"]["commit"].is_string());
-    assert!(run["start"]["utc_offset_s"].is_i64() || run["start"]["utc_offset_s"].is_null());
+    assert!(run["start"]["utc_offset_s"].is_i64());
     assert_eq!(run["complete"], true);
     let names: Vec<&str> = run["results"]
         .as_array()

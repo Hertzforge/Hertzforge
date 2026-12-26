@@ -136,6 +136,11 @@ jobs:
         env:
           SCOPE: ${{ matrix.python-version == '3.14'
                      && '--cov=hertzforge --cov-report=' || '--ignore=tests/service' }}
+          # glibc gives each thread that allocates an arena of its own and keeps what
+          # each was freed. The service's work runs on threads, so a test worker held
+          # 2.3 to 4.6 GB where it holds 1.8 to 2.7 with two arenas, and four of them
+          # ran a 16 GB runner out of memory. No effect off Linux.
+          MALLOC_ARENA_MAX: '2'
         run: python -m pytest tests -q -n auto --durations=20 -m "not slow and not timing" $SCOPE
       - name: Coverage
         if: matrix.python-version == '3.14'
@@ -205,6 +210,10 @@ jobs:
       - name: Fetch the plate test data at the release the core came from
         run: bash scripts/fetch_testdata.sh
       - name: Test
+        env:
+          # as in the package job: two allocator arenas a process, so that four
+          # workers stay inside a hosted runner's 16 GB
+          MALLOC_ARENA_MAX: '2'
         run: python -m pytest tests/service -q -n 4 --dist loadgroup -m "not timing"
       - name: Test the timing tests, one at a time
         # Tests marked `timing` assert a wall-clock bound (event-loop latency),
@@ -272,7 +281,9 @@ jobs:
     # runs on main were cut at 90 with nothing failed, and one passed its parallel pass at 77
     # with the timing pass still to come. The stored-model tests add to it.
     # macOS gets more, for the wait for a runner, which counts (see analysis).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || matrix.os == 'windows-latest' && 180 || 90 }}
+    # Linux takes 63 on main. A pull request that changes Cargo.lock has no saved build to
+    # start from: one was at 79 with a tenth of its tests to come.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || matrix.os == 'windows-latest' && 180 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -320,6 +331,16 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml names
         if: steps.paths.outputs.rust == 'true'
         run: rustup toolchain install --no-self-update
+      # The Linux runner's image fills more than half of its disk with tools, and the
+      # build takes most of the rest: on main 5 GB were left, and a branch with eleven
+      # more test programs left 0.3 GB, under the floor described above. The Android SDK
+      # is the largest tool on the image that nothing here uses.
+      - name: Make room on the runner's disk
+        if: steps.paths.outputs.rust == 'true' && runner.os == 'Linux'
+        run: |
+          df -h .
+          sudo rm -rf /usr/local/lib/android
+          df -h .
       # The build main last passed with: the downloaded crates and target/.
       # Cargo rebuilds whatever changed since, so the verdict is the one a
       # build from nothing gives. Saved only from main, so a pull request

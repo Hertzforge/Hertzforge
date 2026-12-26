@@ -27,7 +27,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 BLOCK_KINDS = ('text', 'plot', 'scene', 'table', 'photo', 'pairs',
-               'overlay', 'bars', 'verdict', 'prediction')
+               'overlay', 'bars', 'verdict', 'prediction',
+               'article_model')
 
 
 class Report:
@@ -56,9 +57,12 @@ class Report:
         `skeleton_sections` is on: `hertzforge.report.skeleton`.
         The deviations section's block may also carry 'findings', the
         findings register, drawn only while the report feature
-        `findings` is on: `hertzforge.report.findings`. A finding, and
-        the chronology section's block, may carry 'acts': who accepted,
-        discarded or wrote it, and when, `hertzforge.core.acts`)
+         `findings` is on: `hertzforge.report.findings`. A finding, and
+         the chronology section's block, may carry 'acts': who accepted,
+         discarded or wrote it, and when, `hertzforge.core.acts`)
+         (a text block with 'tables' true has its pipe tables drawn
+         without that feature, as a series' report does:
+         `hertzforge.report.series`)
       {'kind': 'plot',  'source': name,
                         'mode': curves|cmif|mac|map|stage|scalogram|
                                 pair|ratio|overlay,
@@ -123,6 +127,15 @@ class Report:
         a figure per channel and a table of peaks; drawn only while the
         report feature `prediction` is on:
         `hertzforge.report.prediction`)
+      {'kind': 'article_model', 'source': ArticleModel-name,
+                                'gauge': str, 'drive': str,
+                                'caption': str}
+        (what an article model is of, one gauge's response to one drive
+        at every level, the resonances against level and the checks made
+        of it; 'gauge' and 'drive' are channel numbers, the first
+        control gauge and the first drive when empty; a model whose
+        hashes do not match shows only why it is refused:
+        `hertzforge.report.article_model`)
       {'kind': 'text', 'text': '', 'requirement': dict,
                        'source': Specification-name, 'measured': Psd-name,
                        'duration_run': float, 'caption': str}
@@ -325,6 +338,9 @@ def _wanted_classes(block):
     if kind == 'prediction':
         from .prediction import Predictions
         return Predictions
+    if kind == 'article_model':
+        from .article_model import ArticleModel
+        return ArticleModel
     return None
 
 
@@ -376,6 +392,7 @@ def is_banded(obj: Any) -> bool:
 
 def binding_types() -> dict[str, type]:
     """The types a symbolic binding can name, as {token: class}."""
+    from .article_model import ArticleModel
     from .channel_table import ChannelTable
     from .data import (
         Frf,
@@ -409,7 +426,8 @@ def binding_types() -> dict[str, type]:
             'Coherence': _CoherenceBase,
             'MultipleCoherence': MultipleCoherence,
             'ShapeSet': ShapeSet, 'MatchedModes': MatchedModes,
-            'Predictions': Predictions, 'RunRecord': RunRecord}
+            'Predictions': Predictions, 'RunRecord': RunRecord,
+            'ArticleModel': ArticleModel}
 
 
 def resolve_binding(value: str | None, objects: Mapping[str, Any],
@@ -892,13 +910,22 @@ def insert_options(objects: Mapping[str, Any]) -> list[tuple[str, str]]:
             # read only by the report feature `prediction`, and only
             # once the project holds predictions to read against
             + ([('prediction', 'Responses Against Prediction')]
-               if _holds_predictions(objects) else []))
+               if _holds_predictions(objects) else [])
+            # only once the project holds one
+            + ([('article_model', 'Article Model')]
+               if _holds_article_model(objects) else []))
 
 
 def _holds_predictions(objects: Mapping[str, Any]) -> bool:
     from .prediction import Predictions
 
     return any(isinstance(obj, Predictions) for obj in objects.values())
+
+
+def _holds_article_model(objects: Mapping[str, Any]) -> bool:
+    from .article_model import ArticleModel
+
+    return any(isinstance(obj, ArticleModel) for obj in objects.values())
 
 
 def measured_options(objects: Mapping[str, Any]) -> list[str]:
@@ -4002,13 +4029,14 @@ def signals_template(objects: Mapping[str, Any],
 #: single-input counterpart's, since none is written for it yet, and a
 #: recorded run of one is reported from its own record (`BORROWED`). A Playback run is its
 #: time histories, as Signals reports them; a Modal Test's FRFs are
-#: reported as the modal fit reports them.
+#: reported as the modal fit reports them, and a Model Finder run as the
+#: model it stored.
 TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
                   'mixed': 'mixed_mode', 'classical_shock': 'shock', 'srs': 'shock',
                   'twr': 'transient', 'mimo_shock': 'mimo_shock',
                   'mimo_sine': 'sine', 'mimo_twr': 'transient', 'mimo_mixed': 'mixed_mode',
                   'explorer': 'explorer', 'recorder': 'recorder', 'playback': 'signals',
-                  'modal_test': 'modal'}
+                  'modal_test': 'modal', 'model_finder': 'article_model'}
 
 #: the tests of `TEST_TEMPLATES` whose template was written for another test. It reads a run of
 #: theirs wrongly (a replication's probe for its plays, a dwell for a sweep, a floor held at a low
@@ -4275,6 +4303,38 @@ def explorer_template(objects: Mapping[str, Any],
     ]), objects, object_groups)
 
 
+def article_model_template(objects: Mapping[str, Any],
+                           object_groups: Sequence[Mapping[str, Any]] | None = None
+                           ) -> Report:
+    """An article model's report, and a Model Finder run's: every model the
+    project holds, and the run when its record is there.
+
+    A Model Finder run's folder holds its model in a folder of its own, so a
+    project opened from the run alone has none; the report then says where
+    the model is, and nothing is read in its place.
+    """
+    from .article_model import ArticleModel
+
+    held = [name for name, obj in objects.items() if isinstance(obj, ArticleModel)]
+    blocks: list[dict[str, Any]] = [
+        {'kind': 'text', 'text':
+            '## Summary\n\nThe article was measured at rising levels to find how its '
+            'response depends on level. This report gives what was measured, how the '
+            'climb went, each resonance against level and the checks made of the model '
+            'since. It is not a test to a specification and has no pass or fail.'},
+        *_recorded_run(objects, object_groups),
+        *({'kind': 'article_model', 'source': name, 'gauge': '', 'drive': '',
+           'caption': '' if len(held) == 1 else name} for name in held)]
+    if not held:
+        blocks.append({'kind': 'text', 'text':
+                       '## The Model\n\n**Not in this project.** Import the `model.json` '
+                       'of the model from the `model` folder inside the run\'s folder, or '
+                       'open the model from the run\'s end card, and generate this report '
+                       'again. A run that ended early may have stored no model; its '
+                       'outcome says so.'})
+    return Report('Article Model Report', blocks)
+
+
 def recorder_template(objects: Mapping[str, Any],
                       object_groups: Sequence[Mapping[str, Any]] | None = None
                       ) -> Report:
@@ -4467,4 +4527,5 @@ TEMPLATE_BUILDERS = {'modal': modal_template, 'random': random_template,
                      'specify_sheet': specify_sheet_template,
                      'signals': signals_template, 'mixed_mode': mixed_template,
                      'explorer': explorer_template, 'recorder': recorder_template,
-                     'mimo_shock': mimo_shock_template}
+                     'mimo_shock': mimo_shock_template,
+                     'article_model': article_model_template}

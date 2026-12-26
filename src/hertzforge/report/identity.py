@@ -23,7 +23,8 @@ records the revision issued, with the SHA-256 of the issued document
 and of its content. From then on the report is not changed under that
 identity: an export whose content differs from what was issued is
 refused (`guard`), whatever changed, a block, a number or the data
-under a figure. How a build of the program draws it is not its content.
+under a figure. How a build of the program draws it is not its content,
+nor is the last digit of a computed number (`content_hash`).
 A change after issue is an amendment (`amend`): its own revision, the
 report it amends by number, revision and date, and a table of what
 changed (where, what it said, what it now says, and why), which is then
@@ -39,11 +40,14 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
+
+import numpy as np
 
 from ..core import acts
 
@@ -357,15 +361,25 @@ def outside(block: Mapping[str, Any], first_form: bool = False) -> bool:
                 or first_form and block.get(UNRECORDED) and _UNRECORDED_WORDS.fullmatch(words))
 
 
-#: the form of the hash an issue record holds, kept beside it: what the report says
-#: (`content_hash`). A record that names none is of the first form, which was of the page as
-#: drawn (`report.first_form`).
+#: the form of the hash an issue record holds, kept beside it: what the report says, its
+#: figures' numbers as closely as a reader can tell them apart (`content_hash`). A record that
+#: names none is of the first form, which was of the page as drawn, each number to its last
+#: digit (`report.first_form`).
 FORM = 2
+
+#: a computed number is hashed as its sign and the whole step its logarithm falls in, a step being
+#: one part in a million of the number, wherever it stands on a logarithmic axis. The steps begin
+#: off the round numbers an axis is made of, so that no last digit takes one across.
+_STEPS = 1.0 / math.log10(1.0 + 1e-6)
+_OFFSET = 0.1234567
+#: and a value this far under the largest of its series is nothing: 90 dB in power, 180 dB in
+#: amplitude, under which a computed zero is another number on another computer
+_FLOOR = 1e-9
 
 #: how a view or a page is drawn rather than what it says, out of `content_hash`: a line's dash,
 #: a plot's height, the legend of small plots, and the block of the report a page block came from
 _BLOCK_STYLE = ('block', 'index', 'short', 'panels')
-_VIEW_STYLE = ('dash',)
+_VIEW_STYLE = ('dash', 'dash_name')
 #: and what the core's own page is told to draw with
 _PAGE_STYLE = ('edit', 'fill', 'theme', 'viridis', 'marks_color', 'curve_width', 'curve_colors')
 _CORE_DATA = '<script id="data" type="application/json">'
@@ -445,10 +459,68 @@ def _held(page: str) -> dict[str, Any]:
         return {key: each for key, each in held.items() if key not in _PAGE_STYLE}
     raise ValueError('this page holds no report')
 
+
+def _stepped(values: np.ndarray, floor: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """The sign and the step of each number (`_STEPS`), both 0 where it is zero, under `floor`
+    or not finite."""
+    size = np.abs(values)
+    held = np.isfinite(values) & (size > 0) & (size >= floor)
+    signs = np.zeros(values.shape, dtype=np.int64)
+    steps = np.zeros(values.shape, dtype=np.int64)
+    signs[held] = np.sign(values[held])
+    steps[held] = np.floor(np.log10(size[held]) * _STEPS + _OFFSET)
+    return signs, steps
+
+
+def _in_steps(values: np.ndarray, missing: Sequence[int] = ()) -> dict[str, Any]:
+    """A series by the step of each value, a complex one by its real and imaginary parts under the
+    one floor. A value that is not finite is named by its place, and so is one of `missing`,
+    where a list holds nothing."""
+    values = values.astype(np.complex128 if values.dtype.kind == 'c' else np.float64)
+    size = np.abs(values)
+    scale = float(size[np.isfinite(size)].max(initial=0.0))
+    parts = np.stack([values.real, values.imag]) if values.dtype.kind == 'c' else values
+    signs, steps = _stepped(parts, _FLOOR * scale)
+    names = {int(at): str(parts.flat[at]) for at in np.flatnonzero(~np.isfinite(parts))}
+    names.update(dict.fromkeys(missing, 'none'))
+    return {'kind': values.dtype.kind, 'signs': signs, 'steps': steps,
+            'not_finite': [[at, names[at]] for at in sorted(names)]}
+
+
+def _alone(number: float) -> dict[str, int] | str:
+    """A number that is no part of a series by its step; one that is not finite by its name."""
+    if not math.isfinite(number):
+        return str(number)
+    sign, step = _stepped(np.array([number]))
+    return {'sign': int(sign[0]), 'step': int(step[0])}
+
+
+def _as_read(node: Any) -> Any:
+    """A page's data with its computed numbers reduced to what a reader can tell apart, since
+    their last digits differ from one kind of processor to another: each to a part in a million
+    of itself (`_STEPS`), in a series, which is an array or a list of nothing but numbers, down
+    to `_FLOOR` of its largest. Whole numbers and text stay as they are, a number written in a
+    text among them."""
+    if isinstance(node, np.ndarray):
+        return _in_steps(node) if node.dtype.kind in 'fc' else node
+    if isinstance(node, Mapping):
+        return {key: _as_read(each) for key, each in node.items()}
+    if isinstance(node, (list, tuple)):
+        kinds = set(map(type, node))
+        if float in kinds and kinds <= {float, int, type(None)}:
+            missing = [at for at, each in enumerate(node) if each is None]
+            return _in_steps(np.array(node, dtype=np.float64), missing)
+        return [_as_read(each) for each in node]
+    return _alone(node) if isinstance(node, float) else node
+
+
 def content_hash(page: str) -> str:
     """The SHA-256 (hex) of what a rendered page says: its title, marking,
     margins' words and blocks, each text by its words, each figure by its
-    data. Not how a build draws it (stylesheet, fonts, page rules, markup,
+    data as closely as a reader can tell it apart: each computed number to a
+    part in a million of itself, and as nothing where it is under a
+    billionth of the largest in its series (`_as_read`), so a report issued on one kind of computer is written again on another
+    whose arithmetic ends in another last digit. Not how a build draws it (stylesheet, fonts, page rules, markup,
     a line's dash, the viewer), and not the lines on when it was checked
     (`outside`). This is what is compared to tell the issued content from a
     changed one. `page` is the shell's (`report.viewer.viewer_html`) or the
@@ -458,7 +530,7 @@ def content_hash(page: str) -> str:
     held = _held(page)
     held['blocks'] = [_said(block, _BLOCK_STYLE) for block in held['blocks']
                       if not outside(block)]
-    return digest(held)
+    return digest(_as_read(held))
 
 
 #: a block of either key in the core's own page, an unrecorded one with the
@@ -538,6 +610,12 @@ def since_issue(report: Any) -> str:
             + '. The page changes only through an amendment: Amend, then Issue.')
 
 
+#: said where a record of the first form does not agree, which cannot tell the two apart
+_TO_THE_LAST_DIGIT = (
+    'Its issue record was made by an earlier Hertzforge, to the last digit of its figures, and a '
+    'different kind of computer can give another last digit without anything having changed. ')
+
+
 def guard(report: Any, page: str) -> None:
     """Refuse to write `page` (the report rendered for export) when the
     report has been issued and the page differs from what was issued.
@@ -575,12 +653,12 @@ def guard(report: Any, page: str) -> None:
                 'Hertzforge, and its data index cannot be verified against its issue record: '
                 'the index listed what the project then held, which the record does not say. '
                 'Whether the rest is as issued cannot be told either, so it is not written '
-                'again under its identity. To write it, Amend, then Issue.')
+                f'again under its identity. {_TO_THE_LAST_DIGIT}To write it, Amend, then Issue.')
         raise ValueError(
             f'{_name(held)} was issued on {entry.get("issued") or "its date"} '
             'and has changed since; an issued report is not written again '
-            'under its identity. A change after issue is an amendment: '
-            'Amend, then Issue.')
+            f'under its identity. {_TO_THE_LAST_DIGIT if form is None else ""}'
+            'A change after issue is an amendment: Amend, then Issue.')
 
 
 def issue_ready(report: Any, objects: Mapping[str, Any] | None = None,

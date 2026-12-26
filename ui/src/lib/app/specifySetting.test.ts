@@ -16,32 +16,32 @@ const FIVE = ['acquire', 'simulate', 'signals', 'specify', 'report'];
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the setting that shows Specify', () => {
-	it('is off until it is turned on, and kept', () => {
+	it('is on until it is turned off, and kept', () => {
 		const kept = storage();
-		expect(specifyShown(kept)).toBe(false);
-		keepSpecifyShown(true, kept);
-		expect(kept.held[SPECIFY_KEY]).toBe('true');
 		expect(specifyShown(kept)).toBe(true);
 		keepSpecifyShown(false, kept);
+		expect(kept.held[SPECIFY_KEY]).toBe('false');
 		expect(specifyShown(kept)).toBe(false);
+		keepSpecifyShown(true, kept);
+		expect(specifyShown(kept)).toBe(true);
 	});
 
-	it('is off with no storage, or one that refuses', () => {
+	it('is on with no storage, or one that refuses', () => {
 		const refuses = { getItem: () => { throw new Error('refused'); }, setItem: () => { throw new Error('refused'); } };
-		expect(specifyShown(null)).toBe(false);
-		expect(specifyShown(refuses)).toBe(false);
+		expect(specifyShown(null)).toBe(true);
+		expect(specifyShown(refuses)).toBe(true);
 		expect(() => keepSpecifyShown(true, refuses)).not.toThrow();
 	});
 
 	it('persists to the next launch', () => {
 		vi.stubGlobal('localStorage', storage());
 		const first = app();
-		expect(first.workspaces.map((w) => w.id)).toEqual(FOUR);
-		first.showSpecify(true);
 		expect(first.workspaces.map((w) => w.id)).toEqual(FIVE);
-		expect(app().workspaces.map((w) => w.id)).toEqual(FIVE);
 		first.showSpecify(false);
+		expect(first.workspaces.map((w) => w.id)).toEqual(FOUR);
 		expect(app().workspaces.map((w) => w.id)).toEqual(FOUR);
+		first.showSpecify(true);
+		expect(app().workspaces.map((w) => w.id)).toEqual(FIVE);
 	});
 });
 
@@ -54,6 +54,7 @@ describe('the rail with Specify', () => {
 
 	it('opens it by its address when it is on, and Analysis when it is off', () => {
 		const a = app();
+		a.showSpecify(false);
 		a.go('specify');
 		expect(a.workspace).toBe(ANALYSIS);
 		expect(a.info.title).toBe('Analysis');

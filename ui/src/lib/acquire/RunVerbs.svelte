@@ -163,6 +163,8 @@
 
 	{/if}
 
+	{#if layout === 'bar'}{@render why()}{/if}
+
 	<div class="ends">
 		{#if shown('stop')}
 			<button class="btn stop" data-testid="act-stop" aria-disabled={!a.stop.enabled} class:off={!a.stop.enabled} onclick={() => run_('stop', () => acq.stop())} {...tip('stop')}>
@@ -180,15 +182,19 @@
 	</div>
 </div>
 
-<!-- its place is kept while it says nothing: what is under it must not come up under the pointer -->
-{#if !compact}
-	<p class="hint" class:card-hint={layout === 'card'} data-testid="run-hint" aria-live="polite">
+{#if layout === 'card'}{@render why()}{/if}
+
+{#snippet why()}
+<!-- its place is kept while it says nothing: what is under or beside it must not come up under the pointer -->
+{#if hint || !compact}
+	<p class="hint" class:card-hint={layout === 'card'} class:inline={layout === 'bar'} data-testid="run-hint" aria-live="polite">
 		{#if hint}
 		<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="7" cy="4.1" r="0.9" fill="currentColor" /></svg>
 		<span title={hint}>{hint}</span>
 		{/if}
 	</p>
 {/if}
+{/snippet}
 
 <style>
 	.actions {
@@ -292,6 +298,15 @@
 		margin: -2px var(--sp-4) 10px;
 		font-size: var(--text-xs);
 		color: var(--text-2);
+	}
+
+	/* In the bar it stands in the row, so the page under it never moves as the pointer crosses a verb. */
+	.hint.inline {
+		flex: 1 1 200px;
+		min-width: 0;
+		max-height: 38px;
+		margin: 0;
+		overflow: hidden;
 	}
 
 	.hint svg {

@@ -646,7 +646,7 @@ HEADS: dict[str, tuple[str, tuple[str, ...]]] = {
     'group.index': ('Data Index', ('project.index_file', 'project.unindex_file',
                                    'project.verify_data_index')),
     'group.reports': ('Reports', ('project.generate_from_template', 'project.reports_from_runs',
-                                  'project.attach_run_log')),
+                                  'project.series_report', 'project.attach_run_log')),
     'group.new': ('New', ('project.new_channel_table', 'project.new_geometry')),
     OBJECT_GROUP: ('Object', OBJECT_ROWS),
 }

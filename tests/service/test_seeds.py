@@ -597,6 +597,16 @@ def test_the_seeded_setup_on_file_is_what_seeding_gives(module):
         assert also['checksum'] == seeds.checksum(project[also['object']])
 
 
+def test_lines_that_change_no_level_name_the_first_line_not_the_last_bit():
+    """Where no level changed, the largest 'change' is the arithmetic's last bit, 2e-15 dB, and
+    the line it falls on differs from one platform's math library to another's. The place said
+    is then the band's first line and the first channel."""
+    offer = seeded('mimo_random')[0]['answer']['lines']['offer']
+    assert offer['largest_change_db'] == 0.0
+    assert offer['at_hz'] == offer['band_hz'][0]
+    assert 'no level and no coherence changed' in offer['words']
+
+
 @pytest.mark.parametrize('module', MODULES)
 def test_the_seeded_setup_is_a_configure_request(module, validate):
     member = 'setup' if module == 'mimo_random' else 'config'

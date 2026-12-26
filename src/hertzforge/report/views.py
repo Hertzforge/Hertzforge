@@ -45,6 +45,9 @@ _LABELED = re.compile(r'^(?P<name>.*?)\s*\[(?P<unit>[^\]]*)\]\s*$')
 _ZONE_ROLES = {'warning': 'tolerance', 'abort': 'abort'}
 #: and the dash each role's limits are drawn in, so that a page printed in gray tells them apart
 _ROLE_DASHES = {'tolerance': 'dashed', 'abort': 'dotted'}
+#: the patterns limits are told apart by, by the name a block gives them, in pixels on and off: the
+#: page (`LIMIT_DASH` in `report.page`) and the shell (`NAMED_DASHES`) draw the same ones
+DASHES = {'dashed': (8.0, 5.0), 'dotted': (2.0, 3.0), 'dash-dot': (9.0, 3.0, 2.0, 3.0)}
 #: a compliance readout's state as a reading's status
 _READOUT_STATUS = {'in': 'pass', 'over': 'fail', 'under': 'fail'}
 
@@ -76,11 +79,16 @@ def _curve(name: str, role: str, x: np.ndarray, y: np.ndarray, edges: np.ndarray
     return v.series(name, role, x, y, follows=follows)
 
 
+def _dashed(name: str) -> dict[str, Any]:
+    """A series' own line pattern, as a view states one."""
+    return {'dash': list(DASHES[name]), 'dash_name': name}
+
+
 def _limit_line(line: Mapping[str, Any], x: np.ndarray, edges: np.ndarray | None,
                 log: bool) -> dict[str, Any]:
     """A limit a block draws as a line of its own (`report.LIMIT_LINES`)."""
     return {**_curve(line['label'], line['role'], x, _values(line['y'], log), edges),
-            'dash': line['dash']}
+            **_dashed(line['dash'])}
 
 
 def _zone_limits(zone: Mapping[str, Any], target: Any) -> dict[str, str]:
@@ -164,7 +172,7 @@ def _plot(built: Mapping[str, Any], title: str,
                     pair, _space, where = limit.partition(' ')
                     role = _ZONE_ROLES.get(pair, 'tolerance')
                     series.append({**_curve(f'{pair_word(pair)} {where}', role, tx, _values(zone[side], logy), tedges),
-                                   'dash': _ROLE_DASHES[role]})
+                                   **_dashed(_ROLE_DASHES[role])})
                 sides = {side: None if zone.get(side) is None else _listed(
                     _values(zone[side], logy)) for side in ('lower', 'upper')}
                 # the zone shaded between its two edges, or from its one edge to the
@@ -201,8 +209,12 @@ def _plot(built: Mapping[str, Any], title: str,
                 colors[color] = len(series)
             series.append(_curve(str(curve.get('label') or ''), role, own_x(curve),
                                  _values(curve['y'], logy), own_edges(curve), follows))
-            if curve.get('dash') in ('dashed', 'dotted', 'dash-dot'):
-                series[-1]['dash'] = curve['dash']
+            if curve.get('dash') in DASHES:
+                series[-1].update(_dashed(curve['dash']))
+            if curve.get('pattern') is not None:
+                # one of several alike, told apart by its own line style
+                series[-1].update(dash=[float(run) for run in curve['pattern']],
+                                  dash_name=str(curve['style']))
     if not series:
         return None
     averaging = built.get('averaging') or {}

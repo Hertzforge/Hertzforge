@@ -140,6 +140,8 @@ CHANGE_NONE = {
     'recipe.run', 'recipe.report', 'recipe.verify', 'recipe.templates', 'recipe.save',
     'article_model.read', 'article_model.response', 'article_model.convert',
     'article_model.simulate', 'article_model.ledger', 'article_model.verdict',
+    'article_model.levels', 'article_model.resonances', 'article_model.exposure',
+    'article_model.directions', 'article_model.timeline',
 }
 
 

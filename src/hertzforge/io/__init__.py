@@ -30,6 +30,7 @@ from typing import Any
 from . import (
     adf,
     apart,
+    article_model_files,
     delimited,
     escdf_objects,
     excel,
@@ -493,6 +494,8 @@ register_importer('tdms', 'NI TDMS recording (.tdms), with the tdms extra',
                   tdms.sniff, tdms.load)
 register_importer('escdf', 'Engineering Sciences Common Data Format (.h5)',
                   escdf_objects.sniff, escdf_objects.load)
+register_importer('article_model', 'Article model (model.json)',
+                  article_model_files.sniff, article_model_files.load)
 register_importer('measured_points',
                   'Measuring arm feature points table (.csv)',
                   point_files.sniff_table, point_files.load_table)

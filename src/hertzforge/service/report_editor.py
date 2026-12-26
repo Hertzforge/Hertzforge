@@ -52,6 +52,8 @@ BLOCK_TEMPLATES: dict[str, dict[str, Any]] = {
     'prediction': {'kind': 'prediction', 'source': '', 'measured': '',
                    'level': None, 'caption': '',
                    '_bind': ('source', 'measured')},
+    'article_model': {'kind': 'article_model', 'source': '', 'gauge': '', 'drive': '',
+                      'caption': '', '_bind': ('source',)},
 }
 
 #: the operations `report.operate` takes
@@ -59,7 +61,8 @@ OPERATIONS = ('insert', 'remove', 'move', 'field', 'text', 'title', 'marking',
               'marking_color')
 
 #: the fields of a block the pane may set, beside its text and caption
-FIELDS = ('source', 'geometry', 'shapes', 'channel', 'dofs_source', 'photo', 'measured')
+FIELDS = ('source', 'geometry', 'shapes', 'channel', 'dofs_source', 'photo', 'measured',
+          'gauge', 'drive')
 
 
 def _template(kind: str) -> dict[str, Any] | None:
@@ -94,6 +97,7 @@ def _options(field: str, block: Mapping[str, Any], objects: Mapping[str, Any],
         source_options,
     )
     from hertzforge.report import scalogram_channel_options
+    from hertzforge.report.article_model import channel_options
 
     if field == 'shapes':
         return shape_options(objects)
@@ -103,6 +107,8 @@ def _options(field: str, block: Mapping[str, Any], objects: Mapping[str, Any],
         return dofs_source_options(block, objects)
     if field == 'measured' and block.get('kind') == 'prediction':
         return measured_options(objects)
+    if field in ('gauge', 'drive'):
+        return [channel for channel, _ in channel_options(field, block, objects, object_groups)]
     if field == 'channel':
         return list(scalogram_channel_options(block, objects, object_groups))
     return source_options(block, objects)
@@ -248,6 +254,7 @@ def pane(project: Any, name: str, selected: int | None) -> dict[str, Any]:
     figure block's sources and caption, each with the options the pane
     lists."""
     from hertzforge.core.report import insert_options, symbolic_options, takes_shapes
+    from hertzforge.report.article_model import channel_options
 
     report = project[name]
     objects = dict(project)
@@ -295,6 +302,13 @@ def pane(project: Any, name: str, selected: int | None) -> dict[str, Any]:
                 'measured', 'Measured', block.get('measured', ''),
                 [('', '(measured)')] + [(n, n) for n in _options('measured', block,
                                                                  objects)]))
+        if block.get('kind') == 'article_model':
+            for field, label, first in (('gauge', 'Gauge', '(first control gauge)'),
+                                        ('drive', 'Drive', '(first drive)')):
+                entry['fields'].append(_field(
+                    field, label, block.get(field, ''),
+                    [('', first), *channel_options(field, block, objects,
+                                                   project.object_groups)]))
         entry['caption'] = block.get('caption', '')
     out['block'] = entry
     return out

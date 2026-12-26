@@ -89,8 +89,8 @@ async def _closed_for(service: Any, seconds: float, poll: float = 0.25) -> None:
 @contextlib.contextmanager
 def _signalled(stop: Callable[[], None]) -> Iterator[None]:
     """Have the first Ctrl-C or SIGTERM ask the loop to `stop()`, and the next one end the process
-    where it is: a client that does not answer the close would hold it for seconds more. A thread
-    other than the main one takes no signals, and is stopped by its caller."""
+    where it is: the recovery copies it is still writing would hold it for as long as they take.
+    A thread other than the main one takes no signals, and is stopped by its caller."""
     loop, asked = asyncio.get_running_loop(), []
 
     def told(number: int, _frame: Any) -> None:
@@ -153,6 +153,11 @@ async def _serve(host: str, port: int, *, watch_stdin: bool = False,
 
     def stop() -> None:
         ended.append(True)
+        # said when the signal comes, not once the clients have gone: that can take as long as
+        # a recovery copy does, and a person who is told nothing does not know to stop it again
+        with contextlib.suppress(OSError):               # its end of a pipe may have gone
+            print('hertzforge analysis service: stopping; stop it again to end it at once',
+                  file=sys.stderr, flush=True)
         serving.cancel()
 
     with _signalled(stop):
@@ -167,10 +172,7 @@ async def _serve(host: str, port: int, *, watch_stdin: bool = False,
                     closed.cancel()
             # the parent may have gone, and its end of a pipe with it
             with contextlib.suppress(OSError):
-                if ended:
-                    print('hertzforge analysis service: stopping; stop it again to end it at once',
-                          file=sys.stderr, flush=True)
-                elif watch_stdin and quit_when_closed is None:
+                if not ended and watch_stdin and quit_when_closed is None:
                     print('hertzforge analysis service: standard input closed; stopping',
                           file=sys.stderr, flush=True)
         finally:

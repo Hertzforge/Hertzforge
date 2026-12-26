@@ -475,7 +475,11 @@ def test_the_seat_verbs_send_the_params_the_protocol_names():
                          client.seat_why('r1', 'why this level?'),
                          client.seat_answer('r1', 'the fixture is rated for it'),
                          client.seat_setup_ready(), client.seat_setup_ready(False),
-                         client.run_outcome('shock')):
+                         client.run_outcome('shock'),
+                         client.run_judge(module='random', parameters={'lines_percent': 95}),
+                         client.run_judge(folder='runs/a'),
+                         client.series_read(), client.series_read('Life 1'),
+                         client.series_propose('again', 'Only the stop itself ended it')):
                 with pytest.raises(ServiceError):       # the fake has none of them
                     await call
             with pytest.raises(ValueError):
@@ -496,7 +500,11 @@ def test_the_seat_verbs_send_the_params_the_protocol_names():
         ('seat.why', {'id': 'r1', 'question': 'why this level?'}),
         ('seat.answer', {'id': 'r1', 'text': 'the fixture is rated for it'}),
         ('seat.setup_ready', {'ready': True}), ('seat.setup_ready', {'ready': False}),
-        ('run.outcome', {'module': 'shock'})]
+        ('run.outcome', {'module': 'shock'}),
+        ('run.judge', {'module': 'random', 'parameters': {'lines_percent': 95}}),
+        ('run.judge', {'folder': 'runs/a', 'parameters': {}}),
+        ('series.read', {}), ('series.read', {'test': 'Life 1'}),
+        ('series.propose', {'choice': 'again', 'reason': 'Only the stop itself ended it'})]
     # every one is what the protocol's schema takes
     schema = json.loads((ROOT / 'schema' / 'protocol.schema.json').read_text(encoding='utf-8'))
     for method, params in sent:

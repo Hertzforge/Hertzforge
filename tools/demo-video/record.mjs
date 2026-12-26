@@ -30,13 +30,15 @@ fs.mkdirSync(path.dirname(OUT), { recursive: true });
 
 // the browser HERTZFORGE_CHROME names, else the installed Chrome
 const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+const frames = [];
+// A step that fails leaves no browser behind.
+try {
 const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: SCALE });
 const page = await context.newPage();
 const tid = (id) => page.locator(`[data-testid="${id}"]`).first();
 const pause = (ms) => page.waitForTimeout(ms);
 
 // ---- frame capture -------------------------------------------------------------------
-const frames = [];
 const cdp = await context.newCDPSession(page);
 cdp.on('Page.screencastFrame', async ({ data, metadata, sessionId }) => {
 	const file = path.join(FRAMES, `${String(frames.length).padStart(6, '0')}.jpg`);
@@ -222,7 +224,9 @@ await card(`<h1>Built on Two Proven Cores</h1><div class="rule"></div>
   <p>Acquire &amp; Control, Simulate, Analysis and Report in one shell</p>`);
 await pause(4200);
 await cdp.send('Page.stopScreencast');
-await browser.close();
+} finally {
+	await browser.close();
+}
 
 // ---- assemble on real timestamps -----------------------------------------------------
 if (frames.length < 2) throw new Error('No frames captured');

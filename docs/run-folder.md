@@ -117,7 +117,9 @@ guards it runs under. A law that is a file has its bytes beside it.
 One JSON object per line, in order, each appended as the entry is made: `seq`,
 `at_unix`, `frame` (the station frame, or null before the station has
 delivered one), `kind`, `text` (the words the operator saw) and, where it has
-any, `data`: the level of a level change, an alarm's lines and worst excursion,
+any, `data`: the level of a level change, an alarm's lines and worst excursion
+(in a Random run also `event`: `alarm` where the alarm begins and
+`alarm_cleared` where it ends; one with no end stood until the run ended),
 a trip's facts, an overload's channel, an acknowledgement's words, the action
 an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action
@@ -211,6 +213,55 @@ the index from a series to its runs: each run's own entries of the series are
 in its folder's `log.jsonl` (kind `sequence`), which the analysis side reads
 with the run record, and the file's `data.folder` entries lead to those
 folders. A reader of the series as a whole reads the JSON lines as they are.
+
+### Series records
+
+A test series run by rules (`docs/series.md`) has a folder of its own beside the run folders, in
+the data folder: `series/<UTC time>_<name>/`, named as a sequence's log is. It is made when the
+series is loaded, by a create that fails when the folder is there, so no series takes another's.
+
+- `series.json`: the series as it was given.
+- `record.jsonl`: one JSON object a line, written through as each is made: `n` (from 1), `at_unix`,
+  `kind`, `data`, `previous` (the `sha256` of the line before, empty on the first) and `sha256`, of
+  the text of the line without that member. `kind` is `opened` (`data`: `format`
+  `hertzforge-series-record/1`, `name`, `source`, the series' `digest` and the folder it was
+  `prepared` in), `saved` (`data`: the new `decisions`, each as `series.record` gives it, and the
+  `state` file with its `sha256`) or `resumed` (`data`: who, `by`).
+- `state-<n>.json`: the runner's whole state, written before the line that names it. The one before
+  is deleted after that line is written, so one stands.
+- `in-use.lock`: locked by the control service that has the series loaded, and empty. The system lets go of
+  it when that service ends, however it ends. Another service refuses to take the series up, `series_in_use`.
+- `summary.json`: its `name`, `design`, `unit`, the `state` it was last written in, whether
+  it was `put_down`, its `outcome` in words and `at_unix`, for the list of saved series. No rule reads it and the record does not cover it.
+
+A state is saved before a step is carried out and after it answers. When it cannot be written the step
+is not carried out and the series stops. A stop is not held up by any of this: it reaches the run first.
+
+The service opens the record once, as it creates or takes up the series, and reads, checks and writes it
+through that until the series is put down. On Windows it lets others read the record meanwhile and nothing
+more, so a backup or a virus scanner that comes to it later cannot keep a line from being written. A program
+that reads it there has to allow that it is being written; one that insists on having the file to itself is
+turned away. One that holds the record first refuses the series, `record_unreadable`, with the system's own
+reason; take it up again once that program has let go.
+
+The state is a new file each time. When it or the record cannot be written, on a full disk for example,
+nothing is waited for: a person's act is refused `record_not_written` with the reason, and the series and a
+run it holds stay as they were. A step that was due is not carried out, and the series stops for a person.
+
+Lines are only ever added at the end. Before one is, the file must still be the one the series wrote: with one
+that was edited, shortened, removed or written to by another program meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
+against its hash; an edited one is refused `record_altered`. A record that was removed or replaced while
+the series is loaded takes no more lines, also when a whole one is put in its place: load the series again. A last line cut short by the service's
+end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
+out every hash again, or puts back a whole earlier copy of the folder, is not found out.
+
+Rule 15: the analysis side makes the report of a series from this folder (`project.series_report`,
+`hertzforge.report.series`, `docs/series.md`), after the same checks of every line and of the state,
+and converts nothing else of it into a project. It is the index from a series to
+its runs: the `run_completed` and `run_recipe` decisions hold each run's `folder` and `run_uid`, `run_ended` and
+`run_held` its `folder`, and each
+run's own `log.jsonl` has the decisions made while it was the module's run (kind `sequence`,
+`data.action` `series`), which the analysis side reads with the run record.
 
 ### `streams/<name>/`
 
@@ -309,7 +360,7 @@ end. It is deterministic: the same run gives the same summary.
 
 | Member | What |
 |---|---|
-| `module` | The control module (`random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr`, `mimo_mixed`, `playback`, `modal_test`, `recorder`) |
+| `module` | The control module (`random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr`, `mimo_mixed`, `playback`, `modal_test`, `model_finder`, `recorder`) |
 | `reason` | How it ended: `completed`, `stop` (a stop command), `abort` (an abort command), `protection` (a protection or a gate of the controller's own), `safe_stop` (the service stopped it; for Playback and Modal Test, a stop or an end the service sent as it shut down), `fault`, `not_started` (it ended before it drove), or `other` |
 | `outcome`, `message` | The module's own outcome word and the end's words, as `end` has them |
 | `protection` | The protection that ended it, for `protection`; else null |
@@ -403,6 +454,10 @@ gives it as the run's "Against its tolerances" line.
   fault, the log has a `record` entry, and the state's `record.problem` says it
   in words. A log line or a result that cannot be written is reported the same
   way. The run goes on: recording never stops, stalls or aborts a control run.
+  Model Finder is the exception, since its record is what it is run for: when
+  its folder is gone or a result cannot be written, it ramps its drives down and
+  ends `record_incomplete`. Its `end.json` then has `record_problem`, and
+  `run.json` keeps `complete: false`.
 - **The end.** When `end.json` cannot be written, the folder keeps
   `complete: false`, and the reader says the run did not end cleanly.
 - **A Recorder run** refuses its start under its own free-space floor
@@ -1274,6 +1329,66 @@ What follows the wall clock is normalized: the wall times, the run's unique
 identity, the build fields, the folders' paths and the station frames when
 the run ended. Each stream is cut to its first 1024 frames, 512 in the shaker
 folder (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites them.
+
+## What a Model Finder Run Saves
+
+From the arm, before the station is opened: `run.json` (`test` `model_finder`),
+`table.json`, `setup.json`, `law.json` when the configuration names a control
+law, and `log.jsonl`. `setup.json` holds `config` as accepted; `check`, the
+check the run was configured with, whose `plan` is the levels, the ceiling, the
+expected time and the expected exposure; and `resolved`: `control` (open loop:
+each burst is shaped from the model in hand and not corrected while it plays),
+`law`, the `ceiling` and the `protections` in
+force, each with who changed it, when and why, and the `stop`. Then these, each checked against the golden run
+folder (`schema/golden/runs/model_finder/smooth/`) by
+`tests/test_run_folder_golden_model_finder.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame: the noise floor, the surveys, the bursts and the pauses between them |
+| `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. The station stops between the parts of a run. The drive it still holds then, which a real station plays out and the simulator lets go of, and a ramp the station makes on its own at a stop, have no input frame and are not in the file, so what follows a stop is still at its own frame of the inputs. This is tested on the simulator and on an emulated station, which holds more than a second of drive; Model Finder is not offered on a hardware station yet |
+| `results/finder_limit` | The full-level limit every burst was held under (`kind` `limit`, `layout` `["watched gauge","line"]`, the abscissa in Hz from the band's first line; the watched gauges are the controls and then the limit gauges): array `limit`, `f8` `[watched gauges, lines]`, unit squared per Hz |
+| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
+| `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `released`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
+| `model` | The article model the run stored (`docs/article-model.md`), a folder: the response, coherence and noise at every level reached, the resonances and the limits. Its `made_by` is `model_finder` and it names this run. Absent when the run ended before both opening surveys were measured, or was aborted |
+| `end.json` | The end, as the run's state reports it, the `model`, each stream's frames, drops, gaps and fault, and the state itself |
+
+`time_s` of a survey or a burst, and `clock.driven_s`, say how long the output
+played. On a station with an output buffer that is, to the frame, the drive the
+station accepted and its own ramp to zero after it, so it is more than the
+frames of the part in `streams/drives`: the drive the station still held at the
+stop, and the ramp, came out after the last frame that was read. An abort, a
+trip or a fault makes a station drop what it holds and has not played. How much
+is not known, so there the time is what the station had accepted, which is the
+most it can have played. A fault inside the service itself (a panic) is the
+exception: both numbers then stop at the last whole step the run took, and what
+the station accepted after it is not in them, so they can read low. In one such
+case 52,970 frames were told and 56,912 had been given.
+
+A burst's record is written when the burst ends, off the run's thread, so a run
+cut off part way keeps every burst before that.
+
+The log has an entry for each change a person made to the ceiling or a
+protection (`operator`, with `data.by` and `data.reason`), the arm and the
+start, each part and each burst with its verdict, each hold and its release
+(`data.by` is the name the person typed, `data.seat` the seat it was given from),
+a stop or an abort and who asked, the stored model and the outcome.
+
+An entry of kind `survey_again` is a survey a person took again after the run
+(`model_finder.survey_again`), appended after `end.json` with the next `seq`:
+its `data` is the entry of `closing.again` in schema/PROTOCOL.md, with the time
+since the run, the reading and the drive it took. Its samples are not kept, and
+the rest of the folder, the closing reading and the model with it, is unchanged.
+
+The analysis side opens the folder as a random vibration run: the inputs and
+drives as time histories with their channel table, and the results as arrays in
+the run record. It has no specification, since a Model Finder run controls to
+none.
+
+The golden folder is written by `cargo test -p sds-control --test
+model_finder_golden_run` on the simulator. What follows the wall clock is
+normalized and each stream is cut (`cut_from_frames`);
+`scripts/make_golden_runs.sh` rewrites it.
 
 ## What a Sensor Calibration Run Saves
 

@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "2.1",
+  "interface": "2.4",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -5685,6 +5685,351 @@
         ]
       },
       {
+        "name": "model_finder.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderConfigureResult"
+        },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderCheckResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "protected_setting",
+          "seat_folder",
+          "start_pending",
+          "station_folder"
+        ]
+      },
+      {
+        "name": "model_finder.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderCheckResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "station_folder"
+        ]
+      },
+      {
+        "name": "model_finder.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderConfigResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.set_ceiling",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderSetCeilingParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderConfigureResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "model_finder.set_protection",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderSetProtectionParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderConfigureResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "model_finder.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "approval_void",
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "person_absent",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition",
+          "walk_away_lapsed"
+        ]
+      },
+      {
+        "name": "model_finder.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "approval_void",
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "person_absent",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition",
+          "walk_away_lapsed"
+        ]
+      },
+      {
+        "name": "model_finder.release",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderReleaseParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
+        "name": "model_finder.survey_again",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderSurveyAgainParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
+        "name": "model_finder.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "model_finder.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "model_finder.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "model_finder.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderLogResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.frf",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderFrfParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderFrfResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.burst",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderBurstParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderBurstResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.live",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderLiveParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderLiveResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "model_finder.frf_matrix",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderFrfMatrixParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderFrfMatrixResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
         "name": "laws.list",
         "class": "read",
         "min_level": 0,
@@ -6066,6 +6411,25 @@
         ]
       },
       {
+        "name": "run.judge",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runJudgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runJudgeResult"
+        },
+        "agent_refusals": [
+          "no_run",
+          "path_outside_data_root",
+          "seat_folder",
+          "station_folder"
+        ]
+      },
+      {
         "name": "run.note",
         "class": "note",
         "min_level": 0,
@@ -6185,6 +6549,241 @@
         "agent_refusals": [
           "not_controller",
           "not_running"
+        ]
+      },
+      {
+        "name": "series.build",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesBuildParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesBuildResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.load",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.sign",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesSignParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.decline",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesDeclineParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.unload",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesUnloadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.start",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "series.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "no_series",
+          "not_running"
+        ]
+      },
+      {
+        "name": "series.release",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesReleaseParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesRecordResult"
+        },
+        "agent_refusals": [
+          "no_series",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "series.read",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesReadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesReadResult"
+        },
+        "agent_refusals": [
+          "no_series",
+          "no_such_test",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "series.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesListParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesListResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "series.propose",
+        "class": "note",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesProposeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "already_proposed",
+          "no_reason",
+          "no_series",
+          "not_offered",
+          "not_stopped",
+          "proposal_limit",
+          "reason_too_long",
+          "record_not_written",
+          "seat_folder",
+          "stopped_meanwhile"
+        ]
+      },
+      {
+        "name": "series.put_aside",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesPutAsideParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
         ]
       },
       {
@@ -6716,6 +7315,12 @@
         }
       },
       {
+        "topic": "series.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        }
+      },
+      {
         "topic": "instrument.limit",
         "data": {
           "$ref": "protocol.schema.json#/$defs/instrumentLimitEvent"
@@ -7188,11 +7793,23 @@
         "data": {
           "$ref": "protocol.schema.json#/$defs/modalTestLogEvent"
         }
+      },
+      {
+        "topic": "model_finder.status",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        }
+      },
+      {
+        "topic": "model_finder.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
       }
     ]
   },
   "analysis": {
-    "interface": "1.5",
+    "interface": "1.6",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -9163,6 +9780,15 @@
         "workspace": "report",
         "params": [
           "template",
+          "name"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.series_report",
+        "workspace": "report",
+        "params": [
+          "path",
           "name"
         ],
         "min_level": 1
@@ -11817,11 +12443,27 @@
         "min_level": 2
       },
       {
+        "name": "article_model.directions",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.exposure",
+        "min_level": 0
+      },
+      {
         "name": "article_model.ledger",
         "min_level": 0
       },
       {
+        "name": "article_model.levels",
+        "min_level": 0
+      },
+      {
         "name": "article_model.read",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.resonances",
         "min_level": 0
       },
       {
@@ -11831,6 +12473,10 @@
       {
         "name": "article_model.simulate",
         "min_level": 2
+      },
+      {
+        "name": "article_model.timeline",
+        "min_level": 0
       },
       {
         "name": "article_model.verdict",

@@ -1009,3 +1009,35 @@ async fn a_mode_change_before_arm_is_in_the_setups_config() {
     assert_eq!(setup["config"], want);
     c.ok("random.stop", json!({})).await;
 }
+
+/// The log has an entry where an alarm begins and one where it ends, in turn, so what a run
+/// was in at full level can be read out of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_alarms_beginning_and_its_end_are_in_the_log() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    // A band the first loops' scatter leaves and the settled average does not.
+    let mut config = sim_config("auto", json!([{"db": -6, "dwell_s": 2}, {"db": 0}]), 20.0);
+    config["profile"]["alarm_db"] = json!([0.5, 0.5]);
+    config["profile"]["abort_db"] = json!([12, 12]);
+    let (end, folder) = run_to_end(&mut c, config).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    wait_complete(&folder, LONG);
+    let events: Vec<Value> = read_lines(&folder.join("log.jsonl"))
+        .into_iter()
+        .filter(|e| e["kind"] == "alarm")
+        .collect();
+    for (i, e) in events.iter().enumerate() {
+        let wanted = if i % 2 == 0 { "alarm" } else { "alarm_cleared" };
+        assert_eq!(e["data"]["event"], wanted, "{events:#?}");
+        assert_eq!(e["data"]["kind"], "envelope", "{e}");
+        assert!(e["frame"].as_u64().is_some(), "{e}");
+    }
+    assert!(events.len() >= 2, "{events:#?}");
+}

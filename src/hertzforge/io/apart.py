@@ -12,7 +12,10 @@ So those files are opened first in a process of their own (`apart_worker`):
 - An HDF5 or netCDF file is walked there, its structure and everything in it
   the library has to interpret, and is read here only once that came back
   (`check`). The samples of a long run are not read twice. The process is
-  kept for the next file, so a check costs milliseconds.
+  kept for the next file, so a check costs milliseconds, unless the file
+  made it grow: the library keeps what a file with a great many small
+  chunks took, a gigabyte for one of 20 MB, so a process that holds more
+  than `_SPENT` is let go and the next file starts another.
 - A STEP or IGES file is read there whole and its triangles sent back, since
   reading it twice would double a slow import. The kernel is large, so its
   process is let go a minute after the last file.
@@ -48,6 +51,9 @@ STARTING = 120.0
 _REMEMBERED = 64
 #: seconds the CAD kernel's process is kept for another file
 _KEPT = 60.0
+#: bytes the walking process may hold and still be kept for the next file;
+#: with its libraries loaded and nothing read it holds about 60 MB
+_SPENT = 256 * 2**20
 _HDF5 = b'\x89HDF\r\n\x1a\n'
 
 
@@ -56,6 +62,8 @@ class _Worker:
 
     def __init__(self) -> None:
         self.owner: int = os.getpid()
+        #: the most memory the process has said it held, in bytes
+        self.held: int = 0
         paths = [p for p in sys.path if p]
         self._process = subprocess.Popen(
             # -P: the worker's own folder holds modules named like others'
@@ -92,6 +100,8 @@ class _Worker:
             except queue.Empty:
                 raise TimeoutError from None
             if said is None or said[0] != 'tick':
+                if said is not None and len(said) > 2 and said[2]:
+                    self.held = max(self.held, int(said[2]))
                 return said
             patience = stalled
 
@@ -127,8 +137,9 @@ class _Kept:
                 self._timer.cancel()
             if self._worker is None or self._worker.owner != os.getpid():
                 self._worker = _Worker()
+            worker = self._worker
             try:
-                return _answer(self._worker, base, job, args, stalled)
+                return _answer(worker, base, job, args, stalled)
             except _Lost as lost:
                 self.let_go()
                 raise DamagedFile(f'{lost} Copy or write it again from where it came '
@@ -140,7 +151,10 @@ class _Kept:
                 self.let_go()
                 raise
             finally:
-                if self._idle is not None:
+                if worker.held > _SPENT:
+                    # the library does not give back what a file made it take
+                    self.let_go()
+                elif self._idle is not None:
                     self._timer = threading.Timer(self._idle, self.let_go)
                     self._timer.daemon = True
                     self._timer.start()

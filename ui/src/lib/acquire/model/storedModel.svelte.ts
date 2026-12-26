@@ -12,7 +12,7 @@ import { untrack } from 'svelte';
 import type { MimoModelLoadResult, MimoModelPreview, MimoModelPreviewResult, MimoModelStored, MimoModelStoreResult } from '$lib/protocol/mimo';
 import { canonical } from '../mimo/mimoSetup';
 import type { AcquireState } from '../store.svelte';
-import type { Refusal } from '../words';
+import { refusalFacts, type Refusal } from '../words';
 import {
 	comparedKey,
 	defaultModelDraft,
@@ -57,6 +57,8 @@ export interface ModelHost {
 	readonly isController: boolean;
 	/** The setup is locked: a run is live. */
 	readonly locked: boolean;
+	/** Why the run and its model are another's to decide on, a test series' say, or null. Absent: they never are. */
+	readonly heldFor?: string | null;
 	readonly busy: string | null;
 	readonly refusal: Refusal | null;
 	/** The setup or the table on the screen is another than the one the service holds. */
@@ -130,6 +132,10 @@ class RecentModels {
 		this.list = remember(this.list, m);
 		writeKey(this.storage, RECENT_KEY, JSON.stringify(this.list));
 	}
+	/** A model met again on every reading of the run that stored it: it keeps its place in the list. */
+	meet(m: RecentModel) {
+		if (!this.list.some((x) => x.path === m.path)) this.add(m);
+	}
 	/** A test type's own list, of before there was one. */
 	take(old: RecentModel[]) {
 		for (const r of old.toReversed()) if (!this.list.some((x) => x.path === r.path)) this.add(r);
@@ -139,7 +145,7 @@ class RecentModels {
 const RECENT_KEY = 'hertzforge.acquire.models.recent.v1';
 const RECENT = new WeakMap<Storage, RecentModels>();
 
-function recentModels(storage: Storage | null): RecentModels {
+export function recentModels(storage: Storage | null): RecentModels {
 	if (!storage) return new RecentModels(null);
 	const have = RECENT.get(storage) ?? new RecentModels(storage);
 	RECENT.set(storage, have);
@@ -383,9 +389,14 @@ export class StoredModel {
 		return this.seatWhy('apply the setup') ?? this.host.applyWhy;
 	}
 
+	/** What the article on the station lacks by name, or null: the service compares nothing without it. */
+	get unnamed(): string | null {
+		return identityWhy(this.draft.identity, this.host.article, this.host.places.article);
+	}
+
 	/** Why Start at Level cannot be chosen, or null. The service decides it. */
 	get startAtLevelWhy(): string | null {
-		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused });
+		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused, unnamed: this.unnamed });
 	}
 
 	/** The setup on this screen, or the channel table, is not what the service would load onto. */
@@ -419,10 +430,11 @@ export class StoredModel {
 	 */
 	get refusedWhy(): string | null {
 		const p = this.previewed?.preview;
-		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
+		if (!p?.comparison || this.previewStale || this.setupDiffers) return null;
 		const r = p.modes[this.draft.mode].refusal;
-		const own = r && r.reason !== 'wrong_state' ? r.message : null;
-		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
+		const own = r && r.reason !== 'wrong_state' ? [r.message, ...refusalFacts(r.reason, undefined)].join(' ') : null;
+		// Compare uses nothing of the model, so a model that cannot stand in is no reason there.
+		return (this.draft.mode === 'compare' ? null : refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl)) ?? own;
 	}
 
 	/** Load the model entered, after the setup and the table when the service does not hold them. */
@@ -458,7 +470,7 @@ export class StoredModel {
 	/** A model another client loaded, or one loaded before a reload: the choice shown is the service's. */
 	private adopt(s: ModelRunState) {
 		const m = s.model;
-		if (!m || s.state !== 'configured' || !this.host.drafts || this.host.busy === MODEL_VERBS.load) return;
+		if (this.host.heldFor || !m || s.state !== 'configured' || !this.host.drafts || this.host.busy === MODEL_VERBS.load) return;
 		const l = this.loaded;
 		if (l && l.runId === s.run_id && l.hash === m.content_hash && l.mode === m.mode) return;
 		if (m.path !== this.draft.path) this.previewed = null;
@@ -472,6 +484,7 @@ export class StoredModel {
 
 	/** Why the check waits, or null while the run holds for it. */
 	get checkWhy(): string | null {
+		if (this.host.heldFor) return this.host.heldFor;
 		if (!this.holding) return 'The check is asked for while the run holds for it.';
 		const m = this.model;
 		if (m?.waiting === 'acknowledge') return "Another check does not take the place of a person's reason. Go on with one, or stop the run.";
@@ -514,6 +527,7 @@ export class StoredModel {
 
 	/** Why the run cannot be let go on past its check, or null while it waits for a person's reason. */
 	get acknowledgeWhy(): string | null {
+		if (this.host.heldFor) return this.host.heldFor;
 		if (!this.holding || !this.needsReason) return 'The run does not wait for a reason.';
 		return this.seatWhy('go on past the check');
 	}

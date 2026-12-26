@@ -116,7 +116,7 @@
 	</div>
 
 	<div class="state">
-		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} /></span>
+		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} caution={acq.outcomeCaution} /></span>
 		<dl class="nums">
 			{#if !acq.clockHidden}
 				<div class="opt2">

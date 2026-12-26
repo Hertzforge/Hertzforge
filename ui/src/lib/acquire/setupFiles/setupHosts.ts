@@ -20,6 +20,7 @@ import { fromTwrConfig, toTwrConfig } from '../twr/twrSetup';
 import { fromExplorerConfig, toExplorerConfig } from '../explorer/explorerSetup';
 import { fromRecorderConfig, toRecorderConfig } from '../recorder/recorderSetup';
 import { fromPlaybackConfig, toPlaybackConfig } from '../playback/playbackSetup';
+import { fromFinderConfig, toFinderConfig } from '../modelfinder/finderSetup';
 import { fromModalConfig, toModalConfig } from '../modal_test/modalTestSetup';
 import { fitChannels, fromMsConfig, toMsConfig } from '../mimoshock/msSetup';
 import { fitChannels as fitMsineChannels, fromMsineConfig, toMsineConfig } from '../mimosine/msineSetup';
@@ -338,6 +339,8 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			const s = app.modalTest;
 			return wireHost(module, s, protocol, (c) => fromModalConfig(c as never), (d) => toModalConfig(d));
 		}
+		case 'model_finder':
+			return finderHost(app, protocol);
 		case 'mimo_random':
 			return mimoHost(app, protocol);
 	}
@@ -358,6 +361,29 @@ function linesNeed(config: Config): string[] {
 	const apart = (estimation?.fs_hz ?? 0) / (estimation?.n_pts ?? 1);
 	if (!parts?.some((p) => p.enabled !== false && p.body?.kind === 'tone') || !exclusion_hz || apart <= exclusion_hz / 2 + 1e-9) return [];
 	return [`The setup is not complete once the seed is taken: its lines are ${shownNumber(apart)} Hz apart, and with tones they are at most half of what is kept clear about a tone, now ${shownNumber(exclusion_hz)} Hz. After taking it, type at least ${shownNumber(2 * apart)} Hz there, under Parts.`];
+}
+
+/** The Model Finder's setup holds each test's reference, so its draft makes none until the service has built them from its tables. */
+function finderHost(app: AppState, protocol: () => string | null): SetupHost {
+	const s = app.modelFinder;
+	const open = (c: Config) => fromFinderConfig($snapshot(c) as never, 'From the opened setup.');
+	return {
+		module: 'model_finder',
+		store: s,
+		config: () => (s.wire ? ($snapshot(s.wire) as unknown as Config) : null),
+		key: () => s.key,
+		title: () => s.setup.title,
+		roundTrip: (c) => {
+			const d = open(c);
+			return $snapshot(toFinderConfig(d, s.rows, d.tests.map((t) => t.held!.reference))) as unknown as Config;
+		},
+		fill: (c) => {
+			s.setup = open(c);
+		},
+		findings: () => messages(s.current?.errors),
+		checking: () => s.checking,
+		...stationParts('model_finder', { acq: s.acq, protocol }, () => s.locked)
+	};
 }
 
 function mimoHost(app: AppState, protocol: () => string | null): SetupHost {

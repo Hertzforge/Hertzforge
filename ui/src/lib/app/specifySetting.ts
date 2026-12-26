@@ -1,7 +1,7 @@
 /**
- * Whether the rail offers the Specify workspace. Off unless the person turns it on, in the menu
- * the version at the rail's foot opens, while the workspace is being built; its operations are in
- * Analysis either way. Kept with the app's other preferences.
+ * Whether the rail offers the Specify workspace. On unless the person turns it off, in the menu
+ * the version at the rail's foot opens; its operations are in Analysis either way. Kept with
+ * the app's other preferences.
  */
 export const SPECIFY_KEY = 'hertzforge.specify.shown';
 
@@ -17,9 +17,9 @@ function store(): Store | null {
 
 export function specifyShown(storage: Store | null = store()): boolean {
 	try {
-		return storage?.getItem(SPECIFY_KEY) === 'true';
+		return storage?.getItem(SPECIFY_KEY) !== 'false';
 	} catch {
-		return false;
+		return true;
 	}
 }
 

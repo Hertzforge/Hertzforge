@@ -49,8 +49,10 @@
 		/** Proceed to Run's title when it can run. */
 		proceedTitle?: string;
 		abortKeys: string;
+		/** Notices take room of their own over the page, for a screen that scrolls, and cover nothing. */
+		clearNotices?: boolean;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -143,8 +145,8 @@
 
 <div class="acquire" data-testid={testid}>
 	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={() => proceed()} {runWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
-	<!-- Over the run they float, so one never pushes the plots down; over the setup they take their own room, or they would cover its tabs. -->
-	<div class="notices" class:flow={step === 'setup'}><div class="stack"><Notices acq={host} /></div></div>
+	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
+	<div class="notices" class:clear={clearNotices || step === 'setup'}><div class="stack"><Notices acq={host} /></div></div>
 
 	{#if step === 'setup'}
 		<div class="tabrow">
@@ -238,19 +240,18 @@
 		pointer-events: none;
 	}
 
-	.notices.flow {
+	.notices.clear {
 		height: auto;
 	}
 
-	.flow .stack {
+	.notices.clear .stack {
 		position: static;
+		margin: 0 auto;
 		transform: none;
-		width: auto;
-		margin: 0 var(--sp-5);
 	}
 
-	.flow .stack:has(> :global(*)) {
-		margin-top: var(--sp-3);
+	.notices.clear .stack:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
 	}
 
 	.stack > :global(*) {
@@ -349,6 +350,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;

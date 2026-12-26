@@ -21,16 +21,26 @@ export function logTicks(min: number, max: number, mantissas?: number[], stride 
 	const e1 = Math.min(Math.ceil(Math.log10(hi)), e0 + MAX_TICKS);
 	const span = e1 - e0;
 	const ms = mantissas ?? (span <= 2 ? [1, 2, 5] : span <= 5 ? [1, 3] : [1]);
-	const out: number[] = [];
 	const every = Math.max(1, Math.floor(stride));
-	for (let e = e0; e <= e1 && out.length < MAX_TICKS; e++) {
-		if (((e % every) + every) % every !== 0) continue;
-		for (const m of ms) {
-			const v = m * 10 ** e;
-			// Round away float noise so labels read 0.003, not 0.0030000000000000005.
-			const r = Number(v.toPrecision(12));
-			if (r >= lo * (1 - 1e-9) && r <= hi * (1 + 1e-9)) out.push(r);
+	const at = (mantissas: number[]) => {
+		const out: number[] = [];
+		for (let e = e0; e <= e1 && out.length < MAX_TICKS; e++) {
+			if (((e % every) + every) % every !== 0) continue;
+			for (const m of mantissas) {
+				const v = m * 10 ** e;
+				// Round away float noise so labels read 0.003, not 0.0030000000000000005.
+				const r = Number(v.toPrecision(12));
+				if (r >= lo * (1 - 1e-9) && r <= hi * (1 + 1e-9)) out.push(r);
+			}
 		}
+		return out;
+	};
+	const out = at(ms);
+	if (out.length > 1 || every > 1 || hi / lo > 10) return out;
+	// one label does not make a scale: a range inside a decade takes finer ones until it has two
+	for (const finer of [[1, 2, 3, 5], [1, 1.5, 2, 3, 4, 5, 7], [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9]]) {
+		const more = at(finer);
+		if (more.length > 1) return more;
 	}
 	return out;
 }

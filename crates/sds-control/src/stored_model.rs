@@ -20,7 +20,7 @@ use hertzforge_article_model::check::{
     gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition, GaugeReading,
     Resonance, Uncertainty, MIN_JUDGED,
 };
-use hertzforge_article_model::compare::compare;
+use hertzforge_article_model::compare::{compare, IdentityComparison};
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{
     Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, Released, State, NO_LEDGER,
@@ -73,6 +73,15 @@ fn mode_of(m: WireMode) -> Mode {
     }
 }
 
+/// What the simulator plays, as a person reads it.
+fn structure_words(name: &str) -> String {
+    match name {
+        "resonator_bank" => "the simulator's own structure for one drive".to_owned(),
+        "structure_file" => "a structure given to the simulator as a file".to_owned(),
+        other => format!("the simulator's own structure {other}"),
+    }
+}
+
 // ---- the test ------------------------------------------------------------------------
 
 /// The test a model is read onto.
@@ -105,6 +114,9 @@ pub struct Test {
     /// How loud a check burst is.
     pub bursts: Bursts,
     pub identity: IdentityRecord,
+    /// What the simulator plays the test on ([`crate::station::structure_name`]), when the
+    /// station is the simulator. Whoever reads a model onto the test sets it.
+    pub structure: Option<String>,
 }
 
 /// Whether a start at level can be asked for.
@@ -118,6 +130,11 @@ pub enum ShortStart {
 }
 
 impl Test {
+    /// The rate the test samples at, from its grid.
+    fn rate_hz(&self) -> f64 {
+        2.0 * (self.lines as f64 - 1.0) * self.grid.df_hz
+    }
+
     fn gauges(&self) -> Vec<u32> {
         [&self.controls[..], &self.limits, &self.monitors].concat()
     }
@@ -188,15 +205,15 @@ impl Test {
         } else if mode == WireMode::Compare {
             format!(
                 "This test identifies in about {own:.0} s and a check burst takes about \
-                 {burst:.0} s, so step costs about {:.0} s here and saves none. What it is for is \
-                 a verdict on the test article before the test. Unless step is asked for, the \
+                 {burst:.0} s, so Step costs about {:.0} s here and saves none. What it is for is \
+                 a verdict on the test article before the test. Unless Step is asked for, the \
                  test identifies in its own way and the model is compared.",
                 burst - own
             )
         } else {
             format!(
                 "This test identifies in about {own:.0} s, and the check burst that takes its \
-                 place in step takes about {burst:.0} s. What step is for is a verdict on the test \
+                 place in Step takes about {burst:.0} s. What Step is for is a verdict on the test \
                  article before the test: the run also holds for the check, so it may start no \
                  sooner."
             )
@@ -307,6 +324,39 @@ pub fn no_place(rows: &[ChannelRow]) -> Option<String> {
     })
 }
 
+/// `said`, that a channel has no match, with what to do about it when the reason is a
+/// channel with no whole place: it matches nothing.
+pub fn with_places(said: String, c: &IdentityComparison) -> String {
+    let what = "a node and a direction, and a gauge a channel type too";
+    if c.only_in_model.iter().any(|r| !r.has_place) {
+        format!(
+            "{said} (the model was stored with no whole place for its channels: give each \
+             {what}, in the channel table, and measure the model again)"
+        )
+    } else if c.only_in_other.iter().any(|r| !r.has_place) {
+        format!("{said} (give each channel of this test {what}, in the channel table)")
+    } else {
+        said
+    }
+}
+
+/// `standing`'s comparison as data. A model measured at another sample rate than the test's is
+/// among the differences: its response may read otherwise with nothing touched. It is not of the
+/// setup, so it neither refuses the model nor makes the setup another.
+fn compared_json(standing: &Standing, model_hz: f64, test: &Test) -> Value {
+    let mut v = comparison_json(standing);
+    let test_hz = test.rate_hz();
+    if (model_hz / test_hz - 1.0).abs() > 1e-6 {
+        if let Some(d) = v["differences"].as_array_mut() {
+            d.push(
+                json!({"part": "station", "name": "sample_rate", "outcome": "differs",
+                          "model": format!("{model_hz} Hz"), "test": format!("{test_hz} Hz")}),
+            );
+        }
+    }
+    v
+}
+
 /// 10 log10 of the mean of each rms over its reference, squared.
 pub fn overall_db(rms: &[f64], reference: &[f64]) -> f64 {
     let ratios = rms.iter().zip(reference).map(|(a, r)| (a / r).powi(2));
@@ -323,6 +373,8 @@ pub struct Loaded {
     pub test: Arc<Test>,
     pub standing: Standing,
     own: IdentityRecord,
+    /// The sample rate the model was measured at.
+    model_hz: f64,
     gates: Gates,
     level: usize,
     levels: usize,
@@ -563,6 +615,29 @@ impl Loaded {
             )
             .with_detail(detail));
         }
+        // The simulator has more than one structure of its own. Two of them compared are no
+        // change of the article, in any mode: nothing is driven and no hold is raised.
+        let measured_on = h
+            .climb
+            .as_ref()
+            .and_then(|c| c.simulated_structure.as_ref());
+        if let Some((model, here)) = measured_on.zip(test.structure.as_ref()) {
+            if model != here {
+                return Err(refused(
+                    "model_other_structure",
+                    format!(
+                        "The model was measured on {}, and this test would run on {}. Those are \
+                         two structures and not one that changed, so they are not compared. Select \
+                         the simulator, and a channel table, as they were for the model, or measure \
+                         a model as they are now.",
+                        structure_words(model),
+                        structure_words(here)
+                    ),
+                )
+                .with_detail(json!({"identity": comparison_json(&st),
+                                    "measured_on": model, "runs_on": here})));
+            }
+        }
         // Before the station's own differences, which say less of why.
         if plays && test.identity.identity.setup.station.kind != "sim" {
             let not_measured = if h.provenance.made_by == MadeBy::Computed {
@@ -617,7 +692,8 @@ impl Loaded {
         let mut drive_from = Vec::new();
         for &d in &test.drives {
             drive_from.push(at(&drives, d).ok_or_else(|| {
-                unusable(format!("drive {d} has no match in the model")).with_detail(detail.clone())
+                let said = format!("drive {d} has no match in the model");
+                unusable(with_places(said, &st.comparison)).with_detail(detail.clone())
             })?);
         }
         if drives.len() != drive_from.len() {
@@ -629,7 +705,9 @@ impl Loaded {
             .with_detail(detail));
         }
         if from.iter().all(Option::is_none) {
-            return Err(unusable("no gauge of this test is in the model").with_detail(detail));
+            let said = "no gauge of this test is in the model".to_owned();
+            let said = with_places(said, &st.comparison);
+            return Err(unusable(said).with_detail(detail));
         }
 
         let (n, nd) = (from.len(), drive_from.len());
@@ -731,6 +809,7 @@ impl Loaded {
             refreshes: Refreshes::default(),
             burst: std::sync::OnceLock::new(),
             own,
+            model_hz: h.grid.sample_rate_hz,
             standing: st,
             test,
             request,
@@ -1002,6 +1081,7 @@ impl Loaded {
             resonances: to.resonances,
             gates: self.gates,
             setup: to.setup,
+            sample_s: 1.0 / self.model_hz.min(self.test.rate_hz()),
         })
         .map_err(|e| e.to_string())?;
         let judgment = found
@@ -1197,7 +1277,7 @@ impl Loaded {
             "burst": self.burst_json(),
             "declared_by": self.request.untouched.as_ref().map(|why| json!({
                 "by": self.request.by, "reason": why})),
-            "identity": comparison_json(&self.standing),
+            "identity": compared_json(&self.standing, self.model_hz, &self.test),
         })
     }
 }
@@ -1287,6 +1367,8 @@ pub struct ModelRun<B> {
     compared: bool,
     /// The burst that is playing: its part, the time left and the last readings.
     playing: Value,
+    /// The ledger was set aside, and the next entry begins a new one.
+    anew: bool,
     /// What else is shown of the check being written.
     beside: Map<String, Value>,
     /// The comparisons of a start at level.
@@ -1326,6 +1408,10 @@ impl Answered {
     }
 }
 
+/// The note of the entry of a burst that was ended before it was read, whatever ended it. Such
+/// an entry says what was driven. It is no reading.
+pub const CUT_SHORT: &str = "the burst was ended before it was read, so nothing is known from it";
+
 impl<B> ModelRun<B> {
     pub fn new(loaded: Arc<Loaded>) -> Self {
         let r = &loaded.request;
@@ -1338,6 +1424,7 @@ impl<B> ModelRun<B> {
             before: None,
             compared: false,
             playing: Value::Null,
+            anew: false,
             answer: None,
             recorded: true,
             unrecorded: String::new(),
@@ -1597,6 +1684,7 @@ impl<B> ModelRun<B> {
                 match set_aside(&l.request.path, &l.content_hash) {
                     Ok(None) => {}
                     Ok(Some((why, kept))) => {
+                        self.anew = true;
                         let kept = kept.map_or_else(String::new, |p| {
                             format!(" It is kept as {}.", p.display())
                         });
@@ -1720,8 +1808,15 @@ impl<B> ModelRun<B> {
         for (k, v) in std::mem::take(&mut self.beside) {
             shown[k] = v;
         }
+        let anew = std::mem::take(&mut self.anew);
         let l = &self.loaded;
-        let kept = record(&l.request.path, &l.content_hash, &l.holds, &result.entry);
+        let kept = record(
+            &l.request.path,
+            &l.content_hash,
+            &l.holds,
+            &result.entry,
+            anew,
+        );
         let (seq, fault) = match &kept.ledger {
             Ok((seq, None)) => (Some(*seq), None),
             Ok((seq, Some(e))) => (
@@ -1805,7 +1900,6 @@ impl<B> ModelRun<B> {
         };
         self.last = Some((self.loaded.not_judged(Verdict::NotJudgedBurst), exposure));
         self.peaks = None;
-        let words = "the burst was ended before it was read, so nothing is known from it";
         let out = Outcome {
             kind: if after {
                 CheckKind::AfterTest
@@ -1813,7 +1907,7 @@ impl<B> ModelRun<B> {
                 CheckKind::BeforeTest
             },
             action: Action {
-                note: Some(words.into()),
+                note: Some(CUT_SHORT.into()),
                 ..action(ActionKind::Recorded)
             },
             repeat: false,
@@ -1977,7 +2071,7 @@ impl Previewed {
                     .map_err(unreadable)?;
                 json!({
                     "run_id": f.run_id,
-                    "identity": comparison_json(&st),
+                    "identity": compared_json(&st, h.grid.sample_rate_hz, f),
                     "cannot_stand_in_because": st.unusable,
                     "lines": taken.map(|l| json!({"known": l.covered.len(),
                                                   "band": l.band_lines()})),
@@ -2069,6 +2163,31 @@ mod tests {
         assert!(frame_worth(Window::Hann, 0.75) < 0.6);
     }
 
+    #[test]
+    fn a_model_of_another_sample_rate_is_said_and_neither_refused_nor_another_setup() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let own = m.identity_record().unwrap();
+        let rate = m.header().grid.sample_rate_hz;
+        let mut test = own_test(&m, "sim");
+        let shown = |test: &Test| {
+            let st = test.standing(&own, true).unwrap();
+            assert_eq!((st.state, st.unusable.len()), (SetupState::Same, 0));
+            let v = compared_json(&st, rate, test);
+            let all = v["differences"].as_array().unwrap().clone();
+            let of_rate = all.into_iter().filter(|d| d["name"] == "sample_rate");
+            of_rate.collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&test), Vec::<Value>::new());
+        test.lines = 129;
+        let said = shown(&test);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(
+            (&said[0]["model"], &said[0]["test"]),
+            (&json!("1024 Hz"), &json!("2048 Hz"))
+        );
+    }
+
     /// The stored example's own setup as a test, on a station of `kind`, that may play what is
     /// made from a model on the simulator only.
     fn own_test(m: &ArticleModel, kind: &str) -> Test {
@@ -2099,6 +2218,7 @@ mod tests {
             },
             bursts: Bursts::new(|_| Err::<BurstPlan, _>("not planned here"), None),
             identity,
+            structure: None,
         }
     }
 

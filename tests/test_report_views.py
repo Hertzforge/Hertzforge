@@ -168,7 +168,7 @@ def test_every_limit_goes_by_its_own_name_and_dash(channels, lines):
         for name, times, dash in (('warning upper', 2.0, 'dashed'), ('abort upper', 4.0, 'dotted'),
                                   ('warning lower', 0.5, 'dashed'), ('abort lower', 0.25, 'dotted')):
             assert np.allclose(found[name]['y'] / target['y'], times, rtol=1e-3), name
-            assert found[name]['dash'] == dash
+            assert found[name]['dash_name'] == dash
             assert found[name]['role'] == ('abort' if 'abort' in name else 'tolerance')
 
 
@@ -358,3 +358,30 @@ def test_the_random_reports_time_data_is_the_apps_averaging_stage():
         assert {region['kind'] for region in view['regions']} == {'frame'}
         assert not any(region.get('drag') for region in view['regions'])
     assert sorted(len(view['records']) for view in stages) == [4, 8]
+
+
+def test_a_reports_grid_of_plain_spectra_draws_each_channel_once():
+    """A plot block with Grid set on data with no limits, as the report page and the exported
+    page build it; the same block in a mode that draws every channel at once draws nothing
+    rather than the whole of it in every cell."""
+    from hertzforge.core.data import Psd
+    from hertzforge.core.report import Report
+    from hertzforge.report import _report_payload, block_caption
+
+    dofs = [f'{node}{axis}+' for node in range(1, 11) for axis in 'XYZ']
+    project = hertzforge.Project('grid')
+    project.add('PSDs', Psd(np.arange(20.0, 60.0), np.ones((30, 40)), response_dof=dofs,
+                            reference_dof=dofs, ordinate_dim='acceleration**2/frequency',
+                            ordinate_unit='m/s**2'))
+    block = {'kind': 'plot', 'source': 'PSDs', 'mode': 'curves', 'grid': True}
+    (built,) = _report_payload(Report('', [block]), dict(project.items()), None)['blocks']
+    assert [[curve['label'] for curve in figure['curves']] for row in built['rows']
+            for cell in row['cells'] for figure in cell] == [[f'{d}/{d}'] for d in dofs]
+    (drawn,) = page_blocks(Report('', [block]), dict(project.items()))
+    assert [len(view['series']) for view in drawn['views']] == [1] * 30
+    for mode in ('stage', 'cmif'):
+        assert not _report_payload(Report('', [{**block, 'mode': mode}]), dict(project.items()),
+                                   None)['blocks']
+    # the caption the editor reads out is the named channel's, as the figure is
+    named = {'kind': 'plot', 'source': 'PSDs', 'mode': 'curves', 'channel': '2Y+'}
+    assert block_caption(named, project) == project.caption_of('PSDs', dofs.index('2Y+'))

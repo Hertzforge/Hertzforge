@@ -260,6 +260,7 @@ impl Service {
             setup: run.setup(),
             table: inner.table.table.clone(),
             table_changed: *run.table() != inner.table.table,
+            structure: inner.stations.single_drive_structure(),
             station: station_of(&json!({"kind": selection.kind(), "devices": devices,
                 "experimental": hertzforge_station::is_experimental(class)})),
         }

@@ -56,7 +56,9 @@
 		void s.record?.name;
 		untrack(() => void s.refresh());
 	});
-	onDestroy(() => app.specify.leave());
+	// a cleanup reads no prop
+	const held = untrack(() => app.specify);
+	onDestroy(() => held.leave());
 
 	/** The entry of the environments that makes one: no object has a line break in its name. */
 	const NEW_ENVIRONMENT = '\nnew';

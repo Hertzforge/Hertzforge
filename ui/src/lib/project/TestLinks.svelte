@@ -4,7 +4,7 @@
 	 * screen its seed fits, which opens the screen on its setup with the seed ready to be taken, and
 	 * why the other screens do not take it. The analysis service says which fit.
 	 */
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { issuedWords } from './issued';
 	import { heldFor } from './testLinks';
@@ -17,8 +17,9 @@
 	}
 	let { app, name }: Props = $props();
 
-	// nobody reads the rest of the answer once another object is picked
-	onDestroy(() => app.testFrom.stopLooking());
+	// nobody reads the rest of the answer once another object is picked; a cleanup reads no prop
+	const looking = untrack(() => app.testFrom);
+	onDestroy(() => looking.stopLooking());
 
 	let asked = $state.raw<{ name: string; places: Place[]; done: boolean } | null>(null);
 	/** What it was issued as, in words; null for what is not issued. */

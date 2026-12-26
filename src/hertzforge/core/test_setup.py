@@ -30,7 +30,7 @@ from typing import Any
 #: gives its test (`RunRecord.test`)
 MODULES = ('random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer',
            'recorder', 'mimo_random', 'mimo_shock', 'mimo_sine', 'playback',
-           'modal_test', 'mimo_mixed', 'mimo_twr')
+           'modal_test', 'mimo_mixed', 'mimo_twr', 'model_finder')
 
 #: each module's configure request on the control service, and the member
 #: of its params that holds the configuration
@@ -48,7 +48,8 @@ CONFIGURE = {'random': ('random.configure', 'config'),
              'playback': ('playback.configure', 'config'),
              'modal_test': ('modal_test.configure', 'config'),
              'mimo_mixed': ('mimo_mixed.configure', 'config'),
-             'mimo_twr': ('mimo_twr.configure', 'config')}
+             'mimo_twr': ('mimo_twr.configure', 'config'),
+             'model_finder': ('model_finder.configure', 'config')}
 
 #: the protocol a setup is written under when it does not say
 PROTOCOL = 'sds/1'
@@ -230,7 +231,7 @@ class TestSetup:
             whence = f'seeded from {self.origin["object"]}'
         else:
             whence = 'typed'
-        return f'{self.module} setup, {whence}'
+        return f'{self.module.replace("_", " ")} setup, {whence}'
 
     def __repr__(self) -> str:
         return f'TestSetup({self.describe()})'

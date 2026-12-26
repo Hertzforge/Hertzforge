@@ -11,6 +11,7 @@
 use crate::blocks;
 use crate::header::*;
 use crate::json::sha256;
+use crate::ledger::Verdict;
 use crate::model::{is_newer, BINARY_FILE, CONVENTION, MAGIC};
 use crate::response::Known;
 use crate::{need, ArticleModel, HermitianStack, ModelError, C64};
@@ -258,7 +259,169 @@ pub(crate) fn schema(h: &Header) -> Check {
         h.limits.is_some() || h.levels.iter().all(|l| l.limit_mask.is_none()),
         || "levels.limit_mask: there is a mask and no limits".into(),
     )?;
-    per_gauge("validity.highest.gauges", &h.validity.highest.gauges)
+    per_gauge("validity.highest.gauges", &h.validity.highest.gauges)?;
+    need(h.format_minor >= 1 || !h.has_errors(), || {
+        "levels.resonances.f_error_hz: minor version 0 has no such member".into()
+    })?;
+    h.climb.as_ref().map_or(Ok(()), |c| {
+        need(h.format_minor >= 1, || {
+            "climb: minor version 0 has no such member".into()
+        })?;
+        climb(c)
+    })
+}
+
+/// The closing state is of a closing survey, and says what its reading does.
+fn closing_state(c: &Climb, s: &Surveys) -> Check {
+    let Some(state) = c.closing_state else {
+        return Ok(());
+    };
+    let reading = s.closing_reading.as_ref().ok_or_else(|| {
+        ModelError::Rule("climb.closing_state: there is no closing survey".into())
+    })?;
+    let current = s.gates.judge(reading) == Verdict::Current;
+    let agrees = match state {
+        ClimbClosing::Unchanged => current,
+        ClimbClosing::NotBack | ClimbClosing::Different => !current,
+        ClimbClosing::NotJudged => true,
+    };
+    need(agrees, || {
+        "climb.closing_state is not what surveys.closing_reading and the gates give".into()
+    })
+}
+
+/// A climb played no level over the ceiling a person typed for it. The levels are kept to a
+/// thousandth, for the rounding of a share to decibels and back.
+fn under_typed(c: &Climb) -> Check {
+    let Some(t) = &c.typed_ceiling else {
+        return Ok(());
+    };
+    let first = t.typed.first().map_or(0.0, |x| x.share);
+    let most = t.typed.iter().map(|x| x.share).fold(0.0, f64::max);
+    need(c.ceiling_share <= first * 1.001, || {
+        "climb.ceiling_share is over the ceiling that was typed".into()
+    })?;
+    need(t.highest_share.is_none_or(|x| x <= most * 1.002), || {
+        "climb.typed_ceiling.highest_share is over every ceiling that was typed".into()
+    })
+}
+
+/// What the schema asks of a climb.
+fn climb(c: &Climb) -> Check {
+    let share = |at: &str, x: f64| {
+        need(x > 0.0 && x <= 1.0, || {
+            format!("{at} is {x}, not above 0 and at most 1")
+        })
+    };
+    share("climb.ceiling_share", c.ceiling_share)?;
+    need(!c.ladder_db.is_empty(), || {
+        "climb.ladder_db is empty".into()
+    })?;
+    need(c.ladder_db.iter().all(|x| *x <= 0.0), || {
+        "climb.ladder_db: a level is over the ceiling".into()
+    })?;
+    if let Some(x) = c.exposure_budget_s {
+        positive("climb.exposure_budget_s", x)?;
+    }
+    if let Some(t) = &c.typed_ceiling {
+        let at = "climb.typed_ceiling";
+        for (name, s) in [
+            ("design", Some(&t.design)),
+            ("part_number", t.part_number.as_ref()),
+            ("unit", t.unit.as_ref()),
+        ] {
+            s.map_or(Ok(()), |s| text(&format!("{at}.{name}"), s))?;
+        }
+        hash(&format!("{at}.setup_sha256"), &t.setup_sha256)?;
+        need(!t.typed.is_empty(), || format!("{at}.typed is empty"))?;
+        for (i, x) in t.typed.iter().enumerate() {
+            let at = format!("{at}.typed[{i}]");
+            share(&format!("{at}.share"), x.share)?;
+            text(&format!("{at}.by"), &x.by)?;
+            text(&format!("{at}.seat"), &x.seat)?;
+            text(&format!("{at}.reason"), &x.reason)?;
+        }
+        if let Some(x) = t.highest_share {
+            share(&format!("{at}.highest_share"), x)?;
+        }
+    }
+    let p = &c.protections;
+    not_negative("climb.protections.growth_cap_db", p.growth_cap_db)?;
+    if let Some(m) = &p.measured_limit {
+        let at = "climb.protections.measured_limit";
+        share(&format!("{at}.false_cut"), m.false_cut)?;
+        not_negative(&format!("{at}.cut_db"), m.cut_db)?;
+        not_negative(&format!("{at}.hold_db"), m.hold_db)?;
+        for (name, x) in [
+            ("early_db", m.early_db),
+            ("move_db", m.move_db),
+            ("quick_db", m.quick_db),
+            ("frame_db", m.frame_db),
+        ] {
+            x.map_or(Ok(()), |x| not_negative(&format!("{at}.{name}"), x))?;
+        }
+        need(
+            m.move_shift.is_none_or(|x| (0.0..=1.0).contains(&x)),
+            || format!("{at}.move_shift is not from 0 to 1"),
+        )?;
+    }
+    if let Some(w) = &p.widened_dips {
+        share("climb.protections.widened_dips.shift", w.shift)?;
+        not_negative("climb.protections.widened_dips.slack_db", w.slack_db)?;
+    }
+    if let Some(n) = &p.neighbor_bound {
+        positive("climb.protections.neighbor_bound.octaves", n.octaves)?;
+        not_negative("climb.protections.neighbor_bound.over_db", n.over_db)?;
+    }
+    for (i, b) in c.bursts.iter().enumerate() {
+        let at = format!("climb.bursts[{i}]");
+        need(b.stage_db.is_none_or(|x| x <= 0.0), || {
+            format!("{at}.stage_db is over the level asked for")
+        })?;
+        if let Some(w) = &b.worst {
+            counted(&format!("{at}.worst.channel"), w.channel.into())?;
+            counted(&format!("{at}.worst.frames"), w.frames)?;
+            not_negative(&format!("{at}.worst.f_hz"), w.f_hz)?;
+        }
+        if let Some(o) = &b.over_limit {
+            let at = format!("{at}.over_limit");
+            not_negative(&format!("{at}.time_s"), o.time_s)?;
+            need(
+                !o.exponents.is_empty() && !o.equivalent_s.is_empty(),
+                || format!("{at} has no exponents or no times at the limit"),
+            )?;
+            for x in &o.exponents {
+                positive(&format!("{at}.exponents"), *x)?;
+            }
+            for x in &o.equivalent_s {
+                not_negative(&format!("{at}.equivalent_s"), *x)?;
+            }
+        }
+        if let Some(v) = &b.verdict {
+            per_gauge(&format!("{at}.verdict.error_db"), &v.error_db)?;
+        }
+        need(b.reasons.as_ref().is_none_or(|r| !r.is_empty()), || {
+            format!("{at}.reasons is empty; it is left out when there are none")
+        })?;
+        for r in b.reasons.iter().flatten() {
+            text(&format!("{at}.reasons"), r)?;
+        }
+    }
+    for (i, e) in c.exposure.iter().enumerate() {
+        let at = format!("climb.exposure[{i}]");
+        not_negative(&format!("{at}.time_s"), e.time_s)?;
+        not_negative(&format!("{at}.ceiling_s"), e.ceiling_s)?;
+        need(e.burst.is_some() == (e.part == ClimbPart::Burst), || {
+            format!("{at}.burst is there for a burst, and only then")
+        })?;
+    }
+    need(c.notes.as_ref().is_none_or(|n| !n.is_empty()), || {
+        "climb.notes is empty; it is left out when there are none".into()
+    })?;
+    c.notes
+        .iter()
+        .flatten()
+        .try_for_each(|n| text("climb.notes", n))
 }
 
 fn station_limit(l: &StationLimit) -> Check {
@@ -498,6 +661,9 @@ fn level(at: &str, l: &Level) -> Check {
         counted(&format!("{at}.mode"), r.mode.into())?;
         positive(&format!("{at}.f_hz"), r.f_hz)?;
         positive(&format!("{at}.damping_ratio"), r.damping_ratio)?;
+        if let Some(e) = r.f_error_hz {
+            not_negative(&format!("{at}.f_error_hz"), e)?;
+        }
         per_gauge(&format!("{at}.peak_response"), &r.peak_response)?;
     }
     if let Some(r) = &l.random {
@@ -690,6 +856,48 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
             })?;
         }
     }
+    for (i, one) in h.climb.iter().flat_map(|c| &c.bursts).enumerate() {
+        let at = format!("climb.bursts[{i}]");
+        if let Some(level) = one.level {
+            c.random_level(&format!("{at}.level"), level)?;
+        }
+        if let Some(w) = &one.worst {
+            let row = h.gauges().iter().any(|r| r.channel == w.channel);
+            need(row, || {
+                format!("{at}.worst: channel {} is not a gauge", w.channel)
+            })?;
+        }
+        if let Some(o) = &one.over_limit {
+            let name = format!("{at}.over_limit.equivalent_s");
+            c.count(&name, o.equivalent_s.len(), o.exponents.len())?;
+        }
+        if let Some(v) = &one.verdict {
+            let controls = h.controls().len();
+            c.count(
+                &format!("{at}.verdict.error_db"),
+                v.error_db.len(),
+                controls,
+            )?;
+        }
+        if let Some(p) = &one.shaped {
+            let name = format!("{at}.shaped");
+            c.array(&name, p, DType::U1, &[c.b, 4], false)?;
+            let raw = blocks::slice(bytes, p, &name)?;
+            need(raw.iter().all(|&x| x <= 1), || {
+                format!("{name} holds a value that is neither 0 nor 1")
+            })?;
+        }
+    }
+    for e in h.climb.iter().flat_map(|c| &c.exposure) {
+        let bursts = h.climb.as_ref().map_or(0, |c| c.bursts.len());
+        need(e.burst.is_none_or(|b| b < bursts), || {
+            "climb.exposure names a burst that is not there".into()
+        })?;
+    }
+    h.climb
+        .as_ref()
+        .map_or(Ok(()), |c| closing_state(c, &h.surveys))?;
+    h.climb.as_ref().map_or(Ok(()), under_typed)?;
     gates_in_order("surveys.gates", &h.surveys.gates)?;
     let timing = h.levels[h.storage.timing_level].random.as_ref();
     need(timing.is_some_and(|r| r.delay.applied_s == 0.0), || {

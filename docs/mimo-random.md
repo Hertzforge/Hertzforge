@@ -594,9 +594,17 @@ The controller also ends a run on its own:
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
 | Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
-| Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
+| Drive voltage | A drive's rms beyond its abort level |
 | Kinematic and input overload | As in single-output Random |
 | Law fault | Too many unusable law calls in a row: the run ends in a controlled stop |
+
+No sample is sent to an output over its drive's peak level. Each loop's drive is clipped there when
+it is synthesized, and again on its way out, after the level ramp has scaled it, because a level that
+climbs during a loop raises a drive that was synthesized at the lower one. The second clip acts on the
+loop's own drive, on the drive that keeps the output fed between two loops, and on the drive ahead of
+a start from rest. The run's log says how many samples it held. The clip is not a trip: the run goes
+on. While the level climbs, the rms that is held against the abort level is the one the climb reaches
+by the end of the loop and of the drive fed after it.
 
 The error the divergence judgement reads depends on the law. For a law that controls every line it
 is each control's error line by line. The built-in band-average law sets one level per band and
@@ -747,7 +755,7 @@ stored from a test has none.
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
 | Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
-| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
@@ -827,11 +835,13 @@ folder read-only, the service's register keeps the hold, also when the service i
 person's acknowledgment is taken when the register has it, and the run says which files it was recorded
 in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
 register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
-is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
-could be written nowhere is kept for as long as the service runs, and the run says so when it holds and
+is an acknowledgment, whether or not a hold is open; the service tries again each time, and every two
+seconds while a hold waits. A hold that
+could be written nowhere is kept for as long as the service runs and tried
+once more when it is shut down, and the run says so when it holds and
 when it ends. Until the hold is written, no test of any kind is armed on a channel it was raised on.
-Make the register's folder writable and start again: the start writes the hold first. Do not restart
-the service before that, since the hold would be lost with it. One that only the ledger took is entered
+Make the register's folder writable and start again: the start writes the hold first. Do that before
+you restart the service: a hold it still cannot write as it ends is lost with it. One that only the ledger took is entered
 in the register at the next load of a stored model on the setup, also after a restart. Compare is still
 offered.
 

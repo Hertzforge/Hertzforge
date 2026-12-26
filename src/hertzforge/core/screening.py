@@ -2181,8 +2181,12 @@ def _clear_of_leakage(power: np.ndarray) -> np.ndarray:
     out = away >= 2.0
     # the envelope of the side lobes of a Hann window, x lines from a tone
     lobes[out] = (np.pi * away[out] * (away[out] ** 2 - 1.0)) ** -2.0
-    leaked = np.fft.irfft(np.fft.rfft(both) * np.fft.rfft(lobes), size)[:lines]
-    return power > LEAK_RATIO * np.abs(leaked)
+    # summed term by term, each of them positive. A product of transforms is right to a part
+    # in 1e16 of the largest line, and far from a strong tone what leaks is less than that:
+    # the sum then came out as nothing, or under nothing, and a line that holds only what
+    # leaked was read as holding a signal of its own
+    leaked = np.correlate(np.concatenate([both, both]), lobes, 'valid')[:lines]
+    return power > LEAK_RATIO * leaked
 
 
 def _coherence(cross: np.ndarray, one: np.ndarray, two: np.ndarray) -> np.ndarray:

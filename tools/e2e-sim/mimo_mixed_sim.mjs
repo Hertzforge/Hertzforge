@@ -51,6 +51,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-mimo-mixed-sim'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-mmix-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -255,8 +257,8 @@ try {
 		await fillId(a, `mmix-drive-rms-${i}`, 2);
 		await fillId(a, `mmix-drive-peak-${i}`, 6);
 	}
-	const vpk = await text(a, 'mmix-drive-vpk-default-0');
-	check('an empty peak abort says the value it runs with', /6\.7\d* V/.test(vpk) && /plus 1 dB/.test(vpk), vpk);
+	const vpk = await a.locator('.nf', { has: a.locator('#mmix-drive-vpk-0') }).evaluate((e) => [e.textContent, e.querySelector('input:not([type=checkbox])')?.placeholder, e.querySelector('input:not([type=checkbox])')?.value].join(' '));
+	check('an empty peak abort says the value it runs with', /6\.7\d* ?V?/.test(vpk) && /\+1 dB/.test(vpk), vpk);
 	await shot(a, 'channels');
 
 	// Floor Reference: one flat table, copied to every control, and a coherence between them.
@@ -268,7 +270,7 @@ try {
 	await fillId(a, 'bp-3-freq', 1600);
 	await tid(a, 'mmix-ref-copy-all').click();
 	await fillId(a, 'mmix-ref-coherence', 0.25);
-	await until(a, 'the reference the service built', async (p) => /from 20 to 1600 Hz/.test(await text(p, 'mmix-ref-preview')), 60_000);
+	await until(a, 'the reference the service built', async (p) => /from 20\.\d+ to 1600 Hz/.test(await text(p, 'mmix-ref-preview')), 60_000);
 	check('the service builds the floor from the tables, its band 20 to 1600 Hz', true, (await text(a, 'mmix-ref-preview')).slice(0, 90));
 	await shot(a, 'reference');
 
@@ -347,10 +349,22 @@ try {
 	check('proceeding engages the floor', true, await runPhase(a));
 	await until(a, 'the parts in', async (p) => (await runPhase(p)) === 'engaged' || (await runState(p)) === 'finished', 120_000);
 	check('the floor equalizes and the parts come in', (await runPhase(a)) === 'engaged', `${await runPhase(a)} ${await text(a, 'mmix-floor-state')}`);
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await runState(p)) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	const front = async (p) => (await p.locator('[data-testid="page-tabs"] [role="tab"][aria-selected="true"]').first().innerText()).trim();
 	check('the Controls page is in front', (await front(a)) === 'Controls', await front(a));
+	// A pane with many traces folds its legend: open it to read the names.
+	const fold = a.locator('[data-testid="mmix-page-view"] [data-testid="spectrum-legend-fold"]').first();
+	await until(a, 'the folded legend', async () => fold.isVisible(), 30_000);
+	await fold.click();
 	await until(a, 'the control traces', async (p) => /alarm high/i.test(await p.locator('[data-testid="mmix-page-view"]').innerText()), 30_000);
 	check('each control is drawn with its reference and its alarm and abort lines', /abort low/i.test(await a.locator('[data-testid="mmix-page-view"]').innerText()));
+	await fold.click();
 	await shot(a, 'running');
 
 	// The parts card is on the Tones & Bands page: both tones and the narrowband play.
@@ -489,10 +503,10 @@ try {
 	await until(a, 'the floor engaged past the override', async (p) => ['floor_only', 'engaged', 'full_level'].includes(await runPhase(p)), 60_000);
 	check('the override releases the hold and the floor engages', true, await runPhase(a));
 	await a.waitForTimeout(2000);
-	await tid(a, 'act-abort').click();
-	await until(a, 'the abort', async (p) => (await runState(p)) === 'finished', 30_000);
+	await a.keyboard.press('Control+Period');
+	await until(a, 'the abort by its key', async (p) => (await runState(p)) === 'finished', 30_000);
 	const aborted = await attr(a, 'run-end', 'data-outcome');
-	check('Abort ends the run at once', aborted === 'operator_abort', `${aborted}: ${await text(a, 'mmix-end')}`);
+	check('the abort key ends the run at once', aborted === 'operator_abort', `${aborted}: ${await text(a, 'mmix-end')}`);
 	await shot(a, 'aborted');
 	await until(a, 'the second end line', async (p) => /^Recorded in/.test(await text(p, 'record-line')), 30_000);
 	const folder2 = await text(a, 'record-path');
@@ -501,9 +515,10 @@ try {
 	check('end.json keeps the override with the operator\'s words', (end2.overrides ?? []).some((o) => o.reason === 'gate_failed' && o.text === OVERRIDE_WORDS) && end2.end?.outcome === 'operator_abort', JSON.stringify(end2.overrides));
 	check('the page raised no error', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

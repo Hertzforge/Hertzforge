@@ -634,6 +634,27 @@ def test_a_test_is_its_field_raised_and_shortened():
     assert 'covers' in hard.describe() and 'over the cap' in hard.describe()
 
 
+def test_the_governing_frequency_of_a_test_with_the_fields_shape_is_the_first(monkeypatch):
+    """A test with the field's shape has one damage ratio at every natural frequency, to the last
+    bit or two: which frequency holds the least of them differs from one platform's math library
+    to another's (239.7 Hz on one, 320 Hz on another, for one case). The first is named."""
+    field = psd_spectra(_flat(20.0, 2000.0), b=4.0, duration=60.0)
+    pair = equivalence(field, psd_spectra(_flat(20.0, 2000.0, level=2 * LEVEL), b=4.0,
+                                          duration=60.0))
+    ratio = pair.damage_ratio
+    assert np.ptp(ratio) < 1e-9 * ratio.min()
+    assert pair.governs == pair.frequency[0]
+    # and with the last bit of one ratio lower, wherever it falls
+    low = np.nextafter(ratio, 0.0)
+    for at in (5, ratio.size // 2, ratio.size - 1):
+        nudged = np.where(np.arange(ratio.size) == at, low, ratio)
+        monkeypatch.setattr(type(pair), 'damage_ratio',
+                            property(lambda _self, nudged=nudged: nudged))
+        assert pair.governs == pair.frequency[0], at
+        # and the trade it names is the one at that frequency
+        assert pair.compression().asd_factor == pair.exaggeration[0]
+
+
 def test_the_governing_frequency_is_where_the_test_is_thinnest():
     field = psd_spectra(_flat(20.0, 2000.0), b=4.0, duration=60.0)
     notched = _flat(20.0, 2000.0, level=2 * LEVEL)

@@ -13,6 +13,7 @@ from scipy import sparse
 from scipy.io import savemat, wavfile
 
 from hertzforge import Project, io
+from hertzforge.core.article_model import simulated, write
 from hertzforge.core.channel_table import ChannelTable
 from hertzforge.core.data import Frf, TimeHistory
 from hertzforge.core.geometry import Geometry
@@ -159,7 +160,16 @@ def _template(folder):
     return path, {}
 
 
+def _model(folder):
+    path = folder / 'broken' / 'model.json'              # read by this name only
+    write(simulated(np.arange(10.0, 14.0), np.ones((4, 1, 1)),
+                    [{'node': 1, 'direction': 'X+', 'role': 'control'}],
+                    [{'node': 2, 'direction': 'X+'}]), path.parent)
+    return path, {}
+
+
 WRITERS = {
+    'article_model': _model,
     'sdynpy_geometry': saved('sdynpy_geometry', geometry, '.npz'),
     'exodus': saved('exodus', geometry, '.exo'),
     'nastran': saved('nastran', geometry, '.bdf'),

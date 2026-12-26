@@ -49,7 +49,7 @@
 </script>
 
 <div class="status">
-	<StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} />
+	<StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} caution={acq.outcomeCaution} />
 	{#if run && run.state !== 'unconfigured'}
 		<span class="phase" data-testid="run-phase">{acq.phaseWords?.[run.phase] ?? phaseWord(run.phase)}</span>
 	{/if}

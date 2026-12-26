@@ -427,7 +427,8 @@ def test_schema9_holds_a_service_life_and_its_derivation():
     held = native.load(os.path.join(CORPUS, 'schema9.hforge'))
     older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
     with h5py.File(os.path.join(CORPUS, 'schema9.hforge')) as f:
-        assert f.attrs[native.STAMP] == native.ENVIRONMENT_SCHEMA
+        # saved by the build that first had these kinds, before the article model had schema 9
+        assert f.attrs[native.STAMP] == 9 < native.ENVIRONMENT_SCHEMA
     assert len(held) == len(older) + 5
     life, record = held['Environment'], held['Cruise Derivation']
     (event,) = life.events

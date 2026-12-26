@@ -82,11 +82,12 @@ STAMP = 'hertzforge_schema'
 #: still read (as a geometry) and no longer written; schema 6 adds the
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
 #: an element shape set's elasticity in place of its stress; schema 9
-#: adds the service life and the derivation record. The schema grows by
+#: adds the article model; schema 10 adds the service life, the derivation
+#: record, the tailoring policy and the test series. The schema grows by
 #: addition, and a file is stamped with the earliest version that holds
 #: everything in it, so an older build opens every file that does not need a
 #: later one.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -127,9 +128,14 @@ TIME_COMPARISON_SCHEMA = 7
 #: only up to schema 7 looks for the stress, and is told to update
 STRAIN_SHAPES_SCHEMA = 8
 
-#: the stamp of a file holding a service life (`core.environment`) or the
-#: record of a derivation from one (`core.derivation`)
-ENVIRONMENT_SCHEMA = 9
+#: the stamp of a file holding an article model (`core.article_model`), a
+#: test article's measured response at rising levels
+ARTICLE_MODEL_SCHEMA = 9
+
+#: the stamp of a file holding a service life (`core.environment`), the
+#: record of a derivation from one (`core.derivation`), a tailoring policy
+#: or a test series
+ENVIRONMENT_SCHEMA = 10
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -1840,32 +1846,50 @@ def load_derivation(group: h5py.Group) -> DerivationRecord:
 
 
 def save_article_model(model: ArticleModel, group: h5py.Group) -> None:
-    """Write an `ArticleModel` into `group`: its header as the canonical JSON
-    its hash is of, its arrays as the one block they came in, and the ledger
-    of its checks. The ledger is left out where the object is read to be
-    hashed (`as_saved`): a check changes nothing that was measured."""
+    """Write an `ArticleModel` into `group`: its header and the ledger of its
+    checks each as one UTF-8 JSON string dataset, and its arrays as the one
+    block of bytes the header's hash covers. Where the object is read to be
+    hashed (`as_saved`) only the header and the block are: a check, a later
+    survey and who brought it in change nothing that was measured."""
     import h5py
 
-    text = h5py.string_dtype('utf-8')
-    group.create_dataset('header', data=_json_text(model.header), dtype=text)
+    def text(name: str, value: Any) -> None:
+        group.create_dataset(name, data=_json_text(value), dtype=h5py.string_dtype('utf-8'))
+
+    text('header', model.header)
     _write_array(group, 'block', np.frombuffer(model.block, np.uint8))
-    if _beside.get() is None:
-        group.create_dataset('ledger', data=_json_text(model.ledger), dtype=text)
-        _save_brought(model, group)
-        if model.imported_by is not None:
-            group.create_dataset('imported_by', data=_json_text(model.imported_by), dtype=text)
+    if _beside.get() is not None:
+        return
+    text('ledger', model.ledger)
+    _save_brought(model, group)
+    if model.imported_by is not None:
+        text('imported_by', model.imported_by)
+    if model.later_surveys:
+        text('later_surveys', model.later_surveys)
 
 
 def load_article_model(group: h5py.Group) -> ArticleModel:
-    """Read an `ArticleModel` written by `save_article_model`."""
+    """Read an `ArticleModel` written by `save_article_model`. Nothing is
+    checked here, so a project with a model that was altered still opens and
+    says so where the model is read."""
+    import json
+
     from ..core.article_model import ArticleModel
     from .strict_json import TEXT, of_form
 
-    model = ArticleModel(_json_in(group, 'header'), group['block'][()].tobytes(),
-                         _json_in(group, 'ledger'))
+    def held(name: str) -> Any:
+        try:
+            return json.loads(_text_in(group, name))
+        except (json.JSONDecodeError, RecursionError):
+            return _json_in(group, name)                 # refuses it, in words
+
+    model = ArticleModel(held('header'), group['block'][()].tobytes(),
+                         held('ledger') if 'ledger' in group else None)
     if 'imported_by' in group:
-        model.imported_by = _json_in(group, 'imported_by')
+        model.imported_by = held('imported_by')
         of_form(model.imported_by, {'by': TEXT}, ('imported_by',))
+    if 'later_surveys' in group:
+        model.later_surveys = held('later_surveys') or []
     return _with_brought(model, group)
 
 
@@ -2042,8 +2066,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     -------
     int
         `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
-        record, an article model, a tailoring policy or a test series,
-        otherwise
+        record, a tailoring policy or a test series, otherwise
+        `ARTICLE_MODEL_SCHEMA` when any is an article model, otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
@@ -2053,8 +2077,10 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
-    if kinds & {'environment', 'derivation', 'article_model', 'tailoring_policy', 'test_series'}:
+    if kinds & {'environment', 'derivation', 'tailoring_policy', 'test_series'}:
         return ENVIRONMENT_SCHEMA
+    if 'article_model' in kinds:
+        return ARTICLE_MODEL_SCHEMA
     if 'element_shapes' in kinds:
         return STRAIN_SHAPES_SCHEMA
     if 'time_comparison' in kinds:

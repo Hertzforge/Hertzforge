@@ -259,7 +259,7 @@ def test_a_specification_with_no_limits_is_drawn_in_the_bands_the_app_draws():
     (view,) = next(block['views'] for block in page_blocks(Report('One', sheet), p, IN_G)
                    if block['kind'] == 'figure')
     lines = {each['name']: each for each in view['series'] if each.get('dash')}
-    assert {name: each['dash'] for name, each in lines.items()} == {
+    assert {name: each['dash_name'] for name, each in lines.items()} == {
         'Alarm, lower': 'dashed', 'Alarm, upper': 'dashed', 'Abort, lower': 'dotted',
         'Abort, upper': 'dotted'}
     assert np.allclose(lines['Abort, upper']['y'], 0.1 * 10 ** 0.6, rtol=2e-3)

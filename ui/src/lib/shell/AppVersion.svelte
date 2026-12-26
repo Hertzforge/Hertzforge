@@ -67,7 +67,7 @@
 	</button>
 	{#if open}
 		<div class="menu" data-testid="app-update-menu">
-			<label title="Service lives, and the specifications derived from them step by step. Still being built.">
+			<label title="Service lives, and the specifications derived from them step by step. Untick to take it out of the list.">
 				<input type="checkbox" data-testid="show-specify" checked={specify} onchange={(e) => onspecify(e.currentTarget.checked)} />
 				Show the Specify workspace
 			</label>

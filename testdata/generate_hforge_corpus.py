@@ -18,7 +18,7 @@ script cannot write that file again. From schema 6 it also holds measured
 points (a geometry of type 203 elements) and an element shape set: a
 free brick's two lowest elastic modes read as strain and stress. From
 schema 7 it also holds a time comparison of two small sets of time
-responses, with its pairs and scoring window. From schema 9 it also holds
+responses, with its pairs and scoring window. From schema 10 it also holds
 a service life with one event and a specification issued from it, with
 its derivation record. The run
 log extract is
@@ -213,7 +213,7 @@ def build_project() -> hertzforge.Project:
 
 
 def add_environment(project: hertzforge.Project) -> None:
-    """Schema 9 is the service life and the derivation record. One event
+    """Schema 10 is the service life and the derivation record. One event
     with two sources, a specification derived over both and issued as
     revision A, one of its values chosen by an agent and approved."""
     from hertzforge.core.derivation import choice

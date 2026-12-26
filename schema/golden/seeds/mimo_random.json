@@ -1415,7 +1415,7 @@
      166.0
     ],
     "largest_change_db": 0.0,
-    "at_hz": 166.0,
+    "at_hz": 160.0,
     "channel": "1",
     "largest_coherence_change": 0.0,
     "words": "put on the module's lines by interpolation: 0.5 Hz apart, frames of 1024 points at 512 Hz, from 160 to 166 Hz; no level and no coherence changed"

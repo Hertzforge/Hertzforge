@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8 or 9   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -38,11 +38,11 @@ element shape set (`element_shapes/`, below) with its stress stored, which
 is read and no longer written. Schema 7 adds the time comparison (`time_comparison/`, below),
 and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
-stamped 8. Schema 9 adds the service life (`environment/`, below) and the
-record of a derivation from one (`derivation/`, below), and only a file
-holding either is stamped 9. So is one holding a measured model of a test
-article (`article_model/`), a tailoring policy (`tailoring_policy/`) or a
-test series (`test_series/`), which came with them.
+stamped 8. Schema 9 adds the article model (`article_model/`, below), and only
+a file holding one is stamped 9. Schema 10 adds the service life (`environment/`,
+below), the record of a derivation from one (`derivation/`, below), the
+tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
+and only a file holding one of them is stamped 10.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -816,20 +816,28 @@ the approvals in it were given.
 ## `article_model/`
 
     article_model/  dsets:
-                      header  UTF-8 string: the model's `model.json`, keys
-                              sorted, no spaces
-                      block   uint8 (N,): the model's `model.bin`, whole
-                      ledger  UTF-8 string: JSON of the checks since
-                      imported_by  UTF-8 string, optional: JSON, who
-                              imported it, {"by", "name"}
+                      header       JSON: the model's header, as `model.json`
+                                   holds it
+                      block        uint8: the model's arrays, the bytes of
+                                   `model.bin`
+                      ledger       JSON: the ledger of its checks
+                      imported_by  optional JSON: who brought it into the
+                                   project, {"by", "name"}
+                      later_surveys
+                                   optional JSON: the surveys taken of the
+                                   article after the climb that made it
+                      brought      optional JSON: how it came by import
 
-The header and the block are those of the format `hertzforge-article-model/1`
-(`core.article_model` gives what is read from them), and the reader refuses
-them when they do not have the hashes the header states. `ledger` is a
-`hertzforge-model-ledger/1`: each later check of whether the model still
-describes its article, in order. The SHA-256 an object is recorded by leaves
-the ledger out, since a check changes nothing that was measured, and
-`imported_by` with it.
+A test article's measured response at rising levels, laid out in
+`docs/article-model.md`. Its header, arrays and ledger are kept as they
+were read, so the model's content hash is checked in the project as it is
+in a folder. A model whose hash does not match still loads with the
+project, and is refused wherever it is read. A model never checked has a
+ledger with no entries.
+
+The SHA-256 a derivation or a test series records an object by leaves out the
+ledger, `imported_by`, `later_surveys` and `brought`: none of them changes
+what was measured.
 
 ## `tailoring_policy/`
 

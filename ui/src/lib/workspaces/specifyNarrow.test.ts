@@ -83,7 +83,7 @@ describe('Specify at 1100 px', () => {
 
 	it('shows the product name whole beside the search box', () => {
 		const bar = styles('shell/TopBar.svelte', 1100);
-		expect(bar.of('.topbar')['grid-template-columns']).toMatch(/^minmax\(max-content, 1fr\)/);
+		expect(bar.of('.brand')['min-width']).toBe('170px');
 		expect(bar.of('.ws').display).toBe('none');
 		expect(styles('shell/TopBar.svelte', 1600).of('.ws').display).not.toBe('none');
 	});

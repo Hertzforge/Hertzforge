@@ -129,8 +129,8 @@ async function fill(locator, value) {
 
 /** A simulated run never shows LIVE: checked at every step of the flow. */
 async function neverLive(page, where) {
-	const live = await page.locator('[data-testid="live-badge"]').count();
-	check(`no LIVE badge (${where})`, live === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A setup section, from the Setup step. */
@@ -169,7 +169,7 @@ if (!MOCK) {
 	const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 	servicePort = await freePort();
 	const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-	const service = start('sds-control', exe, ['--port', String(servicePort)]);
+	const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-data-')) } });
 	await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 }
 const shellPort = await freePort();
@@ -256,7 +256,7 @@ try {
 	await tid(a, 'act-start').click();
 	await until(a, 'the tone at 0 V', async (p) => (await runState(p)) === 'running' && (await runPhase(p)) === 'quiet', 30_000);
 	check('Start runs the tone at 0 V', (await text(a, 'explorer-level-status')) === 'Quiet: the tone is at 0 V' && (await num(a, 'data-vpk')) === 0, await text(a, 'explorer-level-status'));
-	check('a dB step waits for a level to step from', (await attr(a, 'explorer-level-fine-up', 'aria-disabled')) === 'true');
+	check('a dB step is offered from 0 V, where it brings the level up', (await attr(a, 'explorer-level-fine-up', 'aria-disabled')) !== 'true');
 	await neverLive(a, 'quiet');
 
 	// ---- The level, in volts, answered by the service -------------------------------------------
@@ -348,7 +348,7 @@ try {
 	const w0 = await num(win, 'data-t');
 	await until(win, 'the window to follow the run', async (p) => (await num(p, 'data-t')) > w0 + 1, 30_000);
 	check('a page opened in a window of its own follows the run', true, `station time ${w0} then ${await num(win, 'data-t')} s`);
-	check('the window has no steering panel', (await tid(win, 'explorer-steer').count()) === 0);
+	check('the window has no steering panel, and says where the tone is steered', (await tid(win, 'explorer-steer').count()) === 0 && /main screen/.test(await text(win, 'explorer-steer-elsewhere')));
 	await win.close();
 
 	// ---- An observer aborts; the controlling tab is closed -----------------------------------------

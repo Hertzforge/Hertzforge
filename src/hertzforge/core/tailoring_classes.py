@@ -41,7 +41,7 @@ from typing import Any
 
 import numpy as np
 
-from .article_model import ArticleModel, dof_of, unpacked
+from .article_model import ArticleModel, dof_of
 from .compliance import record_on_lines
 from .data import Psd, Specification, autospectrum
 from .ranges import hertz
@@ -317,7 +317,7 @@ def _measured(model: ArticleModel, names: Sequence[str], level: int) -> np.ndarr
     if without:
         raise ValueError(f'the model kept no cross spectrum of {", ".join(without)}')
     pick = [full.index(number) for number in numbers]
-    held = unpacked(model.array(model.levels[level]['random']['matrices']['response']), len(full))
+    held = model.read().matrices(level).response
     return coherency(np.conj(held[:, pick][:, :, pick]))
 
 

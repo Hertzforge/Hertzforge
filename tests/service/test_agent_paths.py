@@ -18,8 +18,9 @@ from .specify_clients import Client
 ROOT = Path(__file__).resolve().parents[2]
 
 #: names in the data folder that hold nothing a person did or set: what runs recorded and what
-#: requests made of them
-OPEN = {'drives', 'mimo_twr_references', 'snapshots', 'sequences', 'simulate'}
+#: requests made of them; a test series' record is read by `project.series_report`, an agent's too,
+#: and refused once it was edited
+OPEN = {'drives', 'mimo_twr_references', 'snapshots', 'sequences', 'series', 'simulate'}
 
 
 @pytest.fixture(autouse=True)

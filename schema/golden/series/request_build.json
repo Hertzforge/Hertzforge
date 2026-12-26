@@ -1,0 +1,44 @@
+{
+  "type": "request",
+  "id": 12,
+  "method": "series.build",
+  "params": {
+    "plan": {
+      "format": "hertzforge-series-plan/1",
+      "name": "Bracket, Vertical",
+      "notes": "",
+      "model": {
+        "path": "models/bracket",
+        "content_hash": "0db951a5ebf2"
+      },
+      "unit": "SN 7",
+      "policy": {
+        "by": "A. Engineer",
+        "basis": "Test plan 4",
+        "two_people": "required",
+        "response_percent": 70,
+        "drive_percent": 80
+      },
+      "on_drifted": "person",
+      "on_compared": "person",
+      "tests": [
+        {
+          "name": "A",
+          "module": "mimo_random",
+          "setup": {},
+          "specification": {
+            "name": "Bracket Life",
+            "revision": "B",
+            "sha256": null
+          },
+          "start_mode": "step",
+          "conditions": {
+            "lines_percent": 90,
+            "alarms": "recorded"
+          },
+          "note": ""
+        }
+      ]
+    }
+  }
+}
