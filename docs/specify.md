@@ -1728,7 +1728,7 @@ cannot. This holds for every request that changes a project, such as a new revis
 
 | Operation | What it does | Who may run it |
 |---|---|---|
-| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as go on in steps, go on in steps and run by a person | Anyone |
+| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as stop for a person, stop for a person and run by a person, as the Test Series board's do | Anyone |
 | Set Series Terms | Who runs the series, and what a runner does after a check of the article that reads Drifted or Compared Only: go on in steps, or stop for a person | Anyone; only a person once it is signed |
 | Add Test to Series, Edit Test of Series, Remove Test of Series | In Edit, a blank field stays as it is, and one named under Clear is left with nothing. The axis, the levels in order, the control law and what passes; the module that runs it, how it is started, and the recipes that judge it. The module is filled in where only one can run the specification, and is chosen by name where several can. The setup is the part of that module's setup the untailored specification fills. Who chose each value is kept | Anyone |
 | Test Series | Shows the tests, what is still blank, and what changed since each was added | Anyone |
@@ -1737,7 +1737,7 @@ cannot. This holds for every request that changes a project, such as a new revis
 | Check Against Envelope | Says whether what each test runs, or one specification named, is inside the envelope, and where it is not. A predicted response is refused. Records nothing | Anyone |
 | What Measuring Needs | Shows the highest response asked for at each gauge, its role, the response limits, the policy, and how exposure is counted. Records nothing | Anyone |
 | Count Pretest Exposure | Reports the share of a random test's damage that measuring put on the article, by the exponent and Q of the specification, or by ones given together. It counts the levels and the surveys of the model, and names each part of the measurement that left no response spectrum and is not counted. The share is given as "at least" where a part is left out, or where a time is known only as a lower bound. Where the test names no level yet it is taken at 0 dB for the time on test its specification was derived for, or for as long as the event lasts where the specification states none, and the result says which. Records nothing and shortens no test | Anyone |
-| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). Today's runner refuses this format, and the policy's, by name and reads its own ([Test Series](series.md)), so the file is a record and a plan and not yet something the runner plays | Anyone; an agent at level 2 |
+| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). The Test Series board does not load it yet and reads a form of its own ([Test Series](series.md)), so the file is a record and a plan: to run the tests, build the series on the board from the setups saved for them. The step says so when it writes | Anyone; an agent at level 2 |
 | Read Test Series | Reads a series from its file | Anyone; what an agent brings waits for a person ([Imports](#imports)) |
 
 ## A Worked Example

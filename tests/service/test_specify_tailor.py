@@ -1149,19 +1149,19 @@ def rows_of(views, title):
 def test_the_terms_are_shown_as_defaults_and_recorded_as_defaults(project, validate):
     (made,) = [op for op in ops.OPERATIONS if op.id == 'project.new_test_series']
     assert {p.name: p.default for p in made.params if p.name in TERMS} == {
-        'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'}
+        'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'}
     series = series_of(project)
-    assert series.terms == {'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'}
+    assert series.terms == {'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'}
     assert {term: series.chosen[0]['chosen'][term]['by'] for term in TERMS} == dict.fromkeys(
         TERMS, 'default')
     sign(project, 'before_measuring', policy='Policy')
-    views = run(project, 'project.set_series_terms', series='Series', on_drifted='person')
+    views = run(project, 'project.set_series_terms', series='Series', on_drifted='step')
     wire_views(views, validate)
-    assert series.terms['on_drifted'] == 'person' and series.terms['on_compared'] == 'step'
+    assert series.terms['on_drifted'] == 'step' and series.terms['on_compared'] == 'person'
     assert series.chosen[-1]['chosen'] == {'on_drifted': {'by': 'person'}}
     assert {label: row['value'] for label, row in rows_of(views, 'Terms').items()} == {
-        'On Drifted': 'Stop for a person (a person)',
-        'On Compared Only': 'Go on in steps (a default)', 'Run by': 'A person (a default)'}
+        'On Drifted': 'Go on in steps (a person)',
+        'On Compared Only': 'Stop for a person (a default)', 'Run by': 'A person (a default)'}
     row = rows_of(views, 'Policy and Signatures')[f'Signed: {PHASES["before_measuring"]}']
     assert 'Not as it was signed: its terms' in row['value'] and row['status'] == 'warn'
     with pytest.raises(ProtocolError, match='nothing was given'):
@@ -1296,7 +1296,9 @@ def test_who_signs_a_policy_chooses_who_signs_a_series_from_the_words_themselves
 def test_a_series_goes_to_a_file_and_back(project, tmp_path):
     series = series_of(project)
     path = str(tmp_path / 'series')
-    run(project, 'project.write_test_series', series='Series', path=path)
+    views = run(project, 'project.write_test_series', series='Series', path=path)
+    # said where it is written, and not first by the board that refuses it
+    assert 'Test Series board does not load this file yet' in json.dumps(views)
     run(project, 'project.read_test_series', path=f'{path}.json', name='Again')
     assert project['Again'] == series
     # an agent's says who brought it, and nothing else is another

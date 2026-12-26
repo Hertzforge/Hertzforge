@@ -2110,7 +2110,8 @@ def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
         path += '.json'
     with core_refusals():
         written = ts.write(project[params['series']], path, project)
-    return [v.reading('Test Series File', [v.row('Written', written, None, 'info')])]
+    return [v.reading('Test Series File', [v.row('Written', written, None, 'info'),
+                                           *v.notes([NOT_LOADED], 'info')])]
 
 
 def read_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -2122,6 +2123,12 @@ def read_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
         series = ts.read(params['path'].strip())
     if acting.agent() is not None:
         # who chose what is as the file says, which the agent may have written
+#: what a person who writes a series to a file has to know before taking it to a test
+NOT_LOADED = ('the Test Series board does not load this file yet: it is a record of the series, and '
+              'Read Test Series reads it back into a project. To run the tests, build the series '
+              'on the board from the setups saved for them')
+
+
         series.record_choice(ts.BROUGHT, '', {'path': choice('agent', acting.agent())})
     with core_refusals():
         added = project.add(project._unique(
@@ -2244,7 +2251,7 @@ OPERATIONS = all_whole((
         params=(Param('environment', 'Environment', 'enum', options_from='objects:environment'),
                 NAME, Param('title', 'Title', 'string', default=''),
                 Param('notes', 'Notes', 'string', default=''),
-                *_terms({'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'})),
+                *_terms({'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'})),
         outputs=('table', 'reading'), run=new_test_series),
     Operation(
         id='project.add_series_test', title='Add Test to Series', workspace='specify',
@@ -2327,7 +2334,8 @@ OPERATIONS = all_whole((
     Operation(
         id='project.write_test_series', title='Write Test Series', workspace='specify',
         summary='Write a series, with its policy\'s name, envelope and signatures and '
-                'each test\'s setup whole, as a JSON file.',
+                'each test\'s setup whole, as a JSON file. The Test Series board does not load '
+                'this file yet: build the series there from the saved setups of its tests.',
         params=(SERIES, Param('path', 'File', 'string')), outputs=('reading',),
         run=write_test_series),
     Operation(
