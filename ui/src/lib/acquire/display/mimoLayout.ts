@@ -10,6 +10,8 @@
  */
 
 import type { MimoQuantity, MimoSelector, MimoSubscribePlot } from '$lib/protocol/mimo';
+import { defaultDock, readDock } from '../screen/layout';
+import type { CardKind, Dock } from '../screen/types';
 import type { ScaleChoice } from './layout';
 
 export type SelectorKind = 'none' | 'index' | 'pair' | 'rows' | 'diagonal' | 'block' | 'key';
@@ -370,7 +372,12 @@ export interface MimoLayout {
 	rate: number;
 	/** The last number given to a page; never given twice. */
 	serial: number;
+	/** The run's cards beside the page. */
+	dock: Dock;
 }
+
+/** The run view's cards, in the dock's first order. */
+export const MIMO_CARDS: CardKind[] = ['run', 'level', 'drives', 'limits'];
 
 /** A default layout and the page each window opens on, first the main window. */
 export interface MimoWindows {
@@ -394,6 +401,7 @@ export function defaultMimoLayout(monitors = 1): MimoWindows {
 		version: 1,
 		rate: MIMO_DEFAULT_RATE,
 		serial: 5,
+		dock: defaultDock(MIMO_CARDS),
 		pages: [
 			{ id: 'mp-1', name: MIMO_PAGE_WORDS.heatmap, kind: 'heatmap', settings: {} },
 			{ id: 'mp-2', name: MIMO_PAGE_WORDS.grid, kind: 'grid', settings: {} },
@@ -407,7 +415,7 @@ export function defaultMimoLayout(monitors = 1): MimoWindows {
 	return { layout, windows };
 }
 
-/** A MIMO layout read from storage, checked field by field; null when it is not one. */
+/** A MIMO layout read from storage, checked field by field; null when it is not one. One saved before it had a dock opens with the first one. */
 export function readMimoLayout(raw: unknown): MimoLayout | null {
 	if (typeof raw !== 'object' || raw === null) return null;
 	const o = raw as Record<string, unknown>;
@@ -434,12 +442,12 @@ export function readMimoLayout(raw: unknown): MimoLayout | null {
 		const m = Number(p.id.replace(/^[a-z]+-/, ''));
 		if (Number.isInteger(m) && m > used) used = m;
 	}
-	return { version: 1, pages, rate, serial: Math.max(used, Number.isInteger(o.serial) ? (o.serial as number) : 0) };
+	return { version: 1, pages, rate, serial: Math.max(used, Number.isInteger(o.serial) ? (o.serial as number) : 0), dock: readDock(o.dock, MIMO_CARDS) };
 }
 
 /** The text a MIMO layout is saved as, fields in one order so equal layouts save equal text. */
 export function mimoLayoutToSaved(l: MimoLayout): string {
-	return JSON.stringify({ version: 1, pages: l.pages.map((p) => ({ id: p.id, name: p.name, kind: p.kind, settings: p.settings })), rate: l.rate, serial: l.serial });
+	return JSON.stringify({ version: 1, pages: l.pages.map((p) => ({ id: p.id, name: p.name, kind: p.kind, settings: p.settings })), rate: l.rate, serial: l.serial, dock: l.dock });
 }
 
 export function mimoLayoutFromSaved(text: string | null): MimoLayout | null {

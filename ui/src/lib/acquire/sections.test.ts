@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { EXPLORER_SECTIONS, explorerSectionOf } from './explorer/explorerSetup';
+import { itemKey as mimoItemKey, MIMO_SECTIONS, sectionOf as mimoSectionOf } from './mimo/mimoSetup';
 import { MMIX_SECTIONS, mmixSectionOf } from './mimomixed/mmixSetup';
 import { MS_SECTIONS, msItemKey, msSectionOf } from './mimoshock/msSetup';
 import { MSINE_SECTIONS, msineItemKey, msineSectionOf } from './mimosine/msineSetup';
@@ -25,6 +26,7 @@ const TESTS: Row[] = [
 	['SRS', SRS_SECTIONS, srsSectionOf],
 	['TWR', TWR_SECTIONS, twrSectionOf],
 	['Mixed Mode', MIXED_SECTIONS, mixedSectionOf],
+	['MIMO Random', MIMO_SECTIONS, mimoSectionOf],
 	['MIMO Sine', MSINE_SECTIONS, msineSectionOf],
 	['MIMO Shock', MS_SECTIONS, msSectionOf],
 	['MIMO TWR', MTWR_SECTIONS, mtwrSectionOf],
@@ -58,5 +60,5 @@ describe.each(TESTS)('the %s setup sections', (_name, sections, sectionOf) => {
 
 it('a finding that names no field is the setup\'s own, not the title\'s', () => {
 	const item = { reason: 'not_known' };
-	for (const key of [twrItemKey(item), srsItemKey(item), shockItemKey(item), msItemKey(item), msineItemKey(item), mtwrItemKey(item, null), mixedItemKey({ tones: [], bands: [] }, item), sineItemKey(item)]) expect(key).toBe('setup');
+	for (const key of [twrItemKey(item), srsItemKey(item), shockItemKey(item), msItemKey(item), msineItemKey(item), mtwrItemKey(item, null), mixedItemKey({ tones: [], bands: [] }, item), sineItemKey(item), mimoItemKey(item as never, null)]) expect(key).toBe('setup');
 });

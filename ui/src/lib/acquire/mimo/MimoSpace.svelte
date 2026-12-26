@@ -76,7 +76,7 @@
 			<button type="button" role="radio" aria-checked={s.kind === 'virtual'} disabled={locked || fixed} onclick={() => setKind('virtual')} data-testid="space-virtual">Virtual</button>
 		</div>
 	</div>
-	<p class="aq-muted aq-small lead">
+	<p class="aq-lead aq-small">
 		{#if s.from === 'rigid'}
 			The rigid-body reference controls the six rigid-body degrees of freedom; its response transformation comes from the sensor geometry, under Reference.
 		{:else if s.from === 'import'}
@@ -182,11 +182,6 @@
 		margin-bottom: 4px;
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
-	}
-
-	.lead {
-		margin: -6px 0 var(--sp-3);
-		max-width: 90ch;
 	}
 
 	.dofs,

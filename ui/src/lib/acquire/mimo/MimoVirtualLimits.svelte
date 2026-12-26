@@ -10,7 +10,7 @@
 	import NumberField from '../NumberField.svelte';
 	import { density, headroomWords } from './limitWords';
 	import MimoLimitsInForce from './MimoLimitsInForce.svelte';
-	import { MAX_VIRTUAL_LIMITS, newVirtualLimit, rowName, strayWeights, type VirtualLimitDraft } from './mimoSetup';
+	import { MAX_VIRTUAL_LIMITS, newVirtualLimit, rowName, strayWeights, UNIT_CHOICES, type VirtualLimitDraft } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -71,16 +71,18 @@
 		<span class="aq-spacer"></span>
 		<button class="btn sm" disabled={locked || !controls.length || d.virtual_limits.length >= MAX_VIRTUAL_LIMITS} onclick={() => d.virtual_limits.push(newVirtualLimit(d))} data-testid="mimo-virtual-add">Add Virtual Limit</button>
 	</div>
-	<p class="aq-muted aq-small lead">
+	<p class="aq-lead aq-small">
 		A virtual limit is a weighted sum of the controls that the controller holds under its own ceiling, as it holds a limit channel: a table rotation from sensors at its corners, or the difference of two points.
 	</p>
 	<Findings items={setWide('channels.virtual_limits')} testid="mimo-virtual-findings" />
 
+	<datalist id="mimo-virtual-units">{#each UNIT_CHOICES as u (u)}<option value={u}></option>{/each}</datalist>
+	{#if !d.virtual_limits.length}<p class="aq-muted aq-small">None set.</p>{/if}
 	{#each d.virtual_limits as l, i (i)}
 		<div class="limit" data-testid="mimo-virtual-{i}">
 			<div class="row">
 				<label class="name"><span class="lbl">Name</span><input class="field" bind:value={l.label} disabled={locked} aria-invalid={at(`${i}.label`).length > 0} data-testid="mimo-virtual-{i}-label" /></label>
-				<label class="unit"><span class="lbl">Unit</span><input class="field" list="mimo-units" bind:value={l.unit} disabled={locked} data-testid="mimo-virtual-{i}-unit" /></label>
+				<label class="unit"><span class="lbl">Unit</span><input class="field" list="mimo-virtual-units" bind:value={l.unit} disabled={locked} data-testid="mimo-virtual-{i}-unit" /></label>
 				<NumberField id="mv-{i}-mar" label="Abort above the ceiling" unit="dB" bind:value={l.abort_margin_db} errors={at(`${i}.abort_margin_db`)} disabled={locked} testid="mimo-virtual-{i}-margin" />
 				<span class="aq-spacer"></span>
 				<button class="btn sm ghost" disabled={locked} onclick={() => d.virtual_limits.splice(i, 1)} data-testid="mimo-virtual-{i}-remove">Remove</button>
@@ -162,11 +164,6 @@
 </section>
 
 <style>
-	.lead {
-		margin: -6px 0 var(--sp-3);
-		max-width: 90ch;
-	}
-
 	section {
 		display: flex;
 		flex-direction: column;

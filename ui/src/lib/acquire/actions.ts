@@ -11,6 +11,9 @@
 import type { ModelGate } from './model/storedModel.svelte';
 import type { RandomPhase, RandomRunState, RandomState, SessionRole, StationClass } from '$lib/protocol/types';
 
+/** A test screen's steps: the setup, the prediction on a test that holds for one, and the run. */
+export type ScreenStep = 'setup' | 'predict' | 'run';
+
 export type ActionId = 'apply' | 'arm' | 'override' | 'start' | 'proceed' | 'level' | 'mode' | 'stop' | 'abort' | 'reset';
 
 export interface ActionState {

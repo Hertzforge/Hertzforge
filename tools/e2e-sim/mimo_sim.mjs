@@ -16,8 +16,8 @@
 //    the service builds it and draws every PSD, the smallest eigenvalue per line and the pair. A
 //    triple of pairs that cannot hold is refused line by line, and accepted only with the repair.
 // 4. Control: the law catalog from the service, the chosen law's details and parameter form; the
-//    frame and identification set short for the simulator.
-// 5. Schedule (the single-output editor) and Backend (the station and feasibility).
+//    frame and, under Identification, its frames set short for the simulator.
+// 5. Schedule (the single-output editor), and each drive's feasibility under Channels.
 // 6. The summary lists nothing missing; Proceed to Run applies; Start runs the noise floor and
 //    identification; the Predict page comes forward with the gates, each drive against its
 //    ceiling and each control's error; Predict Again; Engage; the run reaches the ladder.
@@ -282,11 +282,15 @@ try {
 	await fill(tid(a, 'mimo-fs'), 4096);
 	await a.locator('#mc-npts').selectOption('1024');
 	await fill(tid(a, 'mimo-frames_per_loop'), 8);
+	await shot(a, 'control');
+	await section(a, 'identification');
 	await fill(tid(a, 'mimo-frames'), 32);
 	await fill(tid(a, 'mimo-noise_frames'), 16);
-	await shot(a, 'control');
+	await shot(a, 'identification');
+	await section(a, 'limits');
+	await shot(a, 'limits');
 
-	// ---- Schedule and Backend -----------------------------------------------------------------
+	// ---- Schedule and feasibility -------------------------------------------------------------
 	await section(a, 'schedule');
 	const levels = a.locator('[data-testid="level-table"] tbody tr');
 	while ((await levels.count()) > 2) await a.locator('[data-testid="level-table"] button[aria-label="Remove level 1"]').click();
@@ -294,9 +298,10 @@ try {
 	await fill(a.locator('#lv-0-dw'), 3);
 	await fill(tid(a, 'full-level-s'), 90);
 	await shot(a, 'schedule');
-	await section(a, 'backend');
+	await section(a, 'channels');
 	await until(a, 'feasibility per drive', async (p) => (await p.locator('[data-testid^="feas-"]').count()) === 4, 20_000);
-	await shot(a, 'backend');
+	await tid(a, 'mimo-feasibility').scrollIntoViewIfNeeded();
+	await shot(a, 'feasibility');
 
 	// ---- Proceed, identify, predict, engage ---------------------------------------------------------
 	await section(a, 'reference');
@@ -341,17 +346,18 @@ try {
 	];
 	const runPages = async (prefix) => {
 		for (const [id, kind, drawn] of PAGES) {
-			await tid(a, 'mimo-page-select').selectOption(id);
+			await tid(a, `page-tab-${id}`).click();
 			await until(a, `the ${kind} page`, async (p) => (await p.locator('[data-testid="mimo-run-view"]').locator(drawn).count()) > 0, 20_000);
 			await a.waitForTimeout(2500);
-			const err = await tid(a, 'mimo-display-error').isVisible().catch(() => false);
-			check(`the run view's ${kind} page draws during the run${prefix ? ' (dark)' : ''}`, !err, err ? await text(a, 'mimo-display-error') : '');
+			const err = await tid(a, 'display-error').isVisible().catch(() => false);
+			check(`the run view's ${kind} page draws during the run${prefix ? ' (dark)' : ''}`, !err, err ? await text(a, 'display-error') : '');
 			await shot(a, `${prefix}run_${kind}`);
 		}
 	};
 	await runPages('');
 	// A page in a window of its own, for another monitor: the same run, observed.
-	const [win] = await Promise.all([ctx.waitForEvent('page'), tid(a, 'mimo-page-popout').click()]);
+	await tid(a, 'page-menu').click();
+	const [win] = await Promise.all([ctx.waitForEvent('page'), tid(a, 'page-popout').click()]);
 	await win.setViewportSize({ width: 1280, height: 820 });
 	await until(win, 'the display window', async (p) => (await tid(p, 'mimo-run-view').isVisible()) && (await attr(p, 'mimo-run-view', 'data-phase')) !== '', 30_000);
 	check('a page opens in a window of its own showing the MIMO run', (await text(win, 'display-window-page')).length > 0, `${await text(win, 'display-window-page')}, ${await attr(win, 'mimo-run-view', 'data-phase')}`);
@@ -370,7 +376,7 @@ try {
 	await tid(a, 'flow-predict').click();
 	await until(a, 'the Predict page', async (p) => tid(p, 'mimo-predict').isVisible());
 	await shot(a, 'dark_predict');
-	for (const id of ['channels', 'reference', 'control', 'schedule', 'backend']) {
+	for (const id of ['channels', 'reference', 'identification', 'schedule', 'control', 'limits']) {
 		await section(a, id);
 		if (id === 'reference') await referenceSettled(a);
 		await shot(a, `dark_${id}`);
