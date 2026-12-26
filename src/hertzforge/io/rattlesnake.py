@@ -70,6 +70,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from ..core.channel_table import ChannelTable, Environment
 from ..core.data import (
     HARDWARE,
@@ -84,6 +86,7 @@ from ..core.data import (
 )
 from ..core.sine import SineSweepSpecification, SineTone
 from ..units import UNKNOWN, dimension_of, fold_unit_case, si_transform
+from .apart import open_netcdf
 from .stated_units import unit_problem
 
 # save_window, the one writer here, makes the same run shorter and
@@ -413,11 +416,9 @@ def save_window(path: str | os.PathLike, target: str | os.PathLike,
     dict
         {stream variable: samples kept}.
     """
-    import netCDF4
-
     if os.path.exists(target) and os.path.samefile(path, target):
         raise ValueError('the copy cannot be written over the run it is cut from')
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         streams = {variable: dimension for variable, dimension, _key in _streams(ds)}
         if not streams:
             raise ValueError(f'{os.path.basename(path)} holds no time data to cut')
@@ -433,6 +434,11 @@ def save_window(path: str | os.PathLike, target: str | os.PathLike,
         ticker = Ticker(progress)
         ticker.add(sum(b - a for a, b in windows.values()))
         try:
+            import netCDF4
+
+            from .atomic import asked_first
+
+            asked_first(target)
             with netCDF4.Dataset(target, 'w', format=ds.data_model) as out:
                 _copy_group(ds, out, windows, ticker)
         except BaseException:
@@ -532,9 +538,7 @@ def stream_summary(path: str | os.PathLike) -> dict[str, Any]:
         with no channel table (a system-ID package) gives a
         'sample_rate' of None and empty lists.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         if 'channels' not in ds.groups:
             return {'sample_rate': None, 'channels': [], 'units': [],
                     'streams': [], 'memory': _machine_memory()}
@@ -585,9 +589,7 @@ def stream_preview(path: str | os.PathLike, channel: int | str = 0,
         holds only NaN; 'dof', 'unit' and 'dim' of the channel; and
         'samples' and 'sample_rate' of the stream.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         _table, dofs, units, _columns = _channel_table(ds)
         row = _channel_rows([channel], dofs)[0]
         # the file's own values in the file's own unit: the preview is
@@ -633,8 +635,7 @@ def sniff(path: str | os.PathLike) -> bool:
     if not str(path).lower().endswith(('.nc4', '.nc')):
         return False
     try:
-        import netCDF4
-        with netCDF4.Dataset(path) as ds:
+        with open_netcdf(path) as ds:
             if 'channels' not in ds.groups:
                 # a saved system-ID package: no channel table, one
                 # group per environment holding the measured plant
@@ -796,9 +797,7 @@ def environment_kinds(path: str | os.PathLike) -> dict[str, str]:
     empty when the file identifies none, for example an nc4 put
     together by hand.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(str(path)) as ds:
+    with open_netcdf(path) as ds:
         return _environment_kinds(ds)
 
 
@@ -839,9 +838,7 @@ def project_type(path: str | os.PathLike) -> str | None:
     environment's specification is imported either way, so the type
     only decides which workflow the tree shows first.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(str(path)) as ds:
+    with open_netcdf(path) as ds:
         kinds = set(_environment_kinds(ds).values())
         # a saved system-ID package carries no environment_types — it
         # is the measured plant alone, and that is its own kind of
@@ -879,10 +876,9 @@ def streamed_sysid_candidate(path: str | os.PathLike) -> bool:
     if not str(path).lower().endswith(('.nc4', '.nc')):
         return False
     try:
-        import netCDF4
         import numpy as np
 
-        with netCDF4.Dataset(str(path)) as ds:
+        with open_netcdf(path) as ds:
             if ('time_data' not in ds.variables
                     or 'time_data_1' not in ds.variables
                     or 'time_data_2' in ds.variables):
@@ -1481,10 +1477,9 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
         'channel_table', and '<environment>_specification', '_frf',
         '_coherence', '_response_cpsd' and the rest as the file has them.
     """
-    import netCDF4
 
     out = {}
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         hardware = getattr(ds, 'hardware', None)
         if 'channels' not in ds.groups:
             return _labeled(hardware, _load_sysid_package(ds, path))
@@ -1532,7 +1527,7 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
             # run's, and a record starting at 120 s with nothing to say
             # why would read as a recording that began late
             note = ('' if (first, last) == (0, samples) else
-                    f'{first / sample_rate:g} to {(last - 1) / sample_rate:g} s '
+                    f'{low_to_high(first / sample_rate, (last - 1) / sample_rate):g} s '
                     f'of {base}')
             rows_comment = [note] * len(rows)
             # scaled in place: the array is the file's read and nobody

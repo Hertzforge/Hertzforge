@@ -201,12 +201,24 @@ async fn manual_moves_and_an_early_fire_then_the_stop() {
 /// the arm, the start, a level step, a fire, a train and a gunfire burst.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_logged_command_names_its_sender() {
-    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    // Paced, so a shot holds the station for its record: 0.2 s, 0.125 s at this speed.
+    let mut o = real(Duration::from_secs(30));
+    o.sim_speed = 1.6;
+    let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
     controller(&mut c).await;
     let mut cfg = config("manual");
     cfg["gunfire"] = json!({"rounds_per_min": 600, "rounds": 2});
-    let id = run_id(&mut c, cfg).await;
+    let set = c.ok("shock.configure", json!({"config": cfg})).await;
+    let warned: Vec<&Value> = set["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["reason"] == "record_too_long")
+        .map(|w| &w["field"])
+        .collect();
+    assert_eq!(warned, ["spacing.cooling_s", "gunfire.rounds_per_min"]);
+    let id = set["state"]["run_id"].clone();
     c.ok("shock.arm", json!({})).await;
     c.ok("shock.start", json!({})).await;
     c.wait_for("waiting", LONG, |e| {
@@ -234,6 +246,13 @@ async fn every_logged_command_names_its_sender() {
             ("action", "burst"),
         ],
         "Shell (controller)",
+    );
+    let train = log.iter().find(|e| e["data"]["action"] == "train").unwrap();
+    assert!(
+        train
+            .to_string()
+            .contains("set 0.1 s apart, played at least 0.125 s apart"),
+        "{train}"
     );
 }
 

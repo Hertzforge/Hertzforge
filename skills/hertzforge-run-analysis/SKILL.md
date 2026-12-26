@@ -2,7 +2,7 @@
 name: hertzforge-run-analysis
 description: Judge a finished Hertzforge run with a recipe on the analysis service as an agent client. Find the run folder, pick a built-in or saved recipe, run it, check the verdict is genuine, and report it with its evidence. The verdict is judged by the service's code, never by you. Use after a run ends, or when a person asks whether a run met a check.
 license: MIT
-compatibility: A Hertzforge station with its agent seat turned on. The analysis service is reached on its own agent listener (the control listener's port plus one) with the hertzforge Python client; the MCP adapter serves the control service only.
+compatibility: A Hertzforge station with its agent seat turned on. The analysis service is reached on its own agent listener (the control listener's port plus one) with the hertzforge Python client, or the MCP adapter started with `--service analysis`.
 ---
 
 # Analyse a Run

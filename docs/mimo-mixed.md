@@ -94,6 +94,14 @@ As MIMO Random's: a breakpoint table for each control, with one coherence and ph
 or a reference file. The reference the service builds is drawn under the tables, and a reference the
 service had to repair is used only when you accept the repair.
 
+The setup bar beside the sections saves and opens the setup, opens a run's setup, and seeds the
+floor and its parts from a specification in the project (see [Specify](specify.md)). The floor's
+reference then reads **From the Setup**: it is held as it was given, with each control's alarm and
+abort bands, until you choose **Breakpoints** or **Import**. The browser keeps it when the page is
+loaded again; where the browser no longer has it, the reference says so, and you open the setup or
+take the seed again. It is held for the controls it was given for and is not sent to others, as in
+[MIMO Random](mimo-random.md#from-field-data).
+
 ### Parts
 
 The tones' table and the narrowbands' table, each row a part with its id, name, switch, motion and

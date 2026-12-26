@@ -8,7 +8,7 @@
 import type { MimoSineIdentificationFacts, MimoSineLawFaultReason, MimoSineOutcome, MimoSineReadings, MimoSineResonance, MimoSineRunState, MimoSineTrip } from '$lib/protocol/mimoSine';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
-import { SINE_PHASE_WORDS, hz } from '../sine/sineWords';
+import { SINE_PHASE_WORDS, hz, trustedShare } from '../sine/sineWords';
 import { db } from '../words';
 
 export { hz };
@@ -73,7 +73,7 @@ const CAP_WORDS = { step: 'the change in one tick', rise: 'the rise in a second'
 const num = (v: number, sig = 4) => formatNumber(v, sig);
 
 /** The trip's facts as labeled values. */
-export function msineTripFacts(trip: MimoSineTrip): { label: string; value: string }[] {
+export function msineTripFacts(trip: MimoSineTrip, name: (channel: number) => string = String): { label: string; value: string }[] {
 	// An identification that an overload ended was at no frequency or level yet.
 	const at = [
 		...(trip.at_hz === null ? [] : [{ label: 'At', value: hz(trip.at_hz) }]),
@@ -81,19 +81,19 @@ export function msineTripFacts(trip: MimoSineTrip): { label: string; value: stri
 	];
 	switch (trip.kind) {
 		case 'abort_band':
-			return [...at, { label: 'Control', value: String(trip.channel) }, { label: 'Measured', value: num(trip.measured) }, { label: trip.side === 'high' ? 'Upper abort' : 'Lower abort', value: num(trip.limit) }];
+			return [...at, { label: 'Control', value: name(trip.channel) }, { label: 'Measured', value: num(trip.measured) }, { label: trip.side === 'high' ? 'Upper abort' : 'Lower abort', value: num(trip.limit) }];
 		case 'kinematic': {
 			const unit = trip.axis === 'velocity' ? 'in/s' : 'in pk-pk';
-			return [...at, { label: 'Drive', value: String(trip.drive) }, { label: trip.axis === 'velocity' ? 'Velocity' : 'Displacement', value: `${num(trip.value, 3)} ${unit}` }, { label: 'Limit', value: `${num(trip.limit, 3)} ${unit}` }];
+			return [...at, { label: 'Drive', value: name(trip.drive) }, { label: trip.axis === 'velocity' ? 'Velocity' : 'Displacement', value: `${num(trip.value, 3)} ${unit}` }, { label: 'Limit', value: `${num(trip.limit, 3)} ${unit}` }];
 		}
 		case 'limit_channel':
-			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Measured', value: num(trip.measured) }, { label: 'Bound', value: num(trip.limit) }];
+			return [...at, { label: 'Channel', value: name(trip.channel) }, { label: 'Measured', value: num(trip.measured) }, { label: 'Bound', value: num(trip.limit) }];
 		case 'drive_vpk':
-			return [...at, { label: 'Drive', value: String(trip.channel) }, { label: 'Played', value: `${num(trip.vpk)} V pk` }, { label: 'Drive abort', value: `${num(trip.abort_vpk)} V pk` }];
+			return [...at, { label: 'Drive', value: name(trip.channel) }, { label: 'Played', value: `${num(trip.vpk)} V pk` }, { label: 'Drive abort', value: `${num(trip.abort_vpk)} V pk` }];
 		case 'watchdog':
-			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: `${num(trip.value)} ${trip.axis}`.trim() }, { label: 'Limit', value: `${num(trip.limit)} ${trip.axis}`.trim() }];
+			return [...at, { label: 'Channel', value: name(trip.channel) }, { label: 'Read', value: `${num(trip.value)} ${trip.axis}`.trim() }, { label: 'Limit', value: `${num(trip.limit)} ${trip.axis}`.trim() }];
 		case 'input_overload':
-			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: num(trip.value) }, { label: 'Overloads at', value: num(trip.limit) }];
+			return [...at, { label: 'Channel', value: name(trip.channel) }, { label: 'Read', value: num(trip.value) }, { label: 'Overloads at', value: num(trip.limit) }];
 		case 'oscillator_range':
 			return [...at, { label: 'Asked for', value: hz(trip.requested_hz) }, { label: 'Rate', value: `${num(trip.fs_hz, 6)} Hz` }];
 		case 'divergence':
@@ -158,7 +158,8 @@ export function identificationWords(id: MimoSineIdentificationFacts | null): str
 	const worst = id.coherence_mean.length ? Math.min(...id.coherence_mean) : null;
 	const measured = id.measured_level_db === null ? '' : ` (measured ${db(id.measured_level_db)})`;
 	const coh = worst === null ? '' : `, lowest control coherence ${num(worst, 3)}`;
-	return `At ${db(id.level_db)}${measured}, ${id.realizations} records${coh}, ${num(id.trusted_frac * 100, 3)} % of the band trusted, ${id.passed ? 'passed' : 'held'} at ${num(id.gate_coherence, 2)}.`;
+	const share = trustedShare(id);
+	return `At ${db(id.level_db)}${measured}, ${id.realizations} records${coh}${share === null ? '' : `, ${num(share, 3)} % of the band trusted`}: ${id.passed ? 'passed' : 'held at'} the coherence check, which asks ${num(id.gate_coherence, 2)}.`;
 }
 
 /** The sweep-rate warning for one resonance, or null when it is not flagged. */

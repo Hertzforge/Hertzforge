@@ -200,10 +200,6 @@
 		margin-top: var(--sp-2);
 	}
 
-	.file input {
-		display: none;
-	}
-
 	@media (max-width: 1240px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);

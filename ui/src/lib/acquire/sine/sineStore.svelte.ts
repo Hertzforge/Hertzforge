@@ -61,6 +61,7 @@ import {
 } from './sineSetup';
 import { liveParams, sineBarActions, sineIsLive, sineModuleVerbs, sinePrimary, type LiveParamState, type SineVerbContext, type SineVerbId } from './sineVerbs';
 import { SINE_OUTCOME_WORDS, SINE_PHASE_WORDS } from './sineWords';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.sine.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -259,7 +260,7 @@ export class SineStore {
 		return this.sineLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived.by((): SineConfig => toSineConfig(this.setup, this.law, this.acq.rows));
+	readonly wire = $derived.by((): SineConfig => headed(toSineConfig(this.setup, this.law, this.acq.rows), this.acq.origins.sine));
 	readonly key = $derived(canonical(this.wire));
 	readonly validateInput = $derived(validateParams(this.setup));
 	readonly validateInputKey = $derived(this.validateInput ? canonical(this.validateInput) : '');

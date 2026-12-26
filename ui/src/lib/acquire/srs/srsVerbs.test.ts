@@ -123,6 +123,8 @@ describe("the level card's words", () => {
 		expect(lastPulseWords(row(), true)?.text).toBe('Pulse 2 passed: every band within the alarm band');
 		expect(lastPulseWords(row({ passed: false, alarm_bands: 3 }), true)?.text).toBe('Pulse 2: 3 bands outside the alarm band; correcting');
 		expect(lastPulseWords(row({ passed: false, alarm_bands: 1 }), false)?.text).toBe('Pulse 2: 1 band outside the alarm band');
+		// the service counts a band outside the abort band there alone, and it is outside the alarm band too
+		expect(lastPulseWords(row({ passed: false, alarm_bands: 18, abort_bands: 1 }), false)?.text).toBe('Pulse 2: 19 bands outside the alarm band');
 		expect(lastPulseWords(row({ passed: null }), true)?.tone).toBe('info');
 	});
 
@@ -145,10 +147,13 @@ describe("the level card's words", () => {
 		expect(drive).toContainEqual({ label: 'Found', value: 'On the prediction, before the pulse fired' });
 		const env = srsTripFacts({ kind: 'envelope', pulse: 4, at_level_db: -6, abort_bands: 2, worst_band_hz: 1600, worst_err_db: -9.4 });
 		expect(env).toContainEqual({ label: 'Its error', value: '9.4 dB low' });
+		expect(env).toContainEqual({ label: 'Pulse', value: '5' });
+		expect(srsTripFacts({ kind: 'envelope', pulse: 0, at_level_db: -6, abort_bands: 1, worst_band_hz: 1600, worst_err_db: -9.4 })[0].value).toBe('1');
 		const law = srsTripFacts({ kind: 'law_fault', pulse: 3, at_level_db: -12, reason: 'gain_rise', consecutive: 3 });
 		expect(law).toContainEqual({ label: 'Why', value: "A component's gain rose more than the cap allows in one pulse" });
 		const kin = srsTripFacts({ kind: 'kinematic', pulse: 5, at_level_db: 0, axis: 'accel', value: 210, limit: 200, predicted: true });
 		expect(kin).toContainEqual({ label: 'Acceleration', value: '210 g' });
+		expect(kin).toContainEqual({ label: 'Pulse', value: '6, not fired' });
 	});
 
 	it('say what the limit notch did', () => {

@@ -36,8 +36,8 @@ import {
 	type MimoShockState,
 	type MimoShockTargetKind
 } from '$lib/protocol/mimoShock';
-import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
-import { lawParamErrors, lawValues } from '../law/lawForm';
+import { holdForLimits, type ActionId, type ActionState, type RunHead, type SetupStatus } from '../actions';
+import { lawParamErrors, lawValues, type LawDraft } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
@@ -47,6 +47,8 @@ import { toRefusal, type Refusal } from '../words';
 import { defaultMsSetup, fitChannels, fromMsConfig, localErrors, mergeMsSetup, msByKey, msSectionOf, MS_SECTIONS, toMsConfig, type MsDraft, type MsSection } from './msSetup';
 import { msBarActions, msFire, msIsLive, msPrimary, type MsVerbContext } from './msVerbs';
 import { MS_OUTCOME_WORDS, MS_PHASE_WORDS, MS_STATE_WORDS, needsAcknowledgement } from './msWords';
+import { namesOf } from '../controlNames';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_shock.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_shock.held.v1';
@@ -184,6 +186,9 @@ export class MimoShockStore {
 		return this.acq.rows;
 	}
 
+	/** The table's names beside the numbers a run's channels go by. */
+	readonly names = $derived.by(() => namesOf(this.acq.rows));
+
 	get isLive(): boolean {
 		return msIsLive(this.status);
 	}
@@ -201,7 +206,7 @@ export class MimoShockStore {
 		return this.kindLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived<MimoShockConfig>(toMsConfig(this.setup, this.law));
+	readonly wire = $derived.by((): MimoShockConfig => headed(toMsConfig(this.setup, this.law), this.acq.origins.mimo_shock));
 	/**
 	 * The simulator's plant the station names (Configure), null on NI or when it is sized to the
 	 * table. The service plays it and checks it at configure and arm, so it is part of what is applied.
@@ -278,7 +283,7 @@ export class MimoShockStore {
 	}
 
 	get actions(): Record<ActionId, ActionState> {
-		return msBarActions(this.verbContext);
+		return holdForLimits(msBarActions(this.verbContext), this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -323,6 +328,12 @@ export class MimoShockStore {
 	/** The timing window of the run in hand, seconds. */
 	get windowS(): number | null {
 		return this.runConfig?.timing?.window_s ?? null;
+	}
+
+	/** The SRS tolerance the run in hand judges by: what the setup states, else the service's own 3 dB either side. */
+	get tolerance(): [number, number] | null {
+		const target = this.runConfig?.target;
+		return target?.kind === 'srs' ? (target.tolerance_db ?? [-3, 3]) : null;
 	}
 
 	/** The pulse the verdict detail shows: the one picked, else the latest. */
@@ -444,8 +455,9 @@ export class MimoShockStore {
 			$effect(() => {
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.enabled, r.role, r.index]);
+				const held = this.acq.draftsHeld;
 				untrack(() => {
-					if (this.drafts && !this.locked) fitChannels(this.setup, rows);
+					if (this.drafts && !this.locked && !held) fitChannels(this.setup, rows);
 				});
 			});
 			$effect(() => {
@@ -572,6 +584,25 @@ export class MimoShockStore {
 		if (wasDefault && next && next.id !== this.setup.law.id) this.setup.law = { id: next.id, params: lawValues(next, undefined, this.setup.controls.length || 1) };
 		if (kind === 'waveform' && this.setup.verdict === 'global') this.setup.verdict = 'all';
 		this.fitLaw();
+	}
+
+	/**
+	 * `config`, as the service takes it, with the law its target's kind needs, where it still names the
+	 * draft's default for another kind or one that does not accept it. A law named with no settings, as a
+	 * seed names one, has its own written out, as the draft holds them.
+	 */
+	suitLaw<C extends Record<string, unknown>>(config: C): C {
+		const kind = (config.target as { kind?: MimoShockTargetKind } | undefined)?.kind;
+		const control = config.control as { law?: { id?: string; params?: LawDraft['params'] } } | undefined;
+		const id = control?.law?.id;
+		const next = kind ? this.defaultLaw(kind) : null;
+		// a setup that names no law takes the service's default for its target
+		if (!kind || !id || !next) return config;
+		const now = this.laws?.find((l) => l.id === id);
+		const stays = now && lawAccepts(now, kind) && (id === next.id || kind === this.setup.kind || id !== this.defaultLaw(this.setup.kind)?.id);
+		if (stays && control?.law?.params) return config;
+		const law = stays ? now : next;
+		return { ...config, control: { ...control, law: { id: law.id, params: lawValues(law, undefined, this.setup.controls.length || 1) } } };
 	}
 
 	async refreshLaws(): Promise<void> {

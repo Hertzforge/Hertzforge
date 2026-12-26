@@ -10,7 +10,7 @@
 	 */
 	import type { MimoTwrPrediction } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
-	import { gateWords, predictionCells } from './mtwrWords';
+	import { gateWords, motionCell, predictionCells } from './mtwrWords';
 
 	interface Props {
 		prediction: MimoTwrPrediction;
@@ -44,7 +44,7 @@
 <div class="pt" class:compact data-testid="mtwr-prediction-table">
 	<table class="aq-table">
 		<caption class="aq-small">Controls</caption>
-		<thead><tr><th>Control</th><th class="num" title="Of the reference's rms, on lines the identification does not trust for this control">Untrusted</th><th class="num" title="Of the reference's rms, on the lines it trusts: judged against the gate">Unreachable</th><th class="num" title="Both together: what the reachable reference leaves out">Total</th><th class="num">Gate</th><th>Against the gate</th>{#if motion}<th class="num">Peak velocity</th><th class="num">Displacement</th>{/if}</tr></thead>
+		<thead><tr><th>Control</th><th class="num" title="Of the reference's rms, on lines the identification does not trust for this control">Untrusted</th><th class="num" title="Of the reference's rms, on the lines it trusts: judged against the gate">Unreachable</th><th class="num" title="Both together: what the reachable reference leaves out">Total</th><th class="num">Gate</th><th>Against the gate</th>{#if motion}<th class="num">Peak velocity</th><th class="num">Displacement, pk-pk</th>{/if}</tr></thead>
 		<tbody>
 			{#each prediction.controls as c (c.channel)}
 				{@const cells = predictionCells(c)}
@@ -56,8 +56,8 @@
 					<td class="num">{f(c.gate_pct)} %</td>
 					<td data-testid="mtwr-pred-answer-{c.channel}" title={c.note ?? undefined}>{@render mark(gateWords(c).over, gateWords(c).words)}</td>
 					{#if motion}
-						<td class="num">{f(c.peak_velocity)}{velocity !== null ? ` of ${f(velocity)} in/s` : ''}{#if over(c.peak_velocity, velocity)} {@render mark(true, 'Over')}{/if}</td>
-						<td class="num">{f(c.displacement_pkpk, 4)}{displacement !== null ? ` of ${f(displacement)} in` : ''}{#if over(c.displacement_pkpk, displacement)} {@render mark(true, 'Over')}{/if}</td>
+						<td class="num">{motionCell(c.peak_velocity, velocity, 'in/s')}{#if over(c.peak_velocity, velocity)} {@render mark(true, 'Over')}{/if}</td>
+						<td class="num">{motionCell(c.displacement_pkpk, displacement, 'in', 4)}{#if over(c.displacement_pkpk, displacement)} {@render mark(true, 'Over')}{/if}</td>
 					{/if}
 				</tr>
 			{/each}

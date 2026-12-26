@@ -633,14 +633,56 @@ def effective_independence(blocks: Any, triaxial: int, uniaxial: int = 0, *,
     stacked = np.vstack(rows) if rows else np.zeros((0, width))
     information = stacked.T @ stacked
     if np.linalg.matrix_rank(information) < width:
-        raise ValueError('the chosen directions cannot tell the modes apart: '
-                         'add sensors or allow more places')
+        offered = blocks[tri_pool][:, :, planned] if triaxial and not uniaxial else np.array(
+            [reduced[k, a] for k in pool for a in (range(3) if triaxial else axes)])
+        raise ValueError(_not_told_apart(offered.reshape(-1, width), planned, order))
     inverse = np.linalg.inv(information)
     each = np.sum((stacked @ inverse) * stacked, axis=1)
     shares = np.concatenate([each[:3 * len(chosen_tri)].reshape(-1, 3).sum(axis=1)
                              if chosen_tri else np.zeros(0),
                              each[3 * len(chosen_tri):]])
     return Placement(chosen_tri, chosen_uni, information, shares, planned)
+
+
+#: how independent modes must be at the places offered for those to be said to show them apart:
+#: the least singular value of their shapes, each scaled to one, over the largest. 1 percent, this
+#: project's own: a mode set below it takes a sensor's calibration error 100 times over. Read by
+#: a refusal's words only; no choice is made by it
+APART = 0.01
+
+
+def _not_told_apart(offered: np.ndarray, planned: np.ndarray, order: np.ndarray) -> str:
+    """Why the sensors chosen cannot tell the modes planned for apart, and what would.
+    `offered` is those modes at every direction any sensor could have measured, (D, M)."""
+    said = 'the chosen directions cannot tell the modes apart: '
+    width = len(planned)
+    norms = np.linalg.norm(offered, axis=0)
+    unit = offered / np.where(norms > 0, norms, 1.0)
+    # lowest first, the order modes are planned for in: a mode with nothing of its own at any
+    # place is a sum of the modes before it, told by those with a share worth naming
+    place = {int(mode): k for k, mode in enumerate(planned)}
+    apart: list[int] = []
+    alike = []
+    for k in (place[int(mode)] for mode in order if int(mode) in place):
+        values = np.linalg.svd(unit[:, [*apart, k]], compute_uv=False)
+        if len(values) == len(apart) + 1 and values[-1] > APART * values[0]:
+            apart.append(k)
+            continue
+        share = np.abs(np.linalg.lstsq(unit[:, apart], unit[:, k], rcond=None)[0])
+        like = [apart[int(i)] for i in np.argsort(-share)[:3] if share[i] > 0.1 * share.max()]
+        alike.append(f'{planned[k] + 1}'
+                     + (f' as {", ".join(str(planned[i] + 1) for i in sorted(like))}'
+                        if like else ' not at all'))
+    if not alike:
+        return (f'{said}{width} modes are planned for, and all the places offered together can '
+                'separate them: add sensors')
+    more = len(alike) - 6
+    return (f'{said}{width} modes are planned for, and all the places offered together show only '
+            f'{len(apart)} shapes independent to {APART:.0%}. Counted from 1 in the order '
+            f'given, these modes move every place offered as others do: {"; ".join(alike[:6])}'
+            + (f'; and {more} more' if more > 0 else '')
+            + '. More sensors on these places are no remedy: offer places elsewhere, such as on '
+              'the supporting structure, or plan for fewer modes')
 
 
 @dataclass

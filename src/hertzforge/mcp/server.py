@@ -1,6 +1,9 @@
 """The MCP server: the generated tools, each a call on one `hertzforge.client.Client`.
 
-The adapter keeps one connection to the control service for as long as it runs, so a person can
+The client's service says which the tools are of: the control service, or the analysis service,
+which has no seat to hand over and keeps the open project on the connection.
+
+The adapter keeps one connection to the service for as long as it runs, so a person can
 hand the seat to it and the approvals it asks for stay its own. A tool call sends its method with
 the tool's arguments as params and answers the result as JSON text; an error answer is the
 service's error (`{"code","reason","message","detail","method"}`) with the tool call marked as an
@@ -57,7 +60,7 @@ from hertzforge.client import Client, ConnectionProblem, ServiceError
 from hertzforge.client.__main__ import plain
 
 from . import skills as skill_files
-from .tools import EVENTS_TOOL, MethodTool, load, method_tools
+from .tools import EVENTS_TOOL, MethodTool, analysis_tools, load, method_tools
 
 #: events kept for `events_read`, other than live data; the oldest go first
 EVENT_RING = 1000
@@ -221,6 +224,8 @@ class Adapter:
                     and hello.interface.split('.')[0] != self.interface.split('.')[0]):
                 print(f'hertzforge mcp: the station speaks interface {hello.interface}; the '
                       f'tools were made from {self.interface}', file=sys.stderr)
+        if self.client.service == 'analysis':
+            return                  # it has no seat of its own: it follows the control service's
         state = await self.client.session_state()
         await self._seat(state.get('role'))
 
@@ -387,8 +392,10 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
     not then)."""
     catalog = skill_files.load() if skills is None else skills
     interface, schema = load(interface_path)
-    adapter = Adapter(client, method_tools(interface, schema, only), log,
-                      interface=interface.get('interface'))
+    analysis = client.service == 'analysis'
+    adapter = Adapter(client, (analysis_tools if analysis else method_tools)(
+        interface, schema, only), log,
+        interface=(interface['analysis'] if analysis else interface).get('interface'))
     listed = tool_list(adapter)
 
     @contextlib.asynccontextmanager
@@ -412,11 +419,19 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
     instructions = ('Each tool sends one sds/1 method to the Hertzforge control service and '
                     'answers its result. An agent client never claims the seat: a person hands '
                     'it over, and a run starts only after a person approves it (seat_request).')
+    if analysis:
+        instructions = ('Each tool sends one sds/1 method to the Hertzforge analysis service and '
+                        'answers its result; op_run runs an operation on the project this '
+                        'connection has open. A person accepts findings, approves what an agent '
+                        'chose and issues a specification; an agent is refused.')
+        specify = f'{skill_files.SCHEME}hertzforge-specify/SKILL.md'
+        if specify in catalog.skills:
+            instructions += f' To derive a specification, read the skill {specify}.'
     first = f'{skill_files.SCHEME}{skill_files.FIRST}/SKILL.md'
     if first in catalog.skills:
         instructions += f' Before any call that changes the station, read the skill {first}.'
     server: Server[Any] = Server(
-        'hertzforge', title='Hertzforge control service', instructions=instructions,
+        'hertzforge', title=f'Hertzforge {"analysis" if analysis else "control"} service', instructions=instructions,
         lifespan=lifespan, on_list_tools=list_tools, on_call_tool=call_tool)
     serve_skills(server, catalog)
     return server, adapter

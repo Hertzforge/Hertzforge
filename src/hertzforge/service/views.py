@@ -6,6 +6,7 @@ turns each into an {"$array": id} reference on the way out.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -139,8 +140,9 @@ def spectrum(title: str, x: dict, y: dict, lines: Sequence[dict],
              regions: Sequence[dict] = (), handles: Sequence[dict] = ()) -> dict[str, Any]:
     """A `spectrum` view of `lines` on the axes `x` and `y`. Panes with
     the same `link` share a cursor position on x; `regions` are shaded
-    behind the curves."""
-    out = {'view': 'spectrum', 'title': title, 'x': x, 'y': y,
+    behind the curves. The view has axes of its own, whatever others are
+    drawn on the ones given."""
+    out = {'view': 'spectrum', 'title': title, 'x': dict(x), 'y': dict(y),
            'series': list(lines)}
     if link is not None:
         out['link'] = link
@@ -271,8 +273,10 @@ def row(label: str, value: float | str, unit: str | None,
 
 
 def notes(said: Any, status: Status = 'info') -> list[dict]:
-    """A `row` per note, each as a sentence; an empty note is no row."""
-    return [row('Note', note[0].upper() + note[1:], None, status) for note in said if note]
+    """A `row` per note, each as a sentence; an empty note is no row. One that opens with a name,
+    which its underscore or number tells from a word, keeps the name as it is."""
+    return [row('Note', note if re.match(r'[^\W\d_]*[\d_]', note) else note[0].upper() + note[1:],
+                None, status) for note in said if note]
 
 
 def reading(title: str, rows: Sequence[dict]) -> dict[str, Any]:
@@ -350,7 +354,7 @@ def waterfall(title: str, x: dict, z: dict, records: Sequence[str],
     xs = [np.asarray(cx, dtype=np.float32) for cx, _cz in curves]
     zs = [np.asarray(cz, dtype=np.float32) for _cx, cz in curves]
     out: dict[str, Any] = {
-        'view': 'waterfall', 'title': title, 'x': x, 'z': z,
+        'view': 'waterfall', 'title': title, 'x': dict(x), 'z': dict(z),
         'records': [str(label) for label in records],
         'offsets': offsets,
         'x_values': np.concatenate(xs) if xs else np.empty(0, np.float32),
@@ -458,7 +462,7 @@ def heatmap(title: str, row_label: str, ticks: Sequence[str], x: dict, x_values:
                          f'({len(ticks)}) and one column per x value ({x_values.size})')
     out = {'view': 'heatmap', 'title': title,
            'rows': {'label': row_label, 'ticks': [str(t) for t in ticks]},
-           'x': x, 'x_values': x_values, 'values': values,
+           'x': dict(x), 'x_values': x_values, 'values': values,
            'value': {'label': value_label, 'unit': value_unit},
            'row_bands': list(row_bands)}
     if edges is not None:

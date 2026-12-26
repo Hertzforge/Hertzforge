@@ -62,15 +62,18 @@ def read(path: str | os.PathLike) -> dict[str, Any]:
 def load(path: str | os.PathLike, error: type[ValueError] | None = None) -> Any:
     """The JSON at `path`, as parsed; `error` (`StationRecordError` by
     default), in words, for a file that cannot be read or is not JSON."""
+    from ..io.refusals import json_words
+
     error = error or StationRecordError
     try:
-        text = Path(path).read_text(encoding='utf-8')
+        data = Path(path).read_bytes()
     except OSError as failed:
         raise error(f'{path}: {failed.strerror or failed}') from None
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as failed:
-        raise error(f'{path} is not JSON: {failed.msg}, line {failed.lineno}') from None
+        return json.loads(data.decode('utf-8'))
+    except (ValueError, RecursionError) as failed:
+        raise error(f'{path} is not a calibration record: it is not JSON: '
+                    f'{json_words(failed, data)}') from None
 
 
 def check(record: Any, where: str = 'the record') -> dict[str, Any]:

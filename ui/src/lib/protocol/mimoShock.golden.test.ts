@@ -24,6 +24,7 @@ import {
 	type MimoShockSubscribeResult
 } from './mimoShock';
 import { fromMsConfig, msByKey, toMsConfig } from '$lib/acquire/mimoshock/msSetup';
+import { standIn } from '$lib/acquire/mimoshock/msViews.svelte';
 import { verdictGrid } from '$lib/acquire/mimoshock/msGrid';
 import { msLevelStatus, needsAcknowledgement, scaledCrossings, unreachableControls } from '$lib/acquire/mimoshock/msWords';
 
@@ -114,7 +115,7 @@ describe('MIMO Shock goldens through the shell', () => {
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
 		expect(res.derived.controls.length).toBeGreaterThan(0);
 		for (const c of res.derived.controls) expect(c.peak).toBeGreaterThan(0);
-		expect(msLevelStatus(res.state).text).toBe('Set up, ready to start');
+		expect(msLevelStatus(res.state).text).toBe('Set up, not started');
 		expect(typeof res.state.scaled_aborts).toBe('boolean');
 	});
 
@@ -191,7 +192,9 @@ describe('MIMO Shock goldens through the shell', () => {
 			expect(ev.topic).toBe(MIMO_SHOCK_TOPICS.pulse);
 			expectRow(ev.data.pulse);
 			const views = ev.data.views as (SpectrumView & { channel?: number })[];
-			for (const c of ev.data.pulse.controls) expect(views.some((v) => v.title === `Pulse ${c.channel}` && v.channel === c.channel)).toBe(true);
+			for (const c of ev.data.pulse.controls) expect(views.some((v) => v.title === `Control, channel ${c.channel}` && v.channel === c.channel)).toBe(true);
+			// what a window draws from it before its own first frame
+			expect(standIn('pulse', views)).toHaveLength(ev.data.pulse.controls.length);
 			expect(views.at(-1)?.title).toBe('Drives');
 			expect(views.at(-1)?.series.map((s) => s.name)).toEqual(ev.data.pulse.drives.map((d) => `Drive ${d.channel}`));
 		});

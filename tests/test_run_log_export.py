@@ -70,11 +70,12 @@ def test_the_text_lists_every_entry_with_its_time_author_and_place(log):
                         '2026-10-30 08:00:00 -06:00')
     assert lines[2] == '9 entries'
     assert lines[4:7] == [
-        '#1  2026-10-30 08:00:00 -06:00  AB (tester on bench)  log',
+        ("#1  2026-10-30 08:00:00 -06:00  who entered it not recorded, author 'AB' "
+         '(tester on bench)  log'),
         '    Clock check: offset_s: 1.5; recorder: rack',
         "    [recorders' clock 2026-10-30 08:00:01 -06:00]"]
-    assert ('#3  2026-10-30 08:05:00 -06:00  AB (tester on bench)  test 1 / '
-            'axis Z / run 2') in lines
+    assert ("#3  2026-10-30 08:05:00 -06:00  who entered it not recorded, author 'AB' "
+            '(tester on bench)  test 1 / axis Z / run 2') in lines
 
 
 def test_the_text_marks_a_corrected_entry_and_says_what_changed(log):
@@ -206,13 +207,15 @@ def test_the_machine_log_holds_the_trips_and_machine_events_corrected(log):
         'event': 'Abort or trip',
         'detail': 'stop: power loss; channel: 3; trip on rise',
         'test': '1', 'test_title': 'Random, Z', 'axis': 'Z', 'run': '2',
-        'author': 'AB', 'entry': '3', 'corrected': 'corrected'}
+        'author': 'AB', 'entry': '3', 'corrected': 'corrected',
+        'entered_by': 'who entered it not recorded'}
     assert events[3]['detail'] == 'setting: gain; value: 2.5; was: 2'
     assert events[3]['corrected'] == ''
     assert (events[4]['event'], events[4]['test'], events[4]['test_title']) \
         == ('Person in', '', '')
     assert events[5]['test_title'] == 'Shock'
-    assert [row[-2] for row in rows(export.machine_log_csv(log, test=1))[1:]
+    entry = export.MACHINE_COLUMNS.index('entry')
+    assert [row[entry] for row in rows(export.machine_log_csv(log, test=1))[1:]
             ] == ['2', '3', '6']
 
 

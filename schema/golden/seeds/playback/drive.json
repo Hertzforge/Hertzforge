@@ -1,0 +1,28 @@
+{
+  "format": "hertzforge-drive",
+  "version": 1,
+  "rate_hz": 2048.0,
+  "samples": 1024,
+  "channels": [
+    {
+      "name": "Drive",
+      "unit": "V",
+      "source": "object:Drive Record:record:1"
+    }
+  ],
+  "sha256": "73ce2b8f6d1369207871ac823c7779277218efe745ff8520e49767022cbcd758",
+  "source": {
+    "path": null,
+    "sha256": "0953a846822dcf3d9d25d88650004e70c704727d7efaf3c9ebcb36c87b1dad98",
+    "format": "project",
+    "selections": [
+      {
+        "signal": "object:Drive Record:record:1",
+        "name": "Drive"
+      }
+    ]
+  },
+  "fixes": [],
+  "tool": "hertzforge 0.1.54",
+  "created_utc": "2026-12-24T00:00:00Z"
+}

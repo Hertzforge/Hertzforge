@@ -256,7 +256,7 @@ function pulseView(channel: number, n: number, peak: number, durS: number, sign:
 		series.push({ name: 'Tolerance high', role: 'tolerance', x: t, y: hi }, { name: 'Tolerance low', role: 'tolerance', x: t, y: lo });
 	}
 	if (measured) series.push({ name: 'Measured', role: 'measured', x: t, y: meas });
-	return { view: 'spectrum', title: `Pulse ${channel}`, x: timeAxis, y: { label: 'Acceleration', unit: 'g', scale: 'linear' }, series, link: 'time', channel } as SpectrumView;
+	return { view: 'spectrum', title: `Control, channel ${channel}`, x: timeAxis, y: { label: 'Acceleration', unit: 'g', scale: 'linear' }, series, link: 'time', channel } as SpectrumView;
 }
 
 function srsView(channel: number, points: [number, number][], scale: number, tol: [number, number], errDb: number | null, f: [number, number]): SpectrumView {
@@ -843,13 +843,13 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 		const fmt = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? '' : String(round(v, d)));
 		switch (q) {
 			case 'pulse':
-				return views.filter((v) => /^Pulse /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
+				return views.filter((v) => /^Control, channel /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
 			case 'srs':
 				return views.filter((v) => /^SRS /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
 			case 'drives':
 				return views.filter((v) => (v as SpectrumView).title === 'Drives');
 			case 'verdicts':
-				return last ? [tableOf('Verdicts', ['Control', 'Passed', 'Failed on', 'Error (dB)', 'Over-test (dB)', 'Delay (ms)', 'Peak ratio'], last.controls.map((c) => [String(c.channel), c.passed ? 'pass' : 'fail', c.reasons.join(', '), fmt(c.error_db, 1), fmt(c.over_test_db), fmt(c.delay_s * 1000, 2), fmt(c.peak_ratio, 3)]))] : [];
+				return last ? [tableOf('Verdicts', ['Control', 'Passed', 'Failed on', 'Error against the target, rms (dB)', 'Over-test (dB)', 'Delay (ms)', 'Peak ratio'], last.controls.map((c) => [String(c.channel), c.passed ? 'pass' : 'fail', c.reasons.join(', '), fmt(c.error_db, 1), fmt(c.over_test_db), fmt(c.delay_s * 1000, 2), fmt(c.peak_ratio, 3)]))] : [];
 			case 'ladder':
 				return [tableOf('Ladder', ['Level (dB)', 'Fired', 'Passed', 'Now'], r.levels.map((l) => {
 					const at = r.rows.filter((x) => Math.abs(x.level_db - l) < 1e-9);

@@ -7,11 +7,12 @@
 	 * ends, how and why. Every number is the service's; shape and word carry each state, color only
 	 * follows.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import type { SrsState } from '$lib/protocol/srs';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
-	import { lastPulseWords, nextPulseWords, notchWords, pulseWords, srsLevelStatus, srsTripFacts, SRS_TRIP_WORDS, worstBandWords } from './srsWords';
+	import { lastPulseWords, nextPulseWords, notchWords, outsideAlarm, pulseWords, srsLevelStatus, srsTripFacts, SRS_TRIP_WORDS, worstBandWords } from './srsWords';
 
 	interface Props {
 		status: SrsState | null;
@@ -77,7 +78,7 @@
 		<dl class="nums" data-testid="srs-last-numbers">
 			<div><dt>Level</dt><dd class="num">{db(last.commanded_db)}</dd></div>
 			<div><dt>Drive</dt><dd class="num">{formatNumber(last.drive_vpk, 4)} V pk{#if last.limit_scale < 1}<span class="sub"> scaled to {formatNumber(last.limit_scale * 100, 3)}%</span>{/if}</dd></div>
-			<div><dt>Bands outside the alarm</dt><dd class="num">{last.alarm_bands ?? '-'}</dd></div>
+			<div><dt>Bands outside the alarm</dt><dd class="num">{outsideAlarm(last) ?? '-'}</dd></div>
 			<div><dt>Outside the abort</dt><dd class="num">{last.abort_bands ?? '-'}</dd></div>
 			<div><dt>Peak</dt><dd class="num">{n(last.peak_g, 4, 'g')}</dd></div>
 			<div><dt>Displacement</dt><dd class="num">{n(last.displacement_pk_pk_in, 4, 'in pk-pk')}</dd></div>
@@ -98,7 +99,7 @@
 		<dl class="nums sub-block" data-testid="srs-prediction">
 			<div class="wide"><dt>Predicted at full level</dt><dd class="num">{formatNumber(pred.drive_vpk, 4)} V pk drive; ceiling {formatNumber(pred.drive_vpk_ceiling, 4)}, abort {formatNumber(pred.drive_vpk_abort, 4)}</dd></div>
 			<div><dt>Response peak</dt><dd class="num">{formatNumber(pred.response_peak_g, 4)} g</dd></div>
-			<div><dt>Displacement</dt><dd class="num">{formatNumber(pred.displacement_pk_pk_in, 4)} in pk-pk</dd></div>
+			<div><dt>Displacement</dt><dd class="num">{readOut(pred.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 		</dl>
 	{/if}
 

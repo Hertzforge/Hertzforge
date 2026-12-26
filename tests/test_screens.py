@@ -102,6 +102,33 @@ def _ready():
 
 
 @pytest.mark.slow
+def test_a_step_waits_for_two_frames_to_be_drawn(monkeypatch):
+    from hertzforge import screens as module
+    from hertzforge.record import RecordError, _Chrome, find_chrome
+
+    try:
+        browser = _Chrome(find_chrome(), 640, 480)
+    except RecordError as error:
+        pytest.skip(str(error))
+    try:
+        # each frame a quarter of a second after it is asked for, as on a busy machine
+        browser.evaluate('window.drawn = 0; window.requestAnimationFrame = (then) => '
+                         'setTimeout(() => { window.drawn += 1; then(0); }, 250); 0')
+        window = object.__new__(Screens)
+        window._browser = browser
+        drawn = []
+        monkeypatch.setattr(module.time, 'sleep',
+                            lambda _s: drawn.append(browser.evaluate('window.drawn')))
+        window._settled()
+        assert drawn == [2]
+        with pytest.raises(RecordError, match='no such thing'):
+            browser.evaluate("Promise.reject(new Error('no such thing'))")
+    finally:
+        monkeypatch.undo()
+        browser.close()
+
+
+@pytest.mark.slow
 def test_a_reading_is_pictured_in_the_window_with_its_control_marked(tmp_path):
     _ready()
     with Screens(width=1024, height=700, scale=1) as screens:

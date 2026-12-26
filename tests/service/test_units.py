@@ -100,11 +100,11 @@ def test_a_time_history_names_each_channel_once():
 def test_a_geometry_declares_its_length_over_the_socket(validate):
     responses = asyncio.run(_exchange([
         ('project.import', {'path': str(PLATE / 'geometry.unv')}),
-        ('project.units', {'name': 'Geometry'}),
-        ('project.define_units', {'name': 'Geometry',
+        ('project.units', {'name': 'geometry'}),
+        ('project.define_units', {'name': 'geometry',
                                   'units': [{'side': 'object', 'key': 'length', 'unit': 'mm'}]}),
-        ('project.units', {'name': 'Geometry'}),
-        ('project.define_units', {'name': 'Geometry', 'units': []}),
+        ('project.units', {'name': 'geometry'}),
+        ('project.define_units', {'name': 'geometry', 'units': []}),
     ]))
     asked, defined, again, empty = (got[-1] for got in responses[1:])
     validate(asked['result'], 'projectUnitsResult')

@@ -62,6 +62,43 @@ def test_a_listed_name_is_found_however_it_is_written(tmp_path, text):
     assert found == ['notes.md: line 2 names a listed organization']
 
 
+#: put in when a test runs, so that this file names nobody's folder
+WHO = 'ada'
+
+
+@pytest.mark.parametrize('text', [
+    f'open /Users/{WHO}/notes.txt', f'open /home/{WHO}/notes.txt',
+    f'open C:\\Users\\{WHO}\\notes.txt', f'see ~/{WHO}_work/notes.txt'])
+def test_a_path_under_a_home_folder_is_found(tmp_path, text):
+    path = tmp_path / 'notes.py'
+    path.write_text(f'first line\n{text}\n', encoding='utf-8')
+    assert check_tree.check_paths([path], tmp_path) == [
+        "notes.py: line 2 names a path under a person's home folder"]
+
+
+@pytest.mark.parametrize('text', [
+    '/Users/someone/tests/bracket.csv', '/home/operator/run', '/Users/.../survey.hforge',
+    '/home/op/data', '~/Library/Logs/org.hertzforge.app/', '~/notes.txt', 'about 3 ~/s'])
+def test_an_example_path_passes(tmp_path, text):
+    path = tmp_path / 'notes.py'
+    path.write_text(text, encoding='utf-8')
+    assert check_tree.check_paths([path], tmp_path) == []
+
+
+def test_a_checkout_may_look_for_more(tmp_path):
+    """The file is optional, git does not track it, and a finding does not repeat what it has."""
+    path = tmp_path / 'notes.py'
+    path.write_text('as Teapot_Ledger says\n', encoding='utf-8')
+    assert check_tree.check_paths([path], tmp_path) == []
+    extra = tmp_path / check_tree.EXTRA_PATTERNS
+    extra.parent.mkdir()
+    extra.write_text('# made up\n\nTeapot_\\w+\n', encoding='utf-8')
+    assert check_tree.check_paths([path], tmp_path) == [
+        'notes.py: line 1 has a pattern of tools/extra_patterns.txt']
+    ignored = (check_tree.ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+    assert check_tree.EXTRA_PATTERNS in ignored
+
+
 def test_a_listed_name_in_a_path_is_found(tmp_path):
     path = tmp_path / 'quokka_foundry.py'
     path.write_text('x = 1\n', encoding='utf-8')

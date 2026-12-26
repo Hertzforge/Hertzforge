@@ -38,6 +38,14 @@ def _header(fp: IO[bytes]) -> tuple[tuple[int, ...], np.dtype]:
     return shape, dtype
 
 
+def _claimed(shape: tuple[int, ...], dtype: np.dtype, held: int, where: Any) -> None:
+    """ValueError where an array of numbers or text would be larger than what is stored of it,
+    before NumPy makes room for it. The values are stored as they are, after the header."""
+    claimed = math.prod(shape) * dtype.itemsize
+    if not dtype.hasobject and claimed > held:
+        raise ValueError(f'{where} is damaged: it claims {claimed:.3g} bytes and holds {held}')
+
+
 def npy_dtype(path: str | os.PathLike) -> np.dtype:
     """What a `.npy` declares it holds, from its header alone. Raises
     ValueError for a file that is not a NumPy file."""
@@ -49,11 +57,13 @@ def read_npy(path: str | os.PathLike) -> np.ndarray:
     """A `.npy` of plain data; ValueError for an array of objects, or for
     a file that is not a NumPy file."""
     try:
-        dtype = npy_dtype(path)
+        with open(path, 'rb') as fp:
+            shape, dtype = _header(fp)
     except ValueError:
         raise ValueError(f'{path} is not a NumPy file') from None
     if dtype.hasobject:
         raise _holds_objects(path)
+    _claimed(shape, dtype, os.path.getsize(path), path)
     return np.load(path, allow_pickle=False)
 
 
@@ -89,11 +99,12 @@ class PlainNpz:
         where = f'{self._path}: {name}'
         with self._open(name) as fp:
             try:
-                _shape, dtype = _header(fp)
+                shape, dtype = _header(fp)
             except ValueError:
                 raise ValueError(f'{where} is not a NumPy array') from None
         if dtype.hasobject:
             raise _holds_objects(where)
+        self._bounded(name, shape, dtype, where)
         return self._npz[name]
 
     def with_objects(self, name: str) -> np.ndarray:
@@ -106,7 +117,13 @@ class PlainNpz:
                 raise ValueError(f'{where} is not a NumPy array') from None
             if dtype.hasobject:
                 return _read_objects(fp, shape, dtype, where)
+        self._bounded(name, shape, dtype, where)
         return self._npz[name]
+
+    def _bounded(self, name: str, shape: tuple[int, ...], dtype: np.dtype, where: str) -> None:
+        names = self._npz.zip.namelist()
+        member = f'{name}.npy' if f'{name}.npy' in names else name
+        _claimed(shape, dtype, self._npz.zip.getinfo(member).file_size, where)
 
 
 # what numpy writes an array of objects as: an array is

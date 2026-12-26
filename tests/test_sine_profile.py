@@ -13,6 +13,8 @@ peak, the double amplitude moves the first crossover to 9.9 Hz.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -305,6 +307,21 @@ def test_the_tone_follows_the_profile_within_its_accuracy(law, kind):
     assert len(fine.frequency) > len(tone.frequency)
     err = fine.target(f)[:, 0] / profile.level(f) - 1.0
     assert np.nanmax(np.abs(err)) <= 0.001
+
+
+@pytest.mark.parametrize('law', ['log', 'linear'])
+@pytest.mark.parametrize('segment', [displacement(0.2, 'in', 'peak to peak'),
+                                     velocity(10.0, 'in/s')])
+def test_no_frequency_of_a_tone_is_further_off_than_its_accuracy(law, segment):
+    """Read finely, over bands whose breakpoints stand as far apart as the accuracy lets them."""
+    furthest = 0.0
+    for top in np.geomspace(10.0, 200.0, 400):
+        profile = SineProfile([dataclasses.replace(segment, start=5.0, end=float(top))])
+        f = np.geomspace(5.0, top, 20001)
+        tone = profile.tone('Up', 1.0, law=law)
+        furthest = max(furthest, float(np.max(np.abs(
+            tone.target(f)[:, 0] / profile.level(f) - 1.0))))
+    assert furthest <= ACCURACY * (1.0 + 1e-9)
 
 
 def test_a_constant_acceleration_needs_only_its_two_ends():

@@ -52,16 +52,20 @@ import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } fro
 import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { askAgainUnanswered } from './recheck.svelte';
-import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
-import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
+import { byField, configKey, sameKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
+import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit, withoutLimits } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
 import { toRefusal, type Refusal } from './words';
 import { StoredModel, type ModelHost } from './model/storedModel.svelte';
 import type { RandomModelStatus } from '$lib/protocol/mimo';
 import type { ChannelsApplyResult, ProjectChannelTable, ProjectSummary, RestoredTable, TableSource } from '$lib/protocol/types';
 import { fileSource, whatChanges } from './tableHome';
+import { headed, type SetupModule, type SetupOrigin } from './setupFiles/setupFile';
+import { keptOrigins } from './setupFiles/setupOrigin.svelte';
 
 const LEASE_KEY = 'hertzforge.acquire.lease';
+const SEED_CONTROLS_KEY = 'hertzforge.acquire.seedControls.v1';
+const SEED_TABLE_KEY = 'hertzforge.acquire.seedTable.v1';
 const SETUP_KEY = 'hertzforge.acquire.setup.v1';
 /** The key of the service setup the editor's draft started from (applied here, or read back). */
 const BASE_KEY = 'hertzforge.acquire.setup.base.v1';
@@ -281,6 +285,19 @@ export class AcquireState {
 	 * typed here.
 	 */
 	draftSource = $state.raw<TableSource | null>(null);
+	/**
+	 * A seed's channel table is applied and its seed not yet taken: the several-shaker drafts are
+	 * not fitted to the table until it is, so that Cancel leaves each as it was.
+	 */
+	draftsHeld = $state(false);
+	/** Why a run waits on a seed that is read, or read and not answered, in words; the setup on the screen is not the one asked for. */
+	seedAwaited = $state<string | null>(null);
+	/** The channels a seed made controls without abort limits, until limits are typed for them. */
+	seedControls = $state.raw<number[]>([]);
+	/** Where each test's draft came from, by test: its notes are marked from it as they are sent. */
+	origins = $state.raw<Partial<Record<SetupModule, SetupOrigin>>>({});
+	/** The table a seed last sent, until the operator applies a table: it waits for the review whatever it equals. */
+	private seedTable = $state.raw<ChannelRow[] | null>(null);
 	/** A table between the project and the service, shown before it is taken. */
 	homeReview = $state.raw<TableHomeReview | null>(null);
 	/** Why the last move between the project and the service did not happen, in the service's words. */
@@ -346,7 +363,7 @@ export class AcquireState {
 	/** The run whose setup is being read back, so one read is in flight per run. */
 	private heldReading: string | null = null;
 	/** The key of the setup the last dry run checked. */
-	private checkedKey: string | null = null;
+	checkedKey = $state<string | null>(null);
 
 	constructor(control: ServiceClient, options: AcquireOptions = {}) {
 		this.control = control;
@@ -360,6 +377,15 @@ export class AcquireState {
 		latestAcquire = this;
 		this.lease = read(this.sessionStore, LEASE_KEY);
 		this.setup = loadSetup(this.localStore);
+		this.origins = keptOrigins(this.localStore);
+		try {
+			const kept: unknown = JSON.parse(read(this.localStore, SEED_CONTROLS_KEY) ?? '[]');
+			if (Array.isArray(kept)) this.seedControls = kept.filter((c): c is number => typeof c === 'number');
+			const sent: unknown = JSON.parse(read(this.localStore, SEED_TABLE_KEY) ?? 'null');
+			if (Array.isArray(sent)) this.seedTable = sent as ChannelRow[];
+		} catch {
+			/* a cache that does not read is no cache */
+		}
 		this.baseKey = read(this.localStore, BASE_KEY) ?? configKey(toConfig(defaultSetup()));
 
 		this.agent = new AgentSeatFeed(control, {
@@ -399,7 +425,7 @@ export class AcquireState {
 			takesRecent: true,
 			storeWhy: null,
 			modeNote: null,
-			places: { source: 'on the Control & Limits tab', article: 'on the Profile & Schedule tab' },
+			places: { source: 'on the Control & Limits tab', article: 'on the Run Record tab' },
 			get status() {
 				return self.run;
 			},
@@ -528,8 +554,12 @@ export class AcquireState {
 
 	readonly findings = $derived(rowFindings(this.tableCheck ?? this.server?.report ?? null));
 
-	readonly config = $derived(toConfig(this.setup));
+	readonly config = $derived(headed(toConfig(this.setup), this.origins.random));
 	readonly setupKey = $derived(configKey(this.config));
+	/** The same, by the name every other test's store gives it. */
+	get key(): string {
+		return this.setupKey;
+	}
 	readonly local = $derived(localErrors(this.setup));
 
 	/** Setup findings by field: the editor's own and the service's dry run. */
@@ -1272,7 +1302,10 @@ export class AcquireState {
 		this.base = res.revision;
 		this.baseRows = rows;
 		this.server = { revision: res.revision, channels: rows, report: res.report };
-		if (!source) rememberApplied(rows);
+		if (!source) {
+			rememberApplied(rows);
+			this.keepSeedTable(null);
+		}
 		this.tableCheck = res.report;
 		this.tableChange = null;
 		this.appliedEnvironments = this.tableEnvironments;
@@ -1306,21 +1339,45 @@ export class AcquireState {
 		if (!t?.restored) return false;
 		const res = await this.act<ChannelsApplyResult>('Apply Restored Table', 'channels.apply', { revision: t.revision });
 		if (!res) {
-			if (this.refusal?.reason === 'stale_revision') await this.showServerChange();
+			if (this.refusal?.reason === 'stale_revision') {
+				await this.showServerChange();
+				// nobody pressed anything, and the newer table waits for its own review
+				if (auto) this.refusal = null;
+			}
 			return false;
 		}
 		this.server = { ...t, restored: undefined, report: res.report };
 		rememberApplied(t.channels);
+		this.keepSeedTable(null);
 		this.note = auto
 			? { tone: 'pass', text: `Channel table revision ${res.revision} applied by itself: it is the table last applied on this computer.` }
 			: { tone: 'pass', text: `Channel table revision ${res.revision} applied; runs may arm on it.` };
 		return true;
 	}
 
+	/** The table the service holds is the one a seed sent. */
+	get tableIsSeeds(): boolean {
+		return !!this.server && !!this.seedTable && sameRows(this.server.channels, this.seedTable);
+	}
+
+	/** The table last applied on this computer, or null. */
+	get lastApplied(): ChannelRow[] | null {
+		return recalledApplied();
+	}
+
+	/** After a seed not taken, the table it changed is on the service again: applied at once where it is the one last applied here, or left for its review. */
+	async settleTable(/** The table was the station's own, not an earlier seed's nobody had applied. */ own: boolean): Promise<boolean> {
+		if (own) this.keepSeedTable(null);
+		await this.showServerTable();
+		return !this.server?.restored || (await this.applyLastTableOnce());
+	}
+
 	/** Whether the service holds, restored, the very table this computer last applied. */
 	get restoredIsLastApplied(): boolean {
 		const t = this.server;
-		if (!t?.restored) return false;
+		if (!t?.restored || this.tableIsSeeds) return false;
+		// a seed at work sends tables of its own: one applied meanwhile would be refused as changed
+		if (this.busy || this.draftsHeld || this.seedAwaited) return false;
 		const last = recalledApplied();
 		return last !== null && sameRows(t.channels, last);
 	}
@@ -1331,8 +1388,8 @@ export class AcquireState {
 	/**
 	 * Apply a restored table by itself when it is the table this computer last applied, every value
 	 * the same (Kevin, 2026-12-13: applying it after every restart was "another annoyance"). Only
-	 * when this window holds control and no run is live. A table that differs in any value, or one
-	 * taken from a project or a file, still waits for the review.
+	 * when this window holds control and no run is live. A table that differs in any value, or one a
+	 * seed sent, still waits for the review.
 	 */
 	async applyLastTableOnce(): Promise<boolean> {
 		const t = this.server;
@@ -1340,6 +1397,43 @@ export class AcquireState {
 		if (this.autoAppliedRevision === t.revision) return false;
 		this.autoAppliedRevision = t.revision;
 		return this.applyRestored(true);
+	}
+
+	/** Why no several-shaker run arms yet: a control a seed put in the table has no abort limits. */
+	get limitsWait(): string | null {
+		const made = new Set([...this.seedControls, ...Object.values(this.origins).flatMap((o) => o.made_controls ?? [])]);
+		const bare = (this.server?.channels ?? []).filter((r) => made.has(r.index) && withoutLimits(r)).map((r) => r.index);
+		if (!bare.length) return null;
+		return `Type a measured-level abort for channel ${bare.join(', ')} in the channel table and apply it first: a seed made ${bare.length === 1 ? 'it a control' : 'them controls'}, and the seed never sets one. The abort band about the reference is another protection.`;
+	}
+
+	/** Keep which channels a seed made controls, across a reload. */
+	keepSeedControls(channels: number[]): void {
+		this.seedControls = channels;
+		write(this.localStore, SEED_CONTROLS_KEY, channels.length ? JSON.stringify(channels) : null);
+	}
+
+	private keepSeedTable(rows: ChannelRow[] | null): void {
+		this.seedTable = rows;
+		write(this.localStore, SEED_TABLE_KEY, rows && JSON.stringify(rows));
+	}
+
+	/**
+	 * Send `rows`, which a seed asked for, as this station's table: the request a project's table is
+	 * sent with (`takeProjectTable`), so the service holds it restored until the operator reviews and
+	 * applies it, and it is not remembered as a table applied here. The draft of the table is put
+	 * back when it is refused.
+	 */
+	async applySeededTable(rows: ChannelRow[], name: string): Promise<boolean> {
+		this.rows = structuredClone(rows);
+		this.draftSource = { kind: 'project', name };
+		const was = this.seedTable;
+		// before it is sent: the service's word that it holds the table can come ahead of its answer
+		this.keepSeedTable(rows);
+		if (await this.applyTable()) return true;
+		this.keepSeedTable(was);
+		this.discardTable();
+		return false;
 	}
 
 	// ---- the project as the table's home ---------------------------------------------------
@@ -1621,8 +1715,11 @@ export class AcquireState {
 		}
 		// An answer about a run that has since been replaced: that run's own read follows.
 		if (run && run.run_id !== r.run_id) return;
-		const draft = fromConfig(r.config);
-		const key = configKey(toConfig(draft));
+		let draft = fromConfig(r.config);
+		let key = configKey(toConfig(draft));
+		// a number read back one last digit off is the number that was sent: the editor's own stands
+		if (this.held?.runId === r.run_id && sameKey(this.held.key, key)) ({ draft, key } = this.held);
+		else if (sameKey(this.setupKey, key)) [draft, key] = [$state.snapshot(this.setup) as SetupDraft, this.setupKey];
 		this.held = { runId: r.run_id, config: r.config, derived: r.derived, views: r.views, draft, key };
 		if (key === this.setupKey) {
 			this.setBase(key);

@@ -10,7 +10,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
 	import { MAX_OVERLAY } from './srsLayout';
-	import { pulseNumber, SRS_LAW_FAULT_WORDS } from './srsWords';
+	import { outsideAlarm, pulseNumber, SRS_LAW_FAULT_WORDS } from './srsWords';
 
 	interface Props {
 		pulses: SrsPulseRow[];
@@ -64,7 +64,7 @@
 							<td class="num r">{n(p.drive_vpk, 4, ' V pk')}{#if p.limit_scale < 1}<span class="sub"> scaled</span>{/if}</td>
 							<td class="num r">{n(p.worst_band_hz, 4, ' Hz')}</td>
 							<td class="num r">{worst(p)}</td>
-							<td class="num r">{p.alarm_bands === null ? '-' : `${p.alarm_bands}, ${p.abort_bands ?? '-'}`}</td>
+							<td class="num r">{p.alarm_bands === null ? '-' : `${outsideAlarm(p)}, ${p.abort_bands ?? '-'}`}</td>
 							<td>{#if p.passed === null}-{:else}<span class="res"><StatusMark status={p.passed ? 'pass' : 'fail'} word={false} />{p.passed ? 'Pass' : 'Fail'}</span>{/if}</td>
 							<td class="num r">{n(p.peak_g, 4, ' g')}</td>
 							{#if limited}<td class="num r">{p.limited_components ?? '-'}</td>{/if}

@@ -2416,6 +2416,7 @@ mod tests {
         let mut c = cfg();
         let mut control = crate::law::ClassicalControl::new(c.fs_hz, ceiling, abort);
         control.sysid.duration_s = 2.0;
+        control.sysid.nfft = 2048;
         c.control = Some(control);
         c.schedule.advance = hertzforge_shock_common::LadderAdvance::OnPass;
         c

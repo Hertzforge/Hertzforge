@@ -102,7 +102,7 @@ async function screen(answers: Record<string, () => unknown> = {}) {
 	acq.baseRows = JSON.parse(JSON.stringify(acq.rows)) as ChannelRow[];
 	ensureSettings(acq.rows, mimo.setup);
 	mimo.setup.reference.method = 'field';
-	mimo.openedReference = { kind: 'file', path: '/data/ref', sha256: 'd'.repeat(64) };
+	mimo.openSetup(mimo.setup, { kind: 'file', path: '/data/ref', sha256: 'd'.repeat(64) });
 	mimo.held = { runId: 'm-0003', key: mimo.key };
 	mimo.status = status({});
 	const on = (s: Partial<MimoStatus>) => (mimo as unknown as { onStatus(s: MimoStatus): void }).onStatus({ ...mimo.status!, ...s });

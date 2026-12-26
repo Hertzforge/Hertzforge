@@ -87,15 +87,15 @@ class ChannelHealth:
             One or two sentences.
         """
         if self.empty:
-            return f'{label} holds no values: all {self.samples} samples are missing'
+            return f'{label} holds no values: all {self.samples:,} samples are missing'
         said = []
         if self.missing:
-            where = f'sample {self.first_missing + 1}'
+            where = f'sample {self.first_missing + 1:,}'
             if abscissa is not None:
                 where += f', {float(np.asarray(abscissa)[self.first_missing]):g} s'
-            said.append(f'{label} has {self.missing} missing sample'
-                        f'{"s" * (self.missing != 1)} of {self.samples} '
-                        f'(the first at {where}), kept as NaN')
+            said.append(f'{label} has {self.missing:,} missing sample'
+                        f'{"s" * (self.missing != 1)} of {self.samples:,} '
+                        f'(the first at {where}), kept as missing')
         if self.dead:
             value = f'{self.constant:g}' + (f' {unit}' if unit else '')
             said.append(f'{label} is constant at {value} over every present '

@@ -790,6 +790,13 @@ class SignalSettings:
     force: float | None = None
     moving_mass: float | None = None
     body_mass: float | None = None
+    #: an SRS synthesis: the effective duration to hold as well (TE, in
+    #: seconds), the shares of it allowed and the crest factor it is read
+    #: at (`core.shock_synthesis.synthesize`); None holds none, and the
+    #: other two are then not read
+    held_duration: float | None = None
+    duration_range: tuple[float, float] = (0.8, 1.2)
+    crest: float = 3.0
 
     def rating(self) -> Any:
         """The shaker's shock ratings these settings give, as a
@@ -802,12 +809,25 @@ class SignalSettings:
                                for name in ('force', 'stroke', 'velocity',
                                             'moving_mass', 'body_mass')})
 
+    def held(self) -> dict[str, Any]:
+        """The duration an SRS synthesis is to hold, as
+        `core.shock_synthesis.synthesize` takes it; nothing when none is."""
+        if self.held_duration is None:
+            return {}
+        return {'duration': self.held_duration, 'crest': self.crest,
+                'duration_range': self.duration_range}
+
     def to_dict(self) -> dict[str, Any]:
         """The settings as plain values, for a recipe or a file."""
         out = asdict(self)
         out['band'] = list(self.band)
         if self.dofs is not None:
             out['dofs'] = list(self.dofs)
+        out['duration_range'] = list(self.duration_range)
+        if self.held_duration is None:
+            # not read, and a recipe without them is as it was before them
+            for name in ('held_duration', 'duration_range', 'crest'):
+                del out[name]
         return out
 
     @classmethod
@@ -822,6 +842,8 @@ class SignalSettings:
             kept['band'] = tuple(float(v) for v in kept['band'])
         if kept.get('dofs') is not None:
             kept['dofs'] = tuple(kept['dofs'])
+        if 'duration_range' in kept:
+            kept['duration_range'] = tuple(float(v) for v in kept['duration_range'])
         return cls(**kept)
 
     def describe(self) -> str:
@@ -969,7 +991,8 @@ def generate(source: Any, settings: SignalSettings, *,
 
         return synthesize(source, sample_rate=s.sample_rate,
                           rating=s.rating(), half_cycles=s.half_cycles,
-                          dofs=s.dofs, progress=progress).history
+                          dofs=s.dofs, progress=progress,
+                          **s.held()).history
     spectrum, dofs = source, s.dofs
     if isinstance(source, ChannelTable):
         dofs, quantity, factors = _references(source, s.dofs)

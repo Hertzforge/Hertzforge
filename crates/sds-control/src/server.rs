@@ -638,6 +638,16 @@ struct SimSlot {
     started: u64,
 }
 
+/// The one live thing of its own that a check for live runs leaves out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    Nothing,
+    /// The sensor calibration whose own review asks.
+    SensorCalibration,
+    /// The Mixed Mode run whose own Start asks, armed.
+    Mixed,
+}
+
 struct Inner {
     session: Session,
     stations: Stations,
@@ -900,12 +910,12 @@ impl Inner {
     }
 
     fn run_active(&self) -> Result<(), MethodError> {
-        self.run_active_beside(false)
+        self.run_active_beside(Beside::Nothing)
     }
 
-    /// [`Inner::run_active`], leaving out the sensor calibration when
-    /// `beside_sensor`: the run a sensor calibration's own review asks about.
-    fn run_active_beside(&self, beside_sensor: bool) -> Result<(), MethodError> {
+    /// [`Inner::run_active`], leaving out `beside`: the run that asks. Everything
+    /// else live still refuses.
+    fn run_active_beside(&self, beside: Beside) -> Result<(), MethodError> {
         if let Some(r) = &self.random {
             let v = r.view();
             if v.state.is_live() {
@@ -1029,7 +1039,7 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.mixed {
+        if let Some(s) = self.mixed.as_ref().filter(|_| beside != Beside::Mixed) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -1133,7 +1143,11 @@ impl Inner {
                 .with_detail(json!({"run_id": c.id})));
             }
         }
-        if let Some(c) = self.sensor_calibration.as_ref().filter(|_| !beside_sensor) {
+        if let Some(c) = self
+            .sensor_calibration
+            .as_ref()
+            .filter(|_| beside != Beside::SensorCalibration)
+        {
             let phase = c.phase();
             if phase.is_live() {
                 return Err(MethodError::named(
@@ -2863,6 +2877,10 @@ impl Service {
                 self.random_configure(conn, params).await
             }
             "random.config" => Ok(self.random_config().await),
+            "mimo_random.setup" => {
+                MethodError::only_params(params, &["setup", "dry_run"])?;
+                self.mimo_setup(conn, params).await
+            }
             "mimo_random.reference.build_breakpoints"
             | "mimo_random.reference.validate"
             | "mimo_random.reference.import" => self.mimo_reference(method, params).await,
@@ -3106,10 +3124,6 @@ impl Service {
             | "twr.model.check"
             | "twr.model.acknowledge" => self.model_verb(conn, Module::Twr, method, params).await,
 
-            "mimo_random.setup" => {
-                MethodError::only_params(params, &["setup", "dry_run"])?;
-                self.mimo_setup(conn, params).await
-            }
             "mimo_random.validate" => {
                 MethodError::only_params(params, &["setup"])?;
                 self.mimo_validate(params).await
@@ -5025,5 +5039,167 @@ mod tests {
             live.to_message(7, |f| f == Feed::Mimo).is_some(),
             "a MIMO subscription leaves random.live alone"
         );
+    }
+
+    /// `method`'s answer on `conn`.
+    async fn ask(
+        svc: &Arc<Service>,
+        conn: &Conn,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, MethodError> {
+        let params = params.as_object().unwrap().clone();
+        svc.call(conn, method, &params).await.map(|(v, _)| v)
+    }
+
+    fn golden_config(name: &str) -> Value {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/golden")
+            .join(name);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        v["params"]["config"].clone()
+    }
+
+    /// Mixed Mode's Start from its own armed state looks past its own run alone: a
+    /// module's run, a station calibration and a sensor calibration each refuse it.
+    /// None of them can go live beside an armed run (each one's own entry refuses,
+    /// checked first), so the armed run is put aside while the other goes live.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn mixed_modes_start_after_its_arm_is_refused_beside_anything_else_live() {
+        let dir = std::env::temp_dir().join(format!(
+            "sds-control-mixed-guard-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let svc = Service::with_options(ServiceOptions {
+            scanner: Arc::new(station::FixedScanner(Ok(Vec::new()))),
+            data_root: dir.clone(),
+            sim_speed: 0.0,
+            ..ServiceOptions::default()
+        });
+        let conn = svc.connect("test".into());
+        let ok = |method: &'static str, params: Value| {
+            let (svc, conn) = (&svc, &conn);
+            async move {
+                ask(svc, conn, method, params)
+                    .await
+                    .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+            }
+        };
+        ok("session.claim", json!({"name": "Shell"})).await;
+        ok("station.select", json!({"kind": "sim"})).await;
+        let row = |index: u32, role: &str, units: &str| {
+            json!({
+                "index": index, "enabled": true, "description": role, "role": role,
+                "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+                "units": units, "sensitivity_mv_per_eu": 100, "range_max": 10,
+                "polarity": "positive", "control_group": null,
+                "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+            })
+        };
+        let rev = ok("channels.get", json!({})).await["revision"].clone();
+        let rows = [
+            row(1, "control", "g"),
+            row(2, "drive", "V"),
+            row(3, "monitor", "g"),
+        ];
+        ok("channels.set", json!({"revision": rev, "channels": rows})).await;
+
+        let mut random = golden_config("request_random_configure.json");
+        random["limits"] = json!([]);
+        ok("random.configure", json!({"config": random})).await;
+        ok("calibrate.configure", json!({"mode": "quick_check"})).await;
+        ok(
+            "calibrate.sensor.configure",
+            json!({
+                "mode": "sensor_check",
+                "operator": "Operator",
+                "ambient_c": 22.0,
+                "shaker": "simulated shaker",
+                "sensor": {"make": "Generic", "model": "Generic 100 mV/g IEPE", "serial": "T-1",
+                           "interface": "iepe", "spec": "Generic 100 mV/g IEPE"},
+                "reference": {
+                    "make": "Generic", "model": "Generic 10 mV/g IEPE", "serial": "R-1",
+                    "reference_class": "reference_standard", "certificate": "C-1",
+                    "calibrated_on": "2026-06-01", "due_on": "2027-06-01",
+                    "sensitivity": [{"hz": 80.0, "mv_per_g": 10.0, "phase_deg": 0.0},
+                                    {"hz": 160.0, "mv_per_g": 10.0, "phase_deg": 0.0},
+                                    {"hz": 1000.0, "mv_per_g": 10.0, "phase_deg": 0.0}],
+                    "uncertainty": {"pct": 0.5, "distribution": {"kind": "normal", "k": 2.0}},
+                    "spec": "Generic 10 mV/g IEPE"
+                },
+                "mounting": {"arrangement": "stacked_on_reference", "torque_nm": 2.0,
+                             "adapter": "10-32 stud",
+                             "relative_motion_statement": "the sensor is on the reference"},
+                "station": {"drive_limit_v": 5.0},
+                "options": {"channel_swap": true, "remounts": 0, "blocks": 4},
+                "settings": {"band_hz": [80.0, 1000.0], "side_motion_pct": 1.0,
+                             "swap_residual_pct": 0.1}
+            }),
+        )
+        .await;
+        let statements =
+            ok("calibrate.sensor.state", json!({})).await["waiting"]["statements"].clone();
+
+        let mut mixed = golden_config("request_mixed_configure.json");
+        mixed["acquisition"]["fs_hz"] = json!(16384);
+        mixed["acquisition"]["n_pts"] = json!(32768);
+        ok("mixed.configure", json!({"config": mixed})).await;
+        let armed = ok("mixed.arm", json!({})).await["run_id"].clone();
+        assert!(armed.is_string(), "{armed}");
+        for (live, params, end, prefix) in [
+            ("random.arm", json!({}), "random.stop", "r-"),
+            (
+                "calibrate.start",
+                json!({}),
+                "calibrate.abort",
+                "calibrate-0",
+            ),
+            (
+                "calibrate.sensor.acknowledge",
+                json!({"statements": statements}),
+                "calibrate.sensor.abort",
+                "calibrate-sensor-",
+            ),
+        ] {
+            let refused = |e: MethodError| {
+                assert_eq!(e.reason, Some("run_active"), "{live}: {e:?}");
+                e.detail.unwrap()["run_id"].as_str().unwrap().to_owned()
+            };
+            let by = refused(ask(&svc, &conn, live, params.clone()).await.unwrap_err());
+            assert_eq!(json!(by), armed, "{live} beside the armed run");
+            let aside = svc.inner.lock().await.mixed.take();
+            ok(live, params).await;
+            svc.inner.lock().await.mixed = aside;
+            let by = refused(
+                ask(&svc, &conn, "mixed.start", json!({}))
+                    .await
+                    .unwrap_err(),
+            );
+            assert!(by.starts_with(prefix), "{live}: refused by {by}");
+            ok(end, json!({})).await;
+            // The armed run is looked at before a calibration, so the wait leaves it
+            // out: otherwise it ends at once, with the calibration still ending.
+            let t0 = Instant::now();
+            while svc
+                .inner
+                .lock()
+                .await
+                .run_active_beside(Beside::Mixed)
+                .is_err()
+            {
+                assert!(t0.elapsed() < Duration::from_secs(20), "{live} did not end");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        // Nothing else live: the armed run starts.
+        let s = ok("mixed.start", json!({})).await;
+        assert_eq!(s["state"], "running", "{s}");
+        assert_eq!(s["run_id"], armed, "{s}");
+        ok("mixed.abort", json!({})).await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,11 +4,11 @@
 	import FileBar from '$lib/project/FileBar.svelte';
 	import { hasFileMenu } from '$lib/project/files';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
 	import { db } from '$lib/acquire/words';
 	import { runLevel, runState } from '$lib/app/liveRun';
+	import { unitsLong, unitsSaid } from '$lib/app/unitNames';
 	import SeriesMark from '$lib/acquire/series/SeriesMark.svelte';
 	import { STATE_WORDS as SERIES_STATE_WORDS, STOP_WORDS } from '$lib/acquire/series/seriesWords';
 	import Icon from './Icon.svelte';
@@ -60,7 +60,7 @@
 		</svg>
 		<span class="name">Hertzforge</span>
 		<span class="sep" aria-hidden="true">/</span>
-		<span class="ws">{workspaceInfo(app.workspace).title}</span>
+		<span class="ws">{app.info.title}</span>
 	</div>
 
 	<button class="trigger" data-testid="palette-trigger" onclick={() => (app.paletteOpen = true)} aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}>
@@ -70,6 +70,7 @@
 	</button>
 
 	<div class="right">
+		{#if app.project.summary?.modified}<span class="unsaved" data-testid="unsaved" title="{app.project.summary.title} has changes that are not saved">Unsaved</span>{/if}
 		{#if !hasFileMenu()}<FileBar {app} />{/if}
 		{#if app.config.mock}
 			<span class="mock" data-testid="mock-indicator" title="In-process mock services with synthetic data. Remove ?mock=1 to use the real services.">
@@ -96,10 +97,13 @@
 			</span>
 		{/if}
 		{#if app.units.systems.length}
-			<select class="field units" data-testid="unit-system" aria-label="Display units" title="Display units: every plot and reading is drawn in them"
+			<select class="field units" data-testid="unit-system" aria-label="Display units" title="Display units, now {unitsLong(app.units.name ?? '')}. Plots, readings and forms of the analysis workspaces are in them, and so are the masses of a test's setup. A test's levels stay in the units of its channels, as the channel table states them."
 				value={app.units.name} onchange={(e) => app.units.choose(e.currentTarget.value)}>
-				{#each app.units.systems as name (name)}<option value={name}>{name}</option>{/each}
+				{#each app.units.systems as name (name)}<option value={name} title={unitsLong(name)}>{unitsSaid(name)}</option>{/each}
 			</select>
+		{/if}
+		{#if app.person.asked}
+			<button class="btn ghost sm who" data-testid="station-who" title="At the station: {app.person.words}. Click to change." aria-label="At the station: {app.person.words}. Change" onclick={() => (app.person.changing = true)}>{app.person.words}</button>
 		{/if}
 		<button class="btn ghost sm" class:on={app.runLog.shown} data-testid="runlog-toggle" aria-pressed={app.runLog.shown} onclick={() => app.runLog.toggle()}
 			title="The run log, written while a test runs, beside any workspace">Run Log</button>
@@ -126,7 +130,7 @@
 	}
 
 	.topbar {
-		/* The workspace's name gives way first, then the names in the pills; the search keeps a width it can be read at. */
+		/* The workspace's name gives way first, then the names in the pills; the search gives way before anything is drawn over it. */
 		display: flex;
 		min-width: 0;
 		align-items: center;
@@ -147,6 +151,10 @@
 		white-space: nowrap;
 	}
 
+	.mark {
+		flex: none;
+	}
+
 	.name {
 		font-weight: 760;
 		letter-spacing: 0.06em;
@@ -165,7 +173,8 @@
 	}
 
 	.trigger {
-		flex: 1000 0 170px;
+		flex: 1000 1000 170px;
+		min-width: 36px;
 		max-width: 400px;
 		display: flex;
 		align-items: center;
@@ -220,6 +229,22 @@
 		justify-content: flex-end;
 		gap: var(--sp-2);
 		min-width: 0;
+	}
+
+	.unsaved {
+		padding: 1px 6px;
+		color: var(--text-2);
+		font-size: var(--text-2xs);
+		border: 1px solid var(--line-3);
+		border-radius: var(--radius-sm);
+	}
+
+	.who {
+		display: block;
+		max-width: 110px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.mock {
@@ -349,6 +374,21 @@
 		}
 	}
 
+	/* the file buttons, the units and the person keep their words, so a connection that is up keeps its mark alone */
+	@media (max-width: 1350px) {
+		.right :global(.pill.open .word),
+		.keys {
+			display: none;
+		}
+	}
+
+	/* the product's name is gone here (below): its room is the search's */
+	@media (max-width: 1180px) {
+		.brand {
+			min-width: 60px;
+		}
+	}
+
 	@media (max-width: 1020px) {
 		.brand,
 		.pills .brand {
@@ -369,9 +409,28 @@
 			justify-content: center;
 			padding: 0;
 		}
+
+		/* the right side gives way, or its last button is past the edge: the units keep their words,
+		   whose end tells one from another, and a service that answers is its name and its mark */
+		.right {
+			gap: 4px;
+		}
+
+		.who {
+			max-width: 64px;
+		}
 	}
 
+	/* the name of the window's own workspace is on the rail: the product's name keeps its room */
 	@media (max-width: 1180px) {
+		.sep,
+		.ws,
+		/* its mark stays: with a project unsaved the name would push the theme button past the edge */
+		.name,
+		.keys {
+			display: none;
+		}
+
 		.pills .units,
 		.themebtn span,
 		.mock {

@@ -45,7 +45,7 @@
 				<h3>Delay Held at Each Control</h3>
 				<div class="aq-fields">
 					{#each d.controls as c, i (c)}
-						<NumberField id="ms-delay-{c}" label="Control {c}" unit="ms" step={0.1} min={0} max={100} bind:value={d.timing.delays_ms[i]} errors={errs(`timing.delays_ms.${i}`)} disabled={locked} testid="ms-delay-{c}" />
+						<NumberField id="ms-delay-{c}" label="Control {ms.names.of(c)}" unit="ms" step={0.1} min={0} max={100} bind:value={d.timing.delays_ms[i]} errors={errs(`timing.delays_ms.${i}`)} disabled={locked} testid="ms-delay-{c}" />
 					{/each}
 				</div>
 				<Findings items={errs('timing.delays_ms').map((message) => ({ level: 'error' as const, message }))} />

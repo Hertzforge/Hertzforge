@@ -87,6 +87,7 @@ import numpy as np
 
 from ..units import UNKNOWN
 from .limit_words import pair_word
+from .ranges import low_to_high
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..units import UnitSystem
@@ -193,7 +194,7 @@ def _level(value: float, dimension: str, us: UnitSystem | None) -> str:
 
 def _band(low: float, high: float) -> str:
     return (f'at {low:.4g} Hz' if low == high
-            else f'from {low:.4g} to {high:.4g} Hz')
+            else f'from {low_to_high(low, high):.4g} Hz')
 
 
 @dataclass(frozen=True)

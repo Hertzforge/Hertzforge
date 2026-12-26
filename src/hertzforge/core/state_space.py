@@ -55,6 +55,7 @@ from numpy.typing import ArrayLike
 from ..units import SI, UnitSystem, si_factor
 from .channel_table import ChannelTable
 from .shapes import ShapeSet, _split_sign
+from .wording import count_of
 
 #: the channel types a mode can be read as, and the power of iω each is
 #: the displacement multiplied by
@@ -92,14 +93,14 @@ class StateSpaceModel:
 
     def summary(self) -> str:
         """One line on what the model holds, for a status line."""
-        said = (f'{len(self.mode_frequency)} modes, '
-                f'{len(self.input_dof)} inputs, '
-                f'{len(self.channel_dof)} channels')
+        said = (f'{count_of(len(self.mode_frequency), "mode")}, '
+                f'{count_of(len(self.input_dof), "input")}, '
+                f'{count_of(len(self.channel_dof), "channel")}')
         if self.lifted:
-            said += (f'; {self.lifted} mode{"s" * (self.lifted != 1)} '
+            said += (f'; {count_of(self.lifted, "mode")} '
                      f'moved up to {self.mode_frequency.min():.4g} Hz')
         if self.dropped:
-            said += (f'; {self.dropped} mode{"s" * (self.dropped != 1)} '
+            said += (f'; {count_of(self.dropped, "mode")} '
                      'above the maximum frequency left out')
         units = ', '.join(dict.fromkeys(self.channel_unit))
         return f'{said}; written in {units}'

@@ -95,6 +95,25 @@ def register_exporter(name: str, description: str, suffix: str,
     _EXPORTERS.append(Exporter(name, description, suffix, handles, save))
 
 
+#: the formats whose files keep the comment of each record
+KEEP_COMMENTS = ('matlab', 'escdf', 'adf_functions', 'adf_time')
+
+
+def kept_in(obj: Any) -> str:
+    """The general formats that keep the comments of this object's records, in words; '' for an
+    object with none, or that neither takes."""
+    names = {each.name for each in exporters(obj)} if hasattr(obj, 'comment') else set()
+    return ' or '.join(said for name, said in (
+        ('matlab', 'a MATLAB (.mat) file'), ('escdf', 'an ESCDF (.h5) file')) if name in names)
+
+
+def keeps_comments(obj: Any, path: str, format: str | None = None) -> bool:
+    """Whether the file `export_file` would write of this object keeps its records' comments."""
+    if format is None:
+        format = next((e.name for e in exporters(obj) if path.endswith(e.suffix)), None)
+    return format in KEEP_COMMENTS and hasattr(obj, 'comment')
+
+
 def exporters(obj: Any = None) -> list[Exporter]:
     """Every exporter in registration order, or only those that can
     write `obj` when it is given."""
@@ -215,6 +234,8 @@ def export_file(obj: Any, path: str | os.PathLike, format: str | None = None,
     -------
     None
     """
+    from .atomic import asked_first
+
     # `~` is the writer's to expand too, or a file lands in a folder
     # named for a tilde (the import's own courtesy, 2026-09-20)
     path = os.path.expanduser(str(path))
@@ -227,6 +248,7 @@ def export_file(obj: Any, path: str | os.PathLike, format: str | None = None,
                         f'{exporter.name} cannot write {type(obj).__name__}; '
                         f'it takes {[e.name for e in available]}')
                 _refuse_modal(exporter, obj)
+                asked_first(path)
                 return exporter.save(obj, path, unit_system=unit_system,
                                      **kwargs)
         raise ValueError(f'No exporter named {format!r}; '
@@ -234,6 +256,7 @@ def export_file(obj: Any, path: str | os.PathLike, format: str | None = None,
     for exporter in available:
         if path.endswith(exporter.suffix):
             _refuse_modal(exporter, obj)
+            asked_first(path)
             return exporter.save(obj, path, unit_system=unit_system,
                                  **kwargs)
     raise ValueError(

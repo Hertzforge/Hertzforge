@@ -6,7 +6,7 @@
  */
 
 import type { MimoShockFailReason, MimoShockPulseRow } from '$lib/protocol/mimoShock';
-import { FAIL_WORDS, signedDb } from './msWords';
+import { errorSaid, FAIL_WORDS, type SrsTolerance } from './msWords';
 
 export interface GridCell {
 	pulse: number;
@@ -39,7 +39,7 @@ export interface VerdictGrid {
 
 export const GRID_COLUMNS = 24;
 
-export function verdictGrid(rows: readonly MimoShockPulseRow[], controls: readonly number[], max = GRID_COLUMNS): VerdictGrid {
+export function verdictGrid(rows: readonly MimoShockPulseRow[], controls: readonly number[], max = GRID_COLUMNS, tolerance: SrsTolerance | null = null): VerdictGrid {
 	const shown = rows.slice(Math.max(0, rows.length - max));
 	const chans = controls.length ? [...controls] : [...new Set(rows.flatMap((r) => r.controls.map((c) => c.channel)))];
 	const cells = chans.map((ch) =>
@@ -47,6 +47,7 @@ export function verdictGrid(rows: readonly MimoShockPulseRow[], controls: readon
 			const c = r.controls.find((x) => x.channel === ch);
 			if (!c) return null;
 			const scaledOver = c.scaled_margin_db > 0;
+			const error = errorSaid(c, tolerance);
 			const why = c.reasons.map((x) => FAIL_WORDS[x]?.word ?? x).join(', ');
 			return {
 				pulse: r.index,
@@ -55,7 +56,7 @@ export function verdictGrid(rows: readonly MimoShockPulseRow[], controls: readon
 				reasons: [...c.reasons],
 				over_test_db: c.over_test_db,
 				text: c.passed ? 'Pass' : c.reasons.map((x) => FAIL_WORDS[x]?.short ?? x).join(' ') || 'Fail',
-				label: `Control ${ch}, pulse ${r.index + 1}: ${c.passed ? 'pass' : `fail${why ? ` (${why})` : ''}`}, ${signedDb(c.over_test_db)}${scaledOver ? ', over its scaled abort line' : ''}`,
+				label: `Control ${ch}, pulse ${r.index + 1}: ${c.passed ? 'pass' : `fail${why ? ` (${why})` : ''}`}, ${error.value}${/limit/.test(error.said) ? `, ${error.said.charAt(0).toLowerCase()}${error.said.slice(1)}` : ''}${scaledOver ? ', over its scaled abort line' : ''}`,
 				scaledOver
 			};
 		})

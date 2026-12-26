@@ -81,7 +81,7 @@ def test_export_writes_in_the_connections_system(tmp_path):
         ('units.system', {}),
         ('project.import', {'path': str(PLATE / 'geometry.unv'), 'units': {'length_unit': 'mm'}}),
         ('op.run', {'op': 'project.save_as', 'params': {
-            'object': 'Geometry', 'format': 'unv', 'path': str(path)}}),
+            'object': 'geometry', 'format': 'unv', 'path': str(path)}}),
     ]))
     rows = {r['label']: r for r in responses[-1][-1]['result']['views'][0]['rows']}
     assert rows['Units']['value'] == 'in-slinch-lbf-s'

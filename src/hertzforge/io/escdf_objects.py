@@ -47,12 +47,15 @@ spell them, and either '^' or '**' is read.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import getpass
 import io
 import json
 import os
+import re
 import warnings
+from collections.abc import Callable
 from typing import Any
 
 import h5py
@@ -78,8 +81,11 @@ from ..core.report import Report
 from ..core.shapes import ShapeSet
 from ..core.sine import SineLevelSet, SineSweepSpecification
 from ..project import Project
+from ..units import UnitError
 from . import escdf, native
+from .apart import check_bytes, open_hdf5
 from .notes import ImportNote
+from .refusals import words
 
 # What the standard has no field for goes into the attachments every group
 # has (Brandon, 2026-09-30: nothing that would make their reader fail).
@@ -326,6 +332,35 @@ def _channel_table_dataset(name: str, table: ChannelTable) -> escdf.Dataset:
     return escdf.Dataset(name, 'channel_table', name, values)
 
 
+#: what the standard takes as a channel: a node and, where it has one, a direction
+_CHANNEL = re.compile(r'^\d+(R?[XYZ]{1,2}[+-])?$')
+
+
+def _has_channels(data: DataArray) -> bool:
+    """Whether the standard can name every channel of `data`: a drive or a limit
+    that is of no node has no form there."""
+    dofs = [*data.response_dof, *(data.reference_dof if data.reference_dof is not None else ())]
+    return all(_CHANNEL.match(str(dof)) for dof in dofs)
+
+
+def _written_record(data: DataArray, i: int) -> tuple[np.ndarray, str | None, str | None]:
+    """Record `i` in its own declared unit, with that unit and the reference's.
+    A density declared as one, `(m/s**2)**2/Hz`, is of the quantity in it; a
+    unit nothing can be worked out from leaves the record as stored, its unit
+    blank."""
+    unit = data.ordinate_unit[i]
+    reference = (data.reference_unit or [None] * data.num_records)[i]
+    try:
+        return data._raw_record(i), unit, reference
+    except UnitError:
+        if isinstance(data, Psd):
+            base, cross = _psd_units(str(unit))
+            with contextlib.suppress(UnitError):
+                scale, offset, _dim = data._conversion(base, cross or reference)
+                return (data.ordinate[i] - offset) / scale, base, cross or reference
+    return data.ordinate[i], None, None
+
+
 def _data_dataset(name: str, data: DataArray) -> escdf.Dataset:
     kind = 'response_spectrum' if isinstance(data, Srs) else 'data'
     references = data.reference_dof
@@ -334,8 +369,9 @@ def _data_dataset(name: str, data: DataArray) -> escdf.Dataset:
                            dtype=object)
     else:
         channel = np.array([[r] for r in data.response_dof], dtype=object)
-    ordinate_units = [_unit(u) for u in data.ordinate_unit]
-    reference_units = [_unit(u) for u in (data.reference_unit or [None] * data.num_records)]
+    records = [_written_record(data, i) for i in range(data.num_records)]
+    ordinate_units = [_unit(u) for _values, u, _reference in records]
+    reference_units = [_unit(u) for _values, _u, u in records]
     if isinstance(data, Frf):
         # the standard's unit of a ratio is the ratio, spelled whole
         ordinate_units = [f'{_wrapped(_spelled(o))}/{_wrapped(_spelled(r))}' if r
@@ -354,7 +390,7 @@ def _data_dataset(name: str, data: DataArray) -> escdf.Dataset:
         'channel': channel,
         # each record in the unit `ordinate_unit` names, as written: the
         # values went out in SI under the declared unit (2026-10-13)
-        'ordinate': np.array([data._raw_record(i) for i in range(data.num_records)]),
+        'ordinate': np.array([each for each, _u, _reference in records]),
         'abscissa_unit': _unit(getattr(data, 'abscissa_unit', None)
                                or ('s' if data.abscissa_dim == 'time' else 'Hz')),
     }
@@ -463,7 +499,7 @@ def to_file(project: Project, created_by: str | None = None,
             dataset = _channel_table_dataset(key, obj)
             _attach(dataset, [(WHOLE, _whole(obj))], _note('channel table'))
             metadata[key] = dataset
-        elif isinstance(obj, DataArray):
+        elif isinstance(obj, DataArray) and _has_channels(obj):
             dataset = _data_dataset(key, obj)
             _attach(dataset, [(WHOLE, _whole(obj))], _note(type(obj).__name__))
             results[key] = dataset
@@ -505,7 +541,9 @@ def to_file(project: Project, created_by: str | None = None,
         dtype=object)
     settings = {'name': project.name, 'project_type': project.project_type,
                 'active_geometry': project.active_geometry,
-                'names': names}
+                'names': names,
+                **({'display_units': project.display_units} if project.display_units else {}),
+                **({'made_from': project.made_from} if project.made_from else {})}
     record.values['attachment_names'] = np.array(
         ['links.json', 'provenance.json', 'project.json'], dtype=object)
     record.values['attachments'] = [
@@ -555,7 +593,8 @@ def to_file(project: Project, created_by: str | None = None,
 
 
 def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
-         created_by: str | None = None, **_ignored: Any) -> None:
+         created_by: str | None = None, before: Callable[[str], None] | None = None,
+         **_ignored: Any) -> None:
     """Write a project, or one object as a project of one, as an ESCDF
     file.
 
@@ -572,6 +611,9 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
         whatever this is.
     created_by : str, optional
         The creator recorded in the file; the login name when left out.
+    before : callable, optional
+        Passed to `io.atomic.replacing`, through which the file takes the
+        place of an old one whole.
 
     Returns
     -------
@@ -584,7 +626,7 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
         project = Project(getattr(obj, 'name', '') or type(obj).__name__)
         project.add(type(obj).__name__, obj)
         obj = project
-    escdf.write(to_file(obj, created_by, unit_system), path)
+    escdf.write(to_file(obj, created_by, unit_system), path, before)
 
 
 # ---- reading ---------------------------------------------------------------
@@ -605,11 +647,12 @@ def _whole_object(dataset: escdf.Dataset) -> Any | None:
     if blob is None:
         return None
     try:
+        check_bytes(blob)
         with h5py.File(io.BytesIO(blob), 'r') as f:
             return native.load_from(f, path=f'{dataset.name}/{WHOLE}')
-    except (OSError, ValueError, KeyError) as failure:
+    except Exception as failure:  # noqa: BLE001 — a damaged copy fails any way it likes
         warnings.warn(ImportNote(f'{dataset.name}: the {WHOLE} attachment could '
-                                 f'not be read ({failure}); the object was built '
+                                 f'not be read ({words(failure)}); the object was built '
                                  'from the standard fields instead'), stacklevel=2)
         return None
 
@@ -1008,7 +1051,8 @@ def from_file(file: escdf.File) -> Project:
                **objects}
     project = Project(settings.get('name') or 'ESCDF import', objects,
                       settings.get('active_geometry'), settings.get('project_type'),
-                      provenance=provenance)
+                      provenance=provenance, made_from=settings.get('made_from'))
+    project.shown_in(settings.get('display_units'))
     if links_record and all(m in objects for g in links_record for m in g['members']):
         project.object_groups = Project('x', object_groups=links_record).object_groups
     else:
@@ -1018,6 +1062,13 @@ def from_file(file: escdf.File) -> Project:
             if len(members) >= 2:
                 project.link(*members, name=activity.descriptive_name or activity.name)
     return project
+
+
+def written_here(path: str | os.PathLike) -> bool:
+    """Whether the ESCDF file at `path` is a project this program saved,
+    whose objects are read whole and not from the standard fields alone."""
+    with open_hdf5(path) as f:
+        return PROJECT_RECORD in f or OLDER_PROJECT_RECORD in f
 
 
 def load(path: str | os.PathLike, **_ignored: Any) -> Project:

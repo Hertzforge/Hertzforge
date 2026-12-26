@@ -5,7 +5,7 @@ matrix at every frequency line: the control channels' autospectra on the
 diagonal, and off it how each pair moves together. This module makes that
 matrix from the matrices of several records of the environment. The
 records are combined, their cross terms are kept or dropped by a stated
-rule, and the levels are set by one of two methods.
+rule, and the levels are set by one of three methods.
 
 **The matrices.** A cross term here is conj(X_a)·X_b, as everywhere in
 the core. Every record is on the same lines, in the same channels and
@@ -17,10 +17,18 @@ service, usually its time. Each record is checked for realizability
 (`matrix_checks.judge_lines`), on the coherence matrix, and its smallest
 eigenvalue at every line is kept on the result.
 
+One motion of every channel, x, has the matrix conj(x) x^T, so the leading
+eigenvector of a matrix held this way is the conjugate of the motion, with
+every lead a lag. `channel_pattern` takes the conjugate; read a pattern
+through it.
+
 **The average.** The records' matrices are averaged with their weights,
 the complex cross terms included. An average of positive semi-definite
 matrices with positive weights is positive semi-definite. The largest of
-each entry is not, in general, and is not offered.
+each entry is not, in general, and is not offered. Where the records'
+phases differ, the averaged matrix shows less coherence than a typical
+record, and a reference rebuilt on it inherits that. How far the phases of
+each pair agree is on the result (`ReferenceMatrix.phase_agreement`).
 
 **The method 'annex'** (`derive_annex`) follows the outline for the
 spectral density domain in Annex E of the multi-exciter method of
@@ -31,7 +39,17 @@ channel, and a margin for variation between units. The scaling is
     S_new = D S D,   D diagonal and real,
 
 which changes every autospectrum by D_ii^2 and leaves every coherence and
-phase as it was. For a channel whose average has rms s, service time T and
+phase as it was. Every level change is applied to the whole matrix this
+way. That is the form the outline's Step 10 writes, and what the annex
+remarks of its own example, whose phase and coherence are those of the
+average; the scaling that keeps both is also as described in Cap, Tipton
+and Smallwood (2009). The outline's Step 8 read word for word would leave
+the cross-spectral terms alone while the autospectra are raised, which for
+3 dB asked delivers 1.46 dB at the median stress point on one simulated
+model and 2.76 dB on another (simulated, linear, a regularized drive
+estimate, more controls than drives).
+
+For a channel whose average has rms s, service time T and
 fatigue exponent m, the rms at a test time t that does the same damage is
 s (T / t)^(1/m) (`fatigue.exaggeration`). The outline goes through an
 intermediate step, each channel raised to the highest rms of the records
@@ -40,11 +58,104 @@ brought to one time; the two steps multiply out to the one factor above,
 and the intermediate time is reported. The exponent has no default. The
 annex's own is `ANNEX_EXPONENT`.
 
+**What the average does to damage.** The outline averages the records'
+power by time and then applies the time ratio. With shares w_e of the time
+and levels s_e that uses the root-mean-square of the levels, where Miner's
+rule summed record by record asks for their m-th power mean,
+
+    (sum w_e s_e^m)^(1/m)  against  (sum w_e s_e^2)^(1/2).
+
+The two are equal only when the records have the same level. For m above 2
+the first is larger otherwise, and the reference reads low in damage: by
+1.24 dB for two records of equal time 6 dB apart, and by 6.1 dB for one
+record with 1 % of the time at four times the level of the rest, both at an
+exponent of 7.5. The shortfall is on every channel's row of `levels`, over
+the band and at the worst line, and is a finding from `SHORTFALL_LOOK_DB`.
+Nothing is added for it. It is taken over the records,
+whether or not they name one event (`RecordMatrix.event`).
+
 The result is held to no more than `CAP_DB` above the highest measured
 level in each channel, in both readings of that rule: the channel's rms
 over the band against the highest rms of the records, and its density at
 each line against the highest of the records at that line. Going past it
 takes a stated reason.
+
+**The method 'damage_weighted'** (`derive_damage_weighted`) is the
+Damage-Weighted Sum of the Records. It is not the annex's procedure. The
+records of each event are first averaged by weight, as the annex's method
+averages records: they are samples of one condition, and their scatter
+belongs to a statistical limit and not to damage, so the answer does not
+depend on how many were taken. Their independent averages do add up, so
+more of them show a fainter coherence. Where that average is under the Miner
+sum of the event's own records, by the size above, a finding names the event. With S_e an event's average, T_e its
+exposure, T the test time and b the fatigue exponent on the rms, as in
+`mission`,
+
+    S = sum (T_e / T)^(2/b) S_e.
+
+The factor follows from Miner's rule. A point of a linear structure driven
+by S_e alone has a mean square q_e = h^H S_e h summed over the lines, and a
+narrowband Gaussian response of rms q^(1/2) does damage in proportion to
+its time and to q^(b/2). So T (a q_e)^(b/2) = T_e q_e^(b/2) gives
+a = (T_e / T)^(2/b) on a density, the square of (T_e / T)^(1/b) on the rms.
+It holds for every h, so one factor on an event's whole matrix keeps that
+event's damage at every point, with its coherence and phase as they were.
+That time factor on a whole matrix is as described in Aimé et al. (2024).
+
+Before the caps and the coherence rules, and for a fatigue exponent of 2 or
+more, it never gives less narrowband damage at any one linear response than
+running each event with its own matrix in the same setup. It does not make up
+for a mounting that differs from the field's. This holds when the exponent
+used is the material's own. In a test shorter than service, a larger exponent
+than the material's gives less damage than the events it replaces: one event
+is off by 20 (1/b' - 1/b) log10(T_e / T) dB where b' is used and b is the
+material's. Each event is taken by its average. With
+x_e = (T_e / T)^(2/b) q_e, Miner's rule over the events asks for
+(sum x_e^(b/2))^(2/b), and the sum gives sum x_e, which is no smaller for b
+of 2 or more, the least exponent taken. Its excess grows with the number of
+events of similar level. For N events alike, each x_e = x, the sum is N x
+and Miner's rule asks for (N x^(b/2))^(2/b) = N^(2/b) x, so the excess is
+N^(1 - 2/b) in density, the most N events can give. For each factor above
+zero the scaled matrix is positive semi-definite, and x^H (sum a_e S_e) x
+is a sum of terms that are not negative, so the sum is positive
+semi-definite too.
+
+**The damage-equivalent level.** For one control taken alone, with G_e its
+density in event e, the level that does the events' damage is exactly
+
+    G = (sum (T_e / T) G_e^(b/2))^(2/b).
+
+Both this method and the annex's put on every channel's row of `levels` how
+far each of the two is over it as delivered, its margin included and below
+zero where a cap holds it under. For a combination
+h of controls the same rule asks for (sum (T_e / T) (h^H S_e h)^(b/2))^(2/b),
+which is not h^H S h for any one matrix S unless b is 2 or the events'
+matrices are proportional. So no single matrix gives equality for every
+combination, and the sum is a bound. An excess of the sum over
+`EXCESS_LOOK_DB` over the band, less the margin delivered, is a finding.
+
+A published alternative is not implemented here: as described in Proner
+and Mucchi (2026), for one base input in several axes, the events'
+multi-input damage spectra are summed, phase and coherence are the events'
+averages weighted by damage potential, and the autospectra are adjusted
+until the test matches the total. That method aims at equal damage on
+resonators, where the sum here is simpler and errs high.
+
+What holds the annex method here: the 3 dB cap over the highest measured
+level, because a sum of events can pass every record, and the
+zeroing of a coherence too low to trust with the repair after it, because
+the sum's coherence is an estimate as the average's is, its averages
+counted with the factors in place of the weights. An event's own factor is
+held to the time-compression cap besides, 4 on the density
+(`fatigue.CAP`), and is refused past it, with no reason accepted. Where the
+3 dB cap, a zeroed pair or a repair acts, what is said above of damage does
+not hold. The notes then say that the result can be under the
+damage-equivalent level, and for each control held what was asked for, what
+is delivered and how far that is from it.
+
+Both this method and the annex's put on every channel's row of `levels`
+how far the damage-weighted sum is over the annex method's level with the
+same settings, each held to its cap, over the band and at the worst line.
 
 **The method 'limit_rebuild'** (`derive_limit_rebuild`) is this project's
 own proposal and not standard practice. The levels are a statistical limit
@@ -68,7 +179,9 @@ the level such an estimate stays under with a stated probability,
 
 A pair is set to zero at the lines where the average's coherence is under
 it, so that estimation noise is not handed to a controller as a
-requirement. The n of an average of records is worked out line by line
+requirement. For matrices mapped through a model (`field_to_lab`) the n is
+the field records' own, inherited, and the threshold then guards against
+their scatter and not against the model's error. The n of an average of records is worked out line by line
 from the variance of the weighted sum, (sum w G)^2 / sum(w^2 G^2 / n), so
 a loud record with few averages counts as what it is. The confidence is
 this project's choice. The annex suggests a coherence near zero where the
@@ -94,15 +207,21 @@ raise a coherence, and the matrix it gives is singular. Whatever the
 repair, a pair is judged against the noise threshold by its coherence as
 averaged. Every line repaired is on the result.
 
-**When only levels exist** (`from_levels`), the cross terms are none, or
+**When only levels exist** (`from_levels`), the cross terms are none,
 those of the response to independent drives
-(`independent_drive_coherency`), and the result says which. That is the
-standard's independent-drives method and not a minimum-drive one:
-correlated drives may need less. More often than not no independent drives
+(`independent_drive_coherency`), or those of the response to the least
+total drive power that gives the levels (`minimum_drive_coherency`), and
+the result says which. Independent drives are the standard's method.
+Correlated drives may need less. The standard says that minimum-drive
+techniques have not been formally established, and the form here is this
+project's own. More often than not no independent drives
 give a set of levels exactly. At such lines the cross terms are left at
-none, or taken from the nearest independent drives and labeled
+none, or taken from the nearest such drives and labeled
 approximate, as the caller says (`UNMET`), and a finding on the result
-names the lines and how far the levels were from being met.
+names the lines and how far the levels were from being met. The fourth
+fill, the buzz test (`buzz_test_coherency`), takes coherence and phase
+from the laboratory's own low-level run and puts the levels on them, so
+the levels are always met.
 
 References
 ----------
@@ -111,12 +230,38 @@ coherence is from the distribution in the second.
 
 1. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
    Considerations and Laboratory Tests*, Method 527.2, Annex E:
-   paragraphs 4.5.3 (time compression), 4.5.5.1 (independent drives), 4.7
-   (low coherence), 5.2 (tolerances) and 6.1.1 (the outline).
-2. Carter, G. C., Knapp, C. H., & Nuttall, A. H. (1973). "Estimation of
-   the magnitude-squared coherence function via overlapped fast Fourier
-   transform processing." *IEEE Transactions on Audio and
-   Electroacoustics*. The distribution of a coherence estimate.
+   VSD Method I (the outline), and paragraphs 4.5.3 (time compression),
+   4.5.5.1 (independent drives), 4.7 (low coherence) and 5.2 (tolerances).
+2. Carter (1972). "Estimation of the Magnitude-Squared Coherence Function
+   (Spectrum)." NUSC TR 4343. And Nuttall (1980). "Approximations to the
+   Cumulative Distribution Function of the Magnitude-Squared Coherence
+   Estimate." NUSC TR 6327. The distribution of a coherence estimate.
+3. Cap, J. S., Tipton, D. G., & Smallwood, D. O. (2009). "The Derivation of
+   Random Vibration Specifications from Field Test Data for Use With a Six
+   Degree-of-Freedom Shaker Test." *80th Shock and Vibration Symposium*. A
+   change of levels that keeps coherence and phase.
+4. Smallwood, D. O. (2007). "Multiple-Input Multiple-Output (MIMO) linear
+   systems extreme inputs/outputs." *Shock and Vibration*, 14(2), 107-131.
+   https://doi.org/10.1155/2007/701837.
+   The phases that give the least drive power for stated levels.
+5. Musella et al. (2018). *Mechanical Systems and Signal Processing*,
+   107. Phases chosen pair by pair can leave no valid matrix.
+6. Coletti, K., Davis, R. B., & Schultz, R. (2026). "Pareto-optimal
+   target definition for multi-axis random vibration testing." *Mechanical
+   Systems and Signal Processing*, 249, 114075. Drives from the levels
+   alone, by their misfit and a penalty on the total drive.
+7. Aimé et al. (2024). "Multiaxial test-tailored vibration specifications:
+   process overview." *ISMA 2024*, 747-758. A whole matrix scaled by the
+   time ratio to the power 2/b for a shorter test.
+8. Proner & Mucchi (2026). "On the fatigue damage spectrum method:
+   Effectiveness of mission synthesis methods for multi axis random
+   vibration." *Next Research*, 9, 101773.
+   https://doi.org/10.1016/j.nexres.2026.101773.
+   Several events combined by matching their multi-input damage spectra.
+9. Schultz, R., & Nelson, G. (2022). "Techniques for Modifying MIMO Random
+   Vibration Specifications." *IMAC XL*, SAND2021-12857C.
+   https://doi.org/10.1007/978-3-031-05415-0_7. Cross terms from the
+   coherence and phase of the system identification or buzz test.
 """
 
 from __future__ import annotations
@@ -130,7 +275,8 @@ import numpy as np
 
 from ..units import dimension_of, si_factor
 from .data import HARDWARE, SIM
-from .fatigue import checked_b, exaggeration
+from .decibels import db_ratio
+from .fatigue import CAP, checked_b, exaggeration
 from .matrix_checks import (
     REALIZABLE_TOLERANCE,
     Realizability,
@@ -138,6 +284,9 @@ from .matrix_checks import (
     flagged_runs,
     judge_lines,
 )
+from .progress import Ticker
+from .ranges import hertz, lasting
+from .wording import agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..io.reference_convert import NativeReference
@@ -169,24 +318,113 @@ REDUCED_MARGIN = 1e-9
 #: nearest realizable matrix, which is not
 REPAIRS = ('reduced', 'nearest')
 
-#: what `from_levels` does with the cross terms at a line whose levels no
-#: independent drives give, the default first: leave them at none, or take
-#: those of the nearest drives and say they are approximate
+#: what `from_levels` does with the cross terms at a line whose levels the
+#: drives of the fill cannot give: leave them at none, the minimum drive's
+#: default, or take those of the nearest drives and say they are approximate,
+#: the independent drives' default
 UNMET = ('none', 'approximate')
 
-#: how near, in decibels, independent drives have to come to every level of
+#: how `from_levels` fills the cross terms
+CROSS_FILLS = ('none', 'independent_drives', 'minimum_drive', 'buzz_test', 'measured', 'constant')
+
+#: the share of lines a low-level run may say nothing of a control at before
+#: the buzz test needs a look: this project's own
+LOW_LEVEL_SHARE = 0.05
+
+#: the weights the misfit to the levels is relaxed by on the way to the
+#: least drive, in units of the power the hardest channel needs by itself.
+#: The last leaves a level that drives can give within LEVELS_MET_DB unless
+#: 1 % more of that level moves the drive power by some 2,000 such units.
+#: This project's own
+MISFIT_WEIGHTS = tuple(10.0 ** -k for k in range(9))
+
+#: how near, in decibels, the drives of a fill have to come to every level of
 #: a line for its cross terms to be called theirs: the solver's rounding and
 #: no more. The project's own choice
 LEVELS_MET_DB = 0.01
 
+#: from how far, in decibels at the worst line, the nearest independent drives
+#: may miss a level before a person has to accept their cross terms. Past it
+#: `independent drives` no longer describes cross terms those drives could give.
+#: This project's own size, chosen equal to the usual tolerance of random control
+NEAREST_DRIVES_DB = 3.0
+
+#: from how many decibels the annex average's shortfall in damage needs a
+#: look. This project's own: 0.5 dB is one standard error of a level from
+#: about 75 independent samples, 10 log10(1 + 1 / sqrt(75)), and a band's rms
+#: rests on more than that, so a larger shortfall is the records and not
+#: the scatter of their estimates. At an exponent of 7.5 it is half as much
+#: damage again
+SHORTFALL_LOOK_DB = 0.5
+
+#: how many standard errors of a single line's level its shortfall has to
+#: pass as well, since the worst of many lines is read. Records of one true
+#: level, simulated at exponents of 4 to 12 over 400 lines, stayed under it
+#: save in 6 % of the cases at 12 with five averages. This project's own
+SHORTFALL_LINE_ERRORS = 3.0
+
+#: over the band, how far the damage-weighted sum may stand over the
+#: damage-equivalent level at a control before it is a finding, in decibels.
+#: This project's own size: it equals the annex's own cap on raising a level
+EXCESS_LOOK_DB = CAP_DB
+
+#: how far apart the coherences of one event's records may stand at a line,
+#: the largest less the smallest, before they are said to disagree. This
+#: project's own, and a size to look at and no more: records of few averages
+#: are apart by scatter alone
+COHERENCE_SPREAD = 0.3
+
 #: the methods `derive` takes, the default first
-METHODS = ('annex', 'limit_rebuild')
+METHODS = ('annex', 'limit_rebuild', 'damage_weighted')
 
 STANDING = {
     'annex': 'follows the outline in MIL-STD-810H Method 527.2 Annex E',
     'limit_rebuild': 'a method proposed by this project, not standard practice',
+    'damage_weighted': 'the damage-weighted sum of the records, not the procedure of '
+                       'MIL-STD-810H Method 527.2 Annex E',
     'levels': 'levels entered by the caller',
 }
+
+#: what the damage-weighted sum does and does not do, and the published
+#: method beside it, said wherever the sum is used
+_NOT_THE_ANNEX = ('The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 '
+                  'Annex E. ')
+_EXCESS = ('Its excess grows with the number of events of similar level, and the result states the '
+           'excess at each control for the records at hand')
+#: what the sum is proven to do, and against what: one linear response, the same structure,
+#: mounting and drives for every event and for the test
+_NEVER_LESS = ('Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it '
+               'never gives less narrowband damage at any one linear response than running each '
+               'event with its own matrix in the same setup. It does not make up for a mounting that '
+               "differs from the field's. This holds when the exponent used is the material's own. In a "
+               "test shorter than service, a larger exponent than the material's gives less damage "
+               'than the events it replaces. ')
+DAMAGE_WEIGHTED = (
+    _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. Held at a cap the sum can '
+    'be under the damage-equivalent level. ' + _EXCESS)
+
+
+def _summed_said(capped: bool, changed: bool) -> str:
+    """What is said of a damage-weighted sum made: held at the cap or not, and
+    with cross terms zeroed or repaired or not."""
+    if not (capped or changed):
+        return _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _EXCESS
+    said = _NOT_THE_ANNEX
+    if capped:
+        said += (f'This one is held at the {CAP_DB:g} dB cap, and can be under the '
+                 'damage-equivalent level: each control held says what was asked for and what is '
+                 'delivered. ')
+    if changed:
+        said += ('Cross terms of this one were set to zero or repaired, and where several controls '
+                 'act together it can be under the damage-equivalent level. ')
+    return said + _EXCESS
+
+
+PUBLISHED_ALTERNATIVE = (
+    'A published alternative, not implemented here, sums the events\' multi-input damage spectra '
+    'and adjusts the autospectra until the test matches, with phase and coherence averaged by '
+    'damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where '
+    'the sum used here is simpler and errs high')
 
 
 # ---- the records -----------------------------------------------------------
@@ -206,6 +444,14 @@ class RecordMatrix:
             one for all, or one per channel; '' when not declared.
         label: The record's name in messages.
         source: `data.SIM`, `data.HARDWARE`, or None when nothing has said.
+        event: The event it is a record of; '' for an event of its own.
+        event_weight: The event's share of the service time, usually its
+            time, the same on each of its records; None when not given.
+            Where every record gives one, these are the weights, and
+            `weight` divides an event's among its records.
+        known_event: The event it was made from where `event` is left ''. It
+            says which records are of one event when they are compared, and
+            changes no average.
     """
 
     frequencies: np.ndarray
@@ -216,6 +462,9 @@ class RecordMatrix:
     unit: str | tuple[str, ...] = ''
     label: str = ''
     source: str | None = None
+    event: str = ''
+    event_weight: float | None = None
+    known_event: str = ''
 
     def __post_init__(self) -> None:
         f = np.asarray(self.frequencies, dtype=np.float64)
@@ -230,13 +479,14 @@ class RecordMatrix:
         if m.shape != (f.size, n, n):
             raise ValueError(f'{name}: the matrix is {m.shape}; it must be lines x channels '
                              f'x channels, {(f.size, n, n)}')
-        for what, value in (('averages', self.averages), ('weight', self.weight)):
-            if not (np.isfinite(value) and value > 0):
+        for what, value in (('averages', self.averages), ('weight', self.weight),
+                            ('the event\'s weight', self.event_weight)):
+            if value is not None and not (np.isfinite(value) and value > 0):
                 raise ValueError(f'{name}: {what} is a positive number, not {value:g}')
         units = ((self.unit,) * n if isinstance(self.unit, str)
                  else tuple(str(u) for u in self.unit))
         if len(units) != n:
-            raise ValueError(f'{name}: {len(units)} units for {n} channels')
+            raise ValueError(f'{name}: {count_of(len(units), "unit")} for {count_of(n, "channel")}')
         for key, value in (('frequencies', f), ('matrix', m), ('channels', channels),
                            ('averages', float(self.averages)),
                            ('weight', float(self.weight)), ('unit', units)):
@@ -251,6 +501,8 @@ class RecordCheck:
     averages: float
     weight: float
     reading: Realizability
+    event: str = ''
+    event_weight: float | None = None
 
     @property
     def smallest_eigenvalue(self) -> np.ndarray:
@@ -268,7 +520,7 @@ class Repair:
     """Lines whose cross terms were changed: to be positive definite when
     `how` is 'reduced', to be realizable when it is 'nearest'."""
 
-    #: when it was made: 'average' or 'cross terms'
+    #: when it was made: 'average', 'sum' or 'cross terms'
     stage: str
     #: 'nearest' or 'reduced'
     how: str
@@ -287,8 +539,9 @@ class Repair:
             how = 'were replaced by the nearest realizable matrix with the same levels'
         else:
             was, how = 'positive definite', 'had every cross term reduced by one factor'
-        return (f'{self.frequencies.size} lines from {self.frequencies[0]:g} to '
-                f'{self.frequencies[-1]:g} Hz were not {was} after the {self.stage} '
+        return (f'{count_of(self.frequencies.size, "line")} from '
+                f'{hertz(self.frequencies[0], self.frequencies[-1])} were not {was} '
+                f'after the {self.stage} '
                 f'step and {how}; the largest coherence change is '
                 f'{self.coherence_change:.3g}')
 
@@ -380,7 +633,8 @@ class ResponseTransform:
         t = np.asarray(self.matrix)
         if t.ndim != 2 or t.shape != (len(self.rows), len(self.columns)):
             raise ValueError(f'the transformation is {t.shape}; its labels say '
-                             f'{len(self.rows)} rows by {len(self.columns)} columns')
+                             f'{count_of(len(self.rows), "row")} by '
+                             f'{count_of(len(self.columns), "column")}')
         if not np.isfinite(t).all():
             raise ValueError('the transformation holds a value that is not a number')
         for what, names in (('row', self.rows), ('column', self.columns)):
@@ -388,7 +642,8 @@ class ResponseTransform:
                 raise ValueError(f'each {what} of the transformation needs a name of its own')
         rank = int(np.linalg.matrix_rank(t)) if t.size else 0
         if not t.size or rank < t.shape[0]:
-            raise ValueError(f'the transformation has rank {rank} and {t.shape[0]} rows; each '
+            raise ValueError(f'the transformation has rank {rank} and '
+                             f'{count_of(t.shape[0], "row")}; each '
                              'row must be a combination the others do not give')
         object.__setattr__(self, 'matrix', t)
 
@@ -400,7 +655,8 @@ class ReferenceMatrix:
     `matrix` is lines x n x n, conj(X_a)·X_b, in `units` (one per channel)
     squared per hertz, on the lines of the band alone. `highest` is the
     largest of the records' autospectra at each line, lines x n, and
-    `average` the records' weighted average before anything was changed;
+    `average` the records' weighted average before anything was changed, or
+    their damage-weighted sum by that method;
     both are None when the levels were entered. `levels` says per channel
     how its level was reached. `standing` says whether the method is a
     published one or this project's proposal, and `cross_terms` how the
@@ -428,6 +684,9 @@ class ReferenceMatrix:
     #: per channel, the SI unit's dimension when the unit alone does not say
     dimensions: tuple[str | None, ...] = field(default=())
     findings: tuple[dict[str, Any], ...] = ()
+    #: per pair, how far the records' phases agree (`agreement_rows`); empty
+    #: for one record or levels alone
+    phase_agreement: tuple[dict[str, Any], ...] = ()
 
     @property
     def standing(self) -> str:
@@ -456,8 +715,10 @@ class ReferenceMatrix:
     def coherence(self, i: int, j: int) -> np.ndarray:
         """The ordinary coherence of channels `i` and `j` at each line."""
         from .data import ordinary_coherence
-        d = self.autospectra
-        return ordinary_coherence(d[:, i], d[:, j], self.matrix[:, i, j])
+        # the two levels alone: every level again for each pair of a large matrix is most of
+        # the time its pairs take
+        return ordinary_coherence(self.matrix[:, i, i], self.matrix[:, j, j],
+                                  self.matrix[:, i, j])
 
     def phase(self, i: int, j: int) -> np.ndarray:
         """The phase of the cross term in degrees, not a number where the
@@ -472,8 +733,9 @@ class ReferenceMatrix:
 
     def describe(self) -> str:
         """The reference, its repairs and its notes in sentences."""
-        head = (f'{len(self.channels)} channels, {self.frequencies.size} lines from '
-                f'{self.frequencies[0]:g} to {self.frequencies[-1]:g} Hz; {self.standing}; '
+        head = (f'{count_of(len(self.channels), "channel")}, '
+                f'{count_of(self.frequencies.size, "line")} from '
+                f'{hertz(self.frequencies[0], self.frequencies[-1])}; {self.standing}; '
                 f'cross terms: {self.cross_terms}')
         said = [head]
         if self.simulated:
@@ -494,9 +756,10 @@ class ReferenceMatrix:
     def to_specification(self) -> Specification:
         """The reference as a `Specification` with cross terms, in SI.
 
-        It has no place for the response transformation, which only the
-        reference file carries. With cross terms 'none' the pairs are left
-        out, which is how a specification says nothing was asked of them.
+        It is Hermitian to the last digit. It has no place for the response
+        transformation, which only the reference file carries. With cross
+        terms 'none' the pairs are left out, which is how a specification
+        says nothing was asked of them.
         """
         from .data import Specification
 
@@ -515,6 +778,9 @@ class ReferenceMatrix:
             dims.append(dim)
             scale[i] = si_factor(unit) if unit else 1.0
         matrix = self.matrix * scale[:, None] * scale[None, :]
+        # one half written from the other, so that rounding leaves no pair that is not one term
+        low, high = np.tril_indices(n, -1)
+        matrix[:, low, high] = matrix[:, high, low].conj()
         limits = {k: v * scale ** 2 for k, v in self.limit_lines().items()}
         rows, resp, refs, said, bands = [], [], [], [], {k: [] for k in limits}
         blank = np.full(self.frequencies.size, np.nan)
@@ -613,8 +879,52 @@ class ReferenceMatrix:
 # ---- the parts -------------------------------------------------------------
 
 CROSS_AVERAGE = "the records' weighted average coherence and phase"
+CROSS_SUM = "the coherence and phase of the records' damage-weighted sum"
 CROSS_NONE = 'none (levels only)'
 CROSS_INDEPENDENT = 'independent drives (the response to uncorrelated drives)'
+CROSS_CONSTANT = 'one coherence, {:g}, and phase, {:g} degrees, entered for every pair'
+CROSS_MEASURED = 'the coherence and phase of the measured matrix named'
+#: how the constant fill says what the nearest motion has, where none has what was entered
+CROSS_NEAREST = ('; no motion has them at {}, where the nearest that one has is taken: coherence {}, '
+                 'phase {}')
+CROSS_BUZZ = "buzz test (the coherence and phase of the laboratory's own low-level run)"
+#: what the two fills read from FRFs or a low-level run compute, and that their names are not
+#: used one way
+FILLS_ARE = (
+    'Independent drives here reads the FRFs named, measured or modeled, finds at each line the '
+    'uncorrelated drives that come nearest the specified levels, and takes the coherence and phase '
+    'of the response to those drives. The buzz test here takes the coherence and phase of the '
+    "laboratory's own low-level run: its measured matrix, or the response through the FRFs named to "
+    'uncorrelated drives, equal unless a density is given for each, whatever the specified levels '
+    'are. Published work uses the two names in more than one way, so go by these descriptions and '
+    'not by the names')
+#: what the buzz test is worth, said wherever it is used
+BUZZ_HOLDS = ('the buzz test is offered for its simplicity and its published use. With a laboratory '
+              "mounting like the field's it did better than no cross terms in simulation on two model "
+              'families, at every regularized or truncated drive estimate tried, by an amount that '
+              'depended on the drive estimate. The gain shrinks as the mounting departs from the '
+              "field's")
+#: and how another fill compared with it, said where the fills are
+BUZZ_BESIDE = ('In the same simulations minimum drive did better with a truncated inverse, an '
+               'exploratory result')
+#: which fill the project recommends where only levels are known, said by the
+#: guide, the help and Suggest
+CROSS_READING = (
+    "Where a low-level run is available, take the buzz test: the laboratory's own low-level "
+    'coherence and phase. Where none is, minimum drive is the fallback. Never complete the matrix '
+    "with zero by default. This is this project's reading of simulated results, not a tested "
+    'procedure. How well either does depends on the drive estimate, so the FRFs or the run used are '
+    'recorded and printed beside the cross terms.')
+#: what the project recommends for events of different level, said by the guide
+#: and the help
+COMBINE_READING = (
+    'Where events differ in level, run them in turn where the controller and the schedule allow. In '
+    'one run, that needs a controller that can change its reference during the run, and whether it '
+    'is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. '
+    'Damage axis by axis is not offered as a default. This is this project\'s reading of '
+    'simulated results, not a tested procedure.')
+CROSS_MINIMUM = ('minimum drive (the response to the least total drive power that gives the '
+                 'levels)')
 
 
 def _diagonal(matrix: np.ndarray) -> np.ndarray:
@@ -634,6 +944,29 @@ def coherency(matrix: np.ndarray) -> np.ndarray:
     at = np.arange(matrix.shape[-1])
     out[:, at, at] = 1.0
     return out
+
+
+def channel_pattern(matrix: Any) -> tuple[np.ndarray, np.ndarray]:
+    """The channel pattern that carries the most of each matrix, (..., n),
+    and the matrix's eigenvalues, smallest first, (..., n).
+
+    A matrix here holds conj(X_a)·X_b, so one motion x of all the channels
+    has the matrix conj(x) x^T, whose eigenvector is conj(x). The pattern
+    returned is the conjugate of the leading eigenvector times the root of
+    its eigenvalue: x itself, the phase of each entry its lead, up to one
+    phase common to all, which no matrix holds. Where the largest
+    eigenvalue is repeated no one pattern leads, and the eigenvalues say
+    so."""
+    values, vectors = np.linalg.eigh(np.asarray(matrix))
+    return np.conj(vectors[..., -1]) * np.sqrt(np.maximum(values[..., -1:], 0.0)), values
+
+
+def column_pattern(column: Any) -> np.ndarray:
+    """The channel pattern one reference's column of a matrix holds: the
+    records conj(X_a)·X_b of each channel a against the one b, conjugated, so
+    the phase of each is its lead over the reference (`channel_pattern` for
+    the whole matrix). The magnitudes are the records' own."""
+    return np.conj(np.asarray(column))
 
 
 def coherence_threshold(averages: Any, confidence: float = COHERENCE_CONFIDENCE) -> np.ndarray:
@@ -713,7 +1046,7 @@ def _with_cross_rules(f: np.ndarray, c: np.ndarray, measured: np.ndarray,
                                  f'({low:g}, {high:g})')
             inside = (f >= low) & (f <= high)
             if not inside.any():
-                raise ValueError(f'no line of the reference is from {low:g} to {high:g} Hz')
+                raise ValueError(f'no line of the reference is from {hertz(low, high)}')
             outside &= ~inside
     threshold = (np.zeros_like(averages) if averages is not None and confidence is None
                  else np.zeros((f.size, n)) if averages is None
@@ -756,6 +1089,13 @@ class Combined:
     checks: tuple[RecordCheck, ...]
     source: str | None
     notes: tuple[str, ...]
+    #: the mean resultant length of each pair's phase over the records,
+    #: lines x n x n, not a number where a record's phase is only noise;
+    #: None for one record
+    phase_lengths: np.ndarray | None = None
+    #: the pairs an event's records disagree on the coherence of, by event
+    #: (`_coherence_spreads`)
+    coherence_apart: tuple[tuple[str, int, tuple[dict[str, Any], ...]], ...] = ()
 
 
 def combined_source(sources: Sequence[str | None]) -> str | None:
@@ -765,28 +1105,57 @@ def combined_source(sources: Sequence[str | None]) -> str | None:
     return HARDWARE if sources and all(s == HARDWARE for s in sources) else None
 
 
-def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = None
-            ) -> Combined:
+def _timed(records: Sequence[RecordMatrix]) -> list[RecordMatrix]:
+    """The records weighted by time where every one gives its event's: the
+    event's time, divided over its records by their weights."""
+    records = list(records)
+    if not records or any(r.event_weight is None for r in records):
+        return records
+    totals: dict[Any, float] = {}
+    for k, r in enumerate(records):
+        totals[r.event or k] = totals.get(r.event or k, 0.0) + r.weight
+    return [replace(r, weight=r.weight * r.event_weight / totals[r.event or k])  # type: ignore[operator]
+            for k, r in enumerate(records)]
+
+
+def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = None,
+            ticker: Ticker | None = None) -> Combined:
     """Check the records and take their weighted average.
 
+    Where the records' phases differ, the averaged matrix shows less
+    coherence than a typical record, and a reference rebuilt on it inherits
+    that. `phase_lengths` says how far they agree: |sum w exp(i phase)| /
+    sum w for each pair and line, one when every record has the same phase.
+    It is read only where every record's coherence is above
+    `coherence_threshold` at `COHERENCE_CONFIDENCE`, since the phase of an
+    unrelated pair is a random number.
+
+    Where every record gives its event's time (`RecordMatrix.event_weight`)
+    the times are the weights, and an event's records divide its time by
+    their own.
+
     `band` is the frequencies used; every line above 0 Hz when omitted.
+    `ticker` is told as each record is read, and once for their average.
     Refused, with the record named: records on other lines, channels or
     units than the first; a value that is not a number; a matrix that is
     not Hermitian; an autospectrum at or below zero.
     """
-    records = list(records)
+    records = _timed(records)
     if not records:
         raise ValueError('no records given; a reference is derived from at least one')
+    ticker = ticker or Ticker(None)
+    ticker.add(len(records) + 1)
     first = records[0]
     f = first.frequencies
     keep = f > 0.0
     if band is not None:
         low, high = (float(v) for v in band)
         if not (np.isfinite(low) and np.isfinite(high) and 0.0 < low < high):
-            raise ValueError('a band is two positive frequencies, the lower first')
+            raise ValueError(f'the band is from {hertz(low, high)}; type two frequencies above '
+                             'zero, the lower first')
         if low < f[0] * (1 - 1e-9) or high > f[-1] * (1 + 1e-9):
-            raise ValueError(f'the band {low:g} to {high:g} Hz reaches past the records\' '
-                             f'lines, {f[0]:g} to {f[-1]:g} Hz')
+            raise ValueError(f'the band {hertz(low, high)} reaches past the records\' '
+                             f'lines, {hertz(f[0], f[-1])}')
         keep &= (f >= low) & (f <= high)
     if keep.sum() < 2:
         raise ValueError('fewer than two lines above 0 Hz are in the band')
@@ -807,26 +1176,30 @@ def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = 
         bad = ~np.isfinite(m).all(axis=(1, 2))
         if bad.any():
             raise ValueError(f'{name} holds a value that is not a number at '
-                             f'{f[bad][0]:g} Hz')
+                             f'{hertz(f[bad][0])}')
         d = _diagonal(m)
         if (d <= 0).any():
             line, i = np.argwhere(d <= 0)[0]
-            raise ValueError(f'{name}: {r.channels[i]} has no level at {f[line]:g} Hz; a dead '
+            raise ValueError(f'{name}: {r.channels[i]} has no level at {hertz(f[line])}; a dead '
                              'channel is not a measurement')
         reading = judge_lines(f, m, r.channels)
         if (reading.asymmetry > reading.tolerance).any():
             at = f[np.argmax(reading.asymmetry)]
-            raise ValueError(f'{name} is not Hermitian at {at:g} Hz: a cross term is not the '
+            raise ValueError(f'{name} is not Hermitian at {hertz(at)}: a cross term is not the '
                              'conjugate of its mirror')
-        checks.append(RecordCheck(name, r.averages, r.weight, reading))
+        checks.append(RecordCheck(name, r.averages, r.weight, reading, r.event,
+                                  r.event_weight))
         if reading.failing.any():
-            spans = ', '.join(f'{a:g} to {b:g} Hz' for a, b in reading.bands())
-            notes.append(f'{name} is not realizable at {int(reading.failing.sum())} lines '
+            spans = ', '.join(hertz(a, b) for a, b in reading.bands())
+            notes.append(f'{name} is not realizable at '
+                         f'{count_of(int(reading.failing.sum()), "line")} '
                          f'({spans}), which a measured matrix should be; check its data')
         if r.averages < len(r.channels):
-            notes.append(f'{name} has {r.averages:g} averages for {len(r.channels)} channels, '
+            notes.append(f'{name} has {r.averages:g} averages for '
+                         f'{count_of(len(r.channels), "channel")}, '
                          'so its matrix is singular')
         matrices.append(0.5 * (m + np.conj(np.swapaxes(m, 1, 2))))
+        ticker.tick()
     weights = np.array([r.weight for r in records])
     stack = np.asarray(matrices)
     average = np.tensordot(weights / weights.sum(), stack, axes=1)
@@ -834,8 +1207,120 @@ def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = 
     shares = weights[:, None, None] * diagonals
     counts = np.array([r.averages for r in records])[:, None, None]
     worth = shares.sum(axis=0) ** 2 / (shares ** 2 / counts).sum(axis=0)
+    lengths = _phase_lengths(stack, diagonals, weights, [r.averages for r in records])
+    apart = _coherence_spreads(f, stack, diagonals, first.channels,
+                               [r.event or r.known_event for r in records])
+    ticker.tick()
     return Combined(f, first.channels, first.unit, diagonals, average, worth, tuple(checks),
-                    combined_source([r.source for r in records]), tuple(notes))
+                    combined_source([r.source for r in records]), tuple(notes), lengths,
+                    apart)
+
+
+def _phase_lengths(matrices: np.ndarray, diagonals: np.ndarray, weights: np.ndarray,
+                   averages: Sequence[float]) -> np.ndarray | None:
+    """`Combined.phase_lengths`, of matrices records x lines x n x n."""
+    if len(matrices) < 2:
+        return None
+    size = np.abs(matrices)
+    coherence = size ** 2 / (diagonals[:, :, :, None] * diagonals[:, :, None, :])
+    least = coherence_threshold(np.asarray(averages))[:, None, None, None]
+    read = ((coherence > least) & (size > 0)).all(axis=0)
+    turns = np.divide(matrices, size, out=np.zeros_like(matrices), where=size > 0)
+    lengths = np.abs(np.tensordot(weights / weights.sum(), turns, axes=1))
+    return np.where(read, np.minimum(lengths, 1.0), np.nan)
+
+
+def _coherence_spreads(f: np.ndarray, matrices: np.ndarray, diagonals: np.ndarray,
+                       channels: Sequence[str], events: Sequence[str]
+                       ) -> tuple[tuple[str, int, tuple[dict[str, Any], ...]], ...]:
+    """(event, its records, a row per pair) of every event whose records are
+    more than `COHERENCE_SPREAD` apart in the coherence of a pair at a line:
+    the largest less the smallest over the records. Records that name no
+    event are taken as of one. A row has the `pair`, the largest `spread`, the
+    line it is at, `at_hz`, the `smallest` and `largest` coherence there, how
+    many `lines` are apart, and their `bands`."""
+    out = []
+    for event in dict.fromkeys(events):
+        mine = [k for k, each in enumerate(events) if each == event]
+        if len(mine) < 2:
+            continue
+        rows = []
+        for i in range(len(channels)):
+            for j in range(i + 1, len(channels)):
+                held = np.minimum(np.abs(matrices[mine, :, i, j]) ** 2
+                                  / (diagonals[mine, :, i] * diagonals[mine, :, j]), 1.0)
+                least, most = held.min(axis=0), held.max(axis=0)
+                over = most - least > COHERENCE_SPREAD * (1 + 1e-9)
+                if not over.any():
+                    continue
+                k = int(np.argmax(most - least))
+                edges = np.flatnonzero(np.diff(np.concatenate([[False], over, [False]])))
+                rows.append({'pair': (channels[i], channels[j]),
+                             'spread': float(most[k] - least[k]), 'at_hz': float(f[k]),
+                             'smallest': float(least[k]), 'largest': float(most[k]),
+                             'lines': int(over.sum()),
+                             'bands': tuple((float(f[a]), float(f[b - 1]))
+                                            for a, b in edges.reshape(-1, 2))})
+        if rows:
+            out.append((event, len(mine), tuple(rows)))
+    return tuple(out)
+
+
+def _disagreeing(c: Combined) -> list[dict[str, Any]]:
+    """A finding for each event whose records disagree on coherence, with a
+    row per pair (`_coherence_spreads`). The spread across the records is
+    stated, and nothing is worked out from it."""
+    out = []
+    for event, records, rows in c.coherence_apart:
+        worst = max(rows, key=lambda row: row['spread'])
+        whose = f'the {records} records' + (f' of {event}' if event else '')
+        out.append({
+            'kind': 'coherence_disagrees',
+            'where': {'pairs': [row['pair'] for row in rows], 'event': event,
+                      'bands': _together([band for row in rows for band in row['bands']])},
+            'size': {'spread': worst['spread'], 'limit': COHERENCE_SPREAD, 'records': records,
+                     'pairs': [{**row, 'records': records} for row in rows]},
+            'effect': f'{whose} have coherences from {worst["smallest"]:.2f} to '
+                      f'{worst["largest"]:.2f} between {" and ".join(worst["pair"])} at '
+                      f'{hertz(worst["at_hz"])}, where they are farthest apart. The reference '
+                      'has one coherence there, made from their average. A look is asked for where '
+                      f'the largest less the smallest is over {COHERENCE_SPREAD:g}, a size of this '
+                      "project's own. Records of few averages differ by scatter alone, so read it "
+                      'beside their averages',
+            'default_action': 'keep', 'actions': ['keep', 'add_records'], 'person_only': False})
+    return out
+
+
+def _together(bands: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Bands as they cover the lines: those that overlap are one."""
+    out: list[tuple[float, float]] = []
+    for low, high in sorted(bands):
+        if out and low <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], high))
+        else:
+            out.append((low, high))
+    return out
+
+
+def agreement_rows(c: Combined) -> tuple[dict[str, Any], ...]:
+    """A row per pair of `Combined.phase_lengths` over the band: the `pair`,
+    the `mean`, the `least` and the line it is at, `at_hz`, and the `lines`
+    read. The three are None for a pair no line of which could be read."""
+    if c.phase_lengths is None:
+        return ()
+    rows = []
+    for i in range(len(c.channels)):
+        for j in range(i + 1, len(c.channels)):
+            held = c.phase_lengths[:, i, j]
+            read = np.isfinite(held)
+            row: dict[str, Any] = {'pair': (c.channels[i], c.channels[j]), 'mean': None,
+                                   'least': None, 'at_hz': None, 'lines': int(read.sum())}
+            if read.any():
+                k = int(np.nanargmin(held))
+                row.update(mean=float(held[read].mean()), least=float(held[k]),
+                           at_hz=float(c.frequencies[k]))
+            rows.append(row)
+    return tuple(rows)
 
 
 #: a level rule: the combined records to (levels lines x n, one row of
@@ -849,15 +1334,153 @@ def _mean_square(f: np.ndarray, levels: np.ndarray) -> np.ndarray:
     return np.tensordot(levels, np.gradient(f), axes=([-2], [0]))
 
 
-def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
-                 test_seconds: float, margin_db: float,
-                 accept_above_cap: str = '') -> LevelRule:
-    """The level rule of `derive_annex`."""
+def _checked_service(service_seconds: float, test_seconds: float, margin_db: float = 0.0
+                     ) -> None:
     for name, value in (('service time', service_seconds), ('test time', test_seconds)):
         if not (np.isfinite(value) and value > 0):
             raise ValueError(f'the {name} is a positive number of seconds, not {value:g}')
     if not (np.isfinite(margin_db) and margin_db >= 0):
         raise ValueError(f'the margin is zero or more decibels, not {margin_db:g}')
+
+
+def _capped(c: Combined, i: int, base: np.ndarray, asked: float, reason: str
+            ) -> tuple[np.ndarray, bool, int]:
+    """Channel `i`'s density `base` times `asked`, held to `CAP_DB` above
+    the highest measured in both readings unless there is a `reason`; whether
+    the band's rms was held; and the lines held or over."""
+    cap = 10.0 ** (CAP_DB / 10.0)
+    mean = _mean_square(c.frequencies, base[:, None])[0]
+    most = _mean_square(c.frequencies, c.diagonals)[:, i].max()
+    highest = c.diagonals[:, :, i].max(axis=0)
+    factor = asked if reason else min(asked, cap * most / mean)
+    level = factor * base
+    over = level > cap * highest * (1 + 1e-12)
+    return (level if reason else np.minimum(level, cap * highest),
+            bool(factor < asked * (1 - 1e-12)), int(over.sum()))
+
+
+def _farthest(lines: np.ndarray) -> int:
+    """The line farthest from zero decibels: the first of those that differ by
+    rounding alone, so that both methods name one."""
+    return int(np.argmax(np.round(np.abs(lines), 9)))
+
+
+def _by_event(checks: Sequence[RecordCheck], by_weight: bool = False
+              ) -> tuple[tuple[str, ...], np.ndarray, np.ndarray]:
+    """(the events' names, the share of each record in its event's average,
+    events x records, and each event's share of the service time).
+
+    An event's share is its own weight where the records give one, or the
+    record's where every event has one record. With neither, the records'
+    weights would make an event's time depend on how many were taken, which
+    is refused, or taken as the average takes it when `by_weight`."""
+    keys = [r.event or k for k, r in enumerate(checks)]
+    each = list(dict.fromkeys(keys))
+    names = tuple(checks[keys.index(key)].event or checks[keys.index(key)].label for key in each)
+    weights = np.array([[r.weight if held == key else 0.0
+                         for held, r in zip(keys, checks, strict=True)] for key in each])
+    totals = weights.sum(axis=1)
+    given = [{r.event_weight for held, r in zip(keys, checks, strict=True) if held == key}
+             for key in each]
+    for name, held in zip(names, given, strict=True):
+        if len(held) > 1:
+            raise ValueError(f'the records of {name} do not give it one time in service')
+    own = [next(iter(held)) for held in given]
+    if len(each) > 1 and all(value is not None for value in own):
+        shares = np.array(own, dtype=float)
+    elif by_weight or len(each) in (1, len(checks)):
+        shares = totals
+    else:
+        raise ValueError('an event has several records, so their weights do not say how long it '
+                         f'lasts: give the time in service of each of {", ".join(names)}')
+    return names, weights / totals[:, None], shares / shares.sum()
+
+
+def _equivalent(power: np.ndarray, exposures: np.ndarray, exponent: float) -> np.ndarray:
+    """(sum (T_e / T) G_e^(b/2))^(2/b) of events' powers, events first, with
+    `exposures` the T_e / T. From the largest, so that no power of a large
+    exponent overflows."""
+    most = power.max(axis=0)
+    return most * (exposures @ (power / most) ** (exponent / 2.0)) ** (2.0 / exponent)
+
+
+def _compared(c: Combined, i: int, summed: np.ndarray, annexed: np.ndarray, *, exponent: float,
+              service_seconds: float, test_seconds: float) -> dict[str, float]:
+    """How far one channel's damage-weighted level is over the annex
+    method's, and each of them as delivered, its margin included, over the
+    damage-equivalent level, in decibels: over the band, and at the line where
+    it is farthest."""
+    _names, within, shares = _by_event(c.checks, by_weight=True)
+    exposures = shares * service_seconds / test_seconds
+    events = within @ c.diagonals[:, :, i]
+    level = _equivalent(events, exposures, exponent)
+    over = _equivalent(_mean_square(c.frequencies, events[:, :, None])[:, 0], exposures, exponent)
+    band = _mean_square(c.frequencies, np.stack([summed, annexed], axis=1))
+    out = {}
+    for key, lines, whole in (
+            ('over_annex', summed / annexed, band[0] / band[1]),
+            ('over_equivalent', summed / level, band[0] / over),
+            ('annex_over_equivalent', annexed / level, band[1] / over)):
+        lines = 10.0 * np.log10(lines)
+        worst = _farthest(lines)
+        out[f'{key}_db' if key.startswith('annex') else f'damage_weighted_{key}_db'
+            ] = float(10.0 * np.log10(whole))
+        out[f'worst_line_{key}_db'] = float(lines[worst])
+        out[f'worst_line_{key}_hz'] = float(c.frequencies[worst])
+    return out
+
+
+def damage_shares(records: Sequence[RecordMatrix], exponent: float,
+                  frequencies: np.ndarray | None = None) -> dict[str, dict[str, Any]]:
+    """Each event's share of the damage the service does: its time by its rms
+    to the power `exponent`, over that of them all.
+
+    Parameters
+    ----------
+    records : sequence of RecordMatrix
+        The records, as the sum of damage reads them; an event's are averaged.
+    exponent : float
+        The fatigue exponent, on the rms.
+    frequencies : ndarray, optional
+        The lines the rms is over; every line of the records when omitted.
+
+    Returns
+    -------
+    dict of str to dict
+        By event, `by_channel` its share at each control and `share` their
+        mean. Empty for one event.
+    """
+    names, within, shares = _by_event(records, by_weight=True)  # type: ignore[arg-type]
+    if len(names) < 2:
+        return {}
+    f = records[0].frequencies
+    keep = np.ones(f.size, bool) if frequencies is None else np.isin(f, frequencies)
+    keep = keep if keep.any() else np.ones(f.size, bool)
+    levels = np.stack([np.real(np.diagonal(r.matrix, axis1=1, axis2=2))[keep] for r in records])
+    power = _mean_square(f[keep], np.tensordot(within, levels, axes=1))
+    done = shares[:, None] * (power / power.max(axis=0)) ** (exponent / 2.0)
+    done = done / done.sum(axis=0)
+    return {name: {'share': float(np.mean(row)), 'by_channel': {
+        channel: float(value) for channel, value in zip(records[0].channels, row, strict=True)}}
+        for name, row in zip(names, done, strict=True)}
+
+
+def damage_factors(shares: Sequence[float], *, exponent: float, service_seconds: float,
+                   test_seconds: float) -> tuple[np.ndarray, np.ndarray]:
+    """(exposures in seconds, factors on the density) of events that divide
+    the service time by `shares`: T_e and (T_e / T)^(2/b), b on the rms (see
+    the module's text)."""
+    _checked_service(service_seconds, test_seconds)
+    held = np.asarray(shares, dtype=float)
+    seconds = service_seconds * held / held.sum()
+    return seconds, np.array([exaggeration(s / test_seconds, exponent) for s in seconds])
+
+
+def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
+                 test_seconds: float, margin_db: float,
+                 accept_above_cap: str = '') -> LevelRule:
+    """The level rule of `derive_annex`."""
+    _checked_service(service_seconds, test_seconds, margin_db)
     reason = str(accept_above_cap).strip()
 
     def rule(c: Combined):
@@ -865,17 +1488,18 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
         exponents = ([float(exponent)] * n if np.ndim(exponent) == 0
                      else [float(m) for m in exponent])       # type: ignore[union-attr]
         if len(exponents) != n:
-            raise ValueError(f'{len(exponents)} exponents for {n} channels')
+            raise ValueError(f'{count_of(len(exponents), "exponent")} for {count_of(n, "channel")}')
         base = _diagonal(c.average)
         highest = c.diagonals.max(axis=0)
         mean = _mean_square(c.frequencies, base)
         most = _mean_square(c.frequencies, c.diagonals).max(axis=0)
         cap = 10.0 ** (CAP_DB / 10.0)
         out, rows, notes = np.empty_like(base), [], []
+        _names, within, shares = _by_event(c.checks, by_weight=True)
         for i, m in enumerate(exponents):
             ratio = service_seconds / test_seconds
             compression = exaggeration(ratio, m)
-            asked = compression * 10.0 ** (margin_db / 10.0)
+            asked = compression * db_ratio(margin_db, what='a margin')
             factor = asked if reason else min(asked, cap * most[i] / mean[i])
             level = factor * base[:, i]
             over = level > cap * highest[:, i] * (1 + 1e-12)
@@ -894,7 +1518,13 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
                 'overall_change_db': float(10 * np.log10(reached / mean[i])),
                 'rms': float(np.sqrt(reached)),
                 'held_by_overall_cap': bool(factor < asked * (1 - 1e-12)),
-                'lines_held_by_cap': 0 if reason else int(over.sum())})
+                'lines_held_by_cap': 0 if reason else int(over.sum()),
+                **_damage_shortfall(c, i, m),
+                **_compared(c, i, _capped(c, i, damage_factors(
+                    shares, exponent=m, service_seconds=service_seconds,
+                    test_seconds=test_seconds)[1] @ within @ c.diagonals[:, :, i],
+                    db_ratio(margin_db, what='a margin'), reason)[0], level, exponent=m,
+                    service_seconds=service_seconds, test_seconds=test_seconds)})
             if reason and (over.any() or factor * mean[i] > cap * most[i] * (1 + 1e-12)):
                 notes.append(f'{c.channels[i]} stands more than {CAP_DB:g} dB above its '
                              f'highest measured level, accepted: {reason}')
@@ -902,13 +1532,17 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
                 notes.append(f'{c.channels[i]} was held to {CAP_DB:g} dB above its highest '
                              'measured level, so it carries less than the compression and '
                              'margin asked for')
+        if len(within) < len(c.checks):
+            notes.append('the damage-equivalent level takes each event by the average of its '
+                         'records, where a finding that the average is low in damage takes the '
+                         'records one by one')
         weights = np.array([r.weight for r in c.checks])
         total = float(weights.sum())
         # weights that add up to one, or are each one, are shares and not times
         if not (np.isclose(total, service_seconds, rtol=1e-6) or np.isclose(total, 1.0)
                 or np.all(weights == 1.0)):
             notes.append(f'the records\' weights total {total:g} and the service time is '
-                         f'{service_seconds:g} s; if the weights are times in service, the '
+                         f'{lasting(service_seconds)}; if the weights are times in service, the '
                          'two should agree')
         if test_seconds > service_seconds:
             notes.append('the test is longer than the service, so the compression lowers '
@@ -921,6 +1555,177 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
             'margin_db': float(margin_db), 'accept_above_cap': reason or None}, notes
 
     return rule
+
+
+def _damage_shortfall(c: Combined, i: int, exponent: float,
+                      only: np.ndarray | None = None) -> dict[str, float]:
+    """How far channel `i`'s averaged level is under the exponent-power mean
+    of the records' levels, in decibels: over the band's rms, and at the line
+    where it is most. Nothing for one record, which is its own average.
+    Below zero for an exponent under 2, where the average reads high. Of the
+    records `only` marks and their own average when given."""
+    keep = np.ones(len(c.checks), dtype=bool) if only is None else only
+    if keep.sum() < 2:
+        return {}
+    weights = np.array([r.weight for r in c.checks])[keep]
+    shares = weights / weights.sum()
+
+    def under(power: np.ndarray) -> np.ndarray:
+        return 10.0 * np.log10(_equivalent(power, shares, exponent)
+                               / np.tensordot(shares, power, axes=1))
+
+    lines = under(c.diagonals[keep, :, i])
+    worst = int(np.argmax(lines))
+    return {'damage_shortfall_db':
+                float(under(_mean_square(c.frequencies, c.diagonals[keep])[:, i])),
+            'worst_line_shortfall_db': float(lines[worst]),
+            'worst_line_hz': float(c.frequencies[worst])}
+
+
+def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float,
+                   event: str = '', only: np.ndarray | None = None) -> list[dict[str, Any]]:
+    """A finding for each channel whose average is under the exponent-power
+    mean of the records by more than the scatter of an estimate accounts
+    for. Of the records of one `event`, which `only` marks, when given."""
+    out = []
+    fewest = min(r.averages for k, r in enumerate(c.checks) if only is None or only[k])
+    at_a_line = max(SHORTFALL_LOOK_DB,
+                    float(10.0 * np.log10(1.0 + SHORTFALL_LINE_ERRORS / np.sqrt(fewest))))
+    how = (f'{event}\'s records are averaged by weight before its exposure is applied' if event
+           else 'the outline averages the records\' power by time and then applies the time ratio')
+    for row in rows:
+        overall, worst = row.get('damage_shortfall_db'), row.get('worst_line_shortfall_db')
+        if overall is None or not (overall > SHORTFALL_LOOK_DB or worst > at_a_line):
+            continue
+        by_band = overall > SHORTFALL_LOOK_DB
+        out.append({
+            'kind': 'average_low_in_damage',
+            'where': {'channel': row['channel'], 'frequency': row['worst_line_hz'],
+                      **({'event': event} if event else {})},
+            'size': {'shortfall_db': overall if by_band else worst,
+                     'look_db': SHORTFALL_LOOK_DB if by_band else at_a_line,
+                     'overall_db': overall, 'worst_line_db': worst, 'margin_db': margin_db,
+                     'over': 'the band' if by_band else 'the worst line'},
+            'effect': f'{how}. Against a record-by-record Miner sum at the exponent '
+                      f'{row["exponent"]:g} the level is {overall:.2f} dB low over the band and '
+                      f'{worst:.2f} dB at the worst line, {hertz(row["worst_line_hz"])}, because '
+                      f'the records differ in level. Nothing was added for it; the margin asked '
+                      f'for is {margin_db:g} dB',
+            'default_action': 'keep', 'actions': ['keep', 'change_levels'],
+            'person_only': False})
+    return out
+
+
+def _low_within_events(c: Combined, exponent: float, margin_db: float) -> list[dict[str, Any]]:
+    """`_low_in_damage` of each event's own average, for the damage-weighted sum."""
+    names, within, _shares = _by_event(c.checks)
+    return [found for name, share in zip(names, within, strict=True)
+            if (share > 0).sum() > 1
+            for found in _low_in_damage(c, [
+                {'channel': channel, 'exponent': exponent,
+                 **_damage_shortfall(c, i, exponent, share > 0)}
+                for i, channel in enumerate(c.channels)], margin_db, name, share > 0)]
+
+
+def excess_in_damage(row: dict[str, Any]) -> float:
+    """How far, in decibels over the band, the damage-weighted sum of a row of
+    `levels` stands over the damage-equivalent level as it is delivered, after
+    any cap, less the margin asked for: under it where a cap took more than
+    the sum is over."""
+    return float(row['damage_weighted_over_equivalent_db'] - row['margin_db'])
+
+
+def _high_in_damage(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A finding for each channel where the damage-weighted sum stands more
+    than `EXCESS_LOOK_DB` over the damage-equivalent level over the band, less
+    the margin asked for."""
+    excess = excess_in_damage
+    return [{
+        'kind': 'sum_high_in_damage',
+        'where': {'channel': row['channel'],
+                  'frequency': row['worst_line_over_equivalent_hz']},
+        'size': {'excess_db': excess(row),
+                 'look_db': EXCESS_LOOK_DB,
+                 'worst_line_db': row['worst_line_over_equivalent_db']},
+        'effect': f'the damage-weighted sum is {excess(row):.2f} dB '
+                  f'over the damage-equivalent level of {row["channel"]} over the band, less '
+                  f'the margin asked for. A look is asked for above {EXCESS_LOOK_DB:g} dB, a size of '
+                  'this project\'s own that equals the annex\'s cap on raising a level. The '
+                  'excess grows with the number of events of similar level',
+        'default_action': 'keep', 'actions': ['keep', 'change_levels'], 'person_only': False}
+        for row in rows
+        if excess(row) > EXCESS_LOOK_DB * (1 + 1e-9)]
+
+
+def damage_weighted_levels(*, exponent: float, service_seconds: float, test_seconds: float,
+                           margin_db: float, accept_above_cap: str = '') -> LevelRule:
+    """The level rule of `derive_damage_weighted`, for the records combined by
+    `damage_weighted_sum`. The rows have the annex method's names, and its
+    changes are over the time-weighted average as there, so that the two
+    read side by side."""
+    _checked_service(service_seconds, test_seconds, margin_db)
+    reason = str(accept_above_cap).strip()
+
+    def rule(c: Combined):
+        weights = np.array([r.weight for r in c.checks])
+        margin = db_ratio(margin_db, what='a margin')
+        base = _diagonal(c.average)
+        time_mean = np.tensordot(weights / weights.sum(), c.diagonals, axes=1)
+        out, rows, notes = np.empty_like(base), [], [PUBLISHED_ALTERNATIVE]
+
+        def band(level: np.ndarray) -> float:
+            return float(_mean_square(c.frequencies, level[:, None])[0])
+
+        for i, name in enumerate(c.channels):
+            level, held, lines = _capped(c, i, base[:, i], margin, reason)
+            annexed = _capped(c, i, time_mean[:, i], margin * exaggeration(
+                service_seconds / test_seconds, exponent), reason)[0]
+            mean, total, reached = band(time_mean[:, i]), band(base[:, i]), band(level)
+            asked_db = float(10 * np.log10(total / mean)) + margin_db
+            got_db = float(10 * np.log10(reached / mean))
+            out[:, i] = level
+            rows.append({
+                'channel': name, 'exponent': checked_b(exponent),
+                'average_rms': float(np.sqrt(mean)),
+                'highest_record_rms': float(np.sqrt(
+                    _mean_square(c.frequencies, c.diagonals)[:, i].max())),
+                'compression_db': asked_db - margin_db, 'margin_db': float(margin_db),
+                'overall_change_db': got_db, 'rms': float(np.sqrt(reached)),
+                'held_by_overall_cap': held, 'lines_held_by_cap': 0 if reason else lines,
+                **_compared(c, i, level, annexed, exponent=exponent,
+                            service_seconds=service_seconds, test_seconds=test_seconds)})
+            excess = rows[-1]['damage_weighted_over_equivalent_db']
+            if reason and lines:
+                notes.append(f'{name} stands more than {CAP_DB:g} dB above its highest measured '
+                             f'level, accepted: {reason}')
+            elif held or lines:
+                notes.append(f'{name} was held to {CAP_DB:g} dB above its highest measured level: '
+                             f'{asked_db:.2f} dB over the records\' time-weighted average was '
+                             f'asked for over the band, and {got_db:.2f} dB is delivered, '
+                             f'{abs(excess):.2f} dB {"under" if excess < 0 else "over"} the '
+                             'damage-equivalent level')
+        count = len(_by_event(c.checks)[0])
+        if count < len(c.checks):
+            notes.append('the records of one event are averaged, and where that average reads low '
+                         'in damage against the records, a finding names the event and the channel')
+        if count > 1:
+            most = 10 * (1 - 2 / exponent) * np.log10(count)
+            notes.append(f'{count_of(count, "event")} of like damage would put the sum {most:.2f} '
+                         f'dB over the '
+                         'damage-equivalent level before the caps, the most this many can')
+        if margin_db > CAP_DB:
+            notes.append(f'the margin is above {CAP_DB:g} dB')
+        return out, rows, {
+            'exponent': float(exponent), 'service_seconds': float(service_seconds),
+            'test_seconds': float(test_seconds), 'margin_db': float(margin_db),
+            'accept_above_cap': reason or None}, notes
+
+    return rule
+
+
+#: what a coverage stated for a matrix is a statement about
+COVERAGE_HOLDS = ('the coverage stated holds at each control and each linear combination of them, one at '
+                  'a time, and is not a statement about whole flights')
 
 
 def limit_levels(**settings: Any) -> LevelRule:
@@ -943,6 +1748,8 @@ def limit_levels(**settings: Any) -> LevelRule:
                          'most_above_highest_db': float(over.max()),
                          'rms': float(np.sqrt(_mean_square(c.frequencies,
                                                            out[:, i:i + 1])[0]))})
+        if limit.confidence is not None:
+            notes.append(COVERAGE_HOLDS)
         notes.append('no limit on the spread of coherence and phase between records is '
                      'claimed: the cross terms are the average')
         return out, rows, {'limit': rows[0]['limit'], 'rests_on': rows[0]['rests_on']}, notes
@@ -954,38 +1761,57 @@ def rebuild(c: Combined, method: str, rule: LevelRule, *,
             coherence_confidence: float | None = COHERENCE_CONFIDENCE,
             coherence_floor: float = 0.0,
             cross_bands: Sequence[tuple[float, float]] | None = None,
-            repair: str = REPAIRS[0]) -> ReferenceMatrix:
+            repair: str = REPAIRS[0], ticker: Ticker | None = None) -> ReferenceMatrix:
     """D C D: the levels a rule gives, and the averaged coherency after the
-    cross-term rules and their repairs."""
+    cross-term rules and their repairs. `ticker` is told as each is done."""
     if repair not in REPAIRS:
         raise ValueError(f'the repair is {" or ".join(map(repr, REPAIRS))}, not {repair!r}')
+    ticker = ticker or Ticker(None)
+    ticker.add(4)
     measured = coherency(c.average)
-    c0, first = _repaired(c.frequencies, measured, c.channels, 'average', repair)
+    summed = method == 'damage_weighted'
+    c0, first = _repaired(c.frequencies, measured, c.channels, 'sum' if summed else 'average',
+                          repair)
+    ticker.tick()
     kept, zeroed, second = _with_cross_rules(
         c.frequencies, c0, measured, c.channels, c.averages, coherence_confidence,
         coherence_floor, cross_bands)
+    ticker.tick()
     levels, rows, settings, notes = rule(c)
+    ticker.tick()
     if repair == 'nearest':
         singular = np.linalg.eigvalsh(kept)[:, 0] < 0.5 * REDUCED_MARGIN
         if first or singular.any():
             notes.append('the nearest-matrix repair was asked for, which is not the annex\'s '
-                         f'step: {int(singular.sum())} lines of the reference are not positive '
+                         f'step: {count_of(int(singular.sum()), "line")} of the reference '
+                         f'{agreeing(int(singular.sum()), "are")} not positive '
                          'definite')
+    if summed:
+        notes.insert(0, _summed_said(any(
+            row['held_by_overall_cap'] or row['lines_held_by_cap'] for row in rows),
+            bool(zeroed or first or second)))
+    findings = (_low_in_damage(c, rows, settings['margin_db']) if method == 'annex'
+                else [*_low_within_events(c, settings['exponent'], settings['margin_db']),
+                      *_high_in_damage(rows)] if summed else [])
+    findings = [*findings, *_disagreeing(c)]
     matrix = _congruence(kept, np.sqrt(levels))
     at = np.arange(len(c.channels))
     matrix[:, at, at] = levels
+    ticker.tick()
     bands = (None if cross_bands is None
              else tuple((float(a), float(b)) for a, b in cross_bands))
-    said = CROSS_AVERAGE
+    said = CROSS_SUM if summed else CROSS_AVERAGE
     if bands is not None:
-        said += ' from ' + ', '.join(f'{a:g} to {b:g} Hz' for a, b in bands) + ', none outside'
+        said += ' from ' + ', '.join(f'{hertz(a, b)}'
+                                     for a, b in bands) + ', none outside'
     return ReferenceMatrix(
         c.frequencies, matrix, c.channels, c.units, method, said,
         {**settings, 'coherence_confidence': coherence_confidence,
          'coherence_floor': float(coherence_floor) or None, 'cross_bands': bands,
          'repair': repair},
         tuple(rows), c.source, c.checks, c.average, c.diagonals.max(axis=0),
-        tuple(first + second), tuple(zeroed), (*c.notes, *notes))
+        tuple(first + second), tuple(zeroed), (*c.notes, *notes), findings=tuple(findings),
+        phase_agreement=agreement_rows(c))
 
 
 # ---- the derivations -------------------------------------------------------
@@ -996,8 +1822,23 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
                  coherence_confidence: float | None = COHERENCE_CONFIDENCE,
                  coherence_floor: float = 0.0,
                  cross_bands: Sequence[tuple[float, float]] | None = None,
-                 repair: str = REPAIRS[0]) -> ReferenceMatrix:
+                 repair: str = REPAIRS[0],
+                 ticker: Ticker | None = None) -> ReferenceMatrix:
     """A reference by the standard's outline (see the module's text).
+
+    Every level change is applied to the whole matrix, with ordinary
+    coherence and phase kept: the form of the outline's Step 10, and the
+    annex's remark on its example. Step 8 read word for word would leave the
+    cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the
+    median stress point on one simulated model and 2.76 dB on another
+    (simulated, linear, a regularized drive estimate, more controls than
+    drives).
+
+    The outline averages the records' power by time and then applies the
+    time ratio. That equals a record-by-record Miner sum only when the
+    records have the same level, and reads low in damage otherwise. The
+    shortfall is on each channel's row of `levels`, and is a finding from
+    `SHORTFALL_LOOK_DB`.
 
     Parameters
     ----------
@@ -1025,13 +1866,112 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
     repair : str, default 'reduced'
         One of `REPAIRS`, for an average that is not positive definite. The
         default is the annex's.
+    ticker : Ticker, optional
+        Told as the work goes on (`core.progress`).
     """
     rule = annex_levels(exponent=exponent, service_seconds=service_seconds,
                         test_seconds=test_seconds, margin_db=margin_db,
                         accept_above_cap=accept_above_cap)
-    return rebuild(combine(records, band), 'annex', rule,
+    return rebuild(combine(records, band, ticker), 'annex', rule,
                    coherence_confidence=coherence_confidence,
-                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair)
+                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair,
+                   ticker=ticker)
+
+
+def damage_weighted_sum(records: Sequence[RecordMatrix], *, exponent: float,
+                        service_seconds: float, test_seconds: float,
+                        band: tuple[float, float] | None = None,
+                        ticker: Ticker | None = None) -> Combined:
+    """The records combined as sum (T_e / T)^(2/b) S_e, S_e the weighted
+    average of an event's records: `combine`'s result with that sum for its
+    average, and its independent averages and phase agreement counted with
+    those factors. A factor over the time-compression cap is refused, and so
+    is an event whose time in service nothing gives."""
+    if np.ndim(exponent):
+        raise ValueError('the damage-weighted sum takes one fatigue exponent, since one factor '
+                         'scales the whole matrix of an event')
+    records = list(records)
+    c = combine(records, band, ticker)
+    names, within, shares = _by_event(c.checks)
+    seconds, factors = damage_factors(shares, exponent=exponent, service_seconds=service_seconds,
+                                      test_seconds=test_seconds)
+    k = int(np.argmax(factors))
+    if factors[k] > CAP['asd'] * (1.0 + 1e-9):
+        raise ValueError(f'{names[k]}: its {lasting(seconds[k])} in {lasting(test_seconds)} raises '
+                         f'its density {factors[k]:.3g} times, and no more than {CAP["asd"]:g} is '
+                         f'taken; test for at least '
+                         f'{lasting(seconds[k] / CAP["asd"] ** (exponent / 2))}')
+    parts = combine([replace(r, weight=float(a), event_weight=None)
+                     for r, a in zip(records, factors @ within, strict=True)], band, ticker)
+    return replace(c, average=parts.average * factors.sum(), averages=parts.averages,
+                   phase_lengths=parts.phase_lengths)
+
+
+def combined_for(method: str, records: Sequence[RecordMatrix],
+                 band: tuple[float, float] | None = None, **settings: Any) -> Combined:
+    """The records combined as a method takes them: their damage-weighted sum
+    by the `settings` of that method, their weighted average for any other."""
+    if method != 'damage_weighted':
+        return combine(records, band)
+    return damage_weighted_sum(records, band=band, **{
+        key: settings[key] for key in ('exponent', 'service_seconds', 'test_seconds')
+        if key in settings})
+
+
+def derive_damage_weighted(records: Sequence[RecordMatrix], *, exponent: float,
+                           service_seconds: float, test_seconds: float, margin_db: float,
+                           accept_above_cap: str = '',
+                           band: tuple[float, float] | None = None,
+                           coherence_confidence: float | None = COHERENCE_CONFIDENCE,
+                           coherence_floor: float = 0.0,
+                           cross_bands: Sequence[tuple[float, float]] | None = None,
+                           repair: str = REPAIRS[0],
+                           ticker: Ticker | None = None) -> ReferenceMatrix:
+    """The Damage-Weighted Sum of the Records: sum (T_e / T)^(2/b) S_e.
+
+    It is not the procedure of MIL-STD-810H Method 527.2 Annex E. S_e is the
+    weighted average of an event's records, so the answer does not depend on
+    how many were taken. Before the caps and the coherence rules, and for a
+    fatigue exponent of 2 or more, it never gives less narrowband damage at
+    any one linear response than running each event with its own matrix in
+    the same setup. It does not make up for a mounting that differs from the
+    field's. This holds when the exponent used is the material's own. In a
+    test shorter than service, a larger exponent than the material's gives
+    less damage than the events it replaces. Held at a cap it can give less.
+    Its excess grows with the number of events of similar level, N^(1 - 2/b) in density for N events alike, and each channel's row
+    of `levels` states it for the records at hand; over `EXCESS_LOOK_DB` it
+    is a finding. The
+    module's text derives the factor from Miner's rule and says why the sum
+    is positive semi-definite and which caps hold it. The published
+    alternative, as described in Proner and Mucchi (2026), adjusts the
+    autospectra until the damage is equal, where this sum is simpler and errs
+    high; it is not implemented here.
+
+    Parameters
+    ----------
+    records : sequence of RecordMatrix
+        The records, on one set of lines. An event's exposure T_e is its
+        share of the service time by `event_weight`, or by the record's
+        weight where every event has one record.
+    exponent : float
+        The fatigue exponent b on the rms, one for every channel; no default.
+    service_seconds, test_seconds : float
+        The events' time in service together, and the test's, T.
+    margin_db : float
+        The margin for variation between units, in decibels, on the whole
+        matrix.
+    accept_above_cap, band, coherence_confidence, coherence_floor, cross_bands, repair, ticker
+        As for `derive_annex`. The reason lifts the 3 dB cap and not the
+        cap on an event's time compression.
+    """
+    rule = damage_weighted_levels(
+        exponent=exponent, service_seconds=service_seconds, test_seconds=test_seconds,
+        margin_db=margin_db, accept_above_cap=accept_above_cap)
+    c = damage_weighted_sum(records, exponent=exponent, service_seconds=service_seconds,
+                            test_seconds=test_seconds, band=band, ticker=ticker)
+    return rebuild(c, 'damage_weighted', rule, coherence_confidence=coherence_confidence,
+                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair,
+                   ticker=ticker)
 
 
 def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 'tolerance',
@@ -1039,7 +1979,8 @@ def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 't
                          coherence_confidence: float | None = COHERENCE_CONFIDENCE,
                          coherence_floor: float = 0.0,
                          cross_bands: Sequence[tuple[float, float]] | None = None,
-                         repair: str = REPAIRS[0], **limit: Any) -> ReferenceMatrix:
+                         repair: str = REPAIRS[0], ticker: Ticker | None = None,
+                         **limit: Any) -> ReferenceMatrix:
     """A reference with a statistical limit for its levels and the records'
     averaged coherence and phase: this project's own proposal, not standard
     practice, and the result says so (`proposed`, `standing`).
@@ -1049,11 +1990,23 @@ def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 't
     `derive_annex`'s. The rebuild G = D C D is realizable whenever the
     average is, by the argument in the module's text. The records count
     alike in the limit, whatever their weights.
+
+    A coverage stated holds at each control and each linear combination of
+    them, one at a time. It is not a statement about whole flights. The
+    rebuild is exact when the records differ by an overall level, and can
+    fall short where the pattern between controls changes from one to the
+    next. The count is of records, and records of one unit are not
+    independent of one another.
+
+    Where the records' phases differ, the averaged matrix shows less
+    coherence than a typical record, and the reference rebuilt on it
+    inherits that; `phase_agreement` on the result says where.
     """
-    return rebuild(combine(records, band), 'limit_rebuild',
+    return rebuild(combine(records, band, ticker), 'limit_rebuild',
                    limit_levels(statistic=statistic, **limit),
                    coherence_confidence=coherence_confidence,
-                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair)
+                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair,
+                   ticker=ticker)
 
 
 def derive(records: Sequence[RecordMatrix], method: str = 'annex',
@@ -1061,10 +2014,30 @@ def derive(records: Sequence[RecordMatrix], method: str = 'annex',
     """A reference by one of `METHODS`, with that method's settings."""
     if method not in METHODS:
         raise ValueError(f'unknown method {method!r}; one of ' + ', '.join(METHODS))
-    return (derive_annex if method == 'annex' else derive_limit_rebuild)(records, **settings)
+    return {'annex': derive_annex, 'limit_rebuild': derive_limit_rebuild,
+            'damage_weighted': derive_damage_weighted}[method](records, **settings)
 
 
 # ---- levels alone ----------------------------------------------------------
+
+def _levels_and_response(levels: Any, frf: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The levels, lines x n, the response over the drives, lines x n x
+    drives, and its squared magnitude; refused where a channel answers to no
+    drive."""
+    y = np.asarray(levels, dtype=float)
+    h = np.asarray(frf, dtype=np.complex128)
+    if h.ndim != 3 or h.shape[:2] != y.shape or not h.shape[2]:
+        raise ValueError(f'the frequency response is {h.shape}; it must be lines x channels x '
+                         f'drives, {y.shape} first')
+    if not np.isfinite(h).all():
+        raise ValueError('the frequency response holds a value that is not a number')
+    power = np.abs(h) ** 2
+    if (power.sum(axis=2) <= 0).any():
+        line, i = np.argwhere(power.sum(axis=2) <= 0)[0]
+        raise ValueError(f'no drive moves channel {i + 1} at line {line + 1}, so no drive '
+                         'gives it a level')
+    return y, h, power
+
 
 def independent_drive_coherency(levels: np.ndarray, frf: np.ndarray
                                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1090,18 +2063,7 @@ def independent_drive_coherency(levels: np.ndarray, frf: np.ndarray
     """
     from scipy.optimize import linprog, nnls
 
-    y = np.asarray(levels, dtype=float)
-    h = np.asarray(frf, dtype=np.complex128)
-    if h.ndim != 3 or h.shape[:2] != y.shape or not h.shape[2]:
-        raise ValueError(f'the frequency response is {h.shape}; it must be lines x channels x '
-                         f'drives, {y.shape} first')
-    if not np.isfinite(h).all():
-        raise ValueError('the frequency response holds a value that is not a number')
-    power = np.abs(h) ** 2
-    if (power.sum(axis=2) <= 0).any():
-        line, i = np.argwhere(power.sum(axis=2) <= 0)[0]
-        raise ValueError(f'no drive moves channel {i + 1} at line {line + 1}, so no drive '
-                         'gives it a level')
+    y, h, power = _levels_and_response(levels, frf)
     drives = np.empty((y.shape[0], h.shape[2]))
     for k in range(len(y)):
         # rows over their levels, so each channel's miss counts as a share,
@@ -1127,36 +2089,464 @@ def independent_drive_coherency(levels: np.ndarray, frf: np.ndarray
         return coherency(response), drives, 10 * np.log10(reached / y)
 
 
-def _out_of_reach(f: np.ndarray, error: np.ndarray, channels: Sequence[str], unmet: str
-                  ) -> dict[str, Any]:
-    """The finding for the lines whose levels independent drives do not
-    give; `error` is lines x n, decibels."""
+def _adjoint(a: np.ndarray) -> np.ndarray:
+    return np.conj(np.swapaxes(a, -1, -2))
+
+
+def _centered(g: np.ndarray, multipliers: np.ndarray, barrier: np.ndarray, weight: np.ndarray,
+              gap: float, tolerance: float, steps: int = 100
+              ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Newton's method, every line at once, on the dual of
+    `minimum_drive_coherency` with a logarithmic barrier,
+
+        maximize sum(l) - w/2 |l|^2 + mu log det(I - g^H diag(l) g),
+
+    mu brought down to where the duality gap is `gap` of the cost. The drive
+    matrix is mu (I - g^H diag(l) g)^-1, positive definite by its form.
+    Returns the multipliers, the drives and which lines converged."""
+    lines, n, r = g.shape
+    held, mu = multipliers.copy(), barrier.copy()
+    drives = np.zeros((lines, r, r), dtype=np.complex128)
+    converged = np.zeros(lines, dtype=bool)
+    live, at = np.arange(lines), np.arange(n)
+    for _ in range(steps):
+        values, vectors = np.linalg.eigh(
+            np.eye(r) - _adjoint(g[live]) @ (held[live][:, :, None] * g[live]))
+        inside = values[:, 0] > 1e-15 * values[:, -1]
+        live, values, vectors = live[inside], values[inside], vectors[inside]
+        if not live.size:
+            break
+        x, m, w = held[live], mu[live], weight[live]
+        root = vectors / np.sqrt(values)[:, None, :]
+        moved = g[live] @ root
+        k = moved @ _adjoint(moved)
+        slope = 1.0 - w[:, None] * x - m[:, None] * _diagonal(k)
+        curve = m[:, None, None] * np.abs(k) ** 2
+        curve[:, at, at] += w[:, None]
+        size = 1.0 / np.sqrt(curve[:, at, at])
+        # a unit diagonal, and enough on it that rounding leaves it solvable
+        scaled = curve * size[:, :, None] * size[:, None, :] + 1e-13 * np.eye(n)
+        step = size * np.linalg.solve(scaled, (size * slope)[..., None])[..., 0]
+        decrement = np.sqrt(np.maximum(np.einsum('ki,ki->k', slope, step), 0.0) / m)
+        cost = m * np.sum(1.0 / values, axis=1) + 0.5 * w * np.sum(x ** 2, axis=1)
+        near, last = decrement < 0.3, m * r <= gap * cost
+        done = near & last & (np.abs(slope).max(axis=1) < tolerance)
+        drives[live[done]] = (m[:, None, None] * (root @ _adjoint(root)))[done]
+        converged[live[done]] = True
+        # far from the center the step is as long as the concave cost rises
+        # along it, found by bisection; near it, Newton's own
+        turn = -np.linalg.eigvalsh(_adjoint(moved) @ (step[:, :, None] * moved))[:, ::-1]
+        rise = step.sum(axis=1) - w * np.sum(x * step, axis=1)
+        fall = w * np.sum(step ** 2, axis=1)
+        low = np.zeros(live.size)
+        high = np.where(turn[:, 0] < 0, 0.999 / np.maximum(-turn[:, 0], 1e-6), 1e6)
+        for _halving in range(30):
+            middle = 0.5 * (low + high)
+            up = (rise - middle * fall
+                  + m * np.sum(turn / (1.0 + middle[:, None] * turn), axis=1)) > 0
+            low, high = np.where(up, middle, low), np.where(up, high, middle)
+        held[live] = x + (np.where(near, 1.0, low) * ~done)[:, None] * step
+        mu[live] = np.where(near & ~last, np.maximum(0.1 * m, 0.5 * gap * cost / r), m)
+        live = live[~done]
+        if not live.size:
+            break
+    return held, drives, converged
+
+
+def _least_drives(g: np.ndarray, power: np.ndarray | None = None) -> np.ndarray:
+    """The drive matrices of `minimum_drive_coherency`, lines x drives x
+    drives, for the response over the root of each level, `g`; not a number at
+    a line where the arithmetic gives out. `power` is a total drive power per
+    line known to give the levels: the penalty is then small beside it."""
+    lines, n, r = g.shape
+    # in the least power any one channel needs by itself, a lower bound
+    unit = (1.0 / np.sum(np.abs(g) ** 2, axis=2)).max(axis=1) if power is None else power
+    g = g * np.sqrt(unit)[:, None, None]
+    held, barrier = np.zeros((lines, n)), np.ones(lines)
+    reached = np.zeros(lines, dtype=int)
+    starts = [(held.copy(), barrier.copy())]
+    live = np.arange(lines)
+    for k, weight in enumerate(MISFIT_WEIGHTS):
+        # each weight's answer, loosely, starts the next from well inside
+        found, drives, good = _centered(g[live], held[live], barrier[live],
+                                        np.full(live.size, weight), 0.1, np.inf)
+        live, found, drives = live[good], found[good], drives[good]
+        reached[live] = k
+        held[live] = 0.9 * found
+        barrier[live] = (np.real(np.einsum('kii->k', drives))
+                         + 0.5 * weight * np.sum(found ** 2, axis=1)) / r
+        starts.append((held.copy(), barrier.copy()))
+    out = np.zeros((lines, r, r), dtype=np.complex128)
+    left = np.arange(lines)
+    weights = np.asarray(MISFIT_WEIGHTS)
+    while left.size:
+        # to a gap of 1e-7 of the cost; where rounding forbids it, to 1e-5,
+        # with the levels within 1e-4 of the optimum's, 0.0005 dB
+        for gap, tolerance in ((1e-7, 1e-6), (1e-5, 1e-4)):
+            if left.size:
+                begin = [np.stack([starts[reached[i]][part][i] for i in left])
+                         for part in (0, 1)]
+                _held, drives, good = _centered(g[left], begin[0], begin[1],
+                                                weights[reached[left]], gap, tolerance)
+                out[left[good]] = drives[good]
+                left = left[~good]
+        out[left[reached[left] == 0]] = np.nan
+        left = left[reached[left] > 0]
+        # a line whose arithmetic gives out is answered at a larger weight
+        reached[left] -= 1
+    return out * unit[:, None, None]
+
+
+def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
+                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The coherency of the response to the least total drive power that
+    gives the levels, lines x n x n (conj(X_a)·X_b), with the drives'
+    cross-spectral matrices, lines x drives x drives in the same convention,
+    and how far the response to them is from each level, in decibels, lines x
+    n.
+
+    **The problem.** At each line, with h_i the row of the response over the
+    drives (`frf`, lines x n x drives) for channel i, y_i its level and S the
+    drives' matrix, the response is conj(H) S H^T and
+
+        minimize trace(S)  subject to  conj(h_i) S h_i^T = y_i for every i,
+                                       S positive semi-definite.
+
+    The cost and the constraints are linear in S and the set of positive
+    semi-definite matrices is convex, so the problem is convex (a
+    semidefinite program): a minimum found is the least over all drives,
+    correlated or not. The trace adds the drives' powers in their own units.
+
+    **How it is solved.** The levels are divided out, g_i = conj(h_i) /
+    sqrt(y_i), and the constraints carried by a penalty,
+
+        minimize trace(S) + |r|^2 / (2 w),   r_i = 1 - g_i S g_i^H,
+
+    whose dual has one real number per control,
+
+        maximize sum(l) - w |l|^2 / 2
+        subject to  I - sum_i l_i g_i^H g_i  positive semi-definite,
+
+    with r = w l at the optimum. Both always have an interior, reachable
+    levels or not, so Newton's method with a logarithmic barrier solves the
+    dual, and gives S = mu (I - sum_i l_i g_i^H g_i)^-1 and a bound on how far
+    it is from the least. The weight w is taken down through
+    `MISFIT_WEIGHTS`. As w goes to zero S goes to the least trace that gives
+    the levels where some S does, and elsewhere to the least trace among the
+    S with the least |r|. Those are the nearest drives, by the measure
+    `independent_drive_coherency` uses. l_i is how fast the least power
+    rises with the level i, so at the last w a level on which the power hangs
+    so steeply that w l_i passes `LEVELS_MET_DB` reads as out of reach too:
+    two channels all but alike asked for levels that are not.
+
+    **The drives' units.** Drives in different units can make the least power
+    many orders larger than any one channel's own, which the penalty would
+    read as out of reach too. So a line missed is solved again with each
+    drive scaled by its own response, which the units do not change. Where
+    that gives the levels they can be given: the power it takes then sets the
+    size of the penalty and the least power is found in the drives' own
+    units, or, where the arithmetic gives out, the scaled answer stands. With
+    as many drives as controls and none alike, every set of levels can be
+    given, and what rounding leaves of them is closed by scaling the response.
+    Whether the levels can be given so does not hang on the units. The
+    coherence and phase still do, since the power that is made least adds the
+    drives in their units.
+
+    **More controls than drives, and fewer.** With no more controls than
+    drives and a response of full row rank, every set of levels can be given:
+    each response matrix with that diagonal has its drives. With more, the
+    response has to lie in what the drives span, and some levels cannot be
+    given by any drives.
+
+    **What to expect of it.** Some least S has a rank whose square is at most
+    n, so three controls or fewer can be driven at the least by one motion,
+    with every pair's coherence one. The cross terms hold for this response
+    alone. For two controls the answer is the closed form for the phase that
+    gives the least trace, as described in Smallwood (2007). For more, phases
+    chosen pair by pair can leave no valid matrix, as described in Musella et
+    al. (2018); this takes the whole matrix at once. Coletti, Davis and Schultz (2026) is described as
+    choosing the drives by the misfit to the levels plus a penalty on the
+    total drive, which is the penalized form above. The program with the
+    levels held, and its solution here, are this project's own.
+    """
+    y, h, _power = _levels_and_response(levels, frf)
+    g = np.conj(h) / np.sqrt(y)[:, :, None]
+
+    def missed(drives: np.ndarray, of: np.ndarray) -> np.ndarray:
+        levels_got = np.real(np.einsum('kia,kab,kib->ki', of, drives, np.conj(of)))
+        with np.errstate(divide='ignore', invalid='ignore'):
+            miss = np.abs(10 * np.log10(np.maximum(levels_got, 0.0))).max(axis=1)
+        return ~(miss <= LEVELS_MET_DB)
+
+    drives = _least_drives(g)
+    # whether the levels can be given is judged with each drive in the unit its
+    # own response sets, which no unit of a drive changes
+    at = np.flatnonzero(missed(drives, g))
+    if at.size:
+        size = np.sqrt(np.sum(np.abs(g[at]) ** 2, axis=1))
+        size = np.where(size > 0, size, 1.0)
+        scaled = g[at] / size[:, None, :]
+        found = _least_drives(scaled)
+        # as many drives as controls and none alike: every set of levels can be
+        # given, and uncorrelated responses at the levels take this power
+        values = np.linalg.svd(scaled, compute_uv=False)
+        full = (values[:, -1] > 1e-12 * values[:, 0] if g.shape[1] <= g.shape[2]
+                else np.zeros(at.size, dtype=bool))
+        steep = np.flatnonzero(full & missed(found, scaled))
+        if steep.size:
+            of = scaled[steep]
+            near = _least_drives(of, np.sum(values[steep] ** -2.0, axis=1))
+            # what the arithmetic leaves of the levels is closed by scaling the
+            # response to them, which drives of full rank can always give
+            got = of @ near @ _adjoint(of)
+            had = _diagonal(got)
+            sound = np.isfinite(had).all(axis=1) & (had > 0).all(axis=1)
+            root = 1.0 / np.sqrt(np.where(sound[:, None], had, 1.0))
+            back = np.linalg.pinv(of, rcond=1e-13)
+            near = back @ (got * root[:, :, None] * root[:, None, :]) @ _adjoint(back)
+            found[steep[sound]] = near[sound]
+        found = found / (size[:, :, None] * size[:, None, :])
+        met = ~missed(found, g[at])
+        # they can: the least power in the drives' own units is under what this takes
+        again = found[met]
+        least = _least_drives(g[at[met]], np.real(np.einsum('kii->k', again)))
+        good = ~missed(least, g[at[met]])
+        again[good] = least[good]
+        found[met] = again
+        # they cannot: the nearest, from whichever solve has an answer
+        keep = ~met & np.isfinite(drives[at]).all(axis=(1, 2))
+        found[keep] = drives[at[keep]]
+        drives[at] = found
+    if not np.isfinite(drives).all():
+        raise ValueError('the least drive could not be found at a line: the response is too '
+                         'near singular there')
+    response = np.conj(h) @ drives @ np.swapaxes(h, 1, 2)
+    response = 0.5 * (response + _adjoint(response))
+    reached = _diagonal(response)
+    return coherency(response), drives, 10 * np.log10(reached / y)
+
+
+def buzz_test_coherency(frequencies: Any, channels: Sequence[str], *, frf: Any = None,
+                        drive_levels: Any = None, low_level: Any = None,
+                        called: str = 'low-level run') -> tuple[
+        np.ndarray, np.ndarray, dict[str, Any], list[str]]:
+    """The coherency of the channels in the laboratory's own low-level run,
+    lines x n x n (conj(X_a)·X_b), with the lines it says nothing of a
+    channel at, what was read, and what is said of it.
+
+    The run is one of two. `low_level` is its measured matrix, lines x n x n.
+    Or it is taken from the response over the drives H (`frf`, lines x n x
+    drives) to uncorrelated drives of the densities `drive_levels`, one per
+    drive and equal when omitted: conj(H) diag(d) H^T. Only their sizes
+    against one another count, since C is that matrix scaled to a unit
+    diagonal.
+
+    **The levels are met exactly, and the result is realizable.** With D the
+    diagonal of the roots of the levels, the reference is D C D. Its diagonal
+    is the levels, since C's is one. For any z, z^H D C D z = (D z)^H C (D z),
+    which is not below zero because C, a scaled spectral matrix, is positive
+    semi-definite. The drives that give D C D are another matter: with more
+    controls than drives there may be none.
+
+    A channel with no response at a line has no cross terms there, and the
+    other pairs keep theirs. A line whose matrix is not a number, or is one
+    no motion has, has no cross terms at all. Both are named in the notes.
+
+    `called` is what a refusal and a note call it.
+
+    The use of a system identification or buzz test for the coherence and
+    phase of a specification is as described in Schultz and Nelson (2022).
+    """
+    f, n = np.asarray(frequencies, dtype=float), len(channels)
+    if (frf is None) == (low_level is None):
+        raise ValueError('the buzz test needs the low-level run: the frequency response from the '
+                         'drives to the channels, or the matrix measured in it, one of the two')
+    if low_level is not None:
+        if drive_levels is not None:
+            raise ValueError('drive levels set nothing when the low-level run was measured')
+        run = np.array(low_level, dtype=np.complex128)
+        if run.shape != (f.size, n, n):
+            raise ValueError(f'the low-level run is {run.shape}; it must be lines x channels x '
+                             f'channels, {(f.size, n, n)}')
+        read: dict[str, Any] = {'low_level_input': 'measured matrix', 'drive_levels': None}
+        notes = [('the low-level run is a measured matrix, with the coherence of its own drives '
+                  'and noise in it')]
+    else:
+        h = np.asarray(frf, dtype=np.complex128)
+        if h.ndim != 3 or h.shape[:2] != (f.size, n) or not h.shape[2]:
+            raise ValueError(f'the frequency response is {h.shape}; it must be lines x channels x '
+                             f'drives, {(f.size, n)} first')
+        d = np.ones(h.shape[2]) if drive_levels is None else np.asarray(drive_levels, dtype=float)
+        if d.shape != (h.shape[2],):
+            raise ValueError(f'{count_of(d.size, "drive level")} for '
+                             f'{count_of(h.shape[2], "drive")}')
+        if not np.isfinite(d).all() or (d < 0).any():
+            raise ValueError('a drive level is a density: finite and not below zero')
+        if not (d > 0).any():
+            raise ValueError('one drive at least needs a level above zero')
+        run = np.einsum('kia,a,kja->kij', np.conj(h), d, h)
+        read = {'low_level_input': 'frequency response', 'drive_levels': d.tolist()}
+        notes = ['the low-level run is the response to uncorrelated drives, '
+                 + ('all equal, which is assumed' if drive_levels is None else
+                    'their densities as ' + ' to '.join(f'{each:g}' for each in d))]
+    at = np.arange(n)
+    broken = ~np.isfinite(run).all(axis=(1, 2))
+    run[broken] = 0.0
+    still = ~(_diagonal(run) > 0)
+    # a still channel has no cross terms, and a one on its diagonal lets the
+    # rest be scaled
+    run[np.broadcast_to(still[:, :, None] | still[:, None, :], run.shape)] = 0.0
+    run[:, at, at] = np.where(still, 1.0, _diagonal(run))
+    c = coherency(run)
+    broken |= judge_lines(f, c, tuple(channels)).failing
+    c[broken] = np.eye(n)
+    still[broken] = False
+    lost = broken[:, None] | still
+    if lost.all(axis=0).any() or broken.all():
+        k = int(np.argmax(lost.all(axis=0)))
+        raise ValueError(f'the {called} has no line that says how {channels[k]} moves with '
+                         'the others')
+
+    def said(flags: np.ndarray) -> str:
+        spans = ', '.join(hertz(a, b) for a, b in flagged_runs(f, flags))
+        return f'{int(flags.sum())} of {count_of(f.size, "line")} ({spans})'
+
+    for k in np.flatnonzero(still.any(axis=0)):
+        notes.append(f'{channels[k]} does not respond in the {called} at {said(still[:, k])}: '
+                     'its pairs have no cross terms there')
+    if broken.any():
+        notes.append(f'the {called} is not a matrix any motion has at {said(broken)}: there '
+                     'are no cross terms there')
+    return c, lost.any(axis=1), read, [*notes, BUZZ_HOLDS]
+
+
+def _low_level_unusable(f: np.ndarray, lost: np.ndarray, called: str = 'low-level run') -> dict[str, Any]:
+    """The finding for the lines the low-level run says too little at."""
+    return {
+        'kind': 'low_level_unusable',
+        'where': {'bands': flagged_runs(f, lost), 'count': int(lost.sum()), 'of': int(f.size)},
+        'size': {'share': float(lost.mean()), 'allowed': LOW_LEVEL_SHARE},
+        'effect': f'the {called} cannot be used at {int(lost.sum())} of {count_of(f.size, "line")}, for a '
+                  'control that does not respond or a matrix no motion has. The levels stand as '
+                  'given, and the pairs concerned have no cross terms there',
+        'default_action': 'none_there',
+        'actions': ['none_there', 'change_setup'],
+        'person_only': False}
+
+
+def _misses(f: np.ndarray, y: np.ndarray, error: np.ndarray, missed: np.ndarray,
+            channels: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """How far the nearest drives' response is from each control's level over
+    the lines `missed`, decibels: at the worst line, and in rms over those
+    lines. None where they leave the control still."""
+    width = np.gradient(f)[missed]
+    asked, got = y[missed], y[missed] * 10.0 ** (error[missed] / 10.0)
+    out: dict[str, dict[str, Any]] = {}
+    for k, name in enumerate(channels):
+        at = int(np.argmax(np.abs(error[missed, k])))
+        worst, power = float(error[missed, k][at]), float(width @ got[:, k])
+        out[name] = {'worst_db': None if np.isinf(worst) else worst,
+                     'frequency': float(f[missed][at]),
+                     'band_rms_db': 10.0 * float(np.log10(power / (width @ asked[:, k])))
+                     if power > 0 else None}
+    return out
+
+
+def _misses_said(controls: dict[str, dict[str, Any]]) -> list[str]:
+    """`_misses` in words, a note per control."""
+    def off(value: float | None) -> str:
+        return 'left still' if value is None else f'off by {value:+.2f} dB'
+
+    return [f'where the nearest drives do not give the levels, {name} is {off(each["worst_db"])} '
+            f'at worst, at {hertz(each["frequency"])}, and '
+            + ('left still' if each['band_rms_db'] is None else f'{each["band_rms_db"]:+.2f} dB')
+            + ' in rms over those lines' for name, each in controls.items()]
+
+
+def _out_of_reach(f: np.ndarray, y: np.ndarray, error: np.ndarray, channels: Sequence[str],
+                  unmet: str, cross: str) -> dict[str, Any]:
+    """The finding for the lines whose levels the drives of the fill `cross`
+    do not give; `y` the levels and `error`, decibels, are lines x n. Only a
+    person settles it, but where the nearest independent drives' cross terms
+    are kept and they miss no level by over `NEAREST_DRIVES_DB`."""
+    independent = cross == 'independent_drives'
     missed = np.abs(error).max(axis=1) > LEVELS_MET_DB
     line, i = np.unravel_index(int(np.argmax(np.abs(error))), error.shape)
     worst = float(error[line, i])
-    far = (f'{channels[i]} at {f[line]:g} Hz is left still' if np.isinf(worst) else
-           f'{channels[i]} at {f[line]:g} Hz is off by {worst:+.1f} dB')
+    far = (f'{channels[i]} at {hertz(f[line])} is left still' if np.isinf(worst) else
+           f'{channels[i]} at {hertz(f[line])} is off by {worst:+.1f} dB')
+    at = f'{int(missed.sum())} of {count_of(f.size, "line")}'
     done = ('the cross terms are none there' if unmet == 'none' else
+            'the nearest independent drives\' cross terms were kept there and are approximate'
+            if independent else
             'the cross terms there are those of the nearest such drives and are approximate')
+    kept = independent and unmet == 'approximate'
+    far_off = abs(worst) > NEAREST_DRIVES_DB
+    if kept and far_off:
+        done += (f', by drives more than {NEAREST_DRIVES_DB:g} dB off. A person has to accept '
+                 'them')
     return {
         'kind': 'levels_out_of_reach',
         'where': {'channel': channels[i], 'frequency': float(f[line]),
                   'bands': flagged_runs(f, missed), 'count': int(missed.sum()),
                   'of': int(f.size)},
-        'size': {'worst_db': None if np.isinf(worst) else worst, 'allowed_db': LEVELS_MET_DB},
-        'effect': f'independent drives of this setup cannot give the levels at '
-                  f'{int(missed.sum())} of {f.size} lines; at worst {far}. The levels stand as '
-                  f'given and {done}',
-        'default_action': 'none_there',
-        'actions': ['none_there', 'accept_approximate', 'change_levels', 'change_setup'],
-        'person_only': True}
+        'size': {'worst_db': None if np.isinf(worst) else worst, 'allowed_db': LEVELS_MET_DB,
+                 'filled': 'none' if unmet == 'none' else 'independent' if independent else 'nearest',
+                 **({'look_db': NEAREST_DRIVES_DB} if kept else {}),
+                 'controls': _misses(f, y, error, missed, channels)},
+        'effect': (f'independent drives of this setup cannot give the levels at {at}'
+                   if independent else
+                   f'no drives, correlated or not, of this setup can give the levels at {at}, '
+                   'short of a drive power out of all proportion')
+                  + f'; at worst {far}. The levels stand as given and {done}',
+        'default_action': 'accept_approximate' if kept else 'none_there',
+        'actions': ['none_there', 'accept_approximate' if independent else 'accept_by_name',
+                    'change_levels', 'change_setup'],
+        'person_only': far_off or not kept}
+
+
+def check_levels(levels: Any) -> None:
+    """Raise ValueError unless every channel has a level above zero at every
+    line, which every fill of the cross terms needs."""
+    y = np.asarray(levels, dtype=float)
+    if not (np.isfinite(y).all() and (y > 0).all()):
+        raise ValueError('every channel needs a level above zero at every line')
+
+
+def _nearest_said(c: np.ndarray, repairs: Sequence[Repair], f: np.ndarray, turn: float) -> str:
+    """The coherence and phase the constant fill gives at the lines no motion has what was
+    entered, so that nobody reads what was entered as what results; '' where one has."""
+    if not repairs:
+        return ''
+    at = np.isin(f, np.concatenate([np.asarray(each.frequencies) for each in repairs]))
+    pairs = c[at][:, *np.triu_indices(c.shape[1], 1)]
+    coherence = np.abs(pairs) ** 2
+    # about the phase entered, so that a turn past 180 degrees splits no range
+    phase = turn + np.degrees(np.angle(pairs * np.exp(-1j * np.radians(turn))))
+
+    def between(values: np.ndarray, digits: int, unit: str) -> str:
+        low, high = (f'{abs(v):.{digits}f}' if round(float(v), digits) == 0 else f'{v:.{digits}f}'
+                     for v in (values.min(), values.max()))
+        return (low if low == high else f'{low} to {high}') + unit
+    where = 'every line' if at.all() else f'{int(at.sum())} of {count_of(f.size, "line")}'
+    return CROSS_NEAREST.format(where, between(coherence, 2, ''), between(phase, 0, ' degrees'))
 
 
 def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
                 cross: str, frf: Any = None, unmet: str | None = None,
+                drive_levels: Any = None, low_level: Any = None,
+                coherence: float | None = None, phase_deg: float | None = None,
                 unit: str | Sequence[str] = '',
                 sources: Sequence[str | None] = ()) -> ReferenceMatrix:
     """A reference from autospectra alone.
+
+    The reference's own levels are `levels` exactly, at every line and
+    whatever fills the cross terms. Where the drives of a fill cannot give
+    them, only the cross terms can come from the nearest drives, as their
+    coherence and phase: no level those drives give is carried. How far they
+    miss each control is in the finding `levels_out_of_reach` and the notes.
+    With the independent drives' cross terms kept, the finding needs a person
+    only past `NEAREST_DRIVES_DB` at the worst line.
 
     Parameters
     ----------
@@ -1165,15 +2555,35 @@ def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
     channels : sequence of str
         A name per channel.
     cross : str
-        'none', every cross term zero, or 'independent_drives', those of
-        `independent_drive_coherency`. It has no default: it is a choice.
+        One of `CROSS_FILLS`: 'none', every cross term zero;
+        'independent_drives', those of `independent_drive_coherency`;
+        'minimum_drive', those of `minimum_drive_coherency`;
+        'buzz_test', those of the laboratory's own low-level run
+        (`buzz_test_coherency`), which meet the levels exactly;
+        'measured', those of any other measured matrix, `low_level`, such as
+        the field records' own, by the same arithmetic; or
+        'constant', one coherence and phase entered for every pair. It has
+        no default: it is a choice.
     frf : array-like, optional
-        For 'independent_drives', and refused otherwise: response over
-        drive, lines x channels x drives, on the same lines.
+        For the fills by drives and one of the two inputs of the buzz test,
+        and refused otherwise: response over drive, lines x channels x
+        drives, on the same lines.
     unmet : str, optional
-        For 'independent_drives', and refused otherwise: one of `UNMET`, the
-        cross terms at the lines where independent drives do not give the
-        levels. The first, 'none', when omitted.
+        For the two fills by drives, and refused otherwise: one of `UNMET`,
+        the cross terms at the lines where the fill's drives do not give the
+        levels. When omitted, 'approximate' for the independent drives, the
+        nearest drives' cross terms, and 'none' for the minimum drive.
+    drive_levels : array-like, optional
+        For the buzz test with `frf`: a density per drive, only their sizes
+        against one another counting. Equal when omitted.
+    low_level : array-like, optional
+        For the buzz test, in place of `frf`: the matrix measured in the
+        low-level run; for 'measured', the matrix. Lines x channels x channels, on the same lines.
+    coherence, phase_deg : float, optional
+        For 'constant', and refused otherwise: the ordinary coherence, from 0
+        to 1, and the phase of the later channel of a pair against the
+        earlier. No motion of three channels or more may have them, and the
+        nearest realizable matrix is taken then, as a repair.
     unit : str or sequence of str
         The channels' unit.
     sources : sequence, optional
@@ -1186,41 +2596,100 @@ def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
     if y.shape != (f.size, n):
         raise ValueError(f'the levels are {y.shape}; they must be lines x channels, '
                          f'{(f.size, n)}')
-    if not (np.isfinite(y).all() and (y > 0).all()):
-        raise ValueError('every channel needs a level above zero at every line')
+    check_levels(y)
     if (f <= 0).any():
         raise ValueError('a reference has no level at 0 Hz')
     findings: list[dict[str, Any]] = []
+    notes: list[str] = []
+    if cross not in CROSS_FILLS:
+        raise ValueError(f'cross is {" or ".join(map(repr, CROSS_FILLS))}, not {cross!r}')
     if unmet is not None and unmet not in UNMET:
         raise ValueError(f'unmet is {" or ".join(map(repr, UNMET))}, not {unmet!r}')
-    if cross == 'none':
+    if cross == 'measured':
+        if low_level is None:
+            raise ValueError('the measured cross terms need the matrix they are measured in')
+        if frf is not None or unmet is not None or drive_levels is not None:
+            raise ValueError('the measured cross terms are read from a matrix alone')
+    elif cross != 'buzz_test' and (drive_levels is not None or low_level is not None):
+        raise ValueError('drive levels and a low-level run are read by the buzz test alone')
+    settings: dict[str, Any] = {}
+    repairs: list[Repair] = []
+    if cross != 'constant' and (coherence is not None or phase_deg is not None):
+        raise ValueError('a coherence and a phase are entered for the constant fill alone')
+    if cross in ('none', 'constant'):
         for what, given in (('a frequency response', frf), ('unmet', unmet)):
             if given is not None:
-                raise ValueError(f'{what} sets nothing when the cross terms are none')
+                raise ValueError(f'{what} sets nothing when the cross terms are {cross}')
         c = np.broadcast_to(np.eye(n, dtype=np.complex128), (f.size, n, n)).copy()
         said = CROSS_NONE
-    elif cross == 'independent_drives':
+    if cross == 'constant':
+        if coherence is None or not 0.0 <= float(coherence) <= 1.0:
+            raise ValueError('a constant coherence is a number from 0 to 1')
+        turn = float(phase_deg or 0.0)
+        if not np.isfinite(turn):
+            raise ValueError('a constant phase is a number of degrees')
+        upper = np.triu_indices(n, 1)
+        term = np.sqrt(float(coherence)) * np.exp(1j * np.radians(turn))
+        c[:, upper[0], upper[1]] = term
+        c[:, upper[1], upper[0]] = np.conj(term)
+        c, repairs = _repaired(f, c, channels, 'cross terms', 'nearest')
+        settings = {'coherence': float(coherence), 'phase_deg': turn}
+        said = CROSS_CONSTANT.format(float(coherence), turn) + _nearest_said(c, repairs, f, turn)
+    elif cross == 'none':
+        pass
+    elif cross == 'measured':
+        c, lost, _read, about = buzz_test_coherency(f, channels, low_level=low_level,
+                                                    called='measured matrix')
+        # what it opens and closes with is of a laboratory's run
+        notes = about[1:-1]
+        said = CROSS_MEASURED
+        if lost.any():
+            said += f', some or none at {int(lost.sum())} of {count_of(f.size, "line")} where it says too little'
+        if lost.mean() > LOW_LEVEL_SHARE:
+            findings.append(_low_level_unusable(f, lost, 'measured matrix'))
+    elif cross == 'buzz_test':
+        if unmet is not None:
+            raise ValueError('unmet sets nothing for the buzz test, which meets every level')
+        c, lost, settings, notes = buzz_test_coherency(
+            f, channels, frf=frf, drive_levels=drive_levels, low_level=low_level)
+        said = CROSS_BUZZ
+        if lost.any():
+            said += f', some or none at {int(lost.sum())} of {count_of(f.size, "line")} where it says too little'
+        if lost.mean() > LOW_LEVEL_SHARE:
+            findings.append(_low_level_unusable(f, lost))
+    else:
+        independent = cross == 'independent_drives'
         if frf is None:
-            raise ValueError('independent drives need the frequency response from the drives '
-                             'to the channels')
-        unmet = unmet or UNMET[0]
-        c, _drives, error = independent_drive_coherency(y, frf)
-        said = CROSS_INDEPENDENT
+            raise ValueError(f'{"independent drives need" if independent else "minimum drive needs"}'
+                             ' the frequency response from the drives to the channels')
+        unmet = unmet or ('approximate' if independent else 'none')
+        c, _drives, error = (independent_drive_coherency if independent
+                             else minimum_drive_coherency)(y, frf)
+        said = CROSS_INDEPENDENT if independent else CROSS_MINIMUM
         missed = np.abs(error).max(axis=1) > LEVELS_MET_DB
         if missed.any():
-            findings.append(_out_of_reach(f, error, channels, unmet))
+            findings.append(_out_of_reach(f, y, error, channels, unmet, cross))
             if unmet == 'none':
                 c[missed] = np.eye(n)
-            spans = ', '.join(f'{a:g} to {b:g} Hz' for a, b in flagged_runs(f, missed))
+            else:
+                notes += _misses_said(findings[-1]['size']['controls'])
+            spans = ', '.join(hertz(a, b) for a, b in flagged_runs(f, missed))
             said = (CROSS_NONE if unmet == 'none' and missed.all() else
-                    f'{said}, {unmet} at {int(missed.sum())} of {f.size} lines ({spans}) where '
+                    f'{said}, {unmet} at {int(missed.sum())} of {count_of(f.size, "line")} '
+                    f'({spans}) where '
                     'they cannot give the levels')
-    else:
-        raise ValueError(f"cross is 'none' or 'independent_drives', not {cross!r}")
+        if not independent and n > 1 and not (unmet == 'none' and missed.all()):
+            pairs = np.abs(c[:, *np.triu_indices(n, 1)]) ** 2
+            if unmet == 'none':
+                pairs = pairs[~missed]
+            notes.append(f'the least drive gives the pairs a coherence of {np.median(pairs):.2f} '
+                         'at the median. Its coherence and phase hold for this frequency '
+                         'response alone')
     # the record's own checks on lines, names and units
     held = RecordMatrix(f, _congruence(c, np.sqrt(y)), tuple(channels), 1.0, 1.0,
                         unit if isinstance(unit, str) else tuple(unit))
     at = np.arange(n)
     held.matrix[:, at, at] = y
-    return ReferenceMatrix(f, held.matrix, held.channels, held.unit, 'levels', said, {},
-                           source=combined_source(list(sources)), findings=tuple(findings))
+    return ReferenceMatrix(f, held.matrix, held.channels, held.unit, 'levels', said, settings,
+                           source=combined_source(list(sources)), repairs=tuple(repairs),
+                           notes=tuple(notes), findings=tuple(findings))

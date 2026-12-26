@@ -319,3 +319,8 @@ OPERATIONS: dict[str, Callable[[RunData, Mapping[str, Any], Mapping[str, RunData
 from .probes import OPERATIONS as _PROBES
 
 OPERATIONS.update(_PROBES)
+
+# the operations on a derivation in a project (`specify`)
+from .specify import OPERATIONS as _SPECIFY
+
+OPERATIONS.update(_SPECIFY)

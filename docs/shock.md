@@ -98,6 +98,34 @@ of the estimate, the band, the mean coherence it must reach, and the review hold
 hold on, the run waits after identification with the identified system on the Identification page;
 **Proceed** in the run bar goes on.
 
+The block sets the line spacing, the sample rate over the block length, and the default is 8192
+points: 6.25 Hz at 51.2 kHz. The shoulders that compensate a pulse last several times as long as
+the pulse, so much of its energy is in the lowest lines, and lines too far apart read the system's
+gain there low. At 2048 points (25 Hz lines) an 11 ms half-sine on the simulator stayed about 20%
+short in velocity change and did not converge; at 8192 every pulse passed, the velocity change 8%
+short against a 10% tolerance.
+
+The block does not follow the sample rate. The default 4 s holds 25 blocks of 8192 points at
+51.2 kHz, 12.5 at 25.6 kHz and 6.25 at 12.8 kHz, and fewer blocks make a noisier estimate: at a
+lower rate choose a shorter block or a longer identification. An identification shorter than two
+blocks is refused, which at the defaults is any rate under 4096 Hz.
+
+The block also bounds the record (see the margins under The Schedule), and the record bounds how close together
+pulses can be. At the defaults and 51.2 kHz the record is 16384 samples, 0.32 s, for a 3, 11 or
+20 ms pulse; at 2048 points it was 0.08 s for 3 ms and 0.16 s for 11 ms. The next pulse cannot
+start until the last one's record has played. A shorter spacing is accepted, and the pulses then
+go out as fast as the record allows. The setup warns of it at the train's spacing, the burst's
+rate or the time between pulses, with the record's length and the least spacing the pulses will be
+played at, and the run log says the same of a train. On hardware that spacing also holds the four
+blocks of zeros played behind each record (0.08 s at 51.2 kHz). On the simulator a train of 3 ms pulses set 0.2 s apart went out 0.34
+to 0.35 s apart at 8192 points and 0.20 to 0.21 s apart at 2048. For a train or a gunfire burst
+faster than about three pulses a second, choose a shorter block, and read each pulse's start time
+in the run folder.
+
+A pulse near 20 ms is a separate, open fault that the block does not cure. On the simulator a 2 g,
+20 ms half-sine was held before any pulse at 2048 points, and did not converge at 8192 (velocity
+change 16% short) or at 16384 (21% short).
+
 **Not from a stored model.** A Classical Shock test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
 here.
@@ -128,8 +156,10 @@ The margins never make the record longer than twice the identification's block s
 go under the quiet surround. A longer record has lines between DC and the identification's first
 line that no identification line vouches for; the law holds them, and whatever slow content of the
 pulse falls on them stays uncorrected. On a 51.2 kHz station identified in 2048-sample blocks, a
-6 ms haversine's velocity change stayed 10% short for that reason. To give a low band edge its
-full margin at a high rate, raise the identification's block size (`identification.nfft`).
+6 ms haversine's velocity change stayed 10% short for that reason. The default block of 8192
+points gives a 5 Hz band edge its full margin at 51.2 kHz for pulses up to about 13 ms with the
+default shoulders. For a longer pulse or a higher rate the margin is shorter; a longer block
+(`identification.nfft`) lengthens it.
 
 Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
 NI chassis); the measured record does not include them. Without that silence, the second pulse of
@@ -141,7 +171,8 @@ train play in full.
 
 On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
 between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
-rounds at a rate. Each fires the drive in force,
+rounds at a rate. Pulses set closer together than one record go out later than asked (see
+Identification). Each fires the drive in force,
 with no law call inside it, and every pulse is judged.
 
 ## Control

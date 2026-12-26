@@ -149,7 +149,7 @@
   "views": [
    {
     "view": "spectrum",
-    "title": "Pulse 1",
+    "title": "Control, channel 1",
     "x": {
      "label": "Time",
      "unit": "s",
@@ -311,7 +311,7 @@
    },
    {
     "view": "spectrum",
-    "title": "Pulse 2",
+    "title": "Control, channel 2",
     "x": {
      "label": "Time",
      "unit": "s",
@@ -473,7 +473,7 @@
    },
    {
     "view": "spectrum",
-    "title": "Pulse 3",
+    "title": "Control, channel 3",
     "x": {
      "label": "Time",
      "unit": "s",
@@ -635,7 +635,7 @@
    },
    {
     "view": "spectrum",
-    "title": "Pulse 4",
+    "title": "Control, channel 4",
     "x": {
      "label": "Time",
      "unit": "s",

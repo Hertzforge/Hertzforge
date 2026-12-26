@@ -187,7 +187,7 @@ describe('TWR goldens through the shell', () => {
 	it.skipIf(!has('response_twr_configure.json'))('the configure result is a configured state with what the service derived', () => {
 		const res = (readJson('response_twr_configure.json') as ResponseOk<TwrConfigureResult>).result;
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
-		expect(twrLevelStatus({ ...res.state, play: null }).text).toBe('Set up, ready to arm');
+		expect(twrLevelStatus({ ...res.state, play: null }).text).toBe('Set up, not started');
 		expect(res.derived.grid.actual).toBe(false);
 		for (const k of ['reference', 'call_budget_s', 'plays_target', 'identification_s'] as const) expect(res.derived).toHaveProperty(k);
 	});

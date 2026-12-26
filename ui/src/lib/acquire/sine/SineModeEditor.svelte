@@ -10,6 +10,7 @@
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
 	import type { SineStore } from './sineStore.svelte';
+	import { bandWords } from './sineWords';
 
 	interface Props {
 		sine: SineStore;
@@ -159,7 +160,7 @@
 		{#if dry}
 			<dl class="facts" data-testid="sine-test-derived">
 				<div><dt>Rate</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
-				<div><dt>Band</dt><dd class="num">{formatNumber(dry.band_hz[0], 5)} to {formatNumber(dry.band_hz[1], 5)} Hz</dd></div>
+				<div><dt>Band</dt><dd class="num">{bandWords(dry.band_hz[0], dry.band_hz[1])}</dd></div>
 				<div><dt>Test time</dt><dd class="num" data-testid="sine-test-s">{dry.test_s === null ? 'Set by hand in manual' : `${formatNumber(dry.test_s, 4)} s`}</dd></div>
 				<div><dt>Identification</dt><dd class="num" data-testid="sine-identification-s">{formatNumber(dry.identification_s, 4)} s</dd></div>
 			</dl>

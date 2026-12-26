@@ -63,6 +63,7 @@ import {
 } from './srsSetup';
 import { srsBarActions, srsIsLive, srsModuleVerbs, srsPrimary, type SrsVerbContext } from './srsVerbs';
 import { plannedPulses, SRS_OUTCOME_WORDS, SRS_PHASE_WORDS } from './srsWords';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.srs.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -257,7 +258,7 @@ export class SrsStore {
 		return this.srsLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived<SrsConfig>(toSrsConfig(this.setup, this.law));
+	readonly wire = $derived.by((): SrsConfig => headed(toSrsConfig(this.setup, this.law), this.acq.origins.srs));
 	readonly key = $derived(canonical(this.wire));
 	readonly previewInput = $derived(previewParams(this.setup));
 	readonly previewInputKey = $derived(this.previewInput ? canonical(this.previewInput) : '');

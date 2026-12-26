@@ -5,7 +5,7 @@
  * it) on the GPU, so changing an axis between linear and log moves no data.
  */
 
-import { niceTicks } from './axes';
+import { niceTicks, openingFoot } from './axes';
 import { logTicks } from './logTicks';
 
 /** Where a level tick stands on the stage, at a fraction `f` of the level axis: the back left
@@ -56,6 +56,18 @@ export function shownLabels(labels: ScreenLabel[], gap = LABEL_GAP_PX): boolean[
 		});
 	}
 	return shown;
+}
+
+/** Whether a label lies under a bar over the stage: its end would show beside the bar as a word cut off. */
+export const underBar = (label: ScreenLabel['box'], bar: ScreenLabel['box']): boolean => label.left < bar.right && bar.left < label.right && label.top < bar.bottom && bar.top < label.bottom;
+
+/** How far down, in pixels, a title goes to stand clear of the ticks of its axis, which turn with the stage and it does not. */
+export function clearBelow(title: ScreenLabel['box'], ticks: ScreenLabel['box'][]): number {
+	let down = 0;
+	for (const t of [...ticks].sort((a, b) => a.top - b.top)) {
+		if (t.left < title.right && title.left < t.right && t.top < title.bottom + down && title.top + down < t.bottom) down = t.bottom + 2 - title.top;
+	}
+	return down;
 }
 
 /** At most this many record labels; past it every nth record is named. */
@@ -145,7 +157,7 @@ export function levelRange(z: ArrayLike<number>, log: boolean, pinned?: [number,
 		if (v > hi) hi = v;
 	}
 	if (!(hi >= lo)) return log ? [1, 10] : [0, 1];
-	if (log) lo = Math.max(lo, hi / 10 ** LOG_DECADES);
+	if (log) lo = Math.max(lo, hi / 10 ** LOG_DECADES, openingFoot([z], [], LOG_DECADES) ?? 0);
 	if (hi === lo) return log ? [lo / 10 ** 0.5, hi * 10 ** 0.5] : [lo - 0.5 || -0.5, hi + 0.5];
 	return [lo, hi];
 }
@@ -310,6 +322,36 @@ export function zoneTriangles(
 		const q = at(i + 1);
 		if (!p || !q) continue;
 		quad(out, [p[0], p[1], p[2]], [q[0], q[1], q[2]], [q[0], q[1], q[3]], [p[0], p[1], p[3]]);
+	}
+	return out;
+}
+
+/** The pattern a zone's edge is drawn in, a dash and a gap in stage lengths: an alarm limit dashed, an abort limit dotted, as on a flat plot. */
+export const EDGE_DASHES = { warning: [0.022, 0.013], abort: [0.004, 0.007] } as const;
+
+/** The limit a zone starts at (its `inner` edge) as the segments of a broken line, whose pattern says which limit it is. */
+export function zoneEdge(zone: { station: number; x: ArrayLike<number>; y?: ArrayLike<number>; inner: ArrayLike<number> }, map: StageMap, [dash, gap]: readonly [number, number] | readonly number[], out: number[] = []): number[] {
+	const station = map.depth(zone.station);
+	const at = (i: number): [number, number, number] | null => {
+		const x = map.x(zone.x[i]);
+		const z = map.z(zone.inner[i]);
+		return x === null || z === null ? null : [x, zone.y ? map.y(zone.y[i]) : station, z];
+	};
+	let along = 0;
+	for (let i = 0; i + 1 < zone.x.length; i++) {
+		const p = at(i);
+		const q = at(i + 1);
+		if (!p || !q) continue;
+		const length = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+		const point = (s: number) => p.map((v, k) => v + ((q[k] - v) * s) / length);
+		for (let s = 0; s < length - 1e-9; ) {
+			const phase = (along + s) % (dash + gap);
+			const inDash = phase < dash - 1e-9;
+			const end = Math.min(length, s + Math.max(1e-6, (inDash ? dash : dash + gap) - phase));
+			if (inDash) out.push(...point(s), ...point(end));
+			s = end;
+		}
+		along += length;
 	}
 	return out;
 }

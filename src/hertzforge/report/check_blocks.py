@@ -68,6 +68,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.ranges import low_to_high
+
 from ..units import signed
 
 # P24 of the report-features plan (Kevin Cross, 2026-10-24): report
@@ -992,10 +994,10 @@ def _show_time_statistics(reading, found, us):
         c_low, c_high = first.crest_band
         criterion = (f'Read {phrase}. Bands: the mean within '
                      f'{first.offset_share:g} of a standard deviation of '
-                     f'zero, skewness {s_low:g} to {s_high:g}, kurtosis '
-                     f'{low:g} to {high:g} over the record and {f_low:g} to '
-                     f'{f_high:g} frame by frame, crest factor {c_low:g} to '
-                     f'{c_high:g}; Gaussian is a skewness of 0 and a kurtosis '
+                     f'zero, skewness {low_to_high(s_low, s_high):g}, kurtosis '
+                     f'{low_to_high(low, high):g} over the record and '
+                     f'{low_to_high(f_low, f_high):g} frame by frame, crest factor '
+                     f'{low_to_high(c_low, c_high):g}; Gaussian is a skewness of 0 and a kurtosis '
                      f'of {NOMINAL:g}.')
         ranged = [stats for _row, stats, _cause, _hist in reading
                   if stats is not None and stats.full_scale is not None]
@@ -1063,7 +1065,7 @@ def _time_statistics_figures(history, row, label, stats, hist, phrase, us):
         low, high = stats.frame_band
         seconds = _level(stats.frame_length / stats.sample_rate, 'time', us)
         caption = (f'{label}: kurtosis frame by frame, each {seconds:.3g} '
-                   f'{unit} frame, against the band {low:g} to {high:g}; '
+                   f'{unit} frame, against the band {low_to_high(low, high):g}; '
                    f'{stats.frames_outside} of {times.size} frames outside; '
                    f'the record reads {stats.kurtosis:.3f}.')
         # the record holds a frame, so it has a worst one
@@ -1659,9 +1661,10 @@ def _show_signature(reading, found, us):
     if compared:
         f_low, f_high = compared[0][2].frequency_limit
         a_low, a_high = compared[0][2].amplitude_limit
-        criterion = (f'Each mode that counts within {percent(f_low)} to '
-                     f'{percent(f_high)} in frequency and {percent(a_low)} '
-                     f'to {percent(a_high)} in amplitude; a mode that does '
+        criterion = (f'Each mode that counts within '
+                     f'{low_to_high(percent(f_low), percent(f_high))} in frequency and '
+                     f'{low_to_high(percent(a_low), percent(a_high))} in amplitude; a mode that '
+                     f'does '
                      'not count is shown and not judged.')
     figures = []
     for record, label, comparison in compared[:MOST_FIGURES]:

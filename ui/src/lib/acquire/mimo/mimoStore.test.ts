@@ -15,6 +15,7 @@ import type { MimoStatus } from '$lib/protocol/mimo';
 import { RunOpen, workspaceForRun } from '../runOpen.svelte';
 import { AcquireState } from '../store.svelte';
 import { recordProblem } from '../words';
+import { fromMimoSetup } from './mimoOpen';
 import { ensureSettings } from './mimoSetup';
 import { MimoState } from './mimoStore.svelte';
 
@@ -100,6 +101,7 @@ async function screen() {
 	let repairAccepted = false;
 	let startRefused = false;
 	let validation = VALIDATION;
+	let drawn: unknown[] = [];
 	let onService: MimoValidation | null = null;
 	const real = client.request.bind(client);
 	// The MIMO methods answer from here; everything else goes to the mock service.
@@ -110,7 +112,7 @@ async function screen() {
 		if (method === 'mimo_random.report') return { report: null };
 		if (method === 'mimo_random.validate') return { validation: onService };
 		if (method === 'mimo_random.reference.build_breakpoints') return refResult(repairAccepted || params.repair === true);
-		if (method === 'mimo_random.setup') return { validation };
+		if (method === 'mimo_random.setup') return { validation, reference: { views: drawn } };
 		if (method === 'mimo_random.start' && startRefused)
 			throw new RequestError('refused', "The run's record could not be written, so the run did not arm: /data/x (Read-only file system). Choose a data folder that can be written.", 'mimo_random.start', 'record_unwritable', { path: '/data/x', reason: 'Read-only file system' });
 		return real(method, params);
@@ -120,7 +122,7 @@ async function screen() {
 	// What the store's watch does as rows change.
 	ensureSettings(acq.rows, mimo.setup);
 	await mimo.sync();
-	return { client, acq, mimo, sent, accept: () => (repairAccepted = true), refuseStart: () => (startRefused = true), answer: (v: MimoValidation) => (validation = v), holds: (v: MimoValidation) => (onService = v) };
+	return { client, acq, mimo, sent, accept: () => (repairAccepted = true), refuseStart: () => (startRefused = true), answer: (v: MimoValidation) => (validation = v), draws: (views: unknown[]) => (drawn = views), holds: (v: MimoValidation) => (onService = v) };
 }
 
 describe('the MIMO Random store', () => {
@@ -171,7 +173,7 @@ describe('the MIMO Random store', () => {
 
 	it("holds back the simulator's size finding while the table's edits are not yet applied", async () => {
 		const { acq, mimo, answer } = await screen();
-		const size = 'The simulator plays a standard plant of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 inputs and 1 drives; enable that many rows to run on the simulator.';
+		const size = 'The simulator plays a standard plant of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 input and 1 drive; enable that many rows to run on the simulator.';
 		answer({ ...VALIDATION, errors: [{ reason: 'plant_unknown', field: 'setup.channels', message: size }] });
 		mimo.setup.reference.acceptRepair = true;
 		await mimo.buildReference();
@@ -374,5 +376,83 @@ describe('the MIMO Random store', () => {
 		expect(await opener.open(record.folder)).toBe(true);
 		expect(opener.at(record.folder)).toBe('done');
 		expect(shown).toEqual(['random']);
+	});
+});
+
+describe('a drive ceiling left blank', () => {
+	it("is one error, in this screen's words, not a second one in the service's", async () => {
+		const { mimo, answer } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		mimo.setup.drives['4'].ceiling_vrms = NaN;
+		answer({ ...VALIDATION, errors: [{ reason: 'out_of_range', field: 'setup.channels.drives[1].ceiling_vrms', message: 'each drive has its own voltage ceiling ("ceiling_vrms")' }] } as never);
+		await mimo.checkSetup();
+		expect(mimo.check!.errors).toHaveLength(1);
+		expect(mimo.fieldErrors['drive.4.ceiling_vrms']).toEqual(['Enter a number.']);
+		expect(mimo.counts.channels.errors).toBe(1);
+	});
+});
+
+describe('a reference held from a setup or a seed', () => {
+	const at = (rows: ChannelRow[], ...nodes: number[]) => rows.map((r, i) => (i < nodes.length ? { ...r, node: nodes[i], direction: 'Z+' } : r));
+
+	it('goes only to the controls it was given for, in their order', async () => {
+		const { mimo, acq, sent } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		acq.rows = at(acq.rows, 1, 2);
+		await mimo.buildReference();
+		const { draft, reference } = fromMimoSetup(JSON.parse(JSON.stringify(mimo.wire)));
+		mimo.openSetup(draft, reference);
+		expect(mimo.reference).toEqual(reference);
+		expect(mimo.wire?.reference).toEqual(reference);
+		// the sensors of channels 1 and 2 are exchanged: the same channels, other DOFs
+		acq.rows = at(acq.rows, 2, 1);
+		expect(mimo.reference).toBeNull();
+		expect(mimo.wire).toBeNull();
+		expect(mimo.pending).toMatch(/1Z\+, 2Z\+.*2Z\+, 1Z\+/);
+		expect(mimo.fieldErrors.reference?.[0]).toMatch(/take the seed again|keep it/i);
+		sent.length = 0;
+		await mimo.checkSetup();
+		expect(sent.filter((s) => s.method === 'mimo_random.setup')).toEqual([]);
+		// the operator maps it to the controls as they are now
+		expect(mimo.keepReference()).toBe(true);
+		expect(mimo.reference).toEqual(reference);
+		// the same sensors on other channels are the same controls
+		acq.rows = [...at(acq.rows, 2, 1).slice(0, 1).map((r) => ({ ...r, index: 9 })), ...acq.rows.slice(1)];
+		expect(mimo.reference).toEqual(reference);
+		// another number of controls cannot be mapped
+		acq.rows = acq.rows.slice(1);
+		expect(mimo.reference).toBeNull();
+		expect(mimo.keepReference()).toBe(false);
+	});
+
+	it('is drawn from the dry run of the setup that holds it, and another reference is not shown in its place', async () => {
+		const { mimo, acq, draws } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		acq.rows = at(acq.rows, 1, 2);
+		await mimo.buildReference();
+		const held = () => fromMimoSetup(JSON.parse(JSON.stringify(mimo.wire)));
+		const { draft, reference } = held();
+		const again = held().reference;
+		mimo.openSetup(draft, reference);
+		draws([{ view: 'spectrum', title: 'Every PSD' }]);
+		await mimo.checkSetup();
+		expect(mimo.heldViews.map((v) => v.title)).toEqual(['Every PSD']);
+		mimo.openSetup(mimo.setup, { ...again });
+		expect(mimo.heldViews).toEqual([]);
+	});
+
+	it('and an imported one is read again for other controls', async () => {
+		const { mimo, acq } = await screen();
+		mimo.setup.reference.method = 'import';
+		mimo.setup.reference.importPath = '/data/ref';
+		mimo.ref = refResult(true);
+		mimo.refKey = mimo.refInputKey;
+		expect(mimo.reference).not.toBeNull();
+		acq.rows = at(acq.rows, 2, 1);
+		expect(mimo.reference).toBeNull();
+		expect(mimo.pending).toMatch(/Import the reference again/);
 	});
 });

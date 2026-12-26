@@ -9,18 +9,23 @@
 	import type { MimoShockPulseRow } from '$lib/protocol/mimoShock';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
+	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { db } from '../words';
-	import { FAIL_WORDS, marginWords, MS_LAW_MISS_WORDS, otherWarnings, overUnder, scaledCrossingWords, signedDb, spreadWarning, stepNoteWords } from './msWords';
+	import { errorSaid, FAIL_WORDS, marginWords, MS_LAW_MISS_WORDS, otherWarnings, scaledCrossingWords, signedDb, spreadWarning, stepNoteWords, type SrsTolerance } from './msWords';
 
 	interface Props {
 		row: MimoShockPulseRow | null;
 		/** The timing window, seconds, for the arrival spread. */
 		windowS: number | null;
+		/** The SRS tolerance the run judges by; null for a waveform target. */
+		tolerance?: SrsTolerance | null;
+		/** The table's names beside the channels' numbers. */
+		names?: ChannelNames;
 		/** The pulse shown is the latest. */
 		latest: boolean;
 		onlatest?: () => void;
 	}
-	let { row, windowS, latest, onlatest }: Props = $props();
+	let { row, names = NUMBERS, windowS, tolerance = null, latest, onlatest }: Props = $props();
 
 	const crossing = $derived(row ? scaledCrossingWords(row) : null);
 	const spread = $derived(row ? spreadWarning(row, windowS) : null);
@@ -47,12 +52,12 @@
 		{#if crossing}
 			<p class="flag" role="alert" data-testid="ms-scaled-flag">
 				<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M2.5 13V1.5M2.5 2h8l-2 3 2 3h-8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
-				{crossing}
+				{names.said(crossing)}
 			</p>
 		{/if}
 		{#if spread}<p class="warn" data-testid="ms-spread-warning"><StatusMark status="warn" word={false} />{spread}</p>{/if}
 		{#if step}<p class="aq-small" data-testid="ms-detail-step">{step}</p>{/if}
-		{#each others as w, i (i)}<p class="warn"><StatusMark status="warn" word={false} />{w}</p>{/each}
+		{#each others as w, i (i)}<p class="warn"><StatusMark status="warn" word={false} />{names.said(w)}</p>{/each}
 
 		<div class="scroll">
 			<table class="aq-table" data-testid="ms-detail-table">
@@ -61,11 +66,12 @@
 				</thead>
 				<tbody>
 					{#each row.controls as c (c.channel)}
+						{@const error = errorSaid(c, tolerance)}
 						<tr data-testid="ms-detail-{c.channel}" data-verdict={c.passed ? 'pass' : 'fail'}>
-							<td>{c.channel}</td>
+							<td>{names.of(c.channel)}</td>
 							<td><StatusMark status={c.passed ? 'pass' : 'fail'} word={false} /> {c.passed ? 'Pass' : 'Fail'}</td>
 							<td data-testid="ms-detail-reasons-{c.channel}">{c.reasons.map((r) => FAIL_WORDS[r]?.word ?? r).join(', ')}</td>
-							<td class="num" title={overUnder(c.over_test_db)}>{signedDb(c.over_test_db)} <span class="sub">{overUnder(c.over_test_db)}</span></td>
+							<td class="num" data-testid="ms-detail-error-{c.channel}">{error.value} <span class="sub">{error.said}</span></td>
 							<td class="num">{formatNumber(c.delay_s * 1000, 3)} ms</td>
 							<td class="num" class:over={c.scaled_margin_db > 0} data-testid="ms-detail-scaled-{c.channel}">{marginWords(c.scaled_margin_db)}</td>
 							<td class="num" class:over={c.absolute_margin_db > 0} data-testid="ms-detail-absolute-{c.channel}">{marginWords(c.absolute_margin_db)}</td>

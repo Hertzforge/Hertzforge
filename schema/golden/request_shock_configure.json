@@ -62,7 +62,7 @@
    "identification": {
     "drive_vrms": 0.05,
     "duration_s": 4,
-    "nfft": 2048,
+    "nfft": 8192,
     "band_hz": [
      5,
      5000

@@ -24,6 +24,7 @@ import numpy as np
 
 from ..core.geometry import MEASURED_POINT, Geometry
 from .notes import ImportNote
+from .refusals import words
 from .sniffing import text_head
 
 #: the first cell of a feature table
@@ -239,7 +240,7 @@ def load_points(path: str | os.PathLike, length_unit: str | None = None) -> Geom
     try:
         points = np.loadtxt(path, delimiter=_delimiter(first), dtype=np.float64, ndmin=2)
     except ValueError as error:
-        raise ValueError(f'{path} is not rows of three numbers: {error}') from None
+        raise ValueError(f'{path} is not rows of three numbers: {words(error)}') from None
     if points.shape[1] != 3:
         raise ValueError(f'{path} has {points.shape[1]} columns; a point file has three')
     return points_geometry(points, length_unit=length_unit)

@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SineConfig, SineLiveHead, SineState, SineTrip } from '$lib/protocol/sine';
 import { defaultSineSetup, toSineConfig } from './sineSetup';
-import { errorWords, hz, identificationWords, limitingWords, progressOf, rateWords, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
+import { identificationWords as mimoIdentificationWords } from '../mimosine/msineWords';
+import { bandWords, errorWords, hz, identificationWords, limitingWords, progressOf, rateWords, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
 
 function state(over: Partial<SineState> = {}): SineState {
 	return {
@@ -84,7 +85,7 @@ describe('the Sine words', () => {
 	it('say what the run is doing before and after it drives', () => {
 		const say = (s: Partial<SineState>) => sineLevelStatus(state(s), null).text;
 		expect(sineLevelStatus(null, null).text).toBe('Setup not applied');
-		expect(say({ state: 'configured', phase: 'idle' })).toBe('Set up, ready to arm');
+		expect(say({ state: 'configured', phase: 'idle' })).toBe('Set up, not started');
 		expect(say({ state: 'blocked', phase: 'feasibility_blocked' })).toBe("Blocked: the profile exceeds the shaker's ratings");
 		expect(say({ state: 'armed', phase: 'armed' })).toBe('Armed, nothing driven');
 		expect(say({ phase: 'sysid' })).toBe('Identifying the system with a noise burst');
@@ -136,8 +137,22 @@ describe('the Sine words', () => {
 		expect(rateWords(null, config((d) => (d.test.kind = 'dwell')).test)).toBeNull();
 	});
 
+	it('never says none of the band is trusted beside a pass, in MIMO Sine either', () => {
+		const id = { coherence_mean: [0.98], measured_level_db: null, level_db: -20, realizations: 8, trusted_frac: 0, passed: true, gate_coherence: 0.5 } as never;
+		expect(mimoIdentificationWords(id)).toBe('At -20.0 dB, 8 records, lowest control coherence 0.98: passed the coherence check, which asks 0.5.');
+		// one tone between two lines: the service judged no line, and sends no share, passed or held
+		for (const passed of [true, false]) expect(mimoIdentificationWords({ ...(id as object), trusted_frac: null, passed } as never)).not.toContain('of the band trusted');
+		// a share that would read as none is not said beside a pass
+		for (const trusted_frac of [0.004, 0.0004]) expect(mimoIdentificationWords({ ...(id as object), trusted_frac } as never)).not.toContain('of the band trusted');
+		expect(mimoIdentificationWords({ ...(id as object), trusted_frac: 0.97 } as never)).toContain('97 % of the band trusted');
+	});
+
 	it("give the identification's facts and each trip's in words", () => {
 		expect(identificationWords({ level_db: -20, band_coherence: 0.98, gate_coherence: 0.5, lag_frames: 1, trusted_frac: 0.97, passed: true })).toBe('Coherence 0.98 against 0.50; 97% of the band trusted; lag 1 sample');
+		// one tone between the lines identified: no share of the band is said beside its pass
+		expect(identificationWords({ level_db: -20, band_coherence: 1, gate_coherence: 0.5, lag_frames: 1, trusted_frac: 0, passed: true })).toBe('Coherence 1.00 against 0.50; lag 1 sample');
+		expect(identificationWords({ level_db: -20, band_coherence: 0.2, gate_coherence: 0.5, lag_frames: 1, trusted_frac: 0, passed: false })).toContain('0% of the band trusted');
+		expect([bandWords(62, 62), bandWords(5, 100)]).toEqual(['One tone, 62 Hz', '5 to 100 Hz']);
 		const at = { at_hz: 251.3, at_level_db: -6, at_tick: 40 };
 		const trips: SineTrip[] = [
 			{ ...at, kind: 'abort_band', side: 'high', measured_g: 0.72, limit_g: 0.7 },

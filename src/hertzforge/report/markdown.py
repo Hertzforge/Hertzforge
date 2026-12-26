@@ -40,6 +40,50 @@ def _inline(text):
     return _ITALIC.sub(r'<em>\1</em>', text)
 
 
+#: a name set as code in an exact text, in as many backticks as it needs
+_EXACT = re.compile(r'\\([\\*`])|(?<!`)(`+)(?!`)(.+?)(?<!`)\2(?!`)')
+#: a number with its exponent or its unit's sign, or a date, which is read as one
+_WHOLE = re.compile(r'(?<![\w.])(?:\d{4}-\d\d-\d\d|-?\d+(?:\.\d+)?e[+-]\d+)(?![\w.])')
+
+
+def exactly(name: str) -> str:
+    """`name` as code that an exact text (`to_html`) gives back letter for letter: in more
+    backticks than it holds in a row, with a space at either end where it has one there."""
+    name = str(name)
+    fence = '`' * (max((len(run) for run in re.findall('`+', name)), default=0) + 1)
+    pad = ' ' if '`' in name else ''
+    return f'{fence}{pad}{name}{pad}{fence}'
+
+
+def literal(text: str) -> str:
+    """`text` as prose of an exact text (`to_html`) in which no star or backtick is markup."""
+    return re.sub(r'([\\*`])', r'\\\1', ' '.join(str(text).split()))
+
+
+def _exact_inline(text: str) -> str:
+    """`_inline`, with a name in code left as it is: no star or backtick in it is markup, and a
+    number, a date or a signed name is not broken over two lines."""
+    held: list[str] = []
+
+    def kept(found: re.Match[str]) -> str:
+        if found[1]:
+            held.append(html.escape(found[1], quote=False))
+            return f'\x00{len(held) - 1}\x00'
+        name = found[3]
+        if len(name) > 2 and name[0] == name[-1] == ' ' and '`' in name:
+            name = name[1:-1]
+        # a short one, a channel's or a preset's, stays on its line
+        whole = ' style="white-space: nowrap"' if len(name) <= 12 else ''
+        held.append(f'<code{whole}>{html.escape(name, quote=False)}</code>')
+        return f'\x00{len(held) - 1}\x00'
+
+    text = html.escape(_EXACT.sub(kept, text.replace('\x00', '')), quote=False)
+    text = _BOLD.sub(r'<strong>\1</strong>', text)
+    text = _ITALIC.sub(r'<em>\1</em>', text)
+    text = _WHOLE.sub(r'<span style="white-space: nowrap">\g<0></span>', text)
+    return re.sub('\x00(\\d+)\x00', lambda found: held[int(found[1])], text)
+
+
 def _cells(line: str) -> list[str]:
     """A table row's cells, stripped: split on every pipe not escaped,
     the outer pipes dropped."""
@@ -76,12 +120,16 @@ def _alignments(line: str) -> list[str] | None:
 
 
 def _table(header: list[str], aligns: list[str],
-           rows: list[list[str]]) -> str:
+           rows: list[list[str]], beside: str = '', inline=_inline) -> str:
     """A pipe table as HTML. A row is cut or padded to the header's
-    width, as the header sets the columns."""
+    width, as the header sets the columns. `beside` is the space at
+    either side of a cell's text, where the page's own is not to set it."""
+    space = f'padding-inline: {beside}' if beside else ''
+
     def cell(tag, text, align):
-        style = f' style="text-align: {align}"' if align else ''
-        return f'<{tag}{style}>{_inline(text)}</{tag}>'
+        said = '; '.join(filter(None, (f'text-align: {align}' if align else '', space)))
+        style = f' style="{said}"' if said else ''
+        return f'<{tag}{style}>{inline(text)}</{tag}>'
 
     width = len(header)
     aligns = (aligns + [''] * width)[:width]
@@ -95,13 +143,17 @@ def _table(header: list[str], aligns: list[str],
             f'<tbody>{body}</tbody></table></div>')
 
 
-def to_html(text: str, tables: bool = False) -> str:
+def to_html(text: str, tables: bool = False, beside: str = '', exact: bool = False) -> str:
     """The Markdown subset in `text` as an HTML string.
 
     A heading becomes h2 to h5, since h1 is the report's title. Lines of
     one paragraph are kept as lines, joined with <br>. With `tables`,
     pipe tables are read; without, a pipe is text like any other.
+    `beside` is the space at either side of a table's cells (`_table`).
+    With `exact`, a name in code is given letter for letter whatever is in
+    it (`exactly`), and a number or a date is not broken over two lines.
     """
+    inline = _exact_inline if exact else _inline
     out, paragraph, listing = [], [], None
 
     def flush_paragraph() -> None:
@@ -134,7 +186,7 @@ def to_html(text: str, tables: bool = False) -> str:
             while at < len(lines) and _ROW.match(lines[at].strip()):
                 rows.append(_cells(lines[at]))
                 at += 1
-            out.append(_table(_cells(stripped), aligns, rows))
+            out.append(_table(_cells(stripped), aligns, rows, beside, inline))
             continue
         heading = _HEADING.match(stripped)
         bullet = _BULLET.match(stripped)
@@ -146,7 +198,7 @@ def to_html(text: str, tables: bool = False) -> str:
             flush_paragraph()
             flush_list()
             level = len(heading.group(1)) + 1   # h1 is the report title
-            out.append(f'<h{level}>{_inline(heading.group(2))}</h{level}>')
+            out.append(f'<h{level}>{inline(heading.group(2))}</h{level}>')
         elif bullet or numbered:
             flush_paragraph()
             wanted = 'ul' if bullet else 'ol'
@@ -154,10 +206,10 @@ def to_html(text: str, tables: bool = False) -> str:
                 flush_list()
                 out.append(f'<{wanted}>')
                 listing = wanted
-            out.append(f'<li>{_inline((bullet or numbered).group(1))}</li>')
+            out.append(f'<li>{inline((bullet or numbered).group(1))}</li>')
         else:
             flush_list()
-            paragraph.append(_inline(stripped))
+            paragraph.append(inline(stripped))
     flush_paragraph()
     flush_list()
     return '\n'.join(out)

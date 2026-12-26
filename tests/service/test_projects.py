@@ -28,7 +28,7 @@ def test_a_new_project_is_empty_and_named(validate):
     state = projects.new({'title': ' Bracket Survey '})
     summary = projects.summary(state)
     validate(summary, 'project')
-    assert summary == {'title': 'Bracket Survey', 'file': None,
+    assert summary == {'title': 'Bracket Survey', 'file': None, 'units': None,
                        'modified': False, 'objects': [], 'active_geometry': None, 'links': []}
 
 
@@ -49,7 +49,8 @@ def test_importing_a_run_lists_its_objects_and_reports_progress(validate):
     assert all(o['groups'] == ['modal.nc4'] for o in summary['objects'])
     assert seen and seen[-1][0] == seen[-1][1]
     # journaled as the call a script makes, with no progress callable in it
-    assert state.project.journal[-1] == f"project.import_file({str(PLATE / 'modal.nc4')!r})"
+    assert state.project.journal[-1] == (
+        f"project.import_file({str(PLATE / 'modal.nc4')!r}, named_for_file=True)")
 
 
 def test_a_second_import_adds_to_the_same_project():
@@ -240,8 +241,8 @@ def test_objects_are_renamed_removed_and_a_geometry_made_active_over_the_socket(
         ('project.import', {'path': str(PLATE / 'geometry.unv')}),
         ('project.import', {'path': str(PLATE / 'geometry.unv')}),
         ('project.rename', {'name': 'Time History', 'to': 'Hammer Run'}),
-        ('project.activate', {'geometry': 'Geometry (2)'}),
-        ('project.remove', {'names': ['Geometry']}),
+        ('project.activate', {'geometry': 'geometry (2)'}),
+        ('project.remove', {'names': ['geometry']}),
         ('project.rename', {'name': 'Hammer Run', 'to': 'Channel Table'}),
         ('project.remove', {'names': ['Hammer Run', 'Nothing']}),
         ('project.activate', {'geometry': 'Hammer Run'}),
@@ -253,10 +254,10 @@ def test_objects_are_renamed_removed_and_a_geometry_made_active_over_the_socket(
     names = [o['name'] for o in renamed['objects']]
     assert 'Hammer Run' in names and 'Time History' not in names
     assert renamed['modified']
-    assert results[4]['result']['project']['active_geometry'] == 'Geometry (2)'
+    assert results[4]['result']['project']['active_geometry'] == 'geometry (2)'
     removed = results[5]['result']['project']
-    assert 'Geometry' not in [o['name'] for o in removed['objects']]
-    assert removed['active_geometry'] == 'Geometry (2)'
+    assert 'geometry' not in [o['name'] for o in removed['objects']]
+    assert removed['active_geometry'] == 'geometry (2)'
     assert results[6]['error']['code'] == 'refused', 'a name in use'
     assert results[7]['error']['code'] == 'not_found'
     assert results[8]['error']['code'] == 'refused', 'not a geometry'

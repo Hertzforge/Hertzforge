@@ -12,6 +12,7 @@ import { createControlServer, type ControlServerOptions } from '$lib/protocol/mo
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
+import { fromMmixConfig } from './mmixSetup';
 import { MimoMixedStore } from './mmixStore.svelte';
 
 const until = async (cond: () => boolean, ms = 10000) => {
@@ -325,5 +326,66 @@ describe('the MIMO Mixed Mode store', () => {
 		await until(() => mm.status?.state === 'review');
 		await expect(client.request('mimo_sine.arm')).rejects.toBeTruthy();
 		await mm.abort();
+	}, 30000);
+});
+
+describe('a reference held from a setup or a seed', () => {
+	it('is what the draft sends, is not rebuilt, and is said to be missing once it is not held', async () => {
+		const { mm, client } = await screen();
+		await mm.checkSetup();
+		const built = mm.reference!;
+		expect(built.kind).toBe('inline');
+		const { draft, reference } = fromMmixConfig(JSON.parse(JSON.stringify(mm.wire)));
+		const sent = spy(client, (m) => m.startsWith('mimo_mixed.'));
+		mm.openSetup(draft, reference);
+		expect(await mm.checkSetup()).not.toBeNull();
+		expect(mm.wire.reference).toEqual(built);
+		expect(mm.pending).toBeNull();
+		expect(sent.map(([m, p]) => [m, p?.dry_run])).toEqual([['mimo_mixed.configure', true]]);
+		mm.openedReference = null;
+		expect(mm.fieldErrors.reference?.[0]).toMatch(/no longer held/);
+		expect(await mm.checkSetup()).toBeNull();
+	}, 30000);
+
+	const at = (rows: ChannelRow[], ...nodes: number[]) => rows.map((r, i) => (i < nodes.length ? { ...r, node: nodes[i], direction: 'Z+' } : r));
+
+	it('goes only to the controls it was given for, in their order', async () => {
+		const { mm, acq, client } = await screen();
+		await mm.checkSetup();
+		const { draft, reference } = fromMmixConfig(JSON.parse(JSON.stringify(mm.wire)));
+		acq.rows = at(acq.rows, 1, 2, 3, 4);
+		await acq.applyTable();
+		mm.openSetup(draft, reference);
+		expect(mm.reference).toEqual(reference);
+		// the sensors of channels 1 and 2 are exchanged: the same channels, other DOFs
+		acq.rows = at(acq.rows, 2, 1, 3, 4);
+		expect(mm.reference).toBeNull();
+		expect(mm.pending).toMatch(/1Z\+, 2Z\+, 3Z\+, 4Z\+.*2Z\+, 1Z\+, 3Z\+, 4Z\+/);
+		expect(mm.fieldErrors.reference?.[0]).toMatch(/take the seed again|keep it/i);
+		const sent = spy(client, (m) => m === 'mimo_mixed.configure');
+		expect(await mm.checkSetup()).toBeNull();
+		expect(sent).toEqual([]);
+		// the operator maps it to the controls as they are now
+		expect(mm.keepReference()).toBe(true);
+		expect(mm.reference).toEqual(reference);
+		expect(mm.pending).toBeNull();
+		// another number of controls cannot be mapped
+		acq.rows = acq.rows.map((r) => (r.index === 4 ? { ...r, role: 'monitor' } : r));
+		mm.setup.controls = mm.setup.controls.slice(0, 3);
+		expect(mm.reference).toBeNull();
+		expect(mm.keepReference()).toBe(false);
+	}, 30000);
+
+	it('and an imported one is read again for other controls', async () => {
+		const { mm, acq } = await screen();
+		await mm.checkSetup();
+		mm.setup.reference.method = 'import';
+		mm.setup.reference.importPath = '/data/ref';
+		mm.ref = { ...mm.ref!, ok: true };
+		mm.refKey = mm.refParamsKey;
+		expect(mm.reference).not.toBeNull();
+		acq.rows = at(acq.rows, 2, 1);
+		expect(mm.reference).toBeNull();
+		expect(mm.pending).toMatch(/Import the reference again/);
 	}, 30000);
 });

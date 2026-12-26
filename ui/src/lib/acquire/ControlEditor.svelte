@@ -379,21 +379,4 @@
 		font-size: var(--text-xs);
 		resize: vertical;
 	}
-
-	.file {
-		position: relative;
-		overflow: hidden;
-	}
-
-	.file input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		cursor: pointer;
-	}
-
-	.file:focus-within {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
-	}
 </style>

@@ -45,12 +45,16 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
 import h5py
 import numpy as np
+
+from .apart import open_hdf5
+from .atomic import replacing
 
 # Checked against the reference's own files in both directions while it was
 # written (2026-09-30).
@@ -676,7 +680,8 @@ def _read_dataset(group: h5py.Group) -> Dataset:
     return dataset
 
 
-def write(file: File, path: str | os.PathLike) -> None:
+def write(file: File, path: str | os.PathLike,
+          before: Callable[[str], None] | None = None) -> None:
     """Write a `File` as an ESCDF file, validating it first.
 
     Parameters
@@ -684,7 +689,11 @@ def write(file: File, path: str | os.PathLike) -> None:
     file : File
         What to write; `file.problems()` must be empty.
     path : path-like
-        The file to write; replaced if it exists.
+        The file to write; replaced whole if it exists
+        (`io.atomic.replacing`).
+    before : callable, optional
+        Called with the finished file just before it takes the place of the
+        old one, which it stops by raising.
 
     Raises
     ------
@@ -695,7 +704,7 @@ def write(file: File, path: str | os.PathLike) -> None:
     problems = file.problems()
     if problems:
         raise ValueError('not a valid ESCDF file:\n  ' + '\n  '.join(problems))
-    with h5py.File(path, 'w') as h5:
+    with replacing(path, before) as partial, h5py.File(partial, 'w') as h5:
         h5.attrs['created_by'] = file.created_by or 'unknown'
         h5.attrs['created_date'] = _iso(file.created_date)
         for dataset in file.metadata.values():
@@ -729,7 +738,7 @@ def read(path: str | os.PathLike) -> File:
     File
     """
     file = File()
-    with h5py.File(path, 'r') as h5:
+    with open_hdf5(path) as h5:
         file.created_by = _text(h5.attrs.get('created_by', ''))
         file.created_date = _from_iso(h5.attrs.get('created_date', ''))
         for name, item in h5.items():
@@ -754,7 +763,7 @@ def sniff(path: str | os.PathLike) -> bool:
     """True for an HDF5 file with an `activities` group and a
     `created_by` attribute."""
     try:
-        with h5py.File(path, 'r') as h5:
+        with open_hdf5(path) as h5:
             return 'activities' in h5 and 'created_by' in h5.attrs
     except (OSError, ValueError):
         return False

@@ -309,8 +309,8 @@ def test_the_one_call_writes_the_sine_report_into_a_folder(tmp_path):
 
 
 def test_the_one_call_reports_take_a_marking(tmp_path):
-    """A batch stamps its own banner: 'UNCLASSIFIED' is only the
-    default (Brandon, 2026-10-02)."""
+    """A batch stamps its own banner: one that gives none
+    has none."""
     import inspect
 
     for report in (hertzforge.random_vibration_report,
@@ -328,7 +328,7 @@ def test_the_one_call_reports_take_a_marking(tmp_path):
     name = project.generate_report('sine', marking='CUI', marking_color='red')
     assert project[name].marking == 'CUI' and project[name].marking_color == 'red'
     plain = project.generate_report('sine', name='Plain')
-    assert project[plain].marking == 'UNCLASSIFIED'
+    assert project[plain].marking == ''
 
 
 def test_report_kind_reads_the_runs_type(tmp_path):

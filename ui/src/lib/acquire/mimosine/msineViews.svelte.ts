@@ -9,6 +9,7 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { View } from '$lib/protocol/types';
 import type { CurrentRun } from '../mimotwr/mtwrViews.svelte';
 import { MIMO_SINE_TOPICS, type MimoSineData, type MimoSineSubscribeResult } from '$lib/protocol/mimoSine';
+import { NUMBERS, type ChannelNames } from '../controlNames';
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
@@ -22,8 +23,8 @@ export const MSINE_HOOKS: ScreenHooks = pulseHooks(MSINE_SCREEN, { method: 'mimo
 export class MsineViewsState extends PulseScreenState<MimoSineData, MimoSineSubscribeResult> {
 	private readonly currentRun: CurrentRun;
 
-	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined) {
-		super(control, MSINE_HOOKS, opts);
+	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined, names: () => ChannelNames = () => NUMBERS) {
+		super(control, MSINE_HOOKS, opts, (_, views) => names().views(views));
 		this.currentRun = currentRun;
 	}
 

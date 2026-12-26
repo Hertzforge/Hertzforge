@@ -1552,9 +1552,9 @@ def _work_up(test: str) -> Any:
         moved = _place_basis(project, test)
         with core_refusals():
             added = project.work_up(test)
-        rows = [v.row('Recomputed', name, None, 'pass')
+        rows = [v.row('Recomputed', name, None, 'info')
                 for name in project.last_work_up_refreshed]
-        rows += ([v.row('Added', name, None, 'pass') for name in added]
+        rows += ([v.row('Added', name, None, 'info') for name in added]
                  or [v.row('Added', 'nothing to compute', None, 'info')])
         if moved:
             rows.append(v.row('Placed in the Basis', ', '.join(moved), None, 'info'))
@@ -1649,7 +1649,8 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rename_dof`: a channel's coordinate corrected on an object
     and on every object derived from it (`Project.rename_dof`), the
     channel and not the point: with a quantity, only that channel at the
-    DOF moves."""
+    DOF moves. Where two channels of the object have the DOF of the record
+    picked, that record alone moves."""
     from hertzforge.core.channel_table import ChannelTable
 
     name = params['source']
@@ -1658,6 +1659,7 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
     obj = project[name]
     count = len(obj.dof_strings()) if isinstance(obj, ChannelTable) else obj.num_records
     picked = parse_optional_picks(params.get('source_records', ''), count, 'channel')
+    alone, notes = None, []
     if picked is not None:
         # the channel picked is the one renamed, the quantity it measures with it
         if len(picked) > 1:
@@ -1666,25 +1668,39 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
         if isinstance(obj, ChannelTable):
             old = obj.dof_strings()[picked[0]]
         else:
-            from hertzforge.core.data import channel_quantities
+            from hertzforge.core.data import TimeHistory, channel_quantities
 
             # the quantity its response channel measures, a density's or an FRF's included
             old = str(obj.response_dof[picked[0]])
             quantity = channel_quantities(obj.known_dim(picked[0]))[0]
+            # a spectrum's blocks have a channel's DOF once each, and are one channel
+            if isinstance(obj, TimeHistory) and sum(
+                    str(dof) == old and channel_quantities(obj.known_dim(i))[0] == quantity
+                    for i, dof in enumerate(obj.response_dof)) > 1:
+                alone = picked[0]
     if not old or not new:
         raise refused('name the DOF as it is and the DOF to give it, such as 101Z+')
     try:
-        changed = project.rename_dof(name, old, new, quantity)
+        changed = project.rename_dof(name, old, new, quantity,
+                                     **({} if alone is None else {'record': alone}))
     except (ValueError, TypeError) as error:
         raise refused(f'{name}: {error}') from None
     what = f'{old} ({quantity.replace("_", " ")})' if quantity else old
+    if alone is not None:
+        what = f'Record {alone + 1}, {what},'
+        left = [other for other in project if project._descends_from(other, name)
+                and old in map(str, getattr(project[other], 'response_dof', None) or ())]
+        if left:
+            notes = [v.row('Not changed', f'{", ".join(left)}: made from {name} while two of its '
+                           f'channels were {old}, and nothing there tells them apart. Make them '
+                           'again', None, 'warn')]
     return [channels_table(project, name, f'{what} is now {new} on {", ".join(changed)}'),
-            v.reading(f'Renamed {old}', [v.row('Changed', changed_name, None, 'info')
-                                         for changed_name in changed])]
+            v.reading(f'Renamed {old}', [*(v.row('Changed', changed_name, None, 'info')
+                                           for changed_name in changed), *notes])]
 
 
 DOF_LABELS = Param('dofs', 'DOF labels, top to bottom (one a line, or comma separated)',
-                   'string', default='')
+                   'string', default='', multiline=True)
 PASTE_RECORDS = Param('records', 'Channels (blank: all)', 'string', default='')
 
 
@@ -1748,14 +1764,19 @@ def rename_dofs(project: Any, params: dict[str, Any]) -> list[dict]:
     labels = dof_labels(params['dofs'])
     first = params['source']
     more = more_histories(params)
+    for name in more:
+        if name not in project:
+            raise refused(f'there is no object named {name}')
+        if not isinstance(project[name], ChannelTable) and not hasattr(project[name],
+                                                                       'num_records'):
+            raise refused(f'{name} has no channels to paste DOF labels onto; name data or a '
+                          'channel table')
     count = (len(project[first].dof_strings()) if isinstance(project[first], ChannelTable)
              else project[first].num_records)
     picked = parse_optional_picks(params.get('records', ''), count, 'channel')
     picks = _more_picks(project, first, picked, more, params.get('more_records', ''))
     plans = []
     for name in [first, *more]:
-        if name not in project:
-            raise refused(f'there is no object named {name}')
         channels = paste_channels(project[name], picks.get(name))
         if len(channels) != len(labels):
             raise refused(f'{len(labels)} DOF label{"s" * (len(labels) != 1)} to paste and '
@@ -2028,7 +2049,8 @@ OPERATIONS = (
              each_picked(set_channel_role)),
     _shared('project.rename_dof', 'Rename DOF',
              'A channel\'s DOF corrected on an object and on everything derived from it; '
-             'with a quantity, only that channel at the DOF.',
+             'with a quantity, only that channel at the DOF. Where two channels were given one '
+             'DOF by mistake, pick the record of one of them: it alone is renamed.',
              (RENAME_SOURCE, OLD, RENAME_QUANTITY, NEW,
               Param('source_records', 'Records (blank: all)', 'string', default='')),
              ('table', 'reading'), rename_dof),
@@ -2078,7 +2100,7 @@ OPERATIONS = (
         id=f'project.work_up_{module}', title=f'Auto Compute {test}', workspace=module,
         summary=f'Every object a {test} test expects computed from what is loaded, the report '
                 'last.',
-        params=(), outputs=('reading',), run=_work_up(test))
+        params=(), outputs=('reading',), run=_work_up(test), edits=True)
       for module, test in (('sysid', 'System ID'), ('random', 'Random Vibration'),
                            ('shock', 'Shock'), ('transient', 'Transient'),
                            ('sine', 'Sine Sweep'), ('modal', 'Modal Test'))),

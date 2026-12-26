@@ -52,8 +52,9 @@ _CSS = """
 .themetoggle:hover { opacity: 1; }
 * { box-sizing: border-box; }
 /* the classification banners: one marking, top and bottom, always in
-   view — fixed elements also repeat on every printed page, which is
-   what a marking is for */
+   view. On paper a fixed strip repeats over the text, so there the
+   page is laid out as a table with the strips its header and footer:
+   both repeat on every printed page, in room of their own */
 .marking { position: fixed; left: 0; right: 0; z-index: 6;
   text-align: center; font-weight: 700; font-size: 1.05rem;
   letter-spacing: .12em; padding: .35rem 0; color: var(--ink);
@@ -71,6 +72,14 @@ _CSS = """
 body.marked { padding-top: 4.2rem; }
 .marked .themetoggle { top: 2.6rem; }
 body.marked::after { content: ""; display: block; height: 2.4rem; }
+@media print {
+  body.marked { display: table; width: 100%; padding-top: 0; }
+  body.marked::after { display: none; }
+  .marking { position: static; break-inside: avoid; }
+  .marking.top { display: table-header-group; }
+  .marking.bottom { display: table-footer-group; }
+  .marking.top::after, .marking.bottom::before { content: ""; display: block;
+    height: .9rem; } }
 /* The page fills the frame; the *prose* does not. A figure is worth
    every pixel a wide monitor has — a grid of control channels most of
    all — while a paragraph set 300 characters to the line is unreadable
@@ -107,6 +116,9 @@ section:hover > .copy, .gridcell:hover > .copy, .photoholder:hover > .copy,
    led by its label in bold, so it reads in a monochrome copy */
 .facts { margin-top: .3rem; font-size: .85rem; line-height: 1.35; }
 .text { white-space: pre-wrap; }
+.text .tight th, .text .tight td { white-space: normal; }
+/* and as close as the shell's own page sets them, over the page's own cells */
+.text .tight th, .text .tight td { padding: .05rem .3rem; line-height: 1.35; }
 canvas { width: 100%; border: 1px solid var(--line); border-radius: 6px;
          display: block; touch-action: none; }
 .legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem;
@@ -186,6 +198,11 @@ th, td { border: 1px solid var(--line); padding: .25rem .55rem;
 .gridcell .legend, .gridcell .controls, .gridcell .caption {
   font-size: .72rem; margin-top: .2rem; }
 .gridcell .controls button { padding: 0 .4rem; }
+/* the small plots of a printed page: nothing to press, one legend for all */
+.grid.panels { gap: .1rem .6rem; }
+.panels .controls, .panels .hint { display: none; }
+.panelname { font-size: .72rem; font-weight: 600; }
+.legend.lines span::before { content: none; }
 th { background: color-mix(in srgb, var(--line) 30%, transparent); }
 /* a cell the app marks is marked here too, in the same two colors the
    plots shade an exceedance with: a channel red on screen is red on the
@@ -193,7 +210,20 @@ th { background: color-mix(in srgb, var(--line) 30%, transparent); }
    rather than flat. */
 td.mark-over { background: rgba(229, 83, 75, 0.30); }
 td.mark-under { background: rgba(76, 146, 217, 0.30); }
-@media print { canvas { break-inside: avoid; } .copy { display: none; } }
+@media print { canvas { break-inside: avoid; }
+  /* a block that begins a page has nothing over it to stand apart from */
+  section:has(> .text [style^="break-before: page"]) { margin-top: 0; }
+  section:has(+ section > .text [style^="break-before: page"]) { margin-bottom: 0; }
+  .text [style^="break-before: page"] > :first-child,
+  .text [style^="break-before: page"] > .tight > :first-child { margin-top: 0; }
+  .copy, .themetoggle, .controls .reset, .controls .hint { display: none; }
+  /* paper does not scroll: a table's cells wrap, and one too wide for it is printed in parts */
+  .tablewrap { overflow: visible; }
+  th, td { white-space: normal; padding: .1rem .3rem; }
+  .tablewrap.onscreen { display: none; }
+  .onpaper { display: block; }
+  .onpaper :is(th, td) { font-size: 10.5px; padding: 2px 4px; } }
+@media screen { .onpaper { display: none; } }
 /* one figure filling whatever frame holds it — an iframe or a div in a
    slide (`export_html`, 2026-09-27): no title, marking or toggle, no
    page margin, and the figure's canvas takes the height left over
@@ -705,6 +735,16 @@ function controlBar(s, block, hintText, onChannel) {
   return reset;
 }
 
+/* a plot that shares one printed page with tables is this tall */
+const SHORT_PLOT = 200;
+/* and of one of the small plots a printed page has several of */
+const PANEL_PLOT = 134;
+/* and of one alone, which has the room of a figure */
+const LONE_PLOT = 184;
+/* how a limit drawn as a line is told from another, whatever its color */
+const LIMIT_DASH = { dashed: [8, 5], dotted: [2, 3], 'dash-dot': [9, 3, 2, 3] };
+const LIMIT_INK = { tolerance: '#9a6a00', abort: '#c0392b' };
+
 function plotBlock(block, into) {
   /* `into`: a cell of a grid figure to draw in, rather than a section
      of the page's own — the same figure, smaller, with the pan/zoom
@@ -739,6 +779,7 @@ function plotBlock(block, into) {
   fillLegend();
   REDRAWS.push(fillLegend);     // its swatches take the theme's shade
   s.appendChild(legend);
+  if (block.panel) legend.style.display = 'none';   // one legend serves them all
   const reset = controlBar(s, block, into ? '' :
     'drag to pan, ' + WHEEL + ' to zoom — over an axis, that axis alone; '
     + 'double-click also resets',
@@ -818,6 +859,8 @@ function plotBlock(block, into) {
   /* an axis the block pins — a phase, ±200° so the ±180° labels have
      room — whatever the data's own extent (`plot.PHASE_LIMITS`) */
   if (block.yrange) { full.y0 = block.yrange[0]; full.y1 = block.yrange[1]; }
+  /* and a frequency axis that runs past what is drawn: a tone is at one frequency */
+  if (block.xrange) { full.x0 = block.xrange[0]; full.x1 = block.xrange[1]; }
   const home = Object.assign({}, full);
   if (block.home_x) {
     // the block brought its own opening window (the CMIF's mode band);
@@ -880,7 +923,9 @@ function plotBlock(block, into) {
     // proportional between bounds: unchanged at the width this page
     // used to be, taller as the frame widens, and never so tall that
     // one figure is the whole screen
-    const [g, width, height] = sized(canvas, w => into
+    const [g, width, height] = sized(canvas, w => block.panel
+      ? (block.alone ? LONE_PLOT : PANEL_PLOT) : block.short
+      ? SHORT_PLOT : into
       ? Math.min(Math.max(220, w * 0.62), 340)
       : Math.min(Math.max(340, w * 0.38), 560));
     const plotW = width - margin.left - margin.right;
@@ -1058,6 +1103,29 @@ function plotBlock(block, into) {
           }
         });
     }
+    /* the limits as lines over their shading, where the block asks: each
+       its own dash, so a page printed in gray still says which is which */
+    if (block.channels) {
+      const xs = block.curves[0].x || block.x;
+      const edges = block.curves[0].edges
+        || (block.curves[0].x ? null : block.edges);
+      const steps = block.curves[0].steps !== undefined
+        ? block.curves[0].steps : block.steps;
+      (block.channels[picked].lines || []).forEach(line => {
+        g.strokeStyle = LIMIT_INK[line.role];
+        g.setLineDash(LIMIT_DASH[line.dash]); g.lineWidth = 1.4;
+        g.beginPath();
+        let pen = false;
+        line.y.forEach((v, i) => {
+          if (!finite(v) || !finite(xs[i])) { pen = false; return; }
+          const Y = py(v), step = steps && edges;
+          const X = px(step ? edges[i] : xs[i]);
+          pen ? g.lineTo(X, Y) : g.moveTo(X, Y); pen = true;
+          if (step) g.lineTo(px(edges[i + 1]), Y);
+        });
+        g.stroke(); g.setLineDash([]);
+      });
+    }
     block.curves.forEach((curve, index) => {
       const xs = curve.x || block.x;
       const which = curve.color === undefined ? index : curve.color;
@@ -1066,7 +1134,7 @@ function plotBlock(block, into) {
       g.strokeStyle = curve.ink ? ink
                     : curve.gray ? '#9a9aa2'
                     : curveColor(which);
-      g.setLineDash(curve.pattern || (curve.dash ? [6, 4] : []));
+      g.setLineDash(curve.pattern || LIMIT_DASH[curve.dash] || (curve.dash ? [6, 4] : []));
       /* the app's widths, sent with the curve: the one response read
          against a specification and the specification behind it */
       g.lineWidth = curve.width || DATA.curve_width || 1;
@@ -2243,6 +2311,7 @@ function stageBlock(block) {
    with how far off its global axis a channel sits as the cell's note. */
 function gridBlock(block) {
   const s = section(block);
+  if (block.panels) { panelsBlock(block, s); return; }
   const grid = document.createElement('div'); grid.className = 'grid';
   grid.style.gridTemplateColumns =
     'auto repeat(' + block.columns.length + ', minmax(0, 1fr))';
@@ -2258,6 +2327,32 @@ function gridBlock(block) {
       cell.forEach(figure => plotBlock(figure, holder));
       grid.appendChild(holder); }); });
   s.insertBefore(grid, s.firstChild);
+}
+
+/* Small plots of a printed page, each under its channel's name, with one
+   legend for them all: a printed page has no list to pick a channel from. */
+function panelsBlock(block, s) {
+  const grid = document.createElement('div'); grid.className = 'grid panels';
+  grid.style.gridTemplateColumns =
+    'repeat(' + block.columns.length + ', minmax(0, 1fr))';
+  const alone = block.columns.length === 1
+    && block.rows.flatMap(row => row.cells.flat()).length === 1;
+  block.rows.forEach(row => row.cells.forEach(cell => cell.forEach(figure => {
+    const holder = document.createElement('div'); holder.className = 'gridcell';
+    const name = document.createElement('div'); name.className = 'panelname';
+    name.textContent = figure.caption; holder.appendChild(name);
+    plotBlock(Object.assign({}, figure, { caption: '', panel: true, alone }), holder);
+    grid.appendChild(holder); })));
+  const key = document.createElement('div'); key.className = 'legend lines';
+  block.panels.forEach(([words, dash]) => {
+    const item = document.createElement('span');
+    item.innerHTML = '<svg width="28" height="8" aria-hidden="true"><line x1="0" '
+      + 'y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="1.6" '
+      + 'stroke-dasharray="' + (dash ? LIMIT_DASH[dash].join(' ') : 'none')
+      + '"/></svg>';
+    item.append(' ' + words + ', ' + (dash || 'solid')); key.appendChild(item); });
+  s.insertBefore(key, s.firstChild);
+  s.insertBefore(grid, key);
 }
 
 /* The pass/fail box under the title (Brandon, 2026-09-20): whether
@@ -2371,8 +2466,42 @@ DATA.blocks.forEach(block => {
     wrap.className = 'tablewrap';
     wrap.appendChild(table);
     s.insertBefore(wrap, s.firstChild);
+    const parts = columnParts(block.headers, block.rows);
+    if (parts.length > 1) {
+      wrap.classList.add('onscreen');
+      const paper = document.createElement('div');
+      paper.className = 'onpaper';
+      parts.forEach((kept, k) => {
+        if (k) { const p = document.createElement('p');
+          p.textContent = 'The same rows, their other columns'; paper.appendChild(p); }
+        const part = table.cloneNode(true);
+        [...part.rows].forEach(row => [...row.cells].forEach((cell, c) => {
+          if (!kept.includes(c)) cell.remove(); }));
+        paper.appendChild(part);
+      });
+      s.insertBefore(paper, wrap.nextSibling);
+    }
   }
 });
+
+/* a table's columns in as many parts as it takes for each to be whole across the paper, the first
+   column at the head of each: ui/src/lib/report/paper.ts, columnParts, with the same measures */
+function columnParts(columns, rows) {
+  const widths = columns.map((heading, c) => {
+    const cells = rows.map(row => String(row[c] ?? ''));
+    const words = [String(heading), ...cells].flatMap(text => text.split(/\s+/))
+      .map(word => word.length);
+    return Math.max(1, ...words, ...cells.map(text => Math.min(text.length, 18))) * 6.2 + 10;
+  });
+  const parts = [];
+  let left = 0;
+  for (let c = 1; c < columns.length; c += 1) {
+    if (!parts.length || widths[c] > left) { parts.push([0]); left = 678 - widths[0]; }
+    parts[parts.length - 1].push(c);
+    left -= widths[c];
+  }
+  return parts.length ? parts : [columns.map((_, c) => c)];
+}
 
 /* ---- copy a figure to the clipboard ------------------------------------ */
 /* Every figure gets a copy button in its corner, so a plot goes into a
@@ -2723,7 +2852,7 @@ _STYLE_SPLICES = (
     (("      if (curve.dash || (curve.pattern || []).length) item.className = 'dashed';"
       " // the swatch says so too\n"),
      "      legendStyle(block, curve, i, item);\n"),
-    ("      g.setLineDash(curve.pattern || (curve.dash ? [6, 4] : []));\n",
+    ("      g.setLineDash(curve.pattern || LIMIT_DASH[curve.dash] || (curve.dash ? [6, 4] : []));\n",
      ("      g.setLineDash(lineDash(block, curve, index));\n"
       "      curve.pen = g.strokeStyle;\n")),
     ("    g.setLineDash([]);\n    // mode bookmarks",
@@ -2756,7 +2885,7 @@ function lineDash(block, curve, index) {
   /* a curve that was given its own pattern keeps it */
   if (curve.pattern) return curve.pattern;
   if (!styledPeers(block) || curve.gray || curve.ink)
-    return curve.dash ? [6, 4] : [];
+    return LIMIT_DASH[curve.dash] || (curve.dash ? [6, 4] : []);
   const patterns = DATA.line_patterns;
   return patterns[peerIndex(block, index) % patterns.length];
 }
@@ -2940,8 +3069,8 @@ span.missing { color: #c0392b; font-weight: 700; font-style: italic; }
   :root, :root[data-theme="dark"] { --ink: #1f2328; --faint: #6a737d;
     --line: #d0d7de; --paper: #ffffff; color-scheme: light; }
   body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .themetoggle, .marking, .controls .reset, .controls .hint {
-    display: none; }
+  .themetoggle, .marking.top, .marking.bottom, .controls .reset,
+  .controls .hint { display: none; }
   body.marked { padding-top: 0; }
   body.marked::after { display: none; }
   section { break-inside: avoid; }

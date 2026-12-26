@@ -76,6 +76,43 @@ class RunData:
         return level
 
 
+@dataclass
+class ProjectData:
+    """A project a recipe judges: a saved file, opened and never saved, or the project open on
+    the connection that asked."""
+    file: str | None
+    project: Any
+    sha256: str
+
+    def reference(self) -> dict[str, Any]:
+        """What the evidence names as the data judged."""
+        return {'project_file': self.file, 'project_sha256': self.sha256,
+                'objects': len(self.project)}
+
+
+def read_project(path: str | None, held: Any = None) -> ProjectData:
+    """The project file at `path`, held for an agent as when it opens it, or with none the project `held`, whose SHA-256 is then of its
+    objects' names and contents."""
+    from hertzforge.core.canonical import digest
+    from hertzforge.core.environment import content_hash
+    from hertzforge.service import bring_in
+
+    if not path:
+        if held is None:
+            raise RunDataError('name a saved project, or open one first')
+        return ProjectData(None, held, digest({name: content_hash(obj)
+                                               for name, obj in held.items()}))
+    if not path.lower().endswith('.hforge'):
+        raise RunDataError(f'{os.path.basename(path)} is not a project file (.hforge)')
+    if not os.path.isfile(path):
+        raise RunDataError(f'no project file at {path}')
+    sha256 = file_sha256(path)
+    try:
+        return ProjectData(os.path.abspath(path), bring_in.opened(path), sha256)
+    except (ValueError, KeyError, OSError) as error:
+        raise RunDataError(f'{os.path.basename(path)} does not open: {error}') from error
+
+
 def file_sha256(path: str) -> str:
     """The SHA-256 of a file's bytes, read in blocks."""
     digest = hashlib.sha256()

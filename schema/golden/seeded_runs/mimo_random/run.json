@@ -1,13 +1,13 @@
 {
   "test": "mimo_random",
-  "run_uid": "20261114-193625-6d91755d",
+  "run_uid": "20261225-233957-da7fad1e",
   "run_id": "m-0001",
-  "title": "Seeded MIMO Random",
+  "title": "Field Reference, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "the golden run folder",
   "specification": {
-    "document": "Example procedure",
+    "document": "Field Reference, not issued",
     "clause": "4.1"
   },
   "source": "SIM",
@@ -45,16 +45,16 @@
     "loop_s": 1.25
   },
   "build": {
-    "version": "0.1.9",
-    "commit": "95b5a264",
+    "version": "0.1.54",
+    "commit": "d37cfe397",
     "dirty": true
   },
   "armed": {
-    "unix": 1794684985.350486,
+    "unix": 1798241997.15203,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1794684985.350486,
+    "unix": 1798241997.15203,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -63,6 +63,10 @@
     "why": "switched off in the setup"
   },
   "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "dd52687e5e448e776a3d71c415ccd3aa555a90d5c15a70071cdf6ba91a5931e4"
+  },
   "streams": [],
   "results": [
     {

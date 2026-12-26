@@ -58,6 +58,7 @@ import numpy as np
 from ..units import UNKNOWN
 from .limit_words import pair_word
 from .matrix_checks import entries_refusal
+from .ranges import low_to_high
 from .transform import MOTIONS, _modal_dim, modal_dofs
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -374,7 +375,7 @@ class SpecificationDraft:
         if not kept:
             raise ValueError('the picked channels declare no channel type '
                              'or have no node and direction, so a '
-                             'specification at them would be at nothing')
+                             'specification would have no channel to be at')
         return cls.at_dofs([dofs[i] for i in kept], [types[i] for i in kept])
 
     @classmethod
@@ -1576,7 +1577,7 @@ class SpecificationDraft:
             notes.append(f'the band edge{"s" * (len(edges) != 1)} at '
                          f'{" and ".join(edges)} Hz {"are" if len(edges) != 1 else "is"} '
                          f'not on the {spacing:g} Hz grid; the lines run '
-                         f'{lines[0]:g} to {lines[-1]:g} Hz')
+                         f'{low_to_high(lines[0], lines[-1]):g} Hz')
         return self._copy(frequencies=[float(f) for f in lines],
                           levels=levels, notes=notes, form='lines',
                           spacing=spacing, bands=self._bands_on(lines))

@@ -45,14 +45,17 @@ another kind is refused when it is opened.
 
 from __future__ import annotations
 
-import contextlib
 import csv
 import io
 import math
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+
+from .apart import open_hdf5
+from .atomic import replacing
+from .refusals import DamagedFile, fault, reading, words
 
 #: the two kinds of table, by the name a request gives
 KINDS = ('channels', 'breakpoints')
@@ -360,26 +363,12 @@ def write(path: str | os.PathLike, table: Table) -> str:
         checked = _checked(table)
         writer = {'hforge': _write_hforge, 'csv': _write_delimited, 'tsv': _write_delimited,
                   'xlsx': _write_xlsx}[form]
-        with _replaced(path) as partial:
+        with replacing(path) as partial:
             writer(partial, checked, form)
     except OSError as error:
         raise TableFileError(f'{path} could not be written: '
                              f'{error.strerror or error}') from None
     return path
-
-
-@contextlib.contextmanager
-def _replaced(path: str) -> Iterator[str]:
-    """A path beside `path` to write to; on success it replaces `path` in
-    one rename, and on failure it is removed and `path` is left as it was."""
-    folder, name = os.path.split(path)
-    partial = os.path.join(folder, f'.{name}.{os.getpid()}.partial')
-    try:
-        yield partial
-        os.replace(partial, path)
-    finally:
-        if os.path.exists(partial):
-            os.remove(partial)
 
 
 def _text(value: Any) -> str:
@@ -583,7 +572,7 @@ def _write_channels(path: str, form: str, table: Any) -> None:
     if form == 'hforge':
         native.save(table, path)
         return
-    with _replaced(path) as partial:
+    with replacing(path) as partial:
         if form == 'xlsx':
             excel.save(table, partial)
             return
@@ -614,10 +603,11 @@ def _read_channels(path: str, form: str, name: str) -> Table:
             if _xlsx_said(path).get('hertzforgetable') == OBJECTS['breakpoints']:
                 raise TableFileError(f'{name} holds a breakpoint table, not a channel '
                                      'table') from None
-            raise TableFileError(str(error)) from None
+            said = words(error)
+            raise TableFileError(said if name in said else f'{name}: {said}') from None
         except Exception as error:      # noqa: BLE001 - openpyxl's refusals vary by fault
             raise TableFileError(f'{name} is not a readable Excel workbook '
-                                 f'({type(error).__name__})') from None
+                                 f'({fault(error)})') from None
     else:
         columns = _delimited_channel_columns(path, form, name)
     warnings = _channel_warnings(columns, name)
@@ -882,13 +872,14 @@ def read(path: str | os.PathLike, kind: str, table_kind: str | None = None,
     if not os.path.isfile(path):
         raise FileNotFoundError(f'no file at {path}')
     name = os.path.basename(path)
-    if kind == 'channels':
-        return _read_channels(path, form, name)
-    units = (x_unit, y_unit)
-    if form == 'hforge':
-        return _read_hforge(path, name, table_kind, units)
-    grid = _xlsx_rows(path, name) if form == 'xlsx' else _delimited_rows(path, form)
-    return _from_grid(grid, name, table_kind, units)
+    with reading(path, 'a table', TableFileError):
+        if kind == 'channels':
+            return _read_channels(path, form, name)
+        units = (x_unit, y_unit)
+        if form == 'hforge':
+            return _read_hforge(path, name, table_kind, units)
+        grid = _xlsx_rows(path, name) if form == 'xlsx' else _delimited_rows(path, form)
+        return _from_grid(grid, name, table_kind, units)
 
 
 @dataclass
@@ -974,7 +965,7 @@ def _xlsx_rows(path: str, name: str) -> _Grid:
         book = load_workbook(path, read_only=True, data_only=True)
     except Exception as error:          # noqa: BLE001 - openpyxl's refusals vary by fault
         raise TableFileError(f'{name} is not a readable Excel workbook '
-                             f'({type(error).__name__})') from None
+                             f'({fault(error)})') from None
     said: dict[str, str] = {}
     rows = []
     try:
@@ -1206,13 +1197,12 @@ def _lenient(column: Column, cell: Any, line: int) -> Any:
 def _hforge_holding(path: str, name: str, kind: str) -> list[str]:
     """Check a `.hforge` file holds the kind of table wanted, refusing any
     other in words; the column order the table's group lists."""
-    import h5py
 
     from .native import SCHEMA_VERSION, STAMP, VDYN_STAMP
 
     try:
-        f = h5py.File(path, 'r')
-    except OSError:
+        f = open_hdf5(path)
+    except (OSError, DamagedFile):
         raise TableFileError(f'{name} is not a readable .hforge file') from None
     with f:
         if STAMP not in f.attrs:
@@ -1235,10 +1225,9 @@ def _hforge_holding(path: str, name: str, kind: str) -> list[str]:
 
 def _read_hforge(path: str, name: str, table_kind: str | None,
                  assumed: tuple[str | None, str | None]) -> Table:
-    import h5py
 
     order = _hforge_holding(path, name, 'breakpoints')
-    with h5py.File(path, 'r') as f:
+    with open_hdf5(path) as f:
         group = f[OBJECTS['breakpoints']]
         said = {normalize(k): _attr_text(v) for k, v in group.attrs.items()
                 if k in ('table_kind', 'x_unit', 'y_unit')}

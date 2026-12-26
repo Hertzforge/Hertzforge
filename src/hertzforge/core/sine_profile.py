@@ -87,7 +87,9 @@ from typing import Any
 import numpy as np
 
 from ..units import dimension_of, si_factor
+from .ranges import digits, hertz, low_to_high
 from .sine import LINEAR, LOG, SineSweepSpecification, SineTone
+from .wording import count_of
 
 #: the three quantities a segment can hold constant, with the power of
 #: the angular frequency that takes each to an acceleration
@@ -105,8 +107,8 @@ CONVENTIONS = ('peak', 'peak to peak')
 CROSSOVER_TOLERANCE = 0.01
 
 #: the most the interpolated level of a built tone may stand from the
-#: profile, as a share of it: one percent, a tenth of the amplitude
-#: tolerance test documents commonly ask for
+#: profile, as a share of it, under either sweep law: one percent, a tenth
+#: of the amplitude tolerance test documents commonly ask for
 ACCURACY = 0.01
 
 #: how far the slope of a tone's stretch, in dB per octave, may stand
@@ -242,7 +244,7 @@ class ProfileSegment:
         if (self.start is not None and self.end is not None
                 and not self.start < self.end):
             raise ValueError(f'{_a(self.quantity)} segment from {self.start:g} '
-                             f'to {self.end:g} Hz: it starts below where it '
+                             f'to {hertz(self.end)}: it starts below where it '
                              'ends')
 
     def acceleration(self, frequency: Any) -> np.ndarray:
@@ -420,13 +422,13 @@ class Crossing:
         (+41.6 %): does not check, a step of 0.499 there'."""
         if self.solved is None:
             if abs(self.step - 1.0) <= 1e-9:
-                return f'joined at {self.used:.4g} Hz'
-            return (f'step at {self.used:.4g} Hz: {self.step:.3g} times '
+                return f'joined at {hertz(self.used)}'
+            return (f'step at {hertz(self.used)}: {self.step:.3g} times '
                     'the acceleration below it')
-        text = f'crossover at {self.solved:.4g} Hz'
+        text = f'crossover at {hertz(self.solved)}'
         if self.written is None:
             return text + ', solved'
-        text += f', written {self.written:.4g} Hz'
+        text += f', written {hertz(self.written)}'
         if self.checks:
             return text + ': checks'
         return (text + f' ({100.0 * self.off:+.1f} %): does not check, a step '
@@ -501,7 +503,7 @@ class SineProfile:
             if not bounds[i] < bounds[i + 1]:
                 raise ValueError(
                     f'segment {i + 1} ({self.segments[i].describe()}) would '
-                    f'run from {bounds[i]:.4g} to {bounds[i + 1]:.4g} Hz: '
+                    f'run from {digits(bounds[i])} to {digits(bounds[i + 1])} Hz: '
                     'the levels around it do not meet inside the band, so '
                     'one of them, its unit or its convention is not what '
                     'the document says')
@@ -517,8 +519,8 @@ class SineProfile:
         if len(sides) == 2 and not np.isclose(sides[0], sides[1],
                                               rtol=1e-9, atol=0.0):
             raise ValueError(
-                f'segment {i + 1} ends at {sides[0]:g} Hz and segment '
-                f'{i + 2} starts at {sides[1]:g} Hz: a boundary is one '
+                f'segment {i + 1} ends at {hertz(sides[0])} and segment '
+                f'{i + 2} starts at {hertz(sides[1])}: a boundary is one '
                 'frequency')
         return float(sides[0]) if sides else None
 
@@ -740,7 +742,7 @@ class SineProfile:
         the verdict: 'every crossover checks' or how many do not."""
         lines = []
         for k, segment in enumerate(self.segments):
-            lines.append(f'{self._bounds[k]:.4g} to {self._bounds[k + 1]:.4g} '
+            lines.append(f'{low_to_high(self._bounds[k], self._bounds[k + 1]):.4g} '
                          f'Hz: {segment.describe()}')
             if k < len(self.crossings):
                 lines.append(self.crossings[k].describe())
@@ -752,8 +754,23 @@ class SineProfile:
 
     def __repr__(self) -> str:
         low, high = self.band
-        return (f'<SineProfile: {len(self.segments)} segments, '
-                f'{low:g}-{high:g} Hz>')
+        return (f'<SineProfile: {count_of(len(self.segments), "segment")}, '
+                f'{hertz(low, high)}>')
+
+
+def _chord_over(ratio: float, power: int, law: str) -> float:
+    """The most a straight chord in sweep time stands over f**power between
+    two frequencies of this ratio, as a share of it: at its own maximum,
+    where the derivative of chord over curve is zero, not at sampled
+    points, so a tone is never further off than is said."""
+    if law == 'linear':                 # f**2, at the harmonic mean of the ends
+        return (1.0 + ratio) ** 2 / (4.0 * ratio) - 1.0
+    log_rise = power * float(np.log(ratio))
+    rise = float(np.expm1(log_rise))
+    if rise < 1e-6:                     # the chord and the curve are one
+        return 0.0
+    at = 1.0 / log_rise - 1.0 / rise
+    return (1.0 + rise * at) * float(np.exp(-log_rise * at)) - 1.0
 
 
 def _nodes(segment: ProfileSegment, low: float, high: float, law: str,
@@ -764,26 +781,18 @@ def _nodes(segment: ProfileSegment, low: float, high: float, law: str,
     power = _power(segment.quantity)
     if power == 0 or (power == 1 and law == 'linear'):
         return np.array([low, high])
-    probe = np.linspace(0.0, 1.0, 65)[1:-1]
     for pieces in range(1, MOST_PIECES + 1):
         if law == 'log':
             # a power law on equal steps of log frequency errs by the same
             # share on every step, so the first stands for them all
             nodes = np.geomspace(low, high, pieces + 1)
-            f0, f1 = nodes[:1], nodes[1:2]
-            f = f0[:, None] * (f1 / f0)[:, None] ** probe
         else:
-            # on equal steps of frequency the share is largest at the low
-            # end, where the curve bends most against its level; all are
-            # read rather than lean on that
+            # on equal steps of frequency the share is largest over the
+            # first, whose ends are the furthest apart as a ratio
             nodes = np.linspace(low, high, pieces + 1)
-            f0, f1 = nodes[:-1], nodes[1:]
-            f = f0[:, None] + (f1 - f0)[:, None] * probe
-        a0, a1 = f0[:, None] ** power, f1[:, None] ** power
-        chord = a0 + (a1 - a0) * probe
-        if float(np.max(np.abs(chord / f ** power - 1.0))) <= accuracy:
+        if _chord_over(float(nodes[1] / nodes[0]), power, law) <= accuracy:
             return nodes
-    raise ValueError(f'{segment.describe()} from {low:g} to {high:g} Hz needs '
+    raise ValueError(f'{segment.describe()} from {hertz(low, high)} needs '
                      f'more than {MOST_PIECES} breakpoints to hold within '
                      f'{100.0 * accuracy:g} %; ask for a looser accuracy')
 
@@ -919,7 +928,7 @@ def read_profile(specification: SineSweepSpecification,
     if not (np.all(np.isfinite(values)) and np.all(values > 0.0)):
         bad = int(np.flatnonzero(~(np.isfinite(values) & (values > 0.0)))[0])
         raise ValueError(f'{chosen.name}: a level of {values[bad]:g} at '
-                         f'{f[bad]:g} Hz; every breakpoint of a profile is a '
+                         f'{hertz(f[bad])}; every breakpoint of a profile is a '
                          'finite number more than zero')
     if steps[0] < 0.0:
         f, values = f[::-1], values[::-1]
@@ -932,7 +941,7 @@ def read_profile(specification: SineSweepSpecification,
         if (power not in by_power
                 or abs(slope - power) * OCTAVE_DB > slope_tolerance):
             raise ValueError(
-                f'{chosen.name}: from {f[i]:g} to {f[i + 1]:g} Hz the level '
+                f'{chosen.name}: from {hertz(f[i], f[i + 1])} the level '
                 f'rises at {OCTAVE_DB * slope:.1f} dB per octave, '
                 'which holds none of displacement, velocity or '
                 'acceleration constant')

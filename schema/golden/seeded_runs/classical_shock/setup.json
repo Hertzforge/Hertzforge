@@ -1,11 +1,11 @@
 {
   "config": {
-    "title": "Seeded Classical Shock",
+    "title": "Pulse, not issued",
     "operator": "Operator",
     "article": "Bracket",
     "notes": "a seeded setup",
     "specification": {
-      "document": "Example procedure",
+      "document": "Pulse, not issued",
       "clause": "3.1"
     },
     "record": {
@@ -200,7 +200,7 @@
     "acquisition": {
       "requested_fs_hz": 2048,
       "fs_hz": 2048,
-      "record_len": 256
+      "record_len": 1024
     },
     "control_channel": 1,
     "drive_channel": 3
@@ -208,14 +208,14 @@
   "derived": {
     "grid": {
       "fs_hz": 2048,
-      "record_len": 256,
+      "record_len": 1024,
       "actual": false
     },
     "reference": {
       "peak_g": 2,
       "velocity_change_ips": 5.2717,
       "displacement_pk_pk_in": 0.068521,
-      "main_start": 104,
+      "main_start": 348,
       "main_len": 23
     },
     "quiet_window": {

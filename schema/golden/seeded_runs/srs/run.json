@@ -1,13 +1,13 @@
 {
   "test": "srs",
-  "run_uid": "20261114-213512-5ad64917",
+  "run_uid": "20261225-233957-0e6050a7",
   "run_id": "srs-0001",
-  "title": "Seeded SRS",
+  "title": "Shock Spec, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-    "document": "Example procedure",
+    "document": "Shock Spec, not issued",
     "clause": "3.1"
   },
   "source": "SIM",
@@ -32,16 +32,16 @@
     "record_len": 182
   },
   "build": {
-    "version": "0.1.9",
+    "version": "0.1.54",
     "commit": null,
     "dirty": null
   },
   "armed": {
-    "unix": 1794692112.413875,
+    "unix": 1798241997.145712,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1794692112.510216,
+    "unix": 1798241997.279709,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -50,6 +50,10 @@
     "why": "switched off in the setup"
   },
   "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "b60c4382e81b63b883dd78cf76c455f462ec02fd92d00d560742ae80dd7c0b1b"
+  },
   "streams": [],
   "results": [
     {

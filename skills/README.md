@@ -10,6 +10,7 @@ A playbook for an AI agent that works a Hertzforge station through its agent sea
 | `hertzforge-approved-run` | configure a test, ask a person to approve it, start it, decide at the review hold and read how it ended |
 | `hertzforge-series` | run a series from a sequence file, with its person, confirm and instrument steps |
 | `hertzforge-run-analysis` | judge a finished run with a recipe and report the verdict with its evidence |
+| `hertzforge-specify` | derive a test specification from measured data, stage by stage, and hand it to a person to approve and issue |
 
 The MCP adapter (`hertzforge client mcp`) serves these skills to an agent host that speaks the
 MCP skills extension, read-only, with each file's size and SHA-256 digest. A host without the

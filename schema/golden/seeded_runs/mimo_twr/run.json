@@ -1,0 +1,111 @@
+{
+  "test": "mimo_twr",
+  "run_uid": "20261225-233957-1ececc1f",
+  "run_id": "mimo-twr-0001",
+  "title": "Shaker Waveforms, not issued",
+  "operator": "Operator",
+  "article": "Bracket",
+  "notes": "the golden run folder",
+  "specification": {
+    "document": "Shaker Waveforms, not issued",
+    "clause": "4.2"
+  },
+  "source": "SIM",
+  "sim": {
+    "model": "twr_structure",
+    "parameters": {
+      "sample_rate_hz": 8192.0,
+      "band_hz": [
+        10.0,
+        2000.0
+      ],
+      "full_level_g_rms": 1.0,
+      "noise_level": 0.001,
+      "responses": 4,
+      "controls": 4,
+      "drives": 4,
+      "level_design": null,
+      "transport_delay_samples": 0
+    },
+    "seed": 6077416718450905856,
+    "structure": "twr-linear-4x4"
+  },
+  "station": {
+    "kind": "sim",
+    "class": "sim",
+    "label": "HERTZFORGE-SIM",
+    "backend": "hertzforge-hal-sim",
+    "devices": [],
+    "clock": "shared"
+  },
+  "grid": {
+    "requested_fs_hz": 8192,
+    "fs_hz": 8192,
+    "record_len": 4096,
+    "lines": 2049,
+    "df_hz": 2
+  },
+  "build": {
+    "version": "0.1.54",
+    "commit": "d37cfe397",
+    "dirty": true
+  },
+  "armed": {
+    "unix": 1798241997.168219,
+    "utc_offset_s": -25200
+  },
+  "start": {
+    "unix": 1798241997.303747,
+    "utc_offset_s": -25200,
+    "station_frame": 0
+  },
+  "recording": {
+    "streams": "off",
+    "why": "switched off in the setup"
+  },
+  "schema": "hertzforge-run/1",
+  "channel_table": {
+    "revision": 2,
+    "sha256": "9fd35549f4f4b5423f253eef1e96bbddddb971a9ce21ed1cbaeb9152acf34491"
+  },
+  "streams": [],
+  "results": [
+    {
+      "name": "reference",
+      "kind": "transient_reference"
+    },
+    {
+      "name": "identification_frf",
+      "kind": "frf"
+    },
+    {
+      "name": "identification_coherence",
+      "kind": "coherence"
+    },
+    {
+      "name": "identification",
+      "kind": "identification"
+    },
+    {
+      "name": "prediction",
+      "kind": "mimo_twr_prediction"
+    },
+    {
+      "name": "plays",
+      "kind": "mimo_twr_plays"
+    },
+    {
+      "name": "law_calls",
+      "kind": "law_calls"
+    },
+    {
+      "name": "drives",
+      "kind": "mimo_twr_drives"
+    },
+    {
+      "name": "last_drive",
+      "kind": "mimo_twr_drives"
+    }
+  ],
+  "complete": true
+}

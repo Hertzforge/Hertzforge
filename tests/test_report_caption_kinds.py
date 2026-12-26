@@ -482,7 +482,7 @@ def test_a_time_caption_of_a_dead_or_broken_channel_is_still_read():
                       ordinate_dim=['acceleration'] * 2)
     rows = _rows(time_caption(one))
     assert rows['Sample rate'] == NOT_RECORDED, 'one sample has no rate'
-    assert rows['Run'] == f'{NOT_RECORDED}, 0 s to 0 s recorded'
+    assert rows['Run'] == f'{NOT_RECORDED}, 0 s recorded'
     with pytest.raises(IndexError, match='at least one record'):
         time_caption(history, [])
 

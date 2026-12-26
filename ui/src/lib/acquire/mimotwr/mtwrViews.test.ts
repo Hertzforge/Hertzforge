@@ -76,3 +76,12 @@ describe('identification under way', () => {
 		expect(identificationWords(5, null)).toBe('Running, 5.0 s');
 	});
 });
+
+describe('the prediction table', () => {
+	it('gives each motion its unit, with a limit entered or without', async () => {
+		const { motionCell } = await import('./mtwrWords');
+		expect(motionCell(3.21, null, 'in/s')).toBe('3.21 in/s');
+		expect(motionCell(3.21, 40, 'in/s')).toBe('3.21 of 40 in/s');
+		expect(motionCell(null, null, 'in')).toBe('-');
+	});
+});

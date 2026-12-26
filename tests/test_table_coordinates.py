@@ -127,7 +127,7 @@ def test_a_gauge_on_a_part_that_bends_is_named_and_the_band_stops_there():
                             'person_only'}
     assert finding['where']['gauge'] == '3Z+' and finding['where']['bands'] == [(105.0, 200.0)]
     assert finding['size']['band_held'] == (5.0, 100.0)
-    assert finding['default_action'] == 'limit_band'
+    assert finding['default_action'] == 'limit_fit_band'
     # the fit holds to a share only where it explains that share overall
     assert (quality.explained_total[quality.holds(0.9)] >= 0.9).all()
 
@@ -282,6 +282,22 @@ def test_both_methods_run_on_the_motions():
                                service_seconds=1.0, test_seconds=1.0, margin_db=0.0)
 
 
+def test_the_damage_weighted_sum_runs_on_the_motions_and_on_a_ceiling():
+    g6, geometry = _motions(5), _plate()
+    records = [_record(s * g6, geometry) for s in (1.0, 4.0)]
+    rule = {**SAME, 'service_seconds': 120.0, 'accept_above_cap': 'to see it unheld'}
+    made = derive_table_reference(records, geometry, motion_states('3dof', RX='limited'),
+                                  rigid_share=0.9, method='damage_weighted', **rule)
+    # each record stands for the test's own time, so each factor is one
+    assert np.allclose(made.reference.matrix, 5 * g6[1:, :3, :3], rtol=1e-9, atol=1e-8)
+    assert np.allclose(made.ceilings['RX'], 5 * np.real(g6[1:, 3, 3]))
+    assert 'not the procedure' in made.reference.standing
+    with pytest.raises(TypeError, match='exponent'):
+        derive_table_reference(records, geometry, motion_states('3dof'), rigid_share=0.9,
+                               method='damage_weighted', service_seconds=1.0, test_seconds=1.0,
+                               margin_db=0.0)
+
+
 def test_a_callers_own_complex_transformation_against_transformed_signals():
     """The matrix of y = T x from the signals themselves, which a real T
     could not tell from its conjugate."""
@@ -392,6 +408,51 @@ def test_the_condition_judged_is_the_layouts_and_not_the_units_or_the_points():
     # off the line, the roll it cannot see is in the translations as well
     assert fit_rigid(_line(0.001)).poorly_resolved() == ('RX',)
     assert fit_rigid(_line(0.001, point=(1.5, 0.0, 1.0))).poorly_resolved() == ('Y', 'RX')
+
+
+def _corners(away, spread=0.1):
+    """Four triaxial gauges at the corners of a small square, one off its
+    plane, and a reference point `away` meters over it."""
+    places = [(spread, spread, 0), (-spread, spread, 0), (-spread, -spread, 0),
+              (spread, -spread, spread / 2)]
+    return RigidGeometry(tuple(Sensor(f'{k + 1}{"XYZ"[a]}+', p, tuple(np.eye(3)[a]))
+                               for k, p in enumerate(places) for a in range(3)),
+                         (0.0, 0.0, away), 'g', 'm')
+
+
+def test_a_reference_point_far_from_a_sound_layout_is_found():
+    """The condition number and the relative gain are the same at any
+    distance, and the noise read at the point rises with it: a translation as
+    large as the gauges' own reads over 2 dB high at 5 m from a 0.2 m layout."""
+    near, far = fit_rigid(_corners(0.5)), fit_rigid(_corners(5.0))
+    assert far.scaled_condition == pytest.approx(near.scaled_condition) and far.scaled_condition < 2
+    assert max(far.noise_gain.values()) < 1.0
+    noise = 1e-3 * (far.transformation @ far.transformation.T)
+    assert 10 * np.log10(1 + noise[0, 0]) > 2.0
+    assert far.noise_raised['X'] == pytest.approx(np.sqrt(noise[0, 0] / 1e-3))
+    assert near.far_off() == ()
+    assert far.poorly_resolved() == () and far.far_off() == ('X', 'Y')
+    # the unit of length has no part in it
+    mm = RigidGeometry(tuple(Sensor(s.label, tuple(1000 * v for v in s.position), s.direction)
+                             for s in _corners(5.0).sensors), (0.0, 0.0, 5000.0), 'g', 'mm')
+    assert fit_rigid(mm).noise_raised == pytest.approx(far.noise_raised)
+
+
+def test_a_translation_specified_at_a_far_point_is_a_finding_to_look_at():
+    record = _record(np.tile(np.eye(6, dtype=complex), (F.size, 1, 1)), _corners(5.0),
+                     1e-3 * np.eye(12))
+
+    def found(away, **states):
+        made = derive_table_reference([record], _corners(away), motion_states('6dof', **states),
+                                      rigid_share=0.5, **SAME)
+        return [each for each in made.findings if each['kind'] == 'motions_poorly_resolved']
+
+    (finding,) = found(5.0)
+    assert finding['where'] == {'motions': ['X', 'Y'], 'accepted': []}
+    assert not finding['person_only']
+    assert finding['effect'].startswith('the reference point is 4.99 m from the middle of gauges '
+                                        'that spread 0.143 m about it')
+    assert found(0.5) == found(5.0, X='free', Y='free') == []
 
 
 def test_every_motion_is_recovered_within_1_db_under_the_condition_limit():

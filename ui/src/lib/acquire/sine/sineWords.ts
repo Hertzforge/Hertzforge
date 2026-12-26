@@ -137,7 +137,7 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the profile exceeds the shaker's ratings", tone: 'warn' };
 		case 'armed':
@@ -204,8 +204,17 @@ export function progressOf(s: Pick<SineState, 'elapsed_s' | 'remaining_s'> | nul
 	return total > 0 ? Math.min(1, Math.max(0, s.elapsed_s / total)) : null;
 }
 
+/** A test's band in words: a dwell at one frequency is one tone, not a band from it to itself. */
+export function bandWords(lo: number, hi: number, digits = 5): string {
+	return lo === hi ? `One tone, ${formatNumber(lo, digits)} Hz` : `${formatNumber(lo, digits)} to ${formatNumber(hi, digits)} Hz`;
+}
+
+/** The share of the band the identification trusts, or null where it says nothing: a tone between its lines has no line judged, and a share that reads as none is not said beside a pass. */
+export const trustedShare = (id: { trusted_frac: number | null; passed: boolean }): number | null => (id.trusted_frac === null || (id.passed && id.trusted_frac < 0.005) ? null : id.trusted_frac * 100);
+
 /** The identification's facts in a line: "Coherence 0.98 against 0.50; 97% of the band trusted; lag 0 samples". */
 export function identificationWords(id: SineState['identification']): string | null {
 	if (!id) return null;
-	return `Coherence ${id.band_coherence.toFixed(2)} against ${id.gate_coherence.toFixed(2)}; ${Math.round(id.trusted_frac * 100)}% of the band trusted; lag ${id.lag_frames} ${id.lag_frames === 1 ? 'sample' : 'samples'}`;
+	const share = trustedShare(id);
+	return `Coherence ${id.band_coherence.toFixed(2)} against ${id.gate_coherence.toFixed(2)}; ${share === null ? '' : `${Math.round(share)}% of the band trusted; `}lag ${id.lag_frames} ${id.lag_frames === 1 ? 'sample' : 'samples'}`;
 }

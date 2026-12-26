@@ -1145,8 +1145,8 @@ fn chunks(v: Vec<f64>, band: (usize, usize)) -> Vec<Vec<Value>> {
 // ---- the log ------------------------------------------------------------------------
 
 /// A controller event as the record's log holds it: its kind, its words and its
-/// facts.
-pub fn event_entry(e: &MimoEvent) -> (&'static str, String, Value) {
+/// facts. A control is called by its label in `labels`, the controlled quantities in order.
+pub fn event_entry(e: &MimoEvent, labels: &[String]) -> (&'static str, String, Value) {
     let facts = match serde_json::to_value(&e.kind) {
         Ok(Value::Object(m)) => m.into_iter().next().map_or(Value::Null, |(_, v)| v),
         _ => Value::Null,
@@ -1184,7 +1184,8 @@ pub fn event_entry(e: &MimoEvent) -> (&'static str, String, Value) {
         } => (
             "alarm",
             format!(
-                "control {control} outside its alarm band on {}, worst {:.2} dB",
+                "{} outside its alarm band on {}, worst {:.2} dB",
+                hertzforge_mimo_random::report::control_named(labels, *control),
                 hertzforge_mimo_random::report::counted(*lines, *bands),
                 worst_db
             ),
@@ -1196,7 +1197,7 @@ pub fn event_entry(e: &MimoEvent) -> (&'static str, String, Value) {
             "law_miss",
             format!("the law's call was not used: {} ({detail})", reason.words()),
         ),
-        MimoEventKind::Trip { record } => ("trip", record.kind.words()),
+        MimoEventKind::Trip { record } => ("trip", record.kind.words_with(labels)),
         MimoEventKind::RequestedEnd { abort } => (
             if *abort { "abort" } else { "stop" },
             hertzforge_mimo_random::report::requested_end_words(*abort).to_owned(),

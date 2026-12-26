@@ -25,6 +25,8 @@
 	const fit = $derived(prediction.forecast.cannot_fit);
 	const worst = $derived(prediction.forecast.worst);
 	const refused = $derived(prediction.forecast.refused);
+	/** The service's warning gives each control it names a count of lines: whether it names every one of several. */
+	const all = $derived(prediction.controls.length > 1 && (prediction.start_outside?.match(/\(about \d+ lines/g)?.length ?? 0) === prediction.controls.length);
 	const num = (v: number | null, unit = 'g') => (v === null || !Number.isFinite(v) ? '-' : `${v.toFixed(3)} ${unit}`);
 </script>
 
@@ -34,6 +36,9 @@
 	{/if}
 	{#if fit}
 		<p class="aq-notice warn aq-small" data-testid="{testid}-cannot-fit">The budget cannot fit: {asDrive(name(fit.drive))} needs {volts(fit.need_v)} against its {volts(fit.ceiling_v)} peak ceiling at {fit.time_s ?? '-'} s into the schedule.</p>
+	{/if}
+	{#if prediction.start_outside}
+		<p class="aq-notice warn aq-small" role="status" data-testid="{testid}-start-outside"><span aria-hidden="true">!</span> <strong>Warning:</strong> {prediction.start_outside}{#if all}{' '}It names all {prediction.controls.length} controls: the change caps on the first drive reach them all, not one control quieter than the rest.{/if}</p>
 	{/if}
 	{#if worst && worst.need_v !== null && worst.ceiling_v !== null}
 		{@const s = share(worst.need_v, worst.ceiling_v)}

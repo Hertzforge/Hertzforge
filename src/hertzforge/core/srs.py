@@ -46,6 +46,8 @@ import os
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .stored_rows import pieces
+
 #: the amplification an SRS is worked out at unless told otherwise. The
 #: convention is so settled that a curve quoted without a Q is read as
 #: this one, but it is a choice and it belongs on the object.
@@ -163,9 +165,13 @@ def peaks(signal: ArrayLike, frequencies: ArrayLike, sample_rate: float,
         return highest, lowest
 
     def oscillator(k: int) -> None:
-        y = lfilter(b[k], a[k], x)
-        highest[k] = max(float(y.max()), 0.0)
-        lowest[k] = min(float(y.min()), 0.0)
+        # the state is carried from block to block, which gives the numbers
+        # of one pass, and a thread holds a block of the response
+        state = np.zeros(max(len(a[k]), len(b[k])) - 1)
+        for first, stop in pieces(x.size):
+            y, state = lfilter(b[k], a[k], x[first:stop], zi=state)
+            highest[k] = max(float(y.max()), highest[k])
+            lowest[k] = min(float(y.min()), lowest[k])
 
     # lfilter lets go of the GIL, so threads share the oscillators. Each
     # is the same call on the same samples, so the numbers are the

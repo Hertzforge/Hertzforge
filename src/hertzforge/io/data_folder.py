@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from . import run_folder
+from .atomic import key_of
 
 #: the environment variable that names the data folder, as the control
 #: service reads it
@@ -217,11 +218,14 @@ def plan_delete(folder: str | os.PathLike, root: str | os.PathLike | None = None
             'ended cleanly, and it has not been established that no live run is recording '
             'into it, so it is not deleted; a run that did not end cleanly is deleted once '
             'the control service reports that it is not live')
+    # one file under two spellings of its name is one file where the disk says so
+    run = key_of(here)
     for path in open_files:
-        held = os.path.realpath(os.fspath(path))
-        if held == here or _inside(held, here) is not None:
+        held = key_of(path)
+        if held == run or _inside(held, run) is not None:
             raise RunDeleteRefused(
-                'open', f'{held} is open; open another project first, then delete the run')
+                'open', f'{os.path.realpath(os.fspath(path))} is open; open another project '
+                'first, then delete the run')
     project_file = os.path.join(here, os.path.basename(here) + '.hforge')
     return RunDelete(here, project_file, os.path.isfile(project_file), complete)
 

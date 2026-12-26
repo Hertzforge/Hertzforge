@@ -5,7 +5,9 @@
 	 * tolerance band, its velocity and displacement, its kinematic facts, and whether the shoulders
 	 * stay inside the standard's quiet window. The shell computes none of it.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { bothSides } from '../plots/present';
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
@@ -90,8 +92,8 @@
 		{#if facts}
 			<dl class="facts" data-testid="shock-preview-facts">
 				<div><dt>Peak</dt><dd class="num">{formatNumber(facts.reference.peak_g, 4)} g</dd></div>
-				<div><dt>Velocity change</dt><dd class="num">{formatNumber(facts.reference.velocity_change_ips, 4)} in/s</dd></div>
-				<div><dt>Displacement, peak to peak</dt><dd class="num">{formatNumber(facts.reference.displacement_pk_pk_in, 4)} in</dd></div>
+				<div><dt>Velocity change</dt><dd class="num">{readOut(facts.reference.velocity_change_ips, 'in/s')}</dd></div>
+				<div><dt>Displacement, peak to peak</dt><dd class="num">{readOut(facts.reference.displacement_pk_pk_in, 'in')}</dd></div>
 				<div class:warn={!facts.quiet_window.inside}>
 					<dt>Quiet window</dt>
 					<dd class="num" data-testid="shock-quiet" data-inside={facts.quiet_window.inside}>
@@ -108,7 +110,7 @@
 			{/if}
 			<div class="plots">
 				{#each preview?.views ?? [] as v, i (i)}
-					<div class="plot" data-testid="shock-preview-view-{i}"><ViewRenderer view={v} minHeight={i === 0 ? 220 : 150} /></div>
+					<div class="plot" data-testid="shock-preview-view-{i}"><ViewRenderer view={v} minHeight={i === 0 ? 220 : 150} lowLine={bothSides(v)} /></div>
 				{/each}
 			</div>
 		{:else if shock.previewBusy}
