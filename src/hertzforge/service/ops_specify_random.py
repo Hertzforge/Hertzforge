@@ -105,7 +105,7 @@ from .ops_specify import (
 from .ops_specify_names import said_of_spellings
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .stated_terms import alone, applied, below_zero, cannot_apply, unequal
-from .step_facts import ENDS_HELD
+from .step_facts import ENDS_HELD, TO_ENDS
 from .waterfalls import unit_text
 from .whole_steps import all_whole
 
@@ -549,6 +549,11 @@ def _limit_derived(project: Any, record: Any, step: Mapping[str, Any]
     settings |= {key: held for key, held in (
         ('weight', _typed(params['weights'], 'Weight')),
         ('adder_db', _typed(params['adders'], 'Uncertainty', 'dB'))) if held}
+    # the band the step was asked for: a profile is not held to lines nobody asked it to cover
+    full, _found = filled_band(project, params, list(reads))
+    settings['band'] = full
+    if any(entry.get(TO_ENDS) for entry in step.get('quality') or ()):
+        settings['to_ends'] = True
     given = [(each, k) for each, held in chosen_sources(project, params) for k in held]
     limit = project.source_limit(given, **settings)
     if lowered:

@@ -411,7 +411,8 @@ def one_level_a_line(frequencies: np.ndarray, levels: np.ndarray, name: str
 
 
 def gather(spectra: Any, records: Sequence[int] | None = None, *,
-           band: tuple[float, float] | None = None) -> FieldSet:
+           band: tuple[float, float] | None = None,
+           to_ends: bool = False) -> FieldSet:
     """Read a set of PSDs or SRSs onto common lines, refusing what
     cannot be read one way.
 
@@ -427,6 +428,12 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
     band : (float, float), optional
         The frequencies to read, in Hz; the range every record covers
         when omitted. A band reaching past that range is refused.
+
+    to_ends : bool, default False
+        For PSDs whose levels are each constant across a band: put a line
+        at each end of `band` too, at the level of the band it falls in,
+        so that the limit runs to the ends asked for and not to the
+        centers of the bands inside them.
 
     Returns
     -------
@@ -618,11 +625,47 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
     if len(named) > 1:
         notes.append(f'the set spans {len(named)} DOFs; the limit treats '
                      'them as one population')
+    edges = band_edges(first, keep) if kind == 'psd' else None
+    if to_ends and band is not None and edges is not None:
+        lines, levels, edges = _to_ends(members, lines, levels, edges, low, high)
     return FieldSet(frequencies=lines, levels=levels,
                     labels=[_label(d, r) for d, r in members], dofs=dofs,
                     kind=kind, dim=dim, q=q, srs_kind=srs_kind, notes=notes,
                     source=source_of(data.source for data, _r in members),
-                    band_edges=band_edges(first, keep) if kind == 'psd' else None)
+                    band_edges=edges)
+
+
+def _to_ends(members: Sequence[tuple[Any, int]], lines: np.ndarray, levels: np.ndarray,
+             edges: np.ndarray, low: float, high: float
+             ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The lines, the levels and the edges with a line at `low` and at `high`, each record at the
+    level of its own band there. An end on the edge of two bands is in the one inside; one at a
+    line, or where a record has no band, adds nothing."""
+    for end, at in ((0, low), (-1, high)):
+        if abs(at - lines[end]) <= 1e-9 * at:
+            continue
+        inside, own = at * (1.0 + (1e-9 if end == 0 else -1e-9)), []
+        for data, record in members:
+            bounds = band_edges(data)
+            if bounds is None or not bounds[0] <= inside <= bounds[-1]:
+                break
+            band = np.searchsorted(bounds, inside, side='right') - 1
+            order = np.argsort(np.asarray(data.abscissa, dtype=float))
+            own.append(float(np.real(data.ordinate[record][order[band]])))
+        if len(own) < len(members) or not np.all(np.asarray(own) > 0.0):
+            continue
+        # the end parts the band it is in: from the edge of the outermost band kept where it is
+        # past it, and halfway to that band's center where it is in the same one
+        edge = edges[end]
+        between = edge if (at < edge if end == 0 else at > edge) else np.sqrt(at * lines[end])
+        added = np.asarray(own)[:, None]
+        if end == 0:
+            lines, levels = np.insert(lines, 0, at), np.hstack((added, levels))
+            edges = np.concatenate(([at, between], edges[1:]))
+        else:
+            lines, levels = np.append(lines, at), np.hstack((levels, added))
+            edges = np.concatenate((edges[:-1], [between, at]))
+    return lines, levels, edges
 
 
 def tolerance_factor(count: int, coverage: float = COVERAGE,
@@ -1509,7 +1552,7 @@ def derive(spectra: Any, records: Sequence[int] | None = None, *,
            band: tuple[float, float] | None = None,
            max_overshoot_db: float = OVERSHOOT_DB, rms: str = 'exceed',
            max_breakpoints: int | None = MAX_BREAKPOINTS,
-           band_rule: str = MEAN_SQUARE,
+           band_rule: str = MEAN_SQUARE, to_ends: bool = False,
            progress: Callable[[int, int], None] | None = None
            ) -> EnvelopeFit:
     """The whole chain from a set of spectra: `gather`, `field_limit`
@@ -1525,7 +1568,7 @@ def derive(spectra: Any, records: Sequence[int] | None = None, *,
         The envelope; its `limit` is the limit and `limit.fieldset` the
         set.
     """
-    fieldset = gather(spectra, records, band=band)
+    fieldset = gather(spectra, records, band=band, to_ends=to_ends)
     limit = field_limit(fieldset, statistic, coverage=coverage,
                         confidence=confidence, k=k, sigma_db=sigma_db)
     return fit_envelope(limit, max_overshoot_db, rms,

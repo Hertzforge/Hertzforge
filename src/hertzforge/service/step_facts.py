@@ -16,6 +16,8 @@ from hertzforge.core.wording import count_of
 
 #: the facts there are, by the name each is recorded or read under
 ENDS_HELD, CHANNELS_POOLED, ORDER = 'ends_held', 'channels_pooled', 'order'
+#: that a derived limit over banded spectra runs to the ends of the band stated
+TO_ENDS = 'to_ends'
 HOLES_OUTSIDE = 'holes_outside_band'
 #: each as a table names it
 CALLED = {ENDS_HELD: 'Ends held', CHANNELS_POOLED: 'Channels pooled',

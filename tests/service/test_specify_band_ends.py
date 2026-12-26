@@ -344,3 +344,36 @@ def test_the_ends_of_a_limit_typed_back_as_they_are_shown_are_taken():
     assert _band_lines(np.asarray(data.abscissa), (30.0, 1700.0)) == (0, data.abscissa.size)
     curve = SimpleNamespace(label='A', frequency=np.asarray(data.abscissa))
     assert not short_of([curve], (30.0, 1700.0)) and short_of([curve], (29.0, 1700.0))
+
+
+def test_a_specification_derived_over_a_band_runs_to_the_ends_stated():
+    """24 to 1,900 Hz asked of 1/6 octave bands. The band about 23.71 Hz runs from 22.39 to
+    25.12 Hz and the one about 1,884 Hz from 1,778 to 1,995 Hz, so 24 and 1,900 Hz are each
+    inside one, at its level: 0.01 g^2/Hz under 25.12 Hz and 0.04 over it."""
+    from hertzforge.core.derivation import replay
+    from hertzforge.core.field_limit import gather
+    from hertzforge.service.ops_specify_random import against_limit
+
+    p = Project('Stepped')
+    lines = np.arange(10.0, 2560.0, 0.02)
+    p.add('Flat', Psd(lines, np.where(lines < 25.1189, FLAT, 4.0 * FLAT)[None],
+                      response_dof=['1X+'], ordinate_dim='acceleration**2/frequency'))
+    p['Flat'].source = HARDWARE
+    name = p.compute_octave('Flat', 6)
+    held = gather(p[name], band=(24.0, 1900.0), to_ends=True)
+    assert held.frequencies[[0, 1, -2, -1]] == pytest.approx([24.0, 26.61, 1883.6, 1900.0], rel=1e-3)
+    assert held.levels[0, [0, 1, -1]] / FLAT == pytest.approx([1.0, 4.0, 4.0], rel=0.015)
+    # by hand: 0.01 x (25.12 - 24) + 0.04 x (1900 - 25.12) = 75.01 g^2
+    assert held.area(held.levels[0]) / G ** 2 == pytest.approx(75.006, rel=1e-3)
+    mimo.started(p, ['Flat'])
+    made, _views = mimo.made_by(p, 'project.derive_specification', source=name, low=24.0,
+                                high=1900.0, **ONE)
+    assert p[made].abscissa[[0, -1]] == pytest.approx([24.0, 1900.0])
+    # what was asked is reached: nothing outside the band stated is said to be missing
+    assert not against_limit(p, 'Record', made)[0]
+    assert replay(p, p['Record'])['matches']
+    # a step that does not hold the rule, as one from before it, is done again as it then was, from
+    # center to center: that is not what this one made
+    step = p['Record']._steps[-1]
+    assert [entry.pop('to_ends') for entry in step['quality'] if 'to_ends' in entry] == [True]
+    assert not replay(p, p['Record'])['matches']

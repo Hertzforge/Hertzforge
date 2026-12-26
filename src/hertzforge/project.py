@@ -3845,7 +3845,8 @@ class Project(dict):
                     max_breakpoints: int | None = _FIELD_BREAKPOINTS,
                     band_rule: str = _FIELD_BAND_RULE,
                     progress: Any = None,
-                    weight: Any = None, adder_db: Any = None) -> Any:
+                    weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit over a set of measured PSDs or SRSs and
         the straight-line envelope over it (`core.field_limit.derive`),
         without adding anything to the project.
@@ -3867,6 +3868,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -3880,7 +3884,7 @@ class Project(dict):
             limit = self.source_limit(
                 sources, records, statistic=statistic, coverage=coverage,
                 confidence=confidence, k=k, sigma_db=sigma_db, band=band,
-                weight=weight, adder_db=adder_db)
+                weight=weight, adder_db=adder_db, to_ends=to_ends)
             return fl.fit_envelope(limit, max_overshoot_db, rms,
                                    max_breakpoints=max_breakpoints,
                                    band_rule=band_rule, progress=progress)
@@ -3891,7 +3895,7 @@ class Project(dict):
             band=None if band is None else tuple(band),
             max_overshoot_db=max_overshoot_db, rms=rms,
             max_breakpoints=max_breakpoints, band_rule=band_rule,
-            progress=progress)
+            to_ends=to_ends, progress=progress)
 
     def source_limit(self, sources: Any, records: Sequence[int] | None = None,
                      *, statistic: str = 'tolerance',
@@ -3899,7 +3903,8 @@ class Project(dict):
                      confidence: float = _FIELD_CONFIDENCE,
                      k: float | None = None, sigma_db: float | None = None,
                      band: tuple[float, float] | None = None,
-                     weight: Any = None, adder_db: Any = None) -> Any:
+                     weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit alone over records of several sources, each
         with a weight and an uncertainty of its own
         (`core.profile_shape.sourced_limit`), without adding anything to the
@@ -3914,6 +3919,8 @@ class Project(dict):
         adder_db : mapping of str to float, optional
             Decibels of uncertainty added to a source's records, zero or
             more; none for a source not named.
+        to_ends : bool, default False
+            As `field_limit` takes it.
 
         Returns
         -------
@@ -3935,7 +3942,8 @@ class Project(dict):
                           for _ in range(1 if isinstance(each, tuple)
                                          else each.num_records)]
         return sourced_limit(
-            fl.gather(members, records, band=None if band is None else tuple(band)),
+            fl.gather(members, records, band=None if band is None else tuple(band),
+                      to_ends=to_ends),
             statistic, sources=per_record, coverage=coverage,
             confidence=confidence, k=k, sigma_db=sigma_db,
             weight=dict(weight or {}), adder_db=dict(adder_db or {}))
@@ -3956,7 +3964,8 @@ class Project(dict):
                              dof: str | None = None,
                              name: str | None = None,
                              progress: Any = None,
-                             weight: Any = None, adder_db: Any = None) -> str:
+                             weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> str:
         """Write the specification a set of measured PSDs or SRSs gives
         (Derive Specification): the limit over the set, the
         straight-line envelope over the limit, and `margin_db` added,
@@ -3981,6 +3990,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -3999,6 +4011,8 @@ class Project(dict):
                                in dict(held).items()]
                          for key, held in (('weight', weight),
                                            ('adder_db', adder_db)) if held})
+        if to_ends:
+            settings['to_ends'] = True
         fit = self.field_limit(sources, records, progress=progress,
                                **settings)
         spec = fit.specification(margin_db=margin_db, dof=dof)
@@ -14720,8 +14734,8 @@ def _derived_again(project, params):
     recipe: what `refresh` does when the set's levels have moved."""
     settings = {key: params[key] for key in (
         'statistic', 'coverage', 'confidence', 'k', 'sigma_db', 'band',
-        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db')
-        if key in params}
+        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db',
+        'to_ends') if key in params}
     fit = project.field_limit(params['sources'], params.get('records'),
                               **settings)
     return fit.specification(margin_db=params.get('margin_db', 0.0),
