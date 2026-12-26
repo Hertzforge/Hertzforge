@@ -114,8 +114,11 @@ def framed_before(objects: Objects, groups: Groups = None) -> str:
     count = averaging.frames
     return (' The run was converted to this project by an earlier version, which set the spectra '
             f'of its recording to the first {count} frame{"" if count == 1 else "s"} and not to '
-            'its time at full level: convert the run again for the averaged estimate. What the '
-            'controller measured and judged is its own and stays as it is.')
+            'its time at full level. For the averaged estimate, convert the run again with '
+            '`hertzforge convert-run FOLDER` from a terminal, FOLDER being the run\'s folder: this '
+            'replaces the project file made from the run, including any edits made in it, so save '
+            'a copy first if the project was edited. What the controller measured and judged is '
+            'its own and stays as it is.')
 
 
 def random_run(objects: Objects, groups: Groups = None) -> Report:

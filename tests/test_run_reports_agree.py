@@ -166,7 +166,8 @@ def test_a_run_converted_before_says_so_beside_its_figure(projects, tmp_path, mo
     count = next(obj for obj in before.values() if type(obj).__name__ == 'TimeHistory'
                  ).averaging.frames
     assert f'{note}, which set the spectra of its recording to the first {count} frames' in text
-    assert 'convert the run again' in text
+    assert 'convert the run again with hertzforge convert-run FOLDER from a terminal' in text
+    assert 'replaces the project file made from the run, including any edits made in it' in text
     judgment = re.sub(r'\s+', ' ', rec.field_value(before['Run Record'], 'run_judgment'))
     assert judgment in text and judgment in now
     drawn, again = (_figure(each, 'Control against specification') for each in (held, blocks))
@@ -186,3 +187,23 @@ def test_a_mimo_random_run_marks_no_frames_as_its_controllers(projects):
     assert 'frames the spectra' not in text
     marked = [b for b in report.blocks if str(b.get('caption')).startswith('Measured time')]
     assert marked and all(b['averaging'] is False for b in marked)
+
+
+@pytest.mark.parametrize('name', ['mixed', 'mimo_random'])
+def test_the_other_random_reports_say_a_run_was_converted_before(projects, monkeypatch, name):
+    """Said of a recording left at its first frames, and not of one framed at full level."""
+    from hertzforge.core.averaging import Averaging
+    from hertzforge.report import run_readings
+
+    project = copy.deepcopy(projects[name])
+    histories = [obj for obj in project.values() if type(obj).__name__ == 'TimeHistory']
+    # the golden recordings are too short to reach full level, so all of one is taken as at it
+    axis = histories[0].abscissa
+    monkeypatch.setattr(run_readings, 'full_level_span',
+                        lambda _record: (float(axis[0]), float(axis[-1])))
+    for chosen in (False, True):
+        for obj in histories:
+            obj.averaging = Averaging(16, frames=4, start_set=chosen)
+        text = _page(project)[2]
+        assert ('hertzforge convert-run FOLDER' in text) is not chosen
+        assert ('set the spectra of its recording to the first 4 frames' in text) is not chosen
