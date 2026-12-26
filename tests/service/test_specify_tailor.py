@@ -1502,7 +1502,7 @@ def test_who_chose_each_term_and_field_is_said_in_words(project, validate):
                 axis='Vertical', module='random', levels='0: 60')
     wire_views(views, validate)
     assert {label: row['value'] for label, row in rows_of(views, 'Terms').items()} == {
-        'On Drifted': 'Go on in steps (a default)',
+        'On Drifted': 'Stop for a person (a default)',
         'On Compared Only': 'Stop for a person (agent helper)', 'Run by': 'A person (a person)'}
     said = chosen_of(views)
     assert said['Spec', 'Module'] == ('Random', 'Agent helper')
@@ -1562,7 +1562,7 @@ def test_a_file_an_agent_brings_says_so_beside_each_choice(project, tmp_path):
     assert chosen_of(views)['Spec', 'Module'] == (
         'Random', 'A person, as the file agent helper brought says')
     assert rows_of(views, 'Terms')['On Drifted']['value'] == (
-        'Go on in steps (a default, as the file agent helper brought says)')
+        'Stop for a person (a default, as the file agent helper brought says)')
     views = run(project, 'project.edit_series_test', series='Brought', test='Spec', module='mixed')
     assert chosen_of(views)['Spec', 'Module'] == ('Mixed Mode', 'A person')
 

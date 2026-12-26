@@ -597,7 +597,8 @@ def planned(p):
 def test_the_plan_says_where_each_event_stands(kind, module):
     p = life_of(kind)
     assert planned(p)[0]['Event']['Status'] == 'Revision A in work in Record'
-    assert planned(p)[0]['Event']['Needs'] == 'derive it in Record'
+    made_by = {'replication': ' (Replication Reference, at Check and issue, makes it)'}
+    assert planned(p)[0]['Event']['Needs'] == 'derive it in Record' + made_by.get(kind, '')
     p.add('Spec', SOURCES[module][1]())
     p.append_step('Record', 'combine', 'any', {}, {}, ['Flight'], ['Spec'])
     assert planned(p)[0]['Event']['Needs'] == 'settle 1 finding in Record', 'no check was made'
