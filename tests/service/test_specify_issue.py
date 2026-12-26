@@ -147,12 +147,45 @@ def test_nothing_offers_to_recompute_or_change_what_is_issued():
     assert {spec, copied} <= set(p.stale())
 
     def own(name):
-        columns = action_table.action_table(p, [name], {})['columns']
-        return {row['id']: row for column in columns for row in column['rows']}
+        return {row['id']: row for row in action_table.action_table(p, [name], {})['rows']}
 
     assert own(copied)['self.recompute']['ready']
     held = own(spec)
     assert 'issued' in held['self.recompute']['reason'] and 'issued' in held['self.units']['reason']
+
+
+def test_an_action_of_specify_waits_for_what_it_would_read_to_be_picked():
+    """Neither a record's channel table, nor a mixed specification's sines, nor the history an
+    imported spectrum came from is taken through a link: the row says what to pick too."""
+    from hertzforge.core.channel_table import ChannelTable
+    from hertzforge.core.data import TimeHistory
+
+    p = Project()
+    p.add('Drop', TimeHistory(np.arange(64) / 64.0, np.zeros((1, 64)), response_dof=['1Z+'],
+                              ordinate_dim=['acceleration']))
+    p.add('Floor', floor())
+    p.add('Tones', sweep())
+    f = np.arange(10.0, 101.0)
+    p.add('Lines', Psd(f, np.ones((1, f.size)), response_dof=['1Z+'], reference_dof=['1Z+'],
+                       ordinate_dim=['acceleration**2/frequency']))
+
+    def own(op_id, *names):
+        return {row['id']: row for row in action_table.action_table(p, list(names), {})['rows']
+                }[op_id]
+
+    shocks, margin = 'project.propose_shocks', 'project.margin_on_tones'
+    assert own(shocks, 'Drop')['ready'] and own(margin, 'Floor')['ready']
+    p.add('Channels', ChannelTable({'channel': [1], 'node': ['1'], 'direction': ['Z+'],
+                                     'channel_type': ['acceleration'], 'unit': ['g'],
+                                     'sensitivity': [100.0]}))
+    p.link('Drop', 'Channels')
+    p.link('Floor', 'Tones')
+    assert own(shocks, 'Drop')['reason'] == 'It needs Channels picked too'
+    assert own(shocks, 'Drop', 'Channels')['fill']['source'] == 'Drop'
+    assert own(margin, 'Floor')['reason'] == 'It needs Tones picked too'
+    assert own(margin, 'Floor', 'Tones')['fill']['tones'] == 'Tones'
+    assert 'pick that one too' in own('project.rms_check', 'Lines')['reason']
+    assert own('project.rms_check', 'Lines', 'Drop')['fill']['history'] == 'Drop'
 
 
 def test_what_a_step_found_holds_the_issue_until_a_person_accepts_it_by_name():

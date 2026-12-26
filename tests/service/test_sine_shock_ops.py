@@ -77,7 +77,7 @@ def _tone_record(tone, row, lead=1.0, tail=1.0):
 def offered(project, name):
     """The ids of the rows the action table offers on `name`."""
     table = action_table.action_table(project, [name], {})
-    return {row['id'] for row in table['columns'][0]['rows']}
+    return {row['id'] for row in table['rows']}
 
 
 # ---- the stage ------------------------------------------------------------------------------
@@ -620,13 +620,15 @@ def test_each_shock_window_says_the_gap_its_neighbors_leave(validate):
 
 
 @pytest.mark.parametrize('origin, seconds, rate', [
-    (0.0, 6.0, 4096.0), (10.0, 6.0, 4096.0), (-3.0, 2.0, 200.0), (0.0, 900.0, 51200.0),
+    (0.0, 6.0, 4096.0), (10.0, 6.0, 4096.0), (-3.0, 2.0, 200.0), (896.0, 4.0, 51200.0),
     (86400.0, 4.0, 1000.0)])
 def test_a_shock_window_let_go_is_sent_to_figures_that_resolve_a_sample(origin, seconds, rate):
     """A pointer is let go at a pixel, and the time it reads to sixteen figures is not one
     anyone chose. The window says how many figures an edge let go is sent to: enough to say
     any time on the record's clock to within a sample, wherever the clock starts, and not a
-    hundred times finer."""
+    hundred times finer. The fast record reads 900 s on its clock at its end and is 4 s long:
+    the figures follow the latest time and the rate, and a record 900 s long at that rate held
+    about 4 GB while it was shown, more than a test should take from a shared runner."""
     t = origin + np.arange(int(seconds * rate)) / rate
     project = Project()
     project.add('H', history(t, np.sin(40.0 * t)))
@@ -672,7 +674,7 @@ def test_a_record_cut_into_captures_shows_its_windows_and_drags_none():
 
 def _action_rows(project, name):
     table = action_table.action_table(project, [name], {})
-    return {row['id']: row for row in table['columns'][0]['rows']}
+    return {row['id']: row for row in table['rows']}
 
 
 def test_shocks_is_drawn_as_its_form_opens_and_shock_window_opens_on_the_first_window():

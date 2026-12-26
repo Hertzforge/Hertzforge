@@ -104,8 +104,8 @@ def test_a_pick_is_answered_while_the_project_and_both_workers_are_busy(tmp_path
 
     try:
         answer = asyncio.run(picked_while_busy())
-        current = answer['table']['columns'][0]
-        assert current['current'] and current['kinds'] == ['geometry', 'geometry']
+        current = answer['table']
+        assert current['kinds'] == ['geometry', 'geometry']
         assert any(row['id'] == 'project.merge' and row['ready'] for row in current['rows'])
     finally:
         release.set()
@@ -143,7 +143,7 @@ def test_a_table_that_fails_while_the_project_is_held_is_read_again_once_it_is_f
     try:
         waited, answer = asyncio.run(picked_during_a_change())
         assert waited, 'the table read again before the change holding the project was done'
-        assert len(calls) == 2 and answer['table']['columns'][0]['current']
+        assert len(calls) == 2 and answer['table']['rows']
     finally:
         service.close()
 

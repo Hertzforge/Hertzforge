@@ -1,20 +1,19 @@
 <script lang="ts">
 	/**
-	 * The action table beside the project tree (Brandon, 2026-11-06). Its first column is the
-	 * selection; each other column is the selection with one more object. The columns stack downward
-	 * in the pane's width, each under its own heading, and the pane scrolls when they do not all fit
-	 * (columns running off to the right fit the pane worse than a stack).
+	 * The action table beside the project tree: what the objects picked there
+	 * can do together, every action one that uses all of them, and one line for what else could be
+	 * picked. The person picks, always in the tree: nothing here names an object that is not picked
+	 * or picks one for them.
 	 * Rows are short verbs: a default is what the selection draws by itself, so it is not clicked
 	 * (until a reading has taken its place, when it is the way back); a verb runs or opens its form,
-	 * and one that cannot run now is not shown. A combination's verb adds the object it needs, asking in the
-	 * tree when there is more than one. The form opens in this column, so the plot stays in view.
+	 * and one that cannot run now is not shown. The form opens in this column, so the plot stays in view.
 	 */
 	import { isMac } from '$lib/platform';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import ParamForm from '$lib/forms/ParamForm.svelte';
-	import type { ActionColumn, ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
-	import { columnsFor, columnWords, hiddenBelow, kindWords, moreIn, nestedRows, type ShownRow } from '$lib/project/actionTable';
+	import type { ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
+	import { moreIn, moreWords, nestedRows, rowsFor, type ShownRow } from '$lib/project/actionTable';
 	import Glyph from '$lib/project/Glyph.svelte';
 	import { solidIcon } from '$lib/project/icons';
 	import UnitsEditor from '$lib/project/UnitsEditor.svelte';
@@ -50,11 +49,8 @@
 			// no storage: the choice lasts as long as the window
 		}
 	}
-	/** Each column's rows as they are drawn: a group's rows under it while it is open. */
-	const columns = $derived(
-		(table ? columnsFor(table, only) : []).map((column) => ({ ...column, rows: nestedRows(column.rows, (id, atFirst) => openChoice[id] ?? atFirst) }))
-	);
-	const current = $derived(columns.find((c) => c.current) ?? null);
+	/** The rows as they are drawn: a group's rows under it while it is open. */
+	const rows = $derived(table ? nestedRows(rowsFor(table, only), (id, atFirst) => openChoice[id] ?? atFirst) : []);
 	const more = $derived(table ? moreIn(table, only) : []);
 	const picked = $derived(p.selection.objects);
 	const one = $derived(picked.length === 1 ? picked[0] : null);
@@ -63,7 +59,7 @@
 	/** The form applies as it goes (a solid's Edit): no Run. */
 	const liveForm = $derived(!!a.formRow?.live);
 	// an operation that takes a while shows how far it has got and offers Cancel; one that is
-	// over in a blink never flashes them (Brandon, 2026-11-11)
+	// over in a blink never flashes them
 	let slow = $state(false);
 	$effect(() => {
 		if (!a.running) {
@@ -99,16 +95,6 @@
 		return 'solid_block';
 	}
 
-	/** A column's identity: its kinds, and its parts, since a column of parts has the selection's kinds. */
-	function columnKey(column: ActionColumn): string {
-		return [...column.kinds, ...(column.parts ?? []), column.current ? 'current' : ''].join('+');
-	}
-
-	/** A part kind in a sentence. */
-	function partWords(kind: string): string {
-		return kind === 'group' ? 'element group' : kind.replace(/^part:/, '').replace(/_/g, ' ');
-	}
-
 	let groupName = $state('');
 	$effect(() => {
 		if (p.namingGroup) {
@@ -123,40 +109,25 @@
 	}
 
 	/** A default is a plain word while it is drawn; once a reading or another view has replaced it, it is the way back. */
-	function live(row: ActionRow, column: ActionColumn): boolean {
-		if (!row.ready) return false;
-		return !(row.kind === 'default' && column.current && !a.reading && !a.shapeView);
+	function live(row: ActionRow): boolean {
+		return row.ready && !(row.kind === 'default' && !a.reading && !a.shapeView);
 	}
 
-
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && a.picking) {
-			e.preventDefault();
-			a.picking = null;
-		}
-	}
-
-	// the columns that start below the pane's edge, counted for the cue a Mac's hidden scrollbar leaves to us
+	// whether rows run past the pane's edge: a Mac's hidden scrollbar leaves the cue to us
 	let scroller = $state<HTMLDivElement | null>(null);
-	let hidden = $state(0);
 	let below = $state(false);
 	function measure() {
-		if (!scroller) return;
-		const heads = [...scroller.querySelectorAll('.head.other')];
-		hidden = hiddenBelow(scroller.getBoundingClientRect().bottom, heads.map((h) => h.getBoundingClientRect().top));
-		below = scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+		if (scroller) below = scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
 	}
 	$effect(() => {
 		if (!scroller) return;
-		void columns;
+		void rows;
 		measure();
 		const seen = new ResizeObserver(measure);
 		seen.observe(scroller);
 		return () => seen.disconnect();
 	});
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 {#snippet glyph(row: ActionRow)}
 	{@const markup = rowGlyph(row.id)}
@@ -170,18 +141,12 @@
 				<span style:width={share === null ? undefined : `${(share * 100).toFixed(1)}%`}></span>
 			</span>
 			<span class="onum">{share === null ? 'Working' : `${Math.round(share * 100)}%`}</span>
-			<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Cancelling' : 'Cancel'}</button>
+			<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Canceling' : 'Cancel'}</button>
 		</div>
 	{/if}
 {/snippet}
 
 <div class="column" data-testid="action-column">
-	{#if a.picking}
-		<p class="banner" role="status" data-testid="action-picking">
-			Pick a {kindWords(a.picking.kind)} for {a.picking.verb}.
-			<button class="link" onclick={() => (a.picking = null)}>Cancel</button>
-		</p>
-	{/if}
 	{#if p.namingGroup && one}
 		<form class="banner" onsubmit={(e) => { e.preventDefault(); const text = groupName; p.namingGroup = null; void p.nameGroup(one, text); }}>
 			<input class="field" aria-label="Name for the group of {one}" data-testid="group-name" bind:value={groupName} use:focusField placeholder="Group name; blank removes it" onkeydown={(e) => e.key === 'Escape' && (p.namingGroup = null)} />
@@ -238,68 +203,47 @@
 			{/if}
 			{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		</section>
-	{:else if current}
+	{:else if table}
 		<!-- an action with no form that takes a while says so here -->
 		{@render progress()}
 		{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		<div class="wrap">
 			<div class="scroll" bind:this={scroller} onscroll={measure} data-testid="action-table">
-				{#each columns as column (columnKey(column))}
-					<section class="stack" class:sel={column.current} data-testid="action-stack">
-						{#if column.current}
-							<h3 class="head" title={picked.length ? picked.join(', ') : 'The project'}>
-								{#if column.parts && part}
-									<span class="heads" data-testid="action-head-parts">{#each partIds.slice(0, 3) as id, i (i)}<Glyph name={partIcon(column.parts[0], id)} of="child" parent="geometry" size={16} />{/each}{#if partIds.length > 3}<span class="count">+{partIds.length - 3}</span>{/if}</span>
-								{:else if column.kinds.length}
-									<span class="heads">{#each column.kinds.slice(0, 3) as kind, i (i)}<Glyph name={kind} size={16} />{/each}{#if column.kinds.length > 3}<span class="count">+{column.kinds.length - 3}</span>{/if}</span>
-									<span class="word">{picked.join(', ')}</span>
-								{:else}
-									<span class="word">Project</span>
-								{/if}
-							</h3>
-						{:else if column.parts}
-							{@const kind = column.parts[column.parts.length - 1]}
-							<h3 class="head other" title="With another {partWords(kind)}" data-testid="action-head-{kind}">
-								<span class="heads"><Glyph name={partIcon(kind, partIds[0])} of="child" parent="geometry" size={16} /><Glyph name={partIcon(kind)} of="child" parent="geometry" size={16} /></span>
-								<span class="word">{columnWords(column)}</span>
-							</h3>
-						{:else}
-							{@const last = column.kinds[column.kinds.length - 1]}
-							<h3 class="head other" title="With a {kindWords(last)}" data-testid="action-head-{last}">
-								<span class="heads">
-									{#each column.kinds.slice(0, -1).slice(0, 2) as kind, i (i)}<Glyph name={kind} size={16} />{/each}
-									{#if last === '*'}<span class="any" aria-label="any object">*</span>{:else}<Glyph name={last} size={16} />{/if}
-								</span>
-								<span class="word">{columnWords(column)}</span>
-							</h3>
-						{/if}
-						{#each column.rows as row, i (i)}
-							{#if live(row, column)}
-								<div class="line" class:nested={row.depth > 0}>
-									{#if row.holds}
-										<button class="twist" class:open={row.opened} aria-expanded={row.opened} aria-label="{row.opened ? 'Close' : 'Open'} the actions under {row.verb}" data-testid="action-twist-{row.id}" onclick={() => toggleOpen(row)}>
-											<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-										</button>
-									{:else}
-										<span class="twist blank"></span>
-									{/if}
-									{#if row.kind === 'group'}
-										<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
-									{:else}
-										<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? row.tip : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
-									{/if}
-								</div>
+				<h3 class="head" title={picked.length ? picked.join(', ') : 'The project'}>
+					{#if table.parts && part}
+						<span class="heads" data-testid="action-head-parts">{#each partIds.slice(0, 3) as id, i (i)}<Glyph name={partIcon(table.parts[0], id)} of="child" parent="geometry" size={16} />{/each}{#if partIds.length > 3}<span class="count">+{partIds.length - 3}</span>{/if}</span>
+					{:else if table.kinds.length}
+						<span class="heads">{#each table.kinds.slice(0, 3) as kind, i (i)}<Glyph name={kind} size={16} />{/each}{#if table.kinds.length > 3}<span class="count">+{table.kinds.length - 3}</span>{/if}</span>
+						<span class="word">{picked.join(', ')}</span>
+					{:else}
+						<span class="word">Project</span>
+					{/if}
+				</h3>
+				{#each rows as row, i (i)}
+					{#if live(row)}
+						<div class="line" class:nested={row.depth > 0}>
+							{#if row.holds}
+								<button class="twist" class:open={row.opened} aria-expanded={row.opened} aria-label="{row.opened ? 'Close' : 'Open'} the actions under {row.verb}" data-testid="action-twist-{row.id}" onclick={() => toggleOpen(row)}>
+									<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+								</button>
 							{:else}
-								<div class="line" class:nested={row.depth > 0}><span class="twist blank"></span><span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span></div>
+								<span class="twist blank"></span>
 							{/if}
-						{/each}
-					</section>
+							{#if row.kind === 'group'}
+								<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
+							{:else}
+								<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || row.id === `show.${a.shapeView}`} data-testid="action-{row.id}" title={row.tip} onclick={() => a.perform(row)}>{@render glyph(row)}{row.label}</button>
+							{/if}
+						</div>
+					{:else}
+						<div class="line" class:nested={row.depth > 0}><span class="twist blank"></span><span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span></div>
+					{/if}
 				{/each}
+				{#if table.more.length}
+					<p class="also" data-testid="action-also">{isMac ? 'Cmd' : 'Ctrl'}-click {moreWords(table)} in the project tree to use it with this selection.</p>
+				{/if}
 			</div>
 			{#if below}<div class="fade" aria-hidden="true"></div>{/if}
-			{#if hidden > 0}
-				<span class="hiddencount" data-testid="action-hidden" title="{hidden} more below">+{hidden}</span>
-			{/if}
 		</div>
 		{#if more.length}
 			<p class="more" data-testid="action-more">
@@ -464,17 +408,10 @@
 		height: 100%;
 		overflow-x: hidden;
 		overflow-y: auto;
-	}
-	.stack {
 		padding: 0 2px 4px;
-	}
-	.stack + .stack {
-		border-top: 1px solid var(--line-2);
-	}
-	.stack.sel {
 		background: var(--bg-2);
 	}
-	/* each column's heading stays in view while its rows scroll under it */
+	/* the heading stays in view while the rows scroll under it */
 	.head {
 		position: sticky;
 		top: 0;
@@ -484,27 +421,17 @@
 		gap: 6px;
 		margin: 0 -2px 2px;
 		padding: 6px 8px;
-		background: var(--bg-1);
+		background: var(--bg-2);
 		border-bottom: 1px solid var(--line-1);
 		font-size: inherit;
 		font-weight: normal;
 		white-space: nowrap;
-	}
-	.stack.sel .head {
-		background: var(--bg-2);
 	}
 	.heads {
 		display: inline-flex;
 		flex: none;
 		align-items: center;
 		gap: 2px;
-	}
-	.any {
-		width: 16px;
-		color: var(--text-2);
-		font-size: var(--text-md);
-		line-height: 1;
-		text-align: center;
 	}
 	.word,
 	.count {
@@ -599,19 +526,14 @@
 		bottom: 0;
 		left: 0;
 		height: 28px;
-		background: linear-gradient(to bottom, transparent, var(--bg-1));
+		background: linear-gradient(to bottom, transparent, var(--bg-2));
 		pointer-events: none;
 	}
-	.hiddencount {
-		position: absolute;
-		right: 6px;
-		bottom: 6px;
-		padding: 0 5px;
-		border-radius: var(--radius-sm);
-		background: var(--bg-4);
-		color: var(--text-2);
+	.also {
+		margin: var(--sp-2) 0 0;
+		padding: 0 6px var(--sp-2) 20px;
+		color: var(--text-3);
 		font-size: var(--text-xs);
-		pointer-events: none;
 	}
 	.more {
 		padding: var(--sp-2) var(--sp-3);

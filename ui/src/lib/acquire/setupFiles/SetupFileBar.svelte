@@ -405,7 +405,7 @@
 		overflow-wrap: anywhere;
 		margin: 0;
 		padding: 6px 8px;
-		border-left: 3px solid var(--border, #888);
+		border-left: 3px solid var(--line-3);
 	}
 	.msg.pending {
 		scroll-margin-top: var(--sp-4);
@@ -425,7 +425,7 @@
 		margin: 6px -8px 0;
 		padding: 8px;
 		background: var(--bg-1);
-		border-top: 1px solid var(--border, #888);
+		border-top: 1px solid var(--line-3);
 	}
 	.msg p {
 		margin: 0 0 4px;

@@ -186,7 +186,7 @@
 		overflow-wrap: anywhere;
 		margin: 0;
 		padding: 6px 8px 0;
-		border-left: 4px double var(--border, #888);
+		border-left: 4px double var(--line-3);
 	}
 	.msg ul {
 		margin: 0 0 6px;
@@ -207,7 +207,7 @@
 	.msg .heed {
 		list-style: none;
 		padding: 6px 8px;
-		border: 1px solid var(--border, #888);
+		border: 1px solid var(--line-3);
 		border-radius: var(--radius-sm, 4px);
 	}
 	.points summary {
@@ -235,7 +235,7 @@
 		margin: 6px -8px 0;
 		padding: 8px;
 		background: var(--bg-1);
-		border-top: 1px solid var(--border, #888);
+		border-top: 1px solid var(--line-3);
 	}
 	.typed {
 		display: flex;
@@ -266,7 +266,7 @@
 		vertical-align: top;
 		padding: 2px 10px 2px 0;
 		overflow-wrap: break-word;
-		border-bottom: 1px solid var(--border, #888);
+		border-bottom: 1px solid var(--line-3);
 	}
 	/* where the setup bar is a narrow column, what is put there goes on a line of its own */
 	.mapped {
@@ -282,7 +282,7 @@
 		.map tr {
 			display: grid;
 			grid-template-columns: 1.5fr 0.8fr 0.9fr 1.2fr;
-			border-bottom: 1px solid var(--border, #888);
+			border-bottom: 1px solid var(--line-3);
 		}
 		.map th,
 		.map td {

@@ -23,7 +23,7 @@
 	import type { Region } from '$lib/protocol/types';
 	import { alignSeries, nearestLine, valueAt } from './align';
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
-	import { formatFixed, formatTick } from './format';
+	import { formatFixed, formatTick, titled } from './format';
 	import { atLeastTwo, decadeStride, linearTicks, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawLows, isTimeHistory } from './lows';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
@@ -307,7 +307,7 @@
 
 	/** An axis's name with its unit; none for an axis without a name, which then takes no room for one. */
 	function axisTitle(label: string, unit: string | null): string | undefined {
-		return (unit ? `${label} (${unit})` : label) || undefined;
+		return titled(label, unit) || undefined;
 	}
 
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
@@ -2410,7 +2410,7 @@
 		margin: -6px 0 0 -6px;
 		border-radius: 50%;
 		border: 2px solid var(--accent);
-		background: var(--surface-1, #111);
+		background: var(--bg-1);
 		cursor: ns-resize;
 		pointer-events: auto;
 		touch-action: none;

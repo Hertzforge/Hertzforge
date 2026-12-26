@@ -88,12 +88,17 @@ def test_data_to_exodus_rides_on_the_geometry_or_is_refused(project, tmp_path):
     from hertzforge.project import Project
 
     project.add('Time History', history())
-    with pytest.raises(ProtocolError, match='has none of the data DOFs'):
+    with pytest.raises(ProtocolError, match='select the geometry Time History is on too'):
         run(project, 'project.save_as', object='Time History', format='exodus',
+            path=str(tmp_path / 'run.exo'))
+    geometry = next(n for n, o in project.items() if type(o).__name__ == 'Geometry')
+    with pytest.raises(ProtocolError, match='has none of the data DOFs'):
+        run(project, 'project.save_as', object='Time History', geometry=geometry,
+            format='exodus',
             path=str(tmp_path / 'run.exo'))
     alone = Project()
     alone.add('Time History', history())
-    with pytest.raises(ProtocolError, match='needs a geometry'):
+    with pytest.raises(ProtocolError, match='select the geometry Time History is on too'):
         run(alone, 'project.save_as', object='Time History', format='exodus',
             path=str(tmp_path / 'run.exo'))
 

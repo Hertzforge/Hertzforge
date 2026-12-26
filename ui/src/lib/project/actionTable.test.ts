@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionRow, ActionTable } from '$lib/protocol/types';
-import { columnsFor, columnWords, hiddenBelow, kindWords, moreIn, nestedRows } from './actionTable';
+import { kindWords, moreIn, moreWords, nestedRows, rowsFor } from './actionTable';
 
 const row = (verb: string, more: Partial<ActionRow> = {}): ActionRow => ({
 	id: `project.${verb.toLowerCase()}`,
@@ -11,53 +11,34 @@ const row = (verb: string, more: Partial<ActionRow> = {}): ActionRow => ({
 });
 
 const table: ActionTable = {
-	columns: [
-		{
-			kinds: ['geometry'],
-			current: true,
-			rows: [
-				row('Off', { ready: false, reason: 'no' }),
-				row('Export'),
-				row('Solve', { modules: ['geometry'] }),
-				row('Add Node', { part: true }),
-				row('Plot', { kind: 'default', id: 'show.plot' }),
-				row('Mesh', { modules: ['geometry'] }),
-				row('Averaging', { modules: ['signals', 'modal'] })
-			]
-		},
-		{ kinds: ['geometry', '*'], rows: [row('Link', { candidates: ['A'] })] },
-		{ kinds: ['geometry', 'psd'], rows: [row('Animate', { ready: false, reason: 'none', candidates: [] })] },
-		{ kinds: ['geometry', 'time_history'], rows: [row('Animate', { candidates: ['B'] })] },
-		{ kinds: ['geometry', 'report'], rows: [row('Draft', { modules: ['report'], candidates: ['C'] })] }
-	]
+	kinds: ['geometry'],
+	rows: [
+		row('Off', { ready: false, reason: 'no' }),
+		row('Export'),
+		row('Solve', { modules: ['geometry'] }),
+		row('Add Node', { part: true }),
+		row('Plot', { kind: 'default', id: 'show.plot' }),
+		row('Mesh', { modules: ['geometry'] }),
+		row('Averaging', { modules: ['signals', 'modal'] })
+	],
+	more: ['shape_set', 'geometry']
 };
 
 describe('the action table', () => {
-	const verbs = (i: number, module: 'modal' | 'report' = 'modal') => columnsFor(table, module)[i].rows.map((r) => r.verb);
+	const verbs = (held: ActionTable, module: 'modal' | 'report' | 'signals' | 'shock' | 'geometry') => rowsFor(held, module).map((r) => r.verb);
+	const fit: ActionTable = { kinds: ['frf'], rows: [row('Fit', { modules: ['modal'] })], more: [] };
 
 	it('puts defaults first, then the part, then the rest, and leaves out what cannot run', () => {
-		expect(verbs(0)).toEqual(['Plot', 'Add Node', 'Export', 'Solve', 'Mesh', 'Averaging']);
+		expect(verbs(table, 'modal')).toEqual(['Plot', 'Add Node', 'Export', 'Solve', 'Mesh', 'Averaging']);
 	});
 
-	it('cuts rows and empty combination columns to the module', () => {
-		const kinds = columnsFor(table, 'modal').map((c) => c.kinds.at(-1));
-		expect(kinds).not.toContain('report');
-		expect(columnsFor(table, 'report').map((c) => c.kinds.at(-1))).toContain('report');
-	});
-
-	it('orders combination columns by kind, any object last, and leaves out one with nothing to run', () => {
-		expect(columnsFor(table, 'modal').map((c) => c.kinds.at(-1))).toEqual(['geometry', 'time_history', '*']);
-	});
-
-	it('keeps the selection column when a module leaves it empty', () => {
-		const empty: ActionTable = { columns: [{ kinds: ['frf'], current: true, rows: [row('Fit', { modules: ['modal'] })] }] };
-		expect(columnsFor(empty, 'report')).toHaveLength(1);
-		expect(columnsFor(empty, 'report')[0].rows).toEqual([]);
+	it('cuts the rows to the module', () => {
+		expect(verbs(table, 'report')).toEqual(['Plot', 'Add Node', 'Export']);
+		expect(verbs(fit, 'report')).toEqual([]);
 	});
 
 	it('offers the analysis module every row an earlier analysis module had', () => {
-		const fit: ActionTable = { columns: [{ kinds: ['frf'], current: true, rows: [row('Fit', { modules: ['modal'] })] }] };
-		for (const module of ['signals', 'shock', 'geometry'] as const) expect(columnsFor(fit, module)[0].rows.map((r) => r.verb)).toEqual(['Fit']);
+		for (const module of ['signals', 'shock', 'geometry'] as const) expect(verbs(fit, module)).toEqual(['Fit']);
 	});
 
 	it('counts what other modules offer the selection, by home', () => {
@@ -69,7 +50,14 @@ describe('the action table', () => {
 
 	it('words a kind for a sentence', () => {
 		expect(kindWords('time_history')).toBe('time history');
-		expect(kindWords('*')).toBe('object');
+		expect(kindWords('group')).toBe('element group');
+	});
+
+	it('says what else could be picked, another of a kind picked already', () => {
+		expect(moreWords(table)).toBe('a shape set or another geometry');
+		expect(moreWords({ ...table, more: ['geometry', 'frf', 'time_history'], kinds: ['shape_set'] })).toBe('a geometry, an FRF or a time history');
+		expect(moreWords({ ...table, parts: ['group'], more: ['group'] })).toBe('another element group');
+		expect(moreWords({ ...table, more: [] })).toBe('');
 	});
 });
 
@@ -114,20 +102,5 @@ describe('rows under the row they work from', () => {
 	it('reads a row under its holder without the holder\'s own words', () => {
 		const six: ActionRow[] = [{ id: 'group.auto_compute', verb: 'Auto Compute', kind: 'group', ready: true }, row('Auto Compute Random', { id: 'project.work_up_random', under: 'group.auto_compute' }), row('Predict', { under: 'group.auto_compute' })];
 		expect(nestedRows(six, () => true).map((r) => r.label)).toEqual(['Auto Compute', 'Random', 'Predict']);
-	});
-});
-
-describe('the stacked columns', () => {
-	it('names a combination column by what it adds', () => {
-		expect(columnWords({ kinds: ['geometry', 'time_history'], rows: [] })).toBe('with time history');
-		expect(columnWords({ kinds: ['geometry', '*'], rows: [] })).toBe('with any object');
-		expect(columnWords({ kinds: ['geometry'], parts: ['group', 'group'], rows: [] })).toBe('with another element group');
-		expect(columnWords({ kinds: ['geometry'], parts: ['part:node', 'part:node'], rows: [] })).toBe('with another node');
-	});
-
-	it('counts the columns whose heading starts below the pane, or shows less than 8 px of itself', () => {
-		expect(hiddenBelow(400, [0, 120, 391, 392, 600])).toBe(2);
-		expect(hiddenBelow(400, [0, 120, 391])).toBe(0);
-		expect(hiddenBelow(400, [])).toBe(0);
 	});
 });

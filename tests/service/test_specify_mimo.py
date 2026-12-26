@@ -2124,8 +2124,8 @@ def test_a_preview_of_the_damage_weighted_sum_reads_the_events_exposures(project
 def test_two_matrices_picked_fill_the_form(project):
     state = projects.OpenProject(project)
     out = projects.actions(state, {'objects': ['Run 1', 'Run 2'], 'records': {}, 'part': None})
-    row = next(r for c in out['table']['columns'] for r in c['rows'] if r['id'] == ANNEX)
-    assert row['fill'] == {'source': 'Run 1', 'more': 'Run 2'}
+    row = next(r for r in out['table']['rows'] if r['id'] == ANNEX)
+    assert row['fill'] == {'source': 'Run 1', 'more': 'Run 2', 'derivation': ''}
 
 
 # ---- tailoring to an article on several shakers ---------------------------------------------

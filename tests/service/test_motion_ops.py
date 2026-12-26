@@ -312,14 +312,14 @@ def test_one_table_test_is_placed_as_a_guess_in_the_band_it_names(table_project,
 
 
 def _offered(project, names, records=None):
-    return {row['id']: row for column in action_table(project, names, records or {})['columns']
-            for row in column['rows']}
+    return {row['id']: row for row in action_table(project, names, records or {})['rows']}
 
 
 def test_one_history_offers_it_and_a_geometry_beside_is_the_known_one(project):
     row = _offered(project, ['Run'], {'Run': [0, 1, 2]})[OP.id]
     assert row['ready'] and row['verb'] == 'Infer Geometry'
-    assert row['fill'] == {'source': 'Run', 'records': '1-3', 'more': '', 'more_records': ''}
+    assert row['fill'] == {'source': 'Run', 'records': '1-3', 'more': '', 'more_records': '',
+                           'known': '', 'model': ''}
     assert {'records', 'more', 'more_records'} <= set(row['omit'])
     both = _offered(project, ['Run', 'Some Nodes'])[OP.id]
     assert both['ready'] and both['fill']['source'] == 'Run'
@@ -335,7 +335,7 @@ def test_several_histories_are_read_together_with_a_geometry_beside(project, mea
     row = _offered(project, ['Run', 'Second', 'Third'], {'Second': [0, 1]})[OP.id]
     assert row['ready']
     assert row['fill'] == {'source': 'Run', 'more': 'Second\nThird', 'records': '',
-                           'more_records': '1-2\n'}
+                           'more_records': '1-2\n', 'known': '', 'model': ''}
     row = _offered(project, ['Run', 'Second', 'Some Nodes', 'Third'])[OP.id]
     assert row['ready'] and row['fill']['known'] == 'Some Nodes'
     assert (row['fill']['source'], row['fill']['more']) == ('Run', 'Second\nThird')

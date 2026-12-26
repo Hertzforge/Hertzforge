@@ -36,12 +36,12 @@ def _stage(out):
 
 
 def _played(state, added, data='Clip', choice=None, top=None, groups=None, records=None):
-    """What the set and a clip picked together show, with the model's element groups picked
-    too when given."""
+    """What the model, the set and a clip picked together show, of the element groups picked
+    when given."""
     prefs = {'element_color': choice} if choice else {}
     if top is not None:
         prefs['element_max'] = top
-    return projects.show(state, {'objects': [*(['Cells'] if groups else []), added, data],
+    return projects.show(state, {'objects': ['Cells', added, data],
                                  'records': records or {}, 'part': groups, 'prefs': prefs})
 
 
@@ -71,12 +71,14 @@ def test_the_clip_plays_with_each_played_modes_tensors_and_the_clips_largest_von
     assert 'stated' not in held
     assert held['triangles'].max() < len(stage['nodes'])
     assert out['views'][1]['y']['label'] == 'Modal length'
-    # neither the model nor its mode shapes need to be picked too; picked, they change nothing
-    for more in (['Cells'], ['Cells', 'Cells Modes'], ['Cells Modes']):
-        again = projects.show(state, {'objects': [*more, 'Clip', added], 'records': {},
-                                      'prefs': {}})
-        np.testing.assert_array_equal(_stage(again)['element_values']['shapes'], held['shapes'])
-        assert again['note'] == out['note']
+    # the mode shapes the set was read from need not be picked too; picked, they change nothing
+    again = projects.show(state, {'objects': ['Cells', 'Cells Modes', 'Clip', added],
+                                  'records': {}, 'prefs': {}})
+    np.testing.assert_array_equal(_stage(again)['element_values']['shapes'], held['shapes'])
+    assert again['note'] == out['note']
+    # the model is what it is drawn on: with none picked nothing is drawn in 3-D
+    flat = projects.show(state, {'objects': [added, 'Clip'], 'records': {}, 'prefs': {}})
+    assert 'shape3d' not in [view['view'] for view in flat['views']]
 
 
 def test_a_stated_scale_is_the_top_and_reads_in_the_display_systems_pressure():
@@ -128,7 +130,7 @@ def test_a_coloring_that_cannot_be_read_one_way_is_refused(prefs, said):
     added = _clip(state)
     for ask in (projects.show, projects.element_values):
         with pytest.raises(ProtocolError, match=said):
-            ask(state, {'objects': [added, 'Clip'], 'records': {}, 'prefs': prefs})
+            ask(state, {'objects': ['Cells', added, 'Clip'], 'records': {}, 'prefs': prefs})
 
 
 def _alone(state, added, data, said):
@@ -172,24 +174,17 @@ def test_the_set_and_a_clip_are_animated_by_being_picked():
     state = _state()
     added = _clip(state)
     state.project.add('Gauge', TimeHistory(np.arange(4) / 100.0, np.ones((1, 4)), ['1X+']))
-    assert _row(state, [added, 'Clip'], 'show.animate')['kind'] == 'default'
-    assert _row(state, ['Cells', added, 'Clip'], 'show.animate')
+    assert _row(state, ['Cells', added, 'Clip'], 'show.animate')['kind'] == 'default'
     assert _row(state, ['Cells', added], 'show.animate', None, _group(state, 'wedges'))
-    for objects in ([added, 'Gauge'], [added, 'Cells Modes']):
-        columns = projects.actions(state, {'objects': objects, 'records': {}})['table']['columns']
-        current = next(c for c in columns if c.get('current'))
-        assert 'show.animate' not in [row['id'] for row in current['rows']], objects
-    # the set alone says what it plays: the clip, and not a history that is not modal
-    columns = projects.actions(state, {'objects': [added], 'records': {}})['table']['columns']
-    play = next(row for c in columns if c['kinds'] == ['element_shape_set', 'time_history']
-                for row in c['rows'] if row['id'] == 'show.animate')
-    assert play['candidates'] == ['Clip']
+    # with no model picked, or with what the set cannot play, there is nothing to animate
+    for objects in ([added, 'Clip'], ['Cells', added, 'Gauge'], [added, 'Cells Modes']):
+        assert _row(state, objects, 'show.animate') is None, objects
 
 
 def test_one_scale_stated_is_every_modes():
     state = _state()
     added = state.project.element_shapes('Cells Modes', modes=[6, 7, 8])
-    shown = {'objects': [added], 'records': {}}
+    shown = {'objects': ['Cells', added], 'records': {}}
     held = _stage(projects.show(state, {**shown, 'prefs': {
         'element_max': {'value': 40.0, 'unit': 'MPa'}}}))['element_values']
     assert held['max'] == [4.0e7] * 3 and held['stated'] is True
@@ -211,9 +206,10 @@ def test_the_colors_alone_are_the_ones_the_whole_view_would_bring(choice, units,
     state = _state()
     added = _clip(state)
     top = {'value': 3.0, 'unit': 'MPa'} if choice == 'stress:xy' else None
-    for objects, records, part in (([added], {added: [0, 2]}, None), ([added, 'Clip'], {}, None),
-                                   (['Cells', added, 'Clip'], {}, _group(state, 'wedges')),
-                                   ([added, 'Clip'], {'Clip': [1]}, None)):
+    for objects, records, part in (
+            (['Cells', added], {added: [0, 2]}, None), (['Cells', added, 'Clip'], {}, None),
+            (['Cells', added, 'Clip'], {}, _group(state, 'wedges')),
+            (['Cells', added, 'Clip'], {'Clip': [1]}, None)):
         asked = {'objects': objects, 'records': records, 'part': part,
                  'prefs': {'element_color': choice, 'element_max': top}}
         whole = projects.show(state, asked)
@@ -244,7 +240,7 @@ def test_sets_drawn_each_on_its_own_have_no_one_set_of_colors():
     added = _clip(state)
     other = state.project.element_shapes('Cells Modes', modes=[6])
     state.project.add('Gauge', TimeHistory(np.arange(4) / 100.0, np.ones((1, 4)), ['1X+']))
-    for objects, count in (([added, other], 2), ([added, 'Gauge'], 1)):
+    for objects, count in ((['Cells', added, other], 2), (['Cells', added, 'Gauge'], 1)):
         asked = {'objects': objects, 'records': {}, 'prefs': {'element_color': 'strain:xy'}}
         with pytest.raises(ProtocolError):
             projects.element_values(state, asked)

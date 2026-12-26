@@ -274,6 +274,6 @@
 	.before {
 		margin: 0;
 		font-weight: 600;
-		color: var(--text-primary);
+		color: var(--text-1);
 	}
 </style>

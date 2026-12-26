@@ -189,6 +189,24 @@ kbd {
 	border-color: var(--line-1);
 }
 
+/* An act that destroys stored data. */
+.btn.danger {
+	color: var(--amber-1);
+}
+
+/* Abort, the same on every screen: nothing that does not abort a run looks like it. */
+.btn.abort {
+	font-weight: var(--weight-strong);
+	color: var(--status-fail-text);
+	background: var(--status-fail-fill);
+	border: 2px solid var(--amber-1);
+}
+
+.btn.abort:hover:not(:disabled, .off) {
+	background: var(--amber-1);
+	border-color: var(--amber-1);
+}
+
 .btn.icon {
 	width: var(--control-height);
 	padding: 0;

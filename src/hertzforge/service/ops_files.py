@@ -68,6 +68,8 @@ def export_formats(obj: Any) -> list[dict[str, str]]:
 
 OBJECT = Param('object', 'Object', 'enum', options_from='objects:' + '|'.join(SAVED_KINDS))
 FORMAT = Param('format', 'Format', 'enum', default='hforge', options=_formats())
+WRITTEN_ON = Param('geometry', 'Geometry an Exodus file\'s results are on (blank: none)', 'enum',
+                   default='', options_from='objects:geometry')
 PATH = Param('path', 'Path on the service\'s machine', 'string', default='')
 CREATOR = Param('creator', 'Creator, for ESCDF (blank: the login name)', 'string',
                 default='')
@@ -155,30 +157,15 @@ def _added(project: Any, added: list[str], notes: list[str]) -> list[dict]:
 
 # ---- Save As -------------------------------------------------------------------
 
-def _exodus_geometry(project: Any, name: str, obj: Any) -> tuple[str, Any]:
-    """The geometry shapes or data ride on in an Exodus file: the one in the object's
-    group, else the active
-    one, else the only one; refused when there is none, or when none of
-    the object's DOFs are on it."""
-    from hertzforge.core.geometry import Geometry
+def _exodus_geometry(obj: Any, name: str, geometry: Any) -> None:
+    """Refuse shapes or data written to Exodus on a `geometry` that has none of their DOFs."""
     from hertzforge.core.shapes import ShapeSet
 
     what = 'mode shapes' if isinstance(obj, ShapeSet) else 'data'
-    found = project.geometry_for(name)
-    if found is None:
-        geometries = [(key, value) for key, value in project.items()
-                      if isinstance(value, Geometry)]
-        found = geometries[0] if len(geometries) == 1 else None
-    if found is None:
-        raise refused(f'Writing {what} to Exodus needs a geometry in the project: the file '
-                      'is a mesh with results')
-    geometry_name, geometry = found
     dofs = list(obj.coordinate if isinstance(obj, ShapeSet) else obj.response_dof)
     # a record with no DOF is a global variable and needs no node
     if all(d.strip() for d in dofs) and len(geometry.missing_dofs(dofs)) >= len(dofs):
-        raise refused(f'{geometry_name} has none of the {what} DOFs; make the right '
-                      'geometry active and save again')
-    return geometry_name, geometry
+        raise refused(f'{name} has none of the {what} DOFs; select the geometry they are on')
 
 
 def _export_system(units: Any) -> Any:
@@ -250,8 +237,13 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
             path += exporter.suffix
         extras: dict[str, Any] = {}
         if chosen == 'exodus' and kind_of(obj) != 'geometry':
-            geometry_name, extras['geometry'] = _exodus_geometry(project, name, obj)
-            rows.append(v.row('On geometry', geometry_name, None, 'info'))
+            on = params['geometry']
+            if not on:
+                raise refused(f'an Exodus file is a mesh with results: select the geometry '
+                              f'{name} is on too')
+            _exodus_geometry(obj, on, project[on])
+            extras['geometry'] = project[on]
+            rows.append(v.row('On geometry', on, None, 'info'))
         if chosen == 'excel':
             found = project.geometry_for(name)
             rows.append(v.row('Directions from', 'no geometry: the direction columns are left out'
@@ -669,7 +661,7 @@ OPERATIONS = (
         summary='Write one object to a file on the service\'s machine, as a Hertzforge object '
                 'or in a format another tool reads; a format that cannot hold the object is '
                 'refused, naming those that can.',
-        params=(OBJECT, FORMAT, PATH, WRITTEN_IN, CREATOR,
+        params=(OBJECT, WRITTEN_ON, FORMAT, PATH, WRITTEN_IN, CREATOR,
                 Param('object_records', 'Records (blank: all)', 'string', default='')),
         outputs=('reading',), run=save_as),
     Operation(

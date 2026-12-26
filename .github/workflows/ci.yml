@@ -75,8 +75,9 @@ jobs:
     # The core suite takes about eight minutes on four workers on a recent
     # Mac; hosted runners take several times that. The job has run from 33 to
     # over 45 minutes on the same code, so the limit leaves room for a slow
-    # runner.
-    timeout-minutes: 60
+    # runner. The Specify tests roughly doubled the suite (about 12,200 tests to
+    # about 25,200), and the limit went from 60 to 100 with them.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -176,7 +177,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The limit counts the wait for a runner, and macOS runners are few: queue
     # runs sat over half an hour waiting and were cut off with no step run.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 120 || 30 }}
+    # The service tests went from about 2,200 to about 12,800 with the Specify
+    # operations, six times the running time, and the limits went from 120 and 30
+    # to 180 and 60 with them.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 180 || 60 }}
     strategy:
       fail-fast: false
       matrix:

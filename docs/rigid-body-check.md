@@ -14,8 +14,7 @@ are different.
 
 ## What it reads
 
-Pick a time history, alone or with the geometry to check, and choose Rigid Check. With no
-geometry named it is the one the history is drawn on. The channels read are the history's
+Select a time history and the geometry to check together, and choose Rigid Check. The channels read are the history's
 translations (accelerations, velocities or displacements, one quantity at a time) whose DOFs name
 nodes of the geometry, each along its node's displacement coordinate system. A channel at a node
 the geometry does not hold is left out and named. Records picked under the history in the tree

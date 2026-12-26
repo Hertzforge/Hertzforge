@@ -865,10 +865,11 @@ SECOND = Param('second', 'Columns', 'enum', options_from='objects:shape_set')
 
 
 def mac_views(project: Any, first: str, second: str, row_modes: list[int] | None = None,
-              column_modes: list[int] | None = None) -> list[dict]:
+              column_modes: list[int] | None = None, geometry: str | None = None) -> list[dict]:
     """The MAC of `first`'s modes against `second`'s (`mac`), limited to
     the `row_modes` and `column_modes` picked (indices from 0) when
-    given, its axes ticked with those modes' frequencies."""
+    given, its axes ticked with those modes' frequencies, beside the pair
+    it selects drawn on `geometry` when one is given."""
     from .mode_pairs import mode_axis, paired, picked_modes
 
     rows, columns = project[first], project[second]
@@ -882,7 +883,6 @@ def mac_views(project: Any, first: str, second: str, row_modes: list[int] | None
     title = f'Auto-MAC of {first}' if first == second else f'MAC of {first} Against {second}'
     matrix = v.matrix(title, mode_axis(first, rows, row_modes),
                       mode_axis(second, columns, column_modes), values, 'MAC', (0.0, 1.0))
-    geometry = _geometry(project)
     return paired(None if geometry is None else project[geometry], matrix, rows, row_modes,
                   columns, column_modes)
 

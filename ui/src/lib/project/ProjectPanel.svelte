@@ -351,7 +351,7 @@
 		padding: 0 5px;
 		color: var(--text-2);
 		font-size: var(--text-2xs);
-		font-weight: var(--weight-normal, 400);
+		font-weight: var(--weight-regular);
 		border: 1px solid var(--line-3);
 		border-radius: var(--radius-sm);
 	}

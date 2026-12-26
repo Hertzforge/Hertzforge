@@ -329,8 +329,7 @@ def _frf(pairs=None, truth=None, power=2, dim='acceleration/force'):
 
 def _row_of(project, objects, row_id, records=None):
     table = action_table(project, objects, records or {})
-    return next(row for column in table['columns'] for row in column['rows']
-                if row['id'] == row_id)
+    return next(row for row in table['rows'] if row['id'] == row_id)
 
 
 def _project_of(**objects):
@@ -352,7 +351,6 @@ def test_edit_fit_refuses_a_set_sharing_no_dofs_and_leaves_it_alone():
     project = _project_of(H=_frf(), FE=other)
     row = _row_of(project, ['H', 'FE'], 'self.edit_fit')
     assert not row['ready'] and 'no value' in row['reason']
-    assert _row_of(project, ['H'], 'self.edit_fit')['candidates'] == []
     with pytest.raises(ProtocolError, match='no value'):
         fitting.start(project, {'frf': 'H', 'shapes': 'FE'})
     assert project['FE'].coordinate == ['7Z+', '8Z+']
@@ -713,8 +711,7 @@ def test_an_frf_of_two_quantities_is_not_fitted_and_the_rows_say_why(project):
     project['frfs'] = Frf(frf.abscissa, frf.ordinate, response_dof=frf.response_dof,
                          reference_dof=frf.reference_dof,
                          ordinate_dim=['velocity/force', *dims[1:]])
-    rows = {row['id']: row for column in action_table(project, ['frfs'], {})['columns']
-            for row in column['rows']}
+    rows = {row['id']: row for row in action_table(project, ['frfs'], {})['rows']}
     assert not rows['self.fit']['ready'] and 'a fit takes one quantity' in rows['self.fit']['reason']
     with pytest.raises(ProtocolError, match='a fit takes one quantity'):
         fitting.start(project, {'frf': 'frfs'})

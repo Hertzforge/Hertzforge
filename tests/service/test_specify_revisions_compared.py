@@ -116,3 +116,19 @@ def test_what_will_be_issued_is_held_against_the_revision_in_force(revised):
     change = life['events'][0]['change']
     assert said == f'Against revision {change["before"]}: {change["words"]}'
     assert 'overall level -' in said
+
+
+def test_a_revision_picked_alone_waits_for_the_one_before_it(revised):
+    from hertzforge.service.action_table import action_table
+
+    project, _answer = revised
+    old, new = (next(each['object'] for each in project['Life'].issues()
+                     if each['revision'] == letter) for letter in 'AB')
+
+    def offered(*names):
+        return next(row for row in action_table(project, list(names), {})['rows']
+                    if row['id'] == compare.COMPARE)
+
+    assert offered(new)['reason'] == f'It needs {old} picked too'
+    assert 'first revision' in offered(old)['reason']
+    assert offered(new, old)['ready']

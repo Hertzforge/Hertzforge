@@ -82,9 +82,9 @@
 </script>
 
 <div class="files">
-	<button class="btn ghost sm" data-testid="project-new" onclick={() => p.fileAct('new')} disabled={!app.analysis.isOpen || p.busy !== null}>New</button>
-	<button class="btn ghost sm" data-testid="project-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
-	<button class="btn ghost sm" data-testid="project-import" onclick={() => p.busy === null && p.fileAct('import')} disabled={!app.analysis.isOpen} aria-disabled={p.busy !== null}>Import</button>
+	<button class="btn ghost sm" data-testid="project-new" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.fileAct('new')} disabled={!app.analysis.isOpen || p.busy !== null}>New</button>
+	<button class="btn ghost sm" data-testid="project-open" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
+	<button class="btn ghost sm" data-testid="project-import" title={app.analysis.isOpen ? undefined : 'The analysis service is not connected.'} onclick={() => p.busy === null && p.fileAct('import')} disabled={!app.analysis.isOpen} aria-disabled={p.busy !== null}>Import</button>
 	{#if p.summary}<button class="btn ghost sm" data-testid="project-save" onclick={() => p.busy === null && p.fileAct('save')} disabled={!app.analysis.isOpen} aria-disabled={p.busy !== null} title={app.analysis.isOpen ? undefined : 'The analysis service is not connected, and it is what writes the file'}>Save</button>{/if}
 	{#if p.asking}
 		<div class="ask" role="dialog" aria-modal="true" aria-label={TITLES[p.asking]} use:trapFocus={{ close }}>

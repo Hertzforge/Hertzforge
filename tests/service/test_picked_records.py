@@ -32,8 +32,7 @@ def state():
 def row(state, op, *objects, records=None):
     out = projects.actions(state, {'objects': list(objects), 'records': records or {},
                                    'part': None})
-    return next(r for column in out['table']['columns'] for r in column['rows']
-                if r['id'] == op)
+    return next(r for r in out['table']['rows'] if r['id'] == op)
 
 
 def rows_of(reading):

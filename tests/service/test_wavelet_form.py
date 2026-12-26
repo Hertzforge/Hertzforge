@@ -26,7 +26,7 @@ def state():
 def wavelet_row(state, records=None):
     out = projects.actions(state, {'objects': ['Time History'], 'records': records or {},
                                    'part': None})
-    return next(r for r in out['table']['columns'][0]['rows'] if r['id'] == 'project.wavelet')
+    return next(r for r in out['table']['rows'] if r['id'] == 'project.wavelet')
 
 
 def test_the_form_is_live_and_drawn_as_it_opens(state):
@@ -66,7 +66,7 @@ def test_labels_still_alike_take_their_record_number():
                                      ordinate_unit=['m/s**2'] * 3))
     out = projects.actions(projects.OpenProject(project), {'objects': ['Twice'], 'records': {},
                                                            'part': None})
-    row = next(r for r in out['table']['columns'][0]['rows'] if r['id'] == 'project.wavelet')
+    row = next(r for r in out['table']['rows'] if r['id'] == 'project.wavelet')
     assert row['labels']['record'] == {'1': '1Z+ acceleration, record 1',
                                        '2': '1Z+ acceleration, record 2',
                                        '3': '2Z+ acceleration'}

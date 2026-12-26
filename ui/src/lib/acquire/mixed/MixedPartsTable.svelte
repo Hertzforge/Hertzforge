@@ -357,7 +357,7 @@
 	}
 
 	.rownum[aria-pressed='true'] {
-		border-color: var(--accent-1, var(--blue-1));
+		border-color: var(--blue-1);
 		font-weight: var(--weight-strong);
 	}
 

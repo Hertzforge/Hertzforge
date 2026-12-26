@@ -339,7 +339,7 @@
 						>
 							{#if opts.length === 0}<option value="">No options</option>{/if}
 							<!-- a choice the form leaves to the user (Project's direction when both ways can be made) -->
-							{#if opts.length && !opts.some((o) => o.value === values[p.name])}<option value="" disabled>Choose one…</option>{/if}
+							{#if opts.length && !opts.some((o) => o.value === values[p.name])}<option value="" disabled>Choose one</option>{/if}
 							{#each under(p) as group (group.heading)}
 								{#if group.heading}<optgroup label={group.heading}>{#each group.options as o, k (k)}<option value={o.value}>{o.label}</option>{/each}</optgroup>
 								{:else}{#each group.options as o, k (k)}<option value={o.value}>{o.label}</option>{/each}{/if}

@@ -259,7 +259,7 @@ describe('a choice a person has to make', () => {
 	const open = (props: Record<string, unknown>) => render(ParamForm as never, { props: { params: [cross], values: {}, ...props } as never }).body;
 
 	it('says to choose one, and is no error until the form is run', () => {
-		expect(open({})).toContain('Choose one…');
+		expect(open({})).toContain('Choose one</option>');
 		expect(open({})).not.toContain('Choose one of the options.');
 		expect(open({ showAllErrors: true })).toContain('Choose one of the options.');
 	});

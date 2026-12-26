@@ -50,6 +50,11 @@ def _before(project: Any, record: DerivationRecord) -> str | None:
                  and each['object'] in project), None)
 
 
+def revision_before(project: Any, name: str) -> str | None:
+    """The object of the issued revision before the one `name` is; None for a first."""
+    return _before(project, _issued(project, name, 'revision')[1])
+
+
 def _bands(low: float, high: float) -> Iterator[tuple[float, float]]:
     """The octave bands about 1000 Hz between two frequencies, those at the ends cut to them."""
     at = np.arange(np.floor(np.log2(low / 1000.0) + 0.5), np.ceil(np.log2(high / 1000.0) + 0.5))

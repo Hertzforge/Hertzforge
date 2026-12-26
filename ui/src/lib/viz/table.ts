@@ -72,17 +72,22 @@ export function amount(cell: string): boolean {
 	return !!unit && !rest.length && numeric(number);
 }
 
+/** A column's heading as it is read, its unit in parentheses as an axis has it: the service writes `Frequency [Hz]`, the form it converts units by. */
+export function heading(column: string): string {
+	return column.replace(/ \[([^\]]+)\]$/, ' ($1)');
+}
+
 /** The table as tab-separated text, headings first: what pastes into a spreadsheet. */
 export function tableText(view: Pick<TableView, 'columns' | 'rows'>): string {
 	const clean = (cell: string) => cell.replace(/[\t\r\n]+/g, ' ');
-	return [view.columns, ...view.rows].map((row) => row.map(clean).join('\t')).join('\n');
+	return [view.columns.map(heading), ...view.rows].map((row) => row.map(clean).join('\t')).join('\n');
 }
 
 /** The table as HTML, headings in a `thead`: what a document or an email pastes as a table. */
 export function tableHtml(view: Pick<TableView, 'columns' | 'rows'>): string {
 	const escape = (cell: string) => cell.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 	const cells = (tag: string, row: string[]) => row.map((c) => `<${tag}>${escape(c)}</${tag}>`).join('');
-	const head = `<thead><tr>${cells('th', view.columns)}</tr></thead>`;
+	const head = `<thead><tr>${cells('th', view.columns.map(heading))}</tr></thead>`;
 	const body = `<tbody>${view.rows.map((r) => `<tr>${cells('td', r)}</tr>`).join('')}</tbody>`;
 	return `<table>${head}${body}</table>`;
 }

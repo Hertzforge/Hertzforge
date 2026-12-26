@@ -101,10 +101,11 @@ def test_a_channels_statistics_are_judged_against_their_bands(project, validate)
 
 
 def test_a_channel_with_a_range_counts_its_samples_on_the_rail(ranged, validate):
-    """The table linked gives each channel its range: the clipped channel's
-    samples on the rail are counted and its range drawn either way on the trace;
-    the same record unlinked reads no rail."""
-    trace, shape, _f, reading = run(ranged, 'project.time_statistics', history='Run', record=2)
+    """The table picked with the history gives each channel its range: the clipped
+    channel's samples on the rail are counted and its range drawn either way on the trace;
+    the history alone reads no rail, though a table is linked to it."""
+    trace, shape, _f, reading = run(ranged, 'project.time_statistics', history='Run', table='Channels',
+                                   record=2)
     wire_views([trace, shape, reading], validate)
     found = rows(reading)
     rail = found['On the rail, range from Channels']
@@ -114,7 +115,7 @@ def test_a_channel_with_a_range_counts_its_samples_on_the_rail(ranged, validate)
     # the rail's samples stand in the outermost bars
     (bars, _bell) = shape['series']
     assert bars['y'][0] > bars['y'][1] and bars['y'][-1] > bars['y'][-2]
-    (_t, _s, _f, plain) = run(ranged, 'project.time_statistics', history='Unlinked', record=2)
+    (_t, _s, _f, plain) = run(ranged, 'project.time_statistics', history='Run', record=2)
     assert not any(label.startswith('On the rail') for label in rows(plain))
 
 

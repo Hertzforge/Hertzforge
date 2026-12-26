@@ -7,8 +7,8 @@ element variables, and keeps them as an element shape set beside the shape set t
 
 ## Reading a set
 
-In the app, pick a shape set solved on a model of solids (Solve Modes) and click Strain/Stress. It
-asks nothing: it reads what is picked in the project tree and adds the set to the shape set's group,
+In the app, select a shape set solved on a model of solids (Solve Modes) and the model's geometry
+together, and click Strain/Stress. It asks nothing: it reads what is picked in the project tree and adds the set to the shape set's group,
 named RC Plate Modes Strain/Stress for a shape set named RC Plate Modes. That is every mode, unless
 some are picked under the shape set, and every group of solids, unless element groups are picked
 beside it. To pick groups, Cmd-click (Ctrl-click on Windows and Linux) each one under the model's
@@ -102,7 +102,7 @@ values, dofs, report = project.gauge_strains('RC Plate Modes', 'RC Plate Channel
 
 ## The view
 
-Pick the set on its own. It opens on its model, animated in the modes picked, with each element read
+Select the set and its geometry. The model is animated in the modes picked, with each element read
 drawn in its own flat color at its centroid; the rest of the model is drawn gray. The menu at the
 top of the view chooses the color: von Mises, Tresca, a principal stress or one component of the
 stress, or one component of the strain. It opens on von Mises, and remembers what was chosen for the
@@ -119,9 +119,9 @@ gone, the modes are drawn still, and the note says so.
 
 ## Stress as the model moves
 
-Pick the set and a time history of modal displacements together, and the clip plays on the model,
-colored the same way and with the same menu. The geometry and the shape set do not need to be picked
-too. At every frame each element's tensor is the sum over the played modes of its shape times the
+Select the geometry, the set and a time history of modal displacements together, and the clip plays on
+the model, colored the same way and with the same menu. The shape set does not need to be selected:
+the element shape set names the one it was read from. At every frame each element's tensor is the sum over the played modes of its shape times the
 mode's coordinate at that instant, and the color is the scalar of that sum: the service sends each
 mode's tensors once, and the 3-D view sums them as it sums the displacement, so a long clip on a large
 model is never stored element by element in time. The scale is the clip's largest value of the scalar

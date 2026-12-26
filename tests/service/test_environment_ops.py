@@ -354,13 +354,10 @@ def test_a_replay_only_computes(project, tmp_path):
 
 
 def offered(project, *objects, **picked):
-    """The rows of the selection's own column that can run, by id."""
+    """The rows of the selection that can run, by id."""
     out = projects.actions(projects.OpenProject(project), {
         'objects': list(objects), 'records': picked.get('records', {}), 'part': None})
-    kinds = sorted(projects.kind_of(project[name]) for name in objects)
-    (own,) = [c for c in out['table']['columns']
-              if sorted(c['kinds']) == kinds and any(r.get('fill') for r in c['rows'])]
-    return {row['id']: row for row in own['rows'] if row['ready']}
+    return {row['id']: row for row in out['table']['rows'] if row['ready']}
 
 
 def test_several_spectra_picked_are_offered_one_derivation(project):
@@ -368,7 +365,8 @@ def test_several_spectra_picked_are_offered_one_derivation(project):
                   records={'Flight 2': [0, 2]})[DERIVE]
     assert row['fill'] == {'source': 'Flight 1', 'more': 'Flight 2', 'records': '',
                            'more_records': '1, 3', 'derivation': 'Record'}
-    assert DERIVE in offered(project, 'Flight 1', 'Flight 2')
+    # one left in the form from another time is not a step of what is picked now
+    assert offered(project, 'Flight 1', 'Flight 2')[DERIVE]['fill']['derivation'] == ''
     assert DERIVE in offered(project, 'Flight 1')
     op = OPS[DERIVE]
     assert action_table._spectra_row(op, ['A', 'B'], ['psd', 'srs'], {}) is None

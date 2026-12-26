@@ -38,7 +38,7 @@ PICK = ('project.actions', {'objects': ['Part'], 'part': {'name': 'Part', 'kind'
 
 def edit_fill(answer):
     """The values a solid's Edit form opens on, in the display system."""
-    rows = answer['result']['table']['columns'][0]['rows']
+    rows = answer['result']['table']['rows']
     return next(row for row in rows if row['verb'] == 'Edit')['fill']
 
 
@@ -295,7 +295,7 @@ def test_a_mate_picked_opens_the_pane_on_its_stiffness_in_the_display_system():
             'keep': True}}),
         ('project.actions', {'objects': ['Part'], 'part': {'name': 'Part', 'kind': 'mate',
                                                             'id': 1}}))
-    rows = picked['result']['table']['columns'][0]['rows']
+    rows = picked['result']['table']['rows']
     edit = next(row for row in rows if row['verb'] == 'Edit')
     assert float(edit['fill']['normal_stiffness']) == pytest.approx(1000.0)
     assert 'shear_stiffness' not in edit['fill'], 'a rigid shear opens on the default'

@@ -54,6 +54,11 @@ export function withUnit(text: string, unit: string | null | undefined): string 
 	return unit ? `${text} ${unit}` : text;
 }
 
+/** An axis or a table heading with its unit: "Frequency (Hz)", the same in 2-D and 3-D. */
+export function titled(name: string, unit: string | null | undefined): string {
+	return unit ? `${name} (${unit})` : name;
+}
+
 /** A signed level in dB: "+2.4 dB", "-0.8 dB", "0.0 dB"; "-" for no value. */
 export function formatDb(v: number | null | undefined, digits = 1): string {
 	if (v === null || v === undefined || !Number.isFinite(v)) return '-';

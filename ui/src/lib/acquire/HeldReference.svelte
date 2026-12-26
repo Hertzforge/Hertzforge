@@ -28,7 +28,7 @@
 
 <style>
 	.untied {
-		border-left: 4px double var(--border, #888);
+		border-left: 4px double var(--line-3);
 		padding: 6px 8px;
 		overflow-wrap: anywhere;
 	}

@@ -281,8 +281,7 @@ def _node_row(geometry):
     made.add('Geometry', geometry)
     table = actions(made, ['Geometry'], {},
                     {'name': 'Geometry', 'kind': 'part:nodes', 'id': 'nodes'})['table']
-    column = next(c for c in table['columns'] if c.get('current'))
-    row = next(r for r in column['rows'] if r['id'] == 'project.add_node')
+    row = next(r for r in table['rows'] if r['id'] == 'project.add_node')
     schema = json.loads((Path(__file__).parents[1] / 'schema' / 'protocol.schema.json')
                         .read_text(encoding='utf-8'))
     Draft202012Validator({'$defs': schema['$defs'], '$ref': '#/$defs/actionRow'}).validate(row)

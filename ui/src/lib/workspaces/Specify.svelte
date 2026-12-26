@@ -561,7 +561,7 @@
 		<div class="oprogress" data-testid="specify-progress">
 			<progress aria-label="Progress" max="1" value={share ?? undefined}></progress>
 			<span>{share === null ? 'Working' : `${Math.round(share * 100)}%`}{#if s.progress.doing}{' '}{s.progress.doing}{/if}</span>
-			<button class="btn sm" data-testid="specify-cancel" onclick={() => (void s.cancel(), goBack())} disabled={s.cancelling} title={s.running ? 'Stop it: the project is left as it was' : 'Stop working out the suggestion: the form is left as it was'}>{s.cancelling ? 'Cancelling' : 'Cancel'}</button>
+			<button class="btn sm" data-testid="specify-cancel" onclick={() => (void s.cancel(), goBack())} disabled={s.cancelling} title={s.running ? 'Stop it: the project is left as it was' : 'Stop working out the suggestion: the form is left as it was'}>{s.cancelling ? 'Canceling' : 'Cancel'}</button>
 		</div>
 	{/if}
 {/snippet}
@@ -770,7 +770,7 @@
 					<label class="choose">
 						<span>Operation</span>
 						<select class="field" data-testid="operation-picker" value={s.op ? s.opId : ''} onchange={(e) => s.openOp(e.currentTarget.value)}>
-							{#if !s.op}<option value="" disabled>{s.settling ? 'Reading what is offered' : 'Choose…'}</option>{/if}
+							{#if !s.op}<option value="" disabled>{s.settling ? 'Reading what is offered' : 'Choose one'}</option>{/if}
 							{#if s.op && !s.operations.some((o) => o.id === s.opId)}<option value={s.opId}>{s.op.title}</option>{/if}
 							{#each grouped(s.operations, s.opensOn) as group (group.heading)}<optgroup label={group.heading}>{#each group.operations as op (op.id)}<option value={op.id}>{op.title}</option>{/each}</optgroup>{/each}
 						</select>
@@ -1878,7 +1878,7 @@
 		}
 		.plan td::before {
 			color: var(--text-2);
-			font-weight: var(--weight-body, 400);
+			font-weight: var(--weight-regular);
 			content: attr(data-label);
 		}
 	}

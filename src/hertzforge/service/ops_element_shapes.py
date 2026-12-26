@@ -326,12 +326,17 @@ def played_rows(project: Any, name: str, basis: str, played: list[int]) -> list[
 def read_rows(geometry: Any, shapes: Any) -> list[dict]:
     """What a set holds, for the reading beside its drawing: the element groups and
     modes it was read at, and its size."""
+    return [v.row('Element groups', groups_text(geometry, shapes.elements), None, 'info'),
+            *size_rows(shapes)]
+
+
+def size_rows(shapes: Any) -> list[dict]:
+    """What a set holds that is told without its geometry: its modes, elements and size."""
     from hertzforge.core.element_shapes import LIMIT, size_text
 
     lowest, highest = float(shapes.frequency.min()), float(shapes.frequency.max())
     modes = f'{shapes.num_shapes:,}, {low_to_high(lowest, highest):.4g} Hz'
-    return [v.row('Element groups', groups_text(geometry, shapes.elements), None, 'info'),
-            v.row('Modes', modes if shapes.num_shapes > 1 else f'1, {lowest:.4g} Hz', None,
+    return [v.row('Modes', modes if shapes.num_shapes > 1 else f'1, {lowest:.4g} Hz', None,
                   'info'),
             v.row('Elements', float(len(shapes.elements)), '', 'info'),
             v.row('Stress points', float(shapes.num_points), '', 'info'),

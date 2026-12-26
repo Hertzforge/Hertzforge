@@ -414,18 +414,6 @@
 		border-color: var(--amber-line);
 	}
 
-	.abort {
-		font-weight: var(--weight-strong);
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
-		border: 2px solid var(--amber-1);
-	}
-
-	.abort:hover:not(.off) {
-		background: var(--amber-1) !important;
-		border-color: var(--amber-1) !important;
-	}
-
 	@keyframes pulse {
 		50% {
 			opacity: 0.35;
