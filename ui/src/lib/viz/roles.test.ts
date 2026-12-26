@@ -120,6 +120,12 @@ describe('many measured curves', () => {
 		expect(new Set(looks.slice(0, 4).map((l) => l.color)).size).toBe(4);
 	});
 
+	it('draws a curve in the pattern the service gives it, and says it in the legend', () => {
+		const looks = seriesLooks([{ role: 'measured', dash: [], dash_name: 'solid' }, { role: 'measured', dash: [1.5, 3], dash_name: 'dotted' }, { role: 'measured' }]);
+		expect(looks.map((l) => l.style.dash)).toEqual([[], [1.5, 3], []]);
+		expect(looks.map((l) => l.style.styleName)).toEqual(['solid', 'dotted', 'solid']);
+	});
+
 	it('draws a curve in the color the service sends, solid as its role is, and listed', () => {
 		const looks = seriesLooks([{ role: 'measured', color: '#2a788e' }, { role: 'measured', color: '#7ad151' }]);
 		expect(looks.map((l) => l.color)).toEqual(['#2a788e', '#7ad151']);

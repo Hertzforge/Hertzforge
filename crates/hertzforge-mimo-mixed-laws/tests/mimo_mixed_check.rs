@@ -10,7 +10,7 @@ use hertzforge_mimo_mixed::service::MimoMixedLaws;
 use hertzforge_mimo_mixed_laws::{
     mimo_mixed_check_config, mimo_mixed_check_record, mimo_mixed_check_station, role_record_clears,
     run_mimo_mixed_check_case, run_mimo_mixed_check_case_with, LawRole, MimoMixedCheckCase,
-    MimoMixedCheckClocks,
+    MimoMixedCheckClocks, CHECK_UNHURRIED,
 };
 use hertzforge_mimo_sine::law::{
     LawDescriptor, LawManifest, LawSetup, LawValues, MimoSineLaw, MimoSineLawFactory,
@@ -253,6 +253,74 @@ impl MimoSineLawFactory for HalfDrive {
     fn manifest(&self) -> LawManifest {
         self.0.manifest()
     }
+}
+
+/// A harness's check stops no floor law file for the computer's sake; a user's keeps the
+/// run's own budget, a share of the loop.
+#[test]
+fn mimo_mixed_only_a_harness_lifts_a_floor_law_files_budget() {
+    use hertzforge_random_laws::{ChoiceError, LawBudgets, MimoLawFactory};
+    struct Asked(Arc<dyn MimoLawFactory>, std::sync::Mutex<Vec<LawBudgets>>);
+    impl MimoLawFactory for Asked {
+        fn identity(&self) -> hertzforge_law_host::LawIdentity {
+            self.0.identity()
+        }
+        fn params(&self) -> &[hertzforge_law_host::Param] {
+            self.0.params()
+        }
+        fn build(
+            &self,
+            setup: &hertzforge_sdm::law::MimoSetup,
+            budgets: LawBudgets,
+        ) -> Result<Box<dyn hertzforge_sdm::law::MimoControlLaw + Send>, ChoiceError> {
+            self.1.lock().unwrap().push(budgets);
+            self.0.build(setup, budgets)
+        }
+    }
+    let case = MimoMixedCheckCase::FloorOnly;
+    let asked = |clocks: Option<&MimoMixedCheckClocks>| {
+        let mut laws = builtin(case);
+        let floor = Arc::new(Asked(laws.floor.clone(), Default::default()));
+        laws.floor = floor.clone();
+        run_mimo_mixed_check_case_with(case, &laws, station(case), clocks).expect("run");
+        let b = floor.1.lock().unwrap()[0];
+        assert_eq!(b.call, b.seed);
+        b.call
+    };
+    assert_eq!(asked(Some(&stopped())), CHECK_UNHURRIED);
+    assert_eq!(asked(None), std::time::Duration::from_millis(250));
+}
+
+/// A computer that holds the check up for longer than a simulated run's usual block budget
+/// (a second) fails no law: nothing waits on the check's output, and the law's calls are
+/// timed on their own.
+#[test]
+fn mimo_mixed_a_computer_that_stalls_fails_no_law() {
+    /// Says no time passes, and once takes 1.5 s of the computer's to say it.
+    struct Stalls(AtomicUsize);
+    impl Stalls {
+        fn read(&self) -> f64 {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 200 {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
+            0.0
+        }
+    }
+    impl hertzforge_sine::law::LawClock for Stalls {
+        fn now_s(&self) -> f64 {
+            self.read()
+        }
+    }
+    let case = MimoMixedCheckCase::FixedTonesOnFloor;
+    let tones = Arc::new(Stalls(AtomicUsize::new(0)));
+    let clocks = MimoMixedCheckClocks {
+        tones: tones.clone(),
+        ..stopped()
+    };
+    let r = run_mimo_mixed_check_case_with(case, &builtin(case), station(case), Some(&clocks))
+        .expect("run");
+    assert!(tones.0.load(Ordering::SeqCst) > 200, "it stalled");
+    assert!(r.passed, "{}", r.detail);
 }
 
 /// Requirement: a tone law that sends half the drive it should fails the

@@ -5,7 +5,7 @@
 //! Nothing here drives. The run thread (`super::adapter`) plays the check burst and
 //! holds the model; this file only works out what may be used and what it says.
 
-use super::holds::{free_name, Before, Holds};
+use super::holds::{by_finder, free_name, Before, Holds};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::stored_model::{incomplete, no_place, not_written, overall_db, row_of, Signed};
@@ -605,6 +605,7 @@ pub fn store(
             },
         },
         identity: identity.identity,
+        climb: None,
     };
     hertzforge_article_model::write(dir, header, blocks).map_err(not_written)
 }
@@ -824,6 +825,11 @@ pub fn standing(
             }
         }
     }
+    // What a gauge that is not controlled on is for is the test's, not the setup's: a Model Finder
+    // run's limit gauge is a monitor in a test's channel table, and nobody has touched it. It is
+    // still named among the differences.
+    let watched = |s: &Option<String>| matches!(s.as_deref(), Some("limit" | "monitor"));
+    let only_watched = |i: &Item| i.name == "role" && watched(&i.model) && watched(&i.other);
     let mut not_same = Vec::new();
     match c.unit.outcome {
         Outcome::Same => {}
@@ -836,7 +842,7 @@ pub fn standing(
     not_same.extend(
         c.differences()
             .iter()
-            .filter(|(part, i)| *part != "unit" && other(i))
+            .filter(|(part, i)| *part != "unit" && other(i) && !only_watched(i))
             .map(|(part, i)| format!("{part}: {}", shown(i))),
     );
     not_same.extend(unusable.iter().filter(|u| u.contains("no match")).cloned());
@@ -968,7 +974,7 @@ const UNUSABLE: &str = "the record of the model's earlier checks cannot be used"
 
 /// What earlier runs left for a person, as reasons of a hold: every hold that nobody has
 /// answered, the oldest first, and why the records cannot say whether there is another.
-fn left_open(open: &[Held], problem: Option<&str>) -> Vec<HoldReason> {
+pub(crate) fn left_open(open: &[Held], problem: Option<&str>) -> Vec<HoldReason> {
     let mut reasons = Vec::new();
     if let Some(why) = problem {
         let why = why.trim_end_matches('.');
@@ -981,11 +987,17 @@ fn left_open(open: &[Held], problem: Option<&str>) -> Vec<HoldReason> {
             || "a unit whose serial number was not stated".into(),
             |s| format!("serial {s}"),
         );
+        let why = own_reason(h);
+        if by_finder(&h.entry) {
+            return format!(
+                "the Model Finder run {} on {unit} was held because {why}",
+                h.run_uid()
+            );
+        }
         format!(
-            "a check on {unit} of the model in {} held its run {} because {}",
+            "a check on {unit} of the model in {} held its run {} because {why}",
             h.folder,
-            h.run_uid(),
-            own_reason(h)
+            h.run_uid()
         )
     };
     match open {
@@ -1125,7 +1137,7 @@ pub fn closes_json(closed: &[Held]) -> Value {
 }
 
 /// Why a check held by its own reading, without what it carried from earlier ones in turn.
-pub(super) fn own_reason(held: &Held) -> &str {
+pub(crate) fn own_reason(held: &Held) -> &str {
     let mut why = held.why();
     for carried in [UNUSABLE, EARLIER] {
         why = why.split(&format!(", and {carried}")).next().unwrap_or(why);
@@ -1223,6 +1235,7 @@ pub fn open_hold_json(h: &Held) -> Value {
     v["seq"] = json!(h.seq);
     v["why"] = json!(h.entry.action.note.as_ref().map(|_| own_reason(h)));
     v["run_uid"] = json!(h.run_uid());
+    v["test"] = json!(h.entry.run.test);
     v["folder"] = json!(h.folder);
     v
 }
@@ -1606,6 +1619,31 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
         assert!(e.contains("holds another model now"), "{e}");
         assert!(!begun);
+    }
+
+    #[test]
+    fn a_limit_gauge_that_is_a_monitor_here_is_the_same_setup() {
+        use hertzforge_article_model::header::Role;
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let of = m.identity_record().unwrap();
+        let as_role = |from: Role, to: Role, untouched: bool| {
+            let mut test = of.clone();
+            let rows = &mut test.identity.setup.channels;
+            rows.iter_mut().find(|r| r.role == from).unwrap().role = to;
+            standing(&of, &test, untouched).unwrap()
+        };
+        for (from, to) in [(Role::Limit, Role::Monitor), (Role::Monitor, Role::Limit)] {
+            let s = as_role(from, to, true);
+            assert_eq!(s.state, SetupState::Same, "{:?}", s.not_same);
+            let said = comparison_json(&s);
+            assert_eq!(said["differences"][0]["name"], "role", "{said}");
+            // It takes no one's word for the setup, and a control is another matter.
+            assert_eq!(as_role(from, to, false).state, SetupState::Remounted);
+            let control = as_role(from, Role::Control, true);
+            assert_eq!(control.state, SetupState::Remounted);
+            assert_eq!(control.not_same.len(), 1, "{:?}", control.not_same);
+        }
     }
 
     #[test]

@@ -207,7 +207,7 @@ describe('the stored-model messages match their types', () => {
 		expect([p.modes.compare.allowed, p.modes.step.allowed, p.modes.start_at_level.refusal?.reason]).toEqual([true, true, 'start_at_level_refused']);
 		expect(p.comparison?.identity.setup).toBe('remounted');
 		expect([p.ledger.problem, p.ledger.not_recorded]).toEqual([null, null]);
-		expect([p.ledger.open_hold?.verdict, p.ledger.open_hold?.why]).toEqual(['changed', 'the reading is over the upper gate']);
+		expect([p.ledger.open_hold?.verdict, p.ledger.open_hold?.why, p.ledger.open_hold?.test]).toEqual(['changed', 'the reading is over the upper gate', 'mimo_random']);
 	});
 
 	it('a run held by an earlier hold on its setup carries that hold and what it waits for', () => {

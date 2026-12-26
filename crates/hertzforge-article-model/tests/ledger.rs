@@ -273,6 +273,10 @@ fn a_ledger_of_a_later_minor_version_is_read_and_not_written() {
     assert_eq!(Ledger::parse(&v.to_string()).unwrap().entries.len(), 4);
     let e = Ledger::append_text(&v.to_string(), &model(), &next()).unwrap_err();
     assert!(matches!(e, ModelError::Version(_)), "{e}");
+    // What was there is held to its form all the same.
+    v["entries"][0]["checked"]["unit_serial"] = json!(null);
+    let e = Ledger::parse(&v.to_string()).unwrap_err().to_string();
+    assert!(e.contains("null where it should be left out"), "{e}");
 }
 
 /// A hold stays open for its unit until a person accepts it or the model is used after it, and

@@ -13,13 +13,16 @@
 //! answer comes back unchanged, and no recording outcome can fail a call. Any other
 //! module's backend wrapper can feed the same taps. A run that knows where its drive
 //! record ends ([`Recording::wrap_until`]) has the drive frames past it played and not
-//! recorded: the zeros the station plays while the inputs come back.
+//! recorded: the zeros the station plays while the inputs come back. A run that stops
+//! and starts its station many times ([`Recording::in_step`]) has a drive frame recorded
+//! as its input frame is read, so its two streams stay frame for frame.
 
 use super::Msg;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, OnceLock};
@@ -225,6 +228,9 @@ pub struct Recording {
     drive_frames: u64,
     /// The drive frame the drive record ends before, when the run sets it.
     drive_until: Option<Arc<AtomicU64>>,
+    /// The drive the station holds and has read no input for yet, when the two streams
+    /// are kept in step.
+    ahead: Option<VecDeque<f32>>,
 }
 
 impl Recording {
@@ -257,6 +263,30 @@ impl Recording {
             station_frame,
             drive_frames: 0,
             drive_until,
+            ahead: None,
+        })
+    }
+
+    /// [`Recording::wrap`], with a drive frame recorded when the input frame at its place
+    /// is read. A station that stops lets go of the drive it still holds, and may ramp down
+    /// on its own with no input read; neither is recorded, or each stop would move the
+    /// drives after it against the inputs.
+    pub fn in_step(
+        inner: Box<dyn Backend>,
+        inputs: StreamTap,
+        drives: StreamTap,
+        station_frame: Arc<AtomicU64>,
+    ) -> Box<dyn Backend> {
+        let held = VecDeque::with_capacity(drives.block_frames * drives.width);
+        Box::new(Recording {
+            inner,
+            inputs,
+            drives,
+            frames: 0,
+            station_frame,
+            drive_frames: 0,
+            drive_until: None,
+            ahead: Some(held),
         })
     }
 }
@@ -265,6 +295,10 @@ impl Recording {
     /// Record `n` frames of `drive` the station accepted, up to where the drive
     /// record ends.
     fn record_drive(&mut self, drive: &[f32], n: usize) {
+        if let Some(ahead) = &mut self.ahead {
+            ahead.extend(&drive[..n * self.drives.width]);
+            return;
+        }
         let keep = match &self.drive_until {
             Some(until) => (until
                 .load(Ordering::Acquire)
@@ -276,11 +310,30 @@ impl Recording {
         self.drive_frames += n as u64;
     }
 
+    /// Record the drive at the `n` input frames just read, when the streams are kept in
+    /// step: zero where the station had none.
+    fn record_heard(&mut self, n: usize) {
+        let Some(ahead) = &mut self.ahead else {
+            return;
+        };
+        let width = self.drives.width;
+        if width == 0 {
+            return;
+        }
+        let short = (n * width).saturating_sub(ahead.len());
+        ahead.extend(std::iter::repeat_n(0.0, short));
+        self.drives.push(&ahead.make_contiguous()[..n * width], n);
+        ahead.drain(..n * width);
+    }
+
     /// Record what the station wrote on its own during a stop (its shutdown
     /// taper), after the drive it accepted from the run: it is the station's last
     /// output, and the record would otherwise end where the run stopped writing.
     fn record_stop_drive(&mut self) {
         let taper = self.inner.take_stop_drive();
+        if self.ahead.is_some() {
+            return;
+        }
         let width = self.drives.width;
         if width == 0 || taper.len() < width {
             return;
@@ -319,6 +372,9 @@ impl Backend for Recording {
     fn stop(&mut self) -> Result<(), HalError> {
         let r = self.inner.stop();
         self.record_stop_drive();
+        if let Some(ahead) = &mut self.ahead {
+            ahead.clear();
+        }
         r
     }
     fn reserve_frames(&self) -> usize {
@@ -335,6 +391,7 @@ impl Backend for Recording {
             self.frames += n as u64;
             self.station_frame.store(self.frames, Ordering::Relaxed);
             self.inputs.push(out, n);
+            self.record_heard(n);
         }
         Ok(r)
     }

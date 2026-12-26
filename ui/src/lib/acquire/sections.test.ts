@@ -12,6 +12,7 @@ import { MSINE_SECTIONS, msineItemKey, msineSectionOf } from './mimosine/msineSe
 import { MTWR_SECTIONS, mtwrItemKey, mtwrSectionOf } from './mimotwr/mtwrSetup';
 import { MIXED_SECTIONS, mixedItemKey, mixedSectionOf } from './mixed/mixedSetup';
 import { modalSectionOf, modalSections } from './modal_test/modalTestSetup';
+import { FINDER_SECTIONS, finderSectionOf } from './modelfinder/finderSetup';
 import { PLAYBACK_SECTIONS, playbackSectionOf } from './playback/playbackSetup';
 import { RECORDER_SECTIONS, recorderSectionOf } from './recorder/recorderSetup';
 import { SHOCK_SECTIONS, shockItemKey, shockSectionOf } from './shock/shockSetup';
@@ -34,6 +35,7 @@ const TESTS: Row[] = [
 	['Playback', PLAYBACK_SECTIONS, playbackSectionOf],
 	['Recorder', RECORDER_SECTIONS, recorderSectionOf],
 	['Explorer', EXPLORER_SECTIONS, explorerSectionOf],
+	['Model Finder', FINDER_SECTIONS, finderSectionOf],
 	['Modal, impact', modalSections('impact'), modalSectionOf],
 	['Modal, shaker', modalSections('shaker'), modalSectionOf]
 ];

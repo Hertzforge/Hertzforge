@@ -314,7 +314,7 @@ export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark
 };
 
 const MADE_WORDS: Record<MimoModelPreview['made']['by'], string> = {
-	model_finder: 'By a survey made for the model',
+	model_finder: 'By Model Finder',
 	stored_from_test: 'Stored from a test',
 	refreshed: 'A refresh, kept from a check after a run',
 	converted: 'Converted from another file',
@@ -403,7 +403,10 @@ export const holdKey = (h: Pick<ModelOpenHold, 'seq' | 'run_uid' | 'folder'>) =>
 export function openHoldWords(h: ModelOpenHold): string {
 	// What the check itself found is its own; the holds before it are in this list by themselves.
 	const why = h.why?.split(/, and (?:an earlier check|\d+ earlier checks) of this model/)[0];
-	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.decided ? `, ${decidedWords(h.decided)}` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
+	const unit = h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated';
+	// A climb has no model to read against yet, and no ledger.
+	if (h.test === 'model_finder') return `${when(h.at_unix)}: a Model Finder run held, on ${unit}${why ? `. ${sentence(why)}` : '.'} Run ${h.run_uid}, in ${h.folder}.`;
+	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.decided ? `, ${decidedWords(h.decided)}` : ''}, on ${unit}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
 }
 
 /** The holds a person's word closed. */
@@ -599,7 +602,7 @@ export function differenceWords(i: MimoModelIdentityItem): { where: string; mode
 export function levelWords(m: Pick<ModelStatus, 'level'>): string {
 	const l = m.level;
 	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;
-	return `${of}, ${signed(l.overall_db, 1)} dB from the reference`;
+	return `${of}, ${signed(l.overall_db, 1)} dB from the model's own reference`;
 }
 
 export function lastCheck(m: ModelStatus | null | undefined): MimoModelCheck | null {
@@ -643,8 +646,10 @@ export function refreshWords(r: ModelStatus['refresh'] | null | undefined): stri
 }
 
 /** The setup's standing, with the unit first: a unit nobody can tell is not "the same unit". */
-export function setupWords(setup: MimoModelSetupState, unit?: Pick<MimoModelIdentityItem, 'outcome'> | null): { word: string; mark: Mark; text: string } {
+export function setupWords(setup: MimoModelSetupState, unit?: Pick<MimoModelIdentityItem, 'outcome'> | null, because: string[] = []): { word: string; mark: Mark; text: string } {
 	if (setup === 'remounted' && unit && unit.outcome !== 'same') return { word: 'Unit Not Known', mark: 'unknown', text: 'Give the serial number: the model and this test must both state it to say this is the same unit.' };
+	// Declared untouched, and not the model's setup all the same: say what differs.
+	if (setup === 'remounted' && because.length && !because.some((b) => /declared the setup untouched/.test(b))) return { ...SETUP_WORDS.remounted, word: 'Not the Same Setup', text: `The same unit, declared untouched, but the setup is not the model's. ${sentence(inFormWords(because[0]))}` };
 	return SETUP_WORDS[setup];
 }
 

@@ -350,6 +350,28 @@ pub const PROTECTED: &[Protected] = &[
         ],
         defaults: &[],
     },
+    // Model Finder (`model_finder::config`). The protections are not in it.
+    Protected {
+        method: "model_finder.configure",
+        param: "config",
+        keys: &[
+            "ceiling_vrms",        // the drive ceiling
+            "abort_vrms",          // the drive abort
+            "peak_v",              // the clip
+            "limits",              // the response limits
+            "ceiling_percent",     // the climb's ceiling
+            "growth_cap_db",       // how fast one line of the drive may grow
+            "gauge_drop_db",       // how far a gauge may fall before the climb stops
+            "limit_gauge_drop_db", // the same by its older name
+            "exposure_budget_s",   // the exposure the run may put on the article
+        ],
+        defaults: &[
+            ("levels.ceiling_percent", "75"),
+            ("levels.growth_cap_db", "3"),
+            ("levels.gauge_drop_db", "10"),
+            ("levels.limit_gauge_drop_db", "10"),
+        ],
+    },
     // Recorder (`recorder::config`): it drives nothing and has no abort, ceiling or
     // clip of its own.
     Protected {
@@ -516,6 +538,9 @@ pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
     // A law a setup names by its id, brought into the catalog.
     ("laws.import", None),
     ("laws.check", Some("path")),
+    // What a person changed on a configured Model Finder run.
+    ("model_finder.set_ceiling", None),
+    ("model_finder.set_protection", None),
     // A restored channel table (its revision changes as well).
     ("channels.apply", None),
 ];
@@ -534,6 +559,8 @@ pub fn serialized(method: &str, params: &serde_json::Map<String, Value>) -> bool
     if matches!(class, Class::Stop | Class::Seat)
         || method.ends_with(".reset")
         || method == "sim.stop"
+        // A series' own calls take the lock one by one, and it orders its acts itself.
+        || method.starts_with("series.")
     {
         return false;
     }
@@ -580,6 +607,7 @@ pub const PATH_FORMS: &[(&str, &str)] = &[
     ("mimo_mixed.reference.validate", "path"),         // the reference file
     ("mimo_random.setup", "setup.reference.path"),     // a file reference
     ("mimo_mixed.configure", "config.reference.path"), // a file reference
+    ("model_finder.configure", "config.series.reference.path"), // each test's file reference
     ("srs.target.import", "path"),                     // the target file
     ("srs.table.import", "path"),                      // the table file
     ("sine.profile.import", "path"),                   // the profile file

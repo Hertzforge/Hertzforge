@@ -15,6 +15,9 @@
 	import MimoShockScreen from '$lib/acquire/mimoshock/MimoShockScreen.svelte';
 	import MimoSineScreen from '$lib/acquire/mimosine/MimoSineScreen.svelte';
 	import MimoTwrScreen from '$lib/acquire/mimotwr/MimoTwrScreen.svelte';
+	import SeriesRunNote from '$lib/acquire/series/SeriesRunNote.svelte';
+	import SeriesScreen from '$lib/acquire/series/SeriesScreen.svelte';
+	import { STATE_WORDS as SERIES_STATE_WORDS } from '$lib/acquire/series/seriesWords';
 	import { MTWR_STATE_WORDS } from '$lib/acquire/mimotwr/mtwrWords';
 	import { MSINE_STATE_WORDS } from '$lib/acquire/mimosine/msineWords';
 	import MimoMixedScreen from '$lib/acquire/mimomixed/MimoMixedScreen.svelte';
@@ -29,6 +32,8 @@
 	import RecorderScreen from '$lib/acquire/recorder/RecorderScreen.svelte';
 	import PlaybackScreen from '$lib/acquire/playback/PlaybackScreen.svelte';
 	import ModalTestScreen from '$lib/acquire/modal_test/ModalTestScreen.svelte';
+	import ModelFinderScreen from '$lib/acquire/modelfinder/ModelFinderScreen.svelte';
+	import { chipState as finderChipState, FINDER_CHIP_WORDS } from '$lib/acquire/modelfinder/finderWords';
 	import { MODAL_CHIP_WORDS, chipState } from '$lib/acquire/modal_test/modalTestWords';
 	import { RECORDER_STATE_WORDS } from '$lib/acquire/recorder/recorderWords';
 	import TestTypeChooser from '$lib/acquire/TestTypeChooser.svelte';
@@ -78,7 +83,9 @@
 	});
 	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure' && tests.screen !== 'calibrate');
 	const liveWord = $derived(
-		app.acquire.isLive && app.acquire.run
+		app.series.isLive
+			? SERIES_STATE_WORDS[app.series.state].word
+			: app.acquire.isLive && app.acquire.run
 			? STATE_WORDS[app.acquire.run.state]
 			: app.mimo.isLive && app.mimo.status
 				? STATE_WORDS[app.mimo.status.state]
@@ -106,7 +113,9 @@
 														? MMIX_STATE_WORDS[app.mimoMixed.status.state]
 														: app.mimoTwr.isLive && app.mimoTwr.status
 															? MTWR_STATE_WORDS[app.mimoTwr.status.state]
-															: null
+															: app.modelFinder.isLive && app.modelFinder.now
+																? FINDER_CHIP_WORDS[finderChipState(app.modelFinder.now.state)]
+																: null
 	);
 </script>
 
@@ -119,7 +128,7 @@
 {:else if tests.screen === 'random'}
 	<RandomScreen {app} />
 {:else if tests.screen === 'mimo_random'}
-	<MimoRandomScreen {app} />
+	{#if app.series.underWay && app.mimo.isLive}<div class="insidenote"><SeriesRunNote {app} /><div class="run"><MimoRandomScreen {app} /></div></div>{:else}<MimoRandomScreen {app} />{/if}
 {:else if tests.screen === 'shock'}
 	<ShockScreen {app} />
 {:else if tests.screen === 'mimo_shock'}
@@ -146,6 +155,10 @@
 	<PlaybackScreen {app} />
 {:else if tests.screen === 'modal_test'}
 	<ModalTestScreen {app} />
+{:else if tests.screen === 'series'}
+	<SeriesScreen {app} />
+{:else if tests.screen === 'model_finder'}
+	<ModelFinderScreen {app} />
 {:else}
 	<TestTypeChooser {tests} {liveWord} />
 {/if}{#if paneShown}<AgentGate seat={app.acquire.agentSeat}><ActivityPane feed={app.acquire.agent} connected={app.acquire.connected} /></AgentGate>{/if}

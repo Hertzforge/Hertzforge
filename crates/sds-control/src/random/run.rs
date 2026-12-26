@@ -844,9 +844,10 @@ impl Actor {
             loop_cfg: svc.loop_config().clone(),
         };
         let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
+        let on = (&as_model, ctx.station.structure());
         let judged = self
             .seat
-            .at_arm(&self.plan.run_id, &as_setup, &table, &as_model, channels)?;
+            .at_arm(&self.plan.run_id, &as_setup, &table, on, channels)?;
 
         // The run's record, before any sample: refused here, the arm is refused and
         // the station released (nothing has been driven).
@@ -2482,13 +2483,14 @@ impl Actor {
                     if self.alarm_was {
                         None
                     } else {
+                        self.alarm_was = true;
                         Some((
                             "alarm",
                             format!(
                                 "{lines} lines outside the alarm band, worst {}",
                                 db(finite_db(*worst_db))
                             ),
-                            Some(json!({"kind": "envelope", "lines": lines,
+                            Some(json!({"event": "alarm", "kind": "envelope", "lines": lines,
                                         "worst_db": num(finite_db(*worst_db))})),
                         ))
                     }
@@ -2514,7 +2516,15 @@ impl Actor {
             }
         }
         self.forwarded = events.len();
-        self.alarm_was = svc.status().alarm_active;
+        // An alarm still standing when the run ends has no end entry.
+        if self.alarm_was && !svc.status().alarm_active {
+            self.alarm_was = false;
+            self.shared.add_log_data(
+                "alarm",
+                "the alarm ended",
+                Some(json!({"event": "alarm_cleared", "kind": "envelope"})),
+            );
+        }
         if level_changed {
             // The spectra the loop ran at before the change.
             self.keep_spectra("level");

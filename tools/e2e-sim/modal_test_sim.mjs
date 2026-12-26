@@ -40,6 +40,7 @@
 //    drive drawn with its legend entry and every legend whole at both sizes; Stop Driving; End Test;
 //    Open in Analysis brings the FRFs.
 //
+// `--abort-key` only presses the abort key: a hammer test waiting for a hit, then the shakers driving.
 // `--only impact` or `--only shaker` runs one half. With MT_DEBUG set, a failure to find Estimate
 // Again prints the page's errors and the analysis service's log.
 // Screenshots (1,440 by 900): `modal_test_<name>.png`.
@@ -62,6 +63,8 @@ const MOCK = args.includes('--mock');
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-modal-test'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, with the hammer test waiting and with the shakers driving, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = MOCK ? null : flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-modal-test-data-'));
 if (DATA_ROOT) fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -158,7 +161,8 @@ async function section(page, id) {
 }
 
 async function neverLive(page, where) {
-	check(`no LIVE badge (${where})`, (await page.locator('[data-testid="live-badge"]').count()) === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A key press with nothing focused, as an operator with a hammer in one hand presses it. */
@@ -244,9 +248,14 @@ async function open(theme) {
 	}
 	await until(a, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
 	await section(a, 'station');
+	// the station, on the Configure screen every test type shares
+	await tid(a, 'configure-open').click();
+	await until(a, 'the Configure screen', async (p) => tid(p, 'configure-screen').isVisible());
 	if ((await attr(a, 'station-sim', 'aria-checked')) !== 'true') await tid(a, 'station-sim').click();
 	if ((await a.locator('[data-testid="station-use"]').count()) > 0 && (await tid(a, 'station-use').isEnabled())) await tid(a, 'station-use').click();
 	await until(a, 'the simulator in use', async (p) => /simulat/i.test(await text(p, 'station-current')));
+	await tid(a, 'configure-back').click();
+	await section(a, 'station');
 	return a;
 }
 
@@ -296,6 +305,15 @@ async function toRun(a) {
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step' && (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	await tid(a, 'act-start').click();
 	await until(a, 'the test at its first point', async (p) => ['idle', 'point_done'].includes(await measureState(p)), 30_000);
+}
+
+/** The abort key, pressed with nothing focused: the run ends as an operator's abort. */
+async function abortByKey(a, where) {
+	await press(a, 'Control+Period');
+	await until(a, 'the abort by the key', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 30_000).catch(() => {});
+	const ended = `${await attr(a, 'run-state', 'data-state')} ${await attr(a, 'run-state', 'data-outcome')}`;
+	check(`the abort key ends the run at once (${where})`, ended === 'finished aborted', ended);
+	return a;
 }
 
 /** Every line of the Keys card on screen, unclipped, with the page not scrolled. */
@@ -450,6 +468,8 @@ async function impact(theme, full) {
 	await tid(a, 'act-start').click();
 	await until(a, 'the test at its first point', async (p) => (await measureState(p)) === 'idle', 30_000);
 	check('the counter reads the service: 0 of 5 at point 1 of 3', (await text(a, 'mt-count')) === '0 of 5' && (await text(a, 'run-point')) === '1 of 3', `${await text(a, 'mt-count')}; ${await text(a, 'run-point')}`);
+
+	if (ABORT_KEY) return abortByKey(a, 'a hammer test waiting');
 
 	// A double hit: rejected by the service, flagged, its second impact marked and worded.
 	await tid(a, 'mt-sim-double').click();
@@ -734,14 +754,10 @@ async function shaker(theme, full) {
 	await until(a, 'the test at its first point', async (p) => (await measureState(p)) === 'idle', 30_000);
 	await tid(a, 'mt-drive_start').click();
 	await until(a, 'frames mid-average', async (p) => (await count(p)) >= 6, 90_000);
+	if (ABORT_KEY) return abortByKey(a, 'the shakers driving');
 	check('the averages build from the service, mid-average', /^\d+ of 12$/.test(await text(a, 'mt-count')), await text(a, 'mt-count'));
 	check('the drive phase is in words', /Drive:/.test(await text(a, 'mt-drive-phase')), await text(a, 'mt-drive-phase'));
-	const ls = await legends(a);
-	const entries = (re) => ls.find((l) => re.test(l.title))?.entries ?? [];
-	check(`every reference, response and drive has its trace and legend entry (${theme})`, entries(/^Force$/).length === 2 && entries(/^Drive$/).length === 2 && entries(/^Reference Autospectra$/).length === 2, legendWords(ls));
-	check(`every legend is whole at 1440 by 900 (shaker, ${theme})`, ls.every((l) => !l.cut), legendWords(ls));
-	await shot(a, theme === 'dark' ? 'dark_measure_shaker' : 'measure_shaker');
-	// Stop Driving first, before the frames run out: the small window is checked with the drive stopped
+	// Stopped before the plots are looked at: a slow computer takes longer over them than the frames do.
 	let stopped = false;
 	const n = await count(a);
 	if (full && (await measureState(a)) === 'measuring') {
@@ -752,6 +768,11 @@ async function shaker(theme, full) {
 	} else if (full && !MOCK) {
 		check('Stop Driving is reached while the shakers drive', false, await measureState(a));
 	}
+	const ls = await legends(a);
+	const entries = (re) => ls.find((l) => re.test(l.title))?.entries ?? [];
+	check(`every reference, response and drive has its trace and legend entry (${theme})`, entries(/^Force$/).length === 2 && entries(/^Drive$/).length === 2 && entries(/^Reference Autospectra$/).length === 2, legendWords(ls));
+	check(`every legend is whole at 1440 by 900 (shaker, ${theme})`, ls.every((l) => !l.cut), legendWords(ls));
+	await shot(a, theme === 'dark' ? 'dark_measure_shaker' : 'measure_shaker');
 	// the time plots draw the latest whole frame, from its start, with the burst's end marked
 	// (checked once the drive is stopped in the light run, so the point does not fill meanwhile)
 	const tp = await timePlots(a);
@@ -776,6 +797,16 @@ async function shaker(theme, full) {
 	check(`no plot title is cut short at 1280 by 800 (shaker, ${theme})`, tcs.length === 0, tcs.join(', '));
 	const ls800 = await legends(a);
 	check(`every legend is whole at 1280 by 800 (shaker, ${theme})`, ls800.every((l) => !l.cut), legendWords(ls800));
+	const fit = await a.evaluate(() => {
+		const box = (q) => document.querySelector(q)?.getBoundingClientRect();
+		const hint = document.querySelector('[data-testid="act-abort"] kbd');
+		return {
+			notes: [...document.querySelectorAll('.plots [role="note"]')].every((n) => n.scrollWidth <= n.clientWidth + 1),
+			brand: box('.topbar .brand .name').right <= box('.topbar .trigger').left,
+			hint: !!hint && getComputedStyle(hint).color === getComputedStyle(hint.closest('button')).color
+		};
+	});
+	check(`the plots' notes fit their boxes, the search is clear of the name, and the abort key reads as its button does (${theme})`, fit.notes && fit.brand && fit.hint, JSON.stringify(fit));
 	const e800 = await endOnScreen(a);
 	check(`End Test is on screen at 1280 by 800 (shaker, ${theme})`, e800.seen, e800.at);
 	const tp800 = await timePlots(a);
@@ -804,6 +835,11 @@ async function shaker(theme, full) {
 
 try {
 	const only = flag('--only');
+	if (ABORT_KEY) {
+		await done(await impact('light', false));
+		await done(await shaker('light', false));
+		throw null;
+	}
 	if (only !== 'shaker') {
 		await done(await impact('light', true));
 		await done(await impact('dark', false));
@@ -813,9 +849,10 @@ try {
 		await done(await shaker('dark', false));
 	}
 } catch (err) {
+	// The abort key's checks stop the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

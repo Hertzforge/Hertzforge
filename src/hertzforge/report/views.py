@@ -154,6 +154,10 @@ def _plot(built: Mapping[str, Any], title: str) -> dict[str, Any] | None:
                 colors[color] = len(series)
             series.append(_curve(str(curve.get('label') or ''), role, own_x(curve),
                                  _values(curve['y'], logy), own_edges(curve), follows))
+            if curve.get('pattern') is not None:
+                # one of several alike, told apart by its own line style
+                series[-1].update(dash=[float(run) for run in curve['pattern']],
+                                  dash_name=str(curve['style']))
     if not series:
         return None
     averaging = built.get('averaging') or {}

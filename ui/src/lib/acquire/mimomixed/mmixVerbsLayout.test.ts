@@ -74,7 +74,7 @@ describe('words', () => {
 	});
 
 	it('has a short word for every kind the service logs', () => {
-		const kinds = ['state', 'note', 'station', 'identification', 'engage', 'floor', 'level', 'alarm', 'part', 'limit', 'hold', 'override', 'record', 'stop'];
+		const kinds = ['state', 'note', 'station', 'identification', 'engage', 'floor', 'level', 'alarm', 'part', 'limit', 'hold', 'override', 'record', 'stop', 'seat', 'agent_note', 'sequence'];
 		const words: Record<string, string> = { ...LOG_WORDS, ...MMIX_LOG_WORDS };
 		for (const k of kinds) {
 			expect(words[k], k).toBeTruthy();

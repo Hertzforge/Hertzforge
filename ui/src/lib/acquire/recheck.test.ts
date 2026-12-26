@@ -16,7 +16,9 @@ import { MimoSineStore } from './mimosine/msineStore.svelte';
 import { MimoTwrStore } from './mimotwr/mtwrStore.svelte';
 import { MixedStore } from './mixed/mixedStore.svelte';
 import { ModalTestStore } from './modal_test/modalTestStore.svelte';
+import { ModelFinderStore } from './modelfinder/finderStore.svelte';
 import { PlaybackStore } from './playback/playbackStore.svelte';
+import { ASK_AGAIN_MS } from './recheck.svelte';
 import { RecorderStore } from './recorder/recorderStore.svelte';
 import { ShockStore } from './shock/shockStore.svelte';
 import { SineStore } from './sine/sineStore.svelte';
@@ -98,6 +100,13 @@ describe('the check of a setup follows the channel table and the station', () =>
 		'mimo_twr.configure': (a: AcquireState) => new MimoTwrStore(a, quiet),
 		'mixed.configure': (a: AcquireState) => new MixedStore(a, quiet),
 		'modal_test.configure': (a: AcquireState) => new ModalTestStore(a, quiet),
+		// Its reference comes made, as above.
+		'model_finder.configure': (a: AcquireState) => {
+			const mf = new ModelFinderStore(a, { ...quiet, mimoReference: () => ({ kind: 'inline', freqs_hz: [20, 40], n: 1, re: [0.001, 0.001], im: [0, 0] }) });
+			mf.setup.tests[0].source = 'held';
+			mf.takeMimoReference(0);
+			return mf;
+		},
 		'playback.configure': (a: AcquireState) => new PlaybackStore(a, quiet),
 		'random.configure': (a: AcquireState) => a,
 		'recorder.configure': (a: AcquireState) => new RecorderStore(a, quiet),
@@ -133,4 +142,34 @@ describe('the check of a setup follows the channel table and the station', () =>
 		expect(await acq.useStation()).toBe(true);
 		await until(() => asked() > n, 'a check against the new station');
 	});
+
+	it.each(Object.entries(stores))('asks for %s again when the service gave no answer', async (method, make) => {
+		const { client, acq } = await screen();
+		// The first checks are lost, as when the service is too busy to answer in time.
+		let asked = 0;
+		let busy = true;
+		let asking: unknown = null;
+		const request = client.request.bind(client);
+		client.request = ((m: string, params: Record<string, unknown> = {}, ...rest: []) => {
+			if (m !== method || params.dry_run !== true) return request(m, params, ...rest);
+			asked++;
+			// The screen's own first check may have been answered before the service was busy. An
+			// older answer is not taken once this one is asked for.
+			if (busy && acq === asking) Object.assign(acq, { checkedKey: null });
+			return busy ? new Promise((_, no) => setTimeout(() => no(new Error('no response')), 20)) : request(m, params, ...rest);
+		}) as typeof client.request;
+		const store = (asking = make(acq));
+		if (store !== acq) Object.defineProperty(store, 'local', { value: {} });
+		stops.push(store.watch());
+		await until(() => asked > 0, 'the first check');
+		for (let n = 0; n !== asked || store.checking; ) {
+			n = asked;
+			await new Promise((r) => setTimeout(r, 100));
+		}
+		// Nothing is edited and nothing else changes from here.
+		busy = false;
+		const lost = asked;
+		// A second check lost before this makes the wait twice as long.
+		await until(() => asked > lost, 'the check asked for again', 2 * ASK_AGAIN_MS + 8000);
+	}, 20_000);
 });

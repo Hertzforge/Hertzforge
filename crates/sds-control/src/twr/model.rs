@@ -86,6 +86,7 @@ impl stored_model::TestSetup for Setup {
         let (full, rms_limit) = (self.full_level(), self.wire.response_rms_limit);
         let plan = move |m: &_| burst_plan(&sysid, fs_hz, full, rms_limit, &response_of(m));
         Ok(Test {
+            structure: None,
             run_id: run_id.to_owned(),
             module: "twr",
             controls,

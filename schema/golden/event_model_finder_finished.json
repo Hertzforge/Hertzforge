@@ -1,0 +1,702 @@
+{
+ "type": "event",
+ "topic": "model_finder.status",
+ "seq": 431,
+ "data": {
+  "run_id": "model-finder-0001",
+  "title": "Bracket Model",
+  "source": "SIM",
+  "station_class": "sim",
+  "state": "finished",
+  "part": null,
+  "plan": {
+   "grid": {
+    "fs_hz": 2048.0,
+    "n_pts": 2048,
+    "df_hz": 1.0,
+    "band_hz": [
+     30.0,
+     600.0
+    ],
+    "frame_s": 1.0
+   },
+   "gauges": [
+    {
+     "channel": 1,
+     "label": "Base X",
+     "unit": "g",
+     "role": "control"
+    },
+    {
+     "channel": 2,
+     "label": "Base Y",
+     "unit": "g",
+     "role": "control"
+    },
+    {
+     "channel": 3,
+     "label": "Tip",
+     "unit": "g",
+     "role": "limit"
+    }
+   ],
+   "drives": [
+    {
+     "channel": 4,
+     "label": "Shaker X",
+     "ceiling_vrms": 2.0,
+     "peak_v": 6.0
+    },
+    {
+     "channel": 5,
+     "label": "Shaker Y",
+     "ceiling_vrms": 2.0,
+     "peak_v": 6.0
+    }
+   ],
+   "series": [
+    {
+     "name": "Acceptance",
+     "below_highest_db": 6.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.53125
+      },
+      {
+       "channel": 2,
+       "rms": 0.53125
+      }
+     ],
+     "shaped_to": false
+    },
+    {
+     "name": "Qualification",
+     "below_highest_db": 0.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 1.0625
+      },
+      {
+       "channel": 2,
+       "rms": 1.0625
+      }
+     ],
+     "shaped_to": true
+    }
+   ],
+   "ceiling_percent": 75.0,
+   "ceiling_db": -2.5,
+   "burst": {
+    "frames": 32,
+    "time_s": 37.0,
+    "entry_db": [
+     -12.0,
+     -6.0,
+     -3.0
+    ]
+   },
+   "growth_cap_db": 3.0,
+   "gauge_drop_db": 10.0,
+   "limit_gauge_drop_db": 10.0,
+   "budget_s": 120.0,
+   "budget_from": "configuration",
+   "rows": [
+    {
+     "part": "opening_survey_1",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 0.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    },
+    {
+     "part": "opening_survey_2",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 22.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": -6.0,
+     "response_db": -8.5,
+     "response_percent": 37.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.3984375
+      },
+      {
+       "channel": 2,
+       "rms": 0.3984375
+      }
+     ],
+     "start_s": 44.0,
+     "time_s": 37.0,
+     "full_level_s": 3.25,
+     "ceiling_s": 5.75,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": -3.0,
+     "response_db": -5.5,
+     "response_percent": 53.125,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.564453125
+      },
+      {
+       "channel": 2,
+       "rms": 0.564453125
+      }
+     ],
+     "start_s": 81.0,
+     "time_s": 37.0,
+     "full_level_s": 6.5,
+     "ceiling_s": 11.5,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": 0.0,
+     "response_db": -2.5,
+     "response_percent": 75.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.796875
+      }
+     ],
+     "start_s": 118.0,
+     "time_s": 37.0,
+     "full_level_s": 12.875,
+     "ceiling_s": 23.0,
+     "predicted": null
+    },
+    {
+     "part": "closing_survey",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 155.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    }
+   ],
+   "time_s": 177.0,
+   "full_level_s": 23.0,
+   "ceiling_s": 41.0,
+   "monitors_without_limit": [],
+   "longest_s": 441.0
+  },
+  "identity": {
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "B"
+   },
+   "unit": {
+    "serial": "0007"
+   }
+  },
+  "ceiling": {
+   "percent": 75.0,
+   "changed": null
+  },
+  "protections": {
+   "measured_limit": {
+    "on": true,
+    "label": "Limit on the Measured Response",
+    "settings": {
+     "cut_db": 2.0,
+     "hold_db": 1.0,
+     "early_db": 2.5,
+     "false_cut_percent": 1.0,
+     "move_shift_percent": 2.0,
+     "move_db": 3.0,
+     "quick_db": 3.0,
+     "frame_db": 5.0
+    },
+    "changed": null
+   },
+   "widened_dips": {
+    "on": true,
+    "label": "Widened Dips",
+    "settings": {
+     "shift_percent": 4.0,
+     "slack_db": 3.0
+    },
+    "changed": null
+   },
+   "neighbor_bound": {
+    "on": true,
+    "label": "Bound Against Neighboring Lines",
+    "settings": {
+     "octaves": 0.375,
+     "over_db": 10.0
+    },
+    "changed": null
+   }
+  },
+  "clock": {
+   "started_unix": 1699999995.0,
+   "elapsed_s": 229.0,
+   "driven_s": 140.0,
+   "left_s": 0.0
+  },
+  "playing": null,
+  "next": null,
+  "upcoming": [],
+  "progress": {
+   "next_db": 0.0,
+   "levels_done": 2,
+   "levels_planned": 3,
+   "driven_s": 140.0,
+   "left_s": 0.0
+  },
+  "surveys": [
+   {
+    "part": "opening_survey_1",
+    "started_unix": 1700000000.0,
+    "time_s": 22.0,
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
+   },
+   {
+    "part": "opening_survey_2",
+    "started_unix": 1700000024.0,
+    "time_s": 22.0,
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
+   },
+   {
+    "part": "closing_survey",
+    "started_unix": 1700000200.0,
+    "time_s": 22.0,
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
+   }
+  ],
+  "repeat": {
+   "reading": 1.5,
+   "noise": 1.25,
+   "current_below": 5.0,
+   "changed_above": 10.0
+  },
+  "bursts": [
+   {
+    "n": 1,
+    "asked_db": -6.0,
+    "response_db": -8.5,
+    "kind": "ladder",
+    "outcome": {
+     "what": "completed",
+     "message": "Played to its level.",
+     "worst": null
+    },
+    "reached_db": -6.0,
+    "stages_db": [
+     -12.0,
+     -6.0,
+     -3.0,
+     0.0
+    ],
+    "time_s": 37.0,
+    "ceiling_s": 5.75,
+    "controls": [
+     {
+      "channel": 1,
+      "asked_rms": 0.3984375,
+      "predicted_rms": 0.3984375,
+      "measured_rms": 0.42333984375,
+      "error_rms_db": 0.75,
+      "largest_error_db": -2.5,
+      "largest_error_hz": 143.0
+     },
+     {
+      "channel": 2,
+      "asked_rms": 0.3984375,
+      "predicted_rms": 0.3984375,
+      "measured_rms": 0.42333984375,
+      "error_rms_db": 0.75,
+      "largest_error_db": -2.5,
+      "largest_error_hz": 143.0
+     }
+    ],
+    "drives": [
+     {
+      "channel": 4,
+      "rms_v": 0.375,
+      "ceiling_percent": 18.75
+     },
+     {
+      "channel": 5,
+      "rms_v": 0.375,
+      "ceiling_percent": 18.75
+     }
+    ],
+    "headroom": [
+     {
+      "channel": 1,
+      "headroom_db": 6.5,
+      "hz": 143.0
+     },
+     {
+      "channel": 2,
+      "headroom_db": 6.5,
+      "hz": 143.0
+     },
+     {
+      "channel": 3,
+      "headroom_db": 6.5,
+      "hz": 143.0
+     }
+    ],
+    "worst_measured": {
+     "over_db": -5.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 32,
+     "stage_db": 0.0
+    },
+    "highest": {
+     "over_db": -4.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 2,
+     "stage_db": 0.0
+    },
+    "worst_expected": {
+     "over_db": -6.5,
+     "channel": 1,
+     "hz": 143.0
+    },
+    "over_limit": {
+     "time_s": 0.0,
+     "equivalents": [
+      {
+       "exponent": 4.0,
+       "seconds": 0.0
+      },
+      {
+       "exponent": 8.0,
+       "seconds": 0.0
+      }
+     ]
+    },
+    "lowered_lines": {
+     "neighbor_bound": 4,
+     "widened_dips": 12,
+     "growth_cap": 0,
+     "response_limits": 0
+    },
+    "verdict": {
+     "what": "level_dependent",
+     "label": "Level Dependent and Smooth",
+     "message": "The response changed with level, smoothly and within its bounds.",
+     "reasons": [
+      "Resonance 1 moved -1.40 percent; one step may move it 2 percent."
+     ],
+     "error_rms_db": [
+      0.75,
+      0.75
+     ],
+     "away_rms_db": [
+      0.25,
+      0.25
+     ],
+     "share_of_bound": 0.5,
+     "half_step": false
+    }
+   },
+   {
+    "n": 2,
+    "asked_db": -3.0,
+    "response_db": -5.5,
+    "kind": "ladder",
+    "outcome": {
+     "what": "completed",
+     "message": "Played to its level.",
+     "worst": null
+    },
+    "reached_db": -3.0,
+    "stages_db": [
+     -12.0,
+     -6.0,
+     -3.0,
+     0.0
+    ],
+    "time_s": 37.0,
+    "ceiling_s": 11.5,
+    "controls": [
+     {
+      "channel": 1,
+      "asked_rms": 0.564453125,
+      "predicted_rms": 0.564453125,
+      "measured_rms": 0.5997314453125,
+      "error_rms_db": 0.75,
+      "largest_error_db": -2.5,
+      "largest_error_hz": 143.0
+     },
+     {
+      "channel": 2,
+      "asked_rms": 0.564453125,
+      "predicted_rms": 0.564453125,
+      "measured_rms": 0.5997314453125,
+      "error_rms_db": 0.75,
+      "largest_error_db": -2.5,
+      "largest_error_hz": 143.0
+     }
+    ],
+    "drives": [
+     {
+      "channel": 4,
+      "rms_v": 0.53125,
+      "ceiling_percent": 26.5625
+     },
+     {
+      "channel": 5,
+      "rms_v": 0.53125,
+      "ceiling_percent": 26.5625
+     }
+    ],
+    "headroom": [
+     {
+      "channel": 1,
+      "headroom_db": 3.5,
+      "hz": 143.0
+     },
+     {
+      "channel": 2,
+      "headroom_db": 3.5,
+      "hz": 143.0
+     },
+     {
+      "channel": 3,
+      "headroom_db": 3.5,
+      "hz": 143.0
+     }
+    ],
+    "worst_measured": {
+     "over_db": -2.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 32,
+     "stage_db": 0.0
+    },
+    "highest": {
+     "over_db": -1.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 2,
+     "stage_db": 0.0
+    },
+    "worst_expected": {
+     "over_db": -3.5,
+     "channel": 1,
+     "hz": 143.0
+    },
+    "over_limit": {
+     "time_s": 0.0,
+     "equivalents": [
+      {
+       "exponent": 4.0,
+       "seconds": 0.0
+      },
+      {
+       "exponent": 8.0,
+       "seconds": 0.0
+      }
+     ]
+    },
+    "lowered_lines": {
+     "neighbor_bound": 4,
+     "widened_dips": 12,
+     "growth_cap": 0,
+     "response_limits": 0
+    },
+    "verdict": {
+     "what": "abrupt",
+     "label": "Abrupt",
+     "message": "The response changed by more than a smooth change with level explains.",
+     "reasons": [
+      "Resonance 1 moved -4.96 percent in one step."
+     ],
+     "error_rms_db": [
+      0.75,
+      0.75
+     ],
+     "away_rms_db": [
+      0.25,
+      0.25
+     ],
+     "share_of_bound": 1.75,
+     "half_step": false
+    }
+   }
+  ],
+  "resonances": [
+   {
+    "mode": 1,
+    "survey_hz": 143.0,
+    "hz": 134.0,
+    "level_db": -3.0,
+    "change_percent": -6.25,
+    "survey_damping_percent": 1.25,
+    "damping_percent": 2.0,
+    "by_level": [
+     {
+      "level_db": null,
+      "hz": 143.0,
+      "damping_percent": 1.25
+     },
+     {
+      "level_db": -6.0,
+      "hz": 141.0,
+      "damping_percent": 1.5
+     },
+     {
+      "level_db": -3.0,
+      "hz": 134.0,
+      "damping_percent": 2.0
+     }
+    ]
+   }
+  ],
+  "exposure": {
+   "driven_s": 140.0,
+   "ceiling_s": 18.0,
+   "budget_s": 120.0,
+   "left_s": 102.0,
+   "highest": [
+    {
+     "channel": 1,
+     "rms": 0.625
+    },
+    {
+     "channel": 2,
+     "rms": 0.625
+    },
+    {
+     "channel": 3,
+     "rms": 0.875
+    }
+   ]
+  },
+  "hold": null,
+  "released": [
+   {
+    "hold": "abrupt",
+    "asked_db": -3.0,
+    "action": "end_climb",
+    "reason": "The bracket may have slipped",
+    "by": "R. Example",
+    "seat": "Shell",
+    "at_unix": 1700000199.0
+   }
+  ],
+  "closing": {
+   "verdict": "different",
+   "size": "changed",
+   "label": "Different at the End of the Run",
+   "message": "The closing survey does not match the opening one. It differs by 24.0% in the worst third octave, Changed against the gates of 5.0% and 10.0%. The closing surveys ran for 44 s and did not see it coming back; a low-level survey later will show whether it recovers.",
+   "reading": 24.0,
+   "stage_db": 0.0,
+   "current_below": 5.0,
+   "changed_above": 10.0,
+   "surveys": 2,
+   "after_s": 22.0,
+   "original": null,
+   "again": [],
+   "may_survey_again": true,
+   "set_aside": []
+  },
+  "model": {
+   "folder": "/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001/model",
+   "content_hash": "sha256:0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+   "made_by": "model_finder",
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "B"
+   },
+   "unit": {
+    "serial": "0007"
+   },
+   "levels": 3,
+   "highest_db": -5.5,
+   "reached_db": -6.0,
+   "band_hz": [
+    30.0,
+    600.0
+   ],
+   "df_hz": 1.0,
+   "stored_unix": 1700000225.0
+  },
+  "model_problem": null,
+  "record": {
+   "folder": "/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001",
+   "streams": true,
+   "problem": null
+  },
+  "end": {
+   "outcome": "climb_ended",
+   "reason": "ended_at_hold",
+   "message": "The climb was ended at a hold.",
+   "emergency_stop": false,
+   "by": "R. Example",
+   "at_unix": 1700000224.0,
+   "stopped_at": null,
+   "part": "closing_survey",
+   "hold": null,
+   "left_out": null
+  }
+ }
+}

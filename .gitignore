@@ -7,7 +7,7 @@ dist/
 target/
 node_modules
 .data/
-ui/.svelte-kit/
+.svelte-kit/
 .DS_Store
 testdata/plate/
 testdata/plate_projects/

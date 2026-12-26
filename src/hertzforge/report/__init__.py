@@ -302,6 +302,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             from .prediction import build as build_prediction
 
             built = build_prediction(block, objects, us, object_groups)
+        elif block.get('kind') == 'article_model':
+            from .article_model import build as build_article_model
+
+            built = build_article_model(block, objects, object_groups)
         else:
             built = _build_block(_captioned(block) if captions else block,
                                  objects, us, object_groups)
@@ -447,7 +451,7 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         if built['kind'] == 'text' and 'html' not in built:
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
-                tables=skeleton)
+                tables=bool(built.pop('tables', False)) or skeleton)
     if checks:
         check_blocks.finish(payload['blocks'])
     if skeleton:
@@ -874,7 +878,8 @@ def _build_block(block, objects, us, object_groups=None):
     if kind == 'text':
         # markdown waits: figure references need every label assigned
         return {'kind': 'text', 'text': resolve_references(
-            block.get('text', ''), objects, us, object_groups)}
+            block.get('text', ''), objects, us, object_groups),
+            **({'tables': True} if block.get('tables') else {})}
     if kind == 'plot':
         source = objects.get(block.get('source'))
         if source is None:
@@ -1057,6 +1062,8 @@ def block_caption(block: Mapping[str, Any], objects: Mapping[str, Any],
         elif select.startswith('dim:'):
             records = [i for i in records
                        if base_quantity(measured.known_dim(i)) == select[4:]]
+        if named:
+            records = [i for i in records if _channel_label(measured, i) == str(named)]
         if not records:
             return None
         # the figure's own records: a block of many continues into
@@ -1757,6 +1764,11 @@ def _stage_figures(block, source, objects, us, caption):
     return figures
 
 
+#: the plot modes that draw every channel in one figure, so a block's
+#: `channel` and `grid` have nothing to choose in them
+WHOLE_SET_MODES = frozenset({'stage', 'cmif', 'mac', 'map', 'pair', 'ratio', 'overlay'})
+
+
 def _grid_block(block, source, objects, us, geometry=None):
     """Many control channels as one figure: a grid, a row per node and
     a column per direction (`core.report.channel_grid`), each cell the
@@ -1764,9 +1776,12 @@ def _grid_block(block, source, objects, us, geometry=None):
     block naming that channel, so a cell reads exactly as the single
     figure would (Brandon, 2026-09-19). The columns are the global
     axes when the basis geometry can place the channels, the DOF's own
-    letters when it cannot."""
+    letters when it cannot. None in a mode that draws no one channel
+    (`WHOLE_SET_MODES`): every cell would be the same figure."""
     from ..core.report import channel_grid, control_channels_of
 
+    if block.get('mode') in WHOLE_SET_MODES:
+        return None
     bounded = (objects.get(block['specification'])
                if block.get('specification') else source)
     labels = control_channels_of(bounded)
@@ -1779,15 +1794,18 @@ def _grid_block(block, source, objects, us, geometry=None):
         for column in row['cells']:
             drawn = []
             for entry in column:
-                cell = _plot_block({**block, 'grid': False,
-                                    'channel': entry['channel'],
-                                    'caption': entry['channel']},
-                                   source, objects, us)
-                if cell is None:
+                built = _plot_block({**block, 'grid': False,
+                                     'channel': entry['channel'],
+                                     'caption': entry['channel']},
+                                    source, objects, us)
+                if built is None:
                     continue
-                if entry['note']:
-                    cell['note'] = entry['note']
-                drawn.append(cell)
+                # a channel of more records than a figure holds (an SRS of
+                # many events) is several figures, one under another
+                for cell in built if isinstance(built, list) else [built]:
+                    if entry['note']:
+                        cell['note'] = entry['note']
+                    drawn.append(cell)
                 drawn_any = True
             cells.append(drawn)
         rows.append({'label': row['label'], 'cells': cells})
@@ -2124,16 +2142,17 @@ def _plot_block(block, source, objects, us):
     # waveforms overlaid are a thicket with no comparison in them
     paged = bounded or (isinstance(source, TransientSpecification)
                         and len(indices) > 1)
-    channels = list(indices) if paged else []
-    if paged and block.get('channel'):
+    if block.get('channel'):
         # a block that names its channel is that channel's figure and
         # carries no others: the random report writes one per control
-        # channel, with no drop-down anywhere in it (Brandon, 2026-09-18)
+        # channel, with no drop-down anywhere in it (Brandon, 2026-09-18).
+        # Data with no limits is held to it too: a grid of a plain PSD
+        # drew every channel in every cell (2026-12-26)
         named = str(block['channel'])
-        channels = [i for i in channels if _channel_label(source, i) == named]
-        if not channels:
+        indices = [i for i in indices if _channel_label(source, i) == named]
+        if not indices:
             return None
-        indices = channels
+    channels = list(indices) if paged else []
     if paged:
         # One channel drawn — with its limits shaded around it when it
         # has any — the same reading the app gives. Six targets stacked
@@ -4067,6 +4086,9 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
     if max_points is not None and geometry is not None:
         raise ValueError('max_points thins a plot\'s curves, and a scene has '
                          'none; choose its modes by passing fewer shapes')
+    if channel is not None and geometry is None and mode in WHOLE_SET_MODES:
+        raise ValueError(f'channel draws one channel, and mode {mode!r} draws them '
+                         'all; keep some of them with channels')
     if (component != 'magnitude' and geometry is None and data is not None
             and not np.iscomplexobj(getattr(data, 'ordinate', None))):
         raise ValueError(f'component reads complex data, and this data is '
@@ -4209,7 +4231,9 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
     specification : Specification, optional
         What `data` is drawn against.
     channel : str, optional
-        The one control channel of a comparison to draw.
+        The one channel to draw, by its DOF ('101Z+'), or the pair of a
+        record between two ('101Z+/1Z+'): of a comparison, a control
+        channel. The modes that draw every channel take none.
     mode : str, default 'curves'
         The plot's reading.
     geometry : Geometry, optional
@@ -4328,7 +4352,9 @@ def export_figure(path: str | os.PathLike, data: Any = None, *,
     specification : Specification, optional
         What `data` is drawn against.
     channel : str, optional
-        The one control channel of a comparison to draw.
+        The one channel to draw, by its DOF ('101Z+'), or the pair of a
+        record between two ('101Z+/1Z+'): of a comparison, a control
+        channel. The modes that draw every channel take none.
     mode : str, default 'curves'
         The plot's reading.
     geometry : Geometry, optional

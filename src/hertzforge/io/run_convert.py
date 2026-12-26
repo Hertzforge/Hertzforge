@@ -110,7 +110,9 @@ PROJECT_TYPES = {'random': 'Random Vibration', 'mimo_random': 'Random Vibration'
                  'mimo_twr': 'Transient',
                  # a MIMO Mixed Mode run opens as a random run until it has an
                  # analysis of its own; its tone results are still converted
-                 'mimo_mixed': 'Random Vibration'}
+                 'mimo_mixed': 'Random Vibration',
+                 # its bursts are random; its result is the model in the run folder
+                 'model_finder': 'Random Vibration'}
 
 #: the result kinds that become an analysis object; any other is kept in
 #: the run record as named arrays

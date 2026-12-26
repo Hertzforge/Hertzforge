@@ -494,6 +494,11 @@ export class MimoState {
 
 	// ---- a stored model (PROTOCOL.md, "MIMO Random Stored Models") ---------------------------
 
+	/** Why the run and its model are another's to decide on, or null. */
+	protected get modelHeldFor(): string | null {
+		return null;
+	}
+
 	/** What a stored model needs of this store (`../model/storedModel.svelte.ts`). */
 	private modelHost(): ModelHost {
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -520,6 +525,9 @@ export class MimoState {
 			},
 			get locked() {
 				return self.locked;
+			},
+			get heldFor() {
+				return self.modelHeldFor;
 			},
 			get busy() {
 				return self.busy;

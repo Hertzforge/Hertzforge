@@ -1,0 +1,11 @@
+{
+  "type": "request",
+  "id": 8,
+  "method": "series.release",
+  "params": {
+    "choice": "go_on",
+    "reason": "A bolt was tightened",
+    "operator": "A. Engineer",
+    "proposal": 11
+  }
+}

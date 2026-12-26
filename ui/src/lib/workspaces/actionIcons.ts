@@ -202,6 +202,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.field_limit': 'field_limit',
 	'project.fit_modes': 'edit',
 	'project.generate_from_template': 'report',
+	'project.series_report': 'report',
 	'project.generate_rigid_body_modes': 'rigid',
 	'project.generate_signal': 'generate_signal',
 	'project.group_properties': 'groups',

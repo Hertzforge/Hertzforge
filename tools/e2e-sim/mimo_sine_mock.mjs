@@ -101,7 +101,8 @@ async function shot(page, name) {
 }
 
 async function neverLive(page, where) {
-	check(`no LIVE badge (${where})`, (await page.locator('[data-testid="live-badge"]').count()) === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 async function section(page, id) {
@@ -330,7 +331,7 @@ try {
 	check('a dwell has no sweep verbs', (await tid(a, 'act-goto').count()) === 0 && (await tid(a, 'jog-up').count()) === 0);
 	await tid(a, 'act-abort').click();
 	await until(a, 'the run aborted', async (p) => (await runState(p)) === 'finished', 15_000);
-	check('Abort ends the run in words', /Aborted by the Operator/.test(await text(a, 'msine-end')));
+	check('Abort ends the run in words', /Aborted on Command/.test(await text(a, 'msine-end')));
 
 	// ---- 8. the level card at every dock width ---------------------------------------------------------
 	await levelCardCase(4, 4);

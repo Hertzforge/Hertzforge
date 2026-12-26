@@ -50,8 +50,10 @@
 		/** Proceed to Run's title when it can run. */
 		proceedTitle?: string;
 		abortKeys: string;
+		/** Notices take room of their own over the page, for a screen that scrolls, and cover nothing. */
+		clearNotices?: boolean;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -151,7 +153,7 @@
 <div class="acquire" data-testid={testid}>
 	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onpredict={predict ? () => (host.step = 'predict') : null} onrun={proceed} runWhy={step === 'setup' ? proceedWhy : null} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
 	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices"><div class="stack"><Notices acq={host} /></div></div>
+	<div class="notices" class:clear={clearNotices}><div class="stack"><Notices acq={host} /></div></div>
 
 	{#if step === 'setup'}
 		<div class="tabrow">
@@ -250,6 +252,20 @@
 		pointer-events: none;
 	}
 
+	.notices.clear {
+		height: auto;
+	}
+
+	.notices.clear .stack {
+		position: static;
+		margin: 0 auto;
+		transform: none;
+	}
+
+	.notices.clear .stack:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
+	}
+
 	.stack > :global(*) {
 		pointer-events: auto;
 		box-shadow: var(--shadow-pop);
@@ -346,6 +362,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;

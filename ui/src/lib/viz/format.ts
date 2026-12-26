@@ -22,18 +22,18 @@ export function formatFixed(v: number, sig = 4): string {
 	return v.toFixed(Math.min(decimals, 8));
 }
 
-/** Tick label: plain decimals between 1e-5 and 1e6, exponent form outside. */
+/** The least tick written as a plain decimal: under it the zeros are hard to count. */
+const PLAIN_TICK = 1e-4;
+
+/** Tick label: plain decimals between 1e-4 and 1e6, exponent form outside ("5e-5", "1.25e-6"). */
 export function formatTick(v: number): string {
 	if (v === 0) return '0';
 	const a = Math.abs(v);
-	if (a < SUBNORMAL || a >= 1e6) {
-		const e = Math.floor(Math.log10(a));
-		const m = v / 10 ** e;
-		return Math.abs(Math.abs(m) - 1) < 1e-9 ? `${m < 0 ? '-' : ''}1e${e}` : `${trimZeros(m.toFixed(1))}e${e}`;
-	}
+	const v6 = Number(v.toPrecision(6));
+	if (Math.abs(v6) < PLAIN_TICK || a >= 1e6) return v6.toExponential().replace('e+', 'e');
 	if (a >= 10000) return v.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 	if (a >= 1000) return v.toFixed(0);
-	return String(Number(v.toPrecision(6)));
+	return String(v6);
 }
 
 export function trimZeros(s: string): string {

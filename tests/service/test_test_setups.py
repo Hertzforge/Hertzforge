@@ -40,7 +40,8 @@ REQUESTS = {'random': ('request_random_configure', 'randomConfigureParams'),
             'playback': ('request_playback_configure', 'playbackConfigureParams'),
             'modal_test': ('request_modal_test_configure', 'modalTestConfigureParams'),
             'mimo_mixed': ('request_mimo_mixed_configure', 'mimoMixedConfigureParams'),
-            'mimo_twr': ('request_mimo_twr_configure', None)}
+            'mimo_twr': ('request_mimo_twr_configure', None),
+            'model_finder': ('request_model_finder_configure', 'modelFinderConfigureParams')}
 
 #: the golden run folders, by the module each ran; a module that keeps several runs
 #: (Modal Test) keeps each in a folder of its own under the module's

@@ -24,11 +24,13 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.config`, `recorder.recordings`, `recorder.marks`, `recorder.state`, `recorder.log`, `recorder.subscribe`
 - playback: `playback.config`, `playback.state`, `playback.log`
 - modal_test: `modal_test.config`, `modal_test.state`, `modal_test.log`
+- model_finder: `model_finder.config`, `model_finder.status`, `model_finder.log`, `model_finder.frf`, `model_finder.burst`, `model_finder.live`, `model_finder.frf_matrix`
 - laws: `laws.list`
 - sim: `sim.profiles`, `sim.state`
 - seat: `seat.answer`
-- run: `run.outcome`, `run.note`
+- run: `run.outcome`, `run.judge`, `run.note`
 - sequence: `sequence.status`
+- series: `series.status`, `series.record`, `series.read`, `series.list`, `series.propose`
 - instrument: `instrument.list`, `instrument.read`
 - calibrate: `calibrate.state`, `calibrate.wait`, `calibrate.log`, `calibrate.records`, `calibrate.sensor.state`, `calibrate.sensor.results`, `calibrate.sensor.library`
 
@@ -42,6 +44,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - sine: `sine.profile.import`, `sine.profile.validate`
 - mixed: `mixed.model.preview`
 - twr: `twr.reference.preview`, `twr.model.preview`
+- model_finder: `model_finder.validate`
 - laws: `laws.check`
 - sequence: `sequence.validate`
 - calibrate: `calibrate.plan`
@@ -64,6 +67,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.configure`, `recorder.reset`, `recorder.clear`
 - playback: `playback.configure`, `playback.reset`, `playback.clear`
 - modal_test: `modal_test.configure`, `modal_test.reset`, `modal_test.clear`
+- model_finder: `model_finder.configure`, `model_finder.reset`, `model_finder.clear`
 - sequence: `sequence.load`
 - calibrate: `calibrate.configure`, `calibrate.clear`, `calibrate.sensor.configure`
 
@@ -84,6 +88,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.start`, `recorder.arm`, `recorder.record`, `recorder.cut`
 - playback: `playback.start`
 - modal_test: `modal_test.start`, `modal_test.select`, `modal_test.next`, `modal_test.previous`, `modal_test.arm`, `modal_test.accept`, `modal_test.reject`, `modal_test.undo`, `modal_test.clear_point`, `modal_test.target_from_hit`, `modal_test.drive_start`, `modal_test.sim_hit`
+- model_finder: `model_finder.arm`, `model_finder.start`
 - seat: `seat.request`
 - sequence: `sequence.start`
 - instrument: `instrument.action`
@@ -108,7 +113,9 @@ Open at every level while you hold the seat.
 - recorder: `recorder.disarm`, `recorder.stop`, `recorder.abort`
 - playback: `playback.stop`, `playback.abort`
 - modal_test: `modal_test.disarm`, `modal_test.drive_stop`, `modal_test.end`, `modal_test.abort`
+- model_finder: `model_finder.stop`, `model_finder.abort`
 - sequence: `sequence.stop`
+- series: `series.stop`
 - calibrate: `calibrate.stop`, `calibrate.abort`, `calibrate.sensor.interrupt`, `calibrate.sensor.abort`
 
 ## Never Call These
@@ -124,7 +131,9 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
 - mixed: `mixed.model.acknowledge`
 - twr: `twr.model.acknowledge`
+- model_finder: `model_finder.set_ceiling`, `model_finder.set_protection`, `model_finder.release`, `model_finder.survey_again`
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`
+- series: `series.build`, `series.load`, `series.sign`, `series.decline`, `series.unload`, `series.start`, `series.release`, `series.put_aside`
 - calibrate: `calibrate.acknowledge`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.review`

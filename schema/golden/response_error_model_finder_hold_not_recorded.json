@@ -1,0 +1,9 @@
+{
+ "type": "response",
+ "id": 235,
+ "error": {
+  "code": "refused",
+  "reason": "model_hold_not_recorded",
+  "message": "The service's register of holds in /home/operator/Hertzforge_Data/model_holds cannot be written: Permission denied. Nothing starts from a stored model, and no Model Finder run is armed, until it can be."
+ }
+}

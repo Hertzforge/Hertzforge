@@ -71,6 +71,8 @@
 	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
 	const because = $derived((m?.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; '));
 	const earlierOnly = $derived(onlyEarlierHold(m));
+	/** The run waited at this reading, and a person has answered since: what the service said then is past. */
+	const answered = $derived(!!m?.acknowledged && !!c && m.acknowledged.at_unix >= c.at_unix);
 	/** One gauge stands apart and nothing else moved with it. */
 	const apart = $derived(!!m?.hold?.because.includes('one_gauge') && !!c && oneGaugeWords(c) === PATTERN_WORDS.one_gauge);
 	const early = $derived(endedEarly(m));
@@ -90,7 +92,7 @@
 	/** Nothing is said of what a change looks like when none was found. */
 	const changed = $derived(!!c && c.verdict !== 'current' && (c.sorting.length > 0 || (!!extent && c.extent?.kind !== 'nowhere')));
 	const earlier = $derived((m?.checks ?? []).filter((x) => x !== c && !isAcknowledgment(x)).reverse());
-	const unit = $derived(m ? setupWords(m.identity.setup, m.identity.unit) : null);
+	const unit = $derived(m ? setupWords(m.identity.setup, m.identity.unit, m.identity.not_same_because) : null);
 	let ackOpen = $state(false);
 	const ACK_VERBS: string[] = [MODEL_VERBS.acknowledge, MODEL_VERBS.identify];
 	const CHECK_VERBS: string[] = [MODEL_VERBS.check, MODEL_VERBS.recent];
@@ -165,7 +167,7 @@
 				<p class="aq-small">Nothing is driven until the check has been run.</p>
 			{/if}
 			{#if c && !playing}
-				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${plainWords(c.message)}${onlyInRegister(m)}`}</p>
+				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${answered ? 'Before the reason below was given: ' : ''}${plainWords(c.message)}${onlyInRegister(m)}`}</p>
 				{#if both}<p class="aq-small" data-testid="model-both">{both}</p>{/if}
 			{/if}
 		</div>
@@ -197,7 +199,7 @@
 				{/if}
 			</div>
 			{#if refusal && CHECK_VERBS.includes(refusal.verb)}
-				<p class="aq-notice warn aq-small" role="alert" data-testid="model-check-refusal"><span><strong>{refusal.title}.</strong> {refusal.message}</span></p>
+				<p class="aq-notice warn aq-small" role="alert" data-testid="model-check-refusal"><span><strong>{refusal.title}.</strong> {[refusal.message, ...refusal.facts].join(' ')}</span></p>
 			{/if}
 		{/if}
 		{#if m.acknowledged}
@@ -355,7 +357,7 @@
 			{answer}
 			{about}
 			{closes}
-			refusal={refusal && ACK_VERBS.includes(refusal.verb) ? `${refusal.title}: ${refusal.message}` : null}
+			refusal={refusal && ACK_VERBS.includes(refusal.verb) ? [`${refusal.title}: ${refusal.message}`, ...refusal.facts].join(' ') : null}
 			busy={model.host.busy !== null}
 			send={(name, text) => model.acknowledge(name, text)}
 			stop={() => model.host.stop()}

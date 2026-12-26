@@ -63,6 +63,7 @@ fn module_live(inner: &Inner, module: &str) -> bool {
         "recorder" => inner.recorder_live(),
         "playback" => inner.playback_live(),
         "modal_test" => inner.modal_test_live(),
+        "model_finder" => inner.model_finder_live(),
         _ => false,
     }
 }
@@ -749,8 +750,8 @@ impl Service {
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
         let module = str_param(params, "module")?;
-        let state_method = if module == "mimo_random" {
-            "mimo_random.status".to_owned()
+        let state_method = if matches!(module, "mimo_random" | "model_finder") {
+            format!("{module}.status")
         } else {
             format!("{module}.state")
         };

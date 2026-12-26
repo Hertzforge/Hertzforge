@@ -5,7 +5,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/mimo_twr_sim.mjs [--exe <sds-control>] [--python <python with hertzforge>]
-//                                       [--data <dir>] [--shots <dir>] [--headed]
+//                                       [--data <dir>] [--shots <dir>] [--headed] [--abort-key]
 //
 // Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service
 // (loopback, a free port, its data folder `--data`, else a new temporary folder), the analysis
@@ -60,6 +60,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-mimo-twr-sim'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-mtwr-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -358,7 +360,9 @@ try {
 	await a.waitForTimeout(800);
 	const names = await a.locator('[data-testid="project-tree"] [data-testid^="object-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.slice('object-'.length)));
 	await shot(a, 'in_analysis');
-	const missing = [...OBJECTS, ...SHOTS_OF(played)].filter((n) => !names.includes(n));
+	// Plays of one length are one history (`inputs play`), plays that differ each their own.
+	const saved = (n) => names.includes(n) || (/ play \d+$/.test(n) && names.includes(n.replace(/ \d+$/, '')));
+	const missing = [...OBJECTS, ...SHOTS_OF(played)].filter((n) => !saved(n));
 	check('the finished run opens in the analysis side with what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
 
 	// ---- 4. the setup saved, opened again, and opened from the run ------------------------------------
@@ -409,19 +413,19 @@ try {
 	for (let k = 0; k < 8 && !wentUp; k++) {
 		await until(a, 'the play judged', async (p) => (await runState(p)) !== 'running' || (await ownOn(p, 'act-iterate')), 120_000);
 		if ((await runState(a)) !== 'running') break;
-		if (await ownOn(a, 'act-rung_up')) {
-			await tid(a, 'act-rung_up').click();
+		if (await ownOn(a, 'act-level-up')) {
+			await tid(a, 'act-level-up').click();
 			wentUp = true;
 		} else await tid(a, 'act-iterate').click();
 	}
 	if (wentUp) await until(a, 'the second rung', async (p) => /^Rung 2 of 3/.test(await text(p, 'run-rung')), 20_000);
 	check('the first rung passes and the operator goes up a rung', wentUp, `${await runState(a)}; ${await text(a, 'run-rung')}`);
-	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-rung_down'), 20_000);
+	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-level-down'), 20_000);
 	await shot(a, 'manual_second_rung');
-	await tid(a, 'act-rung_down').click();
+	await tid(a, 'act-level-down').click();
 	await until(a, 'the first rung again', async (p) => /^Rung 1 of 3/.test(await text(p, 'run-rung')), 20_000);
 	check('Rung Down takes the run back to the first rung between plays', /^Rung 1 of 3, -12 dB/.test(await text(a, 'run-rung')), await text(a, 'run-rung'));
-	check('Rung Down is not offered at the first rung', (await attr(a, 'act-rung_down', 'aria-disabled')) === 'true');
+	check('Rung Down is not offered at the first rung', (await attr(a, 'act-level-down', 'aria-disabled')) === 'true');
 	const plotsDrawn = async (p) =>
 		p.locator('[data-testid="page-view"] [data-testid="plot-body"]').evaluateAll((els) =>
 			els.map((e) => ({ q: e.dataset.quantity, drawn: !e.querySelector('p.empty') && e.querySelectorAll('[data-testid="plot-pane"], .tables > *').length > 0 }))
@@ -435,6 +439,13 @@ try {
 	check("the run's plots are drawn, not empty", drawnOn.length >= 3 && drawnOn.every((x) => x.endsWith(':drawn')), drawnOn.join(', '));
 	await a.locator('[data-testid="page-tabs"]').getByRole('tab', { name: 'Controls', exact: true }).click();
 	await shot(a, 'manual_rung_down');
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await runState(p)) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	await tid(a, 'act-stop').click();
 	await until(a, 'the stop', async (p) => (await runState(p)) === 'finished', 120_000);
 	const stopped = await attr(a, 'run-end', 'data-outcome');
@@ -492,9 +503,10 @@ try {
 	check('the tall run completes under its widened gates', tallEnd === 'completed', `${tallEnd}: ${await text(a, 'run-end')}`);
 	await shot(a, 'tall_finished');
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

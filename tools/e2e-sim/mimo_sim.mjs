@@ -149,7 +149,7 @@ const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-const service = start('sds-control', exe, ['--port', String(servicePort)]);
+const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-data-')) } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
@@ -300,7 +300,7 @@ try {
 	await shot(a, 'schedule');
 	await section(a, 'channels');
 	await until(a, 'feasibility per drive', async (p) => (await p.locator('[data-testid^="feas-"]').count()) === 4, 20_000);
-	await tid(a, 'mimo-feasibility').scrollIntoViewIfNeeded();
+	await tid(a, `feas-${rows.find((r) => r.role === 'drive').id}`).scrollIntoViewIfNeeded();
 	await shot(a, 'feasibility');
 
 	// ---- Proceed, identify, predict, engage ---------------------------------------------------------
@@ -321,10 +321,19 @@ try {
 	const controlRows = await a.locator('[data-testid^="predict-control-"]').count();
 	check('the prediction shows each drive against its ceiling and each control\'s error', driveRows === 4 && controlRows === 4, `${driveRows} drives, ${controlRows} controls`);
 	await shot(a, 'predict');
-	const before = await text(a, 'predict-law');
+	// Another law and back: the count starts again with each law sent, so the law's name tells.
+	const predicted = async (p) => (await p.locator('[data-testid="predict-law"] .aq-sub').innerText()).trim();
+	const own = await tid(a, 'predict-law-choice').inputValue();
+	const first = await predicted(a);
+	const other = await tid(a, 'predict-law-choice').locator('option').evaluateAll((os, v) => os.map((o) => o.value).find((x) => x !== v), own);
+	await tid(a, 'predict-law-choice').selectOption(other);
 	await tid(a, 'predict-again').click();
-	await until(a, 'a second prediction', async (p) => (await text(p, 'predict-law')) !== before, 30_000);
-	check('Predict Again recomputes with the law shown', true, (await text(a, 'predict-law')).slice(0, 80));
+	await until(a, 'a prediction with another law', async (p) => (await predicted(p)) !== first, 30_000);
+	const second = await predicted(a);
+	await tid(a, 'predict-law-choice').selectOption(own);
+	await tid(a, 'predict-again').click();
+	await until(a, 'the first law predicted again', async (p) => (await predicted(p)) === first, 30_000);
+	check('Predict Again recomputes with the law shown', true, `${first}; ${second}; ${first}`);
 	if (phase === 'gate_failed') {
 		await tid(a, 'predict-override').click();
 		await a.locator('[data-testid="override-text"]').fill('Simulator plant; reviewed the gates and the prediction.');
@@ -376,7 +385,7 @@ try {
 	await tid(a, 'flow-predict').click();
 	await until(a, 'the Predict page', async (p) => tid(p, 'mimo-predict').isVisible());
 	await shot(a, 'dark_predict');
-	for (const id of ['channels', 'reference', 'identification', 'schedule', 'control', 'limits']) {
+	for (const id of ['channels', 'reference', 'identification', 'schedule', 'control', 'limits', 'record']) {
 		await section(a, id);
 		if (id === 'reference') await referenceSettled(a);
 		await shot(a, `dark_${id}`);

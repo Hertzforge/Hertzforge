@@ -160,7 +160,9 @@ def _drawn(title: str, geometry: Any, defined: bool | None = None,
         start += count
     defined = geometry.units_defined if defined is None else defined
     view = v.shape3d(title, 'm' if defined else 'undefined',
-                     np.concatenate(nodes), [], triangles=np.concatenate(faces), lines=lines)
+                     np.concatenate(nodes), [], triangles=np.concatenate(faces), lines=lines,
+                     # the first rows are the geometry's own nodes, before the solids' corners
+                     node_ids=np.asarray(geometry.node_id)[used])
     if len(geometry.elem_id):
         # the meshed elements in their own colors; the solids' surfaces come after their nodes
         view['element_colors'] = element_colors(geometry, used)

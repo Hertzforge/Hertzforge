@@ -51,6 +51,7 @@ import type {
 import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
+import { askAgainUnanswered } from './recheck.svelte';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
@@ -672,6 +673,11 @@ export class AcquireState {
 					write(this.localStore, SETUP_KEY, JSON.stringify(snapshot, nanOut));
 				});
 			});
+			askAgainUnanswered(
+				this,
+				() => this.checkedKey === this.setupKey,
+				() => this.scheduleSetupCheck()
+			);
 		});
 	}
 
@@ -707,6 +713,7 @@ export class AcquireState {
 		// the seat back. The lease waits for the seat to come back.
 		if (this.lease && this.role !== 'controller') {
 			if (this.session?.holder_kind === 'agent') this.handedAway = true;
+			else if (!this.hadControl && (await this.seriesUnderWay())) this.asksBack = true;
 			else await this.resume();
 		}
 		if (!this.drafts) return;
@@ -755,7 +762,26 @@ export class AcquireState {
 		return was === 'controller' || this.handedAway;
 	}
 
+	/** This page itself has held control: a page that was reloaded, or a copy of one, has not. */
+	private hadControl = false;
+
+	/**
+	 * This page has the lease of one that held control, and a series is under way: taking the seat
+	 * takes the series with it, so a person says so first.
+	 */
+	asksBack = $state(false);
+
+	private async seriesUnderWay(): Promise<boolean> {
+		try {
+			const s = await this.control.request<{ state: string }>('series.status');
+			return ['running', 'waiting_for_signature', 'stopped'].includes(s.state);
+		} catch {
+			return false;
+		}
+	}
+
 	private setLease(lease: string | null) {
+		if (lease === null) this.asksBack = false;
 		this.lease = lease;
 		write(this.sessionStore, LEASE_KEY, lease);
 	}
@@ -771,11 +797,13 @@ export class AcquireState {
 
 	/** This screen holds the seat; who holds it and the orphan clock come with `session.changed`. */
 	private holdSeat(res: SessionClaimResult) {
+		this.hadControl = true;
+		this.asksBack = false;
 		this.session = { ...(this.session ?? { controller: null, orphan_s: null }), heartbeat_s: res.heartbeat_s, timeout_s: res.timeout_s, role: 'controller' };
 	}
 
 	/** A note that clears itself after `ms` unless something else has replaced it. */
-	private fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
+	fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
 		this.note = n;
 		// The state holds a proxy of `n`, never `n` itself: compare what it says.
 		setTimeout(() => {
@@ -794,7 +822,7 @@ export class AcquireState {
 			this.fleetingNote(
 				res.resumed
 					? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
-					: { tone: 'info', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' }
+					: { tone: 'info', text: 'This screen was away for longer than the service keeps a seat, by a reload or a lost connection. It has taken control again.' }
 			);
 		} catch (err) {
 			this.setLease(null);

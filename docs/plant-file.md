@@ -1,8 +1,8 @@
 # The Plant File, Laid Out
 
 The simulator plays standard plants of its own: a resonator bank for the single-drive tests, and
-named or sized structures for the multiple-drive ones. A study of a real test article needs that
-article instead: its modes, or its measured frequency response functions (FRFs), at the test's
+named or sized structures for the multiple-drive ones. The Model Finder plays the same ones. None of
+them changes with level. A study of a real test article needs that article instead: its modes, or its measured frequency response functions (FRFs), at the test's
 own drives and gauges. A **plant file** carries one such plant to the control service. This page
 is its layout.
 
@@ -12,7 +12,7 @@ path on the computer that runs the test and `sha256` is the SHA-256 of its bytes
 reads the file then, refuses one whose bytes are not the ones named, and holds the plant until
 the simulator is selected again.
 
-Random and MIMO Random play a plant from a file. Every other test type refuses to arm while the
+Random, MIMO Random and Model Finder play a plant from a file. Every other test type refuses to arm while the
 simulator holds one, with the plant's name.
 
 ## The File
@@ -117,7 +117,7 @@ when:
 - it is a second Drive row at one place.
 
 MIMO Random says so when its setup is checked, Random when it is configured, and both again when
-the run arms. A plant that cannot be played at the run's sample rate (a mode at or above half the
+the run arms; Model Finder when the run arms. A plant that cannot be played at the run's sample rate (a mode at or above half the
 rate, for one) is refused the same way, with the reason.
 
 ## The Record
