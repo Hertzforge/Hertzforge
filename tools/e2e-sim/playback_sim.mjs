@@ -214,7 +214,7 @@ try {
 
 	// ---- 1. The chooser ---------------------------------------------------------------------------
 	const specialized = await a.locator('[data-testid="test-group-specialized"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
-	check('the Specialized section holds the Recorder, Explorer, Playback, Modal Test and Series', specialized.join() === 'recorder,explorer,playback,modal_test,series', specialized.join());
+	check('the Specialized section holds the Recorder, Explorer, Playback, Modal Test, Series and Model Finder', specialized.join() === 'recorder,explorer,playback,modal_test,series,model_finder', specialized.join());
 	check('the section is named Specialized', ((await a.locator('#tg-specialized').textContent()) ?? '').trim() === 'Specialized');
 	const single = await a.locator('[data-testid="test-group-single"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
 	check('Explorer is no longer under Single Output', !single.includes('explorer'), single.join());
