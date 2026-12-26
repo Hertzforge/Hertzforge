@@ -7986,6 +7986,7 @@
         "params": [
           "test",
           "field",
+          "geometry",
           "tolerance",
           "keep"
         ],
