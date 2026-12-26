@@ -236,6 +236,16 @@ describe("a window's screen", () => {
 		expect(screen.pageId).toBe('pg-2');
 	});
 
+	it('moves on from the page holding one quantity to the next, and leaves a page the operator chose', () => {
+		const { control } = fakeControl();
+		const screen = new PulseScreenState(control, pulseHooks(SPEC, { method: 'demo.subscribe', topic: 'demo.data' }), { setupTitle: () => null, showing: () => false, storage: null, session: null, events: null });
+		expect(screen.moveOn('gain', 'wave')).toBe(false);
+		expect(screen.pageId).toBe('pg-1');
+		screen.selectPage('pg-2');
+		expect(screen.moveOn('gain', 'wave')).toBe(true);
+		expect(screen.pageId).toBe('pg-1');
+	});
+
 	it('draws a plot with what the test type lays over its views', () => {
 		const { control } = fakeControl();
 		const extra: View = { view: 'spectrum', title: 'Over', x: { label: 'x', unit: null, scale: 'linear' }, y: { label: 'y', unit: null, scale: 'linear' }, series: [] } as SpectrumView;

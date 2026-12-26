@@ -50,6 +50,16 @@
 		});
 	});
 
+	// The pulses begin: the test comes forward in place of the identification, once per run, unless the
+	// operator has gone to another page.
+	let begun: string | null = null;
+	$effect(() => {
+		const s = shock.status;
+		if ((s?.phase !== 'waiting' && s?.phase !== 'firing') || !s.run_id || begun === s.run_id) return;
+		begun = s.run_id;
+		untrack(() => views.moveOn('identification', 'pulse'));
+	});
+
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 </script>
@@ -92,8 +102,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="classical_shock" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<ShockSummary {shock} onopen={(s: ShockSection) => open(s)} />
 {/snippet}
 
@@ -110,6 +123,7 @@
 	sections={SHOCK_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

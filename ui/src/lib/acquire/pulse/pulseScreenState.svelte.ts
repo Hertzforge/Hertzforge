@@ -50,4 +50,9 @@ export class PulseScreenState<D extends ScreenFrame = ScreenFrame, A extends Pul
 		if (id) this.selectPage(id);
 		return id !== null;
 	}
+
+	/** Show the first page holding a plot of `to` if the page shown holds one of `from`: a page the operator chose stays. */
+	moveOn(from: string, to: string): boolean {
+		return this.page?.panels.some((x) => x.kind === 'plot' && x.plot.quantity === from) ? this.bringForward(to) : false;
+	}
 }

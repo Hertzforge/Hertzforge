@@ -32,6 +32,8 @@
 		setup: Snippet<[string]>;
 		/** The setup's summary, beside every section; it opens a section by its id. */
 		summary: Snippet<[(id: string) => void]>;
+		/** The setup file bar, across the whole section above it and the summary, where a seed waiting for an answer has room to be read. */
+		files?: Snippet;
 		/** The prediction, a step between Setup and Run; absent on a test with none. */
 		predict?: Snippet;
 		/** The run: its pages and its dock. */
@@ -54,7 +56,7 @@
 		/** Notices take room of their own over the page, for a screen that scrolls, and cover nothing. */
 		clearNotices?: boolean;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, files, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -189,6 +191,7 @@
 		</div>
 
 		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
+			{#if files}<div class="files">{@render files()}</div>{/if}
 			<div class="withsum">
 				<div class="main">
 					<Findings items={general} testid="setup-findings" />
@@ -398,6 +401,10 @@
 	.helptoggle[aria-pressed='true'] {
 		color: var(--text-1);
 		border-color: var(--line-2, var(--line-1));
+	}
+
+	.files {
+		margin-bottom: var(--sp-3);
 	}
 
 	.withsum {
