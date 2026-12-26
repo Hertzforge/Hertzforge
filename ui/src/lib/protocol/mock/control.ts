@@ -566,7 +566,7 @@ export function validateTable(rows: ChannelRow[], selection: Selection, scan: Ni
 			anyEnabled = true;
 			if (r.sensitivity_mv_per_eu < 0) errors.push(item('negative_sensitivity', negativeSensitivity(r.index, r.sensitivity_mv_per_eu), { channel: r.index }));
 			if (r.role === 'drive') {
-				warnings.push(item('drive_channel_present', `channel ${r.index} is a drive output (sensitivity/range are advisory)`, { channel: r.index }));
+				warnings.push(item('drive_channel_present', `channel ${r.index} is a drive output; a hardware station checks Range x Sensitivity at arming`, { channel: r.index }));
 			} else {
 				if (r.sensitivity_mv_per_eu === 0) errors.push(item('zero_sensitivity', `channel ${r.index} has zero sensitivity`, { channel: r.index }));
 				if (!(r.range_max > 0)) errors.push(item('non_positive_range', `channel ${r.index} has non-positive range`, { channel: r.index }));

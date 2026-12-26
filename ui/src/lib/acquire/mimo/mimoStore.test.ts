@@ -204,7 +204,7 @@ describe('the MIMO Random store', () => {
 			ok: true,
 			errors: [],
 			warnings: [
-				{ reason: 'drive_channel_present', field: 'setup.channels', channel: 3, message: 'channel 3 is a drive output (sensitivity/range are advisory)' },
+				{ reason: 'drive_channel_present', field: 'setup.channels', channel: 3, message: 'channel 3 is a drive output; a hardware station checks Range x Sensitivity at arming' },
 				{ reason: 'out_of_range', field: 'setup.channels.drives[0].ceiling_vrms', message: 'A real warning.' }
 			]
 		} as MimoValidation);
@@ -212,7 +212,7 @@ describe('the MIMO Random store', () => {
 		await mimo.buildReference();
 		await mimo.checkSetup();
 		expect(Object.values(mimo.fieldWarnings).flat()).toContain('A real warning.');
-		expect(Object.values(mimo.fieldWarnings).flat().join(' ')).not.toMatch(/advisory/);
+		expect(Object.values(mimo.fieldWarnings).flat().join(' ')).not.toMatch(/drive output/);
 		expect(mimo.counts.channels.warnings).toBe(1);
 	});
 
