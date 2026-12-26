@@ -26,6 +26,8 @@ from . import derivation_kinds as kinds
 
 #: under this a level is said not to have changed, dB: what the two figures after the point round to
 SAME_DB = 0.005
+#: the most controls whose change is given one by one: the six motions of a table
+MOTIONS = 6
 #: what the size of each kind is called
 SIZES = {'rms': 'overall level', 'shock': 'largest level', 'sine': 'largest peak',
          'waveform': 'largest peak'}
@@ -52,22 +54,41 @@ def _sizes(spec: Any) -> tuple[str, dict[str, float]]:
                   for k, dof in enumerate(spec.response_dof)}
 
 
-def _level_db(before: Any, now: Any) -> tuple[str, list[float]] | None:
-    """The least and the most any channel of both changed by, and the size it is of; None for two
-    kinds, or two with no channel in common."""
+def _level_db(before: Any, now: Any) -> tuple[str, dict[str, float]] | None:
+    """What each channel of both changed by, in dB of its own size and so whatever its unit, and
+    the size it is of: infinite for one that was at zero, and minus that for one that now is. None
+    for two kinds, or two with no channel in common above zero."""
     (was, old), (is_, new) = _sizes(before), _sizes(now)
-    by = [20.0 * math.log10(new[dof] / old[dof]) for dof in new
-          if old.get(dof, 0.0) > 0.0 and new[dof] > 0.0]
-    return (is_, [min(by), max(by)]) if by and was == is_ else None
+    by = {dof: 20.0 * math.log10(new[dof] / old[dof]) if new[dof] and old[dof] else
+          math.inf if new[dof] else -math.inf
+          for dof in new if dof in old and (new[dof] or old[dof])}
+    return (is_, by) if by and was == is_ else None
 
 
-def _level_words(kind: str, ends: list[float]) -> str:
-    low, high = ends
-    if max(abs(low), abs(high)) < SAME_DB:
-        return f'{SIZES[kind]} unchanged'
-    if high - low < SAME_DB:
-        return f'{SIZES[kind]} {low:+.2f} dB'
-    return f'{SIZES[kind]} {low + 0.0:+.2f} to {high + 0.0:+.2f} dB, by control'
+def _level_words(kind: str, by: Mapping[str, float]) -> str:
+    """What changed, naming the controls where they did not all change alike."""
+    said = SIZES[kind]
+    apart = {dof: db for dof, db in by.items() if not abs(db) < SAME_DB}
+    if not apart:
+        return f'{said} unchanged'
+    held = [db for db in apart.values() if math.isfinite(db)]
+    if len(held) == len(by) and max(held) - min(held) < SAME_DB:
+        return f'{said} {held[0]:+.2f} dB'
+    parts, same = [], len(by) - len(apart)
+    if len(held) > MOTIONS:
+        parts.append(f'{min(held):+.2f} to {max(held):+.2f} dB, by control')
+    else:
+        alike: dict[str, list[str]] = {}
+        for dof, db in apart.items():
+            if math.isfinite(db):
+                alike.setdefault(f'{db:+.2f} dB', []).append(dof)
+        parts += [f'{db} at {", ".join(dofs)}' for db, dofs in alike.items()]
+    for end, words in ((math.inf, 'up from zero'), (-math.inf, 'down to zero')):
+        if dofs := [dof for dof, db in apart.items() if db == end]:
+            parts.append(f'{words} at {", ".join(dofs)}')
+    if same:
+        parts.append(f'unchanged at the other {count_of(same, "control")}')
+    return f'{said} {", ".join(parts)}'
 
 
 def _time_words(before: float | None, now: float | None) -> str:
@@ -130,7 +151,8 @@ def change_since(objects: Mapping[str, Any], record: DerivationRecord,
     -------
     dict or None
         `before`, the letter of the revision before; `level_db`, the least and the most change of
-        any control, in dB (equal for one control), None where it cannot be read; `of`, what that
+        any control, in dB (equal for one control), without one that was or is at zero, None where
+        it cannot be read; `of`, what that
         level is ('overall level', 'largest level' of a shock spectrum, 'largest peak');
         `duration_s` and `duration_before_s`, the times on test, None where none was set; and
         `words`, all of it as a line, which begins with the controls taken out or added and each
@@ -178,7 +200,8 @@ def change_between(objects: Mapping[str, Any], earlier: DerivationRecord,
              *_count_words(counts_on_test(earlier, called), counts_on_test(record, name))]
     level = None if now is None else _level_db(was, now)
     if level is not None:
-        out['of'], out['level_db'] = SIZES[level[0]], level[1]
+        ends = [db for db in level[1].values() if math.isfinite(db)]
+        out['of'], out['level_db'] = SIZES[level[0]], [min(ends), max(ends)] if ends else None
     said = 'its level cannot be compared: it is of another kind or of other controls' \
         if level is None else _level_words(*level)
     return {**out, 'words': '; '.join([
