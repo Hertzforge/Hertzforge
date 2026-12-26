@@ -6093,7 +6093,22 @@ class Project(dict):
     def read_element_stress(self, shapes: Any, response: Any, *,
                             band: Sequence[float] | None = None) -> ElementStress:
         """Read each element's rms von Mises stress under a random response, without adding it
-        to the project: what `compute_element_stress` adds, with its parameters and refusals."""
+        to the project: what `compute_element_stress` adds, with its refusals.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set (`element_shapes`), by name or as the object itself.
+        response : str or object
+            The CPSD of the forces or of the modal displacements, by name or as the object itself.
+        band : sequence of float, optional
+            The band to sum over, (low, high) in Hz; every line when omitted.
+
+        Returns
+        -------
+        ElementStress
+            Each element's rms stress, in Pa.
+        """
         from .core.element_stress import stress_of
 
         name, density_name = self.name_of(shapes), self.name_of(response)
@@ -6200,7 +6215,21 @@ class Project(dict):
     def read_stress_comparison(self, test: Any, field: Any, *,
                                tolerance_db: float = TOLERANCE_DB) -> StressComparison:
         """Compare two element stresses without adding the comparison to the project: what
-        `compare_element_stresses` adds, with its parameters and refusals."""
+        `compare_element_stresses` adds, with its refusals.
+
+        Parameters
+        ----------
+        test, field : str or object
+            The stress judged and the one it is judged against, by name or as the objects
+            themselves.
+        tolerance_db : float, default 3
+            The ratio, up or down, that counts as agreement.
+
+        Returns
+        -------
+        StressComparison
+            The ratio on each element both hold, and its scores.
+        """
         from .core.element_stress import compare
 
         names = [self.name_of(test), self.name_of(field)]
