@@ -1,11 +1,11 @@
 {
   "config": {
-    "title": "Seeded MIMO Random",
+    "title": "Field Reference, not issued",
     "operator": "Operator",
     "article": "Bracket",
     "notes": "the golden run folder",
     "specification": {
-      "document": "Example procedure",
+      "document": "Field Reference, not issued",
       "clause": "4.1"
     },
     "channels": {
@@ -409,7 +409,7 @@
     }
   },
   "resolved": {
-    "title": "Seeded MIMO Random",
+    "title": "Field Reference, not issued",
     "reference": {
       "given": {
         "kind": "inline",
@@ -558,7 +558,8 @@
       "noise_frames": 16,
       "coherence_floor": 0.5,
       "condition_limit": 1000,
-      "review": false
+      "review": false,
+      "start_vrms": 0.01
     },
     "control": {
       "frf": "hold",
@@ -566,6 +567,10 @@
       "level_ramp_s": 0,
       "shutdown_ramp_s": 0.5,
       "max_loops_out": 5,
+      "max_lines_out": null,
+      "max_lines_out_percent": 10,
+      "abort_on": "lines",
+      "abort_bands_per_octave": null,
       "cap_up_db": 3.5,
       "cap_down_db": 6,
       "law_budget": 1,
@@ -628,11 +633,20 @@
         "window": "Hann",
         "overlap": 0.5
       },
+      "identification": {
+        "start_vrms": 0.01,
+        "below_reference_db": 20.0,
+        "tolerance_db": 1.0,
+        "max_steps": 8,
+        "frames": 64,
+        "noise_frames": 16
+      },
       "caps": {
         "up_db": 3.5,
         "down_db": 6.0
       },
       "law_budget": 1.0,
+      "seed_budget_s": 120.0,
       "soft_start_db": 0.0,
       "law_misses": 3
     },

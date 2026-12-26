@@ -52,7 +52,7 @@ These hold in every build, whoever changes what.
    operator applies it (`table_not_applied`, "Restored Tables" in `schema/PROTOCOL.md`); the one
    check is `Table::arm_gate` in `crates/sds-control/src/table.rs`. The desktop app applies a
    restored table by itself only when its rows equal, value for value, the last table applied on
-   that computer.
+   that computer, and never one a seed sent.
 7. **The loop thread does no unbounded work.** File reading, the network and anything else that
    can block stay off it.
 

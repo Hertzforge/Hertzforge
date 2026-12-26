@@ -26,10 +26,13 @@ note says what was left out.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 import numpy as np
+
+from hertzforge.core.ranges import low_to_high
 
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
@@ -47,7 +50,7 @@ def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
     op = next(o for o in OPERATIONS if o.id == op_id)
     values = op.resolve(params, objects={name: projects.kind_of(obj)
                                          for name, obj in project.items()},
-                        verbs={name: projects.verbs_of(project, name) for name in project})
+                        verbs=projects.verbs_for(op, project))
     return op.run(project, values)
 
 def _kind(obj: Any) -> str:
@@ -62,6 +65,12 @@ def _is_data(obj: Any) -> bool:
     return isinstance(obj, DataArray)
 
 
+#: what a run record shows of its run, by the names its report reads (`report.run_records`)
+RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'operator'),
+             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'start'),
+             ('Levels', 'levels'), ('Outcome', 'outcome'), ('Against its tolerances', 'met'),
+             ('What the record lacked', 'missing'))
+
 #: how the window reads data, kept across selections: the stage or the flat plot, the
 #: component of complex data, and what is drawn with it (a specification's limits, a
 #: table's arrows and sensors). The axes' scales are chosen on the plot, not here.
@@ -72,7 +81,7 @@ PREFS = {'flat': False, 'component': 'magnitude', 'line': None,
          'sensors': True,
          'averaging': None, 'truncation': None,
          'environment': None, 'table_view': 'channels', 'tone': None, 'sine_reading': 'curves',
-         'quantity': None, 'coherence_reading': 'curves',
+         'quantity': None, 'coherence_reading': 'curves', 'every_pair': False,
          'element_color': 'stress:von_mises', 'element_max': None}
 
 TABLE_VIEWS = ('channels', 'response', 'reference')
@@ -380,6 +389,45 @@ def _averaging(project: Any, views: list[dict], objects: list[str], prefs: dict[
     return [said]
 
 
+def _screened(project: Any, views: list[dict], objects: list[str],
+              records: dict[str, list[int]]) -> list[str]:
+    """What screening found in a lone time history, marked on its own plot (`finding_regions`),
+    where no form draws its averaging or its truncation there. Returns the notes."""
+    from hertzforge.core.data import TimeHistory
+
+    from .ops_specify_screen import finding_regions
+
+    if len(objects) != 1 or not isinstance(project[objects[0]], TimeHistory):
+        return []
+    regions, said = finding_regions(project[objects[0]], records.get(objects[0], ()))
+    drawn = [view for view in views if view.get('view') in ('spectrum', 'waterfall')
+             and view['x']['label'] == 'Time' and not view.get('regions')]
+    if not regions or not drawn:
+        return []
+    for view in drawn:
+        view['regions'] = [dict(region) for region in regions]
+    return [said] if said else []
+
+
+def _events_marked(project: Any, views: list[dict], objects: list[str]) -> None:
+    """The events marked on a lone time history, on its own plot, as the operation that marks
+    them draws them; none where a form draws its averaging or its truncation there."""
+    from hertzforge.core.data import TimeHistory
+
+    history = project[objects[0]] if len(objects) == 1 else None
+    if not isinstance(history, TimeHistory) or not history.shocks:
+        return
+    begins = float(history.abscissa[0])
+    for view in views:
+        if view.get('view') in ('spectrum', 'waterfall') and view['x']['label'] == 'Time' and all(
+                each['kind'] not in ('frame', 'cut', 'span') for each in view.get('regions') or ()):
+            found = view.get('regions') or []
+            above = 1 + max((each.get('level', 0) for each in found), default=-1)
+            view['regions'] = [*found, *(
+                v.region(begins + each.start, begins + each.stop, 'segment', f'Event {k}, marked',
+                         level=above) for k, each in enumerate(history.shocks, 1))]
+
+
 #: what `prefs.truncation` may hold: the Truncation form's fields
 TRUNCATION_FIELDS = ('start', 'stop')
 
@@ -404,8 +452,10 @@ def truncation_drawn(project: Any, name: str, draft: dict[str, Any]
     except (TypeError, ValueError) as error:
         return None, f'truncation not drawn: {error}'
     if truncation.start < first or truncation.stop > last:
-        return None, (f'truncation not drawn: {name} runs from {first:g} s to {last:g} s, and '
-                      f'the span {truncation.start:g} to {truncation.stop:g} s is not inside it')
+        return None, (f'truncation not drawn: {name} runs from {low_to_high(first, last, ' s'):g} '
+                      f's, and '
+                      f'the span {low_to_high(truncation.start, truncation.stop):g} s is not '
+                      f'inside it')
     return truncation_regions(name, history, truncation), truncation_said(history, truncation)
 
 
@@ -599,6 +649,8 @@ def _alone(project: Any, name: str, picks: list[int],
                                   shade_limits=bool(prefs['limits']))
             _faced([view], obj)
             return [view], _drive_notes(obj, picks)
+        if prefs['flat'] and prefs['every_pair'] and _is_whole_matrix(obj):
+            return [_every_pair(name, obj, component)], []
         if prefs['flat']:
             # the flat plot draws every record
             return _run(project, 'project.plot', data=name,
@@ -611,6 +663,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.article_model import ArticleModel
     from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.report import Report
+    from hertzforge.core.run_record import RunRecord
 
     if isinstance(obj, ElementShapeSet):
         return _element_table(name, obj, picks)
@@ -620,6 +673,13 @@ def _alone(project: Any, name: str, picks: list[int],
             v.row('Report', getattr(obj, 'title', '') or name, None, 'info'),
             v.row('Blocks', float(blocks), '', 'info'),
             v.row('Edited in', 'the Report workspace', None, 'info')])], []
+    if isinstance(obj, RunRecord):
+        from hertzforge.report.run_records import field_value
+
+        return [v.reading(name, [
+            v.row(label, field_value(obj, field) or '', None,
+                  'warn' if field == 'outcome' and obj.outcome != 'completed' else 'info')
+            for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
@@ -767,6 +827,46 @@ def _is_coherence(obj: Any) -> bool:
     return isinstance(obj, (Coherence, MultipleCoherence))
 
 
+def _is_whole_matrix(obj: Any) -> bool:
+    """Whether this is a specification holding every pair of two or more controls, each once,
+    as a reference matrix is stored."""
+    from hertzforge.core.data import Specification
+
+    if not isinstance(obj, Specification) or obj.reference_dof is None:
+        return False
+    rows, columns = [str(d) for d in obj.response_dof], [str(d) for d in obj.reference_dof]
+    held = set(zip(rows, columns, strict=True))
+    controls = set(rows)
+    return (len(controls) > 1 and controls == set(columns)
+            and len(rows) == len(held) == len(controls) ** 2)
+
+
+def _every_pair(name: str, obj: Any, component: str) -> dict:
+    """Every pair of a matrix on one flat view, for the grid that draws each in a cell of its
+    own: the accelerations and the rotations of a table have no axis in common, and a plot
+    leaves the smaller group out. The axis names a unit where all have one, and each curve
+    carries its own."""
+    import hertzforge as hz
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays, waterfall_groups
+
+    from .ops_project import _curve
+    from .waterfalls import axes
+
+    lines: dict[int, dict] = {}
+    units, across, up = [], None, None
+    for key, records in waterfall_groups(obj):
+        arrays = waterfall_arrays(obj, records, quantity=key, unit_system=hz.SI, exponents=False,
+                                  component=component, scene_budget=sys.maxsize)
+        x_axis, y_axis = axes(obj, records[0], component, arrays)
+        across, up = across or x_axis, up or y_axis
+        units.append(y_axis['unit'])
+        for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True):
+            lines[record] = {**_curve(obj.record_label(record), 'measured', obj, x, y, component),
+                             'unit': y_axis['unit']}
+    return v.spectrum(name, across, {**up, 'unit': units[0] if len(set(units)) == 1 else None},
+                      [lines[k] for k in sorted(lines)])
+
+
 def _coherence_map(name: str, obj: Any, picks: list[int]) -> dict:
     """A coherence on the flat plot as a map (`prefs['coherence_reading']`
     'map'): frequency across, a row per record (those picked, or every one),
@@ -901,7 +1001,7 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
                 curves.append((cx, cz))
         if flat and prefs['limits'] and component == 'magnitude':
             lines += [{**line, 'name': f'{name}: {line["name"]}'}
-                      for line in _limit_lines(data, arrays['drawn'])]
+                      for line in _limit_lines(data, arrays['drawn'], project, name)]
     if len(drawn_from) < 2:
         return None
     z_axis = {**z_axis, 'label': ' / '.join(z_labels)}
@@ -928,8 +1028,8 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
 def _column(data: Any, picks: list[int]) -> list[int] | None:
     """The picked records as one CPSD reference column, or None: a column
     against one reference carries each response's magnitude and phase
-    relative to it, an honest complex shape; a whole CPSD has no
-    reference chosen and the diagonal is the autos."""
+    relative to it (`reference_matrix.column_pattern`), an honest complex
+    shape; a whole CPSD has no reference chosen and the diagonal is the autos."""
     from hertzforge.core.data import autospectrum, channel_quantities
 
     if len(picks) < 2 or data.reference_dof is None or not np.iscomplexobj(data.ordinate):
@@ -1806,6 +1906,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     line is dragged or clicked to (`prefs['line']`, Hz), else the loudest. One shape the
     view sweeps, beside the records as curves, drawn at that line."""
     from hertzforge.core.data import Psd, autospectrum
+    from hertzforge.core.reference_matrix import column_pattern
     from hertzforge.deform import EnvelopeDeflection, OdsDeflection
 
     prefs = {**PREFS, **(prefs or {})}
@@ -1821,7 +1922,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     if column is not None:
         records = column
         dofs = [data.response_dof[i] for i in records]
-        ordinate = np.asarray(data.ordinate)[records]
+        ordinate = column_pattern(np.asarray(data.ordinate)[records])
         notes.append(f'relative to reference {data.reference_dof[records[0]]}')
     elif isinstance(data, Psd) and data.reference_dof is not None:
         try:
@@ -2247,6 +2348,9 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
         'limits': any(bool(getattr(obj, 'limits', None)) for obj in data),
         'complex': any(getattr(obj, 'abscissa_dim', '') == 'frequency'
                        and np.iscomplexobj(obj.ordinate) for obj in data),
+        # what the selection opens as where the bar has not been touched
+        **({'opens_as': 'matrix_grid'} if len(objects) == 1 and not (records or {}).get(objects[0])
+           and _is_whole_matrix(project[objects[0]]) else {}),
     }
 
 
@@ -2338,6 +2442,8 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
     notes += _marks(project, views, objects, prefs, records)
     notes += _averaging(project, views, objects, prefs)
     notes += _truncation(project, views, objects, prefs)
+    notes += _screened(project, views, objects, records)
+    _events_marked(project, views, objects)
     _home(project, views, objects)
     if part and part.get('kind') and len(objects) == 1:
         from .ops_geometry import part_entities

@@ -79,6 +79,8 @@ from typing import Any
 
 import numpy as np
 
+from .ranges import low_to_high
+
 #: a channel whose lines above DC, its frames' means taken out, are no
 #: more than this share of its largest line, DC included, is constant:
 #: what is left is rounding, not a tone
@@ -300,7 +302,7 @@ class AmplitudeSpectrum:
             raise ValueError('no line to read in that band')
         if not np.max(values[keep]) > 0.0:
             where = ('zero throughout' if band is None
-                     else f'zero from {band[0]:g} to {band[1]:g} Hz')
+                     else f'zero from {low_to_high(band[0], band[1]):g} Hz')
             raise ValueError(f'{name} is {where}: there is no tone to read')
         at = int(np.flatnonzero(keep)[np.argmax(values[keep])])
         return float(f[at]), float(values[at])

@@ -3,10 +3,11 @@
 	 * The MIMO TWR setup in a few lines, beside every section: the channels and their shape, the
 	 * reference set, identification, the prediction's choice, the gate, the ladder and the law; the
 	 * service's verdict on the setup (the record, the grid, how long identification takes); and what
-	 * is left to fix, each a click from its section.
+	 * is left to fix, each a click from its section, with all that holds Start.
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import { clock, db } from '../words';
+	import MtwrStartWaits from './MtwrStartWaits.svelte';
 	import { MTWR_SECTIONS, shapeOf, SHAPE_WORDS, type MtwrSection } from './mtwrSetup';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 
@@ -29,6 +30,8 @@
 
 <aside class="aq-panel summary" aria-label="Setup summary" data-testid="mtwr-summary">
 	<h2>Summary</h2>
+	<!-- First: under the numbers it was below the window. -->
+	{#if mt.startNeeds.length}<div class="waits"><MtwrStartWaits waits={mt.startNeeds} /></div>{/if}
 	<dl>
 		<div><dt>Channels</dt><dd>{plural(d.controls.length, 'control', 'controls')}, {plural(d.drives.length, 'drive', 'drives')}{monitors ? `, ${plural(monitors, 'monitor', 'monitors')}` : ''}{limits ? `, ${plural(limits, 'limit', 'limits')}` : ''}</dd></div>
 		{#if d.controls.length && d.drives.length}<div><dt>Shape</dt><dd data-testid="mtwr-summary-shape">{SHAPE_WORDS[shapeOf(d.controls.length, d.drives.length)]}</dd></div>{/if}
@@ -60,7 +63,7 @@
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)}>{s.label}: {mt.counts[s.id].errors} {mt.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>
 				{/each}
 			</ul>
-		{:else if dry}
+		{:else if dry && !mt.startNeeds.length}
 			<p class="aq-small ok">
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				Nothing missing.
@@ -86,6 +89,10 @@
 		font-size: var(--text-xs);
 		font-weight: var(--weight-strong);
 		color: var(--text-2);
+	}
+
+	.waits {
+		margin-bottom: var(--sp-3);
 	}
 
 	dl {

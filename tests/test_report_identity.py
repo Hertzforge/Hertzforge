@@ -174,6 +174,7 @@ def test_on_the_identification_opens_and_the_end_mark_closes():
     assert first['html'].count('>Signature<') == 2, 'each line printed blank'
     assert ri.FULL_ONLY in first['html']
     assert last['html'] == '<p class="endmark">End of report.</p>'
+    assert 'Not recorded: who named A. Engineer' in blocks.pop(1)['html']
     assert [b['kind'] for b in blocks[1:-1]] == ['text', 'plot'], \
         "the report's own blocks between, in order"
     assert blocks[2]['label'] == 'Figure 1', 'numbering untouched'
@@ -281,6 +282,7 @@ def test_issue_records_the_revision_and_says_issued():
                      'issued': '2026-10-05',
                      'sha256': hashlib.sha256(PDF).hexdigest(),
                      'content': ri.content_hash(page_now),
+                     'form': ri.FORM,
                      'file': 'R-0037.pdf'}
     from hertzforge.report.viewer import page_text
 

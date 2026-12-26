@@ -72,7 +72,8 @@ waited for.
 
 ## What it needs
 
-- Chrome, Chromium or Edge, found as `hertzforge record` finds it.
+- Chrome, Chromium or Edge, found as `hertzforge record` finds it: the one `HERTZFORGE_CHROME` names,
+  else the headless shell Playwright installs, else an installed browser.
 - A built interface. The package from PyPI carries one. In a checkout, run `npm ci --prefix ui` and
   `npm --prefix ui run build`.
 

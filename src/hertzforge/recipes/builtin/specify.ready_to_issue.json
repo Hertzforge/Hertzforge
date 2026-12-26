@@ -1,0 +1,61 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "specify.ready_to_issue",
+ "version": 1,
+ "title": "Ready to issue",
+ "summary": "Whether anything found stands in the way of a person issuing a derivation: it is open, it has the one specification an issue takes, with no earlier stage run again since, and no finding that blocks is left. What an agent chose is listed for the person to look at and approve as they issue; it does not fail this check. A pass is not an issue, which is a person's act.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "project_file",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "derivation": ""
+ },
+ "neutral": [
+  "derivation"
+ ],
+ "operations": [
+  {
+   "op": "derivation_ready",
+   "params": {
+    "derivation": "$derivation"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "open",
+   "measure": "open",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "The derivation is not issued yet."
+  },
+  {
+   "id": "made",
+   "measure": "made",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "It has the one specification an issue takes, in the project, and no earlier stage was run again after it."
+  },
+  {
+   "id": "nothing_blocks",
+   "measure": "blocking",
+   "test": "at_most",
+   "limit": 0,
+   "applies_to": [
+    "derivation"
+   ],
+   "text": "No finding that blocks an issue is left; a person settles or accepts each."
+  }
+ ]
+}

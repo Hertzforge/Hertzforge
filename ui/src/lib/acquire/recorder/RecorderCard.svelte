@@ -7,6 +7,7 @@
 	 * level with its overload indicator, and once the run ends, how and where its recordings are.
 	 * Every number is the service's; shape and word carry each state, color only follows.
 	 */
+	import { sameRate } from '../shownNumber';
 	import type { RecorderEnd, RecorderLiveHead, RecorderRecording, RecorderState } from '$lib/protocol/recorder';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock } from '../words';
@@ -64,7 +65,7 @@
 	<dl class="nums">
 		<div>
 			<dt>Rate</dt>
-			<dd class="num" data-testid="recorder-rate" data-fs={grid?.fs_hz ?? ''} data-asked={grid?.requested_fs_hz ?? ''}>{rateWords(grid?.fs_hz)}{#if grid?.actual && grid.fs_hz !== grid.requested_fs_hz}<span class="sub"> (asked {rateWords(grid.requested_fs_hz)})</span>{/if}</dd>
+			<dd class="num" data-testid="recorder-rate" data-fs={grid?.fs_hz ?? ''} data-asked={grid?.requested_fs_hz ?? ''}>{rateWords(grid?.fs_hz)}{#if grid?.actual && !sameRate(grid.fs_hz, grid.requested_fs_hz)}<span class="sub"> (asked {rateWords(grid.requested_fs_hz)})</span>{/if}</dd>
 		</div>
 		<div><dt>Station time</dt><dd class="num" data-testid="recorder-time">{clock(status?.t_s)}</dd></div>
 		<div><dt>Recordings</dt><dd class="num" data-testid="recorder-saved-count">{status?.recordings ?? 0}</dd></div>

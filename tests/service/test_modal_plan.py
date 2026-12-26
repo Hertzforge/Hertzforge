@@ -20,7 +20,7 @@ from .conftest import wire_views
 
 PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
 OPS = {op.id: op for op in (*OPERATIONS, *PROJECT_OPERATIONS)}
-MODEL = 'Geometry Modes'
+MODEL = 'geometry Modes'
 
 
 @pytest.fixture
@@ -33,10 +33,10 @@ def plate():
     projects.import_file(state, {'path': str(PLATE / 'geometry.unv'),
                                  'units': {'length_unit': 'mm'}})
     project = state.project
-    geometry = project['Geometry']
+    geometry = project['geometry']
     geometry.group_properties = {int(geometry.group_id[0]): GroupProperties(
         Material('aluminum', youngs_modulus=70e9, density=2700, poissons_ratio=0.3), 6.35e-6)}
-    assert project.solve_modes('Geometry', num_modes=12) == MODEL
+    assert project.solve_modes('geometry', num_modes=12) == MODEL
     return project
 
 
@@ -93,7 +93,7 @@ def test_a_plan_is_the_cores_choice_and_reads_as_the_pane_does(plate, validate):
     views = run(plate, 'project.plan_instrumentation', uniaxial=8, edge_distance=0.0)
     wire_views(views, validate)
     shape, reading, matrix, sensors, surfaces = views
-    made = plan(plate[MODEL], plate['Geometry'], 0, 8, edge_distance=0.0)
+    made = plan(plate[MODEL], plate['geometry'], 0, 8, edge_distance=0.0)
     rows = {row['label']: row['value'] for row in reading['rows']}
     assert rows['Condition number'] == pytest.approx(made.placement.condition)
     mac = made.shapes.auto_mac()
@@ -104,7 +104,7 @@ def test_a_plan_is_the_cores_choice_and_reads_as_the_pane_does(plate, validate):
     assert len(shape['modes']) == len(elastic(plate[MODEL]))
     from hertzforge.service.mesh import drawn_mesh
 
-    edges = len(drawn_mesh(plate['Geometry'])[2])
+    edges = len(drawn_mesh(plate['geometry'])[2])
     assert shape['lines'].shape == (edges + 8, 2), 'the elements\' edges and a line per uni-axial sensor'
     assert surfaces['rows'][0][-1] == 'yes'
     assert 'Not kept' in rows and len(list(plate)) == 4
@@ -159,7 +159,7 @@ def test_fewer_directions_than_modes_is_planned_for_the_lowest_and_said(plate):
     assert rows['Measuring']['value'].startswith('4 modes (7-10)')
     assert rows['Warning']['status'] == 'warn' and 'planned for the lowest 3' in (
         rows['Warning']['value'])
-    assert rows['Kept']['status'] == 'pass'
+    assert rows['Kept']['status'] == 'info'
 
 
 # ---- Export State-Space Model -----------------------------------------------------
@@ -279,7 +279,7 @@ def test_the_projection_overlays_a_set_from_another_geometry(plate, validate):
     # many depends on where the plan put its sensors, which differs between platforms
     found, of = map(int, reading['rows'][0]['value'].split(' of '))
     assert of == 10 and 0 < found < 10
-    with pytest.raises(ProtocolError, match='both on Geometry') as error:
+    with pytest.raises(ProtocolError, match='both on geometry') as error:
         run(plate, 'project.projection_overlay', first=MODEL, second=shapes)
     assert error.value.code == 'refused'
 

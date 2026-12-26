@@ -128,7 +128,9 @@ class IndexEntry:
     added by hand, or the name of another source. `objects` are the
     project objects read from the file. `indexed` is when the file was
     hashed, in UTC. `text` is the contents of a small attached text
-    file, kept so the report can print it, and otherwise ''.
+    file, kept so the report can print it, and otherwise ''. `read_as`
+    is what full scale was taken to read, in words ("50 g"), of a file
+    of shares of full scale that was read at one, and otherwise ''.
 
     `status` is what the last check found (`MATCHES`, `CHANGED`,
     `NOT_FOUND`, or '' before any check), `checked` when, and `found`
@@ -149,6 +151,7 @@ class IndexEntry:
     status: str = ''
     checked: str = ''
     found: str = ''
+    read_as: str = ''
 
     def __post_init__(self) -> None:
         for label in ('name', 'path', 'holds', 'source'):
@@ -187,7 +190,7 @@ class IndexEntry:
         out: dict[str, Any] = {}
         for key in ('name', 'path', 'size', 'sha256', 'holds', 'format',
                     'role', 'source', 'objects', 'indexed', 'text',
-                    'status', 'checked', 'found'):
+                    'status', 'checked', 'found', 'read_as'):
             value = getattr(self, key)
             if key == 'objects':
                 value = list(value)
@@ -252,7 +255,7 @@ class DataIndex:
             objects: Iterable[str] = (),
             checksum: tuple[int, str] | None = None,
             progress: Callable[[int, int], None] | None = None,
-            location: str | None = None) -> IndexEntry:
+            location: str | None = None, read_as: str = '') -> IndexEntry:
         """Index the file at `path` and return its entry.
 
         `location` is where the entry says the file is: `path` itself
@@ -267,7 +270,8 @@ class DataIndex:
         keeps its contents. The same file with the same checksum
         indexed again is one entry, which gains the new `objects`; the
         same path with different contents is a second entry, since it
-        is a different file.
+        is a different file. One read again at another full scale
+        (`read_as`) states none, since its objects are not of one.
 
         Refused, before anything changes: `holds` empty or not a
         string, an unknown `role`, an empty `source`, no file at
@@ -307,14 +311,17 @@ class DataIndex:
             text = _text_of(path, sha)
         recorded = path if location is None else location
         made = IndexEntry(name, recorded, size, sha, holds.strip(), str(format),
-                          role, source, tuple(objects), now(), text)
+                          role, source, tuple(objects), now(), text,
+                          read_as=read_as)
         for at, entry in enumerate(self.entries):
             same = (_same_file(entry.path, path) if location is None
                     else (entry.path, entry.name) == (recorded, name))
             if entry.sha256 == sha and same:
                 merged = tuple(dict.fromkeys((*entry.objects,
                                               *made.objects)))
-                self.entries[at] = replace(entry, objects=merged)
+                self.entries[at] = replace(
+                    entry, objects=merged,
+                    read_as=read_as if read_as == entry.read_as or not entry.objects else '')
                 return self.entries[at]
         self.entries.append(made)
         return made

@@ -83,6 +83,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .multi_point import STRATEGIES as COMPOSITE_STRATEGIES
+from .ranges import low_to_high
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import Psd, Specification
@@ -159,7 +160,7 @@ def _range_text(low: float | None, high: float | None) -> str:
         return f'up to {_hz(high)} Hz'
     if high is None:
         return f'from {_hz(low)} Hz'
-    return f'from {_hz(low)} to {_hz(high)} Hz'
+    return f'from {low_to_high(_hz(low), _hz(high))} Hz'
 
 
 def _edge(value: Any, what: str) -> float | None:
@@ -512,7 +513,7 @@ class LimitChannel:
                    else "its limit profile in the specification")
         if self.notches:
             planned = ('notches planned ' + ', '.join(
-                f'{_hz(low)} to {_hz(high)} Hz' for low, high in self.notches))
+                f'{low_to_high(_hz(low), _hz(high))} Hz' for low, high in self.notches))
         else:
             planned = 'no notch planned'
         return f'held at or under {profile}; {planned}'
@@ -973,8 +974,8 @@ class Excursion:
             places = '.2g' if self.worst_db < 10 else '.0f'
             size = f'by up to {self.worst_db:{places}} dB'
         count = f'{self.lines} line{"s" * (self.lines != 1)}'
-        return (f'{self.side} {size} from {_hz(self.low)} to '
-                f'{_hz(self.high)} Hz ({count})')
+        return (f'{self.side} {size} from '
+                f'{low_to_high(_hz(self.low), _hz(self.high))} Hz ({count})')
 
 
 @dataclass(frozen=True)
@@ -1326,8 +1327,8 @@ def _cross_axis_row(limit: CrossAxisLimit, cross: str, in_axis: str,
         offer = Offer(
             f'{cross} read up to {worst:.3g} % of {in_axis} at {_hz(at)} '
             f'Hz, over its {limit.percent:g} % cross-axis limit on {over} '
-            f'of {count} line{"s" * (count != 1)} from {_hz(first)} to '
-            f'{_hz(last)} Hz', cross, (first, last))
+            f'of {count} line{"s" * (count != 1)} from '
+            f'{low_to_high(_hz(first), _hz(last))} Hz', cross, (first, last))
     return Criterion('cross_axis', name, limit.text, words, state,
                      channel=cross, band=(low, high), finding=offer)
 
@@ -1447,8 +1448,9 @@ def _limit_row(channel: LimitChannel, specification: Specification,
                          channel=dof)
     said = []
     for notch in notches:
-        said.append(f'held its limit from {_hz(notch.low)} to '
-                    f'{_hz(notch.high)} Hz ({notch.lines} lines) while the '
+        said.append(f'held its limit from '
+                    f'{low_to_high(_hz(notch.low), _hz(notch.high))} Hz ({notch.lines} lines) '
+                    f'while the '
                     f'control fell up to {notch.worst_db:.2g} dB under the '
                     'reference'
                     + ('' if channel.planned(notch) else
@@ -1476,7 +1478,7 @@ def _notch_offer(dof: str, unplanned: Sequence[Excursion]) -> Offer | None:
     their reach as the band. None when every notch is planned."""
     if not unplanned:
         return None
-    each = [f'from {_hz(notch.low)} to {_hz(notch.high)} Hz '
+    each = [f'from {low_to_high(_hz(notch.low), _hz(notch.high))} Hz '
             f'({notch.lines} line{"s" * (notch.lines != 1)}), the control '
             f'{_depth(notch.worst_db)} under the reference'
             for notch in unplanned]

@@ -995,6 +995,36 @@ async fn mimo_twr_a_run_on_the_default_simulator_is_refused_until_a_structure_is
     let s = TwrStructure::Linear4x4;
     let sha = controller(&mut c, s, 11).await;
     c.ok("station.select", json!({"kind": "sim"})).await;
+    // the check says before Start what Start would refuse, and which structures would do
+    let dry = c
+        .ok(
+            "mimo_twr.configure",
+            json!({"config": config(s, &sha), "dry_run": true}),
+        )
+        .await;
+    let said = dry["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["reason"] == "structure_not_chosen")
+        .unwrap_or_else(|| panic!("nothing said before Start: {dry}"));
+    let words = said["message"].as_str().unwrap();
+    assert!(
+        words.contains("this setup fits") && words.contains(s.name()),
+        "{words}"
+    );
+    assert_eq!(
+        dry["start_waits"],
+        json!([{"reason": "structure_not_chosen", "message": words}])
+    );
+    let stations = c.ok("station.list", json!({})).await;
+    let models = stations["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|each| each["models"]["twr_structure"].as_array())
+        .expect("the simulator lists its structures");
+    assert!(models.iter().all(|m| m["rate_hz"] == 8192.0), "{models:?}");
     let r = c
         .call("mimo_twr.configure", json!({"config": config(s, &sha)}))
         .await;

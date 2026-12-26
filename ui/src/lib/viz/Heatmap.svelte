@@ -13,7 +13,7 @@
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground, stacked } from './copyImage';
-	import { formatDb, formatFixed, formatTick } from './format';
+	import { formatDb, formatFixed, formatTick, counted } from './format';
 	import { abortRuns, cellAt, labelStride, rasterize, rowOrder, summaries, type HeatMode } from './heatmap';
 	import { logTicks } from './logTicks';
 	import { bandWords, errorGradient, sequentialGradient, type RowBand } from './scales';
@@ -23,12 +23,14 @@
 		mode?: HeatMode;
 		/** Rows as the setup lists them, or the largest rms error first. */
 		order?: 'setup' | 'worst';
+		/** Each row's rms as the service gives it; the drawn columns' where it gives none. */
+		rms?: (number | null)[];
 		/** Open a row's control (its index in the view's rows, and its name). */
 		onopen?: (row: number, label: string) => void;
 		/** Shown while there is no data yet. */
 		empty?: string;
 	}
-	let { view, mode = 'error', order = 'setup', onopen, empty = 'Waiting for the run.' }: Props = $props();
+	let { view, mode = 'error', order = 'setup', rms = [], onopen, empty = 'Waiting for the run.' }: Props = $props();
 
 	const LEFT = 92;
 	const RIGHT = 132;
@@ -47,7 +49,7 @@
 	const rows = $derived(view ? view.rows.ticks.length : 0);
 	const cols = $derived(view ? view.x_values.length : 0);
 	const data = $derived(view ? { rows, cols, values: view.values, bands: view.row_bands as RowBand[] } : null);
-	const sums = $derived(data ? summaries(data, mode) : []);
+	const sums = $derived(data ? summaries(data, mode, rms) : []);
 	const ord = $derived(rowOrder(rows, order, sums));
 	const rowPx = $derived(rows ? Math.max(MIN_ROW, Math.floor(Math.max(0, height - 4) / rows)) : MIN_ROW);
 	const cellW = $derived(Math.max(0, width - LEFT - RIGHT));
@@ -185,9 +187,9 @@
 			ctx.textAlign = 'right';
 			ctx.font = `${size}px ${fontMono}`;
 			ctx.fillStyle = text1;
-			const rms = s?.rms;
+			const own = s?.rms;
 			const xr = LEFT + cellW + 70;
-			ctx.fillText(rms === null || rms === undefined ? '-' : mode === 'error' ? formatFixed(rms, 3) : formatFixed(rms, 2), xr, y);
+			ctx.fillText(own === null || own === undefined ? '-' : mode === 'error' ? formatFixed(own, 3) : formatFixed(own, 2), xr, y);
 			// marks: a filled square for lines beyond abort, an open triangle for beyond alarm
 			if (mode === 'error' && s) {
 				const mx = xr + 10;
@@ -399,7 +401,7 @@
 			<canvas
 				bind:this={canvas}
 				tabindex="0"
-				aria-label="{view.title}: {rows} rows against frequency. Arrow keys move the cursor, Enter opens the row."
+				aria-label="{view.title}: {counted(rows, 'row')} against frequency. Arrow keys move the cursor, Enter opens the row."
 				data-testid="heatmap-canvas"
 				onmousemove={onMove}
 				onclick={onClick}

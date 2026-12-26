@@ -55,23 +55,23 @@ def test_the_descriptors_validate(validate):
 def test_a_geometry_saved_as_unv_reads_back_whole(project, tmp_path, validate):
     import hertzforge as hz
 
-    (reading,) = run(project, 'project.save_as', object='Geometry', format='unv',
+    (reading,) = run(project, 'project.save_as', object='geometry', format='unv',
                      path=str(tmp_path / 'plate'))
     wire_views([reading], validate)
     written = rows(reading)['Written']['value']
     assert written == str(tmp_path / 'plate.unv')
     assert rows(reading)['Size']['value'] == Path(written).stat().st_size
-    assert hz.import_file(written).num_nodes == project['Geometry'].num_nodes
+    assert hz.import_file(written).num_nodes == project['geometry'].num_nodes
 
 
 def test_a_format_that_cannot_hold_the_object_is_refused_naming_those_that_can(project,
                                                                                tmp_path):
     with pytest.raises(ProtocolError, match=r'cannot be written as Delimited text.*'
                                             r'Universal file \(\.unv\)'):
-        run(project, 'project.save_as', object='Geometry', format='delimited',
+        run(project, 'project.save_as', object='geometry', format='delimited',
             path=str(tmp_path / 'plate.csv'))
     with pytest.raises(ProtocolError, match='needs a path'):
-        run(project, 'project.save_as', object='Geometry', format='unv')
+        run(project, 'project.save_as', object='geometry', format='unv')
 
 
 def test_an_escdf_file_records_the_creator_given(project, tmp_path):
@@ -183,7 +183,7 @@ def test_a_run_cut_and_written_back_holds_the_window(project, tmp_path, validate
     (stream,) = rattlesnake.stream_summary(target)['streams']
     assert stream['samples'] == 4097
     assert 'save_window' in project.journal[-1]
-    assert list(project) == ['Geometry']
+    assert list(project) == ['geometry']
     with pytest.raises(ProtocolError, match='whole run'):
         run(project, 'project.truncate_rattlesnake_file', path=RUN, target=str(target))
     with pytest.raises(ProtocolError, match='cannot be written over the run'):
@@ -241,7 +241,7 @@ def test_a_text_import_adds_one_history_read_with_the_corrections(project, text,
     (reading,) = run(project, 'project.import_text', path=text, names='1X+, 1Z+',
                      units='Accel=g')
     wire_views([reading], validate)
-    data = project['Time History']
+    data = project['run']               # named for its file, as every import is
     assert list(data.response_dof) == ['1X+', '1Z+']
     assert data.sample_rate == pytest.approx(100.0)
     assert data.ordinate[0, 1] == pytest.approx(0.5 * 9.80665)
@@ -259,10 +259,10 @@ def test_a_foreign_file_is_written_in_the_units_asked_for(tmp_path, validate):
     state, _ = projects.import_file(None, {'path': str(PLATE / 'geometry.unv'),
                                            'units': {'length_unit': 'mm'}})
     project = state.project
-    (si,) = run(project, 'project.save_as', object='Geometry', format='unv',
+    (si,) = run(project, 'project.save_as', object='geometry', format='unv',
                 path=str(tmp_path / 'si'), units='si')
     # the server puts the connection's system in for 'display' (test_display_units)
-    written = {'object': 'Geometry', 'format': 'unv', 'creator': ''}
+    written = {'object': 'geometry', 'format': 'unv', 'creator': ''}
     (inches,) = ops_files.save_as(project, {**written, 'path': str(tmp_path / 'inches'),
                                             'units': 'in-slinch-lbf-s'})
     wire_views([si, inches], validate)
@@ -325,13 +325,13 @@ def test_a_channel_table_saved_as_excel_says_the_geometry_its_directions_come_fr
     from hertzforge.core.channel_table import ChannelTable
     from hertzforge.project import Project
 
-    node = int(project['Geometry'].node_id[0])
+    node = int(project['geometry'].node_id[0])
     table = ChannelTable({'channel': [1], 'node': [node], 'direction': ['Z+'],
                           'channel_type': ['acceleration'], 'unit': ['g']})
     project.add('Channels', table)
     (reading,) = run(project, 'project.save_as', object='Channels', format='excel',
                      path=str(tmp_path / 'channels'))
-    assert rows(reading)['Directions from']['value'] == 'Geometry'
+    assert rows(reading)['Directions from']['value'] == 'geometry'
     header = next(load_workbook(tmp_path / 'channels.xlsx').active.iter_rows(values_only=True))
     assert header[-2:] == ('Nearest Axis', 'Angle to Axis (deg)')
     alone = Project()

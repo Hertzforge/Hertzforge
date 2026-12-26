@@ -1,11 +1,11 @@
 {
  "config": {
-  "title": "Seeded Classical Shock",
+  "title": "Pulse, not issued",
   "operator": "Operator",
   "article": "Bracket",
   "notes": "a seeded setup",
   "specification": {
-   "document": "Example procedure",
+   "document": "Pulse, not issued",
    "clause": "3.1"
   },
   "record": {
@@ -216,6 +216,14 @@
    {
     "path": "pulse.fall_frac",
     "value": null
+   },
+   {
+    "path": "title",
+    "value": "Pulse, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Pulse, not issued"
    }
   ],
   "protective": [],
@@ -227,7 +235,105 @@
    "kind": "seed",
    "object": "Pulse",
    "checksum": "75e48e4e40cd7bd966e190b1598a2519d35f023695e67da086438b4be93cfe65",
-   "fills": "the pulse"
+   "fills": "the pulse",
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Pulse\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "notes",
+    "pulse.amplitude_g",
+    "pulse.compensation.post_frac",
+    "pulse.compensation.pre_frac",
+    "pulse.compensation.shape",
+    "pulse.compensation.symmetric",
+    "pulse.duration_ms",
+    "pulse.fall_frac",
+    "pulse.polarity",
+    "pulse.rise_frac",
+    "pulse.shape",
+    "schedule.levels_db",
+    "schedule.max_pulses_per_level",
+    "schedule.pulses",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "acquisition.fs_hz",
+    "acquisition.pvss",
+    "acquisition.srs.band_tol_db",
+    "acquisition.srs.bands_per_octave",
+    "acquisition.srs.f_hi_hz",
+    "acquisition.srs.f_lo_hz",
+    "article",
+    "control.band_hz",
+    "control.law.id",
+    "control.law.params",
+    "control.min_band_energy",
+    "control.ref_floor_db",
+    "control.tikhonov_floor",
+    "feasibility.moving_mass_lb.armature",
+    "feasibility.moving_mass_lb.drive_adapter",
+    "feasibility.moving_mass_lb.fixturing",
+    "feasibility.moving_mass_lb.slip_table",
+    "feasibility.moving_mass_lb.test_article",
+    "feasibility.residual_disp_in",
+    "feasibility.residual_velocity_ips",
+    "feasibility.shaker",
+    "gunfire.rounds",
+    "gunfire.rounds_per_min",
+    "identification.band_hz",
+    "identification.duration_s",
+    "identification.nfft",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "record.streams",
+    "schedule.advance",
+    "schedule.mode",
+    "schedule.start_db",
+    "spacing.compute_s",
+    "spacing.cooling_s",
+    "spacing.settling_s",
+    "specification.clause",
+    "train.count",
+    "train.spacing_s"
+   ],
+   "never": [
+    "control.coherence_floor",
+    "control.divergence_pulses",
+    "control.first_drive_ratio",
+    "control.law_budget",
+    "control.law_misses",
+    "control.max_bin_rise_db",
+    "control.max_peak_rise_db",
+    "control.max_pulses",
+    "identification.drive_vrms",
+    "identification.min_mean_coherence",
+    "identification.review",
+    "limits.drive_vpk_abort",
+    "limits.drive_vpk_ceiling",
+    "limits.monitors.*.channel",
+    "limits.monitors.*.kind",
+    "limits.monitors.*.peak_ceiling",
+    "limits.monitors.*.unit",
+    "limits.peak_accel_g",
+    "standard.name",
+    "standard.overshoot_abort",
+    "standard.tolerance_abort"
+   ]
   }
  }
 }

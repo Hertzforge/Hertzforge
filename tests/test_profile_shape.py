@@ -10,11 +10,14 @@ published numbers for a single flight and for five.
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy.optimize import linprog
 
+from hertzforge.core import field_limit as fl
 from hertzforge.core import profile_shape as ps
 from hertzforge.core.data import (
     HARDWARE,
@@ -166,7 +169,7 @@ def test_what_a_plateau_cannot_be_is_refused():
     steep = limit_of([0, 0, 0, 20, 20, 20])
     # the step is from 40 * sqrt(2) to 80 Hz, and 6 dB/oct climbs 3 dB
     # in it: the profile fails at 56.6 Hz's next line
-    with pytest.raises(ValueError, match='past 56.5685 Hz'):
+    with pytest.raises(ValueError, match='past 56.57 Hz'):
         ps.plateau(steep, 3.0)
     assert ps.plateau(steep, 3.0, None).segments == 3
     with pytest.raises(ValueError, match='zero must be'):
@@ -414,6 +417,10 @@ def test_weights_enter_the_mean_the_scatter_and_the_count():
         ps.sourced_limit(held, 'envelope', sources=names, weight={'b': 2.0})
     with pytest.raises(ValueError, match='effective count of 1'):
         ps.sourced_limit(held, sources=names, weight={'b': 100.0})
+    # two records weighted 2 and 1: an effective count of 9/5
+    with pytest.raises(ValueError, match='effective count of 1.80 .*add a record or a model '
+                                         'source, state a scatter, or use equal weights'):
+        ps.sourced_limit(records([1.0, 3.0]), sources=['a', 'b'], weight={'a': 2.0})
     with pytest.raises(ValueError, match='no record is from'):
         ps.sourced_limit(held, sources=names, adder_db={'c': 1.0})
     with pytest.raises(ValueError, match='positive number'):
@@ -422,3 +429,150 @@ def test_weights_enter_the_mean_the_scatter_and_the_count():
         ps.sourced_limit(held, sources=names, adder_db={'b': -3.0})
     with pytest.raises(ValueError, match='one for each'):
         ps.sourced_limit(held, sources=['a'])
+
+
+# ---- steep segments -------------------------------------------------------------------------
+
+
+def test_steep_segments_are_those_over_the_slope_either_way():
+    """12, 13, 0 and -20 dB per octave, by hand: only the second and the last are over 12."""
+    f = 100.0 * 2.0 ** np.arange(5)
+    y = 10.0 ** (np.cumsum([0.0, 12.0, 13.0, 0.0, -20.0]) / 10.0)
+    found = ps.steep_segments(f, y)
+    assert [(low, high) for low, high, _slope in found] == [(200.0, 400.0), (800.0, 1600.0)]
+    assert [slope for *_ends, slope in found] == pytest.approx([13.0, -20.0])
+    assert ps.steep_segments(f, y, 20.0) == []
+    for wrong in (0.0, -3.0, float('nan')):
+        with pytest.raises(ValueError, match='above zero'):
+            ps.steep_segments(f, y, wrong)
+
+
+# ---- a workmanship floor --------------------------------------------------------------------
+
+
+def by_hand(f, y, ff, fy, at):
+    """The larger of the two tables at each frequency, the floor nowhere past its ends."""
+    own, floor = (np.exp(np.interp(np.log(at), np.log(a), np.log(b)))
+                  for a, b in ((f, y), (ff, fy)))
+    return np.maximum(own, np.where((at >= ff[0]) & (at <= ff[-1]), floor, 0.0))
+
+
+def test_the_published_floors_have_the_overall_levels_their_documents_give():
+    """6.8 and 4.4 g rms, integrated here in closed form segment by segment."""
+    for name, said in (('nasa_component', 6.8), ('gsfc_component', 6.8), ('nasa_heavy', 4.4),
+                       ('gsfc_heavy', 4.4)):
+        floor = ps.FLOORS[name]
+        total = 0.0
+        for a, b, p, q in zip(floor.frequencies[:-1], floor.frequencies[1:],
+                              floor.levels_g[:-1], floor.levels_g[1:]):
+            n = np.log(q / p) / np.log(b / a)
+            total += (p * a * np.log(b / a) if abs(n + 1.0) < 1e-9 else
+                      p * a / (n + 1.0) * ((b / a) ** (n + 1.0) - 1.0))
+        assert np.sqrt(total) == pytest.approx(said, abs=0.06), name
+        assert floor.reference
+
+
+def test_a_profile_is_raised_to_the_larger_of_the_two_and_lowered_nowhere():
+    f, y = [20.0, 100.0, 200.0, 2000.0], [0.001, 0.2, 0.2, 0.002]
+    floor = ps.FLOORS['nasa_component']
+    ff, fy = floor.frequencies, floor.levels_g
+    out = ps.lift_to_floor(f, y, ff, fy)
+    at = np.geomspace(20.0, 2000.0, 4001)
+    got = np.exp(np.interp(np.log(at), np.log(out.frequencies), np.log(out.levels)))
+    assert got == pytest.approx(by_hand(f, y, ff, fy, at), rel=1e-9)
+    assert np.all(got >= np.exp(np.interp(np.log(at), np.log(f), np.log(y))) * (1 - 1e-12))
+    # below and above the hump it is the floor's, and the two stretches end where they cross
+    assert [(each['low'], each['high']) for each in out.bands] == [
+        (20.0, pytest.approx(out.bands[0]['high'])), (pytest.approx(out.bands[1]['low']), 2000.0)]
+    assert out.bands[0]['most_db'] == pytest.approx(10.0)
+    # the areas against a fine sum of the raised curve and of its raised bands
+    fine = np.geomspace(20.0, 2000.0, 400001)
+    level = by_hand(f, y, ff, fy, fine)
+    total = np.trapezoid(level, fine)
+    under = np.exp(np.interp(np.log(fine), np.log(f), np.log(y))) < level * (1 - 1e-12)
+    part = np.trapezoid(np.where(under, level, 0.0), fine)
+    assert out.rms_after == pytest.approx(np.sqrt(total), rel=1e-6)
+    assert out.share == pytest.approx(part / total, rel=1e-3)
+    assert out.added_share == pytest.approx(1 - (out.rms_before / out.rms_after) ** 2)
+    assert (out.beyond, out.unfloored) == ([], [])
+
+
+def test_a_profile_over_the_floor_is_left_as_it_is():
+    f, y = np.array([20.0, 90.0, 2000.0]), np.array([1.0, 3.0, 1.0])
+    out = ps.lift_to_floor(f, y, [20.0, 2000.0], [0.01, 0.01])
+    assert out.bands == [] and out.share == out.added_share == 0.0
+    assert np.array_equal(out.frequencies, f) and np.array_equal(out.levels, y)
+
+
+def test_a_floor_that_ends_inside_the_profile_steps_up_just_outside_its_end():
+    f, y = [10.0, 3000.0], [0.001, 0.001]
+    out = ps.lift_to_floor(f, y, [20.0, 2000.0], [0.01, 0.01])
+    edge = 2.0 ** (1 / 24)
+    assert out.frequencies == pytest.approx([10.0, 20.0 / edge, 20.0, 2000.0, 2000.0 * edge,
+                                             3000.0])
+    assert out.levels == pytest.approx([0.001, 0.001, 0.01, 0.01, 0.001, 0.001])
+    assert out.unfloored == [(10.0, 20.0), (2000.0, 3000.0)]
+
+
+def test_a_floor_past_the_profile_is_said_and_the_band_is_not_widened():
+    out = ps.lift_to_floor([50.0, 1000.0], [0.001, 0.001], [20.0, 2000.0], [0.01, 0.01])
+    assert (out.frequencies[0], out.frequencies[-1]) == (50.0, 1000.0)
+    assert out.beyond == [(20.0, 50.0), (1000.0, 2000.0)]
+    with pytest.raises(ValueError, match='shares no band'):
+        ps.lift_to_floor([3000.0, 4000.0], [1.0, 1.0], [20.0, 2000.0], [0.01, 0.01])
+
+
+def test_the_guide_claims_no_more_of_the_documents_than_was_read():
+    from pathlib import Path
+
+    from hertzforge.core import shock_environment
+
+    guide = (Path(__file__).parents[1] / 'docs' / 'specify.md').read_text(encoding='utf-8')
+    assert 'NASA-HDBK-7005 (6.1.1) gives those usual slopes, 0, 3 and 6.' in guide
+    for said in (guide, ps.__doc__, shock_environment.__doc__):
+        flat = ' '.join(said.split())
+        assert 'and no most' not in flat and 'no published rule was found' not in flat
+
+
+# ---- a tie goes one way on every machine ----------------------------------
+
+
+@pytest.mark.parametrize('last_digit', [-1e-12, 0.0, 1e-12])
+def test_a_tie_in_overshoot_goes_to_the_fewer_breakpoints(monkeypatch, last_digit):
+    """Two profiles whose overshoot differs in its last digits differ on another machine the
+    other way; what is kept may not."""
+    made = ps._as_fit
+
+    def tied(limit, points, *rest):
+        fit = made(limit, points, *rest)
+        return replace(fit, overshoot_db=5.0 + (last_digit if len(points) > 2 else 0.0))
+
+    monkeypatch.setattr(ps, '_as_fit', tied)
+    trade = ps.breakpoint_trade(limit_of([0.0, 9.0, 1.0, 7.0, 0.0]), 1.0, 4)
+    assert [row.used for row in trade.rows] == [2, 2, 2]
+
+
+@pytest.mark.parametrize('order', [1, -1])
+def test_a_tie_does_not_depend_on_which_profile_comes_first(order):
+    fits = [SimpleNamespace(overshoot_db=24.35015226125112, breakpoints=2),
+            SimpleNamespace(overshoot_db=24.350152261251115, breakpoints=3)][::order]
+    assert ps._simplest(fits).breakpoints == 2
+    # a real difference is still the first thing read
+    apart = [*fits, SimpleNamespace(overshoot_db=24.34, breakpoints=9)][::order]
+    assert ps._simplest(apart).breakpoints == 9
+
+
+@pytest.mark.parametrize('last_digit', [-1e-12, 1e-12])
+def test_the_lowest_level_is_read_with_a_tolerance(last_digit):
+    assert ps._lowest([(3.0, 0), (3.0 + last_digit, 1)]) == (3.0, 0)
+    assert ps._lowest([(3.0 + last_digit, 1), (3.0, 0)]) == (3.0, 0)
+    assert ps._lowest([(3.0, 0), (2.9, 1)]) == (2.9, 1)
+
+
+@pytest.mark.parametrize('last_digit', [-1e-12, 0.0, 1e-12])
+def test_a_breakpoint_added_at_a_tie_goes_to_the_low_end(last_digit):
+    """Two humps alike: which is trimmed first is not the last digit's to say."""
+    x = np.arange(9.0)
+    y = np.array([0.0, 0.0, 9.0, 0.0, 0.0, 0.0, 9.0 + last_digit, 0.0, 0.0])
+    points, _levels = fl.cover(x, y, 0.0, 3)
+    assert points[1] == 2

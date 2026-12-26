@@ -6,7 +6,7 @@
 <script lang="ts">
 	import LinLog from './LinLog.svelte';
 	import CopyImage from './CopyImage.svelte';
-	import { copyCanvas, plotBackground } from './copyImage';
+	import { copyCanvas, OVER_STAGE, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
 	 * Waterfall view, drawn with three.js: every record a polyline at its own depth, colored by
@@ -62,6 +62,7 @@
 	import { SQUARE, StageCamera, isSquare, lookAtFace, pointerRay, turnView } from './projection';
 	import { cubeFaceUnder, drawViewCube, placeCubeLetters, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
 	import { AXIS_HEX } from './pick';
+	import { segmentWords } from './segments';
 	import type { ParamValues } from '$lib/forms/params';
 	import type { Role, WaterfallView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
@@ -69,7 +70,7 @@
 	import { heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
 	import type { Region } from '$lib/protocol/types';
 	import { colormap, colormapGradient } from './colormap';
-	import { formatCount, formatNumber, formatTick, titled } from './format';
+	import { formatCount, formatNumber, formatTick, titled, counted } from './format';
 	import { ROLE_STYLES } from './roles';
 	import { MARK_ALPHA, stackedAlpha, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 	import {
@@ -85,6 +86,8 @@
 		pickedPoint,
 		recordOf,
 		segmentIndex,
+		clearBelow,
+		underBar,
 		shownLabels,
 		type ScreenLabel,
 		stageMap,
@@ -98,6 +101,8 @@
 		surfaceIndex,
 		unfraction,
 		wallTriangles,
+		zoneEdge,
+		EDGE_DASHES,
 		zoneTriangles
 	} from './waterfall';
 
@@ -118,6 +123,8 @@
 	let { view, onparams, onspan, scope, scaleOf, regions = null }: Props = $props();
 	/** The regions drawn: the caller's when it gives some, else the view's own. */
 	const shownRegions = $derived(regions ?? view.regions ?? []);
+	/** What the marked spans are, in words: nothing can be written in them here. */
+	const marked = $derived(segmentWords(shownRegions, view.x.unit ?? ''));
 	// read once: the pane is made again for each view it shows
 	const saved = untrack(() => (scope ? poses.get(scope) : undefined));
 
@@ -133,7 +140,7 @@
 	 * the 2-D plot of the same run or specification does.
 	 */
 	const MARKS = {
-		warning: { color: ZONE_COLORS.warning, opacity: ZONE_ALPHA.warning, label: 'Between alarm and abort' },
+		warning: { color: ZONE_COLORS.warning, opacity: ZONE_ALPHA.warning, label: 'Past the alarm limit' },
 		over: { color: ZONE_COLORS.over, opacity: ZONE_ALPHA.over, label: 'Past abort, above' },
 		under: { color: ZONE_COLORS.under, opacity: ZONE_ALPHA.under, label: 'Past abort, below' },
 		overHit: { color: ZONE_COLORS.over, opacity: MARK_ALPHA, label: 'Lines above the abort limit' },
@@ -141,14 +148,15 @@
 		wall: { colorVar: '--text-3', opacity: 0.14, label: 'Cone of influence' }
 	} as const;
 	const markColor = (kind: MarkKind): string => ('color' in MARKS[kind] ? (MARKS[kind] as { color: string }).color : cssVar((MARKS[kind] as { colorVar: string }).colorVar));
-	/** A tone that draws nothing: a limit line where the stage shades the zones it bounds. */
-	const HIDDEN = 99;
+	/** The limits' broken lines, as on a flat plot: how many dashes to the length of the stage, and the share of each that is drawn. */
+	const DASHES = { tolerance: [70, 0.6], abort: [170, 0.45] } as const;
 	type MarkKind = keyof typeof MARKS;
 
 	type Facing = NonNullable<WaterfallView['facing']>;
 
 	let canvasHost: HTMLDivElement;
 	let overlay: HTMLDivElement;
+	let toolbar = $state<HTMLElement>();
 
 	let logX = $state(false);
 	let logZ = $state(false);
@@ -204,11 +212,8 @@
 		if (view.walls?.length) kinds.add('wall');
 		return [...kinds];
 	});
-	/** Limit lines are drawn as the zones they bound wherever the stage has zones, as on a flat plot. */
-	const zoned = $derived(!!view.zones?.length);
-	const shaded = (role: Role | undefined) => zoned && (role === 'tolerance' || role === 'abort');
 	/** The roles drawn in a color of their own, for the key. */
-	const toneRoles = $derived(TONES.filter((r) => view.roles?.includes(r) && !shaded(r)));
+	const toneRoles = $derived(TONES.filter((r) => view.roles?.includes(r)));
 
 	// three.js objects (not reactive)
 	let renderer: WebGLRenderer | null = null;
@@ -221,6 +226,8 @@
 	let geometry: BufferGeometry;
 	let curves: LineSegments | Mesh;
 	const marks = new Map<MarkKind, Mesh>();
+	/** The zones' limits as broken lines, one set a kind of zone. */
+	let edgeLines: LineSegments[] = [];
 	/** The regions' shading and edges, rebuilt on a scale change or as one is dragged. */
 	let regionFaces: Mesh | null = null;
 	let regionEdges: LineSegments | null = null;
@@ -276,6 +283,7 @@
 		uniform float uDepth;
 		uniform float uPath;
 		out float vLevel;
+		out float vAlong;
 		const vec3 S = vec3(${STAGE.x}, ${STAGE.y}, ${STAGE.z});
 		void main() {
 			float x = uXLog > 0.5 ? log2(ax) * 0.30102999566 : ax;
@@ -284,6 +292,7 @@
 			float tz = clamp((z - uZ.x) / (uZ.y - uZ.x), 0.0, 1.0);
 			float depth = uPath > 0.5 ? ay : (uDepth > 0.0 ? arec / uDepth : 0.0);
 			vLevel = tz;
+			vAlong = tx;
 			vTone = atone;
 			#ifdef PICKING
 			vId = uint(gl_VertexID) + 1u;
@@ -297,11 +306,13 @@
 		uniform sampler2D uMap;
 		uniform vec3 uTones[${TONES.length}];
 		in float vLevel;
+		in float vAlong;
 		flat in float vTone;
 		out vec4 outColor;
 		void main() {
 			int tone = int(vTone + 0.5);
-			if (tone == ${HIDDEN}) discard;
+			if (tone == ${TONES.indexOf('tolerance') + 1} && fract(vAlong * ${DASHES.tolerance[0].toFixed(1)}) > ${DASHES.tolerance[1]}) discard;
+			if (tone == ${TONES.indexOf('abort') + 1} && fract(vAlong * ${DASHES.abort[0].toFixed(1)}) > ${DASHES.abort[1]}) discard;
 			outColor = vec4(tone > 0 ? uTones[tone - 1] : texture(uMap, vec2(vLevel, 0.5)).rgb, 1.0);
 		}`;
 
@@ -309,10 +320,8 @@
 	const pickFragmentShader = /* glsl */ `
 		precision highp float;
 		flat in uint vId;
-		flat in float vTone;
 		out vec4 outColor;
 		void main() {
-			if (int(vTone + 0.5) == ${HIDDEN}) discard;
 			outColor = vec4(uvec4(vId, vId >> 8u, vId >> 16u, vId >> 24u) & 255u) / 255.0;
 		}`;
 
@@ -660,6 +669,26 @@
 		for (const z of view.zones ?? []) zoneTriangles(z, map, into(z.kind === 'warning' ? 'warning' : z.side === 'upper' ? 'over' : 'under'));
 		for (const e of view.exceed ?? []) exceedTriangles(e, map, into(e.side === 'upper' ? 'overHit' : 'underHit'));
 		for (const w of view.walls ?? []) wallTriangles(w, map, into('wall'));
+		for (const lines of edgeLines) {
+			scene.remove(lines);
+			lines.geometry.dispose();
+			(lines.material as Material).dispose();
+		}
+		edgeLines = [];
+		for (const kind of ['warning', 'over', 'under'] as const) {
+			const positions: number[] = [];
+			for (const z of view.zones ?? []) {
+				const its = z.kind === 'warning' ? 'warning' : z.side === 'upper' ? 'over' : 'under';
+				if (its === kind) zoneEdge(z, map, kind === 'warning' ? EDGE_DASHES.warning : EDGE_DASHES.abort, positions);
+			}
+			if (!positions.length) continue;
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+			const lines = new LineSegments(g, new LineBasicMaterial({ color: new Color(markColor(kind)) }));
+			lines.renderOrder = 2;
+			scene.add(lines);
+			edgeLines.push(lines);
+		}
 		for (const [kind, mesh] of marks) {
 			scene.remove(mesh);
 			mesh.geometry.dispose();
@@ -767,7 +796,7 @@
 		if (view.roles) {
 			for (let i = 0; i < tones.length; i++) {
 				const role = view.roles[records[i]];
-				tones[i] = shaded(role) ? HIDDEN : TONES.indexOf(role) + 1;
+				tones[i] = TONES.indexOf(role) + 1;
 			}
 		}
 		geometry.setAttribute('atone', new BufferAttribute(tones, 1));
@@ -822,8 +851,14 @@
 		renderer.setSize(w, h, false);
 		renderer.domElement.style.width = '100%';
 		renderer.domElement.style.height = '100%';
+		// the stage keeps its share of the pane: a pane made narrower would cut its sides
+		const before = fitDistance();
 		camera.aspect = w / h;
 		camera.updateProjectionMatrix();
+		if (controls) {
+			camera.position.sub(controls.target).multiplyScalar(fitDistance() / before).add(controls.target);
+			controls.update();
+		}
 		dirty = true;
 	}
 
@@ -843,12 +878,23 @@
 			el.style.transform = `translate(${sx}px, ${sy}px)`;
 			return { sx, sy, front: probe.z < 1 };
 		});
+		const edge = canvasHost.getBoundingClientRect().left + 4;
 		const labels = els.map((el, i): ScreenLabel => {
-			const r = el.getBoundingClientRect();
+			let r = el.getBoundingClientRect();
+			// a long record name beside the stage's near corner would be cut by the pane's edge
+			const cut = el.classList.contains('rec') ? edge - r.left : 0;
+			if (cut > 0 && points[i].sx > 0) {
+				el.style.transform = `translate(${points[i].sx + cut}px, ${points[i].sy}px)`;
+				r = el.getBoundingClientRect();
+			}
 			const thinned = el.classList.contains('rec') ? 'rec' : el.classList.contains('z') ? 'z' : null;
 			return { ...points[i], box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, thinned };
 		});
-		const shown = shownLabels(labels);
+		const under = els.findIndex((el) => el.classList.contains('under'));
+		const down = under < 0 ? 0 : clearBelow(labels[under].box, labels.filter((_, i) => els[i].classList.contains('x')).map((l) => l.box));
+		if (down) els[under].style.transform = `translate(${points[under].sx}px, ${points[under].sy + down}px)`;
+		const bar = toolbar?.getBoundingClientRect();
+		const shown = shownLabels(labels).map((on, i) => on && !(bar && underBar(labels[i].box, bar)));
 		els.forEach((el, i) => (el.style.visibility = shown[i] ? 'visible' : 'hidden'));
 	}
 
@@ -1021,8 +1067,8 @@
 		const drawer = renderer;
 		if (!drawer) return null;
 		const pane = drawer.domElement.closest('[data-testid="view-waterfall"]');
-		// the tick labels, titles, color legend and key are page elements over the canvas: drawn into the copy too
-		const over = pane ? { roots: [...pane.querySelectorAll('.overlay, .note, .legend, .key')], within: pane } : undefined;
+		// the tick labels, titles, color legend, key and what the marked spans are, are page elements over the canvas: drawn into the copy too
+		const over = pane ? { roots: [...pane.querySelectorAll(OVER_STAGE)], within: pane } : undefined;
 		return copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 	}
 </script>
@@ -1033,9 +1079,10 @@
 	data-testid="view-waterfall"
 	tabindex="0"
 	role="group"
-	aria-label="{view.title}. {recordCount} records. R resets the view, a click on a face of the cube looks straight at it, X and L switch the abscissa and the level between linear and log."
+	aria-label="{view.title}. {counted(recordCount, 'record')}. R resets the view, a click on a face of the cube looks straight at it, X and L switch the abscissa and the level between linear and log."
 	onkeydown={onKey}
 >
+	<div class="stage">
 	<!-- svelte-ignore a11y_no_static_element_interactions (hovering only reads; the keyboard has the view's own keys) -->
 	<div
 		class="canvas"
@@ -1082,10 +1129,10 @@
 			{/each}
 		{/if}
 		{#each shownRegions as r, i (i)}
-			<!-- a frame with its window, and a span with handles, say what they are by how they are drawn -->
-			{#if r.label && !r.window && !r.drag}<span class="tick region" data-at="{((fraction(r.x0, xRange, logX) + fraction(r.x1, xRange, logX)) / 2) * STAGE.x},{STAGE.y},{STAGE.z * 1.04}">{r.label}</span>{/if}
+			<!-- a frame with its window, and a span with handles, say what they are by how they are drawn; segments, of which there can be many, are listed over the stage -->
+			{#if r.label && !r.window && !r.drag && !(r.kind === 'segment' && marked.length)}<span class="tick region" data-at="{((fraction(r.x0, xRange, logX) + fraction(r.x1, xRange, logX)) / 2) * STAGE.x},{STAGE.y},{STAGE.z * 1.04}">{r.label}</span>{/if}
 		{/each}
-		<span class="title" data-at="{STAGE.x / 2},-0.11,0">{titled(view.x.label, view.x.unit)}</span>
+		<span class="title under" data-at="{STAGE.x / 2},-0.11,0">{titled(view.x.label, view.x.unit)}</span>
 	</div>
 
 	{#if dragCount}
@@ -1097,7 +1144,7 @@
 	{/if}
 
 	<div class="top">
-		<div class="toolbar" role="toolbar" aria-label="Waterfall display">
+		<div class="toolbar" bind:this={toolbar} role="toolbar" aria-label="Waterfall display">
 			{#if view.quantities && onparams}
 				<div class="aq-seg sm" role="radiogroup" aria-label="Quantity">
 					<span class="lbl">Quantity</span>
@@ -1107,7 +1154,7 @@
 							data-testid="waterfall-quantity"
 							aria-checked={q.value === view.quantity}
 							onclick={() => q.value !== view.quantity && onparams({ quantity: q.value, page: 1 })}
-							title="{formatCount(q.records)} records">{q.label}</button
+							title="{counted(q.records, 'record')}">{q.label}</button
 						>
 					{/each}
 				</div>
@@ -1117,7 +1164,15 @@
 			<button class="btn ghost sm" data-testid="waterfall-view-all" onclick={resetView} title="Show the whole view as it opened (R)">View All</button>
 			<CopyImage copy={copyImage} testid="waterfall-copy-image" what="3-D view" />
 		</div>
-		{#if view.note}<div class="note">{view.note}</div>{/if}
+		{#if marked.length === 1}
+			<p class="marked" data-testid="waterfall-marked">{marked[0]}</p>
+		{:else if marked.length}
+			<details class="marked" data-testid="waterfall-marked">
+				<summary>{marked.length} findings marked</summary>
+				<ul>{#each marked as words, i (i)}<li>{words}</li>{/each}</ul>
+			</details>
+		{/if}
+		{#if view.note}<div class="note">{onparams ? view.note : view.note.replace(/ Choose (it|one) under Quantity\.$/, '')}</div>{/if}
 	</div>
 
 	<div class="bottom">
@@ -1128,16 +1183,6 @@
 				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
 			</div>
 		</div>
-		{#if markKinds.length || toneRoles.length}
-			<ul class="key" aria-label="Key" data-testid="waterfall-key">
-				{#each toneRoles as role (role)}
-					<li><span class="line" style:background="var({ROLE_STYLES[role].colorVar})"></span>{role === 'reference' ? 'Reference' : role === 'tolerance' ? 'Alarm limits' : role === 'abort' ? 'Abort limits' : role}</li>
-				{/each}
-				{#each markKinds as kind (kind)}
-					<li><span class="swatch" style:background={markColor(kind)} style:opacity={Math.max(0.45, MARKS[kind].opacity)}></span>{MARKS[kind].label}</li>
-				{/each}
-			</ul>
-		{/if}
 		<div class="corner">
 			<svg class="triad" bind:this={triad} viewBox="0 0 48 48" width="64" height="64" aria-hidden="true" data-testid="waterfall-triad">
 				<!-- the letters and the quarter-turn arrows only: the cube and the axes' arrows are drawn into the canvas behind them (`drawViewCube`): X the abscissa, Y the records, Z the level -->
@@ -1153,18 +1198,58 @@
 				{/if}
 			</svg>
 		<div class="stats num" aria-live="off">
-			{#if view.page}<span data-testid="waterfall-page">Page {view.page.number} of {view.page.count}, {formatCount(view.page.records)} records</span>{/if}
+			{#if view.page}<span data-testid="waterfall-page">Page {view.page.number} of {view.page.count}, {counted(view.page.records, 'record')}</span>{/if}
 			{#if view.stations && !view.surface}<span>{formatCount(stationCount)} stations</span>{/if}
-			<span>{formatCount(recordCount)} records</span>
-			<span>{formatCount(pointCount)} points</span>
+			<span>{counted(recordCount, 'record')}</span>
+			<span>{counted(pointCount, 'point')}</span>
 		</div>
 		</div>
 	</div>
+	</div>
+	<!-- under the stage and not over it: several names wrap, and would lie on the axes -->
+	{#if markKinds.length || toneRoles.length}
+		<ul class="key" aria-label="Key" data-testid="waterfall-key">
+			{#each toneRoles as role (role)}
+				<li><span class="line {role}" style:border-color="var({ROLE_STYLES[role].colorVar})"></span>{role === 'reference' ? 'Reference' : role === 'tolerance' ? 'Alarm limits, dashed' : role === 'abort' ? 'Abort limits, dotted' : role}</li>
+			{/each}
+			<!-- the limits the zones start at, which the view sends only as the zones' edges -->
+			{#if view.zones?.some((z) => z.kind === 'warning') && !toneRoles.includes('tolerance')}
+				<li><span class="line tolerance" style:border-color={ZONE_COLORS.warning}></span>Alarm limits, dashed</li>
+			{/if}
+			{#if view.zones?.some((z) => z.kind !== 'warning') && !toneRoles.includes('abort')}
+				<li><span class="line abort" style:border-color={ZONE_COLORS.over}></span>Abort limits, dotted</li>
+			{/if}
+			{#each markKinds as kind (kind)}
+				<li><span class="swatch" style:background={markColor(kind)} style:opacity={Math.max(0.45, MARKS[kind].opacity)}></span>{MARKS[kind].label}</li>
+			{/each}
+		</ul>
+	{/if}
 </div>
 
 <style>
+	.marked {
+		pointer-events: auto;
+		min-width: 0;
+		max-width: 62%;
+		margin: 0 0 0 auto;
+		max-height: 180px;
+		overflow: auto;
+		padding: 4px 8px;
+		font-size: var(--text-xs, 11px);
+		color: var(--text-2);
+		background: var(--bg-plot);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-sm);
+	}
+	.marked ul {
+		margin: 4px 0 0;
+		padding: 0;
+		list-style: none;
+	}
 	.waterfall {
 		position: relative;
+		display: flex;
+		flex-direction: column;
 		height: 100%;
 		min-height: 320px;
 		background:
@@ -1173,6 +1258,12 @@
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-md);
 		overflow: hidden;
+	}
+
+	.stage {
+		position: relative;
+		flex: 1 1 0;
+		min-height: 0;
 	}
 
 	.waterfall:focus-visible {
@@ -1343,7 +1434,8 @@
 		flex-wrap: wrap;
 		gap: 2px var(--sp-3);
 		margin: 0;
-		padding: 0;
+		padding: var(--sp-2) var(--sp-3);
+		border-top: 1px solid var(--line-1);
 		list-style: none;
 		font-size: var(--text-2xs);
 		color: var(--text-2);
@@ -1356,8 +1448,16 @@
 	}
 
 	.key .line {
-		width: 14px;
-		height: 2px;
+		width: 18px;
+		border-top: 2px solid;
+	}
+
+	.key .line.tolerance {
+		border-top-style: dashed;
+	}
+
+	.key .line.abort {
+		border-top-style: dotted;
 	}
 
 	.key .swatch {

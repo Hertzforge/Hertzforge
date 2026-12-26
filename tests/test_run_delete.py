@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 
 import pytest
 import run_folders as rf
@@ -274,3 +275,20 @@ def test_a_run_whose_file_is_mapped_is_not_deleted(tmp_path, monkeypatch):
     del project
     gc.collect()
     assert run_files.request('runs.delete', {'folder': folder}, [])['deleted'] is True
+
+
+def test_a_file_open_under_another_spelling_of_its_name_refuses_the_delete(tmp_path):
+    """Where the disk takes two spellings for one file, either says that the run is open."""
+    root = tmp_path / 'Data é'
+    folder, project_file = _converted(root, 'Résumé Run')
+    before = _files(folder)
+    others = {project_file.replace(folder, str(root / name)) for name in (
+        'RÉSUMÉ RUN', 'résumé run', unicodedata.normalize('NFD', 'Résumé Run'))}
+    held = [path for path in others if os.path.exists(path)]
+    if not held:
+        pytest.skip('this disk tells every spelling apart')
+    for path in held:
+        said = _refused('open', folder, root, [path])
+        assert 'open another project first' in said
+        _refused('open', folder, root, [os.path.dirname(path)])
+    assert _files(folder) == before

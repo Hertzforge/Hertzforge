@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markerIndices, minorSplits, panBy, translucent, zoomAbout } from './paneOptions';
+import { markerIndices, minorSplits, plotKey, panBy, translucent, zoomAbout } from './paneOptions';
 import { DASH_STYLES, ROLE_STYLES, TRACE_COLORS, traceColor } from './roles';
 
 describe('minor grid lines', () => {
@@ -68,6 +68,8 @@ describe('marker places', () => {
 	});
 
 	it('skips missing values', () => {
+		// a line shorter than its offset has one all the same
+		expect(markerIndices([null, 1], (i) => i, 50, 20)).toEqual([1]);
 		expect(markerIndices([null, 1, Number.NaN, 2, 3], (i) => i * 100, 50)).toEqual([1, 3, 4]);
 	});
 });
@@ -84,11 +86,31 @@ describe('the colours a line may be given', () => {
 	it('gives every pattern offered its own line, and only solid none', () => {
 		expect(DASH_STYLES.solid.dash).toEqual([]);
 		expect(DASH_STYLES.dashed.dash).toEqual(ROLE_STYLES.reference.dash);
+		expect(DASH_STYLES.dotted.dash).toEqual(ROLE_STYLES.abort.dash);
+		// a pattern of its own: the four a person may choose are four
+		expect(new Set(Object.values(DASH_STYLES).map((d) => d.dash.join())).size).toBe(Object.keys(DASH_STYLES).length);
 		const lines = Object.values(DASH_STYLES).map((s) => s.dash.join(' '));
 		expect(new Set(lines).size).toBe(lines.length);
 		expect(Object.entries(DASH_STYLES).filter(([, s]) => !s.dash.length).map(([name]) => name)).toEqual(['solid']);
 		// a line of the service's own pattern may be on the same plot: the limit's is not one of these
 		expect(lines).not.toContain(ROLE_STYLES.limit.dash.join(' '));
+	});
+});
+
+describe('the keys of a plot', () => {
+	const press = (key: string, more: Partial<KeyboardEvent> = {}) => plotKey({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...more });
+	it('move the reading, zoom, pan and view all', () => {
+		expect(press('ArrowRight')).toEqual({ read: 1, far: false });
+		expect(press('ArrowLeft', { altKey: true })).toEqual({ read: -1, far: true });
+		expect(press('ArrowLeft', { shiftKey: true })).toEqual({ pan: -1, axis: 'x' });
+		expect(press('=', { code: 'Equal' })).toEqual({ zoom: 'in', axis: 'x' });
+		expect(press('_', { code: 'Minus', shiftKey: true })).toEqual({ zoom: 'out', axis: 'y' });
+		expect(press('0')).toEqual({ all: true });
+	});
+	it('leave the browser and the page theirs', () => {
+		for (const key of ['Tab', 'a', 'ArrowDown', 'PageDown']) expect(press(key)).toBeNull();
+		expect(press('=', { metaKey: true })).toBeNull();
+		expect(press('0', { ctrlKey: true })).toBeNull();
 	});
 });
 

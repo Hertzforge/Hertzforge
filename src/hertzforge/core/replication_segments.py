@@ -100,6 +100,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ..units import signed
+from .ranges import low_to_high
+from .wording import count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, TimeHistory
@@ -226,8 +228,8 @@ class SegmentCheck:
         if not self.judged:
             return f'{self.reading}: nothing to judge'
         span = (f'{signed(self.low, self.unit, places=2)}' if self.judged == 1
-                else f'{signed(self.low, self.unit, places=2)} to '
-                     f'{signed(self.high, self.unit, places=2)}')
+                else str(low_to_high(signed(self.low, self.unit, places=2),
+                                     signed(self.high, self.unit, places=2))))
         text = f'{self.reading} {span} ({band_text(self.tolerance, self.unit)})'
         if self.judged > 1:
             text += f', {self.outside} of {self.judged} outside'
@@ -265,7 +267,7 @@ class SegmentResult:
         seg = self.segment
         verdict = {True: 'passes', False: 'fails', None: 'not judged'}[
             self.passed]
-        text = (f'{self.label} ({seg.kind}, {seg.start:g} to {seg.end:g} s): '
+        text = (f'{self.label} ({seg.kind}, {low_to_high(seg.start, seg.end):g} s): '
                 f'{verdict}')
         failed = [check.reading for check in self.checks
                   if check.passed is False]
@@ -319,14 +321,14 @@ class SegmentedReplication:
         judged = len(self.segments) - len(unjudged)
         if failed:
             names = ', '.join(result.label for result in failed)
-            text = (f'{head}; {len(failed)} of {judged} segments fail '
+            text = (f'{head}; {len(failed)} of {count_of(judged, "segment")} fail '
                     f'({names})')
         elif not judged:
             text = f'{head}; not judged'
         elif not unjudged:
-            return f'{head}; all {judged} segments pass'
+            return f'{head}; all {count_of(judged, "segment")} pass'
         else:
-            text = f'{head}; {judged} of {len(self.segments)} segments pass'
+            text = f'{head}; {judged} of {count_of(len(self.segments), "segment")} pass'
         if unjudged and judged:
             names = ', '.join(result.label for result in unjudged)
             text += f', {len(unjudged)} not judged ({names})'
@@ -355,8 +357,8 @@ def _band(name: str, band: Any) -> tuple[float, float]:
         raise ValueError(f'the {name} tolerance is (below, above), '
                          f'not {band!r}') from None
     if not below < above:
-        raise ValueError(f'the {name} tolerance runs from {below:g} to '
-                         f'{above:g}, which is not a band')
+        raise ValueError(f'the {name} tolerance runs from '
+                         f'{below:g} to {above:g}, which is not a band')
     return below, above
 
 
@@ -599,8 +601,8 @@ def as_segments(marks: Sequence[Any]) -> list[Segment]:
             raise ValueError(f'{segment.kind!r} is not a kind of segment; '
                              'the kinds are ' + ', '.join(SEGMENT_KINDS))
         if not segment.end > segment.start:
-            raise ValueError(f'a segment from {segment.start:g} to '
-                             f'{segment.end:g} s does not end after it '
+            raise ValueError(f'a segment from '
+                             f'{segment.start:g} to {segment.end:g} s does not end after it '
                              'starts')
         out.append(segment)
     return out
@@ -701,7 +703,7 @@ def judge_segments(reference: ArrayLike, control: ArrayLike,
     r = np.asarray(np.real(reference), dtype=float).ravel()
     c = np.asarray(np.real(control), dtype=float).ravel()
     if r.size != c.size:
-        raise ValueError(f'the reference has {r.size} samples and the '
+        raise ValueError(f'the reference has {count_of(r.size, "sample")} and the '
                          f'control {c.size}; align them first')
     # a NaN would be dropped from a ratio as if it were not there, and
     # a run with a dead half would pass on the half that is
@@ -709,8 +711,8 @@ def judge_segments(reference: ArrayLike, control: ArrayLike,
     for name, x in (('reference', r), ('control', c)):
         bad = int(np.sum(~np.isfinite(x)))
         if bad:
-            raise ValueError(f'the {name} holds {bad} samples that are '
-                             'not numbers')
+            raise ValueError(f'the {name} holds {count_of(bad, "sample")} that '
+                             f'{"is not a number" if bad == 1 else "are not numbers"}')
     rate = float(sample_rate)
     marks = as_segments(segments)
     settings = {
@@ -748,12 +750,13 @@ def judge_segments(reference: ArrayLike, control: ArrayLike,
         first = round(segment.start * rate)
         stop = round(segment.end * rate)
         if first < 0 or stop > r.size:
-            raise ValueError(f'{label} runs {segment.start:g} to '
-                             f'{segment.end:g} s, outside the record\'s '
+            raise ValueError(f'{label} runs '
+                             f'{segment.start:g} to {segment.end:g} s, outside the '
+                             f'record\'s '
                              f'{r.size / rate:g} s')
         n = stop - first
         if n < 8:
-            raise ValueError(f'{label} holds {n} samples, too few to judge')
+            raise ValueError(f'{label} holds {count_of(n, "sample")}, too few to judge')
         rs, cs = r[first:stop], c[first:stop]
         weights = tapered_cosine(n, settings['taper_percent'])
         rw, cw = rs * weights, cs * weights

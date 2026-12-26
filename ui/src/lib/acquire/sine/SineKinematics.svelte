@@ -4,6 +4,7 @@
 	 * and displacement over the test's band, where it changes quantity, and, when a shaker is given,
 	 * the verdict against its ratings. A computation from the profile, never a measurement.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import type { SineCrossover, SineKinematics } from '$lib/protocol/sine';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
@@ -25,8 +26,8 @@
 	{#if kinematics}
 		<dl class="nums">
 			<div><dt>Peak acceleration</dt><dd class="num" data-testid="sine-kin-accel">{formatNumber(kinematics.peak_accel_g, 4)} g pk</dd></div>
-			<div><dt>Peak velocity</dt><dd class="num" data-testid="sine-kin-velocity">{formatNumber(kinematics.peak_velocity_ips, 4)} in/s pk</dd></div>
-			<div><dt>Peak displacement</dt><dd class="num" data-testid="sine-kin-disp">{formatNumber(kinematics.peak_disp_pp_in, 4)} in pk-pk</dd></div>
+			<div><dt>Peak velocity</dt><dd class="num" data-testid="sine-kin-velocity">{readOut(kinematics.peak_velocity_ips, 'in/s pk')}</dd></div>
+			<div><dt>Peak displacement</dt><dd class="num" data-testid="sine-kin-disp">{readOut(kinematics.peak_disp_pp_in, 'in pk-pk')}</dd></div>
 		</dl>
 		<p class="verdict" data-testid="sine-kin-verdict" data-verdict={kinematics.verdict}><StatusMark status={tone} word={false} /> {kinematics.message}</p>
 	{:else}

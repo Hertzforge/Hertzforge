@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
+from .ranges import low_to_high
 from .report import PROJECT_TYPES
 from .run_log import (
     HEADER_FIELDS,
@@ -282,7 +283,7 @@ def notch_in_plan(planned: Sequence[Mapping[str, Any]] | None,
                 continue
         return True, f'inside planned notch {number}.'
     why = '; '.join(reasons) if reasons else (
-        f'{low:g} to {high:g} Hz on axis {axis or "(none)"} is in no planned '
+        f'{low_to_high(low, high):g} Hz on axis {axis or "(none)"} is in no planned '
         'notch')
     return False, why + '.' + marked
 
@@ -545,7 +546,7 @@ def project(level_db: float, *, voltage: float | None = None,
         word = {'over': 'above', 'under': 'below', 'within': 'within'}[verdict]
         checks.append(Check('drive fraction', at_full, (low, high), verdict,
                             f'{at_full:.3g} of the range at full level, {word} '
-                            f'{named} {low:.3g} to {high:.3g}'))
+                            f'{named} {low_to_high(low, high):.3g}'))
     checks.append(_judge_peak('peak current', current, 'current', factor,
                               sigma, 'sigma', rated_current_peak,
                               'peak current rating', 'A'))
@@ -801,7 +802,7 @@ class OwedLine:
         if self.done is None:
             return f'[ ] {self.label}'
         mark = ' (after it was due)' if self.late else ''
-        return (f'[x] {self.label}: {self.done.author}, '
+        return (f'[x] {self.label}: {self.done.signed}, '
                 f'{self.done.event_time:%Y-%m-%d %H:%M}{mark}')
 
 

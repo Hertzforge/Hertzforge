@@ -7,11 +7,14 @@ model goes to the iterative solve, which checks its own memory against the
 machine's."""
 
 import inspect
+import itertools
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from hertzforge.core import fem, iterative_modes, sparse_solve
+from hertzforge.core import progress as progress_module
 from hertzforge.core.iterative_modes import (
     ITERATIVE_ACCEPT,
     ITERATIVE_RESIDUAL,
@@ -261,6 +264,10 @@ def test_the_bar_counts_the_modes_through_every_batch(unfactorable, monkeypatch)
         return rounds(self, *args)
 
     monkeypatch.setattr(iterative_modes.IterativeSolver, '_rounds', spy)
+    # by a clock on which a second passes between any two counts, every count is reported: by
+    # the machine's own, how many the last batch gives is how long it took over 0.05 s
+    monkeypatch.setattr(progress_module, 'time', SimpleNamespace(
+        monotonic=itertools.count(1.0).__next__))
 
     def progress(done, total):
         if total > 0:

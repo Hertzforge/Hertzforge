@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .calibration import EXPIRED, LAPSES, DateSpan, judge
+from .ranges import low_to_high
 from .station_record import PASSING, VERDICTS, _e, _facts, _table, load, page
 
 #: the record's file form
@@ -606,7 +607,7 @@ def certificate_html(record: Mapping[str, Any]) -> str:
             _e(_fixed(p['deviation_pct'], 2, signed=True)),
             _e(_fixed(p['deviation_db'], 3, signed=True)),
             _e(_fixed(_phase(p), 2, signed=True)),
-            _e(f'{_fixed(t["lower"], 1, signed=True)} to {_fixed(t["upper"], 1, signed=True)}')
+            _e(f'{low_to_high(*(_fixed(t[end], 1, signed=True) for end in ("lower", "upper")))}')
             if t else 'none',
             _e(_fixed(r.get('expanded_pct'), 2)),
             _e(_fixed(r.get('tur'), 1)),

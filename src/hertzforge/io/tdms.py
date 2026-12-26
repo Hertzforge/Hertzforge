@@ -42,6 +42,7 @@ from .channel_records import (
     say,
     table_of,
 )
+from .refusals import fault
 
 SUFFIX = '.tdms'
 _UNIT_KEYS = ('unit_string', 'NI_UnitDescription')
@@ -69,8 +70,7 @@ def _file(path: str, base: str) -> Any:
     try:
         return TdmsFile.read(path)
     except Exception as error:  # noqa: BLE001 - its refusals vary by fault
-        raise ValueError(f'{base} is not a readable TDMS file '
-                         f'({type(error).__name__}: {error})') from None
+        raise ValueError(f'{base} is not a readable TDMS file: {fault(error)}') from None
 
 
 def _picked(held: Sequence[Any], chosen: Sequence[str] | None) -> list[Any]:

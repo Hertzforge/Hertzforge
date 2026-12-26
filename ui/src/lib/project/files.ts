@@ -119,7 +119,7 @@ export async function chooseFiles(purpose: 'open' | 'import'): Promise<string[] 
 	const chosen = await dialog.open(
 		purpose === 'open'
 			? { title: 'Open Project', multiple: false, filters: [PROJECT_FILTER] }
-			: { title: 'Import Files', multiple: true }
+			: { title: 'Choose Files to Import', multiple: true }
 	);
 	if (chosen === null) return null;
 	return Array.isArray(chosen) ? chosen : [chosen];

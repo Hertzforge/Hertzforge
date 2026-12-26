@@ -6,6 +6,7 @@
  */
 
 import type { ShockLawFaultReason, ShockOutcome, ShockPulseRow, ShockState, ShockTrip } from '$lib/protocol/shock';
+import type { SrsTrip } from '$lib/protocol/srs';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 import { db, type LevelStatus } from '../words';
@@ -75,10 +76,17 @@ const pct = (v: number) => `${formatNumber(Math.abs(v), 2)}%`;
 /** A pulse's number on screen, from its row index. */
 export const pulseNumber = (index: number) => index + 1;
 
+/** The pulse a trip came at, numbered as its row is and as the run's message says it, and whether it was fired. */
+export function tripPulse(trip: ShockTrip | SrsTrip): string {
+	const held = trip.kind === 'law_fault' || trip.kind === 'accel' || trip.kind === 'drive_vpk' || ('predicted' in trip && trip.predicted);
+	if (!held) return String(pulseNumber(trip.pulse));
+	return trip.pulse > 0 ? `${pulseNumber(trip.pulse)}, not fired` : 'Before the first pulse';
+}
+
 /** The trip's facts as labeled values. */
 export function shockTripFacts(trip: ShockTrip): { label: string; value: string }[] {
 	const at = [
-		{ label: 'Pulse', value: trip.pulse > 0 ? String(trip.pulse) : 'Before the first pulse' },
+		{ label: 'Pulse', value: tripPulse(trip) },
 		{ label: 'Level', value: trip.at_level_db === null ? '-' : db(trip.at_level_db) }
 	];
 	const predicted = (p: boolean) => ({ label: 'Found', value: p ? 'On the prediction, before the pulse fired' : 'On the measured pulse' });
@@ -168,7 +176,7 @@ export function shockLevelStatus(s: ShockState | null): LevelStatus {
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the pulse exceeds the shaker's ratings", tone: 'warn' };
 		case 'armed':

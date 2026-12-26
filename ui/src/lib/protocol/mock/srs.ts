@@ -739,7 +739,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 	function fire(r: Run) {
 		const v = vpkAt(r, r.levelDb);
 		if (v > r.config.limits.drive_vpk_abort) {
-			end(r, 'aborted', 'aborted', { kind: 'drive_vpk', pulse: r.rows.length + 1, at_level_db: r.levelDb, vpk: round(v), abort_vpk: r.config.limits.drive_vpk_abort, predicted: true });
+			end(r, 'aborted', 'aborted', { kind: 'drive_vpk', pulse: r.rows.length, at_level_db: r.levelDb, vpk: round(v), abort_vpk: r.config.limits.drive_vpk_abort, predicted: true });
 			return;
 		}
 		const ceiling = r.config.limits.drive_vpk_ceiling;
@@ -779,7 +779,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			displacement_pk_pk_in: round(span(disp), 4),
 			worst_err_db: round(err[worst], 2),
 			worst_band_hz: bands[worst],
-			alarm_bands: alarmBands,
+			alarm_bands: alarmBands - abortBands,
 			abort_bands: abortBands,
 			passed,
 			limited_components: limited,
@@ -821,7 +821,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		}
 		publishData(r);
 		if (abortBands > 0) {
-			end(r, 'aborted', 'aborted', { kind: 'envelope', pulse: row.index + 1, at_level_db: r.levelDb, abort_bands: abortBands, worst_band_hz: bands[worst], worst_err_db: round(err[worst], 2) });
+			end(r, 'aborted', 'aborted', { kind: 'envelope', pulse: row.index, at_level_db: r.levelDb, abort_bands: abortBands, worst_band_hz: bands[worst], worst_err_db: round(err[worst], 2) });
 			return;
 		}
 		if (!passed) r.alarm = true;
@@ -835,7 +835,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			const need = r.pulsesPer[r.rung] ?? 1;
 			const done = onPass ? r.passedAtLevel >= need : r.firedAtLevel >= need;
 			if (onPass && !done && r.firedAtLevel >= maxPer) {
-				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index + 1, at_level_db: r.levelDb, limit: 'per_level', pulses: r.firedAtLevel });
+				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index, at_level_db: r.levelDb, limit: 'per_level', pulses: r.firedAtLevel });
 				return;
 			}
 			if (done) {
@@ -850,7 +850,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				addLog('level', `level ${r.levelDb} dB`);
 			}
 		} else if (onPass && r.failsInRow >= maxPer) {
-			end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index + 1, at_level_db: r.levelDb, limit: 'per_level', pulses: r.failsInRow });
+			end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index, at_level_db: r.levelDb, limit: 'per_level', pulses: r.failsInRow });
 			return;
 		}
 		r.nextAt = r.t + r.derived.spacing_s;

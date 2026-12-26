@@ -45,6 +45,11 @@ export function formatCount(n: number): string {
 	return Math.round(n).toLocaleString('en-US');
 }
 
+/** A count with its noun, singular for one: `1 record`, `4,096 points`. */
+export function counted(n: number, one: string, many = `${one}s`): string {
+	return `${formatCount(n)} ${Math.round(n) === 1 ? one : many}`;
+}
+
 export function withUnit(text: string, unit: string | null | undefined): string {
 	return unit ? `${text} ${unit}` : text;
 }

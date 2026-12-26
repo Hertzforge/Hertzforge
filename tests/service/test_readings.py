@@ -3,6 +3,7 @@ and a channel's statistics in the time domain, each judged."""
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -69,7 +70,14 @@ def test_a_psd_with_no_history_is_refused_in_the_cores_words(project):
     project.add('Imported', Psd(np.arange(1.0, 6.0), np.ones((1, 5)), response_dof='1Z+'))
     with pytest.raises(ProtocolError) as error:
         run(project, 'project.rms_check', spectrum='Imported')
-    assert error.value.code == 'refused'
+    assert error.value.code == 'refused' and error.value.detail == {'param': 'history'}
+    # and the field it is stated in is there
+    project.compute_psds('Time History')
+    computed = next(name for name, obj in project.items()
+                    if type(obj).__name__ == 'Psd' and name != 'Imported')
+    project.add('Read', copy.deepcopy(project[computed]))
+    (view,) = run(project, 'project.rms_check', spectrum='Read', history='Time History')
+    assert rows(view)['Verdict']
 
 
 def test_a_channels_statistics_are_judged_against_their_bands(project, validate):

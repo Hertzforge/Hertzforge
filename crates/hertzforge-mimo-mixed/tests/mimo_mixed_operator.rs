@@ -346,3 +346,41 @@ fn mimo_mixed_an_override_does_not_pass_the_budget_forecast() {
     assert_ne!(svc.state(), MimoMixedState::Running);
     assert!(svc.drive_is_zero());
 }
+
+/// Requirement: a floor that would start outside its abort lines is said at
+/// the review, naming the control the first loop then aborts on; a floor of
+/// one level is not. The first drive is held within the change caps of the
+/// identification's, so a control far quieter than the rest over part of the
+/// band starts too high there.
+#[test]
+fn mimo_mixed_a_floor_that_starts_outside_its_abort_lines_is_said_at_the_review() {
+    let review = |cfg| {
+        let mut svc = service_unhurried(S, cfg);
+        svc.arm().expect("arm");
+        svc.identify().expect("identify");
+        assert!(svc.coherence_gate().expect("gate"));
+        svc
+    };
+    let mut cfg = one_tone(3.0);
+    assert_eq!(review(cfg.clone()).start_outside(), Vec::new());
+
+    let (n, lines) = (cfg.n(), cfg.reference.sdm.lines());
+    let mut factors = vec![1.0; n * lines];
+    let from = (cfg.reference.band.0 + cfg.reference.band.1) / 2;
+    for l in from..lines {
+        factors[l * n + 1] = 1e-3;
+    }
+    cfg.reference
+        .sdm
+        .diagonal_congruence(&factors)
+        .expect("factors");
+    let mut svc = review(cfg);
+    let said = svc.start_outside();
+    println!("{said:?}");
+    assert_eq!(said.iter().map(|x| x.control).collect::<Vec<_>>(), [1]);
+    assert!(said[0].worst_db > 12.0 && said[0].lines >= 10, "{said:?}");
+    svc.proceed().expect("proceed");
+    assert!(!run_to(&mut svc, 60.0));
+    let end = svc.end().expect("an end");
+    assert_eq!((end.name, end.control), ("floor_envelope", Some(1)));
+}

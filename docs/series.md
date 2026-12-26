@@ -37,7 +37,7 @@ The runner takes one JSON object, `hertzforge-series-run/1`:
 | Member | Content |
 |---|---|
 | `name` | The series' name |
-| `series` | The test series as the Specify workspace writes it (`hertzforge-test-series/1`), whole |
+| `series` | The test series, whole, in the form `hertzforge-test-series/1`; the Specify workspace now writes `hertzforge-test-series/2` |
 | `policy` | The tailoring policy (`hertzforge-tailoring-policy/2`), whole |
 | `source` | `SIM` |
 | `design`, `unit` | The article's design and the unit's serial number |

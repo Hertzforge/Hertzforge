@@ -33,6 +33,8 @@ from hertzforge.core.data import (
     Srs,
     TimeHistory,
 )
+from hertzforge.core.ranges import hertz
+from hertzforge.core.wording import count_of
 
 DENSITY = 'acceleration**2/frequency'
 
@@ -235,11 +237,11 @@ def test_kinds_q_and_cross_spectra_are_refused():
     with pytest.raises(ValueError, match='no record 0'):
         fl.gather(psd, [-1])
     # the range is checked before a refusal names the record
-    with pytest.raises(ValueError, match='^Specification has 1 records; no record 6$'):
+    with pytest.raises(ValueError, match='^Specification has 1 record; no record 6$'):
         fl.gather(spec, [5])
-    with pytest.raises(ValueError, match='^Specification has 1 records; no record 0$'):
+    with pytest.raises(ValueError, match='^Specification has 1 record; no record 0$'):
         fl.gather(spec, [-1])
-    with pytest.raises(ValueError, match='^TimeHistory has 1 records; no record 0$'):
+    with pytest.raises(ValueError, match='^TimeHistory has 1 record; no record 0$'):
         fl.gather(history, [-1])
     with pytest.raises(TypeError, match=r'^ndarray object is not a PSD or an SRS; a field limit'):
         fl.gather([(np.ones(3), 0)])
@@ -473,9 +475,9 @@ def test_what_a_limit_cannot_be_asked_is_refused():
 
 
 def test_a_count_takes_its_plural():
-    assert fl._count(1, 'line') == '1 line'
-    assert fl._count(0, 'line') == '0 lines'
-    assert fl._count(2, 'record') == '2 records'
+    assert count_of(1, 'line') == '1 line'
+    assert count_of(0, 'line') == '0 lines'
+    assert count_of(2, 'record') == '2 records'
 
 
 def test_the_limit_describes_itself():
@@ -541,7 +543,7 @@ def test_the_breakpoints_allowed_stop_the_fit_and_it_says_where():
     over = 10 * np.log10(fit.at(f) / limit.levels)
     assert over.min() >= -1e-9
     worst = f[int(np.argmax(over))]
-    assert any(f'over the limit at {worst:g} Hz' in note for note in fit.notes)
+    assert any(f'over the limit at {hertz(worst)}' in note for note in fit.notes)
 
 
 def test_a_peak_on_the_first_and_last_lines_is_covered():
@@ -634,7 +636,7 @@ def test_conserving_the_rms_lowers_the_cover_to_the_limits_area():
     under = 10 * np.log10(limit.levels / keep.at(f))
     assert keep.below == int(np.sum(under > 1e-9)) > 0
     assert keep.deepest_db == pytest.approx(under.max())
-    assert f'{fl._count(keep.below, "line")} under the limit' in \
+    assert f'{count_of(keep.below, "line")} under the limit' in \
         keep.describe()
     assert exceed.below == 0 and exceed.deepest_db == 0.0
     assert 'of area added' in exceed.describe()
@@ -818,3 +820,45 @@ def test_the_guides_example_reads_as_the_guide_prints_it():
         fl.field_limit(fit.limit.fieldset, 'distribution_free')
     assert fl.tolerance_factor(8, 0.95, 0.5) == pytest.approx(1.719,
                                                               abs=5e-4)
+
+
+# ---- what a level that is none is called --------------------------------------------------------
+
+
+def _levels(row):
+    f = np.array([20.0, 45.0, 100.0, 2000.0])
+    return Psd(f, [row], response_dof=['1Z+'], ordinate_dim='acceleration**2/frequency',
+               ordinate_unit='(m/s**2)**2/Hz')
+
+
+@pytest.mark.parametrize(('row', 'said', 'never'), [
+    ([-20.0] * 4, 'usually decibels', 'dead channel'),
+    ([1.0, 1.0, -3.0, 1.0], 'level of -3 at 100 Hz', 'dead'),
+    ([1.0, np.inf, 1.0, 1.0], 'infinite level at 45 Hz', 'NaN'),
+    ([1.0, np.nan, 1.0, 1.0], r'no level at 45 Hz \(NaN\)', 'infinite'),
+    ([0.0] * 4, 'zero at every line', 'decibels'),
+    ([1.0, 0.0, 1.0, 1.0], 'level of 0 at 45 Hz', 'decibels')])
+def test_a_level_that_cannot_be_is_called_what_it_is(row, said, never):
+    with pytest.raises(ValueError, match=said) as error:
+        fl.gather(_levels(row))
+    assert never not in str(error.value)
+
+
+def test_a_limit_under_the_mean_is_no_limit():
+    f = np.array([20.0, 45.0, 2000.0])
+    records = Psd(f, [[1.0] * 3, [2.0] * 3], response_dof=['1Z+'] * 2,
+                  ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
+    with pytest.raises(ValueError, match='under the mean'):
+        fl.field_limit(fl.gather(records), 'mean_k', k=-0.1)
+    at_the_mean = fl.field_limit(fl.gather(records), 'mean_k', k=0.0)
+    np.testing.assert_allclose(at_the_mean.levels, np.sqrt(2.0))
+
+
+@pytest.mark.parametrize('second', [9.0, 2.0])
+def test_two_levels_at_one_frequency_are_refused(second):
+    f = np.array([20.0, 45.0, 45.0, 200.0, 2000.0])
+    twice = Psd(f, [[1.0, 2.0, second, 1.0, 1.0]], response_dof=['1Z+'],
+                ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
+    with pytest.raises(ValueError, match=f'2 levels at one frequency, 45 Hz: 2 and {second:g}'):
+        fl.gather(twice)
+    assert fl.gather(twice, band=(100.0, 2000.0)).count == 1

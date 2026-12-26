@@ -18,7 +18,9 @@ script cannot write that file again. From schema 6 it also holds measured
 points (a geometry of type 203 elements) and an element shape set: a
 free brick's two lowest elastic modes read as strain and stress. From
 schema 7 it also holds a time comparison of two small sets of time
-responses, with its pairs and scoring window. The run
+responses, with its pairs and scoring window. From schema 10 it also holds
+a service life with one event and a specification issued from it, with
+its derivation record. The run
 log extract is
 taken from the frozen run log in `vdlog_corpus/` and stored as if the
 log sat beside the project file, so the file holds a relative path and
@@ -36,7 +38,7 @@ import numpy as np
 import hertzforge
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.channel_table import ChannelTable
-from hertzforge.core.data import Frf, TimeHistory
+from hertzforge.core.data import Frf, Psd, TimeHistory
 from hertzforge.core.fem import GroupProperties, Material, Section
 from hertzforge.core.geometry import Geometry
 from hertzforge.core.matches import MatchedModes
@@ -54,6 +56,7 @@ from hertzforge.core.sine import (
 )
 from hertzforge.io.native import (
     ELEMENT_SHAPES_SCHEMA,
+    ENVIRONMENT_SCHEMA,
     RUN_RECORD_SCHEMA,
     SCHEMA_VERSION,
     SUFFIX,
@@ -204,7 +207,37 @@ def build_project() -> hertzforge.Project:
         add_element_shapes(project)
     if SCHEMA_VERSION >= TIME_COMPARISON_SCHEMA:
         add_time_comparison(project)
+    if SCHEMA_VERSION >= ENVIRONMENT_SCHEMA:
+        add_environment(project)
     return project
+
+
+def add_environment(project: hertzforge.Project) -> None:
+    """Schema 10 is the service life and the derivation record. One event
+    with two sources, a specification derived over both and issued as
+    revision A, one of its values chosen by an agent and approved."""
+    from hertzforge.core.derivation import choice
+
+    f = np.arange(20.0, 501.0, 5.0)
+    for name, level, label in (('Flight 1', 1.0, 'HARDWARE'), ('Model 1', 2.0, 'SIM')):
+        psd = Psd(f, [level * np.ones(f.size)], response_dof=['1Z+'],
+                  ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
+        psd.source = label
+        project.add(name, psd)
+    life = project.new_environment('Environment', title='Schema exercise life')
+    project[life].add_event('Cruise', 'random', 60.0, 10, 'Bay 1')
+    project.add_source(life, 'Cruise', 'Flight 1', 'field')
+    project.add_source(life, 'Cruise', 'Model 1', 'model', 0.5, 1.5)
+    record = project.start_derivation(life, 'Cruise')
+    sources = ['Flight 1', 'Model 1']
+    made = project.derive_specification(sources, statistic='envelope', margin_db=3.0)
+    project.append_step(record, 'combine', 'project.derive_specification',
+                        {'source': sources[0], 'more': sources[1], 'statistic': 'envelope',
+                         'margin_db': 3.0},
+                        {'source': 'person', 'more': 'person', 'statistic': 'person',
+                         'margin_db': choice('agent', 'helper')}, sources, [made])
+    project[record].accept('One flight', 'A. Person', 'schema exercise')
+    project.issue_derivation(record, 'A. Person', approve_agent=True)
 
 
 def add_time_comparison(project: hertzforge.Project) -> None:

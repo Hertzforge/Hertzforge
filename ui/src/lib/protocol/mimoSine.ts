@@ -369,7 +369,8 @@ export interface MimoSineIdentificationFacts {
 	drive_vrms: number[];
 	coherence_mean: number[];
 	limit_coherence_mean: number[];
-	trusted_frac: number;
+	/** Null where the band is one tone between two lines: no line of it was judged. */
+	trusted_frac: number | null;
 	condition_max: number;
 	lag_frames: number;
 	gate_coherence: number;

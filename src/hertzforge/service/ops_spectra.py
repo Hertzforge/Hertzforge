@@ -9,30 +9,46 @@ drive points. Each reads what exists and adds nothing to the project.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core.band_cover import MEAN_SQUARE
+from hertzforge.core.derivation import being_replayed
+from hertzforge.core.ranges import hertz, low_to_high
+from hertzforge.core.wording import NOT_WHERE_NO_GAUGE, agreeing, count_of, few_said, joined
+
 from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .op_progress import hook
+from .op_progress import Passed, hook
+from .ops_environment import INSIDE, step_of
 from .ops_project import COMPONENT, picked_records, picks_param
 from .ops_sine_shock import _record
 from .ops_specify import (
+    BAND_RULE,
+    BAND_RULE_TITLE,
     BREAKPOINTS,
     CONFIDENCE,
     COVERAGE,
+    FROM,
+    KEEP,
     MARGIN,
     OVERSHOOT,
     RMS,
     SIGMA,
     STATISTIC,
+    TO,
     K,
+    counted,
+    drawn_sources,
     limit_settings,
+    looked_at,
 )
 from .parsing import parse_optional_picks
-from .protocol import core_refusals, refused
+from .protocol import core_refusals, of_param, refused
+from .same_record import counted_once
 from .waterfalls import unit_text
 
 PSD = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
@@ -401,7 +417,7 @@ def rigid_body_residual(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Conditioning', condition if np.isfinite(condition) else 'infinite',
                   '' if np.isfinite(condition) else None,
                   'info' if condition <= MAX_CONDITION else 'warn'),
-            v.row('Singular values', f'{singular[0]:.3g} to {singular[-1]:.3g}', None, 'info'),
+            v.row('Singular values', f'{low_to_high(singular[0], singular[-1]):.3g}', None, 'info'),
             v.row('Length scale', float(t.length_scale), 'm', 'info')]
     if np.isfinite(reading.overall):
         holds = reading.holds_to
@@ -416,7 +432,8 @@ def rigid_body_residual(project: Any, params: dict[str, Any]) -> list[dict]:
     if worst is not None:
         share = reading.channel_fractions[reading.channels.index(worst)]
         rows.append(v.row('Worst channel', f'{worst}, {share:.1%}', None, 'info'))
-    notes = []
+    # the transformation carries the motion to points that hold no gauge
+    notes = [NOT_WHERE_NO_GAUGE]
     if not condition <= MAX_CONDITION:
         notes.append(f'the conditioning is past {MAX_CONDITION:g}: an error at the channels '
                      'reaches the motions that many times larger, and building the '
@@ -438,12 +455,31 @@ def rigid_body_residual(project: Any, params: dict[str, Any]) -> list[dict]:
                             x[keep][[0, -1]], [reading.threshold] * 2)]
     holds = reading.holds_to
     if holds is not None and holds > 0.0 and not reading.holds_throughout:
-        share_lines.append(v.series(f'holds to {holds:.4g} Hz', 'reference', [holds, holds],
+        share_lines.append(v.series(f'holds to {hertz(holds)}', 'reference', [holds, holds],
                                     [0.0, 1.0]))
     share = v.spectrum('Residual share', LOG_FREQUENCY, v.axis('Residual share', None,
                                                                'linear'),
                        share_lines, link='frequency')
     return [spectra, share, v.reading(f'Rigid-Body Residual of {name}', rows)]
+
+
+def _one_control(data: Any, name: str, records: Sequence[int]) -> None:
+    """Refuse records at several controls where the limit is added to be shaped: it is over records
+    of one. A step made before that was refused is made again as it was, with no limit added. Cross
+    spectra are at no one control, and the limit itself refuses them."""
+    to = data.reference_dof
+    if to is not None and any(str(to[k]) not in ('', str(data.response_dof[k])) for k in records):
+        return
+    at: dict[str, list[str]] = {}
+    for record in records:
+        at.setdefault(str(data.response_dof[record]), []).append(str(record + 1))
+    if len(at) < 2 or being_replayed() is not None:
+        return
+    said = [f'{"records" if len(those) > 1 else "record"} {few_said(those, 12)} '
+            f'{"are" if len(those) > 1 else "is"} {dof}' for dof, those in at.items()]
+    raise refused(f'A limit to be shaped is for one control, and {name} has {len(at)}: '
+                  f'{few_said(said, 6, "; ")}. Run Field Limit once for each, with its records under "Records"',
+                  detail=of_param('records'))
 
 
 def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -452,12 +488,36 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.field_limit`), drawn with the set, the mean in decibels and
     the envelope raised by the margin, and read out. Nothing is added: Derive Specification
     writes the specification shown. The records are one quantity: blank,
-    the largest group of the source's records."""
+    the largest group of the source's records. Without `keep` it is no step of a derivation, and
+    what each count of breakpoints costs is listed, alone where none is given."""
+    from hertzforge.core.profile_shape import overshoot
     from hertzforge.drawing.plot import as_power_law
     from hertzforge.drawing.viz.waterfall import waterfall_group
 
+    from .made_names import after
     from .ops_project import chosen_records
+    from .ops_specify_random import (
+        FITTED,
+        MOST_OVERSHOOT_DB,
+        _added,
+        _as_psd,
+        _band,
+        costs_listed,
+        fitting_said,
+        one_alone,
+        own_preset,
+        past_overshoot,
+        put_findings,
+        source_terms,
+        statistic_preset,
+        uncounted,
+    )
+    from .stated_terms import applied
 
+    count_said = ''
+    if params[KEEP.name]:
+        params, count_said = counted(params)
+    params, looking = looked_at(params)
     name = params['source']
     data = project[name]
     named = (chosen_records(params['records'], data.num_records)
@@ -465,8 +525,28 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     records, _left = waterfall_group(data, named)
     if not records:
         raise refused(f'{name} has no records to take a limit over')
+    adds = bool(params.get('derivation')) and type(data).__name__ == 'Psd' and not looking
+    if adds:
+        _one_control(data, name, records)
+    params, own = one_alone(params, len(records))
+    terms = source_terms(project, {**params, 'weights': '', 'adders': ''}, [name],
+                         params['statistic'] in ('envelope', 'distribution_free'))
+    band = _band(project, params, [name])
+    if looking and params['max_breakpoints'] is None:
+        with core_refusals():
+            limit = project.source_limit(name, records, band=band, **terms.settings(), **{
+                key: value for key, value in limit_settings(params).items() if key not in FITTED})
+        lines, on = drawn_sources(project, [(name, records)])
+        lines.append(v.drawable(limit.describe(), 'limit', limit.frequencies, limit.levels, True))
+        return uncounted(project, limit, params, limit.describe(), lines, on, 'Field Limit',
+                         [*own, *terms.notes])
     with core_refusals():
-        fit = project.field_limit(name, records, **limit_settings(params), progress=hook())
+        bar = Passed(2)
+        fit = project.field_limit(name, records, band=band, **limit_settings(params),
+                                  **terms.settings(), progress=bar.within)
+        bar.at(1)
+        past = past_overshoot(fit.limit, params, name, bar.within, fit)
+        bar.at(2)
     limit = fit.limit
     fieldset = limit.fieldset
     margin = params['margin_db']
@@ -483,17 +563,52 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     rows += [v.row('Breakpoints', f'{fit.breakpoints}' + ('' if fit.met else ', the most'),
                    None, 'info' if fit.met else 'warn'),
              v.row('Most over limit', float(fit.overshoot_db), 'dB', 'info')]
+    steep = []
+    if fit.overshoot_db > MOST_OVERSHOOT_DB:
+        f, over = np.asarray(limit.frequencies, float), overshoot(
+            fit, params['max_overshoot_db'])
+        worst = float(over.frequencies[int(np.nanargmax(over.db))])
+        steep = [(f'The profile stands furthest over the limit at {hertz(worst)}, where the levels '
+                  'fall away. If only the roll-off of a filter is there, state the band the '
+                  f'limit is for under "{FROM.called}" and '
+                  f'"{TO.called}": it is over {hertz(f[0], f[-1])} now.')]
+        rows += v.notes(steep, 'warn')
     if limit.kind == 'psd':
         rms_unit = unit_text(fieldset.dim.partition('**')[0])
         rows += [v.row('Limit rms', float(fit.limit_rms), rms_unit, 'info'),
                  v.row('Envelope rms', float(fit.envelope_rms), rms_unit, 'info'),
                  v.row('Area added', f'{fit.added_db:+.2f} dB' if fit.rule == 'exceed'
-                       else f'kept; {fit.below} lines under', None, 'info')]
+                       else f'kept; {fit.below} '
+                       + ('bands' if fit.band_rule == MEAN_SQUARE else 'lines') + ' under',
+                       None, 'info')]
+        if fit.band_rule is not None:
+            rows.append(v.row('Held by', BAND_RULE_TITLE[fit.band_rule], None, 'info'))
     if margin:
         rows.append(v.row('Margin', float(margin), 'dB', 'info'))
+    with step_of(project, 'project.field_limit', params.unsent('derivation') if looking else params,
+                 'combine', {'source': [name]}) as step:
+        step.note = joined([f'{limit.describe()}; {fit.describe()}', *own, count_said])
+        if params.get('derivation'):
+            step.presets.append(statistic_preset(limit))
+            if fit.band_rule is not None:
+                step.presets.append(own_preset('Limit of bands', {'band_rule': fit.band_rule}))
+            put_findings(step, name, past)
+            told = [*fit.notes, *steep, *terms.notes, *fitting_said(limit, params['band_rule'],
+                                                            fit.breakpoints)]
+            step.quality.append({'record': name, 'notes': told, 'applied': applied(
+                1.0, terms.adder_db.get(name, 0.0))})
+            controls = sorted(set(limit.fieldset.dofs))
+            if adds and len(controls) == 1:
+                # the limit goes on to be shaped; of one control of several it is told apart by it
+                what = f'{controls[0]} Limit' if len(set(data.response_dof)) > 1 else 'Limit'
+                step.produced.append(_added(project, after(name, what), _as_psd(
+                    project, limit, name, '', f'{limit.describe()}, from {name}'), [name]))
+                rows.append(v.row('Added', step.produced[-1], None, 'info'))
+            rows += v.notes(told[len(fit.notes) + len(steep):], 'warn')
     rows.append(v.row('Rests on', limit.rests_on[0].upper() + limit.rests_on[1:], None,
                       'info'))
-    rows += v.notes(fit.notes)
+    rows += v.notes([*fit.notes, *own, *([count_said] if count_said else [])])
+    rows += v.notes([each.describe() for each in past], 'warn')
     f = np.asarray(fieldset.frequencies, dtype=float)
     lines = [v.drawable(label, 'drive', f, row, True)
              for label, row in zip(fieldset.labels, fieldset.levels, strict=True)]
@@ -514,7 +629,8 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     quantity = 'PSD' if limit.kind == 'psd' else 'SRS'
     view = v.spectrum(f'{limit.describe()}; {fit.describe()}', LOG_FREQUENCY,
                       v.axis(quantity, unit, 'log'), lines, link='frequency')
-    return [view, v.reading(f'Field Limit over {limit.count} records of {name}', rows)]
+    return [view, *([costs_listed(project, limit, params)] if looking else []),
+            v.reading(f'Field Limit over {count_of(limit.count, "record")} of {name}', rows)]
 
 
 def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -522,22 +638,29 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     proportional octave bands (`Psd.to_octave`). Without `keep`, the first
     record picked previewed as steps over the narrowband record it
     integrates, with how many bands the spacing gives; with it, the
-    records picked banded and added (`Project.compute_octave`)."""
+    records picked banded and added (`Project.compute_octave`), as a step
+    of the derivation named, if one is."""
     from .ops_project import _derived
 
     name = params['spectrum']
     psd = project[name]
     per_octave = int(params['per_octave'])
     records = picked_records(project, name, params['records'])
+    spacing = 'full octave' if per_octave == 1 else f'1/{per_octave} octave'
     if params['keep']:
-        return _derived(project, lambda: project.compute_octave(name, per_octave,
-                                                                records=records))
+        with step_of(project, 'project.octave_bands', params, 'reduce',
+                     {'spectrum': [name]}) as step:
+            def band() -> str:
+                step.produced.append(project.compute_octave(name, per_octave, records=records))
+                return step.produced[-1]
+
+            step.note = f'{name} in {spacing} bands.'
+            return _derived(project, band)
     record = records[0] if records else 0
     with core_refusals():
         banded = psd.to_octave(per_octave)
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
-    spacing = 'Full octave' if per_octave == 1 else f'1/{per_octave} octave'
-    rows = [v.row('Spacing', spacing, None, 'info'),
+    rows = [v.row('Spacing', spacing[:1].upper() + spacing[1:], None, 'info'),
             v.row('Bands', float(len(banded.abscissa)), '', 'info'),
             v.row('Grid', 'ANSI S1.11, base 10', None, 'info'),
             v.row('From', float(banded.bin_edges()[0]), 'Hz', 'info'),
@@ -586,7 +709,7 @@ def sine_profile(project: Any, params: dict[str, Any]) -> list[dict]:
     maxima = profile.maxima()
     rows = [v.row('Segments', float(len(profile.segments)), '', 'info'),
             v.row('Crossovers', 'none, one segment' if not crossings
-                  else f'{bad} of {len(crossings)} do not check' if bad
+                  else f'{bad} of {len(crossings)} {agreeing(bad, "do not")} check' if bad
                   else f'{len(crossings)}, every one checks', None,
                   'warn' if bad else 'pass')]
     units = {'displacement': ('m', ' peak to peak'), 'velocity': ('m/s', ''),
@@ -613,7 +736,7 @@ def sine_profile(project: Any, params: dict[str, Any]) -> list[dict]:
                                  shown, True))
         at, value = maxima[quantity]
         views.append(v.spectrum(
-            f'{quantity}: most {value:.4g} {unit}{convention} at {at:.4g} Hz', LOG_FREQUENCY,
+            f'{quantity}: most {value:.4g} {unit}{convention} at {hertz(at)}', LOG_FREQUENCY,
             v.axis(quantity.capitalize() + convention, unit, 'log'), lines,
             link='frequency'))
     return [*views, v.reading(f'Sine Profile of {name}, {tone_name}', rows)]
@@ -698,7 +821,7 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     lines = [_curve(data.record_label(record), 'measured', data, x, y, params['component'])
              for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True)]
     left = len(records) - len(arrays['drawn'])
-    title = f'{what.capitalize()} of {name}: {len(records)} of {data.num_records} records'
+    title = f'{what.capitalize()} of {name}: {len(records)} of {count_of(data.num_records, "record")}'
     if left:
         title += f' ({left} of another quantity left out)'
     views = [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
@@ -766,7 +889,7 @@ def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
     count = len(lines) // 2
     # one pair is two lines alone, which the shell draws in the comparison's two colors;
     # several, each a color with its reverse dashed in it, which the title says
-    title = f'Reciprocal pairs of {name}: {count} pair{"s" * (count != 1)}'
+    title = f'Reciprocal pairs of {name}: {count_of(count, "pair")}'
     if count > 1:
         title += ', each reverse dashed in its color'
     if count < len(pairs):
@@ -785,7 +908,7 @@ RESYNTHESIS = Param('resynthesis', 'Resynthesis', 'enum', default='set',
                              Option('fitted', 'Fitted to the FRFs')))
 
 
-OPERATIONS = (
+OPERATIONS = tuple(map(counted_once, (
     Operation(
         id='project.tone_readout', title='Tone Readout', workspace='sine',
         summary='The tone nearest a frequency read off one record of an autospectrum: its '
@@ -820,15 +943,17 @@ OPERATIONS = (
         summary='The statistical limit over a set of measured PSDs or SRSs and the '
                 'straight-line envelope over it, before a specification is derived. '
                 'A stated deviation of 0 is estimated from the records.',
-        params=(MEASURED, RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, OVERSHOOT,
-                BREAKPOINTS, RMS, MARGIN),
-        outputs=('spectrum', 'reading'), run=field_limit),
+        params=(MEASURED, RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, FROM, TO,
+                OVERSHOOT, BREAKPOINTS, RMS, BAND_RULE, MARGIN, KEEP, INSIDE),
+        outputs=('spectrum', 'table', 'reading'), run=field_limit, previews=True,
+        previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(
         id='project.octave_bands', title='Octave Bands', workspace='random',
         summary='A PSD or specification integrated onto proportional octave bands, its '
                 'total power unchanged, previewed as steps over the first record picked; '
                 'Apply adds the banded records picked.',
-        params=(DENSITY, BANDS, RECORDS, OCTAVE_KEEP), outputs=('spectrum', 'reading', 'waterfall'),
+        params=(DENSITY, BANDS, RECORDS, OCTAVE_KEEP, INSIDE),
+        outputs=('spectrum', 'reading', 'waterfall'),
         run=octave_bands, previews=True, previews_in_place=True, commits='keep',
         opens_previewed=True, edits_when=lambda params: params['keep']),
     Operation(
@@ -862,4 +987,4 @@ OPERATIONS = (
                 'where the test is not reciprocal the two part. In the project tree it '
                 'picks them.',
         params=(FRF, COMPONENT, RECORDS), outputs=('spectrum',), run=reciprocal_pairs),
-)
+)))

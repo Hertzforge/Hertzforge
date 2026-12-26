@@ -66,6 +66,7 @@ import {
 } from './twrSetup';
 import { twrBarActions, twrIsLive, twrModuleVerbs, twrPrimary, type TwrVerbContext, type TwrVerbId } from './twrVerbs';
 import { TWR_OUTCOME_WORDS, TWR_PHASE_WORDS, TWR_STATE_WORDS } from './twrWords';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.twr.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -346,7 +347,7 @@ export class TwrStore {
 		return controlUnit(this.acq.rows);
 	}
 
-	readonly wire = $derived<TwrConfig>(toTwrConfig(this.setup, this.law));
+	readonly wire = $derived.by((): TwrConfig => headed(toTwrConfig(this.setup, this.law), this.acq.origins.twr));
 	readonly key = $derived(canonical(this.wire));
 	readonly previewInput = $derived(previewParams(this.setup));
 	readonly previewInputKey = $derived(this.previewInput ? canonical(this.previewInput) : '');

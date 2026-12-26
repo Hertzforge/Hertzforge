@@ -43,6 +43,8 @@ from . import recipe as recipes
 DIGITS = 5
 #: the most checks a verdict lists by default
 MAX_CHECKS = 64
+#: the most checks whose reason is among a verdict's `reasons`
+MAX_REASONS = 6
 #: who judges: code, by this package
 JUDGED_BY = 'hertzforge.recipes (code)'
 
@@ -98,10 +100,11 @@ def sealed(verdict: Any) -> bool:
 
 def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
                inputs: Any = None, *, digest: Any = None, max_checks: int = MAX_CHECKS,
-               saved: Path | None = None) -> dict[str, Any]:
+               saved: Path | None = None, project: Any = None) -> dict[str, Any]:
     """Run recipe `recipe_id` at `version` on the run folder `run`, with `parameters` and the
     other run folders `inputs` names; the verdict with its evidence. `digest`, when given, must
-    be the recipe's. RecipeError, LookupError or data.RunDataError for a request that cannot be
+    be the recipe's. A recipe that judges a project takes its file as `run`, or with none
+    `project`, the one open. RecipeError, LookupError or data.RunDataError for a request that cannot be
     run as asked (no verdict is made)."""
     if isinstance(version, bool) or not isinstance(version, int):
         raise recipes.RecipeError('a recipe is run at a version, a whole number')
@@ -118,8 +121,10 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
         raise recipes.RecipeError(f'{recipe.id} reads no input {", ".join(map(repr, unknown))}')
     inputs['run'] = run
     for name, one in declared.items():
-        if one.get('required', True) and not inputs.get(name):
-            raise recipes.RecipeError(f'{recipe.id} needs the run folder {name!r}')
+        if one.get('required', True) and not inputs.get(name) \
+                and not (one['kind'] == 'project_file' and project is not None):
+            what = 'run folder' if one['kind'] == 'run_folder' else 'project file'
+            raise recipes.RecipeError(f'{recipe.id} needs the {what} {name!r}')
     out: dict[str, Any] = {
         'recipe': {'id': recipe.id, 'version': recipe.version, 'digest': recipe.digest,
                    'title': recipe.body['title']},
@@ -139,8 +144,12 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
         out['seal'] = seal(out)
         return out
     max_seconds = merged.get('max_seconds', 120.0)
-    read = {name: data.read(str(path), max_seconds=float(max_seconds))
-            for name, path in inputs.items() if path}
+    read: dict[str, Any] = {}
+    for name, path in inputs.items():
+        if declared.get(name, {}).get('kind') == 'project_file':
+            read[name] = data.read_project(str(path) if path else None, project)
+        elif path:
+            read[name] = data.read(str(path), max_seconds=float(max_seconds))
     main = read.pop('run')
     out['data'] = main.reference()
     found: list[dict[str, Any]] = []
@@ -185,6 +194,8 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
                 check['measured'] = _round(float(value))
                 check['result'] = 'pass' if _passes(criterion['test'], float(value),
                                                     limit) else 'fail'
+                if check['result'] == 'fail' and criterion['measure'] in row.why:
+                    check['why'] = row.why[criterion['measure']]
             if row.data:
                 check['context'] = _round(row.data)
             found.append(check)
@@ -198,6 +209,16 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
             reasons.append('no criterion applied to any channel of this run')
     else:
         verdict = 'pass'
+    # after the verdict is decided: these say why it is what it is, and decide nothing
+    texts = {c['id']: c['text'] for c in recipe.body['criteria']}
+    held = [each for wanted in ('fail', 'not_judged') for each in found
+            if each['result'] == wanted and each.get('why')]
+    said = list(dict.fromkeys(
+        f'{"Not met" if each["result"] == "fail" else "Not judged"}: {texts[each["criterion"]]} '
+        f'{each["label"]}: {each["why"]}' for each in held))
+    reasons += said[:MAX_REASONS]
+    if len(said) > MAX_REASONS:
+        reasons.append(f'and {len(said) - MAX_REASONS} more, among the checks')
     if loosened:
         reasons.insert(0, 'judged against pass criteria loosened from the recipe\'s (or '
                           'parameters given the way that weakens it), within what it allows: '

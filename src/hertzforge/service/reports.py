@@ -14,6 +14,10 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from hertzforge.io.atomic import replacing
+from hertzforge.report import points_file
+
+from .exports import refuse_stale_report
 from .protocol import bad_request, core_refusals, not_found, refused
 
 REPORT_METHODS = ('report.templates', 'report.generate', 'report.render', 'report.views', 'report.export',
@@ -41,9 +45,11 @@ PRINT_FLAG = '<meta name="hertzforge-print" content="1" />'
 #: lists them; 'run' is the template of the test the project's run record is
 #: a run of (`core.report.TEST_TEMPLATES`), and 'empty' starts blank
 TEMPLATE_LABELS = (('modal', 'Modal test'), ('random', 'Random vibration'), ('shock', 'Shock'),
-                   ('transient', 'Transient'), ('sine', 'Sine sweep'),
+                   ('transient', 'Transient and TWR'),
+                   ('sine', 'Sine sweep'),
                    ('sysid', 'System identification'), ('mimo', 'MIMO random'),
-                   ('model', 'Model'), ('specify', 'Specification'), ('signals', 'Signals'),
+                   ('model', 'Model'), ('specify', 'Specification'),
+                   ('specify_sheet', 'Specification sheet'), ('signals', 'Signals'),
                    ('mixed_mode', 'Mixed Mode'), ('explorer', 'Explorer run'),
                    ('recorder', 'Recording'), ('mimo_shock', 'MIMO shock'),
                    ('article_model', 'Article model'),
@@ -110,39 +116,77 @@ def default_template(project: Any, module: str | None, test: str | None = None) 
 
 def templates(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
     """`report.templates`: the starter templates as `[template, label]`
-    pairs, and the one Generate Report starts from (`default_template`)."""
+    pairs, the one Generate Report starts from (`default_template`), and
+    the project's runs, any of which the 'run' template can be of."""
     return {'templates': [list(pair) for pair in TEMPLATE_LABELS],
-            'default': default_template(project, params.get('module'), params.get('test'))}
+            'default': default_template(project, params.get('module'), params.get('test')),
+            'runs': runs(project)}
+
+
+def runs(project: Any) -> list[dict[str, str]]:
+    """The runs the project holds, by run record, each with its test, its title and the name of
+    its group (the run's folder)."""
+    from hertzforge.core.run_record import RunRecord
+    from hertzforge.report.run_records import field_value
+
+    out = []
+    for name, obj in project.items():
+        if isinstance(obj, RunRecord):
+            group = next((each['name'] for each in project.object_groups if name in each['members']), name)
+            title = str(obj.manifest.get('title') or '').strip()
+            out.append({'name': name, 'label': ', '.join(dict.fromkeys(
+                filter(None, (field_value(obj, 'test_type'), title, group))))})
+    return out
 
 
 def generate(project: Any, params: Mapping[str, Any]) -> str:
     """`report.generate`: a report built from `template`, bound by type to
-    the project's objects (`Project.generate_report`); its name."""
+    the project's objects (`Project.generate_report`); its name. `specification`
+    names the one a Specification report is of, every issued one when it is not given, or a
+    Specification sheet, the only issued one when it is not. `revision` is the letter of the
+    revision of it wanted. A Specification report or sheet given no name is called what it is."""
     template = params.get('template', 'modal')
     if template not in TEMPLATES:
         raise bad_request(f'report.generate "template" is one of {", ".join(TEMPLATES)}')
     name = params.get('name', 'Report')
     if not isinstance(name, str) or not name.strip():
         raise bad_request('report.generate "name" is a name')
+    specification = params.get('specification')
+    if specification is not None and not isinstance(specification, str):
+        raise bad_request('report.generate "specification" is the name of one')
+    revision = params.get('revision')
+    if revision is not None and not isinstance(revision, str):
+        raise bad_request('report.generate "revision" is the letter of one')
+    run = params.get('run')
+    if run is not None and (not isinstance(run, str) or template != 'run'):
+        raise bad_request('report.generate "run" is the name of a run record, for the "run" template')
     if template == 'run':
-        template = run_template(project)
+        template = run_template(project, run)
     with core_refusals():
-        return project.generate_report(template, name=name.strip())
+        return project.generate_report(template, name=name.strip(),
+                                       specification=specification or None,
+                                       revision=(revision or '').strip().upper() or None,
+                                       run=run)
 
 
-def run_template(project: Any) -> str:
-    """The template of the test the project's run record is a run of;
-    refused when the project holds no run record, or records of runs of
+def run_template(project: Any, run: str | None = None) -> str:
+    """The template of the test the run record `run` is a run of, or the
+    project's run record; refused when no run has the name, when the project holds no run record, or records of runs of
     different tests, or a test with no template of its own."""
     from hertzforge.core.report import TEST_TEMPLATES
     from hertzforge.core.run_record import RunRecord
+    from hertzforge.report.run_records import TEST_TYPES
 
-    tests = sorted({obj.test for obj in project.values() if isinstance(obj, RunRecord)})
+    held = {name: obj.test for name, obj in project.items() if isinstance(obj, RunRecord)}
+    if run is not None and run not in held:
+        raise refused(f'the project holds no run named {run}; choose one of its runs')
+    tests = sorted(set(held.values()) if run is None else {held[run]})
     if not tests:
         raise refused('the project holds no run record, so no test names its template; '
                       'choose a template')
     if len(tests) > 1:
-        raise refused(f'the project holds runs of {", ".join(tests)}; choose a template')
+        said = ', '.join(TEST_TYPES.get(test, test or 'an unnamed test') for test in tests)
+        raise refused(f'the project holds runs of {said}; choose the run the report is of')
     if tests[0] not in TEST_TEMPLATES:
         raise refused(f'a {tests[0] or "unnamed"} run has no template of its own; '
                       'choose a template')
@@ -154,12 +198,13 @@ def render(project: Any, params: Mapping[str, Any], method: str = 'report.render
     """The report `name` as the HTML page the core writes, in `theme` and
     the unit system `units` (the core's default when None)."""
     from hertzforge.report import render_html
+    from hertzforge.report.standing import marked
 
     name = _report(project, params, method)
     theme = params.get('theme')
     if theme is not None and theme not in THEMES:
         raise bad_request(f'{method} "theme" is light or dark')
-    return render_html(project[name], project, units, object_groups=project.object_groups,
+    return render_html(marked(project[name], project), project, units, object_groups=project.object_groups,
                        theme=theme)
 
 
@@ -170,10 +215,11 @@ def page_views(project: Any, params: Mapping[str, Any], units: Any = None) -> di
     unit system `units`, and the `[label, caption]` of every numbered
     figure and table, which a text block may reference
     (`{{figure:...}}`)."""
+    from hertzforge.report.standing import marked
     from hertzforge.report.views import page_blocks, page_style
 
     name = _report(project, params, 'report.views')
-    report = project[name]
+    report = marked(project[name], project)
     labels: list[tuple[str, str]] = []
     blocks = page_blocks(report, project, units, object_groups=project.object_groups,
                          labels=labels)
@@ -241,8 +287,12 @@ def export(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[s
     the shell to ask "Export anyway?". The page is the one printed and
     issued, and refused when the report was issued and has changed since.
     Written, the answer's `note` says what the page leaves out and what the
-    check found (`_written_note`)."""
+    check found (`_written_note`), and `files` has the table files of a
+    specification of more points than a report prints (`report.points_file`)."""
+    from hertzforge.report.standing import now
+
     name = _report(project, params, 'report.export')
+    refuse_stale_report(project, name)
     path = params.get('path')
     if not isinstance(path, str) or not path.strip():
         raise bad_request('report.export needs "path", where to write the page')
@@ -253,17 +303,20 @@ def export(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[s
     if (checks['owed'] or checks['index']) and not _anyway(params, 'report.export'):
         return {'path': None, **checks}
     with core_refusals():
-        html = project._viewer_export(name, units)
-    partial = f'{path}.partial'
+        beside = points_file.files(project[name], project, path)
+        html = project._viewer_export(name, units, path=path)
     try:
-        with open(partial, 'w', encoding='utf-8') as handle:
+        with core_refusals():
+            beside = points_file.write(beside)
+        with replacing(path) as partial, open(partial, 'w', encoding='utf-8') as handle:
             handle.write(html)
-        os.replace(partial, path)
     except OSError as error:
-        if os.path.exists(partial):
-            os.remove(partial)
         raise refused(f'could not write {path}: {error.strerror or error}') from None
-    return {'path': path, 'owed': [], 'index': [], 'note': _written_note(project, name)}
+    note = [_written_note(project, name), *(f'{each}: it says so on every page.' for each in now(
+        project[name], project)), *(
+        f'Its points are in {os.path.basename(each)}, beside it.' for each in beside)]
+    return {'path': path, 'owed': [], 'index': [], 'note': ' '.join(filter(None, note)),
+            **({'files': beside} if beside else {})}
 
 
 def _selected(params: Mapping[str, Any], method: str) -> int | None:
@@ -283,13 +336,15 @@ def edit_page(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def operate(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
-    """`report.operate`: one of the editor's operations, then the pane
-    again with the block it leaves selected."""
+    """`report.operate`: one of the editor's operations, kept with who asked
+    for it (`report.identity.record_edit`) and said in the journal, then the
+    pane again with the block it leaves selected."""
     from . import report_editor
 
     name = _report(project, params, 'report.operate')
     _selected(params, 'report.operate')
     selected = report_editor.operate(project, name, params)
+    report_editor.record(project, name, params, selected)
     return report_editor.editor(project, name, selected)
 
 
@@ -355,15 +410,24 @@ def print_page(project: Any, params: Mapping[str, Any], units: Any = None) -> di
     unless `anyway`, a report that owes sections or whose indexed files do
     not all match answers with them and `html` null, for the shell to ask.
     With `browser` true the page is also opened in the default browser, which
-    prints it, and its path is `opened` (`_in_browser`). Refused when the
+    prints it, and its path is `opened` (`_in_browser`). `note`, where there
+    is one, is what a person is told: that the specification is superseded,
+    or that its points are in a file only a save writes. Refused when the
     report was issued and has changed since."""
+    from hertzforge.report.standing import now
+
     name = _report(project, params, 'report.print')
+    refuse_stale_report(project, name)
     checks = export_checks(project, name)
     if (checks['owed'] or checks['index']) and not _anyway(params, 'report.print'):
         return {'html': None, **checks}
     with core_refusals():
         page = project._viewer_export(name, units)
-    return {**_delivered(page, name, params), 'owed': [], 'index': []}
+    note = [f'{each}: it says so on every page.' for each in now(project[name], project)]
+    if any('points_file' in each for each in project[name].blocks):
+        note.append('Printing writes no table file of its points: Save as Web Page does.')
+    return {**_delivered(page, name, params), 'owed': [], 'index': [],
+            **({'note': ' '.join(note)} if note else {})}
 
 
 def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[str, Any]:
@@ -383,6 +447,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
     if step not in ISSUE_STEPS:
         raise bad_request(f'report.issue "step" is one of {", ".join(ISSUE_STEPS)}')
     if step == 'begin':
+        refuse_stale_report(project, name)
         _PENDING.pop(id(report), None)
         with core_refusals():
             status = issue_ready(report, project, project.object_groups)
@@ -391,6 +456,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         checks = export_checks(project, name)
         if checks['index'] and not _anyway(params, 'report.issue'):
             return {'index': checks['index']}
+        from hertzforge.report.standing import marked
         from hertzforge.report.viewer import viewer_html
 
         before = mark_issued(report, status)
@@ -400,6 +466,15 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         finally:
             unmark(report, before)
         _PENDING[id(report)] = (status, page)
+        shown = marked(report, project)
+        if shown is not report:
+            # the record is of the report as it is; what is handed on says how it stands
+            before = mark_issued(shown, status)
+            try:
+                page = viewer_html(shown, project, units, object_groups=project.object_groups,
+                                   theme='light')
+            finally:
+                unmark(shown, before)
         return {**_delivered(page, name, params), 'status': status}
     pending = _PENDING.get(id(report))
     if pending is None:
@@ -418,6 +493,10 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         raise refused(f'could not read {path}: {error.strerror or error}') from None
     if not pdf.startswith(b'%PDF'):
         raise refused(f'{path} is not a PDF; save the printed page as PDF')
+    with core_refusals():
+        beside = points_file.files(report, project, path)
+        written = points_file.write(beside)
     status, page = _PENDING.pop(id(report))
     mark_issued(report, status)
-    return {'entry': record_issue(report, page, pdf, os.path.basename(path))}
+    return {'entry': record_issue(report, page, pdf, os.path.basename(path)),
+            **({'files': written} if written else {})}

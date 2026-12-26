@@ -59,6 +59,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from ..core import acts
 from ..core.runs import (
     DROP_DB,
     ENTERED,
@@ -1004,24 +1005,66 @@ def drafted(report: Any) -> str:
                  if report.blocks[index].get('draft')), '')
 
 
-def accept(report: Any, text: str | None = None) -> int:
+def accept(report: Any, text: str | None = None, by: Any = None) -> int:
     """Make the chronology on offer the section's words, or `text`, the
     draft as the author edited it, and return the block's index. The
-    draft is no longer on offer afterwards.
+    draft is no longer on offer afterwards. `by` is who accepts it
+    (`core.acts.who`), recorded on the section's block.
 
     Raises `ValueError` when there is no draft on offer and no `text`.
     """
-    from .skeleton import blocks_of, write
+    from .skeleton import blocks_of, words, write
 
     offered = drafted(report)
     if text is None and not offered:
         raise ValueError('no drafted chronology is on offer to accept; draft '
                          'one from the runs first')
+    by = None if by is None else acts.who(by)            # refused before anything changes
     index = write(report, SECTION, offered if text is None else text)
+    if by is not None:
+        block = report.blocks[index]
+        block['acts'] = [*acts.checked(block.get('acts')),
+                         acts.act('accepted', by, words(report, SECTION))]
     for held in blocks_of(report, SECTION):
         for key in ('draft', 'draft_logs', 'draft_mark'):
             report.blocks[held].pop(key, None)
     return index
+
+
+def who_accepted(report: Any) -> str:
+    """Who last accepted the chronology and when, in words, and whether its
+    words have changed since; that it is not recorded, for a chronology nobody
+    is on record for; '' while there is none."""
+    from .skeleton import blocks_of, words
+
+    held = words(report, SECTION)
+    if not held:
+        return ''
+    done = [each for index in blocks_of(report, SECTION)
+            for each in acts.checked(report.blocks[index].get('acts'))]
+    return acts.line('Accepted', done[-1], held) if done else NOT_RECORDED
+
+
+#: what is said of a chronology nobody is on record for
+NOT_RECORDED = 'Not recorded: who wrote or accepted the chronology'
+
+
+def draw_accepted(head: dict[str, Any], report: Any, blocks: list[dict[str, Any]],
+                  drafts: bool) -> None:
+    """Say who accepted the chronology under its section's `head`, once
+    `skeleton.finish` has drawn it, or after it in the page's `blocks` that
+    it is not recorded (`findings.unrecorded_block`), on a report `drafts` are
+    offered to."""
+    from .findings import unrecorded_block
+
+    said = who_accepted(report)
+    if not said or (said == NOT_RECORDED and not drafts):
+        return
+    if said == NOT_RECORDED:
+        at = next(k for k, block in enumerate(blocks) if block is head)
+        blocks.insert(at + 1, unrecorded_block(f'{said}.'))
+    else:
+        head['html'] = head.get('html', '') + f'<p class="interpretation">{html.escape(said)}.</p>'
 
 
 def _mark(report: Any, objects: Mapping[str, Any] | None) -> str:

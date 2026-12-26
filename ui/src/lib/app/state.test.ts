@@ -170,6 +170,49 @@ describe('an action that runs on a click', () => {
 	});
 });
 
+describe('an operation of Analysis recorded in a derivation', () => {
+	it('is asked of before it replaces a step, and runs only on a yes', async () => {
+		const { app, a, runs } = make();
+		const trim = { id: 'project.trim', title: 'Trim', workspace: 'modal', params: [{ name: 'source', label: 'Source', type: 'string', default: '' }, { name: 'derivation', label: 'Derivation', type: 'string', default: '' }] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [trim] } as never;
+		await a.perform({ id: trim.id, verb: trim.title, kind: 'form', ready: true, fill: { source: 'H', derivation: 'Record' } } as unknown as ActionRow);
+		const stub = app.analysis as unknown as { request: (method: string, params: never) => Promise<unknown> };
+		const answer = stub.request;
+		stub.request = async (method, params: never) => {
+			const res = await answer(method, params);
+			if (method === 'op.run' && (params as { ask_replace?: boolean }).ask_replace) throw new RequestError('refused', 'Run it again and replace step 1?', method, 'replaces_step' as never, { step: 1 });
+			return res;
+		};
+		const asked = vi.fn(() => false);
+		vi.stubGlobal('confirm', asked);
+		try {
+			await a.run();
+			expect([asked.mock.calls.length, runs.length]).toEqual([1, 1]);
+			asked.mockReturnValue(true);
+			await a.run();
+			expect(runs).toHaveLength(3);
+			expect(runs[2]).not.toHaveProperty('ask_replace');
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
+
+describe('an import run as an operation', () => {
+	it('keeps what was said of the file when the object it made takes the view', async () => {
+		const importText = { id: 'project.import_text', title: 'Import Delimited Text', workspace: 'signals', outputs: ['reading'], params: [{ name: 'path', label: 'File', type: 'string', default: '/d/bay.csv' }] } as unknown as OperationDescriptor;
+		const { app, a } = make();
+		app.catalog = { operations: [importText] } as never;
+		const rows = [{ label: 'File', value: '/d/bay.csv' }, { label: 'Note', value: 'Missing rows cannot be seen' }];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string) =>
+			method === 'op.run' ? { views: [{ view: 'reading', title: 'Imported bay.csv', rows }], project: { ...summary, objects: [...summary.objects, { name: 'bay', kind: 'time_history', records: 1, groups: [], verbs: [] }] } } : { views: [] }
+		);
+		await a.perform(row(importText));
+		await a.run();
+		expect(app.project.importNotes).toEqual(['bay: Missing rows cannot be seen']);
+	});
+});
+
 describe('a form that previews', () => {
 	beforeEach(() => void vi.useFakeTimers());
 	afterEach(() => void vi.useRealTimers());
@@ -181,6 +224,38 @@ describe('a form that previews', () => {
 		await rest();
 		expect(a.reading?.title).toBe('Add Block, preview');
 		expect(said(a)).toBe('PREVIEW');
+	});
+
+	describe('of a count of breakpoints', () => {
+		const limit = { ...addBlock, id: 'project.field_limit', title: 'Field Limit', commits: 'keep', params: [geometry, { name: 'max_breakpoints', label: 'Breakpoints, at most', type: 'integer', min: 2, blank_ok: true, required_when: 'the profile is kept' }, { name: 'keep', label: 'Keep', type: 'boolean', default: true }] } as unknown as OperationDescriptor;
+		async function opened() {
+			const made = make();
+			made.app.catalog = { operations: [limit] } as never;
+			await made.a.perform(row(limit));
+			return made;
+		}
+
+		it('opens blank, and its preview keeps nothing and sends no count', async () => {
+			const { a, runs } = await opened();
+			expect(a.values[limit.id].max_breakpoints).toBeNaN();
+			a.followPreview();
+			await rest();
+			expect(runs).toHaveLength(1);
+			expect(runs[0].params).toEqual({ geometry: 'G', keep: false });
+		});
+
+		it('is asked for at its field before it is kept, and not before', async () => {
+			const { a, runs } = await opened();
+			expect(a.errors).toEqual({});
+			await a.run();
+			expect(runs).toEqual([]);
+			expect(a.problems.max_breakpoints).toBe('Say how many to keep it. Preview with this blank lists what each count costs.');
+			await a.run(true);
+			expect([runs.length, a.problems]).toEqual([1, {}]);
+			a.values[limit.id].max_breakpoints = 6;
+			await a.run();
+			expect(runs[1].params).toMatchObject({ max_breakpoints: 6, keep: true });
+		});
 	});
 
 	it('runs nothing once the form is closed, whatever the selection does', async () => {
@@ -274,6 +349,13 @@ describe('a form that previews', () => {
 		expect(said(a)).toBe('REAL');
 		a.closeForm();
 		expect(said(a)).toBe('REAL');
+	});
+
+	it('a reading says the object it ran on, whatever the tree has picked', async () => {
+		const { a } = make();
+		await a.perform(row(addBlock));
+		await a.run();
+		expect(a.reading?.of).toBe('G');
 	});
 
 	it('Back before the typing rests: nothing goes out', async () => {
@@ -614,6 +696,40 @@ describe('a long operation', () => {
 		finish();
 		await running;
 		expect(a.opProgress).toBeNull();
+	});
+
+	it('follows and cancels a suggestion the same way, and keeps the field where nothing is suggested', async () => {
+		const { a, emit } = slowly();
+		await a.perform(row(solve));
+		const asks = { name: 'most', label: 'Most', type: 'integer', suggest: 'project.suggest_breakpoints' } as never;
+		let answer: (value: unknown) => void = () => {};
+		const asked: string[] = [];
+		(a as unknown as { app: AppState }).app.analysis.request = ((method: string) => {
+			asked.push(method);
+			return method === 'op.cancel' ? Promise.resolve({}) : new Promise((resolve) => (answer = resolve));
+		}) as never;
+		const working = a.suggest(asks);
+		emit({ op: solve.id, done: 1, total: 2 });
+		expect(a.opProgress).toBeNull();
+		emit({ op: 'project.suggest_breakpoints', done: 1, total: 4 });
+		expect(a.opProgress).toEqual({ done: 1, total: 4 });
+		await a.cancel();
+		expect([asked, a.cancelling]).toEqual([['project.suggest_breakpoints', 'op.cancel'], true]);
+		answer({ value: '', suggested: null, reason: 'Nothing to choose between.' });
+		expect(await working, 'a blank is not put over what the field holds').toBeNull();
+		expect([a.opProgress, a.cancelling, a.suggestAsked]).toEqual([null, false, null]);
+	});
+
+	it('marks the field a refusal names, for as long as the form stands as it was refused', async () => {
+		const { a } = slowly();
+		await a.perform(row(solve));
+		const name = a.formParams[0].name;
+		(a as unknown as { app: AppState }).app.analysis.request = (async () => { throw new RequestError('refused', 'this one is not of the run', 'op.run', undefined, { param: name }); }) as never;
+		expect(a.refusals).toEqual({});
+		await a.run();
+		expect(a.refusals).toEqual({ [name]: 'This one is not of the run.' });
+		a.currentValues[name] = 'another';
+		expect(a.refusals).toEqual({});
 	});
 
 	it('Cancel asks the service once, and only while it runs', async () => {
@@ -1175,6 +1291,36 @@ describe('the action pane, another object picked', () => {
 	});
 });
 
+describe('a selection the service says opens as a matrix', () => {
+	const names = ['1Z+/1Z+', '1Z+/2Z+', '2Z+/1Z+', '2Z+/2Z+'];
+	const plot = { view: 'spectrum', title: '', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: { label: 'PSD', unit: 'g²/Hz', scale: 'log' }, series: names.map((name) => ({ name, role: 'measured', x: Float64Array.of(1, 2), y: Float64Array.of(1, 1) })) };
+	async function shown(opens_as: string | undefined, series = plot.series) {
+		const made = make();
+		const stub = made.app.analysis as unknown as { request: (method: string, params: never) => Promise<unknown> };
+		stub.request = async (method) => (method === 'project.show' ? { title: 'H', views: [{ ...plot, series }], note: '', offers: { flat: true, opens_as } } : { table: { kinds: [], rows: [], more: [] } });
+		made.app.project.clickObject('H', ['G', 'H']);
+		await made.a.showSelection();
+		await vi.waitFor(() => expect(made.a.matrixRead).not.toBe('reading'));
+		return made;
+	}
+
+	it('is read as one, and drawn so until 3D or 2D is asked for', async () => {
+		const { app, a } = await shown('matrix_grid');
+		expect([a.matrix?.held.names, a.asMatrix]).toEqual([['1Z+', '2Z+'], true]);
+		a.drawAs('flat');
+		expect([a.asMatrix, a.prefs.flat]).toEqual([false, true]);
+		app.project.clickObject('G', ['G', 'H']);
+		await a.showSelection();
+		expect(a.asMatrix).toBe(true);
+	});
+
+	it('is drawn as its records where the service does not say so, or where it holds no matrix', async () => {
+		const stack = await shown(undefined);
+		expect([stack.a.matrix, stack.a.matrixRead]).toEqual([null, null]);
+		expect((await shown('matrix_grid', plot.series.slice(0, 3))).a.matrixRead).toBe('failed');
+	});
+});
+
 describe('a finished run opened in Analysis', () => {
 	const runObjects = ['Channel Table', 'inputs', 'drives', 'Specification', 'Run Record'].map((name) => ({ name, kind: 'time_history', records: 1, groups: ['run'], verbs: [] }));
 	function runApp(start: ProjectSummary | null) {
@@ -1334,10 +1480,10 @@ describe('the force of a modal FRF response moved', () => {
 describe('a shell with no control service (`?control=none`)', () => {
 	// `hertzforge` with no command opens the shell from the Python package, where no control
 	// service runs: the workspaces that need one are not offered and nothing connects to it.
-	it('offers the analysis and the report alone, and opens the analysis for a control address', () => {
+	it('offers the analysis, Specify and the report alone, and opens the analysis for a control address', () => {
 		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=none'));
 		expect(app.config.control).toBe(false);
-		expect(app.workspaces.map((w) => w.id)).toEqual(['signals', 'report']);
+		expect(app.workspaces.map((w) => w.id)).toEqual(['signals', 'specify', 'report']);
 		app.go('acquire');
 		expect(app.workspace).toBe('signals');
 		app.go('simulate');
@@ -1350,7 +1496,7 @@ describe('a shell with no control service (`?control=none`)', () => {
 		for (const search of ['?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1', '']) {
 			const app = new AppState(readConfig(search));
 			expect(app.config.control).toBe(true);
-			expect(app.workspaces.map((w) => w.id)).toEqual(['acquire', 'simulate', 'signals', 'report']);
+			expect(app.workspaces.map((w) => w.id)).toEqual(['acquire', 'simulate', 'signals', 'specify', 'report']);
 			app.go('simulate');
 			expect(app.workspace).toBe('simulate');
 		}
@@ -1415,6 +1561,19 @@ describe('open, import and save in a browser', () => {
 		return { app, sent };
 	}
 
+	it('saves without what a format does not hold only once the person says so', async () => {
+		const { app, sent } = browser((method, params) => {
+			if (method === 'project.save' && !params.leave_out) throw new RequestError('refused', 'Plate.mat would not hold the data index.', method, 'format_leaves_out', { path: '/d/Plate.mat', left_out: ['the data index'] });
+			return { project: summary };
+		});
+		expect(await app.project.save('/d/Plate.mat')).toBe(false);
+		expect(app.project.changedFile).toEqual({ path: '/d/Plate.mat', words: 'Plate.mat would not hold the data index.', without: true });
+		expect(app.project.error).toBeNull();
+		expect(await app.project.save('/d/Plate.mat', false, true)).toBe(true);
+		expect(sent.filter(([m]) => m === 'project.save').map(([, p]) => p)).toEqual([{ path: '/d/Plate.mat' }, { path: '/d/Plate.mat', leave_out: true }]);
+		expect(app.project.changedFile).toBeNull();
+	});
+
 	it('opens, imports and saves the paths picked in the dialog the service shows', async () => {
 		const { app, sent } = browser((method, params) => {
 			if (method === 'files.choose') return { paths: params.purpose === 'import' ? ['/d/a.uff', '/d/b.csv'] : params.purpose === 'save' ? ['/d/Plate.hforge'] : ['/d/run.hforge'] };
@@ -1432,6 +1591,14 @@ describe('open, import and save in a browser', () => {
 			['project.open', '/d/run.hforge']
 		]);
 		expect(app.project.asking).toBeNull();
+	});
+
+	it('keeps what the service says of each file until it is put away or another project is opened', async () => {
+		const { app } = browser((method, params) => ({ project: summary, added: [], notes: method === 'project.import' && String(params.path).endsWith('.csv') ? ['b: origin not stated'] : undefined }));
+		await app.project.importPaths(['/d/b.csv', '/d/a.uff']);
+		expect(app.project.importNotes).toEqual(['b: origin not stated']);
+		await app.project.open('/d/run.hforge');
+		expect(app.project.importNotes).toEqual([]);
 	});
 
 	it('does nothing when the dialog is cancelled', async () => {
@@ -1504,6 +1671,18 @@ describe('a projection, whose distance its row fills in', () => {
 		await own.a.perform(filled);
 		expect(own.a.formParams[0].unit).toBeUndefined();
 	});
+
+	it.each([true, false])('shows a quantity in the display unit and sends it with that unit, with units on the geometry %s', async (defined) => {
+		const { app, a, runs } = projecting(defined);
+		const mate = { id: 'project.mate', title: 'Mate', modules: ['geometry'], outputs: ['reading'], params: [geometry, { name: 'stiffness', label: 'Stiffness', type: 'number', unit: 'lbf/in', default: 1e6, default_unit: 'N/m', quantity: 'force/length' }] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [mate] } as never;
+		app.units.quantities = { 'force/length': { unit: 'lbf/in', to_si: 175.1268 } };
+		await a.perform({ ...row(mate), fill: { geometry: 'Test' } } as ActionRow);
+		a.resetParams();
+		expect(a.formParams.find((p) => p.name === 'stiffness')).toMatchObject({ unit: 'lbf/in', default: 5710 });
+		await a.run();
+		expect(runs.at(-1)!.params).toEqual({ geometry: 'Test', stiffness: '5710 lbf/in' });
+	});
 });
 
 describe('the display system changed', () => {
@@ -1566,6 +1745,73 @@ describe('the display system changed', () => {
 		await rest();
 		expect(said(a)).toBe('PREVIEW in mm-kg-N-s');
 		expect(a.reading?.title).toBe('Add Block, preview');
+	});
+});
+
+describe('a shock limit plotted through changes of units', () => {
+	const G = 9.80665;
+	const inG = [20, 1000, 1000];
+
+	/** A service that draws the limit in the system it is set to, and answers a project saved in `saved`. */
+	function limitDrawn(saved: string | null = null) {
+		const made = make();
+		let system = 'mm-kg-N-s';
+		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: { name?: string }) => {
+			if (method === 'units.system') {
+				if (params.name) system = params.name;
+				return { name: system, systems: ['mm-kg-N-s', 'in-slinch-lbf-s'] };
+			}
+			if (method === 'project.show') {
+				const metric = system === 'mm-kg-N-s';
+				const series = [{ name: 'Limit', role: 'limit', x: [100, 1000, 10000], y: metric ? inG.map((v) => v * G) : inG }];
+				return { title: 'Limit', note: '', views: [{ view: 'spectrum', title: 'Limit', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: { label: 'SRS', unit: metric ? 'm/s²' : 'g', scale: 'log' }, series }] };
+			}
+			if (method === 'project.open' || method === 'project.save') return { project: { ...summary, file: '/a/shock.hforge', units: saved }, notes: ['A partial file was removed.'] };
+			return { table: { kinds: [], rows: [], more: [] } };
+		});
+		made.app.project.selection = { objects: ['Limit'], records: {} } as never;
+		const plotted = () => {
+			const view = made.a.shown?.views[0] as unknown as { y: { unit: string }; series: { y: Iterable<number> }[] };
+			return { unit: view.y.unit, y: [...view.series[0].y] };
+		};
+		return { ...made, plotted };
+	}
+
+	it('reads the same level each time a system comes round again', async () => {
+		vi.useFakeTimers();
+		try {
+			const { app, a, plotted } = limitDrawn();
+			await app.units.sync();
+			await a.showSelection();
+			await rest();
+			const metric = plotted();
+			expect(metric).toEqual({ unit: 'm/s²', y: inG.map((v) => v * G) });
+			for (let round = 0; round < 3; round++) {
+				await app.units.choose('in-slinch-lbf-s');
+				await rest();
+				expect(plotted()).toEqual({ unit: 'g', y: inG });
+				await app.units.choose('mm-kg-N-s');
+				await rest();
+				expect(plotted()).toEqual(metric);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('opens a project in the units it was saved in and says so', async () => {
+		const { app } = limitDrawn('in-slinch-lbf-s');
+		await app.units.sync();
+		app.project.summary = null;
+		expect(await app.project.open('/a/shock.hforge')).toBe(true);
+		expect(app.units.name).toBe('in-slinch-lbf-s');
+		expect(app.project.importNotes).toEqual(['A partial file was removed.', 'Shown in in-slinch-lbf-s, the units this project was saved in.']);
+	});
+
+	it('shows what a save says of an earlier one that was stopped', async () => {
+		const { app } = limitDrawn();
+		await app.project.save();
+		expect(app.project.importNotes).toEqual(['A partial file was removed.']);
 	});
 });
 
@@ -2126,6 +2372,53 @@ describe('the analysis service connecting again', () => {
 		expect(app.project.error).toBe(null);
 	});
 
+	it('offers each copy of work not saved, and restores or lets go the one named', async () => {
+		const copy = (id: string) => ({ id, title: 'Plate', file: '', at: '2026-03-04 12:02 UTC', said: '' });
+		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : method === 'project.recovery' ? { copies: [copy('a'), copy('b'), copy('c')] } : { project: empty }));
+		await app.project.connected();
+		await vi.waitFor(() => expect(app.project.recovery).toHaveLength(3));
+		await app.project.discardRecovery('b');
+		expect(sent.at(-1)).toEqual(['project.recover', { id: 'b', action: 'discard' }]);
+		expect(await app.project.restore('a')).toBe(true);
+		expect(sent.filter(([method]) => method === 'project.recover').at(-1)).toEqual(['project.recover', { id: 'a', action: 'restore' }]);
+		expect(app.project.recovery.map((each) => each.id)).toEqual(['c']);
+	});
+
+	it('keeps whose changes were restored until they are saved, and names nobody for a person\'s own', async () => {
+		const copy = (id: string, agent: string) => ({ id, title: 'Plate', file: '', at: '2026-03-04 12:02 UTC', said: '', agent });
+		const { app } = reconnecting(() => ({ project: empty }));
+		app.project.recovery = [copy('a', 'helper'), copy('b', '')] as never;
+		await app.project.restore('a');
+		expect(app.project.fromAgent).toBe('helper');
+		await app.project.save('/d/plate.hforge');
+		expect(app.project.fromAgent).toBeNull();
+		await app.project.restore('b');
+		expect(app.project.fromAgent).toBeNull();
+	});
+
+	it('asks before a change leaves a signature not standing, and sends it again as meant', async () => {
+		const { app, sent } = reconnecting(() => ({ project: empty }));
+		const answer = app.analysis.request;
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			const res = await answer(method, params);
+			if (!params.void_signatures) throw new RequestError('refused', 'Series 1 would no longer stand as signed.', method, 'voids_signature' as never);
+			return res;
+		});
+		const asked = vi.fn(() => false);
+		vi.stubGlobal('confirm', asked);
+		try {
+			await app.project.retitle('New');
+			expect(asked).toHaveBeenCalledTimes(1);
+			expect(sent, 'nothing is sent again without a yes').toHaveLength(1);
+			expect(app.project.error).toContain('no longer stand');
+			asked.mockReturnValue(true);
+			expect(await app.project.retitle('New')).toBe(true);
+			expect(sent.at(-1)).toEqual(['project.retitle', { title: 'New', void_signatures: true }]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('starts with the empty project when nothing was open', async () => {
 		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : { project: empty }));
 		await app.project.connected();
@@ -2194,8 +2487,19 @@ describe('the report editor', () => {
 			return { ...pane, selected: params.selected ?? null };
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
-		return { r: app.report, sent };
+		return { app, r: app.report, sent };
 	}
+
+	it('shows nothing of the last project once another is started', async () => {
+		const { app } = editing();
+		await app.report.show('R');
+		expect(app.report.editor?.title).toBe('R');
+		app.report.exported = '/tmp/r.html';
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async () => ({ project: { title: 'Untitled', objects: [], modified: false, file: null } }));
+		app.project.summary = null;
+		await app.project.newProject();
+		expect([app.report.name, app.report.editor, app.report.page, app.report.exported]).toEqual([null, null, null, null]);
+	});
 
 	it('asks the service for the pane alone, and draws the page and its references from report.views', async () => {
 		const { r, sent } = editing();
@@ -2215,6 +2519,27 @@ describe('the report editor', () => {
 		sent.length = 0;
 		await r.operate('title', { value: 'S' });
 		expect(sent.map((s) => s.method)).toEqual(['report.operate', 'report.views']);
+	});
+
+	it('names the file of points written beside a page saved and beside a PDF issued, and none where there is none', async () => {
+		const { r } = editing();
+		await r.show('R');
+		const app = (r as unknown as { app: AppState }).app;
+		app.project.apply = vi.fn();
+		const request = app.analysis.request;
+		let files: string[] | undefined = ['/out/a points.csv', '/out/b points.csv'];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			if (method === 'report.export') return { path: params.path, owed: [], index: [], note: 'Its points are in a points.csv, beside it.', files };
+			if (method === 'report.issue') return { entry: { number: '1', revision: 'A' }, project: {}, ...(files ? { files } : {}) };
+			return (request as unknown as (m: string, p: unknown) => Promise<unknown>)(method, params);
+		});
+		await r.export('/out/a.html');
+		expect([r.exported, r.exportedNote]).toEqual(['/out/a.html', 'Its points are in a points.csv, beside it.']);
+		await r.issue('record', '/out/a.pdf');
+		expect([r.error, r.issued?.revision, r.issuedBeside]).toEqual([null, 'A', 'Its points are in a points.csv and b points.csv, beside the PDF.']);
+		files = undefined;
+		await r.issue('record', '/out/a.pdf');
+		expect(r.issuedBeside).toBe('');
 	});
 });
 

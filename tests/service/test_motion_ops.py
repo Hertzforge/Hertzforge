@@ -232,7 +232,7 @@ def test_a_channel_left_out_of_its_node_has_no_arrow_and_is_said(project, measur
 def test_apply_adds_the_geometry(project):
     *_views, reading = run(project, known='Some Nodes', keep=True)
     assert list(project) == ['Run', 'Some Nodes', 'Run Sensors']
-    assert _rows(reading)['Created'] == ('Run Sensors', 'pass')
+    assert _rows(reading)['Created'] == ('Run Sensors', 'info')
     assert 'Not created' not in _rows(reading)
     assert project.journal[-1].startswith("project.geometry_from_motion('Run', ")
     assert project['Run Sensors'].num_nodes == 11 and project['Run Sensors'].length_unit == 'm'
@@ -523,7 +523,7 @@ def test_apply_on_table_tests_makes_a_guess_or_the_known_geometrys_nodes(table_p
             run(table_project, keep=keep, mirror=True, known='Layout', **TABLE)
     assert len(table_project) == 4 and table_project.journal == journal
     *_views, reading = run(table_project, keep=True, known='Layout', **TABLE)
-    assert _rows(reading)['Created'] == ('Table X Sensors', 'pass')
+    assert _rows(reading)['Created'] == ('Table X Sensors', 'info')
     made = table_project['Table X Sensors']
     assert list(made.node_id) == layout.nodes and made.length_unit == 'm'
     held = [layout.nodes.index(node) for node in SOME]
@@ -536,7 +536,7 @@ def test_apply_on_table_tests_makes_a_guess_or_the_known_geometrys_nodes(table_p
     # with no geometry the data places every sensor, at a guess, and a span sizes the layout
     *_views, reading = run(table_project, keep=True, span=0.5, **TABLE)
     said = _rows(reading)
-    assert said['Created'] == ('Table X Sensors (2)', 'pass') and said['Positions'][1] == 'warn'
+    assert said['Created'] == ('Table X Sensors (2)', 'info') and said['Positions'][1] == 'warn'
     guess = table_project['Table X Sensors (2)']
     assert guess.num_nodes == 11 and guess.length_unit == 'm'
 
@@ -643,7 +643,7 @@ def test_rocking_of_the_tables_own_places_the_sensors_a_geometry_does_not_hold(l
     # a one-axis sensor placed this way slides along its axis as any other
     assert scene['pick']['params']['handle'] == 90
     *_views, reading = run(rocked, known='Layout', keep=True, slides='90: 0.05', **TABLE)
-    assert _rows(reading)['Created'] == ('Table X Sensors', 'pass')
+    assert _rows(reading)['Created'] == ('Table X Sensors', 'info')
     assert rocked['Table X Sensors'].num_nodes == 11
 
 
@@ -685,7 +685,7 @@ def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
     assert next(row for row in again[2]['rows'] if row[0] == '90') == after
     # and Apply makes the geometry with the sensor where it was slid to
     made = run(project, **{**kept, 'x': x, 'y': y, 'z': z, 'keep': True})
-    assert _rows(made[-1])['Created'] == ('Run Sensors', 'pass')
+    assert _rows(made[-1])['Created'] == ('Run Sensors', 'info')
     geometry = project['Run Sensors']
     where = dict(zip(geometry.node_id.tolist(), geometry.node_xyz, strict=True))
     assert np.linalg.norm(where[90] - layout.position[90]) < 2e-3

@@ -79,7 +79,8 @@ from ..units import (
 #: the gather, the scaling, the decimator's padding — are bounded by
 #: it whatever the object weighs
 DISPLAY_BLOCK_BYTES = 256 * 2 ** 20
-from .validate import DIRECTION_CODES, channel_name
+from .stored_rows import StoredRows
+from .validate import DIRECTION_CODES, channel_name, renamed_dof
 from .validate import dofs as _dofs
 
 # direction code (UFF convention) <-> string. Built from the one list in
@@ -234,20 +235,30 @@ def _even_steps(abscissa, what: str) -> float:
     spaced' sent someone looking for a dropped sample once when the
     record was simply in the wrong order.
     """
-    steps = np.diff(abscissa)
-    if not len(steps):
+    count = len(abscissa) - 1
+    if count < 1:
         raise ValueError(f'{what} needs at least two time samples')
-    if (steps <= 0).any():
-        first = int(np.flatnonzero(steps <= 0)[0])
-        raise ValueError(
-            f'{what} needs time samples in order; sample {first + 1} is at '
-            f'{float(abscissa[first + 1]):g} s, after {float(abscissa[first]):g}')
-    if not np.allclose(steps, steps[0], rtol=1e-6, atol=0):
-        widest = float(np.abs(steps - steps[0]).max())
+
+    def steps() -> Iterator[tuple[int, np.ndarray]]:
+        # a short block at a time: the steps of a long record and what
+        # comparing them makes are several times the record
+        block = 1 << 16
+        for first in range(0, count, block):
+            yield first, np.diff(abscissa[first:first + block + 1])
+
+    for at, some in steps():
+        if (some <= 0).any():
+            first = at + int(np.flatnonzero(some <= 0)[0])
+            raise ValueError(
+                f'{what} needs time samples in order; sample {first + 1} is at '
+                f'{float(abscissa[first + 1]):g} s, after {float(abscissa[first]):g}')
+    step = np.diff(abscissa[:2])[0]
+    if not all(np.allclose(some, step, rtol=1e-6, atol=0) for _at, some in steps()):
+        widest = float(np.max([np.abs(some - step).max() for _at, some in steps()]))
         raise ValueError(
             f'{what} needs evenly spaced time samples; the step varies by '
             f'{widest:g} s across the record')
-    return float(steps[0])
+    return float(step)
 
 
 def has_phase(values: ArrayLike) -> bool:
@@ -693,8 +704,11 @@ class DataArray:
     #: what a project derives from it, so a PSD of a simulated run is
     #: simulated too; saved with the object, so it never drops off.
     source: str | None = None
+    #: whether a long record's samples stay as they are stored until they
+    #: are read (`core.stored_rows`)
+    keeps_stored = False
 
-    def __init__(self, abscissa: ArrayLike, ordinate: ArrayLike,
+    def __init__(self, abscissa: ArrayLike, ordinate: ArrayLike | StoredRows,
                  response_dof: str | Sequence[str],
                  reference_dof: str | Sequence[str] | None = None,
                  ordinate_dim: str | Sequence[str] | None = None,
@@ -704,9 +718,16 @@ class DataArray:
                  dimension_hint: str | Sequence[str | None] | None = None,
                  block: str | Sequence[str] | None = None) -> None:
         self.abscissa: np.ndarray = np.asarray(abscissa, dtype=np.float64)
-        ordinate = np.atleast_2d(np.asarray(
-            ordinate, dtype=np.complex128 if self.complex_ordinate else np.float64))
-        self.ordinate: np.ndarray = ordinate
+        if (self.keeps_stored and isinstance(ordinate, np.memmap)
+                and ordinate.ndim == 2 and ordinate.dtype.kind == 'f'):
+            # a record mapped from its file stays there: a copy as doubles
+            # may be more than the memory there is
+            ordinate = StoredRows(ordinate)
+        if not (self.keeps_stored and isinstance(ordinate, StoredRows)):
+            ordinate = np.atleast_2d(np.asarray(
+                ordinate.whole() if isinstance(ordinate, StoredRows) else ordinate,
+                dtype=np.complex128 if self.complex_ordinate else np.float64))
+        self._ordinate: np.ndarray | StoredRows = ordinate
         n = ordinate.shape[0]
         if self.abscissa.ndim != 1 or ordinate.shape[1] != len(self.abscissa):
             raise ValueError(
@@ -1002,7 +1023,7 @@ class DataArray:
         moved: dict[tuple[str, Any], str] = {}
         for old, new, quantity in changes:
             old = str(old).strip()
-            (new,) = _dofs([str(new)], 'DOF')
+            new = renamed_dof(new)
             matched = sorted((key for key in present
                               if key[0] == old and quantity in (None, key[1])), key=str)
             if not matched:
@@ -1209,7 +1230,8 @@ class DataArray:
         if not keep:
             raise ValueError('cannot delete every record; delete the '
                              'object instead')
-        self.ordinate = self.ordinate[keep]
+        self._ordinate = (self._ordinate.taking(keep) if isinstance(self._ordinate, StoredRows)
+                          else self._ordinate[keep])
         for name in ('response_dof', 'reference_dof', 'block',
                      'ordinate_dim', 'ordinate_unit', 'reference_unit',
                      'comment', 'dimension_hint'):
@@ -1237,10 +1259,30 @@ class DataArray:
             self.block = _merged_blocks([self])
 
     @property
+    def ordinate(self) -> np.ndarray:
+        """The values, `(records, len(abscissa))`, as one array. A long
+        record that was kept as it is stored is read whole here, and is an
+        array in memory from then on; `core.stored_rows.samples` reads a
+        piece of it."""
+        if isinstance(self._ordinate, StoredRows):
+            self._ordinate = self._ordinate.whole()
+        return self._ordinate
+
+    @ordinate.setter
+    def ordinate(self, values: np.ndarray) -> None:
+        self._ordinate = values
+
+    @property
+    def stored(self) -> np.ndarray | StoredRows:
+        """The values as they are kept, none of them read: the ordinate, or
+        the rows of a long record that has not been read whole."""
+        return self._ordinate
+
+    @property
     def num_records(self) -> int:
         """How many records this object holds, all sharing its one
         abscissa."""
-        return self.ordinate.shape[0]
+        return self._ordinate.shape[0]
 
     # ---- units --------------------------------------------------------------
 
@@ -1643,6 +1685,7 @@ class TimeHistory(DataArray):
 
     function_type = 1
     abscissa_dim = 'time'
+    keeps_stored = True
     complex_ordinate = False
 
     def compute_spectra(self) -> Spectrum:
@@ -2709,13 +2752,15 @@ class TimeHistory(DataArray):
         used = self._resolved_averaging(averaging)
         self._equal_captures(groups, used, 'a CPSD')
         keys = list(groups)
-        frames = {key: scipy_fft.rfft(workers=-1, x=windowed, axis=1)
-                  for key, windowed in groups.items()}
         # what each channel's average is worth, as `compute_psds` counts
         # it; a term is worth the lesser of its two channels'
         worth = {key: used.statistical_dof(
             records=len(windowed) // used.frames).equivalent
             for key, windowed in groups.items()}
+        # each channel's frames go as they are transformed: a long record's
+        # are twice its own size, and both forms of them need not be held
+        frames = {key: scipy_fft.rfft(workers=-1, x=groups.pop(key), axis=1)
+                  for key in keys}
         records, responses, references = [], [], []
         dims, hints, counts = [], [], []
         for row, (dof_i, dim_i, hint_i) in enumerate(keys):
@@ -4207,7 +4252,8 @@ class Psd(_Bands, DataArray):
         (dofs, shapes (channels x lines), quantity).
 
         The channels of one quantity form a square Hermitian matrix at
-        each line. The eigenvector of its largest eigenvalue, scaled by
+        each line. The conjugate of the eigenvector of its largest
+        eigenvalue (a matrix holds conj(X_a) X_b), scaled by
         the square root of that eigenvalue, is the principal operating
         deflection shape: each channel's phase relative to the others,
         with no reference to choose. `quantity` picks the channels (the
@@ -4242,6 +4288,7 @@ class Psd(_Bands, DataArray):
             eigenvalue is repeated at a line.
         """
         from .matrix_checks import spectral_matrix
+        from .reference_matrix import channel_pattern
 
         if self.reference_dof is None:
             raise ValueError('no cross records — an autospectrum set '
@@ -4275,15 +4322,15 @@ class Psd(_Bands, DataArray):
             raise ValueError(f'every cross term is zero: the {quantity} '
                              'channels share no phase, so there is no '
                              'principal shape')
-        values, vectors = np.linalg.eigh(matrix)
+        # the matrix holds conj(X_a) X_b, so the shape is the conjugate of
+        # its eigenvector
+        principal, values = channel_pattern(matrix)
         top = values[:, -1]
         tied = (top > 0.0) & (values[:, -2] >= top * (1.0 - EIGEN_TIE))
         if tied.any():
             raise ValueError(f'the largest eigenvalue is repeated at '
                              f'{int(tied.sum())} of {len(top)} lines, so '
                              'no one shape is the principal one')
-        principal = (vectors[:, :, -1]
-                     * np.sqrt(np.maximum(values[:, -1:], 0.0)))
         return channels, principal.T.copy(), quantity
 
     def tone_refusal(self, record: int = 0) -> str | None:

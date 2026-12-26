@@ -11,6 +11,7 @@
 	import RunRecord from '../record/RunRecord.svelte';
 	import ScheduleEditor from '../ScheduleEditor.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
+	import SetupOriginNote from '../setupFiles/SetupOriginNote.svelte';
 	import MimoChannels from './MimoChannels.svelte';
 	import MimoControl from './MimoControl.svelte';
 	import MimoFeasibility from './MimoFeasibility.svelte';
@@ -65,6 +66,7 @@
 {/snippet}
 
 {#snippet predict()}
+	<SetupOriginNote host={mimo} />
 	<MimoPredict {mimo} />
 {/snippet}
 

@@ -9,6 +9,7 @@ import '$lib/theme/tokens.css';
 import '$lib/theme/base.css';
 import { mount } from 'svelte';
 import type { ReportPageBlock, ReportPageData } from '$lib/protocol/types';
+import { drawsOnCall } from './paper';
 import { readReport } from './read';
 import ReportViewer from './ReportViewer.svelte';
 import AnimationStage, { type AnimationSetup } from './AnimationStage.svelte';
@@ -36,5 +37,5 @@ if (target) {
 	if (animation) mount(AnimationStage, { target, props: { view: animation.view, setup: animation.setup } });
 	else if (record) mount(RecordStage, { target, props: { view: record.view, setup: record.setup } });
 	else if (figure) mount(FigureStage, { target, props: { views: figure.views, setup: figure.setup, grid: figure.grid } });
-	else mount(ReportViewer, { target, props: { page, error } });
+	else mount(ReportViewer, { target, props: { page, error, drawNow: drawsOnCall(window) } });
 }

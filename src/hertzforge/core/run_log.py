@@ -38,7 +38,10 @@ A file cut off at the end of an entry also leaves a valid chain; it is
 found only against a head hash recorded outside the file
 (`RunLog.head`, which a report's data index can carry). Every entry
 records the computer's login and machine name beside the author's
-typed initials; those are recorded, not authenticated.
+typed initials; those are recorded, not authenticated. An entry made
+through the service also says who made it (`entered_by`,
+`core.acts.who`): an agent types whatever initials it is given, so the
+author alone is never shown for one.
 
 **One writer.** A log open for writing holds a lock file beside it
 (`<log>.lock`); a second writer is refused with a message naming who
@@ -58,6 +61,7 @@ an entry is a derived view, not a refusal.
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import hashlib
 import json
@@ -66,12 +70,12 @@ import os
 import platform
 import re
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, Self
 
-from . import data_index, findings
+from . import acts, data_index, findings
 from .validate import NotFound
 
 # One module for the file and the model of its entries. The tests,
@@ -101,6 +105,10 @@ FORMAT_VERSION = 1
 #: an entry entered this long after its event time is a late entry,
 #: marked as such where the log is shown or exported
 LATE_AFTER = timedelta(minutes=10)
+
+#: of an entry nobody recorded the maker of: one from before that was
+#: kept, or one a script wrote
+NOT_RECORDED = 'who entered it not recorded'
 
 #: the kinds of stop an abort entry records, the one thing it needs
 #: besides its time and author. A hard shutdown (power loss, an
@@ -374,7 +382,8 @@ class Entry:
     entry a correction corrects. `prev` and `hash` are the entry's links
     in its test's chain. In the corrected view, `corrected_by` lists the
     corrections applied, in order. `line` is the entry's line in the
-    file, the header being line 1.
+    file, the header being line 1. `entered_by` is who made the entry
+    (`core.acts.who`), None where nobody recorded it.
     """
 
     id: int
@@ -395,6 +404,23 @@ class Entry:
     hash: str = ''
     corrected_by: tuple[int, ...] = field(default=(), compare=False)
     line: int = field(default=0, compare=False)
+    entered_by: Mapping[str, Any] | None = None
+
+    @property
+    def entered(self) -> str:
+        """Who made the entry, in words: 'entered by an agent, helper,
+        at Prepare level', 'entered at the station, not named', or that
+        it is not recorded."""
+        return (NOT_RECORDED if self.entered_by is None
+                else f'entered {acts.said(self.entered_by)}')
+
+    @property
+    def signed(self) -> str:
+        """Who made the entry and the author typed on it, which nothing
+        checks: "entered by an agent, helper, at Prepare level, as
+        author 'KC'"."""
+        return (f'{self.entered}, '
+                f"{'' if self.entered_by is None else 'as '}author '{self.author}'")
 
     @property
     def label(self) -> str:
@@ -429,6 +455,8 @@ class Entry:
         }
         if self.corrects is not None:
             stored['corrects'] = self.corrects
+        if self.entered_by is not None:
+            stored['entered_by'] = dict(self.entered_by)
         stored['prev'] = self.prev
         stored['hash'] = self.hash
         return stored
@@ -513,6 +541,15 @@ def identity() -> tuple[str, str]:
         # password database has no entry; the log still opens
         login = ''
     return login, platform.node()
+
+
+def _entered_by(stored: Any) -> dict[str, Any] | None:
+    """Who made an entry, as a line holds it. What cannot be read as that
+    is not recorded, and costs the entry nothing."""
+    try:
+        return acts.who(stored) if isinstance(stored, Mapping) else None
+    except (TypeError, ValueError):
+        return None
 
 
 def canonical(stored: Mapping[str, Any]) -> str:
@@ -805,6 +842,24 @@ def _files(files: Iterable[Any]) -> tuple[FileRef, ...]:
 # ---- reading each version ---------------------------------------------------
 
 
+def _fields_read(kind: EntryKind, fields: Mapping[str, Any]) -> None:
+    """Refuse the fields of an entry read from a file where one of those this
+    version knows is of another form, or one the kind cannot be without is not
+    there: every later reading of the log counts on both. A field it does not
+    know is a later version's, and stays."""
+    known = {name: value for name, value in fields.items()
+             if name in kind.fields and value is not None}
+    for name, value in known.items():
+        held = _field_type(kind, name, known)
+        if held == 'notches' and isinstance(value, list) and all(
+                isinstance(notch, Mapping) for notch in value):
+            # what reads the plan passes over a notch it cannot read, and the rest of the
+            # entry, a test's whole header, is not lost with it
+            continue
+        _value(kind, name, value, held)
+    _check_required(kind, known)
+
+
 def _entry_v1(stored: Mapping[str, Any], line: int) -> Entry:
     """A version 1 line as an `Entry`, or `RunLogError` saying why it is
     not one."""
@@ -821,6 +876,7 @@ def _entry_v1(stored: Mapping[str, Any], line: int) -> Entry:
     fields = stored.get('fields') or {}
     if not isinstance(fields, Mapping):
         raise RunLogError('its fields are not a mapping')
+    _fields_read(KINDS[stored['kind']], fields)
     files = []
     for item in stored.get('files') or []:
         if not isinstance(item, Mapping):
@@ -843,7 +899,8 @@ def _entry_v1(stored: Mapping[str, Any], line: int) -> Entry:
         fields=dict(fields), text=str(stored.get('text') or ''),
         files=tuple(files), corrects=corrects,
         prev=str(stored.get('prev') or ''),
-        hash=str(stored.get('hash') or ''), line=line)
+        hash=str(stored.get('hash') or ''), line=line,
+        entered_by=_entered_by(stored.get('entered_by')))
 
 
 def _header_v1(stored: Mapping[str, Any]) -> Header:
@@ -958,6 +1015,12 @@ class _Lock:
 # ---- the log ------------------------------------------------------------------
 
 
+def _asked_first(path: str) -> None:
+    from ..io.atomic import asked_first
+
+    asked_first(path)
+
+
 def _durable_append(handle: Any, data: bytes) -> None:
     handle.write(data)
     handle.flush()
@@ -984,6 +1047,7 @@ class RunLog:
         self._reader = _READERS[header.version]
         self._clock = clock or _local_now
         self._who = who if who is not None else identity()
+        self._by: dict[str, Any] | None = None
         self._records: list[tuple[int, dict[str, Any]]] = []
         self._entries: list[Entry] = []
         self._by_id: dict[int, Entry] = {}
@@ -1045,6 +1109,7 @@ class RunLog:
         lock = _Lock(path, login, computer)
         try:
             raw = cls._new_header(title, login, computer, clock)
+            _asked_first(path)
             with open(path, 'xb') as handle:
                 _durable_append(handle, cls._line(raw))
             _sync_folder(path)
@@ -1106,6 +1171,7 @@ class RunLog:
                 data = handle.read()
             if not data.strip():
                 raw = cls._new_header('', login, computer, clock)
+                _asked_first(path)
                 with open(path, 'wb') as handle:
                     _durable_append(handle, cls._line(raw))
                 log = cls(path, _READERS[FORMAT_VERSION].header(raw), raw,
@@ -1215,7 +1281,7 @@ class RunLog:
             lines.pop()
         try:
             header_raw = json.loads(lines[0].rstrip(b'\r').decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             if len(lines) == 1 and not ended:
                 raise RunLogError(f'{path}: its first line is torn, as a crash '
                                   'while the log was being created leaves '
@@ -1252,7 +1318,7 @@ class RunLog:
             torn = number == last and not ended
             try:
                 stored = json.loads(raw.decode('utf-8'))
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError, RecursionError):
                 stored = None
             if not isinstance(stored, dict):
                 if torn:
@@ -1302,6 +1368,8 @@ class RunLog:
             if _same_path(mirror, self.path):
                 raise RunLogError('a mirror is a second path, not the log '
                                   'itself')
+        if self._torn_tail:
+            _asked_first(self.path)
         # held open, and closed by close(), like the lock
         self._handle = open(self.path, 'ab')            # noqa: SIM115
         self._lock = lock
@@ -1600,6 +1668,17 @@ class RunLog:
 
     # ---- writing ----------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def entering(self, by: Any) -> Iterator[None]:
+        """Every entry written inside says `by` made it (`core.acts.who`:
+        a person, or an agent by name and level), beside the author typed
+        on it."""
+        before, self._by = self._by, acts.who(by)
+        try:
+            yield
+        finally:
+            self._by = before
+
     def append(self, kind: str, *, author: str,
                fields: Mapping[str, Any] | None = None, text: str = '',
                event_time: datetime | None = None, test: int | None = None,
@@ -1813,12 +1892,15 @@ class RunLog:
                       test=_reference(test, 'test'), axis=_axis(axis),
                       run=_reference(run, 'run'), fields=dict(fields),
                       text=text, files=_files(files), corrects=corrects,
-                      prev=self.head(test))
+                      prev=self.head(test),
+                      entered_by=None if self._by is None else
+                      {**self._by, 'at': _time_text(entered_at)})
         stored = entry.to_dict()
         stored['hash'] = self._reader.hash(stored)
         entry = replace(entry, hash=stored['hash'], line=self._lines + 1)
         data = self._line(stored)
         size = os.path.getsize(self.path)
+        _asked_first(self.path)
         try:
             _durable_append(self._handle, data)
         except BaseException:

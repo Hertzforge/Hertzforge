@@ -322,13 +322,14 @@
 							bind:this={paneRefs[i]}
 							view={p.view}
 							{live}
-							followX={time}
+							followX={p.growsX}
 							showTitle={panes.length > 1 && p.view.title !== (spec.title ?? type?.words)}
 							minHeight={60}
 							copyButton={false}
 							grid={display.grid}
 							legend={display.legend}
 							legendCorner={display.legendCorner}
+							keyLimits
 							readout={display.readout}
 							styles={p.styles}
 							spacing={display.spacing}

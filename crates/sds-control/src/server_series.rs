@@ -3116,32 +3116,28 @@ fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
     }
 }
 
-/// The module's words on the end of its run, with a control it counts from 0 by its gauge's
-/// name, and the frequency of the worst line where the record holds the spectrum judged.
+/// The module's words on the end of its run, which call a control by its gauge's name, and the
+/// frequency of that gauge's worst line where the record holds the spectrum judged. Which gauge it
+/// was is the trip's own `control`, counted from 0, and never read from the words: a gauge may be
+/// called anything, a number that is not its place among them.
 async fn ended_words(st: &Value) -> String {
     let said = without_the_drivers_own(st["end"]["message"].as_str().unwrap_or(""));
-    let Some((n, rest)) = said.strip_prefix("Control ").and_then(|r| {
-        let end = r.find(|c: char| !c.is_ascii_digit())?;
-        Some((r[..end].parse::<usize>().ok()?, r[end..].to_owned()))
-    }) else {
+    let trip = &st["end"]["trip"];
+    let (Some(control), Some(worst_db), Some(folder)) = (
+        trip["control"].as_u64().map(|n| n as usize),
+        trip["worst_db"].as_f64(),
+        st["record"]["folder"].as_str().map(PathBuf::from),
+    ) else {
         return said;
     };
-    let Some(folder) = st["record"]["folder"].as_str().map(PathBuf::from) else {
-        return format!("Control {}{rest}", n + 1);
-    };
-    let (name, worst) = read(move || judgment::facts::outside_abort(&folder, n))
+    let worst = read(move || judgment::facts::outside_abort(&folder, control))
         .await
         .unwrap_or_default();
-    let who = name.map_or_else(
-        || format!("Control {}", n + 1),
-        |g| format!("{g} (Control {})", n + 1),
-    );
-    let at = worst
-        .filter(|(_, db)| rest.contains(&format!("(worst {db:+.1} dB)")))
-        .map_or(String::new(), |(hz, _)| {
-            format!(" The worst line is at {hz} Hz.")
-        });
-    format!("{who}{rest}{at}")
+    // Spectra of another moment than the trip's have another worst line.
+    match worst.filter(|(_, db)| format!("{db:+.1}") == format!("{worst_db:+.1}")) {
+        Some((hz, _)) => format!("{said} The worst line is at {hz} Hz."),
+        None => said,
+    }
 }
 
 /// A message without what a driver put in brackets for whoever works on it
@@ -3344,6 +3340,7 @@ async fn look(stop: &mut watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hertzforge_mimo_random::report::{MimoTripKind, MimoTripRecord};
 
     #[test]
     fn a_person_is_told_when_the_record_lacks_the_end_of_the_series() {
@@ -3394,9 +3391,27 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn the_control_that_ended_a_run_is_named_with_its_worst_line() {
-        let at = std::env::temp_dir().join(format!("series-ended-words-{}", std::process::id()));
+    /// The state of a run that `control`, counted from 0, ended on the golden MIMO setup with its
+    /// gauges called `gauges`: the words and the trip are the adapter's own. Its record is in a
+    /// new folder, where each gauge is outside at a line of its own, 100 Hz for the first and
+    /// 2 Hz more for each after it, all by 9.03 dB.
+    fn tripped(test: &str, gauges: [&str; 4], control: usize, worst_db: f64) -> (PathBuf, Value) {
+        let seed = include_str!("../../../schema/golden/seeds/mimo_random.json");
+        let mut seed: Value = serde_json::from_str(seed).unwrap();
+        for (row, gauge) in gauges.iter().enumerate() {
+            seed["channels"][row]["description"] = json!(gauge);
+        }
+        let table = crate::table::parse_rows(&seed["channels"]).unwrap();
+        let ctx = SetupContext {
+            table: &table,
+            selected_kind: "sim",
+            law: &|_| None,
+        };
+        let (setup, _) = setup::parse(&seed["config"], &ctx).unwrap();
+        let labels = setup.controlled_labels();
+        assert_eq!(labels, gauges);
+
+        let at = std::env::temp_dir().join(format!("series-{test}-{}", std::process::id()));
         std::fs::create_dir_all(at.join("results")).unwrap();
         let put = |name: &str, head: Value, values: &[f64]| {
             let path = |end: &str| at.join(format!("results/{name}.{end}"));
@@ -3404,40 +3419,92 @@ mod tests {
             let bin: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
             std::fs::write(path("bin"), bin).unwrap();
         };
-        let array = |name: &str, offset: usize| json!({"name": name, "dtype": "f8", "shape": [2, 3], "offset": offset});
+        let array = |name: &str, offset: usize| json!({"name": name, "dtype": "f8", "shape": [4, 4], "offset": offset});
         put(
             "reference",
-            json!({"channels": {"labels": ["control 1X+", "control 2X+"]},
-                   "arrays": [array("abort_lower", 0), array("abort_upper", 48)]}),
-            &[[0.25; 6], [4.0; 6]].concat(),
+            json!({"channels": {"labels": labels},
+                   "arrays": [array("abort_lower", 0), array("abort_upper", 128)]}),
+            &[[0.25; 16], [4.0; 16]].concat(),
         );
+        let own =
+            |out: f64, within: f64| (0..16).map(move |i| if i % 5 == 0 { out } else { within });
         put(
             "control_spectra",
             json!({"abscissa": {"start": 100.0, "step": 2.0},
-                   "arrays": [array("values", 0), array("error_db", 48)]}),
-            &[1.0, 1.0, 1.0, 1.0, 5.0, 8.0, 0.0, 0.0, 0.0, 0.0, 7.0, 9.03],
+                   "arrays": [array("values", 0), array("error_db", 128)]}),
+            &own(8.0, 1.0).chain(own(9.03, 0.0)).collect::<Vec<_>>(),
         );
         std::fs::write(
             at.join("results/control_spectra.jsonl"),
             "{\"loop_index\":4}\n",
         )
         .unwrap();
-        let of = |message: &str, folder: Value| json!({"end": {"message": message}, "record": {"folder": folder}});
-        let folder = json!(at.display().to_string());
-        let trip = "Control 1 was outside its abort lines on 2 of 3 lines (worst +9.0 dB).";
+
+        let trip = MimoTripRecord {
+            kind: MimoTripKind::Envelope {
+                control,
+                abort_lines: 2,
+                judged: 4,
+                worst_db,
+                bands: None,
+            },
+            at_level_db: 0.0,
+            at_loop: 4,
+        };
+        let st = json!({"end": {"message": trip.kind.words_with(&labels),
+                                "trip": crate::mimo::adapter::trip_json(&trip, &setup)},
+                        "record": {"folder": at.display().to_string()}});
+        (at, st)
+    }
+
+    const NUMBERED: [&str; 4] = ["Control 1", "Control 2", "Control 3", "Control 4"];
+
+    #[tokio::test]
+    async fn a_trip_of_the_first_control_is_told_as_the_first_gauges() {
+        let (at, st) = tripped("first-gauge", NUMBERED, 0, 9.03);
         assert_eq!(
-            ended_words(&of(trip, folder.clone())).await,
-            "2X+ (Control 2) was outside its abort lines on 2 of 3 lines (worst +9.0 dB). The \
-             worst line is at 104 Hz."
+            ended_words(&st).await,
+            "Control 1 was outside its abort lines on 2 of 4 lines (worst +9.0 dB). The worst \
+             line is at 100 Hz."
         );
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_trip_of_the_last_control_is_told_as_the_last_gauges() {
+        let (at, st) = tripped("last-gauge", NUMBERED, 3, 9.03);
+        assert_eq!(
+            ended_words(&st).await,
+            "Control 4 was outside its abort lines on 2 of 4 lines (worst +9.0 dB). The worst \
+             line is at 106 Hz."
+        );
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_gauge_called_by_its_place_is_named_with_its_worst_line() {
+        let gauges = ["101Z+", "102Z+", "103Z+", "104Z+"];
+        let (at, st) = tripped("placed-gauge", gauges, 2, 9.03);
+        assert_eq!(
+            ended_words(&st).await,
+            "103Z+ was outside its abort lines on 2 of 4 lines (worst +9.0 dB). The worst line \
+             is at 104 Hz."
+        );
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_end_says_no_worst_line_its_record_does_not_hold() {
         // Spectra of another moment say nothing of this one.
-        let other = trip.replace("+9.0", "+6.0");
-        assert!(!ended_words(&of(&other, folder)).await.contains("104 Hz"));
-        assert!(ended_words(&of(trip, Value::Null))
-            .await
-            .starts_with("Control 2 was outside"));
+        let (at, mut st) = tripped("no-worst-line", NUMBERED, 1, 6.0);
+        let said = st["end"]["message"].as_str().unwrap().to_owned();
+        assert!(said.starts_with("Control 2 was outside"), "{said}");
+        assert_eq!(ended_words(&st).await, said);
+        st["record"]["folder"] = Value::Null;
+        assert_eq!(ended_words(&st).await, said);
         let plain = "Stopped by A. Person.";
-        assert_eq!(ended_words(&of(plain, Value::Null)).await, plain);
+        let st = json!({"end": {"message": plain, "trip": null}, "record": st["record"]});
+        assert_eq!(ended_words(&st).await, plain);
         std::fs::remove_dir_all(&at).unwrap();
     }
 

@@ -166,7 +166,7 @@ describe('channel table', () => {
 
 		const before = [newRow(1, 'control'), newRow(2, 'drive')];
 		const after = [{ ...newRow(1, 'control'), sensitivity_mv_per_eu: 10, abort: { accel_g: 30, velocity_ips: null, displacement_mil: null } }, newRow(3, 'monitor')];
-		expect(tableChanges(before, after)).toEqual(['Channel 1: sensitivity, abort limits changed.', 'Channel 3 added (Monitor).', 'Channel 2 removed (Drive).']);
+		expect(tableChanges(before, after)).toEqual(['Channel 1: sensitivity, measured-level abort changed.', 'Channel 3 added (Monitor).', 'Channel 2 removed (Drive).']);
 	});
 });
 
@@ -201,6 +201,7 @@ describe('words', () => {
 		expect(r.message).toBe('Selected device not present: cDAQ2.');
 		expect(r.facts).toEqual(['Missing: cDAQ2', 'Found: cDAQ1']);
 		expect(toRefusal('Arm', new RequestError('timeout', 'random.arm got no response within 10 s.', 'random.arm')).title).toBe('No Answer in Time');
+		expect(toRefusal('Arm', new RequestError('timeout', 'random.arm got no response within 10 s.', 'random.arm')).message).toBe('The service did not answer within 10 s. It may still be at work on it: look at the state shown before you try again.');
 	});
 
 	it('shows a trip by its axis and facts, and every outcome but two as an abort', () => {

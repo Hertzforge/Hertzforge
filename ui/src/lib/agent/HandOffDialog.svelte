@@ -4,7 +4,7 @@
 	 * site's ceiling and the client's own), the scope, and where the agent must stop for a person.
 	 * Opened from the seat chip by the person who holds the seat.
 	 */
-	import { tick } from 'svelte';
+	import { trapFocus } from '$lib/shell/trapFocus';
 	import type { AgentSeatState, SeatHandOffParams, SeatScope, SeatStopOn } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';
 	import { LEVEL_NAMES, LEVEL_WORDS, SCOPE_WORDS, STOP_WORDS, handOffLevels, handOffParams, type AgentClient } from './feed.svelte';
@@ -33,8 +33,6 @@
 	let level = $state(0);
 	let scope = $state<SeatScope>('run');
 	let stopOn = $state<SeatStopOn[]>(['warning']);
-	let first = $state<HTMLElement | null>(null);
-	let restore: HTMLElement | null = null;
 
 	const client = $derived(clients.find((c) => c.name === to) ?? null);
 	const levels = $derived(handOffLevels(seat?.ceiling ?? 0, client?.ceiling ?? null));
@@ -44,8 +42,6 @@
 	$effect(() => {
 		if (!open) return;
 		if (!to && clients[0]) to = clients[0].name;
-		restore = document.activeElement as HTMLElement | null;
-		void tick().then(() => first?.focus());
 	});
 	// A lower ceiling (another client, or the site's lowered) brings the choice down with it.
 	$effect(() => {
@@ -54,7 +50,6 @@
 
 	function close() {
 		open = false;
-		restore?.focus?.();
 	}
 
 	function toggleStop(s: SeatStopOn, on: boolean) {
@@ -66,12 +61,6 @@
 		if (await onsend(params)) close();
 	}
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			close();
-		}
-	}
 </script>
 
 <AgentGate {seat}>
@@ -80,17 +69,17 @@
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="scrim" data-agent="hand-off-scrim" onclick={close}></div>
 		{/if}
-		<div class="dialog" class:free={!modal} role="dialog" aria-modal={modal ? 'true' : 'false'} aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" onkeydown={onKey}>
+		<div class="dialog" class:free={!modal} role="dialog" aria-modal={modal ? 'true' : 'false'} aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" use:trapFocus={{ close, loose: !modal }}>
 			<h2 id="handoff-title">Hand the Seat to an Agent</h2>
 			<p class="lead">The agent drives within the level and scope you choose. You can take the seat back at any time, in one click.</p>
 
 			<label class="lbl" for="handoff-to">Agent client</label>
 			{#if clients.length}
-				<select id="handoff-to" class="field" bind:value={to} bind:this={first}>
+				<select id="handoff-to" class="field" bind:value={to} data-first>
 					{#each clients as c (c.name)}<option value={c.name}>{c.name}{c.ceiling !== null ? ` (up to level ${c.ceiling})` : ''}</option>{/each}
 				</select>
 			{:else}
-				<input id="handoff-to" class="field" type="text" bind:value={to} bind:this={first} placeholder="The name the client was installed under" autocomplete="off" />
+				<input id="handoff-to" class="field" type="text" bind:value={to} data-first placeholder="The name the client was installed under" autocomplete="off" />
 				<span class="hint">A connected client, by the name the station's administrator installed it under.</span>
 			{/if}
 

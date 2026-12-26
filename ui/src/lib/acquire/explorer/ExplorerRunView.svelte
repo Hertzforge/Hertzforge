@@ -8,6 +8,7 @@
 	 * finished run's end line offers Open in Analysis and Copy Folder Path (the shared pieces). The
 	 * window on another monitor shows the same, compact.
 	 */
+	import { sameRate } from '../shownNumber';
 	import type { Snippet } from 'svelte';
 	import type { SpectrumView } from '$lib/protocol/types';
 	import { formatNumber } from '$lib/viz/format';
@@ -83,7 +84,7 @@
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
 		{#if status?.grid}
-			<p class="grid-words aq-small num" data-testid="explorer-run-grid">Sample rate {formatNumber(status.grid.fs_hz, 6)} Hz{status.grid.actual && status.grid.fs_hz !== status.grid.requested_fs_hz ? ` (asked ${formatNumber(status.grid.requested_fs_hz, 6)})` : ''}</p>
+			<p class="grid-words aq-small num" data-testid="explorer-run-grid">Sample rate {formatNumber(status.grid.fs_hz, 6)} Hz{status.grid.actual && !sameRate(status.grid.fs_hz, status.grid.requested_fs_hz) ? ` (asked ${formatNumber(status.grid.requested_fs_hz, 6)})` : ''}</p>
 		{/if}
 		<ExplorerLevelCard {status} {live} {compact} />
 	{:else if kind === 'steer'}

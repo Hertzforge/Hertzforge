@@ -4,6 +4,7 @@
 	 * schedule and the law; the service's verdict on the setup (the grid, the time between pulses,
 	 * the pulse's kinematics, feasibility); and what is left to fix, each a click from its section.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
 	import { runChannels, SHAPES, SHOCK_SECTIONS, STANDARDS, type ShockSection } from './shockSetup';
@@ -42,8 +43,8 @@
 		<dl data-testid="shock-summary-derived">
 			<div><dt>Grid</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz, {dry.grid.record_len} samples a pulse{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Time between pulses</dt><dd class="num">{formatNumber(dry.spacing_s, 3)} s</dd></div>
-			<div><dt>Velocity change</dt><dd class="num">{formatNumber(dry.reference.velocity_change_ips, 4)} in/s</dd></div>
-			<div><dt>Displacement</dt><dd class="num">{formatNumber(dry.reference.displacement_pk_pk_in, 4)} in pk-pk</dd></div>
+			<div><dt>Velocity change</dt><dd class="num">{readOut(dry.reference.velocity_change_ips, 'in/s')}</dd></div>
+			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
 	{:else if shock.checking}

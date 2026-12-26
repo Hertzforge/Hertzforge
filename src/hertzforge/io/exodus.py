@@ -39,6 +39,7 @@ import numpy as np
 
 from ..core.geometry import Geometry
 from ..units import si_factor
+from .apart import open_netcdf
 
 # A modal model round-trips with nothing lost since 2026-09-12.
 
@@ -159,7 +160,10 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
     keyed 'geometry', 'time' and 'global'. `'frequency'` reads them as a
     `Spectrum`, with `_RE`/`_IM` variable pairs merged into complex
     records, keyed 'geometry', 'spectra' and 'global spectra'. A key is
-    left out when there is nothing for it.
+    left out when there is nothing for it. These records are a model's
+    results, so they are marked as simulated data and each one's comment
+    begins 'model prediction'; those `save` wrote keep the label they had.
+    Mode shapes are not marked.
 
     `nodes` limits the result records, or the shapes' coordinates, to
     those node ids, since a large transient is a record for every node
@@ -171,7 +175,6 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
     match, a node in `nodes` the file does not have, or, with `'time'`
     or `'frequency'`, a file with no step axis or no variables.
     """
-    import netCDF4
 
     if steps not in (None, 'modes', 'time', 'frequency'):
         raise ValueError(
@@ -180,7 +183,7 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
 
     scale = 1.0 if length_unit is None else si_factor(length_unit, 'length')
 
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         v = ds.variables
         if 'coord' in v:
             xyz = np.asarray(v['coord'][()]).T
@@ -432,12 +435,11 @@ def _read_shapes(path, node_ids, nodes=None):
     package writes them as, and are zero and one when a file from
     elsewhere has none.
     """
-    import netCDF4
 
     from ..core.shapes import ShapeSet
 
     kept_nodes = _node_mask(path, node_ids, nodes)
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         if 'name_nod_var' not in ds.variables:
             return None
         names = [''.join(c.decode() if isinstance(c, bytes) else str(c)
@@ -629,6 +631,31 @@ def _merge_complex(columns):
     return merged
 
 
+#: how the comment of a record read from a model's results begins
+PREDICTION = 'model prediction'
+#: the title `save` gives a file, by which one written before `_SOURCE` is known
+_OWN_TITLE = 'hertzforge geometry'
+#: the attribute `save` keeps the data's own label in ('' where it has none):
+#: a measured record written on a mesh is not a model's result
+_SOURCE = 'hertzforge_source'
+
+
+def _marked(data, names, ds):
+    """`data`, read from the open file `ds`, saying where it is from. A
+    model's results are simulated, each record's comment naming its
+    variable. What `save` wrote has the label it had, and one of its files
+    that does not keep the label says nothing."""
+    from ..core.data import SIM
+
+    attributes = ds.ncattrs()
+    if _SOURCE in attributes:
+        data.source = str(ds.getncattr(_SOURCE)) or None
+    elif 'title' not in attributes or ds.title != _OWN_TITLE:
+        data.source = SIM
+        data.comment = [f'{PREDICTION}: {name}' for name in names]
+    return data
+
+
 def _read_results(path, node_ids, steps, nodes=None):
     """Nodal and global variables as data records, the axis declared.
 
@@ -637,9 +664,8 @@ def _read_results(path, node_ids, steps, nodes=None):
     global variable has no node: its name is its whole identity, and
     so its DOF (`validate.channel_name`). A name a DOF cannot hold (one
     that starts with a digit, or an axis alone) is carried in `block`
-    instead.
+    instead. Both are marked as a model's prediction (`_marked`).
     """
-    import netCDF4
 
     from ..core.data import Spectrum, TimeHistory
     from ..core.validate import channel_name
@@ -648,7 +674,7 @@ def _read_results(path, node_ids, steps, nodes=None):
     cls = TimeHistory if steps == 'time' else Spectrum
     keys = ('time', 'global') if steps == 'time' else ('spectra',
                                                        'global spectra')
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         v = ds.variables
         if 'time_whole' not in v:
             raise ValueError(
@@ -672,7 +698,7 @@ def _read_results(path, node_ids, steps, nodes=None):
                     part = ''      # a time axis has no complex halves
                     base = name    # so the suffix stays in the label
                 columns.append((base, part, (values, direction, hint)))
-            records, dofs, hints = [], [], []
+            records, dofs, hints, named = [], [], [], []
             merged = _merge_complex(
                 [(base, part, values)
                  for base, part, (values, _d, _h) in columns])
@@ -690,14 +716,15 @@ def _read_results(path, node_ids, steps, nodes=None):
                     records.append(row)
                     dofs.append(f'{int(node)}{direction}')
                     hints.append(hint)
+                    named.append(base)
             if records:
-                result[keys[0]] = cls(
+                result[keys[0]] = _marked(cls(
                     abscissa=abscissa,
                     ordinate=np.asarray(records),
                     response_dof=dofs,
                     ordinate_dim=[UNKNOWN] * len(dofs),
                     dimension_hint=hints,
-                )
+                ), named, ds)
 
         if 'name_glo_var' in v and 'vals_glo_var' in v:
             names = _char_names(v['name_glo_var'])
@@ -714,7 +741,7 @@ def _read_results(path, node_ids, steps, nodes=None):
             hints = {base: hint for base, _p, (_v, hint) in columns}
             if merged:
                 named = [channel_name(base) for base, _v in merged]
-                result[keys[1]] = cls(
+                result[keys[1]] = _marked(cls(
                     abscissa=abscissa,
                     ordinate=np.asarray([values for _b, values in merged]),
                     response_dof=[base if ok else ''
@@ -724,7 +751,7 @@ def _read_results(path, node_ids, steps, nodes=None):
                     block=(None if all(named) else
                            ['' if ok else base
                             for (base, _v), ok in zip(merged, named, strict=True)]),
-                )
+                ), [base for base, _v in merged], ds)
     if not result:
         raise ValueError(
             f'{path} carries no nodal or global variables: nothing to '
@@ -757,7 +784,7 @@ _EXODUS_TYPES = {
 }
 
 
-def save(obj: Any, path: str | os.PathLike, title: str = 'hertzforge geometry',
+def save(obj: Any, path: str | os.PathLike, title: str = _OWN_TITLE,
          geometry: Geometry | None = None,
          unit_system: UnitSystem | None = None) -> None:
     """Write a geometry, mode shapes, or a time history or spectrum, as
@@ -771,7 +798,8 @@ def save(obj: Any, path: str | os.PathLike, title: str = 'hertzforge geometry',
     global frame, because an Exodus nodal variable is always global.
     Positions and values are written in `unit_system`, g included,
     where their units are defined, and as stored otherwise. `title` is
-    the file's title.
+    the file's title. Whether data is simulated or measured is kept in
+    the file, for `load`.
     """
     from ..core.data import Spectrum, TimeHistory
     from ..core.shapes import ShapeSet
@@ -855,7 +883,7 @@ def _to_global(shapes, geometry, order, components, values=None):
     return values
 
 
-def _save_geometry(geometry, path, title='hertzforge geometry',
+def _save_geometry(geometry, path, title=_OWN_TITLE,
                    unit_system=None, shapes=None,
                    data=None):
     """Write a geometry as exodus — with mode shapes riding along.
@@ -1150,6 +1178,7 @@ def _write_results(ds, data, geometry, unit_system):
     """The data's records into an open exodus dataset, reader-shaped."""
     from .exporters import data_values
 
+    ds.setncattr(_SOURCE, data.source or '')
     abscissa, ordinate = data_values(data, unit_system)
     named = _result_names(data)
     row_of = {int(node): i for i, node in enumerate(geometry.node_id)}
@@ -1229,9 +1258,7 @@ def result_summary(path: str | os.PathLike) -> dict[str, Any]:
     lists are empty and the step count is zero. The node sets that
     record coordinate system assignments are not listed.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         v = ds.variables
         nodal = (_char_names(v['name_nod_var'])
                  if 'name_nod_var' in v else [])
@@ -1265,9 +1292,7 @@ def node_set_nodes(path: str | os.PathLike, set_id: int) -> np.ndarray:
     through `node_num_map` to node ids. Raises ValueError when the file
     has no node set `set_id`.
     """
-    import netCDF4
-
-    with netCDF4.Dataset(path) as ds:
+    with open_netcdf(path) as ds:
         v = ds.variables
         ids = np.asarray(v['ns_prop1'][()]) if 'ns_prop1' in v else []
         for i, found in enumerate(ids, start=1):

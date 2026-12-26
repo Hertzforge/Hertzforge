@@ -5,7 +5,9 @@
 	 * is drawn across its own bin, on a frequency axis made linear or log here and kept for coherences
 	 * (`plotScales`). Where one pixel holds several lines it shows the lowest of them, so a dip in
 	 * coherence is never hidden by its neighbors. Pointing at a cell reads its channel, line and
-	 * value.
+	 * value. A phase is drawn too, from -180 to 180 degrees: its size as the color and its sign as a
+	 * hatch, so that the two ends, which are one phase, meet; a pixel of several lines shows the one
+	 * at its middle.
 	 */
 	import type { HeatmapView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
@@ -13,12 +15,12 @@
 	import { copyCanvas, plotBackground } from './copyImage';
 	import LinLog from './LinLog.svelte';
 	import { niceTicks } from './axes';
-	import { drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
+	import { binEdges, drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
 	import { formatFixed, formatTick, titled } from './format';
 	import { labelStride } from './heatmap';
 	import { logTicks } from './logTicks';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
-	import { sequentialGradient, sequentialRgb } from './scales';
+	import { sequentialCss, sequentialGradient, sequentialRgb } from './scales';
 
 	interface Props {
 		view: HeatmapView;
@@ -26,22 +28,27 @@
 		minHeight?: number;
 		/** What is plotted, as its choice of scales is kept: the kinds of the objects selected. */
 		scaleOf?: string;
+		/** A row pressed. */
+		onrow?: (row: number) => void;
 	}
-	let { view, showTitle = true, minHeight = 240, scaleOf }: Props = $props();
+	let { view, showTitle = true, minHeight = 240, scaleOf, onrow }: Props = $props();
 
-	const LEFT = 112;
-	const NO_EDGES = new Float64Array(0);
+	/** The negative half of a phase's scale, hatched as its cells are. */
+	const HATCH = 'repeating-linear-gradient(135deg, var(--text-2) 0 1px, transparent 1px 5px) left / 50% 100% no-repeat';
 	const RIGHT = 12;
 	const AXIS = 34;
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let width = $state(0);
 	let height = $state(0);
+	/** The rows' names whole, up to a third of the pane. */
+	const LEFT = $derived(Math.min(Math.max(112, 18 + 7 * Math.max(0, ...view.rows.ticks.map((name) => name.length))), Math.max(112, width / 3)));
 	let cursor = $state<{ row: number; line: number } | null>(null);
 
+	const phase = $derived(view.value.unit === '°');
 	const rows = $derived(view.rows.ticks.length);
 	const lines = $derived(view.x_values.length);
-	const edges = $derived(view.edges ?? NO_EDGES);
+	const edges = $derived(binEdges(view));
 	const scalesAt = $derived(scaleKey(scaleOf ?? 'coherence', view.x.unit ?? ''));
 	const logX = $derived(scaleChoice(scalesAt).x ?? view.x.scale === 'log');
 	const drawn = $derived(drawnLines(edges, logX));
@@ -59,7 +66,7 @@
 		return {
 			label: view.rows.ticks[cursor.row],
 			f: view.x_values[cursor.line],
-			value: Number.isFinite(v) ? formatFixed(v, 3) : 'none'
+			value: Number.isFinite(v) ? `${formatFixed(v, 3)}${phase ? '°' : ''}` : 'none'
 		};
 	});
 
@@ -96,6 +103,11 @@
 				const first = Math.max(drawn.first, a ?? drawn.first);
 				const last = Math.min(drawn.last, b ?? drawn.last);
 				for (let r = 0; r < rows; r++) {
+					if (phase) {
+						const mid = lineAt(frequencyAt(c + 0.5, lo, hi, logX, cols), edges);
+						column[r] = mid === null || mid < drawn.first ? Number.NaN : view.values[r * lines + mid];
+						continue;
+					}
 					let low = Number.NaN;
 					for (let i = first; i <= last; i++) {
 						const v = view.values[r * lines + i];
@@ -106,7 +118,8 @@
 				for (let y = 0; y < tall; y++) {
 					const v = column[rowOf[y]];
 					const p = (y * cols + c) * 4;
-					const ok = sequentialRgb(v, tk, rgb);
+					const ok = sequentialRgb(phase ? Math.abs(v) / 180 : v, tk, rgb);
+					if (phase && v < 0 && hatched(c, y, dpr)) sequentialRgb(v > -90 ? 1 : 0, tk, rgb);
 					out[p] = rgb[0];
 					out[p + 1] = rgb[1];
 					out[p + 2] = rgb[2];
@@ -124,11 +137,13 @@
 		const fontMono = cssVar('--font-mono');
 		// the channels down the left, as many as fit without overlapping, and the one pointed at
 		const stride = labelStride(rowPx, 12);
+		// where rows are thinner than a name, the first named is one the top does not cut
+		const from = stride >> 1;
 		ctx.textBaseline = 'middle';
 		ctx.textAlign = 'right';
 		for (let r = 0; r < rows; r++) {
 			const pointed = cursor?.row === r;
-			if (r % stride !== 0 && !pointed) continue;
+			if (r % stride !== from && !pointed) continue;
 			ctx.font = `${pointed ? 640 : 400} 11.5px ${fontUi}`;
 			ctx.fillStyle = pointed ? text1 : text2;
 			ctx.fillText(fit(ctx, view.rows.ticks[r], LEFT - 12), LEFT - 6, (r + 0.5) * rowPx);
@@ -171,11 +186,19 @@
 		}
 	}
 
+	/** Whether a device pixel is on a line of the hatch that marks a negative phase. */
+	const hatched = (x: number, y: number, dpr: number) => (x + y) % Math.round(5 * dpr) < dpr;
+
 	function fit(ctx: CanvasRenderingContext2D, s: string, w: number): string {
 		if (ctx.measureText(s).width <= w) return s;
 		let t = s;
 		while (t.length > 1 && ctx.measureText(`${t}...`).width > w) t = t.slice(0, -1);
 		return `${t}...`;
+	}
+
+	function onPress(e: MouseEvent) {
+		onMove(e);
+		if (cursor) onrow?.(cursor.row);
 	}
 
 	function onMove(e: MouseEvent) {
@@ -211,19 +234,28 @@
 				<span class="dim">Point at a cell to read it.</span>
 			{/if}
 		</div>
-		<div class="legend" aria-label="Color scale">
-			<span class="lab">0</span>
-			<span class="bar" style:background={sequentialGradient(tk)}></span>
-			<span class="lab">1</span>
+		<div class="legend" aria-label="{view.value.label} scale" data-testid="coherence-map-legend">
+			{#if phase}
+				<div class="scale">
+					<span class="bar" style:background="{HATCH}, linear-gradient(to right, {sequentialCss(1, tk)}, {sequentialCss(0, tk)} 50%, {sequentialCss(1, tk)})"></span>
+					<span class="marks">{#each [-180, -90, 0, 90, 180] as v (v)}<span class="lab">{v}°</span>{/each}</span>
+				</div>
+				<span>hatched: negative</span>
+			{:else}
+				<div class="scale">
+					<span class="bar" style:background={sequentialGradient(tk)}></span>
+					<span class="marks">{#each [0, 0.25, 0.5, 0.75, 1] as v (v)}<span class="lab">{v}</span>{/each}</span>
+				</div>
+			{/if}
 		</div>
 		<LinLog label={view.x.label} log={logX} testid="coherence-map-x" onpick={(log) => chooseScale(scalesAt, 'x', log)} />
 		{#if drawn}<CopyImage copy={copyImage} testid="coherence-map-copy-image" what="map" />{/if}
 	</div>
 	<div class="body" bind:clientWidth={width} bind:clientHeight={height}>
 		{#if drawn}
-			<canvas bind:this={canvas} aria-label="{view.title}: {rows} channels against {view.x.label.toLowerCase()}, {view.value.label.toLowerCase()} as color from 0 to 1" data-testid="coherence-map-canvas" onmousemove={onMove} onmouseleave={() => (cursor = null)}></canvas>
+			<canvas bind:this={canvas} aria-label="{view.title}: {rows} {phase || onrow ? 'pairs' : 'channels'} against {view.x.label.toLowerCase()}, {view.value.label.toLowerCase()} as {phase ? 'shade, hatched where negative' : 'color from 0 to 1'}" data-testid="coherence-map-canvas" class:pick={!!onrow} onclick={onPress} onmousemove={onMove} onmouseleave={() => (cursor = null)}></canvas>
 		{:else}
-			<p class="empty">No line of this {view.value.label.toLowerCase()} lies above zero frequency, so a log axis has nothing to draw. Choose Lin.</p>
+			<p class="empty">{#if edges.length}No line of this {view.value.label.toLowerCase()} lies above zero frequency, so a log axis has nothing to draw. Choose Lin.{:else}This {view.value.label.toLowerCase()} is of one line alone, which has no width to draw across.{/if}</p>
 		{/if}
 	</div>
 </div>
@@ -284,8 +316,18 @@
 		color: var(--text-2);
 	}
 
+	.scale {
+		display: grid;
+		gap: 1px;
+	}
+
+	.marks {
+		display: flex;
+		justify-content: space-between;
+	}
+
 	.legend .bar {
-		width: 120px;
+		width: 170px;
 		height: 10px;
 		border: 1px solid var(--line-2);
 		border-radius: 2px;
@@ -305,6 +347,10 @@
 		position: absolute;
 		inset: 0;
 		display: block;
+	}
+
+	.body canvas.pick {
+		cursor: pointer;
 	}
 
 	.empty {

@@ -159,7 +159,7 @@
 						<p class="sub" data-testid="model-levels-note">Level 0 is the survey. Each level is named by the response it reached against the highest test; the run screen names the same levels by what was asked, in dB from the run's ceiling.</p>
 						{#if store.overlayError}<p class="say" role="alert">{store.overlayError}</p>{/if}
 						{#each plots as view, i (i)}
-							<div class="plot" class:first={i === 0} style:height="{(i === 0 ? 330 : 230) + 20 * Math.max(0, Math.ceil(overlay.levels.length / 3) - 2)}px" data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" wheelNeedsKey scope="article_model" /></div>
+							<div class="plot" class:first={i === 0} style:height="{(i === 0 ? 350 : 230) + 20 * Math.max(0, Math.ceil(overlay.levels.length / 3) - 2)}px" data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={120} scaleToggle={i === 0} scaleOf="article_model" wheelNeedsKey scope="article_model" /></div>
 						{/each}
 						<ul class="notes">
 							{#if plots.length < 3}<li>This gauge has no stored autospectrum, so its coherence is not known.</li>{/if}

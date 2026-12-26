@@ -9,13 +9,18 @@ import type { SpectrumView } from '$lib/protocol/types';
 export interface LowSeries {
 	series: SpectrumView['series'][number];
 	index: number;
-	style: { z: number };
+	style: { z: number; dash: readonly number[] };
 	shown: boolean;
 }
 
-/** Drawing order: low-z roles first, so the measured line stays on top. */
+/**
+ * Drawing order of the smallest values: low-z roles first, so the measured line stays on top. They
+ * are drawn solid whatever the series' own line is, so those of a broken line, which the pane
+ * draws over a solid one, go under it here: over it they would hide it.
+ */
 export function layerOrder<T extends Pick<LowSeries, 'index' | 'style'>>(styled: readonly T[]): T[] {
-	return [...styled].sort((a, b) => a.style.z - b.style.z || a.index - b.index);
+	const layer = ({ z, dash }: LowSeries['style']) => (z < 0 ? 0 : dash.length ? 1 : 2);
+	return [...styled].sort((a, b) => layer(a.style) - layer(b.style) || a.style.z - b.style.z || a.index - b.index);
 }
 
 /** A view against time. Without its smallest values a thinned one shows the upper half alone. */

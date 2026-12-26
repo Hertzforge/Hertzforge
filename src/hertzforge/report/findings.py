@@ -57,9 +57,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from hertzforge.core.ranges import low_to_high
+
+from ..core import acts
 from ..core import findings as core
 from ..core.limit_words import pair_word
 from . import skeleton
+from .identity import UNRECORDED
 
 #: the feature's key in `report.features`
 FEATURE = 'findings'
@@ -178,13 +182,23 @@ def _words(report: Any) -> str:
     return str(block.get('text', '')) if block is not None else ''
 
 
-def add(report: Any, kind: str, *, number: str | None = None,
+def _signed(entry: dict[str, Any], was: Mapping[str, Any], by: Any) -> dict[str, Any]:
+    """`entry` with `by` recorded as who wrote each of `core.SIGNED` that
+    changed from what it `was`. With no `by`, nobody is recorded."""
+    done = [] if by is None else [
+        acts.act(key, by, entry[key]) for key in core.SIGNED
+        if entry[key] and entry[key] != was.get(key, '')]
+    return {**entry, 'acts': [*entry.get('acts', ()), *done]}
+
+
+def add(report: Any, kind: str, *, number: str | None = None, by: Any = None,
         **fields: Any) -> str:
     """Enter a finding of `kind` and return its number.
 
     The number is the next of its kind (`core.findings.next_number`)
     unless `number` is given, which must be of that kind and not yet
-    taken. `fields` are any of `EDITABLE`. Entering a finding of a
+    taken. `fields` are any of `EDITABLE`, and `by` who enters it
+    (`core.acts.who`), recorded with the finding. Entering a finding of a
     kind the author had said there were none of takes that kind's
     none sentence out of the section's words: the finding is the later
     statement.
@@ -213,7 +227,7 @@ def add(report: Any, kind: str, *, number: str | None = None,
         if _n <= _issued(report).get(core.PREFIX[kind], 0):
             raise ValueError(f'{number} was issued before and removed; a '
                              'number is not given to a second finding')
-    entry = core.clean({'number': number, 'kind': kind, **_fields(fields)})
+    entry = _signed(core.clean({'number': number, 'kind': kind, **_fields(fields)}), {}, by)
     words = _words(report)
     _store(report, [*entries, entry])
     if kind in core.declared(words):
@@ -221,27 +235,35 @@ def add(report: Any, kind: str, *, number: str | None = None,
     return number
 
 
-def edit(report: Any, number: str, **fields: Any) -> None:
+def edit(report: Any, number: str, *, by: Any = None, **fields: Any) -> None:
     """Change the fields given of finding `number` (any of `EDITABLE`;
     a field given as None is left alone, and an empty band clears the
     band). Refused as `add` refuses, before anything changes; a
     finding's kind is its number's and is not edited (enter the
     finding again under the other kind, as a report does when an
-    anomaly is found to be a nonconformance)."""
+    anomaly is found to be a nonconformance). `by` is who changes it, as
+    `add` takes it."""
     _require(report)
-    entry = {**find(report, number), **_fields(fields)}
-    entry = core.clean(entry)
+    was = find(report, number)
+    entry = _signed(core.clean({**was, **_fields(fields)}), was, by)
     _store(report, [entry if other['number'] == number else other
                     for other in register(report)])
 
 
-def remove(report: Any, number: str) -> None:
+def remove(report: Any, number: str, by: Any = None) -> None:
     """Take finding `number` out of the register. Its number is not
-    given again (`core.findings.next_number`)."""
+    given again (`core.findings.next_number`). `by` is who takes it out
+    (`core.acts.who`), kept beside the register, which no longer says it."""
     _require(report)
-    find(report, number)
+    entry = find(report, number)
+    done = None if by is None else acts.act(f'{entry["kind"].capitalize()} {number} removed',
+                                            by, entry['fact'])
     _store(report, [entry for entry in register(report)
                     if entry['number'] != number])
+    if done is not None:
+        block = _block(report)
+        assert block is not None                         # it held the finding
+        block[REMOVALS] = [*acts.checked(block.get(REMOVALS)), done]
 
 
 def none(report: Any) -> str:
@@ -295,11 +317,12 @@ def offer(report: Any, number: str, draft: FactDraft) -> None:
                     for other in register(report)])
 
 
-def accept(report: Any, number: str, text: str | None = None) -> None:
+def accept(report: Any, number: str, text: str | None = None, by: Any = None) -> None:
     """Make the draft offered on finding `number` its fact: as offered,
     or as the author edited it (`text`). The draft's run, channel and
     band fill the finding's own where the author left them blank, and
-    never replace what the author entered. Refused when no draft is
+    never replace what the author entered. `by` is who accepts it
+    (`core.acts.who`), recorded with the finding. Refused when no draft is
     waiting, or when the text accepted is blank."""
     _require(report)
     entry = find(report, number)
@@ -312,6 +335,8 @@ def accept(report: Any, number: str, text: str | None = None) -> None:
         raise ValueError(f'{number}: a blank fact is not accepted; discard '
                          'the draft instead')
     entry = {**entry, 'fact': fact, 'draft': None}
+    if by is not None:
+        entry['acts'] = [*entry.get('acts', ()), acts.act('accepted', by, fact)]
     for key in ('run', 'channel', 'band'):
         if not entry[key] and draft[key]:
             entry[key] = draft[key]
@@ -319,15 +344,17 @@ def accept(report: Any, number: str, text: str | None = None) -> None:
                     for other in register(report)])
 
 
-def discard(report: Any, number: str) -> None:
-    """Drop the draft offered on finding `number`; refused when none is
-    waiting."""
+def discard(report: Any, number: str, by: Any = None) -> None:
+    """Drop the draft offered on finding `number`, `by` recorded with the
+    finding as who did (`core.acts.who`); refused when none is waiting."""
     _require(report)
     entry = find(report, number)
     if entry['draft'] is None:
         raise ValueError(f'{number} has no fact draft waiting to be discarded')
-    _store(report, [{**entry, 'draft': None} if other['number'] == number
-                    else other for other in register(report)])
+    done = [] if by is None else [acts.act('discarded', by, entry['draft']['text'])]
+    entry = {**entry, 'draft': None, 'acts': [*entry.get('acts', ()), *done]}
+    _store(report, [entry if other['number'] == number else other
+                    for other in register(report)])
 
 
 #: what findings offered from a run log are marked with on the editing
@@ -348,6 +375,37 @@ def log_drafts(report: Any) -> list[dict[str, Any]]:
     block = _block(report)
     held = block.get(LOG_DRAFTS) if block is not None else None
     return [dict(draft) for draft in held or ()]
+
+
+#: where the block keeps the findings a run log offered that were discarded,
+#: each with who did: nothing of them is in the register to say it
+LOG_DISCARDS = 'log_discards'
+
+
+def log_discards(report: Any) -> list[dict[str, Any]]:
+    """The findings a run log offered that were discarded, each as it was
+    offered with its `acts`, where who did was recorded."""
+    block = _block(report)
+    held = block.get(LOG_DISCARDS) if block is not None else None
+    return [{**draft, 'acts': acts.checked(draft.get('acts'))} for draft in held or ()]
+
+
+#: where the block keeps who removed a finding from the register
+REMOVALS = 'finding_removals'
+
+
+def removals_said(report: Any) -> list[str]:
+    """Who removed each finding taken out of the register, a line each."""
+    block = _block(report)
+    return [acts.line(each['act'], each)
+            for each in acts.checked(block.get(REMOVALS) if block is not None else None)]
+
+
+def discards_said(report: Any) -> list[str]:
+    """Who discarded each finding a run log offered, a line each."""
+    return [acts.line(f'{draft["kind"].capitalize()} {draft["number"]}, offered from the run log '
+                      f'({draft["source"]}), discarded', held)
+            for draft in log_discards(report) for held in draft['acts']]
 
 
 def _keep_drafts(report: Any, drafts: Sequence[Mapping[str, Any]]) -> None:
@@ -425,7 +483,7 @@ def _log_draft(report: Any, number: str) -> dict[str, Any]:
                      f'waiting: {waiting or "none"}')
 
 
-def accept_log(report: Any, number: str, text: str | None = None) -> str:
+def accept_log(report: Any, number: str, text: str | None = None, by: Any = None) -> str:
     """Accept the finding the run log offered as `number`, and return the
     number it is entered under.
 
@@ -437,7 +495,8 @@ def accept_log(report: Any, number: str, text: str | None = None) -> str:
     (`text`), reaches it through the register's one entry point for
     drafts (`offer`) and is accepted (`accept`); its run fills the
     finding's where blank. Its cause, effect and approval or disposition
-    stay owed. The draft is no longer offered afterwards.
+    stay owed. The draft is no longer offered afterwards. `by` is who
+    accepts it (`core.acts.who`), recorded with the finding.
 
     Raises `ValueError` when the feature is off, no draft is offered as
     `number`, or the fact accepted is blank; nothing is changed.
@@ -445,6 +504,7 @@ def accept_log(report: Any, number: str, text: str | None = None) -> str:
     _require(report)
     draft = _log_draft(report, number)
     kind = draft['kind']
+    by = None if by is None else acts.who(by)            # refused before anything changes
     if text is not None and not core.clean({'number': number,
                                             'fact': text})['fact']:
         raise ValueError(f'{number}: a blank fact is not accepted; discard '
@@ -461,19 +521,26 @@ def accept_log(report: Any, number: str, text: str | None = None) -> str:
     offer(report, entered, FactDraft(text=draft['fact'],
                                      source=draft['source'],
                                      run=draft['run']))
-    accept(report, entered, text)
+    accept(report, entered, text, by)
     _keep_drafts(report, [other for other in log_drafts(report)
                           if other['number'] != number])
     return entered
 
 
-def discard_log(report: Any, number: str) -> None:
+def discard_log(report: Any, number: str, by: Any = None) -> None:
     """Drop the finding the run log offered as `number`; nothing enters
-    the register. Refused when no draft is offered as `number`."""
+    the register. `by` is who does (`core.acts.who`), kept beside the
+    register with what was dropped. Refused when no draft is offered as
+    `number`."""
     _require(report)
-    _log_draft(report, number)
+    draft = _log_draft(report, number)
+    done = None if by is None else acts.act('discarded', by, draft['fact'])
     _keep_drafts(report, [other for other in log_drafts(report)
                           if other['number'] != number])
+    if done is not None:
+        block = _block(report)
+        assert block is not None                         # it held the draft
+        block[LOG_DISCARDS] = [*log_discards(report), {**draft, 'acts': [done]}]
 
 
 def _hz(value: float) -> str:
@@ -495,7 +562,7 @@ def _size(db: float) -> str:
 
 def _reach(low: float, high: float) -> str:
     return (f'at {_hz(low)} Hz' if low == high
-            else f'from {_hz(low)} to {_hz(high)} Hz')
+            else f'from {low_to_high(_hz(low), _hz(high))} Hz')
 
 
 def _stretch(excursion: core.Excursion, pair: str) -> str:
@@ -526,15 +593,15 @@ def fact_text(channel: str, reading: core.ExcursionReading, pair: str,
         worst = max(mine, key=lambda excursion: excursion.worst_db)
         parts.append(
             f'{side} its {pair} limit in {len(mine)} stretches from '
-            f'{_hz(mine[0].low)} to {_hz(mine[-1].high)} Hz, '
+            f'{low_to_high(_hz(mine[0].low), _hz(mine[-1].high))} Hz, '
             f'{_lines(sum(e.lines for e in mine))} in all, '
             f'{_size(worst.worst_db)} ({_reach(worst.low, worst.high)})')
     text = f'{channel} ' + '; '.join(parts) + f'; {record}'
     if reading.scale_db:
         text += f'; compared at {reading.scale_db:+g} dB'
     if band is not None and (reading.low > band[0] or reading.high < band[1]):
-        text += (f'; judged from {_hz(reading.low)} to {_hz(reading.high)} Hz '
-                 f'of the {_hz(band[0])} to {_hz(band[1])} Hz asked')
+        text += (f'; judged from {low_to_high(_hz(reading.low), _hz(reading.high))} Hz '
+                 f'of the {low_to_high(_hz(band[0]), _hz(band[1]))} Hz asked')
     if reading.unjudged:
         text += (f'; {_lines(reading.unjudged)} with no value, not '
                  'judged')
@@ -689,6 +756,10 @@ class Heads:
     deviations_html: str
     #: the findings a run log offers, drawn on the editing page only
     offered_html: str = ''
+    #: who discarded what a run log offered, and who removed a finding
+    discarded_html: str = ''
+    #: what nobody is on record for, in words
+    unrecorded: str = ''
 
 
 def _escape(text: str) -> str:
@@ -710,7 +781,7 @@ def _where(entry: Mapping[str, Any]) -> str:
     if entry['band'] is not None:
         low, high = entry['band']
         said.append(f'{_hz(low)} Hz' if low == high
-                    else f'{_hz(low)} to {_hz(high)} Hz')
+                    else f'{low_to_high(_hz(low), _hz(high))} Hz')
     if entry['status']:
         said.append(entry['status'])
     return '; '.join(said)
@@ -737,7 +808,25 @@ def finding_html(entry: Mapping[str, Any]) -> str:
             shown += f' <span class="finding-drafted">{DRAFTED}</span>'
         parts.append(f'<p class="finding-part"><strong>{label}:</strong> '
                      f'{shown}</p>')
+    parts += [f'<p class="finding-part finding-where">{_escape(line)}.</p>'
+              for line in core.who_did(entry)]
     return f'<div class="finding">{head}{"".join(parts)}</div>'
+
+
+def not_recorded(entries: Sequence[Mapping[str, Any]]) -> str:
+    """What the findings hold that nobody is on record for, in one line; ''
+    for nothing."""
+    said = [f'{what} of {entry["number"]}' for entry in entries
+            for what in core.not_recorded(entry)]
+    return f'Not recorded: {"; ".join(said)}.' if said else ''
+
+
+def unrecorded_block(words: str) -> dict[str, Any]:
+    """`words` on what is not recorded, as a block of its own: a report issued
+    before this was said holds the same content with it
+    (`identity.UNRECORDED`)."""
+    return {'kind': 'text', 'html': f'<p class="finding-none">{_escape(words)}</p>',
+            UNRECORDED: True}
 
 
 def register_html(entries: Sequence[Mapping[str, Any]], said: set[str]) -> str:
@@ -827,12 +916,15 @@ def prepare(blocks: Sequence[dict[str, Any]], report: Any,
         deviations['skeleton']['state'] = 'written'
         filled = register_html(entries, said)
     return Heads(summary, deviations, summary_html(entries, said), filled,
-                 offered_html(log_drafts(report)) if edit else '')
+                 offered_html(log_drafts(report)) if edit else '',
+                 ''.join(f'<p class="finding-part finding-where">{_escape(line)}.</p>'
+                         for line in discards_said(report) + removals_said(report)), not_recorded(entries))
 
 
-def draw(heads: Heads) -> None:
+def draw(heads: Heads, blocks: list[dict[str, Any]]) -> None:
     """Add the register to section 9's head and the line of findings to
-    the Summary's, once `skeleton.finish` has drawn them."""
+    the Summary's, once `skeleton.finish` has drawn them, and what is not
+    recorded after section 9's head in the page's `blocks`."""
     if heads.summary is not None:
         heads.summary['html'] = heads.summary.get('html', '') \
             + heads.summary_html
@@ -842,3 +934,9 @@ def draw(heads: Heads) -> None:
     if heads.deviations is not None and heads.offered_html:
         heads.deviations['html'] = heads.deviations.get('html', '') \
             + heads.offered_html
+    if heads.deviations is not None and heads.discarded_html:
+        heads.deviations['html'] = heads.deviations.get('html', '') \
+            + heads.discarded_html
+    if heads.deviations is not None and heads.unrecorded:
+        at = next(k for k, block in enumerate(blocks) if block is heads.deviations)
+        blocks.insert(at + 1, unrecorded_block(heads.unrecorded))

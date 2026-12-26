@@ -48,12 +48,16 @@ the mask are bookkeeping of this project's own.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import hashlib
+import math
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+from .stored_rows import SHARED_FROM_BYTES, PlacedRow, StoredRows, pieces, rows_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
@@ -139,6 +143,16 @@ def runs_of(flags: ArrayLike) -> list[Segment]:
     return [Segment(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2])]
 
 
+def _nothing(samples: int) -> np.ndarray:
+    """The codes of a channel with nothing masked: one zero, read as often as
+    there are samples."""
+    return np.broadcast_to(np.uint8(0), (samples,))
+
+
+def _is_nothing(row: np.ndarray) -> bool:
+    return row.size == 0 or row.strides == (0,)
+
+
 def _reason(reason: str) -> str:
     if reason not in _BIT:
         raise ValueError(f'unknown reason {reason!r}; a sample is masked for '
@@ -146,7 +160,6 @@ def _reason(reason: str) -> str:
     return reason
 
 
-@dataclass(frozen=True, eq=False)
 class TimeMask:
     """Which samples of a record are not data, and why.
 
@@ -157,58 +170,121 @@ class TimeMask:
     `start` is the first sample's time in seconds.
 
     A mask is not changed in place: `mark`, `clear` and `union` return a
-    new one.
+    new one. Each channel's codes are a row of their own that masks share
+    until one changes it, and a channel with nothing masked holds none, so
+    the masks of a long record take the room of what was marked.
     """
 
-    codes: np.ndarray
-    sample_rate: float
-    start: float = 0.0
-
-    def __post_init__(self) -> None:
-        codes = np.atleast_2d(np.asarray(self.codes, dtype=np.uint8))
+    def __init__(self, codes: ArrayLike, sample_rate: float,
+                 start: float = 0.0) -> None:
+        codes = np.atleast_2d(np.asarray(codes, dtype=np.uint8))
         if codes.ndim != 2:
             raise ValueError('a mask is one row of samples per channel')
-        if not (np.isfinite(self.sample_rate) and self.sample_rate > 0.0):
+        self._set(list(codes), codes.shape[1], sample_rate, start)
+
+    def _set(self, rows: list[np.ndarray], samples: int, sample_rate: float,
+             start: float) -> None:
+        if not (np.isfinite(sample_rate) and sample_rate > 0.0):
             raise ValueError('the sample rate has to be above zero')
-        object.__setattr__(self, 'codes', codes)
-        object.__setattr__(self, 'sample_rate', float(self.sample_rate))
-        object.__setattr__(self, 'start', float(self.start))
+        self._codes = rows
+        self._samples = int(samples)
+        self._sample_rate = float(sample_rate)
+        self._start = float(start)
 
     @classmethod
     def empty(cls, samples: int, sample_rate: float, channels: int = 1,
               start: float = 0.0) -> TimeMask:
         """A mask with every sample valid."""
-        return cls(np.zeros((int(channels), int(samples)), dtype=np.uint8),
-                   sample_rate, start)
+        out = cls.__new__(cls)
+        out._set([_nothing(int(samples))] * int(channels), int(samples),
+                 sample_rate, start)
+        return out
+
+    @property
+    def codes(self) -> np.ndarray:
+        """Why each sample is masked, (channels, samples), as an array of
+        its own; `codes_of` reads one channel."""
+        return (np.stack(self._codes) if self._codes
+                else np.zeros((0, self._samples), dtype=np.uint8))
+
+    @property
+    def sample_rate(self) -> float:
+        """Samples per second."""
+        return self._sample_rate
+
+    @property
+    def start(self) -> float:
+        """The first sample's time in seconds."""
+        return self._start
 
     @property
     def channels(self) -> int:
         """How many channels the mask keeps apart."""
-        return self.codes.shape[0]
+        return len(self._codes)
 
     @property
     def samples(self) -> int:
         """How many samples long it is, the masked ones included."""
-        return self.codes.shape[1]
+        return self._samples
 
     @property
     def valid(self) -> np.ndarray:
         """True where a sample is data, (channels, samples)."""
         return self.codes == 0
 
+    def codes_of(self, channel: int, first: int = 0,
+                 stop: int | None = None) -> np.ndarray:
+        """Why each sample of a piece of one channel is masked, not to be
+        written into. A mask of one channel answers for any."""
+        return self._codes[0 if len(self._codes) == 1 else channel][first:stop]
+
+    def valid_of(self, channel: int, first: int = 0,
+                 stop: int | None = None) -> np.ndarray:
+        """True where a sample of a piece of one channel is data. A mask of
+        one channel answers for any."""
+        return self.codes_of(channel, first, stop) == 0
+
     # ---- making one mask from another ------------------------------------
 
-    def _rows(self, channel: int | None) -> Any:
+    def _rows(self, channel: int | None) -> range:
         if channel is None:
-            return slice(None)
+            return range(self.channels)
         if not 0 <= int(channel) < self.channels:
             raise ValueError(f'the mask has {self.channels} channel'
                              f'{"s" * (self.channels != 1)}; there is no '
                              f'channel {channel}')
-        return slice(int(channel), int(channel) + 1)
+        return range(int(channel), int(channel) + 1)
 
-    def _with(self, codes: np.ndarray) -> TimeMask:
-        return TimeMask(codes, self.sample_rate, self.start)
+    def _with(self, rows: list[np.ndarray]) -> TimeMask:
+        out = type(self).__new__(type(self))
+        out._set(rows, self._samples, self._sample_rate, self._start)
+        return out
+
+    def starting(self, start: float) -> TimeMask:
+        """This mask with its first sample at another time, in seconds."""
+        out = self._with(self._codes)
+        out._start = float(start)
+        return out
+
+    def _changed(self, channel: int | None, flags: ArrayLike, how: Any) -> TimeMask:
+        """This mask with `how(row, flags)` in place of each row of the
+        channel named, or of every channel. Channels that share a row and
+        the flags go on sharing one."""
+        at = self._rows(channel)
+        flags = np.atleast_2d(np.asarray(flags, dtype=bool))
+        if flags.shape[1] != self.samples or flags.shape[0] not in (1, len(at)):
+            raise ValueError(f'flags of shape {flags.shape} do not fit '
+                             f'{len(at)} channels of {self.samples} '
+                             'samples')
+        rows, made = list(self._codes), {}
+        for k, i in enumerate(at):
+            which = k if len(flags) > 1 else 0
+            key = id(rows[i]), which
+            if key not in made:
+                made[key] = (how(rows[i], flags[which]) if flags[which].any()
+                             else rows[i])
+            rows[i] = made[key]
+        return self._with(rows)
 
     def mark(self, flags: ArrayLike, reason: str,
              channel: int | None = None) -> TimeMask:
@@ -216,16 +292,8 @@ class TimeMask:
         `reason`: one row for the channel named (every channel when
         None), or one row per channel."""
         bit = _BIT[_reason(reason)]
-        codes = self.codes.copy()
-        rows = codes[self._rows(channel)]
-        flags = np.atleast_2d(np.asarray(flags, dtype=bool))
-        if flags.shape[1] != self.samples or flags.shape[0] not in (
-                1, rows.shape[0]):
-            raise ValueError(f'flags of shape {flags.shape} do not fit '
-                             f'{rows.shape[0]} channels of {self.samples} '
-                             'samples')
-        rows |= np.where(flags, bit, np.uint8(0))
-        return self._with(codes)
+        return self._changed(channel, flags,
+                             lambda row, some: row | np.where(some, bit, np.uint8(0)))
 
     def mark_runs(self, runs: Iterable[Sequence[int]], reason: str,
                   channel: int | None = None) -> TimeMask:
@@ -265,11 +333,8 @@ class TimeMask:
         reason too stays masked."""
         bits = np.uint8(0xFF) if reasons is None else np.uint8(
             sum(int(_BIT[_reason(r)]) for r in set(reasons)))
-        codes = self.codes.copy()
-        rows = codes[self._rows(channel)]
-        rows[np.broadcast_to(np.asarray(flags, dtype=bool),
-                             rows.shape)] &= ~bits
-        return self._with(codes)
+        return self._changed(channel, flags,
+                             lambda row, some: np.where(some, row & ~bits, row))
 
     def union(self, other: TimeMask) -> TimeMask:
         """A sample masked in either is masked, with both reasons. A mask
@@ -286,7 +351,18 @@ class TimeMask:
                 other.channels, self.channels):
             raise ValueError(f'a mask of {other.channels} channels does not '
                              f'fit one of {self.channels}')
-        return self._with(self.codes | other.codes)
+        count = max(self.channels, other.channels)
+        made: dict[tuple[int, int], np.ndarray] = {}
+        rows = []
+        for i in range(count):
+            one = self._codes[0 if self.channels == 1 else i]
+            two = other._codes[0 if other.channels == 1 else i]
+            key = id(one), id(two)
+            if key not in made:
+                made[key] = (one if one is two or _is_nothing(two)
+                             else two if _is_nothing(one) else one | two)
+            rows.append(made[key])
+        return self._with(rows)
 
     def take(self, channels: Sequence[int]) -> TimeMask:
         """The mask of the channels named, in that order."""
@@ -294,21 +370,32 @@ class TimeMask:
             raise ValueError('no channel asked for')
         for channel in channels:
             self._rows(channel)
-        return self._with(self.codes[[int(c) for c in channels]])
+        return self._with([self._codes[int(c)] for c in channels])
 
     def common(self, channels: Sequence[int] | None = None) -> TimeMask:
         """One channel's mask, masked wherever any channel is (any of
         `channels` when given): what a cross spectrum's frames are cut
         from."""
         rows = self if channels is None else self.take(channels)
-        return self._with(np.bitwise_or.reduce(rows.codes, axis=0)[None, :])
+        return self._with([rows._common()])
+
+    def _common(self) -> np.ndarray:
+        apart = [row for row in {id(row): row for row in self._codes}.values()
+                 if not _is_nothing(row)]
+        if len(apart) < 2:
+            return apart[0] if apart else _nothing(self.samples)
+        out = apart[0] | apart[1]
+        for row in apart[2:]:
+            out |= row
+        return out
 
     # ---- reading it ------------------------------------------------------
 
     def _row_valid(self, channel: int | None) -> np.ndarray:
         """One channel's valid samples; those every channel holds when
         None."""
-        return ~np.any(self.codes[self._rows(channel)] != 0, axis=0)
+        return (self._common() if channel is None
+                else self._codes[self._rows(channel)[0]]) == 0
 
     def runs(self, channel: int | None = None,
              reason: str | None = None) -> list[MaskedRun]:
@@ -316,11 +403,13 @@ class TimeMask:
         stretch masked for two reasons is listed under each."""
         wanted = REASONS if reason is None else (_reason(reason),)
         channels = (range(self.channels) if channel is None
-                    else range(self.channels)[self._rows(channel)])
+                    else self._rows(channel))
         found = []
         for row in channels:
+            if _is_nothing(self._codes[row]):
+                continue
             for name in wanted:
-                for first, stop in runs_of(self.codes[row] & _BIT[name]):
+                for first, stop in runs_of(self._codes[row] & _BIT[name]):
                     found.append(MaskedRun(
                         row, first, stop, name, self.time_of(first),
                         (stop - first) / self.sample_rate))
@@ -398,13 +487,21 @@ class TimeMask:
         """The mask `as_dict` wrote."""
         mask = cls.empty(held['samples'], held['sample_rate'],
                          held['channels'], held['start'])
+        rows: dict[int, np.ndarray] = {}
         for channel, first, stop, reason in held['runs']:
             mask._rows(channel)
             if not 0 <= first < stop <= mask.samples:
                 raise ValueError(f'samples {first} to {stop} are not a run '
                                  f'of a record of {mask.samples}')
-            mask.codes[channel, first:stop] |= _BIT[_reason(reason)]
-        return mask
+            if channel not in rows:
+                rows[channel] = np.zeros(mask.samples, dtype=np.uint8)
+            rows[channel][first:stop] |= _BIT[_reason(reason)]
+        # channels masked alike, as by a gap, hold one row between them
+        alike: dict[bytes, np.ndarray] = {}
+        return mask._with([
+            alike.setdefault(hashlib.sha256(rows[k]).digest(), rows[k])  # type: ignore[arg-type]
+            if k in rows else _nothing(mask.samples)
+            for k in range(mask.channels)])
 
 
 # ---- what a channel's own values say ------------------------------------
@@ -434,45 +531,74 @@ def flat_samples(values: ArrayLike, least: int = FLAT_SAMPLES) -> np.ndarray:
     if least < 2:
         raise ValueError('a flat run is at least two equal samples')
     values = np.atleast_2d(np.asarray(values))
-    flags = np.zeros(values.shape, dtype=bool)
-    for row, held in zip(values, flags):
-        # a run of equal steps from `first` to `stop` holds one sample more
-        every = np.asarray(runs_of(row[1:] == row[:-1]),
-                           dtype=np.int64).reshape(-1, 2)
-        found = every[every[:, 1] - every[:, 0] + 1 >= least]
-        if not len(found):
-            continue
-        for (a, b), needed in zip(found, _chance_run(row, found, every)):
+    return np.array([flat_in(lambda first, stop, row=row: row[first:stop], row.size, least)
+                     for row in values], dtype=bool).reshape(values.shape)
+
+
+def flat_in(read: Callable[[int, int], np.ndarray], size: int,
+            least: int = FLAT_SAMPLES) -> np.ndarray:
+    """`flat_samples` of one channel of `size` samples, of which `read` gives
+    the piece from one sample to another: a block is held at a time."""
+    if int(least) < 2:
+        raise ValueError('a flat run is at least two equal samples')
+    flags = np.zeros(size, dtype=bool)
+    if size < 2:
+        return flags
+    equal = np.empty(size - 1, dtype=bool)
+    for a, b in pieces(size - 1):
+        row = read(a, b + 1)
+        equal[a:b] = row[1:] == row[:-1]
+    # a run of equal steps from `first` to `stop` holds one sample more
+    every = np.flatnonzero(np.diff(equal, prepend=False, append=False)).reshape(-1, 2)
+    found = every[every[:, 1] - every[:, 0] + 1 >= int(least)]
+    if len(found):
+        for (a, b), needed in zip(found, _chance_run(read, size, found, every)):
             if b - a + 1 >= needed:
-                held[a:b + 1] = True
+                flags[a:b + 1] = True
     return flags
 
 
-def _chance_run(row: np.ndarray, found: np.ndarray, every: np.ndarray
-                ) -> np.ndarray:
+def _steps(read: Callable[[int, int], np.ndarray], size: int
+           ) -> Iterator[tuple[int, int, np.ndarray]]:
+    """(first, stop, how far the samples move) of each block of a channel's
+    steps, infinite at one that is not a number."""
+    for a, b in pieces(size - 1):
+        with np.errstate(invalid='ignore'):
+            moved = np.abs(np.diff(read(a, b + 1)))
+        yield a, b, np.where(np.isfinite(moved), moved, np.inf)
+
+
+def _chance_run(read: Callable[[int, int], np.ndarray], size: int,
+                found: np.ndarray, every: np.ndarray) -> np.ndarray:
     """How long each run of equal samples in `found` has to be, given what
     the samples beside it do: 0 where they move by more than a few counts.
     Runs are (first, stop) of equal steps, and `every` holds all of them."""
     first, stop = found.T
     lengths = every[:, 1] - every[:, 0]
-    with np.errstate(invalid='ignore'):
-        size = np.abs(np.diff(row))
-    size = np.where(np.isfinite(size), size, np.inf)
-    moved = size[(size > 0.0) & np.isfinite(size)]
-    if not moved.size:
+    count = min((float(some.min()) for _a, _b, moved in _steps(read, size)
+                 if (some := moved[(moved > 0.0) & np.isfinite(moved)]).size),
+                default=math.inf)
+    if not math.isfinite(count):
         return np.zeros(len(first))
-    few = DITHER_COUNTS * float(moved.min()) * (1.0 + 1e-6)
-
-    def total(flags: np.ndarray) -> np.ndarray:
-        return np.concatenate(([0], np.cumsum(flags)))
-
-    known, equal, small = (total(np.isfinite(size)), total(size == 0.0),
-                           total((size > 0.0) & (size <= few)))
+    few = DITHER_COUNTS * count * (1.0 + 1e-6)
     reach = np.maximum(FLAT_REACH, FLAT_REACH_RUNS * (stop - first))
+    beside = ((np.maximum(first - reach, 0), first),
+              (stop, np.minimum(stop + reach, size - 1)))
+    # how many steps are known, equal and small ahead of each place asked for
+    places = np.unique(np.concatenate([each for pair in beside for each in pair]))
+    totals = np.zeros((3, places.size), dtype=np.int64)
+    before = np.zeros(3, dtype=np.int64)
+    for a, b, moved in _steps(read, size):
+        here = slice(*np.searchsorted(places, (a, b), side='right'))
+        for k, flags in enumerate((np.isfinite(moved), moved == 0.0,
+                                   (moved > 0.0) & (moved <= few))):
+            reached = np.cumsum(flags)
+            totals[k, here] = before[k] + reached[places[here] - a - 1]
+            before[k] += reached[-1]
     needed = np.zeros(len(first))
-    for low, high in ((np.maximum(first - reach, 0), first),
-                      (stop, np.minimum(stop + reach, size.size))):
-        steps, same, dither = (t[high] - t[low] for t in (known, equal, small))
+    for low, high in beside:
+        steps, same, dither = (totals[:, np.searchsorted(places, high)]
+                               - totals[:, np.searchsorted(places, low)])
         # the longest run there may be a held value itself, and is not
         # counted as what the dither does
         begin = np.searchsorted(every[:, 0], low)
@@ -487,7 +613,7 @@ def _chance_run(row: np.ndarray, found: np.ndarray, every: np.ndarray
                            1.0 - 0.5 / count)
         dithers = (dither > 0) & (2 * dither >= steps - same) & (same > 0)
         with np.errstate(divide='ignore'):
-            chance = np.log(row.size / FLAT_CHANCE) / -np.log(
+            chance = np.log(size / FLAT_CHANCE) / -np.log(
                 np.where(dithers, share, 0.5))
         needed = np.maximum(needed, np.where(dithers, chance, 0.0))
     return needed
@@ -712,6 +838,17 @@ def grid_from_losses(samples: int, losses: Iterable[Sequence[int]],
     return _grid(steps, sample_rate, start)
 
 
+def _placed(grid: TimeGrid, history: TimeHistory) -> Any:
+    """A record's samples at their places on a grid, a long one's put there
+    as they are read."""
+    held = history.stored
+    if not isinstance(held, StoredRows) and held.nbytes < SHARED_FROM_BYTES:
+        return grid.place(np.real(held))
+    rows = rows_of(history)
+    return StoredRows([PlacedRow(rows.stored(k), grid.positions, grid.samples)
+                       for k in range(history.num_records)])
+
+
 def on_time_grid(history: TimeHistory, *,
                  losses: Iterable[Sequence[int]] | None = None,
                  sample_interval: float | None = None,
@@ -774,7 +911,7 @@ def on_time_grid(history: TimeHistory, *,
     end = max(abs(grid.start), abs(grid.start + grid.elapsed[-1]))
     placed = carrying_marks(history, TimeHistory(
         grid.elapsed if coarse_clock(end, grid.sample_rate) else grid.times,
-        grid.place(np.real(history.ordinate)),
+        _placed(grid, history),
         **history.record_fields()))
     placed.source = history.source
     return placed, grid.mask(channels)

@@ -1636,7 +1636,7 @@ SHOCK_CONFIG = {
     'schedule': {'mode': 'auto', 'levels_db': [-12, -9, -6, -3, 0], 'pulses': [1, 1, 1, 1, 3],
                  'start_db': -12, 'advance': 'on_pass', 'max_pulses_per_level': 5},
     'spacing': {'cooling_s': 1, 'settling_s': 0.5, 'compute_s': 0.25},
-    'identification': {'drive_vrms': 0.05, 'duration_s': 4, 'nfft': 2048, 'band_hz': [5, 5000],
+    'identification': {'drive_vrms': 0.05, 'duration_s': 4, 'nfft': 8192, 'band_hz': [5, 5000],
                        'min_mean_coherence': 0.8, 'review': True},
     'control': {'law': {'id': 'fd_correct', 'params': {'beta': 0.5}},
                 'band_hz': [5, 5000], 'coherence_floor': 0.9, 'tikhonov_floor': 0.05,
@@ -1663,9 +1663,9 @@ SHOCK_CONFIG = {
 }
 
 SHOCK_DERIVED = {
-    'grid': {'fs_hz': 51200, 'record_len': 8192, 'actual': False},
+    'grid': {'fs_hz': 51200, 'record_len': 16384, 'actual': False},
     'reference': {'peak_g': 20, 'velocity_change_ips': 53.9588,
-                  'displacement_pk_pk_in': 0.687732, 'main_start': 2534, 'main_len': 563},
+                  'displacement_pk_pk_in': 0.687732, 'main_start': 7372, 'main_len': 563},
     'quiet_window': {'worst_frac': 0.0795, 'limit_frac': 0.15, 'inside': True},
     'spacing_s': 1, 'call_budget_s': 0.25,
     'feasibility': {'verdict': 'pass', 'message': "The pulse is within the shaker's ratings."},
@@ -6304,8 +6304,8 @@ def _mshock_pulse_view(a: _Arr, channel: int, band=True) -> dict:
         series.append(a.series('Tolerance high', 'tolerance', t, MSHOCK_TOL_HI))
         series.append(a.series('Tolerance low', 'tolerance', t, MSHOCK_TOL_LO))
     series.append(a.series('Measured', 'measured', t, MSHOCK_MEASURED))
-    return _with_channel(_spectrum(f'Pulse {channel}', _TIME, _axis('Acceleration', 'g', 'linear'),
-                                   series, 'time'), channel)
+    return _with_channel(_spectrum(f'Control, channel {channel}', _TIME,
+                                   _axis('Acceleration', 'g', 'linear'), series, 'time'), channel)
 
 
 def _mshock_srs_view(a: _Arr, channel: int) -> dict:
@@ -6327,8 +6327,8 @@ def _mshock_drives_view(a: _Arr, drives) -> dict:
 
 MSHOCK_VERDICTS_TABLE = {
     'view': 'table', 'title': 'Verdicts',
-    'columns': ['Control', 'Passed', 'Failed on', 'Error (dB)', 'Over-test (dB)', 'Delay (ms)',
-                'Peak ratio'],
+    'columns': ['Control', 'Passed', 'Failed on', 'Error against the target, rms (dB)',
+                'Over-test (dB)', 'Delay (ms)', 'Peak ratio'],
     'rows': [['1', 'pass', '', '-21.4', '-0.1', '0.3', '0.998'],
              ['2', 'fail', 'tolerance', '-12.5', '1.3', '0.4', '1.16'],
              ['3', 'pass', '', '-22', '-0.05', '0.2', '0.999'],
@@ -8471,7 +8471,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.5', 'working_s': 2.0}) + '\n')
+         'interface': '1.6', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

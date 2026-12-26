@@ -6,6 +6,7 @@
 	 * full size with the single-output plot's tools. With the cross terms off, every control's
 	 * autospectrum is a tile of its own, up to `TILE_MAX` on the page at once.
 	 */
+	import { counted } from '$lib/viz/format';
 	import Icon from '$lib/shell/Icon.svelte';
 	import type { MimoPageSpec } from '$lib/acquire/display/mimoLayout';
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
@@ -127,7 +128,7 @@
 			</button>
 			<span class="num where" data-testid="grid-window">
 				{#if labels.length}
-					{labels.length <= shown.size ? `All ${labels.length} controls` : `Controls ${first} to ${last} of ${labels.length}`}
+					{labels.length <= shown.size ? `All ${counted(labels.length, 'control')}` : `Controls ${first} to ${last} of ${labels.length}`}
 				{:else}
 					No controls yet
 				{/if}

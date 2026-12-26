@@ -5,27 +5,34 @@
 	 * Pol, Dur); a cell over its scaled abort line also carries a raised bar. Mark and word say it,
 	 * never color alone. A column is picked to show that pulse's judgement in detail.
 	 */
+	import { counted } from '$lib/viz/format';
 	import type { MimoShockPulseRow } from '$lib/protocol/mimoShock';
+	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { db } from '../words';
 	import { verdictGrid } from './msGrid';
+	import type { SrsTolerance } from './msWords';
 
 	interface Props {
 		rows: MimoShockPulseRow[];
 		controls: number[];
+		/** The SRS tolerance the run judges by; null for a waveform target. */
+		tolerance?: SrsTolerance | null;
+		/** The table's names beside the channels' numbers. */
+		names?: ChannelNames;
 		/** The pulse shown in detail. */
 		shown: number | null;
 		onpick: (index: number | null) => void;
 	}
-	let { rows, controls, shown, onpick }: Props = $props();
+	let { rows, controls, names = NUMBERS, tolerance = null, shown, onpick }: Props = $props();
 
-	const grid = $derived(verdictGrid(rows, controls));
+	const grid = $derived(verdictGrid(rows, controls, undefined, tolerance));
 </script>
 
 <div class="vg" data-testid="ms-verdict-grid">
 	{#if !grid.columns.length}
 		<p class="aq-small aq-muted">Each control's verdict on each pulse appears here once a pulse has fired.</p>
 	{:else}
-		{#if grid.hidden}<p class="aq-small aq-muted">The latest {grid.columns.length} pulses; {grid.hidden} earlier.</p>{/if}
+		{#if grid.hidden}<p class="aq-small aq-muted">The latest {counted(grid.columns.length, 'pulse')}; {grid.hidden} earlier.</p>{/if}
 		<div class="scroll">
 			<table aria-label="Verdicts by control and pulse">
 				<thead>
@@ -45,11 +52,11 @@
 				<tbody>
 					{#each grid.controls as ch, r (ch)}
 						<tr>
-							<th scope="row">{ch}</th>
+							<th scope="row">{names.of(ch)}</th>
 							{#each grid.cells[r] as cell, k (k)}
 								<td class:picked={shown === grid.columns[k].index}>
 									{#if cell}
-										<span class="cell" class:pass={cell.passed} class:fail={!cell.passed} title={cell.label} aria-label={cell.label} data-testid="ms-cell-{ch}-{cell.pulse}" data-verdict={cell.passed ? 'pass' : 'fail'}>
+										<span class="cell" class:pass={cell.passed} class:fail={!cell.passed} title={names.said(cell.label)} aria-label={names.said(cell.label)} data-testid="ms-cell-{ch}-{cell.pulse}" data-verdict={cell.passed ? 'pass' : 'fail'}>
 											<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
 												{#if cell.passed}
 													<path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />

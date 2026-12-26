@@ -3,7 +3,7 @@
 //! exclusion and the same controller rules.
 
 use super::stored_model_methods::hold_words;
-use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
+use super::{Beside, Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
 use crate::mixed::config::{self, CheckContext, Derived, LawFacts, WireBody, WireMixed};
@@ -342,11 +342,14 @@ impl Service {
                     "This run has finished; reset or configure again to run.",
                 ));
             }
-            // An armed run is the one its start is for: no other can be live beside it.
+            // Anything live refuses, a calibration included; this run's own arm alone
+            // does not refuse its start.
             let armed = start && v.state == State::Armed;
-            if !armed {
-                inner.run_active()?;
-            }
+            inner.run_active_beside(if armed {
+                Beside::Mixed
+            } else {
+                Beside::Nothing
+            })?;
             if inner.sim_running() {
                 return Err(refuse(
                     "run_active",

@@ -494,7 +494,8 @@ const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePor
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
 await station(servicePort, SHIPPED ? null : structure('bracket', 420));
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(([key, draft]) => {
 	if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));

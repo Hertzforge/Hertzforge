@@ -1,7 +1,7 @@
 /**
  * The tree's order: the linked objects first, group
- * by group (the Basis above the others, then the groups as the project lists them), each group's
- * members by kind, then every object in no group, by kind. A group's members sit together, so a
+ * by group (the Basis above the others, then the groups by their first member's name), each group's
+ * members by kind and then by name, then every object in no group, the same way. A group's members sit together, so a
  * link bracket runs down consecutive rows and two brackets never nest (Brandon, 2026-11-04). A
  * Matched Modes object in no group comes right after the group of the first set it pairs, or of
  * the second when the first is in none, so it sits beside the brackets its own is striped with
@@ -13,11 +13,16 @@ import { kindRank } from './icons';
 
 type Listed = ProjectSummary['objects'][number];
 
+/** Names as a person counts them: Flight 2 before Flight 10. A file opened again lists its objects in whatever order it holds them, so the names give the order. */
+const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
 /** `listed` in the tree's order under `links`; an object in two groups is listed once. */
 export function treeOrder(listed: Listed[], links: ProjectSummary['links'] | undefined): Listed[] {
 	const byName = new Map(listed.map((o, i) => [o.name, { o, i }]));
-	const byKind = (a: { o: Listed; i: number }, b: { o: Listed; i: number }) => kindRank(a.o.kind) - kindRank(b.o.kind) || a.i - b.i;
-	const groups = [...(links ?? [])].sort((a, b) => Number(b.role === 'Basis') - Number(a.role === 'Basis'));
+	const byKind = (a: { o: Listed; i: number }, b: { o: Listed; i: number }) => kindRank(a.o.kind) - kindRank(b.o.kind) || natural.compare(a.o.name, b.o.name) || a.i - b.i;
+	// a group stands where its first member's name does: linking one more thing to it, or opening the file again, moves nothing
+	const first = new Map((links ?? []).map((g) => [g, [...g.members].sort(natural.compare)[0] ?? '']));
+	const groups = [...(links ?? [])].sort((a, b) => Number(b.role === 'Basis') - Number(a.role === 'Basis') || natural.compare(first.get(a)!, first.get(b)!));
 	const out: Listed[] = [];
 	const placed = new Set<string>();
 	const grouped = new Set(groups.flatMap((g) => g.members));
@@ -45,7 +50,7 @@ export function treeOrder(listed: Listed[], links: ProjectSummary['links'] | und
 	return [...out, ...rest.map((m) => m.o)];
 }
 
-/** The links once `moving` is dragged onto `target`, or out of their groups (null), as `moveInto` leaves them: a group of one is no group, and a new one comes last. */
+/** The links once `moving` is dragged onto `target`, or out of their groups (null), as `moveInto` leaves them: a group of one is no group. */
 function linksAfterMove(links: ProjectSummary['links'] | undefined, moving: string[], target: string | null): NonNullable<ProjectSummary['links']> {
 	const home = target === null ? undefined : (links ?? []).find((g) => g.members.includes(target));
 	const after = (links ?? [])

@@ -1,6 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { DRAWN_FROM, drawnRows, flagOn, scrollFor, tableHtml, TALLEST } from './table';
+import { DRAWN_FROM, drawnRows, flagOn, scrollFor, stacks, tableHtml, TALLEST } from './table';
 import { blockText, currentRow, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, rideMark, riding, spanned, tableText, toggled } from './table';
+
+describe('a table of words whose columns do not fit', () => {
+	const words = [['1', 'Descent 1 Screened differs from what was recorded']];
+
+	it('stacks its rows where it would run off the side, and stands again where it has the room', () => {
+		// 700 wide once drawn, in a pane of 420
+		expect(stacks(5, words, 420, 700)).toBe(true);
+		expect(stacks(5, words, 700, 700)).toBe(false);
+		expect(stacks(5, words, 900, 700)).toBe(false);
+		// not drawn yet, so nothing is known of it
+		expect(stacks(5, words, 0, 0)).toBe(false);
+	});
+
+	it('stacks nine columns at any width, and never a table of numbers', () => {
+		expect(stacks(9, words, 1600, 0)).toBe(true);
+		expect(stacks(9, [['1.5', '2.5']], 420, 700)).toBe(false);
+	});
+
+	it('stacks a few rows of short words that run off the side, and leaves many rows and rows of numbers as columns', () => {
+		const issued = ['Rotor Life Run Up', 'Run Up', 'A', 'Rotor Life Run Up', 'Run Up Sine', 'R. Vale'];
+		expect(stacks(6, [issued], 410, 520)).toBe(true);
+		expect(stacks(6, [issued], 600, 520)).toBe(false);
+		expect(stacks(6, Array(20).fill(issued), 410, 520)).toBe(false);
+		expect(stacks(6, [['1', '2', '3', '4', '5', 'Hz']], 410, 520)).toBe(false);
+	});
+});
 
 describe('table', () => {
 	it('reads numbers as numbers and words as words', () => {

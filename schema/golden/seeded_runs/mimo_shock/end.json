@@ -1,0 +1,59 @@
+{
+  "run_uid": "20261225-233957-728a28a6",
+  "end": {
+    "outcome": "completed",
+    "reason": "completed",
+    "message": "Every level passed.",
+    "at_s": 0.06,
+    "level_db": 0,
+    "pulse": 1
+  },
+  "at_unix": 1798241997.342758,
+  "station_frames": 6016,
+  "summary": {
+    "pulses_fired": 2,
+    "pulses_passed": 2,
+    "elapsed_s": 0.0625335,
+    "level_db": 0.0,
+    "law_calls": 2,
+    "law_misses": 0,
+    "shots": 4
+  },
+  "outcome": {
+    "module": "mimo_shock",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Every level passed.",
+    "duration_s": 0.06,
+    "full_level_s": null,
+    "all_within": true,
+    "judged_on": "every pulse fired at full level, by the run's verdict (results pulses)",
+    "judged": [
+      {
+        "index": null,
+        "label": "global",
+        "role": "control",
+        "basis": "pulses",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": "the energy-weighted global SRS error inside the tolerance, and no control over its abort line, as the controller judged each pulse",
+        "worst": [
+          {
+            "pulse": 1,
+            "passed": true,
+            "global_srs_error_db": 0.45,
+            "over_test_db": 0.65
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "pulses_fired": 2
+    }
+  },
+  "streams": {}
+}

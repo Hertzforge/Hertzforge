@@ -2,6 +2,7 @@
  * The Acquire & Control store against the mock control service, through the real client and
  * codec: control of the service, the station, the channel table, the setup and the run.
  */
+import { flowNoteOf } from './setupFlow';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
@@ -417,6 +418,16 @@ describe('setup', () => {
 		client.close();
 	});
 
+	it('says nothing is missing once the service has read the setup, and not after an edit it has not read', async () => {
+		const { acq, client } = await controller();
+		const said = () => flowNoteOf(acq, [], null, null).text;
+		await acq.checkSetup();
+		expect(said()).toMatch(/^Nothing is missing/);
+		acq.setup.schedule.full_level_s = 5;
+		expect(said()).toMatch(/has not checked this setup yet/);
+		client.close();
+	});
+
 	it('draws the profile from the dry run before anything is armed', async () => {
 		const { acq, client } = await controller();
 		expect(acq.reference).toBeNull();
@@ -617,6 +628,28 @@ describe('running', () => {
 		expect(acq.run?.end?.trip?.kind).toBe('envelope');
 		expect(acq.log.some((e) => e.kind === 'trip')).toBe(true);
 		client.close();
+	});
+
+	it('keeps the draft as it was given where the service reads a number back one last digit off', async () => {
+		const { client, acq } = await screen(createControlServer({ speed: 40 }));
+		await acq.claim();
+		acq.setup = quick();
+		acq.setup.breakpoints[0].freq_hz = 21.869955166548078;
+		const [key, request] = [acq.setupKey, client.request.bind(client)];
+		// the service's JSON reader: 21.869955166548078 comes back as 21.86995516654808
+		client.request = (async (method: string, ...rest: [Record<string, unknown>?]) => {
+			const res = await request(method, ...rest);
+			return method === 'random.config' ? JSON.parse(JSON.stringify(res).replaceAll('21.869955166548078', '21.86995516654808')) : res;
+		}) as typeof client.request;
+		expect(await acq.apply()).toBe(true);
+		await until(() => (acq.held?.config.profile.breakpoints[0].freq_hz ?? 0) === 21.86995516654808);
+		expect(acq.setupKey).toBe(key);
+		expect(acq.setupStatus).toBe('applied');
+		// put back from an edit, it is the setup applied again, not one a last digit away
+		acq.setup.breakpoints[0].freq_hz = 22;
+		expect(acq.setupStatus).toBe('changed');
+		acq.revertSetup();
+		expect(acq.setupKey).toBe(key);
 	});
 
 	it('ends held when the coherence gate is not met', async () => {

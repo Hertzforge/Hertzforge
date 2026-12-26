@@ -71,9 +71,12 @@ export function rowSummary(d: HeatData, r: number, mode: HeatMode): RowSummary {
 	return { rms: n ? Math.sqrt(sum / n) : null, worst, alarm, abort };
 }
 
-/** Every row's summary. */
-export function summaries(d: HeatData, mode: HeatMode): RowSummary[] {
-	return Array.from({ length: d.rows }, (_, r) => rowSummary(d, r, mode));
+/** Every row's summary, with the rms the service gives for a row in place of the one over the columns drawn. */
+export function summaries(d: HeatData, mode: HeatMode, given: readonly (number | null)[] = []): RowSummary[] {
+	return Array.from({ length: d.rows }, (_, r) => {
+		const own = rowSummary(d, r, mode);
+		return { ...own, rms: given[r] ?? own.rms };
+	});
 }
 
 /** Runs of columns `[start, end)` in row `r` beyond the abort band: what the view hatches. */

@@ -923,7 +923,7 @@ impl Service {
     /// armed or running, or a simulation runs: the table a run uses is not
     /// changed under it.
     fn table_open_to_change(inner: &super::Inner) -> Result<(), MethodError> {
-        inner.run_active_beside(true)?;
+        inner.run_active_beside(super::Beside::SensorCalibration)?;
         if inner.sim_running() {
             return Err(refused(
                 "run_active",

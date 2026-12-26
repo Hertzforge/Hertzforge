@@ -463,3 +463,13 @@ def test_a_kept_gap_survives_the_project_and_its_file(tmp_path):
 def test_every_new_reader_is_registered():
     assert {'mat_arrays', 'wav', 'rpc3', 'tdms', 'asd_table', 'srs_table',
             'punch_results'} <= {i.name for i in importers()}
+
+
+def test_a_wav_scaled_with_no_unit_does_not_say_it_holds_the_file_s_numbers(tmp_path):
+    path = tmp_path / 'run.wav'
+    wavfile.write(path, 1000, np.full(100, 16384, dtype=np.int16))
+    found, notes = read(path, scale=100.0)
+    assert found['time_data'].ordinate[0, 0] == pytest.approx(50.0)
+    said = ' '.join(notes)
+    assert 'no unit is stated' in said and 'times the scale given' in said
+    assert "the file's numbers;" not in said and not said.endswith("the file's numbers")

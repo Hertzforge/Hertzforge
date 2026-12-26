@@ -47,7 +47,7 @@ are Harris's.
    Measurement Procedures*, 4th ed. Wiley. The random error of an
    averaged estimate against the number of frames, which is what the
    frame count sets, and the chi-square confidence interval on an
-   autospectral density estimate.
+   estimate of a power spectral density.
 """
 
 from __future__ import annotations

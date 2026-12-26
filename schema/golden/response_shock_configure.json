@@ -15,7 +15,7 @@
    },
    "grid": {
     "fs_hz": 51200,
-    "record_len": 8192,
+    "record_len": 16384,
     "actual": false
    },
    "clock": null,
@@ -54,14 +54,14 @@
   "derived": {
    "grid": {
     "fs_hz": 51200,
-    "record_len": 8192,
+    "record_len": 16384,
     "actual": false
    },
    "reference": {
     "peak_g": 20,
     "velocity_change_ips": 53.9588,
     "displacement_pk_pk_in": 0.687732,
-    "main_start": 2534,
+    "main_start": 7372,
     "main_len": 563
    },
    "quiet_window": {

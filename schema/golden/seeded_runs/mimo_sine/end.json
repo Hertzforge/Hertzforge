@@ -1,0 +1,254 @@
+{
+  "run_uid": "20261225-233957-ceaed255",
+  "end": {
+    "outcome": "completed",
+    "message": "Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.",
+    "at_s": 0.55,
+    "level_db": 0,
+    "at_hz": 80.929,
+    "ramp_s": 1,
+    "trip": null
+  },
+  "at_unix": 1798241997.372961,
+  "station_frames": 75264,
+  "summary": {
+    "elapsed_s": 0.5499,
+    "records": 1,
+    "dropped": 0
+  },
+  "report": {
+    "run_id": "msine-0001",
+    "title": "Shaker Sweep, not issued",
+    "source": "SIM",
+    "grid": {
+      "fs_hz": 16384,
+      "tick_frames": 819,
+      "tick_s": 0.0499878,
+      "actual": true
+    },
+    "test": "sweep",
+    "shape": "square",
+    "phase_specified": true,
+    "law": {
+      "id": "matrix",
+      "name": "matrix",
+      "version": "0.1.0",
+      "sha256": null,
+      "params": {
+        "carry": 0.67,
+        "gain_rule": "loop_speed",
+        "fixed_gain": 0.5,
+        "delay_estimate": "largest",
+        "regularization": 0.001,
+        "model": "modal",
+        "smoothing_lines": 8,
+        "free_phase": "in_phase",
+        "carry_outside_model": false
+      }
+    },
+    "levels_db": [
+      0
+    ],
+    "controls": [
+      {
+        "channel": 1,
+        "worst_error_db": -0.571,
+        "worst_error_hz": 80.836,
+        "worst_phase_error_deg": 1.44,
+        "alarm_s": 0,
+        "notch_depth_max_db": 0
+      },
+      {
+        "channel": 2,
+        "worst_error_db": 0.832,
+        "worst_error_hz": 80.836,
+        "worst_phase_error_deg": 1.07,
+        "alarm_s": 0,
+        "notch_depth_max_db": 0
+      },
+      {
+        "channel": 3,
+        "worst_error_db": 0.455,
+        "worst_error_hz": 80.836,
+        "worst_phase_error_deg": 2.25,
+        "alarm_s": 0,
+        "notch_depth_max_db": 0
+      },
+      {
+        "channel": 4,
+        "worst_error_db": -0.862,
+        "worst_error_hz": 80.836,
+        "worst_phase_error_deg": 0.89,
+        "alarm_s": 0,
+        "notch_depth_max_db": 0
+      }
+    ],
+    "limits": [],
+    "drives": [
+      {
+        "channel": 5,
+        "vpk_max": 0.096277,
+        "vpk_max_hz": 80.743,
+        "ceiling_vpk": 2,
+        "over_ceiling_ticks": 0
+      },
+      {
+        "channel": 6,
+        "vpk_max": 0.10979,
+        "vpk_max_hz": 80.929,
+        "ceiling_vpk": 2,
+        "over_ceiling_ticks": 0
+      },
+      {
+        "channel": 7,
+        "vpk_max": 0.11644,
+        "vpk_max_hz": 80,
+        "ceiling_vpk": 2,
+        "over_ceiling_ticks": 0
+      },
+      {
+        "channel": 8,
+        "vpk_max": 0.05125,
+        "vpk_max_hz": 80.743,
+        "ceiling_vpk": 2,
+        "over_ceiling_ticks": 0
+      }
+    ],
+    "readings": {
+      "opposition_ratio_max": 1,
+      "largest_share_max": 0.3719
+    },
+    "requests": {
+      "asked": 0,
+      "granted": 0,
+      "held_s": 0
+    },
+    "identification": {
+      "level_db": -20,
+      "measured_level_db": -17.96,
+      "realizations": 4,
+      "line_spacing_hz": 4,
+      "duration_s": 2.5,
+      "drive_vrms": [
+        0.0028933,
+        0.0028933,
+        0.0028933,
+        0.0028933
+      ],
+      "coherence_mean": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "limit_coherence_mean": [],
+      "trusted_frac": 1,
+      "condition_max": 6.15,
+      "lag_frames": 266,
+      "gate_coherence": 0.5,
+      "passed": true
+    },
+    "end": {
+      "outcome": "completed",
+      "message": "Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.",
+      "at_s": 0.55,
+      "level_db": 0,
+      "at_hz": 80.929,
+      "ramp_s": 1,
+      "trip": null
+    }
+  },
+  "outcome": {
+    "module": "mimo_sine",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.",
+    "duration_s": 0.55,
+    "full_level_s": 0.5,
+    "all_within": true,
+    "judged_on": "every update at full level outside a settle window and before the controlled stop (results control_trace)",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": -0.57,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": 0.83,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": 0.46,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": -0.86,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": null
+  },
+  "streams": {}
+}

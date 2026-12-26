@@ -180,6 +180,105 @@ def test_the_model_stops_at_the_first_band_with_a_gauge_past_the_allowed_error(f
     assert (worst.judged_db >= judged).all()
 
 
+def test_the_check_names_the_gauge_that_missed_in_every_band_and_by_how_much(field):
+    out, _true = _held_out(field, 8)
+    check = out.check
+    assert ftl.FAIL in check.status and ftl.PASS in check.status
+    for k, (name, error, over) in enumerate(check.worst):
+        assert error == np.nanmax(check.band_db[k])
+        assert check.band_db[k][check.gauges.index(name)] == error
+        assert over == pytest.approx(error - 3.0)
+        assert (over > 0) == (check.status[k] == ftl.FAIL)
+
+
+def _nearly_alike(likeness, gain=0.03, seed=0, weak=1.0, scale=1.0, allowed_db=3.0):
+    """Ten triaxial gauges and four modes, the last two `likeness` apart at the gauges and
+    unrelated at the targets, each gauge read with its own error of `gain`: the expansion, and
+    how far its worst target is off, dB. `weak` divides the last mode at the
+    gauges alone; `scale` multiplies its shape at both, the motion as it was; `likeness` None
+    leaves the modes unrelated."""
+    rng = np.random.default_rng(seed)
+    phi = rng.standard_normal((10, 3, 4))
+    if likeness is not None:
+        phi[:, :, 3] = phi[:, :, 2] + likeness * rng.standard_normal((10, 3))
+    phi, target = phi.reshape(-1, 4), rng.standard_normal((6, 4))
+    phi[:, 3] /= weak
+    size = np.array([1.0, 1.0, 1.0, scale])
+    f = np.arange(5.0, 51.0)
+    z = rng.standard_normal((len(f), 4, 50)) + 1j * rng.standard_normal((len(f), 4, 50))
+    modal = np.einsum('lia,lja->lij', z.conj(), z) / 50
+    read = 1 + gain * rng.standard_normal(30)
+    out = ftl.expand(f, _response(phi, modal) * read[:, None] * read, phi * size,
+                     target * size,
+                     [10.0, 20.0, 30.0, 40.0], [(5, 50)], ModeRule(factor=1.0), allowed_db=allowed_db,
+                     points=np.repeat(range(10), 3))
+    off = 10 * np.log10(_asd(out.density).sum(0) / _asd(_response(target, modal)).sum(0))
+    return out, float(np.abs(off).max())
+
+
+def test_modes_the_gauges_barely_tell_apart_are_found_though_the_check_passes():
+    out, off = _nearly_alike(1e-6)
+    assert out.check.status == (ftl.PASS,) and off > 50.0
+    assert out.bands[0].refused is None and out.bands[0].condition > 1e6
+    (found,) = out.poorly_conditioned
+    assert found is out.bands[0]
+    said = ' '.join(out.notes)
+    assert f'condition number of the fit is {out.bands[0].condition:.3g}' in said
+    assert 'cannot see it' in said
+
+
+def test_modes_well_told_apart_have_their_condition_written_and_nothing_found(field):
+    out, off = _nearly_alike(1.0)
+    assert out.poorly_conditioned == () and off < 1.0
+    assert f'{max(out.bands[0].target_gain):.3g} times' in ' '.join(out.notes)
+    assert f'condition number of the fit is {out.bands[0].condition:.3g}' in ' '.join(out.notes)
+    for count in (8, 12, 16):
+        assert _held_out(field, count)[0].poorly_conditioned == ()
+
+
+def test_the_gain_allowed_falls_with_the_error_allowed():
+    assert ftl.gain_allowed(3.0, 0.05) == pytest.approx((10 ** 0.15 - 1) / 0.05)
+    assert ftl.gain_allowed(1.0, 0.05) < ftl.gain_allowed(3.0, 0.05) < ftl.gain_allowed(6.0, 0.05)
+    assert ftl.gain_allowed(3.0, 0.1) == pytest.approx(ftl.gain_allowed(3.0, 0.05) / 2)
+    # 3 % at the gauges, 1 dB allowed: what is found at 3 dB is found at 1 dB too
+    found = {db: [bool(_nearly_alike(0.03, seed=k, allowed_db=db)[0].poorly_conditioned)
+                  for k in range(20)] for db in (3.0, 1.0)}
+    assert all(strict >= loose for strict, loose in zip(found[1.0], found[3.0], strict=True))
+    assert sum(found[1.0]) > sum(found[3.0])
+    for bad in (0.0, -1.0, np.nan):
+        with pytest.raises(ValueError, match='gauge error'):
+            ftl.gain_allowed(3.0, bad)
+
+
+@pytest.mark.parametrize('scale', [1e-3, 50.0])
+def test_the_gain_does_not_depend_on_how_a_mode_is_scaled(scale):
+    plain, off = _nearly_alike(None)
+    other, same = _nearly_alike(None, scale=scale)
+    np.testing.assert_allclose(other.density, plain.density, rtol=1e-9)
+    assert other.bands[0].condition > 20 * plain.bands[0].condition and off == pytest.approx(same)
+    assert other.bands[0].gain == pytest.approx(plain.bands[0].gain)
+    np.testing.assert_allclose(other.bands[0].target_gain, plain.bands[0].target_gain)
+    assert plain.poorly_conditioned == other.poorly_conditioned == ()
+
+
+def test_a_mode_weak_at_the_gauges_and_not_at_the_targets_is_found():
+    for seed in range(10):
+        out, _off = _nearly_alike(None, gain=0.1, seed=seed, weak=50.0)
+        assert out.bands[0].condition < 200 and out.poorly_conditioned == out.bands
+
+
+def test_the_gain_is_the_error_at_a_target_for_errors_at_the_gauges_unrelated():
+    out, _off = _nearly_alike(0.3)
+    rng = np.random.default_rng(3)
+    phi = rng.standard_normal((30, 4))
+    target = rng.standard_normal((6, 4))
+    t = target @ np.linalg.pinv(phi)
+    error = 0.05 * rng.standard_normal((30, 200000))
+    np.testing.assert_allclose((t @ error).std(axis=1), 0.05 * np.linalg.norm(t, axis=1), rtol=0.01)
+    fit = out.bands[0]
+    assert max(fit.target_gain) <= fit.gain and len(fit.target_gain) == 6
+
+
 def test_a_band_with_fewer_gauges_than_modes_is_refused(field):
     f, modal, phi, modes, _shapes = field
     gauges, targets = phi[[3, 20, 40]].reshape(-1, len(modes)), phi[5]      # 9 channels
@@ -260,7 +359,7 @@ def test_a_field_matrix_that_cannot_be_read_names_the_cause():
         run(holed)
     impossible = good.copy()
     impossible[3, 0, 1] = impossible[3, 1, 0] = 2.0
-    with pytest.raises(ValueError, match='not realizable at 1 lines, the first at 13 Hz'):
+    with pytest.raises(ValueError, match='not realizable at 1 line, the first at 13 Hz'):
         run(impossible)
     with pytest.raises(ValueError, match='no value at row 2'):
         run(good, np.where(np.arange(4)[:, None] == 1, np.nan, phi))
@@ -754,3 +853,27 @@ def test_no_band_passed_on_twenty_random_layouts_is_wrong(field):
     assert passed.sum() > 20 and not (passed & (true > 3.0)).any()
     # from band to band of a layout the two go together
     assert np.median([spearmanr(a, b).statistic for a, b in zip(by_point, true)]) > 0.8
+
+
+def test_unrelated_points_mapped_read_under_the_threshold_of_the_fields_averages():
+    """What a mapped matrix's count means: a fixed linear map keeps the averages of an estimate,
+    so two mapped points with nothing in common stand over `coherence_threshold` as often as two
+    gauges would, 5 percent at a confidence of 0.95. Each line here is an estimate of its own."""
+    from hertzforge.core.reference_matrix import coherence_threshold
+
+    rng = np.random.default_rng(7)
+    lines, averages, modes = 8000, 12, 3
+    x = rng.normal(size=(2, lines, modes, averages))
+    q = x[0] + 1j * x[1]
+    modal = np.einsum('lia,lja->lij', np.conj(q), q) / averages
+    field = rng.normal(size=(6, modes))
+    # the targets each follow one mode, and the modes are unrelated
+    target = np.eye(modes)
+    out = ftl.expand(np.arange(1.0, lines + 1), field @ modal @ field.T, field, target,
+                     [10.0, 20.0, 30.0], [(1.0, lines)], ModeRule(nearest=3), allowed_db=3.0,
+                     leave_out='channel')
+    s = out.density
+    coherence = np.abs(s[:, 0, 1]) ** 2 / np.real(s[:, 0, 0] * s[:, 1, 1])
+    over = (coherence > coherence_threshold(averages)).mean()
+    # four standard deviations of a share of 8000 lines
+    assert abs(over - 0.05) < 4 * np.sqrt(0.05 * 0.95 / lines)

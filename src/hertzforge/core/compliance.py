@@ -38,6 +38,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .limit_words import pair_word
+from .ranges import low_to_high
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
@@ -1696,8 +1697,8 @@ def srs_unread(specification: DataArray, spec_record: int,
     count = int(missed.sum())
     if not count:
         return None
-    return (f'the requirement runs from {written[0]:.4g} to {written[-1]:.4g} Hz and the '
-            f'spectrum from {lines[0]:.4g} to {lines[-1]:.4g} Hz, so {count} of the '
+    return (f'the requirement runs from {low_to_high(written[0], written[-1]):.4g} Hz and the '
+            f'spectrum from {low_to_high(lines[0], lines[-1]):.4g} Hz, so {count} of the '
             f"requirement's {written.size} points were not read")
 
 

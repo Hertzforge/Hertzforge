@@ -1,0 +1,12 @@
+{
+  "name": "law_calls",
+  "kind": "law_calls",
+  "abscissa": {
+    "kind": "index",
+    "unit": "",
+    "array": null
+  },
+  "channels": {},
+  "description": "every law call: how long it took against its budget, whether its drive was used, any miss with its segment, the values the law reported and its model report",
+  "arrays": []
+}

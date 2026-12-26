@@ -42,7 +42,7 @@ import csv
 import html
 import io
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -85,6 +85,7 @@ HEADING = 'Record and Data Package'
 
 #: the run log table's columns and caption
 LOG_HEADERS = ('Run log', 'Test', 'Taken to', 'Test head hash', 'Log now')
+_LOG_NOW = LOG_HEADERS.index('Log now')
 LOG_CAPTION = ('Run log: each test brought into the project, with the hash '
                "of its chain at the entry it was taken to. The log file "
                'grows with every entry, so its own checksum is not indexed; '
@@ -180,10 +181,32 @@ def recipe(provenance: Mapping[str, Mapping[str, Any]],
     rows = [[name, str(provenance[name].get('verb', '')),
              str(provenance[name].get('source') or '')]
             for name in objects if name in provenance]
+    return _recipe(rows)
+
+
+def _recipe(rows: Sequence[Sequence[str]]) -> dict[str, Any] | None:
     if not rows:
         return None
     return {'kind': 'table', 'caption': RECIPE_CAPTION,
-            'headers': list(RECIPE_HEADERS), 'rows': rows}
+            'headers': list(RECIPE_HEADERS), 'rows': [list(row) for row in rows]}
+
+
+def as_printed(blocks: Sequence[Mapping[str, Any]]) -> dict[str, list[list[str]]]:
+    """What an index lists of its project, read from the page it is on: each file's name and
+    SHA-256 (`files`), each run log's test and entry (`logs`), and the analysis recipe's rows
+    (`recipe`). An issue records it (`identity.record_issue`), and the report's index is drawn
+    from it from then on (`issued` of `page_blocks`), so what the project gains later is not in
+    it. `blocks` are the shell's page's or the core's own."""
+    rows: dict[str, list[list[str]]] = {CAPTION: [], LOG_CAPTION: [], RECIPE_CAPTION: []}
+    for block in blocks:
+        # a table of the author's has the place of its block, whatever its caption
+        if block.get('caption') in rows and block.get('block', block.get('index')) is None:
+            held = (block.get('views') or [block])[0].get('rows', [])
+            rows[block['caption']] = [[str(cell) for cell in row] for row in held]
+    file, sha = HEADERS.index('File'), HEADERS.index('SHA-256')
+    return {'files': [[row[file], row[sha]] for row in rows[CAPTION]],
+            'logs': [row[:_LOG_NOW] for row in rows[LOG_CAPTION]],
+            'recipe': rows[RECIPE_CAPTION]}
 
 
 def _delimiter(name: str) -> str | None:
@@ -221,6 +244,12 @@ def _stamped(markup: str) -> dict[str, Any]:
     return {**_html(markup), STAMP: True}
 
 
+def log_row(extract: Any) -> list[str]:
+    """A run log extract's row in the run log table, without what the log says now."""
+    return [os.path.basename(extract.path), f'{extract.test}, {extract.title}',
+            f'entry #{extract.upto}', extract.head]
+
+
 def _log_now(status: Any) -> tuple[str, str]:
     """What the Log now column says of the live log, and its mark: the
     extract's badge, in capitals and marked as a failure when the log
@@ -233,17 +262,19 @@ def _log_now(status: Any) -> tuple[str, str]:
     return status.badge.upper(), 'changed'
 
 
-def run_logs(objects: Mapping[str, Any],
-             index: DataIndex | None) -> list[dict[str, Any]]:
+def run_logs(objects: Mapping[str, Any], index: DataIndex | None,
+             issued: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """The run log blocks under the index: a table of the run log
     extracts in `objects`, each with its test, the entry it was taken
     to, the test's head hash and what the live log says now; then a line
     naming each file the logs name that `index` does not hold by its
     SHA-256 (the log file itself is never indexed). Empty when `objects`
-    holds no extract."""
+    holds no extract. `issued` is `page_blocks`'s."""
     from ..core.run_log_extract import held
 
     extracts = held(objects)
+    if issued is not None:
+        extracts = [each for each in extracts if log_row(each[1]) in issued['logs']]
     if not extracts:
         return []
     rows, marks, missing = [], [], []
@@ -251,9 +282,7 @@ def run_logs(objects: Mapping[str, Any],
         else set()
     for _name, extract in extracts:
         now, mark = _log_now(extract.status())
-        rows.append([os.path.basename(extract.path),
-                     f'{extract.test}, {extract.title}',
-                     f'entry #{extract.upto}', extract.head, now])
+        rows.append([*log_row(extract), now])
         marks.append(['', '', '', 'hash', mark])
         log_name = os.path.basename(extract.path)
         for row in extract.files():
@@ -275,7 +304,8 @@ def run_logs(objects: Mapping[str, Any],
 
 
 def page_blocks(objects: Mapping[str, Any], heading: bool = False,
-                index: DataIndex | None = None) -> list[dict[str, Any]]:
+                index: DataIndex | None = None,
+                issued: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """The page blocks the feature adds, in order.
 
     `objects` is what the report was rendered from: a `Project`, whose
@@ -283,7 +313,9 @@ def page_blocks(objects: Mapping[str, Any], heading: bool = False,
     for which `index` gives the index; without one, the page says it
     was drawn without the index rather than show it empty. With
     `heading`, the blocks open with the section's own heading, for a
-    report without the skeleton.
+    report without the skeleton. `issued` is what the index listed when
+    the report was issued (`as_printed`): it lists that and no more, each
+    file as the last check found it.
     """
     if index is None:
         index = getattr(objects, 'data_index', None)
@@ -296,16 +328,21 @@ def page_blocks(objects: Mapping[str, Any], heading: bool = False,
         out.append(_html(f'<p class="index-empty">{html.escape(UNKNOWN)}'
                          '</p>'))
         return out
+    if issued is not None:
+        index = DataIndex([entry for entry in index
+                           if [entry.name, entry.sha256] in issued['files']],
+                          index.project_file)
     if not len(index):
         out.append(_html(f'<p class="index-empty">{html.escape(EMPTY)}</p>'))
     else:
         out.append(table(index))
         out.append(_stamped(f'<p class="index-check">'
                             f'{html.escape(checked(index))}</p>'))
-    out.extend(run_logs(objects, index))
+    out.extend(run_logs(objects, index, issued))
     out.append(_stamped(f'<p class="index-analysis">{html.escape(analysis(
         index, bool(getattr(objects, "file", None))))}</p>'))
-    made = recipe(getattr(objects, 'provenance', None) or {}, objects)
+    made = (recipe(getattr(objects, 'provenance', None) or {}, objects) if issued is None
+            else _recipe(issued['recipe']))
     if made is not None:
         out.append(made)
     for entry in index:

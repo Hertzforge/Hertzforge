@@ -266,7 +266,7 @@ fn with_channel(mut v: Value, channel: u32) -> Value {
     v
 }
 
-/// **Pulse** *n*: the target at the level fired (moved by the delay), its
+/// **Control, channel** *n*: the target at the level fired (moved by the delay), its
 /// tolerance band, and the measured response.
 pub fn pulse_view(
     c: &ControlFigures,
@@ -307,7 +307,7 @@ pub fn pulse_view(
     ));
     let v = views::spectrum(
         arrays,
-        &format!("Pulse {}", c.channel),
+        &format!("Control, channel {}", c.channel),
         &time_axis(),
         &Axis::new(quantity(&c.unit), Some(&c.unit), Scale::Linear),
         series,
@@ -384,7 +384,7 @@ pub fn drives_view(
     )
 }
 
-/// A pulse's views: per control **Pulse** *n* (and **SRS** *n*), then **Drives**.
+/// A pulse's views: per control **Control, channel** *n* (and **SRS** *n*), then **Drives**.
 pub fn pulse_views(f: &PulseFigures, points: Option<usize>, arrays: &mut Arrays) -> Vec<Value> {
     let mut out = Vec::new();
     for c in &f.controls {
@@ -529,7 +529,7 @@ pub fn verdicts_view(row: Option<&Value>) -> Value {
             "Control",
             "Passed",
             "Failed on",
-            "Error (dB)",
+            "Error against the target, rms (dB)",
             "Over-test (dB)",
             "Delay (ms)",
             "Peak ratio",
@@ -565,12 +565,16 @@ pub fn ladder_view(levels: &[f64], rows: &[Value], now: Option<f64>) -> Value {
 
 /// **Review**: each control's reachable share, floor and the seed's prediction.
 pub fn review_view(review: Option<&Value>) -> Value {
+    // Nothing is predicted before the first pulse, and an empty column says nothing.
+    let predicted = review
+        .and_then(|r| r["controls"].as_array())
+        .is_some_and(|cs| cs.iter().any(|c| c["predicted_peak_ratio"].is_number()));
     let rows = review
         .and_then(|r| r["controls"].as_array())
         .map(|cs| {
             cs.iter()
                 .map(|c| {
-                    vec![
+                    let mut row = vec![
                         c["channel"].to_string(),
                         words(100.0 * c["reachable"].as_f64().unwrap_or(f64::NAN), 2),
                         words(c["floor_db"].as_f64().unwrap_or(f64::NAN), 2),
@@ -580,25 +584,29 @@ pub fn review_view(review: Option<&Value>) -> Value {
                             "no"
                         }
                         .into(),
-                        c["predicted_peak_ratio"]
-                            .as_f64()
-                            .map_or(String::new(), |x| words(x, 3)),
-                    ]
+                    ];
+                    if predicted {
+                        row.push(
+                            c["predicted_peak_ratio"]
+                                .as_f64()
+                                .map_or(String::new(), |x| words(x, 3)),
+                        );
+                    }
+                    row
                 })
                 .collect()
         })
         .unwrap_or_default();
-    table(
-        "Review",
-        &[
-            "Control",
-            "Reachable (%)",
-            "Floor (dB)",
-            "Reachable",
-            "Predicted peak ratio",
-        ],
-        rows,
-    )
+    let mut columns = vec![
+        "Control",
+        "Target energy the drives can make (%)",
+        "Error of the best response (dB)",
+        "Inside tolerance",
+    ];
+    if predicted {
+        columns.push("Predicted peak ratio");
+    }
+    table("Review", &columns, rows)
 }
 
 /// **Pulses**: one row per pulse.
@@ -728,4 +736,25 @@ pub fn readings_view(v: &MsView) -> Value {
 /// A number rounded to `digits` significant figures, for the rows.
 pub fn sg(x: f64, digits: i32) -> Value {
     num(sig(x, digits))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_review_leaves_out_a_prediction_nothing_has_made_yet() {
+        let control = |predicted| {
+            json!({"channel": 1, "reachable": 1.0, "floor_db": -41.8, "reachable_ok": true,
+                   "predicted_peak_ratio": predicted})
+        };
+        let shown = |predicted| {
+            super::review_view(Some(&json!({"controls": [control(predicted)]}))).to_string()
+        };
+        let before = shown(json!(null));
+        assert!(!before.contains("Predicted peak ratio"), "{before}");
+        assert!(before.contains("Target energy the drives can make (%)"));
+        assert!(before.contains("Error of the best response (dB)"));
+        assert!(shown(json!(1.02)).contains("Predicted peak ratio"));
+    }
 }

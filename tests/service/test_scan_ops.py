@@ -183,7 +183,7 @@ def test_apply_creates_the_geometry_and_the_table():
     *_views, reading = run(project, keep=True)
     assert list(project) == ['Probed', 'Probed Sensors Geometry', 'Probed Sensors Channels']
     assert _rows(reading)[-1] == ('Created', ('Probed Sensors Geometry and Probed Sensors '
-                                             'Channels'), 'pass')
+                                             'Channels'), 'info')
     assert project.journal[-1] == "project.create_sensors('Probed')"
     geometry = project['Probed Sensors Geometry']
     assert geometry.node_id.tolist() == [31, 11, 40]

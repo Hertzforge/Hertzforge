@@ -12,6 +12,7 @@
 	 * the name stay each part's own). A finding the editor or the service has on a part shows in one
 	 * line under its row, and the cell it names is marked.
 	 */
+	import { counted } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
 	import SineProfileTable from '../sine/SineProfileTable.svelte';
@@ -110,7 +111,7 @@
 
 	{#if pickedCount > 1}
 		<div class="strip" role="status" data-testid="mixed-{table}-selection">
-			<span>{pickedCount} rows picked: an edit to one is made to all of them.</span>
+			<span>{counted(pickedCount, 'row')} picked{pickedCount === 1 ? '.' : ': an edit to one is made to all of them.'}</span>
 			<button class="btn sm" disabled={locked} onclick={() => sel.rows.forEach((i) => (rows[i].enabled = true))} data-testid="mixed-{table}-selection-on">On</button>
 			<button class="btn sm" disabled={locked} onclick={() => sel.rows.forEach((i) => (rows[i].enabled = false))} data-testid="mixed-{table}-selection-off">Off</button>
 			<button class="btn ghost sm" onclick={() => (sel = NO_SELECTION)}>Clear Selection</button>
@@ -181,7 +182,7 @@
 								{#if t.amplitude.by === 'constant'}
 									<NumberField compact id="{table}-{i}-g" label="Amplitude, row {i + 1}" unit="g pk" value={t.amplitude.g} min={0} errors={E[key(i, 'amplitude')] ?? []} onchange={(v) => set(i, 'amplitude.g', (x) => ((x as MixedToneDraft).amplitude.g = num(v)))} disabled={locked} testid="mixed-{table}-{i}-amp" />
 								{:else}
-									<span class="aq-small">Profile, {t.amplitude.profile.rows.length} rows</span>
+									<span class="aq-small">Profile, {counted(t.amplitude.profile.rows.length, 'row')}</span>
 								{/if}
 								<button class="btn ghost sm" disabled={locked} onclick={() => set(i, 'amplitude.by', (x) => ((x as MixedToneDraft).amplitude.by = t.amplitude.by === 'constant' ? 'profile' : 'constant'))} data-testid="mixed-{table}-{i}-ampby">{t.amplitude.by === 'constant' ? 'Use a Profile' : 'Use a Constant'}</button>
 							</td>
@@ -290,19 +291,27 @@
 		width: 9em;
 	}
 
+	/* the boxes of a sweep go on a second line where the row has no room for them, never over the next cell */
 	.freq,
 	.amp,
 	.width {
-		white-space: nowrap;
+		white-space: normal;
 	}
 
+	.freq :global(> *),
+	.amp :global(> *),
+	.width :global(> *) {
+		margin: 1px 0;
+	}
+
+	/* room for six digits and the unit beside them */
 	.pt :global(.nf.compact) {
-		width: 7.5em;
+		width: max-content;
+		min-width: calc(5.6em + var(--unit-w, 0em));
 	}
 
 	.pt :global(.nf.compact .field) {
-		min-width: 0;
-		width: 100%;
+		width: calc(5.6em + var(--unit-w, 0em));
 	}
 
 	.pt select.field {
@@ -320,7 +329,8 @@
 	}
 
 	.pt select.law {
-		min-width: 5.5em;
+		width: 6.5em;
+		min-width: 0;
 	}
 
 	.freq :global(> *),

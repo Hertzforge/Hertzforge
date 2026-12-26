@@ -966,6 +966,7 @@ impl Actor {
         let drives = self.view.drives.clone();
         let controls = self.view.controls.clone();
         let (pred, setup) = (svc.prediction(), svc.predict_setup());
+        let outside = svc.start_outside();
         let phase = match (&pred, &setup) {
             (Ok(p), Ok((_, fc))) => {
                 self.view.prediction = Some(view::prediction_json(p, Ok(fc), &drives, &controls));
@@ -1006,6 +1007,43 @@ impl Actor {
                 Some(json!({"event": "prediction", "within": p["within"],
                             "refused": p["forecast"]["refused"]})),
             );
+        }
+        if !outside.is_empty() {
+            let labels = &self.plan.core.reference.labels;
+            let said: Vec<String> = outside
+                .iter()
+                .map(|x| {
+                    let name = labels
+                        .get(x.control)
+                        .filter(|l| !l.trim().is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("control {}", x.control + 1));
+                    format!(
+                        "{name} (about {} lines, the worst {:.1} dB {} its reference at {} Hz)",
+                        x.lines,
+                        x.worst_db.abs(),
+                        if x.worst_db > 0.0 { "over" } else { "under" },
+                        num(round(x.at_hz, 2))
+                    )
+                })
+                .collect();
+            let words = format!(
+                "The floor is likely to start outside its abort lines and end the run at its \
+                 first loop, before any correction: {}. The first drive stays within {} dB up and \
+                 {} dB down of the identification's drive, line by line, the setup's change caps.",
+                said.join("; "),
+                num(self.plan.core.caps.up_db),
+                num(self.plan.core.caps.down_db)
+            );
+            self.shared.add_log_data(
+                "identification",
+                words.clone(),
+                Some(json!({"event": "start_outside", "controls": outside.iter()
+                    .map(|x| controls.get(x.control)).collect::<Vec<_>>()})),
+            );
+            if let Some(p) = self.view.prediction.as_mut() {
+                p["start_outside"] = Value::from(words);
+            }
         }
         self.set(State::Review, phase);
     }
@@ -1812,10 +1850,11 @@ impl Actor {
         let Some(svc) = self.svc.as_ref() else { return };
         let st = svc.status();
         let t_end = st.t_s;
-        let Some(e) = svc.end().cloned() else {
+        let Some(mut e) = svc.end().cloned() else {
             self.fault("the loop ended without saying how");
             return;
         };
+        e.words = with_label(&e.words, e.control, &self.plan.core.reference.labels);
         if self.shared.signal.load(Ordering::SeqCst) == ABORT && self.stop.is_none() {
             self.end("operator_abort", "aborted", None, None, None);
             return;
@@ -2157,17 +2196,54 @@ impl Actor {
     /// The controller's events since the last call, into the run log as notes.
     fn forward_log(&mut self, svc: &MimoMixedService) {
         let events = svc.events();
+        let labels = &self.plan.core.reference.labels;
         for e in events.iter().skip(self.forwarded) {
+            let e = with_label(e, control_said(e), labels);
             self.shared
-                .add_log_data("note", e.clone(), Some(json!({"source": "controller"})));
+                .add_log_data("note", e, Some(json!({"source": "controller"})));
         }
         self.forwarded = events.len();
+    }
+}
+
+/// The control the controller's words are of, by position: they say "on control 1" of the second.
+fn control_said(words: &str) -> Option<usize> {
+    let (_, rest) = words.split_once("on control ")?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
+}
+
+/// The words of an end with its control, which the controller has by position, called by its
+/// label.
+fn with_label(words: &str, control: Option<usize>, labels: &[String]) -> String {
+    match control.and_then(|i| Some((i, labels.get(i).filter(|l| !l.trim().is_empty())?))) {
+        Some((i, label)) => words.replacen(&format!("control {i}"), label, 1),
+        None => words.to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::law_clocks_for;
+
+    #[test]
+    fn an_end_calls_its_control_by_its_label() {
+        let labels = ["104Z+".to_owned(), "102Z+".to_owned()];
+        let words = "the floor on control 1 was outside its abort lines";
+        assert_eq!(
+            super::with_label(words, Some(1), &labels),
+            "the floor on 102Z+ was outside its abort lines"
+        );
+        // a note of the log, which has the same words inside others
+        let note = "6.32 s: Ending: floor_envelope (the floor on control 1 was outside)";
+        assert_eq!(
+            super::with_label(note, super::control_said(note), &labels),
+            "6.32 s: Ending: floor_envelope (the floor on 102Z+ was outside)"
+        );
+        assert_eq!(super::control_said("Armed: 4 controls, 4 drives"), None);
+        assert_eq!(super::with_label(words, None, &labels), words);
+        assert_eq!(super::with_label(words, Some(7), &labels), words);
+    }
 
     /// The tone laws' calls are timed on the wall clock wherever a real deadline
     /// waits on them, and on their thread's CPU time only on a simulator at speed

@@ -9,7 +9,8 @@ them the same way (`EnvelopeFit.specification`).
 
 **The plateau profile.** `plateau` covers a limit with flat segments
 joined by ramps, using the fewest segments that stay at or above the
-limit at every line and no more than an allowance above it at any. The
+limit at every line, or over a limit of bands as `field_limit.BAND_RULES`
+reads it, and no more than an allowance above it at any. The
 slopes are held to a set the caller gives (0, plus and minus 3 and plus
 and minus 6 dB per octave by default), or left free, in which case flat
 segments and ramps alternate. No published method for generating such a
@@ -17,7 +18,11 @@ profile was found: this construction is the project's own. Test
 documents write their profiles with these slopes; they do not say how
 the segments are chosen.
 
-The breakpoints are at lines of the limit. Under that rule the count is
+The breakpoints are at lines of the limit, and at the edges of its bands
+where it has bands; "every line" here is every one of these points
+(`field_limit.FieldLimit.covered`), so a profile is under no part of a
+band. That is for a limit at lines, or of bands read by their steps; over
+bands read by their mean squares see below. Under that rule the count is
 the smallest there is, not the result of a rule of thumb. The levels a
 profile of m segments can reach at each line are worked out exactly, as
 intervals, from those of m - 1 segments, and the first m that reaches
@@ -32,19 +37,43 @@ over any limit is one, flat at its highest level. A limit that climbs or
 falls faster than the slopes allow cannot be followed within some
 allowances, and is refused with the frequency where it fails.
 
+Over a limit of bands read by their mean squares, the default, the same
+search is made over the lines alone, with the level it stays above raised
+in the bands it falls short in until every band's mean square is held
+(`band_cover.raised`), and over the steps, and the shorter is kept. The
+count is then the fewest those two find, and is not proven.
+
 **The breakpoint trade.** `breakpoint_trade` gives, for each count of
 breakpoints, a profile over the limit, its largest overshoot and its
 rms, and names the fewest breakpoints within the allowance. The rows come
 from the rule `field_limit.cover` fits by; a row whose extra breakpoint
 did not help keeps the profile of the row before it, so the overshoot
-never rises with the count. For a limit of up to `MOST_LINES` lines the
+never rises with the count. For a limit of up to `MOST_LINES` lines and band edges the
 fewest is found exactly, by the interval method above, and `proven` says
-so; beyond that it is the fewest the rule found. Each row's overshoot is
+so; beyond that, and over bands read by their mean squares, whose rows are
+those of `core.band_cover`, it is the fewest the rule found. Each row's overshoot is
 that of a profile found, not a lower bound on what its count could do.
 
 **The overshoot strip.** `overshoot` is the profile less the limit in
-decibels at every line and breakpoint, its range, and the bands where it
-is over an amount. Every envelope over-tests somewhere; this says where.
+decibels at every line, band edge and breakpoint, its range, and the bands where it
+is over an amount. Whether it falls under the limit is judged as the limit is read: over bands,
+by the mean square of each unless the steps are asked for. Every envelope over-tests somewhere; this says where.
+
+**Steep segments.** `steep_segments` lists the segments of a profile
+steeper than a stated slope. The controller plays any slope as a straight
+line, so nothing refuses one; it is a sign that a segment follows one
+narrow peak, or a typing error, where the level moves far. Between two
+breakpoints close together a small step is steep too, and so is the end of
+a floor inside the profile. NASA-HDBK-7005 (6.1.1) gives the slopes a
+profile is usually written with, 0, 3 and 6 dB per octave. This project's
+reading of the documents noted no steepest one, which does not say that none
+gives one. The default, `STEEPEST_DB`, is this project's own.
+
+**A workmanship floor.** `lift_to_floor` raises a random profile to a
+floor wherever the floor is higher, and lowers it nowhere: the larger of
+two straight-line profiles, with a breakpoint where they cross. What it
+adds is counted band by band. `FLOORS` holds the published minimum
+workmanship levels [1, 3, 4]; none is a default.
 
 **Named statistics.** `STATISTIC_PRESETS` holds the coverage and
 confidence pairs people name (P95/50, P99/90, P99/50), each with what it
@@ -62,29 +91,42 @@ The named levels and the standard deviation assumed for few records are
 those of these documents; the fitting is worked out above.
 
 1. SMC-S-016 (2014), *Test Requirements for Launch, Upper-Stage and
-   Space Vehicles*, 3.51 and B.1.1. The P95/50 and P99/90 levels, and a
-   standard deviation of 3 dB assumed where data are few.
+   Space Vehicles*. 3.51 and B.1.1, the P95/50 and P99/90 levels, and a
+   standard deviation of 3 dB assumed for up to about 14 flights: over
+   that B.1.1 asks for a tolerance interval, and 3.51 allows another
+   deviation where it can be justified. Figure 6.3.5-1, the minimum
+   random vibration spectrum of a unit.
 2. NASA-STD-7001C (2026), 4.5.2. P95/50 for the maximum expected flight
    level, and 3 dB assumed for fewer than three records.
+3. NASA-STD-7001C (2026). The minimum workmanship spectrum of a component
+   under 50 kg; C.1.3 for the flat spectrum above 200 kg.
+4. GSFC-STD-7000B (2021), Table 2.4-4. The same spectra, with
+   its own mass steps.
 
 The normal tolerance limit's own references are in `core.field_limit`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .band_cover import MEAN_SQUARE, fits_over, raised, solve
+from .breakpoints import segment_areas, segment_slopes
 from .compliance import log_interpolate, log_log_area
 from .field_limit import (
     CONFIDENCE,
     COVERAGE,
     MAX_BREAKPOINTS,
     OVERSHOOT_DB,
+    SAME_LEVEL_DB,
+    SEARCHED_BREAKPOINTS,
+    STATISTIC_WORDS,
     EnvelopeFit,
     FieldLimit,
     FieldSet,
@@ -92,10 +134,27 @@ from .field_limit import (
     field_limit,
     tolerance_factor,
 )
+from .progress import Ticker
+from .ranges import hertz
+from .wording import count_of
 
 #: the slopes a plateau profile is held to unless told otherwise, in dB
 #: per octave: those written profiles commonly use
 SLOPES = (-6.0, -3.0, 0.0, 3.0, 6.0)
+
+#: two levels this close, in natural log, are one (4e-9 dB)
+_SAME = 1e-9
+
+#: the steepest a segment may be before it is worth a look, in dB per
+#: octave. This project's own: twice the steepest slope usually written
+#: (`SLOPES`), and at 20 Hz on lines 5 Hz apart it moves the level about
+#: 4 dB from one line to the next, more than the 3 dB a random test is
+#: commonly held to
+STEEPEST_DB = 12.0
+
+#: the tolerance a random test is commonly held to, in dB: a steep segment
+#: over which the level moves less is no sign of a peak or a typing error
+COMMON_TOLERANCE_DB = 3.0
 
 #: the most lines the exact search with free slopes takes, the project's
 #: own limit. Its work grows faster than the square of the count, and a
@@ -143,6 +202,15 @@ def _holds(intervals: Sequence[Interval], level: float,
     return any(a - slack <= level <= b + slack for a, b in intervals)
 
 
+def _lowest(ends: Sequence[tuple[float, Any]]) -> tuple[float, Any]:
+    """The lowest of (level, how it was reached), and of levels within
+    `SLACK_DB` the first way: the last digits of a level are the
+    machine's, and the profile is not to be."""
+    least = min(level for level, _how in ends)
+    return min((each for each in ends if each[0] <= least + SLACK_DB),
+               key=lambda each: each[1])
+
+
 def _set_slopes(x: np.ndarray, low: np.ndarray, high: np.ndarray,
                 slopes: Sequence[float]
                 ) -> tuple[list[int], list[float]] | int:
@@ -187,7 +255,7 @@ def _set_slopes(x: np.ndarray, low: np.ndarray, high: np.ndarray,
         raise RuntimeError('no count of segments reached the last line, '
                            'though one with a segment to every line does')
     # back from the lowest level reached at the last line
-    level, s = min(ends)
+    level, s = _lowest(ends)
     m, points, used = len(layers) - 1, [n - 1], [s]
     for i in range(n - 1, 0, -1):
         level -= step[s, i - 1]
@@ -296,8 +364,8 @@ def _free_slopes(x: np.ndarray, low: np.ndarray, high: np.ndarray,
             return farthest
     else:
         return farthest
-    level, kind = min((new[kind][-1][0][0], kind) for kind in kinds
-                      if new[kind][-1])
+    level, kind = _lowest([(new[kind][-1][0][0], kind) for kind in kinds
+                           if new[kind][-1]])
     i, points, levels, flats = n - 1, [n - 1], [level], []
     for m in range(len(layers) - 1, -1, -1):
         sources = first if m == 0 else layers[m - 1][before[kind]]
@@ -416,26 +484,25 @@ def _settled(x: np.ndarray, y: np.ndarray, allowance: float,
 
 
 def _as_fit(limit: FieldLimit, points: list[int], levels_db: np.ndarray,
-            allowance: float, most: int | None = None) -> EnvelopeFit:
+            allowance: float, most: int | None = None, held: str | None = None) -> EnvelopeFit:
     """A profile over a limit as the `EnvelopeFit` the rest of the
     package reads."""
-    f, y = limit.frequencies, limit.levels_db
+    f, y = limit.covered()
     at = f[points]
     levels = 10.0 ** (levels_db / limit.fieldset.db_scale)
     line = np.interp(np.log10(f), np.log10(at), levels_db)
     over = max(float(np.max(line - y)), 0.0)
     area = under = added = float('nan')
     if limit.kind == 'psd':
-        low, high = float(f[0]), float(f[-1])
-        area = log_log_area(f, limit.levels, low, high)
-        under = log_log_area(at, levels, low, high)
+        area = limit.fieldset.area(limit.levels)
+        under = log_log_area(at, levels, float(f[0]), float(f[-1]))
         added = float(10.0 * np.log10(under / area))
     return EnvelopeFit(
         frequencies=np.asarray(at, dtype=float), levels=levels, limit=limit,
         max_overshoot_db=allowance, overshoot_db=over, rule='exceed',
         limit_area=area, envelope_area=under, added_db=added, below=0,
         deepest_db=0.0, max_breakpoints=most,
-        met=over <= allowance + SLACK_DB, notes=list(limit.notes))
+        met=over <= allowance + SAME_LEVEL_DB, notes=list(limit.notes), band_rule=held)
 
 
 def _allowance(value: float) -> float:
@@ -469,14 +536,15 @@ class PlateauFit(EnvelopeFit):
 
 
 def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
-            slopes: Sequence[float] | None = SLOPES) -> PlateauFit:
+            slopes: Sequence[float] | None = SLOPES, *,
+            band_rule: str = MEAN_SQUARE) -> PlateauFit:
     """Cover a limit with the fewest flat segments and ramps.
 
     The construction is this project's own; no published method was found
     (see the module's text). Breakpoints are at lines of the limit, the
     profile is at or above the limit at every line and within the
     allowance at every line, and no profile under those rules has fewer
-    segments.
+    segments (see the module's text for a limit of bands).
 
         fit = plateau(limit, max_overshoot_db=3.0)
         spec = fit.specification(margin_db=3.0)
@@ -491,6 +559,10 @@ def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
         The slopes allowed, in dB per octave; zero must be among them.
         None leaves them free: flat segments and ramps of any slope,
         taken in turn.
+    band_rule : str, default 'mean_square'
+        How the profile is held to a limit of bands
+        (`field_limit.BAND_RULES`); over a limit at lines it changes
+        nothing.
 
     Returns
     -------
@@ -501,30 +573,44 @@ def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     ValueError
         For an allowance that is negative or not finite; a set of slopes
         that is empty, not finite or without zero; free slopes over more
-        than `MOST_LINES` lines; or a limit no such profile can follow
+        than `MOST_LINES` lines and band edges; or a limit no such profile can follow
         within the allowance, naming the frequency where it fails. A
         tone left in the spectra does this: lift the tones first
         (`core.tones.lift_tones`).
     """
     allowance = _allowance(max_overshoot_db)
-    f, y = limit.frequencies, limit.levels_db
+    held = limit.band_rule(band_rule)
+    f, y = limit.covered()
     x = np.log2(f)
-    low, high = y, y + allowance
+    bands = fits_over(limit).bands if held == MEAN_SQUARE else None
+
+    def searched(search: Callable[[np.ndarray, np.ndarray], Any]) -> Any:
+        """The shortest profile the search finds, or the point it stops at."""
+        over = search(y, y + allowance)
+        if bands is None:
+            return over
+        got = [each for each in raised(
+            bands, allowance, lambda low, high: _or_none(search(low, high)), over)
+            if each is not None]
+        return min(got, key=lambda each: len(each[0])) if got else over
+
     if slopes is None:
         allowed = None
         if len(f) > MOST_LINES:
             raise ValueError(
-                f'the limit has {len(f)} lines, over the {MOST_LINES} free '
-                'slopes are searched on; band the spectra first '
-                '(Psd.to_octave), or give the slopes allowed')
-        found = _free_slopes(x, low, high, alternate=True)
+                f'the limit has {count_of(len(f), "line")}'
+                + (' and band edges' if limit.fieldset.area_read == 'bands' else '')
+                + f', over the {MOST_LINES} free slopes are searched on; band the spectra first '
+                'in octaves, or give the slopes allowed')
+        found = searched(lambda low, high: _free_slopes(x, low, high, alternate=True))
         if isinstance(found, int):
             raise ValueError(_no_profile(f, found + 1, allowance,
                                          'flat segments and ramps in turn'))
         points, first, flats = found
         points, levels = _settled(
             x, y, allowance, points, first,
-            lambda at: _levels_free(x, y, allowance, at, flats))
+            lambda at: _levels_free(x, y, allowance, at, flats) if bands is None
+            else solve(bands, at, allowance, flats)[2])
         run = np.diff(levels) / np.diff(x[points])
         used = [0.0 if flat else float(each)
                 for flat, each in zip(flats, run, strict=True)]
@@ -536,25 +622,37 @@ def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
         if 0.0 not in allowed:
             raise ValueError('a plateau profile has flat segments, so zero '
                              'must be among the slopes allowed')
-        got = _set_slopes(x, low, high, allowed)
+        def by_slopes(low: np.ndarray, high: np.ndarray) -> Any:
+            got = _set_slopes(x, low, high, allowed)
+            if bands is None or isinstance(got, int):
+                return got
+            points, used = got
+            return points, _levels_for_slopes(x, low, points, used), used
+
+        got = searched(by_slopes)
         if isinstance(got, int):
             raise ValueError(_no_profile(
                 f, got, allowance, 'slopes of '
                 + ', '.join(f'{each:g}' for each in allowed)
                 + ' dB per octave'))
-        points, used = got
+        points, first, used = got if len(got) == 3 else (got[0], None, got[1])
         points, levels = _settled(
-            x, y, allowance, points, None,
-            lambda at: _levels_for_slopes(x, y, at, used))
-    fit = _as_fit(limit, points, levels, allowance)
+            x, y, allowance, points, first,
+            lambda at: _levels_for_slopes(x, y, at, used) if bands is None
+            else bands.slid(at, _levels_for_slopes(x, y, at, used)))
+    fit = _as_fit(limit, points, levels, allowance, held=held)
     return PlateauFit(**vars(fit), slopes=used, allowed_slopes=allowed)
+
+
+def _or_none(found: Any) -> Any:
+    return None if isinstance(found, int) else found
 
 
 def _no_profile(f: np.ndarray, at: int, allowance: float, what: str) -> str:
     where = f[min(at, len(f) - 1)]
     return (f'no profile with {what} stays within {allowance:g} dB of the '
-            f'limit past {where:g} Hz. If a tone stands there, lift the tones '
-            'off the spectra first (core.tones.lift_tones) and fit the floor; '
+            f'limit past {hertz(where)}. If a tone stands there, lift the tones '
+            'off the spectra first and fit the floor; '
             'otherwise allow more overshoot, or other slopes')
 
 
@@ -616,8 +714,32 @@ class BreakpointTrade:
                 for row in self.rows]
 
 
+def _simplest(trials: Sequence[EnvelopeFit]) -> EnvelopeFit:
+    """The profile that stands least over its limit, and of those within
+    `SLACK_DB` of that the one with the fewest breakpoints. Two that tie
+    to fourteen digits can be decibels apart in the damage they add, and
+    the last digit falls differently on another machine."""
+    least = min(each.overshoot_db for each in trials)
+    return min((each for each in trials if each.overshoot_db <= least + SLACK_DB),
+               key=lambda each: each.breakpoints)
+
+
+def exact_cover(x: np.ndarray, y: np.ndarray, allowance: float, most: int
+                ) -> tuple[list[int], np.ndarray] | None:
+    """The cover of a curve of the fewest breakpoints within the allowance, by the exact search:
+    (their places, their levels), or None where `most` do not hold it."""
+    found = _free_slopes(x, y, y + allowance, alternate=False, most=most - 1)
+    if isinstance(found, int):
+        return None
+    points, first, flats = found
+    return _settled(x, y, allowance, points, first,
+                    lambda at: _levels_free(x, y, allowance, at, flats))
+
+
 def breakpoint_trade(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
-                     max_breakpoints: int = MAX_BREAKPOINTS) -> BreakpointTrade:
+                     max_breakpoints: int = MAX_BREAKPOINTS,
+                     progress: Callable[[int, int], None] | None = None, *,
+                     band_rule: str = MEAN_SQUARE) -> BreakpointTrade:
     """The trade between breakpoints and overshoot, and the fewest
     breakpoints within an allowance (see the module's text).
 
@@ -630,6 +752,13 @@ def breakpoint_trade(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     max_breakpoints : int, default `field_limit.MAX_BREAKPOINTS`
         The most breakpoints tried, two or more. The table ends sooner
         where the limit has fewer lines.
+    progress : callable, optional
+        Called with ``(done, total)`` as each count is fitted; the exact
+        search, which cannot count itself, is announced as busy.
+    band_rule : str, default 'mean_square'
+        How each profile is held to a limit of bands
+        (`field_limit.BAND_RULES`); over a limit at lines it changes
+        nothing.
 
     Returns
     -------
@@ -646,36 +775,73 @@ def breakpoint_trade(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     if most < 2:
         raise ValueError('an envelope has at least two breakpoints, its two '
                          'ends')
-    f, y = limit.frequencies, limit.levels_db
+    held = limit.band_rule(band_rule)
+    f, y = limit.covered()
     x = np.log10(f)
+    searched = max(most, SEARCHED_BREAKPOINTS)
     most = min(most, len(f))
-    exact: EnvelopeFit | None = None
-    proven = len(f) <= MOST_LINES
-    if proven:
-        found = _free_slopes(x, y, y + allowance, alternate=False,
-                             most=most - 1)
-        if not isinstance(found, int):
-            points, first, flats = found
-            points, levels = _settled(
-                x, y, allowance, points, first,
-                lambda at: _levels_free(x, y, allowance, at, flats))
-            exact = _as_fit(limit, points, levels, allowance, most)
-    # the rule with nothing removed fits each count as well as it can;
-    # with the allowance it also drops breakpoints it does not need
-    trials = [_as_fit(limit, *cover(x, y, 0.0, count), allowance, most)
-              for count in range(2, most + 1)]
-    trials.append(_as_fit(limit, *cover(x, y, allowance, most), allowance, most))
-    if exact is not None:
-        trials.append(exact)
+    ticker = Ticker(progress)
+    ticker.add(most)
+    proven = held != MEAN_SQUARE and len(f) <= MOST_LINES
+    trials: list[EnvelopeFit] = []
+
+    def tried(points: list[int], levels_db: np.ndarray) -> None:
+        trials.append(_as_fit(limit, points, levels_db, allowance, most, held))
+
+    if held == MEAN_SQUARE:
+        fits = fits_over(limit)
+        ranked = []
+        for count in range(2, most + 1):
+            ranked.append(fits.at(count, partial(ticker.tick, 0)))
+            ticker.tick()
+        ticker.busy()
+        within = fits.within(allowance, min(searched, len(f)), alive=ticker.busy)
+        if within is not None and len(within.points) <= most:
+            # the fewest within the allowance is the one that adds the least, not the lowest
+            ranked = [within, *(row for count, row in enumerate(ranked, 2)
+                                if count < len(within.points)
+                                or len(row.points) > len(within.points))]
+        for row in ranked:
+            tried(row.points, row.levels)
+    else:
+        if proven:
+            ticker.busy()
+            exact = exact_cover(x, y, allowance, most)
+        # the rule with nothing removed fits each count as well as it can;
+        # with the allowance it also drops breakpoints it does not need, so the fewest within it is
+        # looked for past the most allowed and taken where it is no more than that
+        for count in range(2, most + 1):
+            tried(*cover(x, y, 0.0, count))
+            ticker.tick()
+        points, levels = cover(x, y, allowance, searched)
+        if len(points) <= most:
+            tried(points, levels)
+        ticker.tick()
+        if proven and exact is not None:
+            tried(*exact)
     rows = []
     for count in range(2, most + 1):
-        best = min((each for each in trials if each.breakpoints <= count),
-                   key=lambda each: (each.overshoot_db, each.breakpoints))
+        best = _simplest([each for each in trials if each.breakpoints <= count])
         rows.append(TradeRow(count, best.breakpoints, best.overshoot_db,
                              best.envelope_rms, best.added_db, best))
     chosen = next((row.fit for row in rows if row.fit.met), None)
     return BreakpointTrade(rows=rows, max_overshoot_db=allowance,
                            chosen=chosen, proven=proven)
+
+
+def fewest_breakpoints(limit: FieldLimit, max_overshoot_db: float, max_breakpoints: int,
+                       progress: Callable[[int, int], None] | None = None, *,
+                       band_rule: str = MEAN_SQUARE) -> int | None:
+    """The fewest breakpoints of straight lines within an allowance, as `breakpoint_trade` finds
+    it but without its table; None where no count up to `max_breakpoints` is."""
+    if limit.band_rule(band_rule) != MEAN_SQUARE:
+        return breakpoint_trade(limit, max_overshoot_db, max_breakpoints, progress,
+                                band_rule=band_rule).fewest
+    ticker = Ticker(progress)
+    ticker.add(max_breakpoints)
+    found = fits_over(limit).within(_allowance(max_overshoot_db), max_breakpoints, ticker.tick,
+                                    partial(ticker.tick, 0))
+    return None if found is None else len(found.points)
 
 
 # ---- where the profile over-tests ----------------------------------------
@@ -686,8 +852,8 @@ class Overshoot:
     """A profile less its limit, in dB (`overshoot`).
 
     Attributes:
-        frequencies: The limit's lines and the profile's breakpoints
-            among them, in Hz.
+        frequencies: The limit's lines, the edges of its bands where it
+            has bands, and the profile's breakpoints among them, in Hz.
         db: The profile less the limit at each; NaN where the profile
             does not reach.
         lowest, highest: The range of `db` where there is one. A lowest
@@ -698,6 +864,11 @@ class Overshoot:
             crosses it.
         uncovered: How many of the frequencies the profile does not
             reach, and nothing is said about.
+        band_db: Where the profile is judged by each band's mean square,
+            that less the band's level, in dB, NaN for a band it does not
+            reach across; `lowest` is then the lowest of these. None
+            otherwise.
+        band_edges: The edges of those bands inside the limit, in Hz.
     """
 
     frequencies: np.ndarray
@@ -707,10 +878,48 @@ class Overshoot:
     amount_db: float
     bands: list[tuple[float, float]]
     uncovered: int
+    band_db: np.ndarray | None = None
+    band_edges: np.ndarray | None = None
+
+    @property
+    def under(self) -> tuple[tuple[float, float], ...]:
+        """(low, high) in Hz of each stretch under the limit by more than
+        `SAME_LEVEL_DB`: from its first frequency to its last, or of whole
+        bands where their mean squares are what is judged."""
+        low = high = self.frequencies
+        db = self.db
+        if self.band_db is not None and self.band_edges is not None:
+            low, high, db = self.band_edges[:-1], self.band_edges[1:], self.band_db
+        with np.errstate(invalid='ignore'):
+            at = np.flatnonzero(db < -SAME_LEVEL_DB)
+        return tuple((float(low[run[0]]), float(high[run[-1]]))
+                     for run in np.split(at, np.flatnonzero(np.diff(at) > 1) + 1) if run.size)
+
+    @property
+    def share_under(self) -> float:
+        """The share of the band the profile reaches, in octaves, over
+        which it is under the limit by more than `SAME_LEVEL_DB`, read
+        straight between the frequencies on log-log axes, or band by band
+        where the bands' mean squares are what is judged."""
+        if self.band_db is not None and self.band_edges is not None:
+            reached = np.isfinite(self.band_db)
+            wide = np.diff(np.log2(self.band_edges))[reached]
+            return float(wide @ (self.band_db[reached] < -SAME_LEVEL_DB) / wide.sum())
+        held = np.isfinite(self.db)
+        x, y = np.log2(self.frequencies[held]), self.db[held] + SAME_LEVEL_DB
+        if len(x) < 2:
+            return 0.0
+        a, b = y[:-1], y[1:]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            crossed = np.where(a < 0.0, a, b) / np.where(a < 0.0, a - b, b - a)
+        part = np.where((a < 0.0) & (b < 0.0), 1.0,
+                        np.where((a < 0.0) != (b < 0.0), crossed, 0.0))
+        return float(part @ np.diff(x) / (x[-1] - x[0]))
 
 
 def overshoot(profile: EnvelopeFit | tuple[ArrayLike, ArrayLike],
-              amount_db: float, limit: FieldLimit | None = None) -> Overshoot:
+              amount_db: float, limit: FieldLimit | None = None, *,
+              band_rule: str | None = None) -> Overshoot:
     """Where a profile stands over its limit, and by how much.
 
     Parameters
@@ -722,6 +931,10 @@ def overshoot(profile: EnvelopeFit | tuple[ArrayLike, ArrayLike],
         The overshoot whose bands are listed: those strictly over it.
     limit : FieldLimit, optional
         The limit; the fit's own when omitted.
+    band_rule : str, optional
+        How the profile is held to a limit of bands
+        (`field_limit.BAND_RULES`), which is how it is judged to fall
+        under one; the fit's own when omitted, or 'mean_square'.
 
     Returns
     -------
@@ -739,6 +952,7 @@ def overshoot(profile: EnvelopeFit | tuple[ArrayLike, ArrayLike],
     if isinstance(profile, EnvelopeFit):
         at, levels = profile.frequencies, profile.levels
         limit = profile.limit if limit is None else limit
+        band_rule = band_rule or profile.band_rule
     else:
         at, levels = (np.asarray(each, dtype=float) for each in profile)
     if limit is None:
@@ -746,11 +960,11 @@ def overshoot(profile: EnvelopeFit | tuple[ArrayLike, ArrayLike],
     own = limit.frequencies
     # a breakpoint between two lines is where the overshoot can be
     # largest, so it is read as well
-    f = np.union1d(own, at[(at >= own[0]) & (at <= own[-1])])
+    f = np.union1d(limit.covered()[0], at[(at >= own[0]) & (at <= own[-1])])
     scale = limit.fieldset.db_scale
     with np.errstate(invalid='ignore'):
         db = scale * (np.log10(log_interpolate(f, at, levels))
-                      - np.log10(log_interpolate(f, own, limit.levels)))
+                      - np.log10(limit.read(f)))
     read = np.isfinite(db)
     if not read.any():
         raise ValueError('the profile and the limit share no frequency')
@@ -768,9 +982,254 @@ def overshoot(profile: EnvelopeFit | tuple[ArrayLike, ArrayLike],
             opened = None
     if opened is not None:
         bands.append((opened, float(f[-1])))
-    return Overshoot(frequencies=f, db=db, lowest=float(np.min(db[read])),
+    lowest, by_band, edges = float(np.min(db[read])), None, None
+    if limit.band_rule(band_rule or MEAN_SQUARE) == MEAN_SQUARE:
+        with np.errstate(divide='ignore'):
+            by_band = limit.band_excess(at, scale * np.log10(levels))
+        if np.isfinite(by_band).any():
+            lowest = float(np.nanmin(by_band))
+            edges = np.clip(np.asarray(limit.fieldset.band_edges), own[0], own[-1])
+        else:
+            by_band = None
+    return Overshoot(frequencies=f, db=db, lowest=lowest,
                      highest=float(np.max(db[read])), amount_db=amount,
-                     bands=bands, uncovered=int(np.sum(~read)))
+                     bands=bands, uncovered=int(np.sum(~read)), band_db=by_band,
+                     band_edges=edges)
+
+
+def steep_segments(frequencies: ArrayLike, levels: ArrayLike,
+                   steepest_db: float = STEEPEST_DB
+                   ) -> list[tuple[float, float, float]]:
+    """The segments of a profile steeper than a slope, either way.
+
+    Parameters
+    ----------
+    frequencies, levels : array_like
+        The breakpoints in Hz and their densities, straight between them
+        on log-log axes.
+    steepest_db : float
+        The slope in dB per octave; a segment exactly at it is not listed.
+
+    Returns
+    -------
+    list of (float, float, float)
+        Each segment's ends in Hz and its slope in dB per octave, below
+        zero for one that falls.
+
+    Raises
+    ------
+    ValueError
+        For a slope that is not above zero, or a table no profile could
+        be written from.
+    """
+    steepest = float(steepest_db)
+    if not (np.isfinite(steepest) and steepest > 0.0):
+        raise ValueError('the steepest slope is a number of dB per octave '
+                         'above zero')
+    f = np.asarray(frequencies, dtype=float)
+    # a slope read back off levels held to rounding is the slope written
+    return [(float(f[k]), float(f[k + 1]), float(slope)) for k, slope in
+            enumerate(segment_slopes(f, levels))
+            if abs(slope) > steepest * (1.0 + 1e-6)]
+
+
+@dataclass(frozen=True)
+class Floor:
+    """A least level for a random test, from a document.
+
+    Attributes:
+        name: What a record calls it.
+        title: The document and what the floor is for, in words.
+        frequencies: The breakpoints in Hz.
+        levels_g: Their densities in g^2/Hz, straight between them on
+            log-log axes.
+        reference: The document it is from.
+    """
+
+    name: str
+    title: str
+    frequencies: tuple[float, ...]
+    levels_g: tuple[float, ...]
+    reference: str
+
+
+_COMPONENT = ((20.0, 80.0, 500.0, 2000.0), (0.01, 0.04, 0.04, 0.01))
+_FLAT = ((20.0, 2000.0), (0.01, 0.01))
+_GEVS = 'GSFC-STD-7000B (2021), Table 2.4-4'
+
+#: published minimum workmanship levels, by name. Each document's own mass
+#: steps are kept; between them each document reduces the level with mass,
+#: which is not offered here
+FLOORS: dict[str, Floor] = {each.name: each for each in (
+    Floor('nasa_component', 'NASA-STD-7001 component under 50 kg', *_COMPONENT,
+          'as described in NASA-STD-7001C (2026)'),
+    Floor('nasa_heavy', 'NASA-STD-7001 item over 200 kg', *_FLAT,
+          'NASA-STD-7001C (2026), C.1.3'),
+    Floor('gsfc_component', 'GSFC-STD-7000 component of 45.4 kg or less',
+          *_COMPONENT, _GEVS),
+    Floor('gsfc_heavy', 'GSFC-STD-7000 item over 182 kg', *_FLAT, _GEVS),
+    Floor('smc_unit', 'SMC-S-016 unit of 50 lb or less', (20.0, 150.0, 800.0, 2000.0),
+          (0.0053, 0.04, 0.04, 0.00644), 'SMC-S-016 (2014), Figure 6.3.5-1'),
+)}
+
+#: how far outside a floor's end the profile starts to climb to it, where
+#: the floor ends inside the profile above its level, in octaves. This
+#: project's own: two levels cannot stand at one frequency, and a controller
+#: line at 20 Hz is wider than this
+FLOOR_EDGE_OCTAVES = 1.0 / 24.0
+
+
+@dataclass(frozen=True)
+class FloorLift:
+    """A profile raised to a floor (`lift_to_floor`).
+
+    Attributes:
+        frequencies: The breakpoints in Hz, the profile's own among them.
+        levels: The levels there, in the profile's unit.
+        bands: A dict a stretch raised: `low` and `high` in Hz, `most_db`
+            the most added, `mean_db` the dB its mean square rose by, and
+            `share` the part of the raised profile's mean square in it.
+        rms_before, rms_after: The rms over the profile's band.
+        share: The part of the raised profile's mean square that is in
+            the bands raised, where the level is the floor's.
+        added_share: The part of it the floor added.
+        beyond: (low, high) in Hz of each stretch of the floor past the
+            profile's ends, where nothing is specified.
+        unfloored: (low, high) of each stretch of the profile past the
+            floor's ends, where the floor asks nothing.
+        edges: (low, high) of each stretch the level climbs over to a floor
+            that ends inside the profile above it (`FLOOR_EDGE_OCTAVES`).
+    """
+
+    frequencies: np.ndarray
+    levels: np.ndarray
+    bands: list[dict[str, float]]
+    rms_before: float
+    rms_after: float
+    share: float
+    added_share: float
+    beyond: list[tuple[float, float]]
+    unfloored: list[tuple[float, float]]
+    edges: list[tuple[float, float]]
+
+
+def lift_to_floor(frequencies: ArrayLike, levels: ArrayLike,
+                  floor_frequencies: ArrayLike, floor_levels: ArrayLike
+                  ) -> FloorLift:
+    """A random profile raised to a floor where it is under it.
+
+    The result is the larger of the two at every frequency of the
+    profile's band. Every breakpoint of the profile is kept, and one is
+    added at each crossing and at each breakpoint of the floor that
+    stands over the profile. The band is not widened. Where the floor
+    ends inside it above the profile, the level climbs to it over
+    `FLOOR_EDGE_OCTAVES` outside the floor's end.
+
+    Parameters
+    ----------
+    frequencies, levels : array_like
+        The profile's breakpoints in Hz and their densities, straight
+        between them on log-log axes.
+    floor_frequencies, floor_levels : array_like
+        The floor's, in the same unit.
+
+    Returns
+    -------
+    FloorLift
+
+    Raises
+    ------
+    ValueError
+        For a table no profile could be written from, or a floor that
+        shares no band with the profile.
+    """
+    # the tables' own checks: ascending, positive, at least two
+    segment_slopes(frequencies, levels)
+    segment_slopes(floor_frequencies, floor_levels)
+    f, y = (np.asarray(each, dtype=float) for each in (frequencies, levels))
+    ff, fy = (np.asarray(each, dtype=float)
+              for each in (floor_frequencies, floor_levels))
+    if min(f[-1], ff[-1]) <= max(f[0], ff[0]):
+        raise ValueError(
+            f'the floor, {hertz(ff[0], ff[-1])}, shares no band with the '
+            f'profile, {hertz(f[0], f[-1])}')
+    beyond = [(float(a), float(b)) for a, b in (
+        (ff[0], f[0]), (f[-1], ff[-1])) if b > a]
+    unfloored = [(float(a), float(b)) for a, b in (
+        (f[0], ff[0]), (ff[-1], f[-1])) if b > a]
+    # in logs both are straight, and so are their difference and crossings
+    x, ly, fx, lfy = np.log(f), np.log(y), np.log(ff), np.log(fy)
+
+    def own(at: np.ndarray) -> np.ndarray:
+        return np.interp(at, x, ly)
+
+    edge, edges = FLOOR_EDGE_OCTAVES * np.log(2.0), []
+    for first in (True, False):
+        end, stop = (fx[0], x[0]) if first else (fx[-1], x[-1])
+        height = lfy[0] if first else lfy[-1]
+        inside = end > stop if first else end < stop
+        if inside and height > own(end) + _SAME:
+            foot = max(end - edge, stop) if first else min(end + edge, stop)
+            within = x[(x > min(foot, end)) & (x < max(foot, end))]
+            low = min(own(foot), own(end), *own(within), height)
+            edges.append((float(np.exp(min(foot, end))),
+                          float(np.exp(max(foot, end)))))
+            fx, lfy = ((np.r_[foot, fx], np.r_[low, lfy]) if first else
+                       (np.r_[fx, foot], np.r_[lfy, low]))
+
+    def floor(at: np.ndarray) -> np.ndarray:
+        return np.interp(at, fx, lfy, left=-np.inf, right=-np.inf)
+
+    knots = np.union1d(x, fx[(fx >= x[0]) & (fx <= x[-1])])
+    over = floor(knots) - own(knots)
+    cross = [knots[k] + (knots[k + 1] - knots[k]) * over[k] / (over[k] - over[k + 1])
+             for k in range(len(knots) - 1)
+             if np.isfinite(over[k]) and np.isfinite(over[k + 1])
+             and over[k] * over[k + 1] < 0.0]
+    whole = np.union1d(knots, cross)
+    lifted = floor(whole) - own(whole) > _SAME
+    middles = (whole[1:] + whole[:-1]) / 2.0
+    raised = floor(middles) - own(middles) > _SAME
+    # a floor's breakpoint under the profile bends nothing; one that ends a
+    # raised stretch does
+    kept = np.isin(whole, x) | np.r_[raised, False] | np.r_[False, raised]
+    grid = whole[kept]
+    # a table's own frequencies as they were written, not through a log
+    written = dict(zip(np.log(ff), ff)) | dict(zip(x, f))
+    lines_hz = np.array([written.get(each, np.exp(each)) for each in whole])
+    top = np.maximum(own(grid), floor(grid))
+    out_f, out_y = lines_hz[kept], np.exp(top)
+    # the profile's own numbers where it is not raised
+    same = np.isin(grid, x)
+    still = same & ~lifted[kept]
+    out_y[still] = y[np.searchsorted(x, grid[still])]
+    before = segment_areas(f, y)
+    after = segment_areas(out_f, out_y)
+    bands = []
+    for start, stop in _runs_of(raised):
+        low, high = float(lines_hz[start]), float(lines_hz[stop])
+        at = whole[start:stop + 1]
+        base = log_log_area(lines_hz[start:stop + 1], np.exp(own(at)), low, high)
+        now = log_log_area(lines_hz[start:stop + 1],
+                           np.exp(np.maximum(own(at), floor(at))), low, high)
+        bands.append({
+            'low': low, 'high': high,
+            'most_db': float(10.0 / np.log(10.0) * np.max(floor(at) - own(at))),
+            'mean_db': float(10.0 * np.log10(now / base)),
+            'share': float(now / after.sum())})
+    return FloorLift(
+        frequencies=out_f, levels=out_y, bands=bands,
+        rms_before=float(np.sqrt(before.sum())),
+        rms_after=float(np.sqrt(after.sum())),
+        share=float(sum(each['share'] for each in bands)),
+        added_share=float(max(1.0 - before.sum() / after.sum(), 0.0)),
+        beyond=beyond, unfloored=unfloored, edges=edges)
+
+
+def _runs_of(flags: np.ndarray) -> list[tuple[int, int]]:
+    """(first, one past the last) of each run of True."""
+    edges = np.flatnonzero(np.diff(np.r_[0, flags.astype(int), 0]))
+    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
 def _crossing(x: np.ndarray, db: np.ndarray, i: int, amount: float) -> float:
@@ -807,7 +1266,9 @@ class StatisticPreset:
 STATISTIC_PRESETS: dict[str, StatisticPreset] = {each.key: each for each in (
     StatisticPreset(
         'P95/50', 'Maximum expected environment', 0.95, 0.50,
-        'NASA-STD-7001C, 4.5.2; SMC-S-016 (2014), 3.51'),
+        'NASA-STD-7001C (2026), 4.5.2 (the maximum expected flight level); SMC-S-016 (2014), '
+        '3.27 (the maximum predicted environment, random vibration) and 3.51 (the statistic, '
+        'not its fixed 4.9 dB)'),
     StatisticPreset(
         'P99/90', 'Qualification level', 0.99, 0.90,
         'SMC-S-016 (2014), B.1.1'),
@@ -942,8 +1403,8 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     """
     names = [str(each) for each in sources]
     if len(names) != fieldset.count:
-        raise ValueError(f'{len(names)} sources were given for '
-                         f'{fieldset.count} records; name one for each')
+        raise ValueError(f'{count_of(len(names), "source", verb="were")} given for '
+                         f'{count_of(fieldset.count, "record")}; name one for each')
     adder = {str(name): float(value) for name, value in (adder_db or {}).items()}
     weights = {str(name): float(value) for name, value in (weight or {}).items()}
     for name in (*adder, *weights):
@@ -960,7 +1421,7 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     raised = np.array([adder.get(name, 0.0) for name in names])
     notes = list(fieldset.notes)
     notes += [f'{value:g} dB of uncertainty added to the '
-              f'{names.count(name)} records of {name}, and not counted in the '
+              f'{count_of(names.count(name), "record")} of {name}, and not counted in the '
               'scatter' for name, value in adder.items() if value]
     held = replace(fieldset, notes=notes,
                    levels=fieldset.levels
@@ -973,8 +1434,10 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
                  or statistic in ('envelope', 'distribution_free')):
         return field_limit(held, statistic, **plain)
     if statistic in ('envelope', 'distribution_free'):
-        raise ValueError(f'the {statistic} limit is the largest record, which '
-                         'no weight changes; take mean_k or tolerance')
+        raise ValueError(
+            f'the {STATISTIC_WORDS[statistic]} limit is the largest record, '
+            'which no weight changes; take the mean plus k sigma or a '
+            'tolerance limit')
     effective = float(w.sum() ** 2 / np.sum(w ** 2))
     count = int(np.floor(effective + 1e-9))
     mean = w @ held.levels_db / w.sum()
@@ -991,8 +1454,9 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
         if sigma_db is None and count < 2:
             raise ValueError(
                 f'the weights leave an effective count of {effective:.2f} '
-                'records, too few to estimate a standard deviation; state '
-                'one (sigma_db), or weight the sources more evenly')
+                'records, too few to estimate a standard deviation: add a '
+                'record or a model source, state a scatter, or '
+                'use equal weights')
         factor = tolerance_factor(count, coverage, confidence,
                                   sigma_known=sigma_db is not None)
     assert factor is not None
@@ -1005,7 +1469,7 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
                          for name in dict.fromkeys(names))
         notes.append(f'the records are weighted by source ({said}): an '
                      f'effective count of {effective:.2f} for '
-                     f'{fieldset.count} records')
+                     f'{count_of(fieldset.count, "record")}')
     return replace(
         out, levels=10.0 ** ((mean + factor * spread) / held.db_scale),
         factor=factor, mean_db=mean, scatter_db=scatter, notes=notes)

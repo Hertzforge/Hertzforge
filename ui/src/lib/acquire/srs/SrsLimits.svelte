@@ -183,16 +183,7 @@
 	}
 
 	.file {
-		position: relative;
 		margin-top: var(--sp-2);
-		overflow: hidden;
-	}
-
-	.file input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		cursor: pointer;
 	}
 
 	@media (max-width: 1240px) {

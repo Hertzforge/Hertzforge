@@ -41,15 +41,22 @@ async fn seeded_run(module: &str) -> PathBuf {
         "not installed on this test host".into(),
     )));
     let mut o = options(scan, 0.0, Duration::from_secs(600), Duration::from_secs(5));
-    if module == "mimo_random" {
+    if module.starts_with("mimo_") {
         // the controller's own MIMO driver on the simulator's 4 by 4 plant, as the
-        // golden MIMO Random run has it
+        // golden MIMO runs have it, with buffers for the whole unpaced run
         o.mimo_driver = None;
+        o.record.stream_buffer_s = 120.0;
     }
     let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
     c.ok("session.claim", json!({"name": "Shell"})).await;
-    c.ok("station.select", json!({"kind": "sim"})).await;
+    let station = if module == "mimo_twr" {
+        // the structure its waveforms are inside the reach of
+        json!({"kind": "sim", "simulator": {"twr_structure": "twr-linear-4x4"}})
+    } else {
+        json!({"kind": "sim"})
+    };
+    c.ok("station.select", station).await;
     c.ok(
         "channels.set",
         json!({"revision": 1, "channels": seeded["channels"]}),
@@ -58,11 +65,24 @@ async fn seeded_run(module: &str) -> PathBuf {
     let mut config = seeded["config"].clone();
     // a seed's imports are stored first, and the setup takes what they stored
     for import in seeded["imports"].as_array().unwrap() {
-        let stored = c
-            .ok(import["method"].as_str().unwrap(), import["params"].clone())
-            .await;
-        let at = import["set"].as_str().unwrap();
-        config[at] = json!({"sha256": stored["reference"]["sha256"]});
+        if import["service"] == "analysis" {
+            // the drive file the analysis service wrote is beside the setup, and the setup
+            // names it from the repository's root
+            let folder = config["drive"]["folder"].as_str().unwrap();
+            config["drive"]["folder"] = json!(root().join(folder).display().to_string());
+            continue;
+        }
+        let mut params = import["params"].clone();
+        if let Some(path) = params["path"].as_str() {
+            params["path"] = json!(root().join(path).display().to_string());
+        }
+        let stored = c.ok(import["method"].as_str().unwrap(), params).await;
+        let sha = stored["reference"]["sha256"].clone();
+        match import["set"].as_str().unwrap() {
+            // the setup keeps which channel plays each column, and takes the hash alone
+            "reference.sha256" => config["reference"]["sha256"] = sha,
+            at => config[at] = json!({"sha256": sha}),
+        }
     }
     let p = prefix(module);
     let (verb, member) = if module == "mimo_random" {
@@ -84,9 +104,20 @@ async fn seeded_run(module: &str) -> PathBuf {
     } else {
         format!("{p}.state")
     };
+    if module == "mimo_mixed" || module == "mimo_twr" {
+        // held at the review of its identification until the operator goes on
+        c.wait_for("the review", Duration::from_secs(600), |e| {
+            e.topic() == topic
+                && (e.data()["phase"] == "awaiting_review" || e.data()["state"] == "review")
+        })
+        .await;
+        c.ok(&format!("{p}.proceed"), json!({})).await;
+    }
     let i = c
         .wait_for("the run's end", Duration::from_secs(600), |e| {
-            e.topic() == topic && (e.data()["state"] == "finished" || e.data()["state"] == "review")
+            e.topic() == topic
+                && (e.data()["state"] == "finished" || e.data()["state"] == "review")
+                && !e.data()["end"].is_null()
         })
         .await;
     let end = c.events[i].data().clone();
@@ -120,7 +151,18 @@ fn keep(module: &str, folder: &Path) {
     for rel in files(folder) {
         let path = to.join(&rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::copy(folder.join(&rel), path).unwrap();
+        let mut bytes = std::fs::read(folder.join(&rel)).unwrap();
+        if rel.extension().is_some_and(|e| e == "json" || e == "jsonl") {
+            // no path of the computer that made the run
+            let data = folder.parent().unwrap().display().to_string();
+            let text = String::from_utf8(bytes).unwrap();
+            let repository = format!("{}/", root().display());
+            bytes = text
+                .replace(&repository, "")
+                .replace(&data, "data")
+                .into_bytes();
+        }
+        std::fs::write(path, bytes).unwrap();
     }
 }
 
@@ -162,4 +204,29 @@ async fn a_seeded_mixed_setup_runs_on_the_simulator() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_seeded_mimo_random_setup_runs_on_the_simulator() {
     check("mimo_random").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seeded_mimo_sine_setup_runs_on_the_simulator() {
+    check("mimo_sine").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seeded_mimo_shock_setup_runs_on_the_simulator() {
+    check("mimo_shock").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seeded_mimo_mixed_setup_runs_on_the_simulator() {
+    check("mimo_mixed").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seeded_mimo_twr_setup_runs_on_the_simulator() {
+    check("mimo_twr").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seeded_playback_setup_runs_on_the_simulator() {
+    check("playback").await;
 }

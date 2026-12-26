@@ -103,13 +103,15 @@ The wavelet, its integrals and the iteration are worked out above; this
 is where the rules the synthesis keeps are set out.
 
 1. MIL-STD-810H (2019), *Environmental Engineering Considerations and
-   Laboratory Tests*, Method 516.8, Shock. Paragraph 2.3.3.1: no
+   Laboratory Tests*, Method 516.8, Shock. As described in it: no
    synthesized transient is unique to a spectrum, a pulse that exceeds
    the exciter calls for a compromise, and splitting a spectrum into a
    low- and a high-frequency pulse is not acceptable. Paragraph
    4.2.2.2: the spectrum is judged point by point against a band on a
-   share of the points. Annex A, paragraph 1.1: a record whose spectrum
-   is computed is sampled at ten times its highest frequency or more.
+   share of the points.
+2. NASA-STD-7003A (2011), *Pyroshock Test Criteria*. A record whose
+   spectrum is computed is sampled at ten times its highest frequency or
+   more.
 """
 
 from __future__ import annotations
@@ -120,8 +122,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .ranges import hertz, lasting, low_to_high
 from .shaker import ShakerRating
 from .shock_environment import CREST, DURATION_RANGE, effective_duration
+from .wording import kind_said
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import ShockSpecification, Srs, TimeHistory
@@ -294,7 +298,7 @@ class SynthesizedChannel:
             lines.append(f'the duration TE is {1e3 * held.concentrated:.4g} '
                          f'ms, {1e3 * abs(held.miss):.3g} ms '
                          f'{"under" if held.miss < 0 else "over"} the '
-                         f'{1e3 * low:.4g} to {1e3 * high:.4g} ms allowed')
+                         f'{low_to_high(1e3 * low, 1e3 * high):.4g} ms allowed')
         return lines
 
     @property
@@ -385,7 +389,7 @@ class ShockSynthesis:
                 low, high = held.allowed
                 lines.append(
                     f'TE {1e3 * held.concentrated:.4g} ms, '
-                    f'{1e3 * low:.4g} to {1e3 * high:.4g} ms allowed, the '
+                    f'{low_to_high(1e3 * low, 1e3 * high):.4g} ms allowed, the '
                     f'wavelets spread over {1e3 * held.spread:.4g} ms')
             lines.extend(f'NOT MET: {line}' for line in c.shortfalls())
             lines.extend(line for line in c.reading.describe(us)
@@ -536,11 +540,23 @@ def _refusal(dof: str, closest: dict[str, Any], tried: Sequence[int],
                  next(line for line in lines
                       if line.startswith('Peak velocity')))
     span = (f'at {band[0]:.4g} Hz' if band[0] == band[1]
-            else f'from {band[0]:.4g} to {band[1]:.4g} Hz')
+            else f'from {low_to_high(band[0], band[1]):.4g} Hz')
     return (f'{dof}: no synthesis of {_counted(tried)} fits the shaker. '
             'Closest, at '
             f'{n} half cycles, {LIMITS[limit]} runs out ({words}), and the '
             f'requirement {span} alone asks for it')
+
+
+def _room(points: np.ndarray, rate: float, duration: float) -> None:
+    """Refuse, before a sample is made, a pulse longer than one step may hold: the longest
+    wavelet tried, a period of the lowest point after it and the spread its duration asks for."""
+    from .memory import refuse_over
+
+    seconds = (MOST_HALF_CYCLES / 2.0 + 1.0) / float(points[0]) + duration
+    # the record, its clock, spectra and integrals: about thirty arrays of its length at once
+    refuse_over(30 * 8.0 * seconds * rate,
+                f'A pulse of {lasting(seconds)} at {hertz(rate)}',
+                'Use a lower sample rate or a shorter duration')
 
 
 def _asked(specification: Any, record: int, rate: float
@@ -618,6 +634,7 @@ def _channel(specification: Any, record: int, rate: float,
     """One channel synthesized: the record and how it was reached, or a
     refusal."""
     dof, points, target = _asked(specification, record, rate)
+    _room(points, rate, 0.0)
     tail = int(np.ceil(rate / points[0]))
     tried: list[tuple[int, str, float]] = []
     attempts: list[dict[str, Any]] = []
@@ -668,6 +685,7 @@ def _held_channel(specification: Any, record: int, rate: float,
     what cannot meet the spectrum and the duration together is returned
     with what it misses."""
     dof, points, target = _asked(specification, record, rate)
+    _room(points, rate, max(SPREADS) * duration)
     tail = int(np.ceil(rate / points[0]))
     tried: list[tuple[int, str, float]] = []
     attempts: list[dict[str, Any]] = []
@@ -829,7 +847,7 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
 
     if not isinstance(specification, ShockSpecification):
         raise TypeError('a shock is synthesized to a shock specification, '
-                         f'not a {type(specification).__name__}')
+                         f'not {kind_said(specification)}')
     rate = float(sample_rate)
     if not (np.isfinite(rate) and rate > 0.0):
         raise ValueError('the sample rate has to be above zero')

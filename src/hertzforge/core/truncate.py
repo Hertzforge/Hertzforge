@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .ranges import low_to_high
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
 
@@ -69,7 +71,7 @@ class Truncation:
 
         The status line and the out-of-date message both use this
         function, so they describe it the same way."""
-        return f'keeping {self.start:g} to {self.stop:g} s'
+        return f'keeping {low_to_high(self.start, self.stop):g} s'
 
 
 def truncate(data: TimeHistory, truncation: Truncation) -> TimeHistory:

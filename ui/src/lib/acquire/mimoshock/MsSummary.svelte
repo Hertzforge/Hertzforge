@@ -41,7 +41,7 @@
 			<div><dt>Grid</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz, {dry.grid.record_len} samples a pulse{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Time between pulses</dt><dd class="num">{formatNumber(dry.spacing_s, 3)} s</dd></div>
 			{#each dry.controls as c (c.channel)}
-				<div><dt>Control {c.channel}</dt><dd class="num">{formatNumber(c.peak, 4)} peak at full level</dd></div>
+				<div><dt>Control {ms.names.of(c.channel)}</dt><dd class="num">{formatNumber(c.peak, 4)} peak at full level</dd></div>
 			{/each}
 		</dl>
 	{:else if ms.checking}

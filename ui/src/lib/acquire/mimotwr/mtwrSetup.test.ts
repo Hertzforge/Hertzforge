@@ -5,14 +5,18 @@
  * for the setup's shape, the answers to a prediction hold, the error grid's marks, the readings
  * table's order, the end in plain words, and what the run offers.
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
 import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
-import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
+import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn, feeds } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
 import { endWords, gateWords, holdWords, isUnseenDriveHold, ladderRungs, predictionCells, rungVerdict, unseenWords } from './mtwrWords';
-import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
+import { servedWaits, stationWaits } from './mtwrStation';
+import { TABLE_RESTORED_WAIT } from '../actions';
+import { mtwrBarActions, mtwrOwnActions, mtwrStartWaits, type MtwrVerbContext } from './mtwrVerbs';
 import { holdAnswers, outOfReachPct, widenedGateMin } from './mtwrStore.svelte';
 
 function row(index: number, role: ChannelRow['role'], description = `${role} ${index}`): ChannelRow {
@@ -34,6 +38,7 @@ function ready() {
 	fitMtwrChannels(d, rows);
 	for (const x of d.drives) x.ceiling_vpk = 4;
 	useReference(d, set, rows);
+	assignColumn(d, 'left_y', 3);
 	d.law = { id: 'matrix', params: { gain: 0.5 } };
 	return d;
 }
@@ -68,20 +73,35 @@ describe('the MIMO TWR setup', () => {
 		expect(localErrors(d)['drives.0.ceiling_vpk']).toEqual(["Give the drive's ceiling in volts peak. There is no default: it is your amplifier input."]);
 	});
 
-	it('offers the set\'s columns by name first, then the rest to the controls in order', () => {
+	it("offers the set's columns by name, and never by their place in the set", () => {
 		const cols = offerColumns(
 			set.columns.map((c) => c.name),
 			[1, 2, 3],
 			[6, 7],
 			rows
 		);
-		// front_z and rear_z by their description, strain_1 to the monitor named so; cab takes the first column left
+		// front_z and rear_z by their description, strain_1 to the monitor named so; nothing says left_y is the cab's
 		expect(cols).toEqual([
-			{ column: 'left_y', channel: 3 },
+			{ column: 'left_y', channel: null },
 			{ column: 'rear_z', channel: 2 },
 			{ column: 'front_z', channel: 1 },
 			{ column: 'strain_1', channel: 6 }
 		]);
+	});
+
+	it('gives a column to the channel at its node and direction, whatever order the station lists them in', () => {
+		const at = (index: number, description: string, node: number | null, direction = 'Z+') => ({ ...row(index, 'control', description), node, direction: node === null ? '' : direction });
+		const offered = (station: ChannelRow[], names = ['101Z+', '102Z+', '103Z+', '104Z+']) => offerColumns(names, station.map((r) => r.index), [], station).map((c) => c.channel);
+		const four = [at(1, '104Z+', 104), at(2, 'Rib', 102), at(3, '101Z+', null), at(4, 'Tip', 103)];
+		expect(offered(four)).toEqual([3, 2, 4, 1]);
+		// the opposite direction is another place, one place at two rows is neither's, and a row called one place that states another is neither
+		expect(offered([at(1, 'Rib', 101, 'Z-')], ['101Z+'])).toEqual([null]);
+		expect(offered([at(1, 'A', 101), at(2, 'B', 101)], ['101Z+'])).toEqual([null]);
+		expect(offered([at(3, '101Z+', 101), at(4, '101Z+', 103)], ['101Z+', '103Z+'])).toEqual([null, null]);
+		const d = defaultMtwrSetup();
+		fitMtwrChannels(d, four);
+		d.reference.columns = [{ column: '104Z+', channel: 1 }, { column: '103Z+', channel: 2 }];
+		expect(feeds(d, four).map((f) => [f.channel, f.column, f.differs])).toEqual([[1, '104Z+', false], [2, '103Z+', true], [3, null, false], [4, null, false]]);
 	});
 
 	it("takes the set's rate, and names a control without a column and a rate other than the set's", () => {
@@ -93,6 +113,9 @@ describe('the MIMO TWR setup', () => {
 		assignColumn(d, 'left_y', 3);
 		d.fs_hz = 8192;
 		expect(localErrors(d, set).fs_hz).toEqual(["The set is at 4096 Hz; the run's rate must be the set's."]);
+		// a rate read from a time column is the rate it plainly is
+		d.fs_hz = 4095.9999998;
+		expect(localErrors(d, set).fs_hz).toBeUndefined();
 		expect(localErrors(defaultMtwrSetup())['reference.sha256']).toEqual(['Import the reference set.']);
 	});
 
@@ -298,6 +321,55 @@ describe('the end and the verbs', () => {
 		pending: null,
 		holdProblem: null,
 		...extra
+	});
+
+	it('names a structure in the service\'s waits as Configure does', () => {
+		const message = 'The simulator\'s structure "twr-big" plays at 8192 Hz; the run asks 4096 Hz.';
+		expect(servedWaits([{ reason: 'arm_refused', message }], { 'twr-big': 'Linear, Large' })[0]).toMatch(/^The simulator's structure "Linear, Large" plays at 8192 Hz/);
+	});
+
+	it('says at once which rate the structures play at and where the rate is changed, each structure by the one name', () => {
+		const structures = [{ name: 'twr-linear-4x4', inputs: 4, drives: 4, rate_hz: 8192 }, { name: 'twr-tall-6x3', inputs: 6, drives: 3, rate_hz: 8192 }];
+		const words = { 'twr-linear-4x4': 'Linear, 4 inputs by 4 drives', 'twr-tall-6x3': 'Linear, 6 inputs by 3 drives' };
+		const seat = { structures, inputs: 4, drives: 4, fsHz: 4096, seeded: true };
+		const message = "MIMO TWR on the simulator plays one of its structures; choose one with the station's simulator models (twr-linear-4x4, twr-tall-6x3). Of these, none of them has 4 inputs and 4 drives at 4096 Hz, so this setup cannot run on the simulator as it is.";
+		const [choose, rate, ...rest] = servedWaits([{ reason: 'structure_not_chosen', message }], words, seat);
+		expect(rest).toEqual([]);
+		expect(choose).toBe('Choose the simulated structure MIMO TWR is played on, under Configure. This table fits "Linear, 4 inputs by 4 drives".');
+		expect(rate).toMatch(/^The structures of this size play at 8192 Hz only, and the reference is at 4096 Hz\. .*Specify.*new revision.*seed/);
+		expect(servedWaits([{ reason: 'structure_not_chosen', message }], words, { ...seat, seeded: false })[1]).toMatch(/Reference & Conditioning/);
+		// one chosen: its rate, and no advice to choose another, since every one plays at that rate
+		const chosen = servedWaits([{ reason: 'arm_refused', message: 'The simulator\'s structure "twr-linear-4x4" plays at 8192 Hz; the run asks 4096 Hz.' }], words, seat)[0];
+		expect(chosen).toMatch(/^The simulator's structure "Linear, 4 inputs by 4 drives" plays at 8192 Hz; the run asks 4096 Hz\. .*new revision/);
+		expect(chosen).not.toMatch(/Choose another structure/);
+		// no structure of the table's size: the service's sentence, each by its name
+		expect(servedWaits([{ reason: 'structure_not_chosen', message }], words, { ...seat, inputs: 5 })[0]).toMatch(/\("Linear, 4 inputs by 4 drives", "Linear, 6 inputs by 3 drives"\)/);
+	});
+
+	it('says every thing the station lacks at once, before Start is pressed', () => {
+		const sim = (twr_structure: string | null) => ({ kind: 'sim', simulator: { shock_plant: null, sine_structure: null, twr_structure } }) as never;
+		const list = [{ name: 'a', inputs: 4, drives: 4, rate_hz: 8192 }];
+		const rows = ['control', 'control', 'drive'].map((role, index) => ({ index, role, enabled: true })) as never;
+		expect(stationWaits(sim(null), list, rows, 4096)).toEqual(['Choose the simulated structure MIMO TWR is played on, under Configure.']);
+		const both = stationWaits(sim('a'), list, rows, 4096);
+		expect(both).toHaveLength(2);
+		expect(both[0]).toMatch(/has 4 responses and 4 drives, and the channel table has 2 enabled inputs and 1 drives/);
+		expect(both[1]).toMatch(/plays at 8192 Hz, and the reference is at 4096 Hz/);
+		expect(stationWaits({ kind: 'ni', devices: [] } as never, list, rows, 4096)).toEqual([]);
+		expect(mtwrBarActions(ctx({ state: 'configured' }, { stationWaits: both })).start).toEqual({ visible: true, enabled: false, reason: '2 things hold Start, each listed with what to do.' });
+		expect(mtwrBarActions(ctx({ state: 'configured' }, { stationWaits: both.slice(1) })).start.reason).toBe(both[1]);
+		const all = ctx({ state: 'configured' }, { setup: 'changed', tableRestored: true, limitsWait: 'Type a measured-level abort.', stationWaits: both });
+		expect(mtwrStartWaits(all)).toEqual([TABLE_RESTORED_WAIT, 'The setup changed since it was applied. Apply it first.', 'Type a measured-level abort.', ...both]);
+		expect(mtwrBarActions(all).start.reason).toBe('5 things hold Start, each listed with what to do.');
+		expect(mtwrBarActions(all).arm.reason).toBe('5 things hold Arm, each listed with what to do.');
+		// a changed setup can still be applied
+		expect(mtwrBarActions(all).apply.enabled).toBe(true);
+		expect(mtwrBarActions(ctx({ state: 'configured' })).start.enabled).toBe(true);
+	});
+
+	it('is a setup to apply again once the station\'s structure changed, as the service asks', () => {
+		const text = ['mimotwr/mtwrStore', 'mimoshock/msStore', 'mimosine/msineStore', 'mimomixed/mmixStore'].map((f) => readFileSync(fileURLToPath(new URL('../' + f + '.svelte.ts', import.meta.url)), 'utf8'));
+		for (const store of text) expect(store).toContain('canonical({ config: this.wire, model: this.stationModel })');
 	});
 
 	it('offers New Run while held, and Resolve only once every held control is answered', () => {

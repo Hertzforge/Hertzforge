@@ -13,6 +13,8 @@
 	import ActionTable from './ActionTable.svelte';
 	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
+	import SpecMatrix from '$lib/viz/SpecMatrix.svelte';
+	import { withoutTwice } from '$lib/viz/pairs';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
 	/** A channel table's views. */
@@ -38,6 +40,8 @@
 	let { app, only, replacing }: Props = $props();
 
 	const a = $derived(app.analyze);
+	/** The selection is drawn as its matrix, or will be once it is read. */
+	const asMatrix = $derived(a.asMatrix && a.shown?.offers?.opens_as === 'matrix_grid' && a.matrixRead !== 'failed');
 	/** The article model selected by itself, which is shown on a page of its own. */
 	const articleModel = $derived.by(() => {
 		const { objects } = app.project.selection;
@@ -229,12 +233,12 @@
 			</div>
 		{/if}
 		{#if a.reading}
-			{@const readViews = shownForms(a.reading.views, a.prefs.flat)}
+			{@const readViews = shownForms(withoutTwice(a.reading.views), a.prefs.flat)}
 			{@const top = topColumns(readViews)}
 			<section class="selected" data-testid="reading-view" aria-label="The reading">
 				<header>
 					<h3>{a.reading.title}</h3>
-					<p class="meta">{a.shown?.title ?? ''}</p>
+					<p class="meta" data-testid="reading-of">{a.reading.of || (a.shown?.title ?? '')}</p>
 					{#if twoForms(a.reading.views)}
 						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
 							<div class="aq-seg sm" role="radiogroup" aria-label="Surface or flat">
@@ -293,20 +297,22 @@
 				<header>
 					<h3>{a.shown?.title ?? 'Selection'}</h3>
 					{#if a.shown?.note}<p class="meta" data-testid="selection-note">{a.shown.note}</p>{/if}
+					{#if a.matrixRead === 'failed'}<p class="meta" role="status">The matrix could not be read, so its records are drawn.</p>{/if}
 					{#if a.showError}<p class="meta error" role="alert">{a.showError}</p>{/if}
 					{#if a.shown?.offers}
 						{@const offers = a.shown.offers}
 						<div class="bar" role="toolbar" aria-label="How the data is read">
 							{#if offers.flat}
 								<div class="aq-seg sm" role="radiogroup" aria-label="Stage or plot">
-									<button role="radio" aria-checked={!a.prefs.flat} data-testid="read-3d" title="The 3-D stage, every record at its own depth" onclick={() => a.prefs.flat && a.setPref('flat', false)}>3D</button>
-									<button role="radio" aria-checked={a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
+									{#if offers.opens_as === 'matrix_grid'}<button role="radio" aria-checked={asMatrix} disabled={a.matrixRead === 'failed'} data-testid="read-matrix" title="The matrix, a row and a column per channel: levels on the diagonal, coherence above it, phase below" onclick={() => a.drawAs('matrix')}>Matrix</button>{/if}
+									<button role="radio" aria-checked={!asMatrix && !a.prefs.flat} data-testid="read-3d" title="The 3-D stage, every record at its own depth" onclick={() => a.drawAs('3d')}>3D</button>
+									<button role="radio" aria-checked={!asMatrix && a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => a.drawAs('flat')}>2D</button>
 								</div>
 							{/if}
 							{#if offers.limits}
 								<button class="btn ghost sm" class:on={a.prefs.limits} aria-pressed={a.prefs.limits} data-testid="read-limits" title="Shade the specification's alarm and abort limits, on the plot and on the stage" onclick={() => a.setPref('limits', !a.prefs.limits)}>Limits</button>
 							{/if}
-							{#if offers.complex}
+							{#if offers.complex && !asMatrix}
 								<select class="field sm" aria-label="Component" data-testid="read-component" value={a.prefs.component} onchange={(e) => a.setPref('component', (e.currentTarget as HTMLSelectElement).value as typeof a.prefs.component)}>
 									<option value="magnitude">Magnitude</option>
 									<option value="real">Real part</option>
@@ -356,13 +362,17 @@
 						<Icon name="close" size={14} />
 					</button>
 				</header>
-				{#if a.shown}
+				{#if asMatrix && a.matrix}
+					<div class="matrixpane" data-testid="selection-matrix">{#key a.matrix}<SpecMatrix matrix={a.matrix.held} />{/key}</div>
+				{:else if asMatrix}
+					<p class="meta matrixpane" role="status">Reading the matrix.</p>
+				{:else if a.shown}
 					{@const linked = a.shown.views.some((v) => v.view === 'matrix' && v.selects === 'shape3d')}
 					{@const selfMac = a.shown.views.some((v) => v.view === 'matrix' && v.selects === 'shape3d' && v.rows.label === v.columns.label)}
 					{@const offers = a.shown.offers}
 					{@const shapes = !!offers?.shapes}
 					<!-- the auto-MAC's stage waits for a square to be picked -->
-					{@const views = a.shown.views.filter((v) => !(shapes && a.shapeView === 'mac' && v.view === 'shape3d' && !a.pair))}
+					{@const views = withoutTwice(a.shown.views).filter((v) => !(shapes && a.shapeView === 'mac' && v.view === 'shape3d' && !a.pair))}
 					{@const beside = views.filter((v) => v.view !== 'shape3d')}
 					<!-- every view is a pane that fills the frame, unless it is a table, which takes its rows; stacked on a narrow frame each keeps a working height and the frame scrolls. A stacked table's row is its content's height: an auto row was left what the panes above and below did not take, which beside two plots was nothing -->
 					{@const top = topColumns(views)}
@@ -427,7 +437,7 @@
 								<ViewRenderer
 									view={v}
 									layout="strip"
-									showTitle={!headed && (v.view === 'spectrum' || v.view === 'table')}
+									showTitle={!headed && v.title !== a.shown?.title && (v.view === 'spectrum' || v.view === 'table')}
 									minHeight={240}
 									scope="selection"
 									scaleToggle
@@ -503,6 +513,11 @@
 </div>
 
 <style>
+	.matrixpane {
+		min-height: 0;
+		padding: var(--sp-3);
+		overflow: auto;
+	}
 	.actions {
 		position: relative;
 		display: flex;
@@ -648,6 +663,7 @@
 
 	.selected header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--sp-3);
 		padding: var(--sp-3) var(--sp-3) var(--sp-2) var(--sp-4);
@@ -657,7 +673,8 @@
 	.selected h3 {
 		font-size: var(--text-md);
 		font-weight: var(--weight-strong);
-		white-space: nowrap;
+		/* a long name wraps rather than push what reads the plot out of a narrow pane */
+		overflow-wrap: anywhere;
 	}
 
 	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a

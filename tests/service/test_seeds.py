@@ -30,15 +30,18 @@ from __future__ import annotations
 
 import copy
 import json
+import multiprocessing
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from hertzforge import Project
+from hertzforge.core.canonical import shared_digest
 from hertzforge.core.classical_pulse import ClassicalPulse
 from hertzforge.core.data import (
     ShockSpecification,
@@ -47,9 +50,13 @@ from hertzforge.core.data import (
     TransientSpecification,
 )
 from hertzforge.core.run_record import RunRecord
+from hertzforge.core.series_setup import MODULES as SERIES_MODULES
+from hertzforge.core.series_setup import setup_of
 from hertzforge.core.sine import LOG, SineSweepSpecification, SineTone
-from hertzforge.io import run_convert, seeds
+from hertzforge.io import atomic, drive_convert, run_convert, seeds
 from hertzforge.io import setup_convert as sc
+from hertzforge.io.drive_convert import read_reference
+from hertzforge.service import drive_files
 
 ROOT = Path(__file__).resolve().parents[2]
 SEEDS = ROOT / 'schema' / 'golden' / 'seeds'
@@ -60,7 +67,10 @@ G = 9.80665
 MODULES = {'random': 'randomConfigureParams', 'sine': 'sineConfigureParams',
            'srs': 'srsConfigureParams', 'classical_shock': 'shockConfigureParams',
            'twr': 'twrConfigureParams', 'mixed': 'mixedConfigureParams',
-           'mimo_random': 'mimoSetupParams'}
+           'mimo_random': 'mimoSetupParams', 'mimo_sine': 'mimoSineConfigureParams',
+           'mimo_shock': 'mimoShockConfigureParams',
+           'mimo_mixed': 'mimoMixedConfigureParams', 'mimo_twr': 'mimoTwrConfigureParams',
+           'playback': 'playbackConfigureParams'}
 
 #: the golden MIMO Random run: its setup is the short one the 4 by 4 plant reaches
 MIMO_GOLDEN = ROOT / 'schema' / 'golden' / 'runs' / 'mimo_random'
@@ -172,10 +182,38 @@ def _mimo_base():
 
 BASES['mimo_random'] = _mimo_base()
 
+
+def _golden(module, title):
+    """A golden run's setup and channel table, the short setup its module's seed fills."""
+    folder = ROOT / 'schema' / 'golden' / 'runs' / module
+    config = json.loads((folder / 'setup.json').read_text(encoding='utf-8'))['config']
+    rows = json.loads((folder / 'table.json').read_text(encoding='utf-8'))['rows']
+    return {**config, 'title': title, 'record': {'streams': False}}, rows
+
+
+def _mimo_sine_base():
+    config, rows = _golden('mimo_sine', 'Seeded MIMO Sine')
+    for control in config['channels']['controls']:
+        # the label names the profile the seed replaces
+        control['profile'].pop('label')
+    return config, rows
+
+
+BASES['mimo_sine'], _MIMO_SINE_TABLE = _mimo_sine_base()
+BASES['mimo_mixed'], _MIMO_MIXED_TABLE = _golden('mimo_mixed', 'Seeded MIMO Mixed Mode')
+BASES['mimo_twr'], _MIMO_TWR_TABLE = _golden('mimo_twr', 'Seeded MIMO TWR')
+BASES['playback'], _PLAYBACK_TABLE = _golden('playback', 'Seeded Playback')
+# Playback always keeps its record
+BASES['playback'].pop('record')
+BASES['mimo_shock'], _MIMO_SHOCK_TABLE = _golden('mimo_shock', 'Seeded MIMO Shock')
+
 TABLES = {'random': _rows(), 'sine': _rows(), 'srs': _rows(1000, 10),
           'classical_shock': _rows(1000, 10), 'twr': _rows(), 'mixed': _rows(),
           'mimo_random': json.loads((MIMO_GOLDEN / 'table.json').read_text(
-              encoding='utf-8'))['rows']}
+              encoding='utf-8'))['rows'],
+          'mimo_sine': _MIMO_SINE_TABLE, 'mimo_shock': _MIMO_SHOCK_TABLE,
+          'mimo_mixed': _MIMO_MIXED_TABLE, 'mimo_twr': _MIMO_TWR_TABLE,
+          'playback': _PLAYBACK_TABLE}
 
 
 # ---- the source objects, written as the analysis side writes them ----------------------------
@@ -337,20 +375,139 @@ def _mimo_spec():
                          reference_unit=list(run.reference_unit), **limits)
 
 
+@_settled
+def _mimo_sine_spec():
+    level = np.tile(np.array([1.0, 0.8, 0.9, 0.7]) * G, (2, 1))
+    sweep = SineTone('Sweep', 0.0, [80.0, 81.0], level, [LOG], [2.0],
+                     phase=np.radians(np.tile([0.0, 30.0, -20.0, 10.0], (2, 1))),
+                     warning_lower=level * 10 ** (-1.5 / 20), warning_upper=level * 10 ** (1.5 / 20),
+                     abort_lower=level * 10 ** (-6 / 20), abort_upper=level * 10 ** (6 / 20))
+    return SineSweepSpecification([sweep], ['1Z+', '2Z+', '3Z+', '4Z+'],
+                                  ordinate_dim='acceleration', ordinate_unit='m/s**2')
+
+
+@_settled
+def _mimo_shock_spec():
+    each = [ShockSpecification.from_breakpoints(
+        [1250.0, 1600.0], [level, level], dof, per_octave=3, q=10.0, ordinate_unit='g',
+        warning=(-9.0, 9.0), abort=(-12.0, 12.0))
+        for dof, level in (('1Z+', 2.0), ('2Z+', 2.2), ('3Z+', 1.8), ('4Z+', 2.0))]
+    return ShockSpecification(
+        each[0].abscissa, np.concatenate([one.ordinate for one in each]),
+        response_dof=['1Z+', '2Z+', '3Z+', '4Z+'], ordinate_dim=['acceleration'] * 4,
+        ordinate_unit=['m/s**2'] * 4, q=10.0,
+        **{key: np.concatenate([one.limits[key] for one in each]) for key in each[0].limits})
+
+
+@_settled
+def _mimo_mixed_floor():
+    from hertzforge.core.mixed_mode import Narrowband
+
+    # 8 Hz lines, those of a 512-point frame at 4096 Hz, and a level of its own at each control
+    f, dofs = 8.0 * np.arange(257), ['1Z+', '2Z+', '3Z+', '4Z+']
+    inside = (f >= 112.0) & (f <= 224.0)
+    level = np.array([1.0, 1.2, 0.9, 1.1]) * 1e-3 * G ** 2
+    pairs = [(r, c) for r in range(4) for c in range(r, 4)]
+    ordinate = np.array([inside * (level[r] if r == c else 0.5 * np.sqrt(level[r] * level[c]))
+                         for r, c in pairs], dtype=complex)
+    auto = np.array([[r == c] for r, c in pairs])
+    limits = {f'{kind}_{side}': np.where(auto, np.real(ordinate) * 10 ** (db / 10), 0.0)
+              for kind, side, db in (('warning', 'lower', -3), ('warning', 'upper', 3),
+                                     ('abort', 'lower', -9), ('abort', 'upper', 9))}
+    spec = Specification(
+        abscissa=f, ordinate=ordinate, response_dof=[dofs[r] for r, _ in pairs],
+        reference_dof=[dofs[c] for _, c in pairs],
+        ordinate_dim=['acceleration**2/frequency' if r == c else
+                      'acceleration*acceleration/frequency' for r, c in pairs], **limits)
+    spec.narrowbands = (Narrowband(192.0, 0.003 * G ** 2, width=24.0, name='Gear'),)
+    spec.tone_exclusion = 16.0
+    return spec
+
+
+@_settled
+def _mimo_mixed_tones():
+    level = np.array([1.0, 0.9, 1.1, 1.0]) * G
+    return SineSweepSpecification([SineTone.dwell('Blade', 144.0, level, 4.0)],
+                                  ['1Z+', '2Z+', '3Z+', '4Z+'], ordinate_dim='acceleration',
+                                  ordinate_unit='m/s**2')
+
+
+@_settled
+def _mimo_twr_spec():
+    """The golden run's waveforms: five tones across the band of the simulator's 4 by 4
+    structure, 1 g rms at each control, faded in and out."""
+    t = np.arange(2048) / 8192.0
+    fade = np.sin(np.pi / 2 * np.minimum(1, np.minimum(np.arange(2048), np.arange(2048)[::-1])
+                                         / 256)) ** 2
+    rows = [fade * sum(np.sin(2 * np.pi * (10 + 1990 * (i + 0.5) / 5) * t + 0.7 * (k + i))
+                       for i in range(5)) for k in range(4)]
+    rows = [G * row / np.sqrt(np.mean(row ** 2)) for row in rows]
+    return TransientSpecification(t, np.array(rows), response_dof=['1Z+', '2Z+', '3Z+', '4Z+'],
+                                  ordinate_dim=['acceleration'] * 4, ordinate_unit=['m/s**2'] * 4)
+
+
+@_settled
+def _playback_spec():
+    t = np.arange(1024) / 2048.0
+    burst = 0.2 * np.sin(np.pi * np.arange(1024) / 1023) ** 2 * np.sin(2 * np.pi * 60 * t)
+    burst = drive_convert.put_at_rest(burst, t[1])[0]
+    return TransientSpecification(t, burst[np.newaxis], response_dof=['Drive'],
+                                  ordinate_dim=['voltage'], ordinate_unit=['V'])
+
+
+#: the tones issued and linked with a module's floor
+TONES_OF = {'mixed': _mixed_tones, 'mimo_mixed': _mimo_mixed_tones}
+
+
 SOURCES = {'random': ('Floor Spec', _random_spec), 'sine': ('Sweep Spec', _sine_spec),
            'srs': ('Shock Spec', _srs_spec), 'classical_shock': ('Pulse', _pulse_spec),
            'twr': ('Field Record', _twr_history), 'mixed': ('Floor', _mixed_floor),
-           'mimo_random': ('Field Reference', _mimo_spec)}
+           'mimo_random': ('Field Reference', _mimo_spec),
+           'mimo_sine': ('Shaker Sweep', _mimo_sine_spec),
+           'mimo_shock': ('Shaker SRS', _mimo_shock_spec),
+           'mimo_mixed': ('Shaker Floor', _mimo_mixed_floor),
+           'mimo_twr': ('Shaker Waveforms', _mimo_twr_spec),
+           'playback': ('Drive Record', _playback_spec)}
+
+#: when the files kept with the seeds say they were made, whenever they are written again
+WRITTEN = '2026-12-24T00:00:00Z'
+
+
+@pytest.fixture(autouse=True)
+def _one_time(monkeypatch):
+    monkeypatch.setattr(drive_convert, '_utc_now', lambda: WRITTEN)
+
+
+#: where a module's reference set is kept beside its setup on file, by the path the setup gives
+REFERENCE_SETS = {'mimo_twr': 'schema/golden/seeds/mimo_twr'}
+
+#: where Playback's drive file is kept, as the analysis service wrote it for the seed
+DRIVE_FILE = 'schema/golden/seeds/playback'
 
 
 def _project(module):
     name, make = SOURCES[module]
     project = Project('seeds')
     project.add(name, make())
-    if module == 'mixed':
-        project.add('Tones', _mixed_tones())
+    if module in TONES_OF:
+        project.add('Tones', TONES_OF[module]())
         project.link(name, 'Tones')
     return project, name
+
+
+def _in_place(made, kept):
+    """Put the files of the folder `made` in `kept`. Each is written beside its place and renamed
+    into it, so two workers writing the same seeds at once never leave a file missing or half
+    written for the other to read."""
+    kept.mkdir(parents=True, exist_ok=True)
+    files = sorted(each for each in Path(made).iterdir() if each.is_file())
+    for each in files:
+        with atomic.replacing(kept / each.name) as partial:
+            shutil.copyfile(each, partial)
+    named = {each.name for each in files}
+    for old in kept.iterdir():
+        if old.name not in named and not old.name.endswith('.partial'):
+            old.unlink(missing_ok=True)
 
 
 def seeded(module):
@@ -362,8 +519,57 @@ def seeded(module):
                        tones=seeds.offers(project, module)[0].get('tones'))
     typed = [{'path': p['path'], 'value': p['value']} for p in found['protective']]
     config = seeds.apply(BASES[module], found['sets'] + typed)
+    if module in REFERENCE_SETS:
+        # the set is in a folder of its own among the temporary files
+        made = found['imports'][0]['params']['path']
+        kept = ROOT / REFERENCE_SETS[module]
+        if os.environ.get('HERTZFORGE_WRITE_SEEDS') == '1':
+            _in_place(made, kept)
+        got, want = read_reference(made), read_reference(kept)
+        seeds.discard(found)
+        assert not os.path.exists(made)
+        assert (got.names, got.units, got.rate_hz) == (want.names, want.units, want.rate_hz)
+        assert np.max(np.abs(got.values - want.values)) <= AGREE * np.max(np.abs(want.values))
+        found['imports'][0]['params']['path'] = REFERENCE_SETS[module]
+    if module == 'playback':
+        # the analysis service writes the drive file when the draft takes the seed
+        kept = ROOT / DRIVE_FILE
+        if os.environ.get('HERTZFORGE_WRITE_SEEDS') == '1':
+            with tempfile.TemporaryDirectory() as folder:
+                made = Path(folder) / kept.name
+                drive_files.request('drive.convert', {**found['imports'][0]['params'],
+                                                      'out': str(made)}, project)
+                _in_place(made, kept)
+        config['drive'] = {'folder': DRIVE_FILE, 'sha256': drive_convert.read(kept).sidecar['sha256']}
     return {'config': config, 'channels': TABLES[module], 'imports': found['imports'],
             'base': BASES[module], 'answer': found}, found
+
+
+def _write_again(made, kept, times):
+    for _ in range(times):
+        _in_place(made, Path(kept))
+
+
+def test_two_workers_writing_the_seeds_at_once_never_leave_one_missing(tmp_path):
+    made, kept = tmp_path / 'made', tmp_path / 'kept'
+    made.mkdir()
+    whole = {'drive.bin': b'x' * 200_000, 'drive.json': b'{"a": 1}'}
+    for name, held in whole.items():
+        (made / name).write_bytes(held)
+    _in_place(made, kept)
+    (kept / 'left_from_before.json').write_text('{}')
+    work = multiprocessing.get_context('spawn').Process(
+        target=_write_again, args=(str(made), str(kept), 60))
+    work.start()
+    looked = 0
+    while work.is_alive() or not looked:
+        for name, held in whole.items():
+            assert (kept / name).read_bytes() == held
+        _in_place(made, kept)
+        looked += 1
+    work.join()
+    assert work.exitcode == 0
+    assert sorted(each.name for each in kept.iterdir()) == sorted(whole)
 
 
 def _on_file(module):
@@ -375,8 +581,8 @@ def test_the_seeded_setup_on_file_is_what_seeding_gives(module):
     made, found = seeded(module)
     if os.environ.get('HERTZFORGE_WRITE_SEEDS') == '1':
         SEEDS.mkdir(parents=True, exist_ok=True)
-        (SEEDS / f'{module}.json').write_text(json.dumps(made, indent=1) + '\n',
-                                              encoding='utf-8')
+        with atomic.replacing(SEEDS / f'{module}.json') as partial:
+            Path(partial).write_text(json.dumps(made, indent=1) + '\n', encoding='utf-8')
     # within the seeds' tolerance, not to the bit: a conversion's last bit
     # depends on the platform's math library and on the order it is computed
     # in, and a number at a rounding tie can go either way
@@ -389,6 +595,16 @@ def test_the_seeded_setup_on_file_is_what_seeding_gives(module):
     assert origin['checksum'] == seeds.checksum(project[name])
     for also in origin.get('also', []):
         assert also['checksum'] == seeds.checksum(project[also['object']])
+
+
+def test_lines_that_change_no_level_name_the_first_line_not_the_last_bit():
+    """Where no level changed, the largest 'change' is the arithmetic's last bit, 2e-15 dB, and
+    the line it falls on differs from one platform's math library to another's. The place said
+    is then the band's first line and the first channel."""
+    offer = seeded('mimo_random')[0]['answer']['lines']['offer']
+    assert offer['largest_change_db'] == 0.0
+    assert offer['at_hz'] == offer['band_hz'][0]
+    assert 'no level and no coherence changed' in offer['words']
 
 
 @pytest.mark.parametrize('module', MODULES)
@@ -417,7 +633,7 @@ def test_the_checksum_names_the_version_of_the_object():
 
 def test_what_cannot_seed_is_refused_with_the_reason():
     project, name = _project('sine')
-    with pytest.raises(seeds.SeedRefused, match='does not seed a random setup'):
+    with pytest.raises(seeds.SeedRefused, match=r' is an? [a-z ]+, which does not seed a random setup'):
         seeds.seed(project, name, 'random')
     with pytest.raises(seeds.SeedRefused, match='nothing seeds'):
         seeds.seed(project, name, 'explorer')
@@ -472,8 +688,12 @@ def test_the_run_was_accepted_with_the_seeded_setup(module, converted):
     made = seeded(module)[0]['config']
     accepted = _accepted(folder)
     for key, value in made.items():
-        if key == 'reference' and module == 'twr':
-            # TWR's reference is the control service's store, by the SHA-256 it gave
+        if key == 'drive' and module == 'playback':
+            # the run names the folder by its whole path, and the drive by its hash
+            assert accepted['drive']['sha256'] == value['sha256']
+            continue
+        if key == 'reference' and module in ('twr', 'mimo_twr'):
+            # a waveform's reference is the control service's store, by the SHA-256 it gave
             continue
         problems = _differences(accepted.get(key), json.loads(json.dumps(value)), key)
         assert not problems, problems
@@ -651,17 +871,96 @@ def test_mimo_random_the_run_holds_the_source_reference_with_its_cross_terms(con
     assert cross and np.max(np.abs(np.imag(want.ordinate[cross]))) > 1e-3 * peak
 
 
+def test_mimo_sine_the_run_holds_each_controls_level_phase_and_bands(converted):
+    _folder, project = converted['mimo_sine']
+    got, want = _one(project, SineSweepSpecification).tones[0], _mimo_sine_spec().tones[0]
+    assert got.frequency.min() == pytest.approx(80.0) and got.frequency.max() == pytest.approx(81.0)
+    assert np.allclose(got.amplitude, want.amplitude[0], rtol=sc.TOLERANCE, atol=0)
+    assert np.allclose(got.phase, want.phase[0], rtol=sc.TOLERANCE, atol=1e-9)
+    for limit in ('warning_lower', 'warning_upper', 'abort_lower', 'abort_upper'):
+        assert np.allclose(got.limits[limit], want.limits[limit][0], rtol=1e-4, atol=0), limit
+
+
+def test_mimo_shock_the_run_holds_each_controls_spectrum(converted):
+    _folder, project = converted['mimo_shock']
+    held = [project[name] for name in project if isinstance(project[name], ShockSpecification)]
+    source = _mimo_shock_spec()
+    records = [(got, i) for got in held for i in range(len(got.response_dof))]
+    # the run names its controls by their channel, in the specification's order
+    assert [got.response_dof[i] for got, i in records] == ['1', '2', '3', '4']
+    for k, (got, i) in enumerate(records):
+        assert np.allclose(got.abscissa, source.abscissa, rtol=1e-6)
+        assert np.allclose(got.ordinate[i], source.ordinate[k], rtol=sc.TOLERANCE)
+        assert np.allclose(got.limits['warning_upper'][i], source.limits['warning_upper'][k],
+                           rtol=1e-4)
+        assert got.q == source.q
+
+
+def test_mimo_mixed_the_run_was_accepted_with_the_source_floor_tones_and_bands(converted):
+    # the run converter writes a run's results, not its parts: the setup the run kept is read back
+    folder, _project_file = converted['mimo_mixed']
+    kept, dofs = _accepted(folder), ['1Z+', '2Z+', '3Z+', '4Z+']
+    floor, sines = sc.specifications_from_mimo_mixed(kept['reference'], kept['parts'], dofs)
+    source, tone = _mimo_mixed_floor(), _mimo_mixed_tones().tones[0]
+    band = (source.abscissa >= 112.0) & (source.abscissa <= 224.0)
+    held = {(floor.response_dof[i], floor.reference_dof[i]): floor.ordinate[i]
+            for i in range(floor.num_records)}
+    for i in range(source.num_records):
+        assert np.allclose(held[source.response_dof[i], source.reference_dof[i]],
+                           source.ordinate[i][band], rtol=sc.TOLERANCE)
+    assert np.allclose(sines.tones[0].amplitude, tone.amplitude, rtol=sc.TOLERANCE)
+    assert sines.tones[0].duration() == pytest.approx(tone.duration())
+    (got,), (want,) = floor.narrowbands, source.narrowbands
+    assert (got.center, got.width) == (want.center, want.width)
+    assert got.level == pytest.approx(want.level)
+
+
+def test_mimo_twr_the_run_holds_the_source_waveforms(converted):
+    folder, _project_file = converted['mimo_twr']
+    kept, source = _accepted(folder)['reference'], _mimo_twr_spec()
+    held = sc.transient_from_reference_set(str(ROOT / REFERENCE_SETS['mimo_twr']),
+                                           [each['column'] for each in kept['columns']])
+    peak = np.max(np.abs(source.ordinate))
+    assert list(held.response_dof) == list(source.response_dof)
+    assert np.max(np.abs(held.ordinate - source.ordinate)) <= sc.TOLERANCE * peak
+    # the run was accepted with that set, by its hash
+    side = json.loads((ROOT / REFERENCE_SETS['mimo_twr'] / 'reference_set.json').read_text(
+        encoding='utf-8'))
+    assert kept['sha256'] == side['sha256']
+
+
+def test_playback_the_run_played_the_source_drive(converted):
+    folder, _project_file = converted['playback']
+    held, source = drive_convert.read(ROOT / DRIVE_FILE), _playback_spec()
+    assert held.names == ['Drive'] and held.rate_hz == 2048.0
+    assert np.max(np.abs(held.values[:, 0] - source.ordinate[0])) <= 1e-6
+    assert _accepted(folder)['drive']['sha256'] == held.sidecar['sha256']
+
+
 # ---- falsification: a dropped unit conversion fails ------------------------------------------
 
 @pytest.mark.parametrize('module', MODULES)
 def test_a_dropped_unit_conversion_no_longer_gives_the_run_setup(module, monkeypatch,
                                                                 converted):
+    # what is broken here on purpose is never written over what is on file
+    monkeypatch.delenv('HERTZFORGE_WRITE_SEEDS', raising=False)
     folder, _project_file = converted[module]
     if module == 'twr':
         monkeypatch.setattr(sc, 'si_transform', lambda unit, dimension=None: (1.0, 0.0))
         made = seeded(module)[0]
         assert not _same(made['imports'][0]['params']['text'],
                          _on_file(module)['imports'][0]['params']['text'], 'text')
+        return
+    if module == 'playback':
+        # nothing is converted: the drive is in volts, and one in millivolts is held in volts too
+        assert np.max(np.abs(drive_convert.read(ROOT / DRIVE_FILE).values)) == pytest.approx(
+            np.max(np.abs(_playback_spec().ordinate)), rel=1e-6)
+        return
+    if module == 'mimo_twr':
+        # the set made without the conversion is not the one on file
+        monkeypatch.setattr(drive_convert, '_si_of', lambda *_: 1.0)
+        with pytest.raises(AssertionError):
+            seeded(module)
         return
     if module == 'mimo_random':
         monkeypatch.setattr(sc, 'si_transform', lambda unit, dimension=None: (1.0, 0.0))
@@ -771,3 +1070,97 @@ def test_a_mimo_random_seed_sets_a_frame_on_the_specifications_lines_with_room_a
     odd = seeds.seed(project, 'Spec', 'mimo_random')
     assert not {'estimation.fs_hz', 'estimation.n_pts'} & {item['path'] for item in odd['sets']}
     assert any('which no frame of a power of two points gives' in note for note in odd['notes'])
+
+
+# ---- the same setup from the same specification, wherever it is made ------------------------------
+
+
+def test_every_module_there_is_can_be_seeded_here():
+    assert set(SOURCES) == set(seeds.FILLS) == set(SERIES_MODULES) and len(SOURCES) == 12
+
+
+@pytest.mark.parametrize('inline', [True, False])
+@pytest.mark.parametrize('module', SOURCES)
+def test_a_setup_made_twice_in_different_folders_has_one_hash(module, inline, tmp_path,
+                                                              monkeypatch):
+    """What a series records of a setup (`core.series_setup.setup_of`), with each reference as it
+    travels or, not `inline`, written to a file, and the object called something else the second
+    time."""
+    if not inline:
+        monkeypatch.setattr(sc, 'MOST_INLINE_VALUES', 0)
+    made = []
+    for where, called in (('first', None), ('second', 'Another Name')):
+        folder = tmp_path / where / 'temporary'
+        folder.mkdir(parents=True)
+        monkeypatch.setattr(tempfile, 'tempdir', str(folder))
+        monkeypatch.chdir(folder.parent)
+        project, name = _project(module)
+        if called is not None:
+            project.rename(name, called)
+        made.append(setup_of(project, called or name, module))
+        assert list(folder.iterdir()) == [], 'what the seed wrote is left behind'
+    first, second = made
+    assert shared_digest(first) == shared_digest(second) and first == second
+    assert str(tmp_path) not in json.dumps(first)
+
+
+@pytest.mark.parametrize('digits', [None, 7])
+@pytest.mark.parametrize('per', [10.0, 20.0])
+@pytest.mark.parametrize('stated', [1.5, 2.0, 3.0, 4.0, 6.0, 9.0, 0.125])
+def test_a_band_stated_in_decibels_arrives_as_it_was_stated(stated, per, digits):
+    """Whether its levels were kept whole or to seven digits, as single precision keeps them."""
+    level = np.array([0.3, 1.5, 0.0371, 7.77]) * G
+    lower, upper = level * 10 ** (-stated / per), level * 10 ** (stated / per)
+    if digits:
+        level, lower, upper = map(_settle, (level, lower, upper))
+    for pair in sc._db_pairs(level, lower, upper, per):
+        assert sc._wire_db(pair) == [stated, stated]
+    # a band nobody stated so is carried as it is
+    assert sc._wire_db([3.0103, 4.123456]) == [3.0103, 4.123456]
+
+
+def test_no_seed_asks_for_a_band_nobody_stated():
+    bands = []
+
+    def look(held):
+        for key, value in held.items() if isinstance(held, dict) else enumerate(held):
+            if key in ('alarm_db', 'abort_db') and value and not isinstance(value, dict):
+                bands.extend(np.ravel(value))
+            elif isinstance(value, (dict, list)):
+                look(value)
+
+    for path in sorted(SEEDS.glob('*.json')):
+        look(json.loads(path.read_text(encoding='utf-8')))
+    assert bands and all(band == round(band, 3) for band in bands)
+
+
+def test_listing_what_seeds_a_setup_converts_no_recording(monkeypatch):
+    # a flight of minutes was fitted with three pulses a channel and written out as text, for each
+    # module's list, before the list could be shown
+    from hertzforge.core import classical_pulse
+    from hertzforge.core.data import TimeHistory
+
+    rng = np.random.default_rng(3)
+    project = Project('Trial')
+    project.add('Flight', TimeHistory(np.arange(20000) / 1000, rng.normal(size=(4, 20000)),
+                                      response_dof=['A', 'B', 'C', 'D'],
+                                      ordinate_dim=['acceleration'] * 4,
+                                      ordinate_unit=['g'] * 4))
+
+    def costly(*_args, **_kwargs):
+        raise AssertionError('a look at what could be a seed did the work of the seed')
+
+    monkeypatch.setattr(classical_pulse, 'suggest_pulse', costly)
+    monkeypatch.setattr(np, 'array_equal', costly)
+    monkeypatch.setattr(seeds.sc, 'si_transform', costly)
+    (shock,) = seeds.offers(project, 'classical_shock')
+    assert 'goes both ways' in shock['refused']
+    (twr,) = seeds.offers(project, 'twr')
+    assert 'refused' not in twr
+
+
+def test_a_recording_with_a_gap_is_no_pulse_and_says_why():
+    from hertzforge.io import setup_convert as sc
+
+    with pytest.raises(sc.ConversionRefused, match='samples are missing'):
+        sc.pulse_of_waveform(np.arange(5.0), [0, 1, np.nan, 1, 0])

@@ -14,7 +14,8 @@ use crate::band::{increment, weights_at};
 use crate::budget::model_drive;
 use crate::config::{MimoMixedConfig, MimoMixedConfigError};
 use crate::mat::{CMat, Z_REGULARIZATION};
-use hertzforge_mimo_random::guards::drive_rms;
+use hertzforge_mimo_random::guards::{cap_change, drive_rms};
+use hertzforge_mixed::floor::dof_per_frame;
 use hertzforge_mixed::PartClock;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
 
@@ -264,4 +265,112 @@ pub fn predict(
         random_drive: s,
         tone_drives,
     })
+}
+
+/// A control the floor's first loop would find outside its abort lines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartOutside {
+    /// The control, by position.
+    pub control: usize,
+    /// How many lines are expected to read outside.
+    pub lines: usize,
+    /// The line furthest from the reference, dB over it (under it, negative).
+    pub worst_db: f64,
+    /// Where that line is, hertz.
+    pub at_hz: f64,
+}
+
+/// The chance that an autospectrum estimate of `dof` degrees of freedom reads
+/// over `ratio` times its mean: the chi-square's tail by its cube root's normal
+/// approximation (E. B. Wilson and M. M. Hilferty, 1931), the normal's by a
+/// logistic good to 0.0002.
+fn chance_over(ratio: f64, dof: f64) -> f64 {
+    let var = 2.0 / (9.0 * dof.max(1.0));
+    let z = (ratio.max(0.0).cbrt() - (1.0 - var)) / var.sqrt();
+    1.0 / (1.0 + (1.5976 * z + 0.07056 * z.powi(3)).exp())
+}
+
+/// The controls the floor alone starts outside its abort lines on enough
+/// lines to abort `floor_envelope` at its first loop, before the law has made
+/// a correction. The first drive is the model's inverse of the reference held
+/// within the change caps of the identification's (`ident_drive`, at full
+/// level), so a control far quieter than the others starts too high where the
+/// identification drove harder than its reference asks. It is said for the
+/// review and holds nothing.
+///
+/// A first loop's estimate scatters, so a line some dB inside its line can
+/// still read outside it: what is counted is the lines expected to, each by the
+/// chance its estimate has at one loop's degrees of freedom ([`chance_over`]).
+pub fn start_outside(
+    cfg: &MimoMixedConfig,
+    model: &MatrixStack,
+    ident_drive: &HermitianStack,
+) -> Vec<StartOutside> {
+    let (n, m) = (cfg.n(), cfg.m());
+    let g = &cfg.reference.sdm;
+    let band = cfg.reference.band;
+    let lines = band.0..band.1.min(g.lines()).min(model.lines());
+    let mut s = HermitianStack::zeros(g.lines(), m);
+    for l in lines.clone() {
+        if let Ok(z) = CMat::from_stack(model, l).pinv(Z_REGULARIZATION) {
+            CMat::from_hermitian(g, l)
+                .congruence(&z)
+                .store_hermitian(&mut s, l);
+        }
+    }
+    cap_change(&mut s, ident_drive, band, cfg.caps.up_db, cfg.caps.down_db);
+    let mut got = HermitianStack::zeros(g.lines(), n);
+    for l in lines.clone() {
+        CMat::from_hermitian(&s, l)
+            .congruence(&CMat::from_stack(model, l))
+            .store_hermitian(&mut got, l);
+    }
+    let tol = cfg.floor_tolerances();
+    let relax = 10f64.powf(cfg.soft_start_relax_db / 10.0);
+    let dof = cfg.estimation.frames_per_loop as f64 * dof_per_frame();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (mut count, mut worst) = (0.0f64, (0.0f64, 0usize));
+        for l in lines.clone() {
+            let (v, r) = (got.get(l, i, i).re, g.get(l, i, i).re);
+            let (hi, lo) = (tol.abort_upper[l * n + i], tol.abort_lower[l * n + i]);
+            if !(v > 0.0 && r > 0.0) {
+                continue;
+            }
+            // a line with no abort line is not judged on that side
+            if hi.is_finite() {
+                count += chance_over(hi * relax / v, dof);
+            }
+            if lo.is_finite() {
+                count += 1.0 - chance_over(lo / relax / v, dof);
+            }
+            let db = 10.0 * (v / r).log10();
+            if db.abs() > worst.0.abs() {
+                worst = (db, l);
+            }
+        }
+        let count = count.round() as usize;
+        if count >= cfg.protections.envelope_abort_lines.max(1) {
+            out.push(StartOutside {
+                control: i,
+                lines: count,
+                worst_db: worst.0,
+                at_hz: worst.1 as f64 * cfg.df_hz(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chance_over;
+
+    #[test]
+    fn the_chance_over_is_the_chi_squares() {
+        // tables of the chi-square at 16 degrees of freedom: 26.296 at 5 %, 7.962 at 95 %
+        assert!((chance_over(26.296 / 16.0, 16.0) - 0.05).abs() < 1e-3);
+        assert!((chance_over(7.962 / 16.0, 16.0) - 0.95).abs() < 1e-3);
+        assert!(chance_over(16.0, 16.0) < 1e-6 && chance_over(1.0 / 16.0, 16.0) > 1.0 - 1e-6);
+    }
 }

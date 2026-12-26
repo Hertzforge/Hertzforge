@@ -1,0 +1,1874 @@
+{
+ "config": {
+  "estimation": {
+   "frames_per_loop": 8,
+   "memory_loops": 4.0,
+   "window": "Hann",
+   "overlap": 0.5,
+   "fs_hz": 4096.0,
+   "n_pts": 512
+  },
+  "controls": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "drives": [
+   {
+    "channel_index": 5,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 6,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 7,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 8,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   }
+  ],
+  "limits": [],
+  "seed": 1,
+  "parts": [
+   {
+    "id": "floor",
+    "name": "Floor",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "floor",
+     "alarm_db": [
+      3.0,
+      3.0
+     ],
+     "abort_db": [
+      9.0,
+      9.0
+     ]
+    }
+   },
+   {
+    "id": "tone1",
+    "name": "Blade",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "tone",
+     "schedule": {
+      "kind": "fixed",
+      "hz": 144.0,
+      "for_s": 2.77777778
+     },
+     "amplitude": [
+      {
+       "kind": "constant",
+       "g_pk": 1.0
+      },
+      {
+       "kind": "constant",
+       "g_pk": 0.9
+      },
+      {
+       "kind": "constant",
+       "g_pk": 1.0999994901418935
+      },
+      {
+       "kind": "constant",
+       "g_pk": 1.0
+      }
+     ],
+     "phases_stated": true,
+     "phase_deg": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   {
+    "id": "band1",
+    "name": "Gear",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "narrowband",
+     "schedule": {
+      "kind": "fixed",
+      "hz": 192.0
+     },
+     "width": {
+      "kind": "hz",
+      "hz": 24.0
+     },
+     "statement": {
+      "kind": "added",
+      "level_g2_hz": 0.003,
+      "coherence": 0.0
+     }
+    }
+   }
+  ],
+  "exclusion_hz": 16.0,
+  "tracking_hz": 2.0,
+  "schedule": {
+   "mode": "auto",
+   "start_db": -3.0,
+   "table_db": [
+    -3.0,
+    0.0
+   ],
+   "dwell_s": [
+    0.5
+   ]
+  },
+  "full_level_duration_s": 3.0,
+  "level_ramp_s": 0.5,
+  "shutdown_ramp_s": 0.5,
+  "part_ramp_s": 0.5,
+  "floor_settle_s": 30.0,
+  "soft_start_db": 3.0,
+  "soft_start_relax_db": 6.0,
+  "gates": {
+   "coherence_threshold": 0.5,
+   "condition_threshold": 1000.0
+  },
+  "caps": {
+   "up_db": 3.5,
+   "down_db": 6.0
+  },
+  "protections": {
+   "envelope_abort_lines": 10,
+   "divergence_loops": 5,
+   "divergence_floor_db": 3.0,
+   "overload_fraction": 0.9,
+   "settle_loops": 1
+  },
+  "frf_mode": "Hold",
+  "crest_factor": 3.0,
+  "article_mass_lb": 0.0,
+  "metadata": [],
+  "law": {
+   "floor": {
+    "id": "pinv_closed"
+   },
+   "tones": {
+    "id": "matrix"
+   },
+   "bands": {
+    "id": "auto"
+   },
+   "ceiling_rule": {
+    "id": "common_scale"
+   },
+   "fill_rule": {
+    "id": "no_error"
+   }
+  },
+  "reference": {
+   "kind": "inline",
+   "freqs_hz": [
+    112.0,
+    120.0,
+    128.0,
+    136.0,
+    144.0,
+    152.0,
+    160.0,
+    168.0,
+    176.0,
+    184.0,
+    192.0,
+    200.0,
+    208.0,
+    216.0,
+    224.0
+   ],
+   "n": 4,
+   "re": [
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992,
+    0.0009999999560935519,
+    0.000547722569955962,
+    0.0004743416631720945,
+    0.0005244043725906307,
+    0.0012000004048335704,
+    0.0005196152682970009,
+    0.0005744562678691549,
+    0.0009000000436698891,
+    0.0004974936971168551,
+    0.0010999997645350992
+   ],
+   "im": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "title": "Shaker Floor, not issued",
+  "operator": "A. Operator",
+  "article": "Plate",
+  "notes": "the golden run folder",
+  "control_tick_s": 0.05,
+  "specification": {
+   "document": "Shaker Floor, not issued",
+   "clause": "3.2"
+  },
+  "record": {
+   "streams": false
+  }
+ },
+ "channels": [
+  {
+   "index": 1,
+   "enabled": true,
+   "description": "control 1",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 2,
+   "enabled": true,
+   "description": "control 2",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 3,
+   "enabled": true,
+   "description": "control 3",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 4,
+   "enabled": true,
+   "description": "control 4",
+   "role": "control",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "g",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 1000,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 5,
+   "enabled": true,
+   "description": "drive 5",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 6,
+   "enabled": true,
+   "description": "drive 6",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 7,
+   "enabled": true,
+   "description": "drive 7",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  },
+  {
+   "index": 8,
+   "enabled": true,
+   "description": "drive 8",
+   "role": "drive",
+   "physical": null,
+   "interface": "single_ended",
+   "iepe_bias_v": null,
+   "units": "V",
+   "sensitivity_mv_per_eu": 1000,
+   "range_max": 10,
+   "polarity": "positive",
+   "control_group": null,
+   "abort": {
+    "accel_g": null,
+    "velocity_ips": null,
+    "displacement_mil": null
+   }
+  }
+ ],
+ "imports": [],
+ "base": {
+  "estimation": {
+   "frames_per_loop": 8,
+   "memory_loops": 4.0,
+   "window": "Hann",
+   "overlap": 0.5,
+   "fs_hz": 4096.0,
+   "n_pts": 512
+  },
+  "controls": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "drives": [
+   {
+    "channel_index": 5,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 6,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 7,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   },
+   {
+    "channel_index": 8,
+    "ceiling_vrms": 2.0,
+    "peak_v": 6.0,
+    "pretest_max_vrms": 0.2,
+    "moving_mass": {
+     "armature_lb": 0.0,
+     "slip_table_lb": 0.0,
+     "drive_adapter_lb": 0.0,
+     "fixturing_lb": 0.0,
+     "test_article_lb": 0.0
+    }
+   }
+  ],
+  "limits": [],
+  "seed": 1,
+  "parts": [
+   {
+    "id": "floor",
+    "name": "",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "floor",
+     "alarm_db": [
+      3.0,
+      3.0
+     ],
+     "abort_db": [
+      6.0,
+      6.0
+     ]
+    }
+   },
+   {
+    "id": "t1",
+    "name": "",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "tone",
+     "schedule": {
+      "kind": "fixed",
+      "hz": 144.0
+     },
+     "amplitude": {
+      "kind": "constant",
+      "g_pk": 1.0
+     },
+     "phases_stated": false,
+     "alarm_db": [
+      1.5,
+      1.5
+     ],
+     "abort_db": [
+      3.0,
+      3.0
+     ]
+    }
+   },
+   {
+    "id": "b1",
+    "name": "",
+    "enabled": true,
+    "window": {
+     "on_s": 0.0
+    },
+    "body": {
+     "kind": "narrowband",
+     "schedule": {
+      "kind": "fixed",
+      "hz": 192.0
+     },
+     "width": {
+      "kind": "hz",
+      "hz": 24.0
+     },
+     "statement": {
+      "kind": "added",
+      "level_g2_hz": 0.003,
+      "coherence": 0.5
+     },
+     "alarm_db": [
+      3.0,
+      3.0
+     ],
+     "abort_db": [
+      6.0,
+      6.0
+     ]
+    }
+   }
+  ],
+  "exclusion_hz": 16.0,
+  "tracking_hz": 2.0,
+  "schedule": {
+   "mode": "auto",
+   "start_db": -3.0,
+   "table_db": [
+    -3.0,
+    0.0
+   ],
+   "dwell_s": [
+    0.5
+   ]
+  },
+  "full_level_duration_s": 3.0,
+  "level_ramp_s": 0.5,
+  "shutdown_ramp_s": 0.5,
+  "part_ramp_s": 0.5,
+  "floor_settle_s": 30.0,
+  "soft_start_db": 3.0,
+  "soft_start_relax_db": 6.0,
+  "gates": {
+   "coherence_threshold": 0.5,
+   "condition_threshold": 1000.0
+  },
+  "caps": {
+   "up_db": 3.5,
+   "down_db": 6.0
+  },
+  "protections": {
+   "envelope_abort_lines": 10,
+   "divergence_loops": 5,
+   "divergence_floor_db": 3.0,
+   "overload_fraction": 0.9,
+   "settle_loops": 1
+  },
+  "frf_mode": "Hold",
+  "crest_factor": 3.0,
+  "article_mass_lb": 0.0,
+  "metadata": [],
+  "law": {
+   "floor": {
+    "id": "pinv_closed"
+   },
+   "tones": {
+    "id": "matrix"
+   },
+   "bands": {
+    "id": "auto"
+   },
+   "ceiling_rule": {
+    "id": "common_scale"
+   },
+   "fill_rule": {
+    "id": "no_error"
+   }
+  },
+  "reference": {
+   "kind": "inline",
+   "freqs_hz": [
+    112.0,
+    224.0
+   ],
+   "n": 4,
+   "re": [
+    0.001,
+    0.0005,
+    0.0005,
+    0.0005,
+    0.001,
+    0.0005,
+    0.0005,
+    0.001,
+    0.0005,
+    0.001,
+    0.001,
+    0.0005,
+    0.0005,
+    0.0005,
+    0.001,
+    0.0005,
+    0.0005,
+    0.001,
+    0.0005,
+    0.001
+   ],
+   "im": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "title": "Seeded MIMO Mixed Mode",
+  "operator": "A. Operator",
+  "article": "Plate",
+  "notes": "the golden run folder",
+  "control_tick_s": 0.05,
+  "specification": {
+   "document": "Example procedure",
+   "clause": "3.2"
+  },
+  "record": {
+   "streams": false
+  }
+ },
+ "answer": {
+  "module": "mimo_mixed",
+  "sets": [
+   {
+    "path": "reference",
+    "value": {
+     "kind": "inline",
+     "freqs_hz": [
+      112.0,
+      120.0,
+      128.0,
+      136.0,
+      144.0,
+      152.0,
+      160.0,
+      168.0,
+      176.0,
+      184.0,
+      192.0,
+      200.0,
+      208.0,
+      216.0,
+      224.0
+     ],
+     "n": 4,
+     "re": [
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992,
+      0.0009999999560935519,
+      0.000547722569955962,
+      0.0004743416631720945,
+      0.0005244043725906307,
+      0.0012000004048335704,
+      0.0005196152682970009,
+      0.0005744562678691549,
+      0.0009000000436698891,
+      0.0004974936971168551,
+      0.0010999997645350992
+     ],
+     "im": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   {
+    "path": "estimation.fs_hz",
+    "value": 4096.0
+   },
+   {
+    "path": "estimation.n_pts",
+    "value": 512
+   },
+   {
+    "path": "parts",
+    "value": [
+     {
+      "id": "floor",
+      "name": "Floor",
+      "enabled": true,
+      "window": {
+       "on_s": 0.0
+      },
+      "body": {
+       "kind": "floor",
+       "alarm_db": [
+        3.0,
+        3.0
+       ]
+      }
+     },
+     {
+      "id": "tone1",
+      "name": "Blade",
+      "enabled": true,
+      "window": {
+       "on_s": 0.0
+      },
+      "body": {
+       "kind": "tone",
+       "schedule": {
+        "kind": "fixed",
+        "hz": 144.0,
+        "for_s": 2.77777778
+       },
+       "amplitude": [
+        {
+         "kind": "constant",
+         "g_pk": 1.0
+        },
+        {
+         "kind": "constant",
+         "g_pk": 0.9
+        },
+        {
+         "kind": "constant",
+         "g_pk": 1.0999994901418935
+        },
+        {
+         "kind": "constant",
+         "g_pk": 1.0
+        }
+       ],
+       "phases_stated": true,
+       "phase_deg": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     },
+     {
+      "id": "band1",
+      "name": "Gear",
+      "enabled": true,
+      "window": {
+       "on_s": 0.0
+      },
+      "body": {
+       "kind": "narrowband",
+       "schedule": {
+        "kind": "fixed",
+        "hz": 192.0
+       },
+       "width": {
+        "kind": "hz",
+        "hz": 24.0
+       },
+       "statement": {
+        "kind": "added",
+        "level_g2_hz": 0.003,
+        "coherence": 0.0
+       }
+      }
+     }
+    ]
+   },
+   {
+    "path": "exclusion_hz",
+    "value": 16.0
+   },
+   {
+    "path": "title",
+    "value": "Shaker Floor, not issued"
+   },
+   {
+    "path": "specification.document",
+    "value": "Shaker Floor, not issued"
+   }
+  ],
+  "protective": [
+   {
+    "path": "parts.0.body.abort_db",
+    "value": [
+     9.0,
+     9.0
+    ],
+    "words": "The abort band of Floor, dB below and above"
+   }
+  ],
+  "imports": [],
+  "notes": [
+   "the test's 4 controls, in the order of the channel table: 1Z+, 2Z+, 3Z+, 4Z+",
+   "the reference's channels, in order: 1Z+, 2Z+, 3Z+, 4Z+",
+   "the sample rate is set to 4096 Hz and the frame to 512 points, so the test's lines are the specification's, 8 Hz apart, and the band reaches no more than 0.4 of the sample rate",
+   "Phase between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). The specification states no phase between the channels for Blade: it asks for each tone in phase at every one. The seed writes 0 degrees at each control.",
+   "Coherence between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). The specification states no coherence between the channels for Gear. The seed writes 0, the module's own value: what the band adds is independent at each control."
+  ],
+  "origin": {
+   "kind": "seed",
+   "object": "Shaker Floor",
+   "checksum": "26380dab587c2de5c8251bd0ae55aa02009bee9f2bf6e7992612c93c956262d0",
+   "fills": "the reference and parts",
+   "also": [
+    {
+     "object": "Tones",
+     "checksum": "46af60423b3e7bec11420f984d2fd9adf33132e022c0ac6ec7109dacf6d15d06"
+    }
+   ],
+   "standing": {
+    "state": "not_issued",
+    "words": "Setup seeded from \"Shaker Floor\", a specification that is not issued."
+   }
+  },
+  "not_filled": [
+   {
+    "label": "How the test is run",
+    "lines": [
+     "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
+    ],
+    "why": "The draft keeps its own schedule, and a title you typed"
+   }
+  ],
+  "fields": {
+   "filled": [
+    "estimation.fs_hz",
+    "estimation.n_pts",
+    "exclusion_hz",
+    "full_level_duration_s",
+    "notes",
+    "parts.*.body.abort_db",
+    "parts.*.body.alarm_db",
+    "parts.*.body.amplitude.*.g_pk",
+    "parts.*.body.amplitude.*.kind",
+    "parts.*.body.amplitude.*.rows.*.abort_db",
+    "parts.*.body.amplitude.*.rows.*.alarm_db",
+    "parts.*.body.amplitude.*.rows.*.freq_hz",
+    "parts.*.body.amplitude.*.rows.*.quantity",
+    "parts.*.body.amplitude.*.rows.*.value",
+    "parts.*.body.amplitude.g_pk",
+    "parts.*.body.amplitude.kind",
+    "parts.*.body.amplitude.rows.*.abort_db",
+    "parts.*.body.amplitude.rows.*.alarm_db",
+    "parts.*.body.amplitude.rows.*.freq_hz",
+    "parts.*.body.amplitude.rows.*.quantity",
+    "parts.*.body.amplitude.rows.*.value",
+    "parts.*.body.kind",
+    "parts.*.body.phase_deg",
+    "parts.*.body.phases_stated",
+    "parts.*.body.schedule.direction",
+    "parts.*.body.schedule.for_cycles",
+    "parts.*.body.schedule.for_s",
+    "parts.*.body.schedule.hi_hz",
+    "parts.*.body.schedule.hz",
+    "parts.*.body.schedule.kind",
+    "parts.*.body.schedule.law",
+    "parts.*.body.schedule.lo_hz",
+    "parts.*.body.schedule.of",
+    "parts.*.body.schedule.rate",
+    "parts.*.body.schedule.ratio",
+    "parts.*.body.schedule.segments",
+    "parts.*.body.schedule.start_hz",
+    "parts.*.body.schedule.target.duration_s",
+    "parts.*.body.schedule.target.kind",
+    "parts.*.body.schedule.target.n",
+    "parts.*.body.schedule.target.s",
+    "parts.*.body.schedule.target.sweeps",
+    "parts.*.body.statement.coherence",
+    "parts.*.body.statement.db",
+    "parts.*.body.statement.kind",
+    "parts.*.body.statement.level_g2_hz",
+    "parts.*.body.statement.values",
+    "parts.*.body.width.hz",
+    "parts.*.body.width.kind",
+    "parts.*.body.width.share",
+    "parts.*.enabled",
+    "parts.*.id",
+    "parts.*.name",
+    "parts.*.window.off_s",
+    "parts.*.window.on_s",
+    "reference.freqs_hz",
+    "reference.im",
+    "reference.kind",
+    "reference.n",
+    "reference.path",
+    "reference.re",
+    "reference.sha256",
+    "specification.document",
+    "title"
+   ],
+   "left": [
+    "article",
+    "article_mass_lb",
+    "control_tick_s",
+    "controls",
+    "crest_factor",
+    "drives.*.channel_index",
+    "drives.*.moving_mass",
+    "drives.*.moving_mass.armature_lb",
+    "drives.*.moving_mass.drive_adapter_lb",
+    "drives.*.moving_mass.fixturing_lb",
+    "drives.*.moving_mass.slip_table_lb",
+    "drives.*.moving_mass.test_article_lb",
+    "drives.*.shaker",
+    "estimation.frames_per_loop",
+    "estimation.memory_loops",
+    "estimation.overlap",
+    "estimation.window",
+    "floor_settle_s",
+    "frf_mode",
+    "identification.frames",
+    "identification.tolerance_db",
+    "law.bands.id",
+    "law.fill_rule.id",
+    "law.floor.id",
+    "law.floor.params",
+    "law.tones.id",
+    "law.tones.params",
+    "level_ramp_s",
+    "metadata.*.key",
+    "metadata.*.label",
+    "metadata.*.value",
+    "operator",
+    "part_ramp_s",
+    "record.streams",
+    "schedule.dwell_s",
+    "schedule.mode",
+    "schedule.start_db",
+    "schedule.table_db",
+    "seed",
+    "soft_start_db",
+    "soft_start_relax_db",
+    "specification.clause",
+    "tracking_hz"
+   ],
+   "never": [
+    "caps.down_db",
+    "caps.up_db",
+    "drive_clip_sigma",
+    "drives.*.abort_vpk",
+    "drives.*.abort_vrms",
+    "drives.*.ceiling_vrms",
+    "drives.*.peak_v",
+    "drives.*.pretest_max_vrms",
+    "gates.coherence_threshold",
+    "gates.condition_threshold",
+    "identification.below_reference_db",
+    "identification.max_steps",
+    "identification.noise_frames",
+    "identification.start_vrms",
+    "limits.*.abort_margin_db",
+    "limits.*.ceiling_psd",
+    "limits.*.channel_index",
+    "law.ceiling_rule.id",
+    "protections.divergence_floor_db",
+    "protections.divergence_loops",
+    "protections.envelope_abort_lines",
+    "protections.overload_fraction",
+    "protections.settle_loops",
+    "shutdown_ramp_s"
+   ]
+  },
+  "controls": [
+   "1Z+",
+   "2Z+",
+   "3Z+",
+   "4Z+"
+  ],
+  "findings": [
+   {
+    "kind": "phase_open",
+    "record": 0,
+    "record_name": "",
+    "channel": null,
+    "channel_name": "1Z+, 2Z+, 3Z+, 4Z+",
+    "times": [],
+    "bands": [],
+    "measured": null,
+    "unit": "",
+    "measure": "",
+    "limit": null,
+    "effect": "The specification states no phase between the channels for Blade: it asks for each tone in phase at every one. The seed writes 0 degrees at each control.",
+    "default_action": "keep",
+    "actions": [],
+    "person_only": false,
+    "details": {
+     "facts": {
+      "parts": [
+       "Blade"
+      ]
+     }
+    },
+    "severity": "note"
+   },
+   {
+    "kind": "coherence_open",
+    "record": 0,
+    "record_name": "",
+    "channel": null,
+    "channel_name": "1Z+, 2Z+, 3Z+, 4Z+",
+    "times": [],
+    "bands": [],
+    "measured": null,
+    "unit": "",
+    "measure": "",
+    "limit": null,
+    "effect": "The specification states no coherence between the channels for Gear. The seed writes 0, the module's own value: what the band adds is independent at each control.",
+    "default_action": "keep",
+    "actions": [],
+    "person_only": false,
+    "details": {
+     "facts": {
+      "parts": [
+       "Gear"
+      ]
+     }
+    },
+    "severity": "note"
+   }
+  ],
+  "channel_table": {
+   "rows": [
+    {
+     "index": 1,
+     "description": "1Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 1,
+     "direction": "Z+"
+    },
+    {
+     "index": 2,
+     "description": "2Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 2,
+     "direction": "Z+"
+    },
+    {
+     "index": 3,
+     "description": "3Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 3,
+     "direction": "Z+"
+    },
+    {
+     "index": 4,
+     "description": "4Z+",
+     "role": "control",
+     "units": "g",
+     "enabled": true,
+     "physical": null,
+     "interface": "single_ended",
+     "iepe_bias_v": null,
+     "sensitivity_mv_per_eu": 100.0,
+     "range_max": 100.0,
+     "polarity": "positive",
+     "control_group": null,
+     "abort": {
+      "accel_g": null,
+      "velocity_ips": null,
+      "displacement_mil": null
+     },
+     "node": 4,
+     "direction": "Z+"
+    }
+   ],
+   "controls": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "matched": null
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "matched": null
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "matched": null
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "matched": null
+    }
+   ],
+   "unmatched": [
+    {
+     "control": "1Z+",
+     "channel": 1,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 1, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 1Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "2Z+",
+     "channel": 2,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 2, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 2Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "3Z+",
+     "channel": 3,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 3, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 3Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    },
+    {
+     "control": "4Z+",
+     "channel": 4,
+     "why": "no station table was compared",
+     "how": "Choose the input for channel 4, check its sensitivity and range, which are a new row's, and type its abort limits, which a new row has none of; or type 4Z+ as the description of the input there, or bring in a channel table that gives each input its node and direction, and take the seed again"
+    }
+   ],
+   "turned_monitor": [],
+   "compared": false,
+   "summary": "0 of 4 controls matched to the station's inputs; 4 on new rows with no input yet"
+  },
+  "stopped": [],
+  "mapping": [
+   {
+    "number": 1,
+    "control": "1Z+",
+    "channel": 1,
+    "matched": null,
+    "name": "1Z+",
+    "puts": [
+     "row and column 1 of the reference matrix, 0.3464 g rms",
+     "floor: alarm band 3 dB below, 3 dB above",
+     "floor: abort band 9 dB below, 9 dB above, which you type",
+     "Blade: 1 g peak at 0 degrees"
+    ]
+   },
+   {
+    "number": 2,
+    "control": "2Z+",
+    "channel": 2,
+    "matched": null,
+    "name": "2Z+",
+    "puts": [
+     "row and column 2 of the reference matrix, 0.3795 g rms",
+     "floor: alarm band 3 dB below, 3 dB above",
+     "floor: abort band 9 dB below, 9 dB above, which you type",
+     "Blade: 0.9 g peak at 0 degrees"
+    ]
+   },
+   {
+    "number": 3,
+    "control": "3Z+",
+    "channel": 3,
+    "matched": null,
+    "name": "3Z+",
+    "puts": [
+     "row and column 3 of the reference matrix, 0.3286 g rms",
+     "floor: alarm band 3 dB below, 3 dB above",
+     "floor: abort band 9 dB below, 9 dB above, which you type",
+     "Blade: 1.1 g peak at 0 degrees"
+    ]
+   },
+   {
+    "number": 4,
+    "control": "4Z+",
+    "channel": 4,
+    "matched": null,
+    "name": "4Z+",
+    "puts": [
+     "row and column 4 of the reference matrix, 0.3633 g rms",
+     "floor: alarm band 3 dB below, 3 dB above",
+     "floor: abort band 9 dB below, 9 dB above, which you type",
+     "Blade: 1 g peak at 0 degrees"
+    ]
+   }
+  ],
+  "lines": {
+   "as_specified": true,
+   "offer": {
+    "fs_hz": 8192.0,
+    "n_pts": 1024,
+    "df_hz": 8.0,
+    "band_hz": [
+     112.0,
+     224.0
+    ],
+    "band_before_hz": [
+     112.0,
+     224.0
+    ],
+    "largest_change_db": 0.0,
+    "at_hz": 112.0,
+    "channel": "1Z+",
+    "largest_coherence_change": 0.0,
+    "words": "put on the module's lines by interpolation: 8 Hz apart, frames of 1024 points at 8192 Hz, from 112 to 224 Hz; no level and no coherence changed"
+   }
+  }
+ }
+}

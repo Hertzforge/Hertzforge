@@ -60,8 +60,7 @@
 	{#each d.controls as c, i (c.channel)}
 		<section class="aq-panel" aria-labelledby="msine-ref-{c.channel}" data-testid="msine-reference-{c.channel}">
 			<div class="aq-head">
-				<h2 id="msine-ref-{c.channel}">Control {c.channel}</h2>
-				<span class="aq-sub">{ms.rows.find((r) => r.index === c.channel)?.description ?? ''}</span>
+				<h2 id="msine-ref-{c.channel}">Control {ms.names.of(c.channel)}</h2>
 				<span class="aq-spacer"></span>
 				{#if d.controls.length > 1}<button class="btn sm ghost" disabled={locked} onclick={() => copyToAll(i)} data-testid="msine-copy-{c.channel}">Copy to Every Control</button>{/if}
 			</div>
@@ -75,7 +74,7 @@
 				<NumberField id="msine-abort-lo-{i}" label="Abort below" unit="dB" step={0.5} min={0} bind:value={c.profile.abort_db[0]} errors={errs(`controls.${i}.profile.abort_db`)} disabled={locked} />
 				<NumberField id="msine-abort-hi-{i}" label="Abort above" unit="dB" step={0.5} min={0} bind:value={c.profile.abort_db[1]} disabled={locked} />
 			</div>
-			<SineProfileTable rows={c.profile.rows} prefix="controls.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-profile-{c.channel}" label="Control {c.channel} amplitude" unit={ms.rows.find((r) => r.index === c.channel)?.units || 'g'} />
+			<SineProfileTable rows={c.profile.rows} prefix="controls.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-profile-{c.channel}" label="Control {ms.names.of(c.channel)} amplitude" unit={ms.rows.find((r) => r.index === c.channel)?.units || 'g'} />
 			{#if d.phase_specified}
 				<div class="aq-group">
 					<h3>Phase</h3>

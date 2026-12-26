@@ -68,7 +68,9 @@ import html
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ..core import acts
 from ..core import findings as cf
+from ..core.canonical import digest
 from . import findings as fr
 from . import identity as ri
 from . import skeleton
@@ -178,7 +180,7 @@ def _opinion(given: Any, number: int) -> dict[str, str]:
 def enter(report: Any, *, condition: str | None = None,
           next_steps: str | None = None, report_date: str | None = None,
           opinions: Sequence[Any] | None = None,
-          opinions_none: bool | None = None) -> None:
+          opinions_none: bool | None = None, by: Any = None) -> None:
     """Type the parts of the flash report only the author can write.
 
     `condition` is the article's condition on release, `next_steps` what
@@ -187,7 +189,8 @@ def enter(report: Any, *, condition: str | None = None,
     the console, each (by, text) or a mapping of `by` and `text`; an
     opinion is recorded with who gave it. `opinions_none` True says no
     opinion was given, False takes that back. A part left as None is
-    not changed.
+    not changed. `by` is who types them (`core.acts.who`), kept for each
+    part.
 
     Refused before anything changes: the feature off; a value of the
     wrong type; an opinion without its words or without who gave it;
@@ -238,12 +241,38 @@ def enter(report: Any, *, condition: str | None = None,
         page['opinions_none'] = True
     else:
         page.pop('opinions_none', None)
+    ri._keep(page, 'acts', acts.standing(
+        page.get('acts'), [(done, words) for done, words, _who in _stated(page)], by))
     identity = ri._identity(report)
     if page:
         identity[HELD] = page
     else:
         identity.pop(HELD, None)
     report.identity = identity
+
+
+def _stated(page: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """Each part typed on the page: what was done, its words, and who is asked for."""
+    out = [(f'{label} entered', page[key], f'who entered "{label}"')
+           for key, label in LABELS.items() if page.get(key)]
+    out += [(f'Opinion of {given["by"]} entered', given['text'],
+             f'who entered the opinion of {given["by"]}') for given in page.get('opinions', [])]
+    if page.get('opinions_none'):
+        out.append(('Opinions said to be none', NO_OPINIONS, 'who said that there were no opinions'))
+    return out
+
+
+def entered_by(report: Any) -> list[str]:
+    """Who typed each part of the page, a line each, where it is recorded."""
+    return [acts.line(each['act'], each) for each in acts.checked(held(report).get('acts'))]
+
+
+def not_recorded(report: Any) -> str:
+    """The parts typed on the page that nobody is on record for, in one line."""
+    page = held(report)
+    done = {(each['act'], each['of']) for each in acts.checked(page.get('acts'))}
+    missing = [who for what, words, who in _stated(page) if (what, digest(words)) not in done]
+    return f'Not recorded: {"; ".join(missing)}.' if missing else ''
 
 
 # ---- what the page reads ----------------------------------------------------
@@ -416,7 +445,9 @@ def _finding(entry: Mapping[str, Any]) -> str:
             f'{html.escape(entry["number"])}</strong>'
             + (f' <span class="finding-where">({html.escape(where)})</span>'
                if where else '')
-            + f': {fact} <em>{fourth}:</em> {owner}</p>')
+            + f': {fact} <em>{fourth}:</em> {owner}'
+            + ''.join(f' <span class="finding-where">{fr._escape(line)}.</span>'
+                      for line in cf.who_did(entry)) + '</p>')
 
 
 def _kinds(kinds: Sequence[str], entries: Sequence[Mapping[str, Any]],
@@ -492,7 +523,10 @@ def log_lines(report: Any, extract: Any) -> tuple[list[tuple[str, list[str]]],
         if words in typed:
             continue
         to = entry.fields.get('to')
-        opinions.append(f'by {entry.author}' + (f' to {to}' if to else '')
+        # said on the page by who is not recorded, apart from this line
+        # (`unrecorded`): a page issued before it was kept has not changed
+        entered = '' if entry.entered_by is None else f' ({entry.entered})'
+        opinions.append(f'by {entry.author}{entered}' + (f' to {to}' if to else '')
                         + f': {words}')
     owed = [f'{found.title.lower()}, {len(found.owed)} of {len(found.lines)}'
             for found in extract.owed()]
@@ -510,6 +544,20 @@ def _nothing(kinds: Sequence[str], upto: int) -> str:
     said = kinds[0] if len(kinds) == 1 else \
         f'{", ".join(kinds[:-1])} or {kinds[-1]}'
     return f'The log holds no {said} by entry #{upto}.'
+
+
+def _opinions_unrecorded(report: Any, objects: Mapping[str, Any]) -> str:
+    """The run log's opinions on the page that do not say who entered them, in one
+    line; '' for none. The author on one is only what was typed."""
+    from ..core.run_log_extract import held as extracts_in
+
+    typed = {opinion['text'] for opinion in held(report).get('opinions', [])}
+    found = [f'#{entry.id}' for _name, extract in extracts_in(objects)
+             for entry in extract.entries
+             if entry.kind == 'opinion_given' and entry.entered_by is None
+             and (entry.fields.get('opinion') or entry.text) not in typed]
+    return (f'Not recorded: who entered the logged opinion{"s" * (len(found) != 1)} '
+            f'{", ".join(found)}.') if found else ''
 
 
 def log_html(report: Any, objects: Mapping[str, Any]) -> str:
@@ -559,6 +607,22 @@ p.flash-log-source { color: var(--faint); font-style: italic; }
 """
 
 
+#: the style that keeps the page to one sheet with the lines on who did
+#: what. It is in the block that says so and only for print: the exported
+#: page's own style would undo the page's, and a page issued before these
+#: lines were said is the same page without that block
+#: (`identity.UNRECORDED`).
+WHO_CSS = (
+    '<style>@media print { '
+    ':has(> section h2.flash) > section { margin: 0 0 .3rem !important; } '
+    ':has(> section h2.flash) > h1 { margin: 0 0 .3rem !important; } '
+    'h2.flash { margin: .2rem 0 .1rem !important; } '
+    '.flash-line, .flash-note, .flash-finding, .flash-typed, .flash-opinion, .flash-log, '
+    '.flash-log-source, p.finding-none, p.flash-preliminary, p.fullonly, p.endmark, '
+    '.authorized p { margin: .05rem 0 !important; line-height: 1.3 !important; } '
+    '.flash-who, .authorized .signature + p { font-size: .74rem; } }</style>')
+
+
 def page_blocks(report: Any, objects: Mapping[str, Any],
                 object_groups: Sequence[Mapping[str, Any]] | None = None
                 ) -> list[dict[str, Any]]:
@@ -589,6 +653,14 @@ def page_blocks(report: Any, objects: Mapping[str, Any],
         said_at = f'<p class="flash-opinion">{html.escape(NO_OPINIONS)}</p>'
     else:
         said_at = _owed(f'Opinions: {OPINIONS_OWED}')
+    missing = list(filter(None, (
+        ri.not_recorded(report), fr.not_recorded(entries), not_recorded(report),
+        _opinions_unrecorded(report, objects))))
+    typed = '; '.join(entered_by(report))
+    who = f'<p class="flash-note flash-who">{html.escape(typed)}</p>' if typed else ''
+    if not missing and (typed or ri._identity(report).get('named')
+                        or any(entry.get('acts') for entry in entries)):
+        who += WHO_CSS
     parts = [
         (f'<p class="flash-preliminary"><strong>{PRELIMINARY}</strong> '
          f'{html.escape(SUPERSEDED)}</p>'),
@@ -599,7 +671,7 @@ def page_blocks(report: Any, objects: Mapping[str, Any],
         (_head('What Is Open')
          + _kinds(('anomaly', 'nonconformance'), entries, said)
          + _typed(page, 'condition')),
-        _head('Opinions Recorded as Opinions') + said_at,
+        _head('Opinions Recorded as Opinions') + said_at + who,
         # the end mark closes the last block rather than a block of its
         # own, which would add a block's margin to a page kept to one
         (_head('What Happens Next') + _typed(page, 'next_steps')
@@ -609,4 +681,10 @@ def page_blocks(report: Any, objects: Mapping[str, Any],
     logged = log_html(report, objects)
     if logged:
         parts.insert(-1, logged)
-    return [{'kind': 'text', 'html': part} for part in parts]
+    out = [{'kind': 'text', 'html': part} for part in parts]
+    for k, words in enumerate(missing):
+        block = fr.unrecorded_block(words)
+        if not k:
+            block['html'] += WHO_CSS
+        out.insert(-1, block)
+    return out

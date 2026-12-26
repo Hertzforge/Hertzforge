@@ -83,7 +83,7 @@ def test_a_geometry_does_not_stop_work_up(module, file, validate):
         (reading,) = run(project, f'project.work_up_{module}')
         wire_views([reading], validate)
         assert values(reading, 'Added') == added
-        assert 'Geometry' in project.placed()['Basis']
+        assert 'geometry' in project.placed()['Basis']
         assert 'Time History' in project.placed()['Basis']
         missing = values(reading, 'Missing')
         assert not {'Channel Table', 'Time History', 'FRF', 'SRS',
@@ -111,7 +111,7 @@ def test_a_model_is_not_taken_for_the_run():
     worked = load('modal.nc4', 'geometry')
     run(worked, 'project.work_up_modal')
     project = Project()
-    project.add('Model Geometry', worked['Geometry'])
+    project.add('Model Geometry', worked['geometry'])
     project.add('Model Shapes', worked['Time History Hv FRFs Modes'])
     project.link('Model Geometry', 'Model Shapes')
     project.add('Time History', worked['Time History'])
@@ -485,11 +485,11 @@ def test_system_id_on_one_stream_makes_no_filtered_record():
 @pytest.mark.parametrize('module', ['random', 'modal'])
 def test_a_record_with_no_averaging_gets_its_psds_once_on_the_settled_frames(module):
     project = load('time.npz')
-    assert project['Time History'].averaging is None
+    assert project['time'].averaging is None
     run(project, f'project.work_up_{module}')
     assert project.stale() == {}
-    held = project['Time History'].averaging
-    assert held is not None and project.averaging_of('Time History PSDs') == held
+    held = project['time'].averaging
+    assert held is not None and project.averaging_of('time PSDs') == held
     (again,) = run(project, f'project.work_up_{module}')
     assert project.stale() == {} and 'Time History PSDs' not in values(again, 'Added')
 

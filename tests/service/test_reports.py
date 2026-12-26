@@ -83,7 +83,7 @@ def test_rendering_names_a_report_in_the_project(project):
         reports.render(project, {'name': 'Nothing'})
     assert error.value.code == 'not_found'
     with pytest.raises(ProtocolError, match='not a report'):
-        reports.render(project, {'name': 'FRF'})
+        reports.render(project, {'name': 'frfs'})
     name = reports.generate(project, {})
     with pytest.raises(ProtocolError, match='light or dark'):
         reports.render(project, {'name': name, 'theme': 'sepia'})
@@ -221,10 +221,10 @@ def test_a_result_inserted_binds_to_the_first_object_it_can_show(edited):
     project, name = edited
     out = reports.operate(project, {'name': name, 'op': 'insert', 'kind': 'cmif'})
     block = project[name].blocks[out['selected']]
-    assert block['kind'] == 'plot' and block['mode'] == 'cmif' and block['source'] == 'FRF'
+    assert block['kind'] == 'plot' and block['mode'] == 'cmif' and block['source'] == 'frfs'
     fields = {f['field']: f for f in out['block']['fields']}
-    assert fields['source']['value'] == 'FRF'
-    assert ['FRF', 'FRF'] in fields['source']['options']
+    assert fields['source']['value'] == 'frfs'
+    assert ['frfs', 'frfs'] in fields['source']['options']
 
 
 def test_a_block_is_moved_captioned_repointed_and_removed(edited):

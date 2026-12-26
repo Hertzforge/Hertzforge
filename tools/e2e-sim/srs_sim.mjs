@@ -192,7 +192,8 @@ const URL_ = (theme) => `http://127.0.0.1:${shellPort}/${QUERY}&theme=${theme}#a
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
 console.log(`shell ${URL_('light')}${MOCK ? ' (mock control service)' : `, service ws://127.0.0.1:${servicePort}/`}`);
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 let failed = null;
 

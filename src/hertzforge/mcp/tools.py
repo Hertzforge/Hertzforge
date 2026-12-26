@@ -5,7 +5,9 @@ service: the tool's name is the method's with `_` for `.` (`random.state` is
 `random_state`), since some agent hosts take no dots in a tool name; its input schema is the
 method's params definition from `schema/protocol.schema.json`, with every definition it refers
 to carried inside it; its description says the method, its class, the lowest seat level it
-needs and whether it is a person's alone. Nothing here needs the MCP SDK.
+needs and whether it is a person's alone. For the analysis service (`analysis_tools`) there is
+one tool per request an agent may send, `op.run` among them, which runs every operation. Nothing
+here needs the MCP SDK.
 """
 
 from __future__ import annotations
@@ -213,6 +215,38 @@ def describe(entry: Mapping[str, Any], top: Mapping[str, Any]) -> str:
     if isinstance(words, str) and words:
         text += f' Params: {words}'
     return text
+
+
+def analysis_tools(interface: Mapping[str, Any], schema: Mapping[str, Any],
+                   only: Iterable[str] = ()) -> list[MethodTool]:
+    """A tool for every analysis request the description gives a level, a person's alone left
+    out; with `only`, for those that match a pattern. A request with a params definition
+    (`opRunParams` for `op.run`) has it as its schema, any other takes an object as the protocol
+    description says."""
+    patterns = tuple(only)
+    defs = schema.get('$defs', {})
+    tools = []
+    for entry in interface['analysis']['agent_methods']:
+        method, level = entry['name'], entry['min_level']
+        if level is None or patterns and not any(fnmatch.fnmatchcase(method, p)
+                                                 for p in patterns):
+            continue
+        first, *rest = method.replace('_', '.').split('.')
+        named = first + ''.join(word.capitalize() for word in rest) + 'Params'
+        known = named in defs
+        top = input_schema({'$ref': f'#/$defs/{named}'} if known else {'type': 'object'}, defs)
+        text = (f'The sds/1 method {method} on the analysis service; seat level {level} or above '
+                'for an agent client.')
+        if method == interface['analysis']['operations_called_by']:
+            text += (' It runs the operation "op" with "params" on the open project; each '
+                     'operation has a level of its own, and catalog_list describes them.')
+        elif not known:
+            text += ' Its params are in schema/PROTOCOL.md.'
+        if isinstance(top.get('description'), str):
+            text += f' Params: {top["description"]}'
+        tools.append(MethodTool(name=tool_name(method), method=method, description=text,
+                                input_schema=top))
+    return tools
 
 
 def method_tools(interface: Mapping[str, Any], schema: Mapping[str, Any],

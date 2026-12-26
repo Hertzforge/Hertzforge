@@ -326,8 +326,11 @@ def _journal(project: Any, fit: Fit) -> None:
     line = project.fit_replay_line(fit.frf, fit.shapes, fit.session, fit.coherence)
     prefix = f'project.fit_modes({fit.frf!r}, at='
     journal = project.journal
-    if journal and journal[-1].startswith(prefix) and journal[-1].endswith(f'name={fit.shapes!r})'):
-        journal[-1] = line
+    # past what is said of the fit's own line (`hand_edits`)
+    last = next((k for k in range(len(journal) - 1, -1, -1) if not journal[k].startswith('#')), -1)
+    if last >= 0 and journal[last].startswith(prefix) \
+            and journal[last].endswith(f'name={fit.shapes!r})'):
+        journal[last] = line
     else:
         journal.append(line)
 

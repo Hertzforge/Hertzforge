@@ -8,7 +8,12 @@
 	 * plays inside it.
 	 */
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { bothSides } from '../plots/present';
+	import { formatNumber, counted } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
+	import { heldFrom } from '../setupFiles/setupFile';
+	import { knownOrigin } from '../setupFiles/setupOrigin.svelte';
+	import HeldReference from '../HeldReference.svelte';
 	import NumberField from '../NumberField.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import type { ProfileHost } from '../setup';
@@ -34,6 +39,13 @@
 		if (locked || r.method !== 'breakpoints') return;
 		const units = [...new Set(d.controls.map((c) => mm.rows.find((row) => row.index === c.channel)?.units.trim() ?? '').filter(Boolean))];
 		if (units.length === 1 && units[0] !== r.unit) d.reference.unit = units[0];
+	});
+
+	/** The reference held from a setup or a seed, in words. */
+	const held = $derived.by(() => {
+		const o = mm.openedReference;
+		if (!o) return 'None is held.';
+		return o.kind === 'inline' ? `${counted(o.freqs_hz.length, 'line')} from ${formatNumber(o.freqs_hz[0])} to ${formatNumber(o.freqs_hz[o.freqs_hz.length - 1])} Hz, ${counted(o.n, 'control')}.` : o.path;
 	});
 
 	let q = $state(0);
@@ -77,9 +89,25 @@
 	<div class="aq-seg" role="radiogroup" aria-label="How the floor's reference is made">
 		<button type="button" role="radio" aria-checked={r.method === 'breakpoints'} disabled={locked} onclick={() => (r.method = 'breakpoints')} data-testid="mmix-ref-breakpoints">Breakpoints</button>
 		<button type="button" role="radio" aria-checked={r.method === 'import'} disabled={locked} onclick={() => (r.method = 'import')} data-testid="mmix-ref-import">Import</button>
+		{#if r.method === 'opened' || mm.openedReference}
+			<button type="button" role="radio" aria-checked={r.method === 'opened'} disabled={locked} onclick={() => (r.method = 'opened')} data-testid="mmix-ref-opened">From the Setup</button>
+		{/if}
 	</div>
 
-	{#if r.method === 'import'}
+	{#if r.method === 'opened'}
+		<section class="aq-panel" aria-labelledby="mmix-ro" data-testid="mmix-ref-opened-panel">
+			<div class="aq-head"><h2 id="mmix-ro">{heldFrom(knownOrigin(mm)?.origin)}</h2><span class="aq-sub">Held as the setup opened or the seed taken gave it, with each control's alarm and abort bands. Choose Breakpoints or Import to give another.</span></div>
+			{#if mm.untied}<HeldReference {...mm.untied} {locked} onkeep={() => mm.keepReference()} />{/if}
+			<div class="opened">
+				<table class="num">
+					<thead><tr><th scope="col">Control</th><th scope="col">Alarm, dB below and above</th><th scope="col">Abort, dB below and above</th></tr></thead>
+					<tbody>
+						{#each d.controls as c, i (c.channel)}<tr><th scope="row">{labels[i]}</th><td>{c.alarm_db.map(formatNumber).join(', ')}</td><td>{c.abort_db.map(formatNumber).join(', ')}</td></tr>{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	{:else if r.method === 'import'}
 		<section class="aq-panel" aria-labelledby="mmix-ri" data-testid="mmix-ref-import-panel">
 			<div class="aq-head"><h2 id="mmix-ri">Import a Reference</h2><span class="aq-sub">A reference folder, an .npz specification or a CSV table, read by its path on the computer that runs the test, as MIMO Random reads it.</span></div>
 			<div class="path">
@@ -115,12 +143,12 @@
 	{/if}
 
 	<section class="aq-panel" aria-labelledby="mmix-ref-pv" data-testid="mmix-ref-preview">
-		<div class="aq-head"><h2 id="mmix-ref-pv">Reference</h2><span class="aq-sub">{ref?.ok && ref.band_hz ? `As the service built it: ${ref.lines} lines from ${ref.band_hz[0]} to ${ref.band_hz[1]} Hz.` : 'As the service builds it.'}</span></div>
+		<div class="aq-head"><h2 id="mmix-ref-pv">Reference</h2><span class="aq-sub">{ref?.ok && ref.band_hz ? `As the service built it: ${ref.lines} lines from ${ref.band_hz[0]} to ${ref.band_hz[1]} Hz.` : r.method === 'opened' ? held : 'As the service builds it.'}</span></div>
 		<Findings items={(E.reference ?? []).map((message) => ({ level: 'error' as const, message }))} testid="mmix-ref-findings" />
 		{#if ref?.ok && ref.views.length}
-			{#each ref.views as v, i (i)}<ViewRenderer view={v} minHeight={200} />{/each}
+			{#each ref.views as v, i (i)}<ViewRenderer view={v} minHeight={200} lowLine={bothSides(v)} />{/each}
 		{:else}
-			<p class="aq-small aq-muted">{mm.refBusy ? 'Building the reference.' : 'Drawn once the tables are complete.'}</p>
+			<p class="aq-small aq-muted">{mm.refBusy ? 'Building the reference.' : r.method === 'opened' ? 'The control service checks it with the setup; the prediction draws it.' : 'Drawn once the tables are complete.'}</p>
 		{/if}
 	</section>
 </div>
@@ -131,6 +159,17 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-width: 0;
+	}
+
+	.opened {
+		overflow-x: auto;
+	}
+
+	.opened th,
+	.opened td {
+		padding: var(--sp-1) var(--sp-3) var(--sp-1) 0;
+		text-align: left;
+		font-size: var(--text-xs);
 	}
 
 	.quantity,

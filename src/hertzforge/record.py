@@ -191,10 +191,13 @@ def drawn_scale(view: dict[str, Any], recording: Recording) -> float:
 
 def record_page(project: Any, recording: Recording) -> str:
     """The report viewer's page with the recording's view in it, ready for a browser to draw."""
+    from .core.made_from import refuse_stale_use
     from .report.viewer import THEMES
 
     if recording.theme not in THEMES:
         raise RecordError(f'the theme is light or dark, not {recording.theme!r}')
+    refuse_stale_use(project, [each for each in (recording.data, recording.shapes)
+                               if each in project])
     view = animation_view(project, recording)
     setup: dict[str, Any] = {'width': int(recording.width), 'height': int(recording.height),
                              'scale': drawn_scale(view, recording)}
@@ -260,10 +263,18 @@ def frame_times(info: Mapping[str, Any], recording: Recording) -> list[float]:
 
 
 def find_chrome() -> str:
-    """Chrome, Chromium or Edge on this machine, or the one HERTZFORGE_CHROME names."""
+    """The browser HERTZFORGE_CHROME names, else the headless shell Playwright installs, which
+    never shows in the Dock, else Chrome, Chromium or Edge on this machine."""
     named = os.environ.get('HERTZFORGE_CHROME')
     if named:
         return named
+    caches = (Path.home() / 'Library/Caches/ms-playwright', Path.home() / '.cache/ms-playwright')
+    shells = [path for cache in caches for pattern in (
+        'chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell',
+        'chromium_headless_shell-*/chrome-*/headless_shell') for path in cache.glob(pattern)]
+    if shells:
+        # the newest: its folder's name ends with its number, which may have a digit more
+        return str(max(shells, key=lambda path: (len(path.parts[-3]), path.parts[-3])))
     for path in ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
                  '/Applications/Chromium.app/Contents/MacOS/Chromium',
                  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'):
@@ -275,7 +286,7 @@ def find_chrome() -> str:
         if found:
             return found
     # the Chromium Playwright installs (`playwright install chromium`), newest first
-    for cache in (Path.home() / 'Library/Caches/ms-playwright', Path.home() / '.cache/ms-playwright'):
+    for cache in caches:
         mac = 'chromium-*/chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
         for pattern in (mac, 'chromium-*/chrome-linux*/chrome'):
             found = sorted(cache.glob(pattern), reverse=True)
@@ -359,7 +370,9 @@ class _Chrome:
             self.errors.append('the page crashed')
 
     def evaluate(self, expression: str) -> Any:
-        result = self.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True})
+        """What an expression gives in the page; for a promise, what it comes to, once it has."""
+        result = self.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True,
+                                                'awaitPromise': True})
         if 'exceptionDetails' in result:
             text = result['exceptionDetails'].get('exception', {}).get('description') \
                 or result['exceptionDetails'].get('text')

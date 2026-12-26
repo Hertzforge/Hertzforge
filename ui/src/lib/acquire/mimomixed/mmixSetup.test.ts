@@ -3,10 +3,14 @@
  * following the controls, the floor's build request, the configuration on the wire with its five
  * laws, where a service finding goes, and what the editor says before anything is sent.
  */
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
-import type { MimoMixedBandBody, MimoMixedReportItem, MimoMixedToneBody } from '$lib/protocol/mimoMixed';
-import { abortVpkOf, breakpointParamsOf, defaultMmixSetup, fitChannels, freeId, localErrors, mergeMmixSetup, mmixItemKey, mmixScheduleOf, mmixSectionOf, mmixTitle, newBand, newControl, newDrive, refusalWhere, setControl, toMmixConfig } from './mmixSetup';
+import type { MimoMixedBandBody, MimoMixedConfig, MimoMixedReportItem, MimoMixedToneBody } from '$lib/protocol/mimoMixed';
+import { abortVpkOf, breakpointParamsOf, defaultMmixSetup, fitChannels, freeId, fromMmixConfig, localErrors, mergeMmixSetup, mmixItemKey, mmixScheduleOf, mmixSectionOf, mmixTitle, newBand, newControl, newDrive, newTone, refusalWhere, setControl, toMmixConfig } from './mmixSetup';
+
+const GOLDEN = [resolve(process.cwd(), '../schema/golden'), resolve(process.cwd(), 'schema/golden')].find((p) => existsSync(p))!;
 
 function row(index: number, role: ChannelRow['role'], enabled = true): ChannelRow {
 	return { index, enabled, description: '', role, units: 'g' } as unknown as ChannelRow;
@@ -164,6 +168,14 @@ describe('to the protocol', () => {
 		expect(tone.phases_stated).toBe(false);
 		expect('phase_deg' in tone).toBe(false);
 	});
+
+	it('reads phases nobody says are stated as not stated, as the service does', () => {
+		const d = filled();
+		d.tones[0].phases_stated = false;
+		const c = toMmixConfig(d, null, { floor: null, tones: null });
+		delete (c.parts[1].body as MimoMixedToneBody).phases_stated;
+		expect(fromMmixConfig(JSON.parse(JSON.stringify(c))).draft.tones[0].phases_stated).toBe(false);
+	});
 });
 
 describe('where a finding goes', () => {
@@ -255,5 +267,57 @@ describe('what the editor says first', () => {
 		const e = localErrors(defaultMmixSetup());
 		expect(e['channels.controls']).toBeDefined();
 		expect(e['channels.drives']).toBeDefined();
+	});
+});
+
+describe('a configuration read back into the draft', () => {
+	const config = (): MimoMixedConfig => structuredClone(JSON.parse(readFileSync(resolve(GOLDEN, 'seeds/mimo_mixed.json'), 'utf8')).config);
+
+	it('keeps the reference, the parts and every setting the draft has a place for', () => {
+		const c = config();
+		const { draft, reference } = fromMmixConfig(c);
+		expect(reference).toEqual(c.reference);
+		expect(draft.reference.method).toBe('opened');
+		const back = toMmixConfig(draft, reference, { floor: null, tones: null });
+		expect(back.reference).toEqual(c.reference);
+		expect(back.schedule).toEqual(c.schedule);
+		expect(back.parts.map((p) => p.id)).toEqual(c.parts.map((p) => p.id));
+		expect(back.parts[0].body).toEqual(c.parts[0].body);
+		expect(back.parts[1].body).toMatchObject(c.parts[1].body);
+		expect(back.parts[2].body).toEqual(c.parts[2].body);
+		// a second time through changes nothing
+		const again = fromMmixConfig(back);
+		expect(toMmixConfig(again.draft, again.reference, { floor: null, tones: null })).toEqual(back);
+	});
+
+	it('reads sweeps, followers, windows and raised bands back as they were', () => {
+		const d = fromMmixConfig(config()).draft;
+		const n = d.controls.length;
+		const sweep = newTone('t9', 2, n);
+		Object.assign(sweep.schedule, { kind: 'sweep', band_hz: [100, 300], start_hz: 150, direction: 'down', law: 'linear', hz_per_s: 5, end_by: 'both', sweeps: 3, duration_s: 40 });
+		sweep.window = { on_s: 2, off_s: 30 };
+		sweep.phases_stated = false;
+		const follow = newTone('t10', 3, n);
+		Object.assign(follow.schedule, { kind: 'follow', of: 't9', ratio: 2 });
+		const raised = newBand('b9', 2, n);
+		raised.width = { ...raised.width, by: 'share', share: 0.1 };
+		raised.statement.db = raised.statement.db.map((v, k) => v + k);
+		raised.own_bands = true;
+		d.tones.push(sweep, follow);
+		d.bands.push(raised);
+		const wire = toMmixConfig(d, null, { floor: null, tones: null });
+		expect(toMmixConfig(fromMmixConfig(wire).draft, null, { floor: null, tones: null })).toEqual(wire);
+	});
+
+	it('refuses what the editor cannot hold, in words, and invents no reference', () => {
+		const c = config();
+		(c.parts[1].body as { schedule: unknown }).schedule = { kind: 'segments', segments: [] };
+		expect(() => fromMmixConfig(c)).toThrow(/runs in segments/);
+		const p = config();
+		(p.parts[1].body as { amplitude: unknown }).amplitude = { kind: 'profile', rows: [] };
+		expect(() => fromMmixConfig(p)).toThrow(/level that varies along it/);
+		const none = config();
+		none.reference = { kind: 'inline', freqs_hz: [], n: 4, re: [], im: [] };
+		expect(fromMmixConfig(none).reference).toBeNull();
 	});
 });

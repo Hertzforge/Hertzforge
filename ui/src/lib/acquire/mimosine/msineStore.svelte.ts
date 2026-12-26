@@ -35,7 +35,7 @@ import {
 	type MimoSineState,
 	type MimoSineSweepEvent
 } from '$lib/protocol/mimoSine';
-import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
+import { holdForLimits, type ActionId, type ActionState, type RunHead, type SetupStatus } from '../actions';
 import { lawParamErrors, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
@@ -62,6 +62,8 @@ import {
 import { actionable } from '../table';
 import { msineBarActions, msineIsLive, msineModuleVerbs, msinePrimary, type MsineVerbContext, type MsineVerbId } from './msineVerbs';
 import { MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_STATE_WORDS } from './msineWords';
+import { namesOf } from '../controlNames';
+import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_sine.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_sine.held.v1';
@@ -218,6 +220,9 @@ export class MimoSineStore {
 		return this.acq.rows;
 	}
 
+	/** The table's names beside the numbers a run's channels go by. */
+	readonly names = $derived.by(() => namesOf(this.acq.rows));
+
 	get isLive(): boolean {
 		return msineIsLive(this.status);
 	}
@@ -250,7 +255,7 @@ export class MimoSineStore {
 		return this.offeredLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived<MimoSineConfig>(toMsineConfig(this.setup, this.law));
+	readonly wire = $derived.by((): MimoSineConfig => headed(toMsineConfig(this.setup, this.law), this.acq.origins.mimo_sine));
 	/**
 	 * The simulator's structure the station names (Configure), null on NI or when it is sized to the
 	 * table. The service plays it and checks it at configure and arm, so it is part of what is applied.
@@ -373,7 +378,7 @@ export class MimoSineStore {
 	}
 
 	get actions(): Record<ActionId, ActionState> {
-		return msineBarActions(this.verbContext);
+		return holdForLimits(msineBarActions(this.verbContext), this.acq.limitsWait);
 	}
 
 	get primary(): ActionId | null {
@@ -499,8 +504,9 @@ export class MimoSineStore {
 			$effect(() => {
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.enabled, r.role, r.index]);
+				const held = this.acq.draftsHeld;
 				untrack(() => {
-					if (this.drafts && !this.locked) fitChannels(this.setup, rows);
+					if (this.drafts && !this.locked && !held) fitChannels(this.setup, rows);
 				});
 			});
 			$effect(() => {

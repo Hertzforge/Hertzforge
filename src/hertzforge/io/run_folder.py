@@ -48,6 +48,8 @@ from typing import Any
 
 import numpy as np
 
+from .refusals import read_json, reading
+
 #: the schema name every manifest names, before its number
 SCHEMA_NAME = 'hertzforge-run'
 
@@ -240,12 +242,9 @@ def folder_of(path: str | os.PathLike) -> str | None:
 
 def _json(path: str, what: str) -> Any:
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
+        return read_json(path, f'{path}: {what}', RunFolderError)
     except FileNotFoundError:
         raise RunFolderError(f'{path}: {what} is missing') from None
-    except ValueError as error:
-        raise RunFolderError(f'{path}: {what} is not JSON ({error})') from None
 
 
 def _schema_number(manifest: Mapping[str, Any], path: str) -> int:
@@ -349,6 +348,8 @@ def _stream(folder: str, name: str, missing: list[str]) -> Stream | None:
         missing.append(f'the stream {name!r} is declared but has no stream.json')
         return None
     description = _json(side, f'the stream {name!r} (stream.json)')
+    if not isinstance(description, dict):
+        raise RunFolderError(f'{side} is not a JSON object')
     kind = str(description.get('kind', ''))
     if kind not in STREAM_KINDS:
         raise RunFolderError(f'{side}: the kind {kind!r} is not one of '
@@ -395,6 +396,8 @@ def _result(folder: str, name: str, missing: list[str]) -> Result | None:
         missing.append(f'the result {name!r} is declared but has no {name}.json')
         return None
     description = _json(side, f'the result {name!r}')
+    if not isinstance(description, dict):
+        raise RunFolderError(f'{side} is not a JSON object')
     layout = []
     for array in description.get('arrays') or []:
         try:
@@ -468,6 +471,11 @@ def read(path: str | os.PathLike) -> RunFolder:
     """
     given = os.path.abspath(os.path.expanduser(str(path)))
     folder = os.path.dirname(given) if os.path.basename(given) == MANIFEST else given
+    with reading(folder, 'a run folder', RunFolderError):
+        return _read(folder)
+
+
+def _read(folder: str) -> RunFolder:
     manifest = _json(os.path.join(folder, MANIFEST), 'the manifest (run.json)')
     if not isinstance(manifest, dict):
         raise RunFolderError(f'{folder}: run.json is not a JSON object')

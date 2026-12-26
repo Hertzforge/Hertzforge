@@ -19,6 +19,7 @@ It pings the service in turn, so a service that has gone is noticed.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import fnmatch
 import hashlib
 import inspect
@@ -135,6 +136,30 @@ def tls_context(cert: str | Path | None = None, key: str | Path | None = None,
     elif key is not None:
         raise ValueError('a client key was given without its certificate')
     return context
+
+
+def _out_of_dates(path: str | Path | None) -> str:
+    """What to add to a refused connection where this client's own certificate is outside its
+    dates by this computer's clock, which the analysis service refuses; '' where it is not, or
+    cannot be read."""
+    if path is None:
+        return ''
+    try:
+        from OpenSSL import crypto
+
+        content = Path(path).read_bytes()
+    except (ImportError, OSError):
+        return ''
+    try:
+        held = crypto.load_certificate(crypto.FILETYPE_PEM, content).to_cryptography()
+    except (crypto.Error, ValueError):
+        return ''
+    begins, ends = held.not_valid_before_utc, held.not_valid_after_utc
+    if begins <= dt.datetime.now(dt.UTC) <= ends:
+        return ''
+    return (f'. This client\'s certificate {path} is valid from {begins:%Y-%m-%d} to '
+            f'{ends:%Y-%m-%d}, and the analysis service refuses one outside its dates: make a new '
+            'one and have it installed with `sds-control seat add-client <name> <cert.pem>`')
 
 
 def certificate_sha256(path: str | Path) -> str:
@@ -300,6 +325,8 @@ class Client:
             raise ValueError(f'a TLS context needs a wss:// address, not {url}')
         self.url: str = url
         self.ssl: _ssl.SSLContext | None = ssl
+        #: this client's own certificate, said to be out of its dates where that is why
+        self.cert: str | Path | None = cert
         #: the SHA-256 of the pinned listener certificate, checked after the handshake
         self.pin: str | None = (certificate_sha256(server_cert) if server_cert is not None
                                 else None)
@@ -332,14 +359,15 @@ class Client:
             self._socket = await connect(self.url, ssl=self.ssl, max_size=None,
                                          compression=None, open_timeout=self.open_timeout)
         except (OSError, InvalidHandshake, InvalidURI, TimeoutError) as error:
-            raise ConnectionProblem(f'could not connect to {self.url}: {error}') from error
+            raise ConnectionProblem(f'could not connect to {self.url}: {error}'
+                                    f'{_out_of_dates(self.cert)}') from error
         try:
             self._check_pin()
             try:
                 first = await asyncio.wait_for(self._socket.recv(), self.open_timeout)
             except ConnectionClosed as closed:
                 raise ConnectionProblem(f'{self.url} closed the connection before its hello '
-                                        f'({closed})') from None
+                                        f'({closed}){_out_of_dates(self.cert)}') from None
             except TimeoutError:
                 raise ConnectionProblem(f'{self.url} sent no hello in {self.open_timeout:g} s'
                                         ) from None

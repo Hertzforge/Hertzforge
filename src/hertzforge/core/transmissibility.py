@@ -111,6 +111,7 @@ import numpy as np
 
 from ..units import UNKNOWN
 from .data import TimeHistory, channel_quantities, ordinary_coherence
+from .ranges import low_to_high
 
 #: the random error past which the first-order expression says only
 #: that the estimate is poor. The expression is a small-error result;
@@ -404,7 +405,7 @@ def read_transmissibility(frequency: Any, gxx: Any, gyy: Any, gxy: Any,
     if large.any():
         span = f[large]
         notes.append(f'{int(large.sum())} of {int(defined.sum())} '
-                     f'lines, from {span.min():.4g} to {span.max():.4g} Hz, '
+                     f'lines, from {low_to_high(span.min(), span.max()):.4g} Hz, '
                      f'have a random error over '
                      f'{100.0 * SMALL_ERROR:.0f} %, where its expression '
                      f'says the estimate is poor rather than how poor')

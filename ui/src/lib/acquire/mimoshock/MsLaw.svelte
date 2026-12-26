@@ -53,7 +53,7 @@
 		busy={ms.busy}
 		problems={ms.lawProblems}
 		errors={E}
-		channelLabels={d.controls.map((x) => `Control ${x}`)}
+		channelLabels={d.controls.map((x) => `Control ${ms.names.of(x)}`)}
 		onchoose={(id) => ms.chooseLaw(id)}
 		onimport={(path) => ms.importLaw(path)}
 	>

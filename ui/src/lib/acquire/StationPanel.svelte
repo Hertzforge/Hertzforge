@@ -9,6 +9,7 @@
 	 * it against a fresh scan and says by name why a selection cannot be used. Nothing is opened
 	 * until a run arms.
 	 */
+	import { counted } from '$lib/viz/format';
 	import type { NiDevice } from '$lib/protocol/types';
 	import { dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 	import type { AcquireState } from './store.svelte';
@@ -100,7 +101,7 @@
 			<span class="radio" aria-hidden="true"></span>
 			<span class="body">
 				<span class="name">Simulator {#if sel?.kind === 'sim'}<span class="inuse">In use</span>{/if}</span>
-				<span class="desc">A simulated test setup with resonances near 200 and 550 Hz, on one shared clock{sim ? `, ${sim.inputs} inputs and ${sim.outputs} output` : ''}. Its data is SIM.</span>
+				<span class="desc">A simulated test setup with resonances near 200 and 550 Hz, on one shared clock{sim ? `, ${counted(sim.inputs, 'input')} and ${counted(sim.outputs, 'output')}` : ''}. Its data is SIM.</span>
 			</span>
 		</button>
 		{#if !acq.simulateOnly}

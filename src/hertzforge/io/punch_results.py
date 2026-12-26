@@ -65,6 +65,7 @@ import numpy as np
 
 from .channel_records import clock, say
 from .punch import _COMPONENTS
+from .refusals import words
 from .sniffing import text_head
 from .stated_units import unit_problem
 
@@ -185,7 +186,7 @@ def _blocks(path: str) -> tuple[dict[tuple, dict[tuple[int, float], list[float]]
             try:
                 _refuse_unknown(says, keyed, by, random)
             except ValueError as error:
-                raise ValueError(f'line {number}: {error}') from None
+                raise ValueError(f'line {number}: {words(error)}') from None
             if keyless:
                 left.add(f'{says} with no time or frequency')
                 continue
@@ -314,7 +315,7 @@ def load(path: str | os.PathLike, result: str | None = None,
             try:
                 abscissa, dofs, values, turning = _gathered(held)
             except ValueError as error:
-                raise ValueError(f'the {which}: {error}') from None
+                raise ValueError(f'the {which}: {words(error)}') from None
             tags = [quantity[turned] for turned in turning]
             comment = f'{PREDICTION}: {which} of {base}'
             if by == 'TIME':
@@ -346,7 +347,7 @@ def load(path: str | os.PathLike, result: str | None = None,
                 raise ValueError(f'the {which} is in the file twice, under two headers')
             out[name] = data
     except ValueError as error:
-        raise ValueError(f'{base}: {error}') from None
+        raise ValueError(f'{base}: {words(error)}') from None
     if left:
         notes.append(f'left out {", ".join(sorted(left))}: only the motion of grid points '
                      'is read')

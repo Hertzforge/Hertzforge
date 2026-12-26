@@ -37,6 +37,14 @@ describe('in the desktop app', () => {
 		expect(await chooseFiles('import')).toBeNull();
 	});
 
+	it('names the choice of files apart from the Import Files form it leads to', async () => {
+		const open = vi.fn().mockResolvedValue(null);
+		g.__TAURI__ = { dialog: { open, save: vi.fn() } };
+		await chooseFiles('import');
+		expect(open.mock.calls[0][0].title).toBe('Choose Files to Import');
+		expect(readFileSync(new URL('./FileBar.svelte', import.meta.url), 'utf8')).toContain("import: 'Choose Files to Import'");
+	});
+
 	it('hands over the paths of files dropped on the window, and stops on request', async () => {
 		let handler: ((e: { payload: { type: string; paths?: string[] } }) => void) | null = null;
 		const unlisten = vi.fn();

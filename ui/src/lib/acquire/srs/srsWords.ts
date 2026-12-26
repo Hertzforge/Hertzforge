@@ -10,7 +10,7 @@ import type { SrsLawFaultReason, SrsOutcome, SrsPulseRow, SrsState, SrsTrip } fr
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 import { db, type LevelStatus } from '../words';
-import { nextPulseWords, plannedPulses, pulseNumber, pulseWords, SHOCK_PHASE_WORDS } from '../shock/shockWords';
+import { nextPulseWords, plannedPulses, pulseNumber, pulseWords, SHOCK_PHASE_WORDS, tripPulse } from '../shock/shockWords';
 
 export { nextPulseWords, plannedPulses, pulseNumber, pulseWords };
 
@@ -71,7 +71,7 @@ const AXIS: Record<'accel' | 'velocity' | 'displacement', { label: string; unit:
 /** The trip's facts as labeled values. */
 export function srsTripFacts(trip: SrsTrip): { label: string; value: string }[] {
 	const at = [
-		{ label: 'Pulse', value: trip.pulse > 0 ? String(trip.pulse) : 'Before the first pulse' },
+		{ label: 'Pulse', value: tripPulse(trip) },
 		{ label: 'Level', value: trip.at_level_db === null ? '-' : db(trip.at_level_db) }
 	];
 	const predicted = (p: boolean) => ({ label: 'Found', value: p ? 'On the prediction, before the pulse fired' : 'On the measured pulse' });
@@ -110,6 +110,11 @@ export function worstBandWords(row: Pick<SrsPulseRow, 'worst_err_db' | 'worst_ba
 	return `Worst band ${hz(row.worst_band_hz)}, ${dbAbs(e)} ${e < 0 ? 'low' : 'high'}`;
 }
 
+/** The bands of a pulse outside the alarm band. The service counts one outside the abort band too there alone. */
+export function outsideAlarm(row: Pick<SrsPulseRow, 'alarm_bands' | 'abort_bands'>): number | null {
+	return row.alarm_bands === null ? null : row.alarm_bands + (row.abort_bands ?? 0);
+}
+
 /**
  * The pulse just fired, in words: "Pulse 2 passed", or "Pulse 2: 3 bands outside the alarm band;
  * correcting" while the run goes on.
@@ -120,7 +125,7 @@ export function lastPulseWords(row: SrsPulseRow | null, continuing: boolean): { 
 	if (row.passed === true) return { text: `Pulse ${n} passed: every band within the alarm band`, tone: 'pass' };
 	if (row.passed === null) return { text: `Pulse ${n} fired; not judged`, tone: 'info' };
 	const corr = continuing ? '; correcting' : '';
-	const k = row.alarm_bands ?? 0;
+	const k = outsideAlarm(row) ?? 0;
 	if (k > 0) return { text: `Pulse ${n}: ${k} ${k === 1 ? 'band' : 'bands'} outside the alarm band${corr}`, tone: 'warn' };
 	return { text: `Pulse ${n} did not pass${corr}`, tone: 'warn' };
 }
@@ -132,7 +137,7 @@ export function srsLevelStatus(s: SrsState | null): LevelStatus {
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the pulse exceeds the shaker's ratings", tone: 'warn' };
 		case 'armed':

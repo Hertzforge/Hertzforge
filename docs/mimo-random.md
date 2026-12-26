@@ -242,6 +242,13 @@ Analysis module writes, and the validation and repair apply as for any import, s
 from too few averages, or combined from several records in a way that broke its definiteness, is
 caught before the test.
 
+A reference that came with an opened setup or a seed is held for that setup's controls, by their node and
+direction (by name where a row states neither), in order. If the channel table's controls become others, or
+change their order, the reference is not sent. The tab then lists each control it was given for beside the
+one it would go to. Open the setup or take the seed again, or press **Keep It for These Controls**. An
+imported reference is imported again after such a change. The **Reference Preview** of a held
+reference is drawn when the setup is checked, on the run's own lines, for the first two controls.
+
 ## Identification
 
 Identify at the Start of the Run, or Start From a Stored Model (see "Starting From a Stored Model"
@@ -366,7 +373,7 @@ lines while every band is on its reference.
 How much is too much is a percent of the lines (or bands) judged on the control, those with an
 abort line on either side, 10 % by default, or a fixed count. A percent is rounded up and is at
 least 1, so 10 % is 12 of 120 lines, 3 of 25 bands and 1 of 3. The trip's message gives both
-numbers, as in "Control 2 was outside its abort lines on 13 of 120 lines". Fewer than the count
+numbers, as in "103Z+ was outside its abort lines on 13 of 120 lines", the control by its label. Fewer than the count
 are reported in the alarm. The drive's cap divergence check keeps its own count of 10 lines
 whatever is set here.
 

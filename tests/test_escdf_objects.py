@@ -69,10 +69,14 @@ def _names(project):
 def test_a_project_round_trips_whole(tmp_path):
     project = _project()
     path = tmp_path / 'plate.escdf'
-    with warnings.catch_warnings():
+    with warnings.catch_warnings(record=True) as said:
         warnings.simplefilter('error')
+        warnings.simplefilter('always', ImportNote)
         project.save(path)
         back = hertzforge.Project.open(path)
+    # the one thing the file has no place for is said, and nothing else is
+    (note,) = said
+    assert 'does not hold the data index' in str(note.message)
     assert _names(back) == _names(project), 'the order it held them'
     assert back.name == project.name and back.project_type == project.project_type
     assert back.object_groups == project.object_groups, 'a named group is an activity is a named group'

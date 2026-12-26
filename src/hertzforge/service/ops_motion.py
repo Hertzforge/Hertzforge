@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core.motion_geometry import AGREES, CLEAR, POOR_MISFIT, NotClear, nearest_slide
+from hertzforge.core.ranges import low_to_high
 from hertzforge.drawing.viz.geometry import dof_arrow_solids
 
 from . import views as v
@@ -264,7 +265,7 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
     rows = [v.row('Sensors', f'{len(recovered.sensors)} turned, not placed: {kinds}', None,
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
-            v.row('Band', f'{low:.4g} to {high:.4g} Hz'
+            v.row('Band', f'{low_to_high(low, high):.4g} Hz'
                   + (_between_lines(motion.spacing) if settings['band'] else
                      ', the lowest in which three motions stand '
                      f'{CLEAR:g} times above the fourth and stay the same three'), None, 'info'),
@@ -351,7 +352,7 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
                               else f'{len(recovered.sensors)} placed: {kinds}'), None,
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
-            v.row('Band', f'{low:.4g} to {high:.4g} Hz'
+            v.row('Band', f'{low_to_high(low, high):.4g} Hz'
                   + (_between_lines(motion.spacing) if settings['band'] else
                      ', the lowest the data moves in'
                      if recovered.unclear else ', the lowest in which six motions stand '
@@ -363,8 +364,9 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
     if turned is not None:
         # the directions were read as three translations, in a band of their own
         was_low, was_high = turned.motion.band
-        rows.append(v.row('Directions', f'read as three translations in {was_low:.4g} to '
-                          f'{was_high:.4g} Hz, which leave {100 * turned.misfit:.2f} % of that '
+        rows.append(v.row('Directions', f'read as three translations in '
+                          f'{low_to_high(was_low, was_high):.4g} Hz, which leave '
+                          f'{100 * turned.misfit:.2f} % of that '
                           f'motion unexplained: most are within about '
                           f'{np.degrees(turned.misfit):.1f} degrees', None,
                           'pass' if turned.misfit <= POOR_MISFIT else 'warn'))
@@ -480,7 +482,7 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['keep']:
         with core_refusals():
             added = project.geometry_from_motion(*names, **settings)
-        readings.append(v.row('Created', added, None, 'pass'))
+        readings.append(v.row('Created', added, None, 'info'))
     else:
         readings.append(v.row('Not created', 'Apply adds the geometry' if not turned
                               else 'Apply adds the geometry, of the sensors the known geometry '

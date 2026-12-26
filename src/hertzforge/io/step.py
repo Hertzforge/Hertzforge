@@ -100,6 +100,28 @@ def load(path: str | os.PathLike) -> Geometry:
         tessellates.
     """
     _require_kernel()
+    from .apart import step_parts
+    from .stl import mesh_geometry
+
+    found = step_parts(path)
+    if not found:
+        raise ValueError(f'{path} holds no shapes that tessellate')
+    return mesh_geometry(found, length_unit='m')
+
+
+def warm() -> None:
+    """Load what `parts` needs, which takes longer than most files do."""
+    import OCP.IGESCAFControl
+    import OCP.STEPCAFControl
+    import OCP.XCAFDoc  # noqa: F401
+
+
+def parts(path: str) -> list[tuple[str, np.ndarray]]:
+    """(name, (n, 3, 3) triangle corners in meters) of each top-level shape.
+
+    The kernel is compiled code, and a damaged file can end the process it
+    runs in, so `load` has this run in one of its own (`apart.step_parts`).
+    """
     from OCP.TDataStd import TDataStd_Name
     from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
@@ -111,13 +133,11 @@ def load(path: str | os.PathLike) -> Geometry:
         # the Mac still had 7.9.3, and the reader has to take both)
         from OCP.collections import Sequence_TDF_Label as TDF_LabelSequence
 
-    from .stl import mesh_geometry
-
     document = _document(str(path))
     tool = XCAFDoc_DocumentTool.ShapeTool_s(document.Main())
     labels = TDF_LabelSequence()
     tool.GetFreeShapes(labels)
-    parts: list[tuple[str, np.ndarray]] = []
+    found: list[tuple[str, np.ndarray]] = []
     stem = os.path.splitext(os.path.basename(str(path)))[0]
     for index in range(1, labels.Length() + 1):
         label = labels.Value(index)
@@ -127,7 +147,5 @@ def load(path: str | os.PathLike) -> Geometry:
                                        name_holder) else '')
         corners = shape_triangles(tool.GetShape_s(label))
         if len(corners):
-            parts.append((name or stem, corners))
-    if not parts:
-        raise ValueError(f'{path} holds no shapes that tessellate')
-    return mesh_geometry(parts, length_unit='m')
+            found.append((name or stem, corners))
+    return found

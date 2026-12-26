@@ -73,7 +73,9 @@ from numpy.typing import ArrayLike
 
 from ..units import si_factor
 from .channel_table import ChannelTable
+from .ranges import low_to_high
 from .shapes import ShapeSet, _split_sign
+from .wording import count_of
 
 #: the damping ratio a rigid-body mode with none is given when it is
 #: moved up to the rigid frequency: the highest with no peak there
@@ -156,6 +158,9 @@ class _Written:
         """Write the plant file at `path` and return the SHA-256 of its
         bytes, which `station.select` names the file by."""
         data = json.dumps(self.as_file(), indent=1).encode('utf-8')
+        from ..io.atomic import asked_first
+
+        asked_first(path)
         Path(path).write_bytes(data)
         return hashlib.sha256(data).hexdigest()
 
@@ -247,16 +252,16 @@ class ModalPlant(_Written):
 
     def summary(self) -> str:
         """One line on what the plant holds, for a status line."""
-        said = (f'{len(self.frequency)} modes, {len(self.drives)} drives, '
-                f'{len(self.outputs)} outputs')
+        said = (f'{count_of(len(self.frequency), "mode")}, {count_of(len(self.drives), "drive")}, '
+                f'{count_of(len(self.outputs), "output")}')
         if self.lifted:
-            said += (f'; {self.lifted} mode{"s" * (self.lifted != 1)} '
+            said += (f'; {count_of(self.lifted, "mode")} '
                      f'moved up to {self.frequency.min():.4g} Hz')
         if self.dropped:
-            said += (f'; {self.dropped} mode{"s" * (self.dropped != 1)} '
+            said += (f'; {count_of(self.dropped, "mode")} '
                      'above the maximum frequency left out')
         if self.above:
-            said += (f'; {self.above} mode{"s" * (self.above != 1)} at or above '
+            said += (f'; {count_of(self.above, "mode")} at or above '
                      f'{self.half_rate_hz:g} Hz, half the sample rate, kept for what '
                      f'{"they add" if self.above != 1 else "it adds"} below it')
         if self.softening is not None:
@@ -276,8 +281,8 @@ class ModalPlant(_Written):
             return ''
         soft = self.softening
         low = self.frequency[soft.modes]
-        return (f'{len(soft.modes)} mode{"s" * (len(soft.modes) != 1)} from '
-                f'{low.min():.4g} to {low.max():.4g} Hz soften'
+        return (f'{count_of(len(soft.modes), "mode")} from '
+                f'{low_to_high(low.min(), low.max()):.4g} Hz soften'
                 f'{"s" * (len(soft.modes) == 1)} with level, up to '
                 f'{100.0 * soft.fraction:.3g} % lower, about half of that at the '
                 "specification's full level")
@@ -394,8 +399,9 @@ class FrfPlant(_Written):
 
     def summary(self) -> str:
         """One line on what the plant holds, for a status line."""
-        said = (f'{len(self.matrix)} lines to {self.last_hz:.6g} Hz, {len(self.drives)} '
-                f'drives, {len(self.outputs)} outputs')
+        said = (f'{count_of(len(self.matrix), "line")} to {self.last_hz:.6g} Hz, '
+                f'{len(self.drives)} '
+                f'drives, {count_of(len(self.outputs), "output")}')
         if self.first_line:
             said += f'; no response below {self.first_line * self.df_hz:.6g} Hz'
         units = ', '.join(dict.fromkeys(row.unit for row in self.outputs))
@@ -730,7 +736,7 @@ def _per_drive(force_per_volt: float | Sequence[float], drives: int) -> np.ndarr
     values = np.atleast_1d(np.asarray(force_per_volt, dtype=float))
     if values.ndim != 1 or len(values) not in (1, drives):
         raise ValueError(f'force per volt is one value or one for each of the '
-                         f'{drives} drives, in table order; {values.size} were given')
+                         f'{count_of(drives, "drive")}, in table order; {values.size} were given')
     if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
         raise ValueError('force per volt is a positive number for every drive')
     return np.broadcast_to(values, (drives,)).astype(float)
@@ -1185,7 +1191,7 @@ def frf_plant(frf: Any, table: ChannelTable, *,
     held = []
     for i in wanted:
         if not 0 <= i < frf.num_records:
-            raise ValueError(f'the FRFs have {frf.num_records} records; there is no '
+            raise ValueError(f'the FRFs have {count_of(frf.num_records, "record")}; there is no '
                              f'record {i + 1}')
         if frf.ordinate_dim[i] == UNKNOWN:
             raise ValueError(f'{said(i)} has no declared units, so its scale is not '

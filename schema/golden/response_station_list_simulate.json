@@ -90,42 +90,50 @@
       {
        "name": "twr-linear-4x4",
        "inputs": 4,
-       "drives": 4
+       "drives": 4,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-softening-4x4-mild",
        "inputs": 4,
-       "drives": 4
+       "drives": 4,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-softening-4x4-moderate",
        "inputs": 4,
-       "drives": 4
+       "drives": 4,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-tall-6x3",
        "inputs": 6,
-       "drives": 3
+       "drives": 3,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-wide-3x6",
        "inputs": 3,
-       "drives": 6
+       "drives": 6,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-base-article-5x4",
        "inputs": 5,
-       "drives": 4
+       "drives": 4,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-near-singular-4x4",
        "inputs": 4,
-       "drives": 4
+       "drives": 4,
+       "rate_hz": 8192.0
       },
       {
        "name": "twr-linear-24x12",
        "inputs": 24,
-       "drives": 12
+       "drives": 12,
+       "rate_hz": 8192.0
       }
      ]
     }

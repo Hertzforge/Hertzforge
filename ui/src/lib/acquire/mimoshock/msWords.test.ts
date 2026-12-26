@@ -4,9 +4,9 @@
  * with its half step and a halved step, and the hold before the first pulse.
  */
 import { describe, expect, it } from 'vitest';
-import type { MimoShockControlVerdict, MimoShockEnd, MimoShockPulseRow } from '$lib/protocol/mimoShock';
+import type { MimoShockControlVerdict, MimoShockEnd, MimoShockPulseRow, MimoShockReview } from '$lib/protocol/mimoShock';
 import { verdictGrid } from './msGrid';
-import { abortLineOf, endWords, ladderRungs, lastPulseWords, needsAcknowledgement, reasonsWords, rungWord, scaledCrossings, scaledCrossingWords, otherWarnings, signedDb, spreadWarning, stepNoteWords } from './msWords';
+import { abortLineOf, driveNeeds, endWords, floorNote, errorSaid, ladderRungs, lastPulseWords, needsAcknowledgement, reasonsWords, rungWord, scaledCrossings, scaledCrossingWords, otherWarnings, signedDb, spreadWarning, stepNoteWords } from './msWords';
 
 function control(channel: number, over: number, reasons: MimoShockControlVerdict['reasons'] = [], scaled = -2): MimoShockControlVerdict {
 	return {
@@ -45,6 +45,16 @@ describe('the verdict grid', () => {
 });
 
 describe('the words', () => {
+	it('tells a control out of its SRS tolerance by the limit it passed, on the side it passed it', () => {
+		const srs = (over: number, worst: number) => ({ ...control(3, over, ['tolerance']), srs: { worst_err_db: worst, worst_band_hz: 630, bands: 80, passed_bands: 70 } });
+		expect(errorSaid(srs(1.5, -4.2), [-1.5, 3])).toEqual({ value: '-4.2 dB', said: 'Under the -1.5 dB limit at 630 Hz' });
+		expect(errorSaid(srs(3.6, 3.6), [-1.5, 3])).toEqual({ value: '+3.6 dB', said: 'Over the +3.0 dB limit at 630 Hz' });
+		// the farthest band is over, and allowed: the low one is known to be out, not by how much
+		expect(errorSaid(srs(2.5, 2.5), [-1.5, 3])).toEqual({ value: 'Below -1.5 dB', said: 'Under the -1.5 dB limit' });
+		expect(errorSaid(control(1, 1.6, ['tolerance']), null)).toEqual({ value: '+1.6 dB', said: 'Over-test' });
+		expect(verdictGrid([pulse(0, -12, [srs(1.5, -4.2)])], [3], 24, [-1.5, 3]).cells[0][0]?.label).toBe('Control 3, pulse 1: fail (Tolerance), -4.2 dB, under the -1.5 dB limit at 630 Hz');
+	});
+
 	it('signs an error, over-test positive', () => {
 		expect([signedDb(1.25), signedDb(-0.4), signedDb(-0.01), signedDb(null)]).toEqual(['+1.3 dB', '-0.4 dB', '0.0 dB', '-']);
 		expect(reasonsWords(['tolerance', 'timing', 'duration'])).toBe('Tolerance, timing and duration');
@@ -61,6 +71,31 @@ describe('the words', () => {
 	it('warns when the arrivals spread past the window', () => {
 		expect(spreadWarning(pulse(0, -6, [control(1, 0)], { arrival_spread_s: 0.003 }), 0.002)).toBe("The controls' arrivals spread over 3 ms, past the 2 ms window.");
 		expect(spreadWarning(pulse(0, -6, [control(1, 0)], { arrival_spread_s: 0.001 }), 0.002)).toBeNull();
+	});
+
+	it('names the drive, the control or the limit that ended the run, with both figures', () => {
+		const end = (reason: string, message: string): MimoShockEnd => ({ outcome: 'aborted', reason, message, at_s: 20, level_db: -3, pulse: 6 });
+		expect(endWords(end('drive_abort', 'drive 7 would play 9.503 V, over its abort of 9.5 V'))).toBe('Drive 7 would have played 9.503 V, over its abort voltage of 9.5 V, so the pulse was not fired. At pulse 7, -3.0 dB.');
+		expect(endWords(end('drive_abort', 'words without figures'))).toBe('A drive went over its abort voltage. At pulse 7, -3.0 dB.');
+		expect(endWords(end('limit_abort', 'limit 9 measured 12.300, over its abort of 10'))).toBe('A limit channel went over its abort peak: limit 9 measured 12.300, over its abort of 10. At pulse 7, -3.0 dB.');
+		expect(endWords(end('control_abort_scaled', 'control 2 measured 7.10 dB over its target\'s peak at -3 dB; its abort line scaled to the level is 6.00 dB'))).toMatch(/scaled aborts were on: control 2 measured 7\.10 dB/);
+	});
+
+	it('says before the run which drive full level is predicted to take past its ceiling, and to its abort', () => {
+		const review = (drives?: MimoShockReview['drives']) => ({ controls: [], hold: null, acknowledged: null, ...(drives ? { drives } : {}) }) as MimoShockReview;
+		expect(driveNeeds(review([{ channel: 5, full_vpk: 3, ceiling_vpk: 9, abort_vpk: 9.5 }]))).toEqual([]);
+		expect(driveNeeds(review([{ channel: 7, full_vpk: 9.2, ceiling_vpk: 9, abort_vpk: 9.5 }, { channel: 8, full_vpk: 12.13, ceiling_vpk: 9, abort_vpk: 9.5 }]))).toEqual([
+			'Full level is predicted to need 9.2 V on drive 7, over its ceiling of 9 V: the drive would be scaled down and the pulse fall short.',
+			'Full level is predicted to need 12.13 V on drive 8, over its abort voltage of 9.5 V: the run would end before full level.'
+		]);
+		expect(driveNeeds(review()), 'a service that sends no prediction').toEqual([]);
+	});
+
+	it('says why a control can have all its energy and still be outside its tolerance', () => {
+		const of = (reachable: number, reachable_ok: boolean) => floorNote({ controls: [{ channel: 1, reachable, floor_db: 4.23, reachable_ok, predicted_peak_ratio: null }], hold: null, acknowledged: null } as MimoShockReview);
+		expect(of(1, false)).toMatch(/energy.*whole pulse.*tolerance.*each frequency/);
+		expect(of(1, true)).toBeNull();
+		expect(of(0.6, false)).toBeNull();
 	});
 
 	it("says why the run ended, in plain words, for each of the engine's reasons", () => {

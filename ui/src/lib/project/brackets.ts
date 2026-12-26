@@ -18,6 +18,8 @@ export interface Span {
 	color: string;
 	bold: boolean;
 	name: string;
+	/** What the group is, in words, over its first row: the bracket's color says it to nobody who cannot tell it from the next. */
+	words: string;
 	/** 0 or 1: which of the two gutter columns the bracket runs in; neighbors alternate. */
 	column: number;
 }
@@ -26,6 +28,14 @@ export interface Span {
 function groupColors(links: NonNullable<ProjectSummary['links']>): string[] {
 	let others = 0;
 	return links.map((group) => (group.role === 'Basis' ? BASIS_COLOR : CURVE_COLORS[1 + (others++ % (CURVE_COLORS.length - 1))]));
+}
+
+/** A group in words: its name, that it is the Basis, or what it is linked with, and how many objects it holds. */
+export function groupWords(name: string, basis: boolean, rows: string[]): string {
+	const what = [basis ? 'Basis' : '', name].filter(Boolean).join(': ');
+	// the shortest name says it best: what was made from an object carries its name and more
+	const short = rows.reduce((a, b) => (b.length < a.length ? b : a));
+	return `${what || `Linked with ${short}`}, ${rows.length} objects`;
 }
 
 /**
@@ -43,7 +53,7 @@ export function spans(links: ProjectSummary['links'] | undefined, order: string[
 		const color = colors[k];
 		const rows = order.filter((name) => group.members.includes(name));
 		if (rows.length < 2) continue;
-		out.push({ rows, color, bold: basis, name: group.name, column: 0 });
+		out.push({ rows, color, bold: basis, name: group.name, words: groupWords(group.name, basis, rows), column: 0 });
 	}
 	out.sort((a, b) => order.indexOf(a.rows[0]) - order.indexOf(b.rows[0]));
 	out.forEach((span, k) => (span.column = k % 2));

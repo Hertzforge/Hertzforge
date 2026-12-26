@@ -63,6 +63,8 @@ from typing import Any
 
 import numpy as np
 
+from .ranges import low_to_high
+
 #: the fewest lines across the half-power width that a reading is
 #: trusted at without a warning. Measured on a one-mass accelerance and
 #: transmissibility at Q 20 and Q 50, over twenty placements of the
@@ -185,7 +187,7 @@ class HalfPower:
         assert self.low is not None and self.high is not None
         assert self.width is not None and self.lines is not None
         return (f'Q {_figures(self.q, 3)} at {where}, half-power '
-                f'{_figures(self.low, 4)} to {_figures(self.high, 4)} Hz '
+                f'{low_to_high(_figures(self.low, 4), _figures(self.high, 4))} Hz '
                 f'({_figures(self.width, 3)} Hz, {_lines(self.lines)} '
                 'lines)')
 

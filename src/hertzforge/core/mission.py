@@ -101,11 +101,11 @@ through `fatigue.TimeCompression`. The exponent is written two ways
 (`CONVENTIONS`), t2 being service time and t1 test time:
 
 - `'rms_exponent'`: t2 / t1 = (S1 / S2)^m on the rms, which is
-  (W1 / W2)^(m / 2) on the ASD. The usual 7.5 for random is this m.
-- `'asd_exponent'`: t2 / t1 = (W1 / W2)^n on the ASD itself, n = m / 2.
+  (W1 / W2)^(m / 2) on the PSD. The usual 7.5 for random is this m.
+- `'asd_exponent'`: t2 / t1 = (W1 / W2)^n on the PSD itself, n = m / 2.
   The same trade is 3.75 here.
 
-A level over 2 on the rms, which is 4 on the ASD, is refused without an
+A level over 2 on the rms, which is 4 on the PSD, is refused without an
 acceptance, and the notes then give the level and the name. The same
 caps hold for `synthesize`, on the spectrum it writes. A spectrum made
 by either carries what it stands for (`Event.service`), so one that is
@@ -152,7 +152,6 @@ the compression rule are set out in `core.fatigue`.
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -165,6 +164,7 @@ from numpy.typing import ArrayLike
 from . import fatigue
 from .breakpoints import running_rms
 from .compliance import log_interpolate, record_at
+from .decibels import checked_db, db_ratio
 from .fatigue import (
     CAP,
     DENSITY,
@@ -178,10 +178,14 @@ from .fatigue import (
     psd_spectra,
     spectrum_refusal,
 )
+from .field_limit import SAME_LEVEL_DB
 from .kurtosis import channel_kurtosis
+from .person_name import named
+from .ranges import digits, hertz, lasting
 from .specify_findings import SpecifyFinding
 from .srs import damping_for
 from .time_statistics import KURTOSIS_BAND
+from .wording import count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .averaging import Averaging
@@ -201,8 +205,33 @@ FORMS = ('closed_form', 'damage_index')
 #: number is the power of
 CONVENTIONS = {
     'rms_exponent': 'the power of the rms ratio that gives the time ratio',
-    'asd_exponent': 'the power of the ASD ratio that gives the time ratio',
+    'asd_exponent': 'the power of the PSD ratio that gives the time ratio',
 }
+
+#: how near its level of rest a pulse's record is for at least half its length,
+#: as a share of its largest excursion from it. A Gaussian record is that near
+#: its mean for a sixth of its length, a sine for a thirtieth. This project's own.
+AT_REST = 0.05
+
+#: how far a record's mean is from its median, as a share of its largest
+#: excursion, before the mean is taken to be partly a pulse's: less moves no peak
+#: by a tenth of a percent. This project's own.
+OFF_MEDIAN = 0.001
+
+#: the shortest stretch at either end of a record, as a share of it, that is
+#: read as the quiet before or after a pulse. The flank of a half sine that
+#: fills its record is as near its end for 3 percent of it. This project's own.
+QUIET_END = 0.05
+
+#: how many times steady vibration crosses its mean at the least, going a tenth
+#: of the record's range to either side of it: five cycles. A record of fewer is
+#: read as a pulse. This project's own.
+STEADY_CROSSINGS = 10
+
+#: the share of a pulse's largest response still there in the last cycle of its
+#: record above which the ringing is said to be cut off. The damage left out goes
+#: as this share to the power b, under a percent at b = 4. This project's own.
+STILL_RINGING = 0.25
 
 #: the kurtosis above which an event is held out of a Gaussian test. No
 #: published source sets it: it is this project's own, the top of the
@@ -219,7 +248,7 @@ KURTOSIS_CEILING = 6.0
 #: what an event can be marked for instead of a Gaussian test
 ROUTES = ('replication', 'kurtosis_control')
 
-#: how far under its damage target, as decibels of level on the ASD, a
+#: how far under its damage target, as decibels of level on the PSD, a
 #: synthesized test is before its notes say so. This project's own: the
 #: closed form of a smooth spectrum comes back within it.
 LEVEL_TOLERANCE_DB = 0.25
@@ -246,8 +275,10 @@ class Acceptance:
     reason: str = ''
 
     def __post_init__(self) -> None:
-        if not (isinstance(self.by, str) and self.by.strip()):
-            raise ValueError('an acceptance names the person who accepted')
+        missing = 'an acceptance names the person who accepted'
+        if not isinstance(self.by, str):
+            raise ValueError(missing)  # noqa: TRY004
+        named(self.by, missing)
 
 
 def _accepted(acceptance: Any) -> Acceptance | None:
@@ -315,7 +346,7 @@ def _carried(made: Psd, asd: Psd) -> Psd:
 def _over_service(asd: Psd, service: Sequence[Service], frequency: np.ndarray
                   ) -> tuple[float, float, float, float]:
     """A test's level over the highest service level it stands for: the
-    largest ratio on the ASD at `frequency`, where it is, the service
+    largest ratio on the PSD at `frequency`, where it is, the service
     level there, and the ratio on the overall rms over the test's own
     band, against the loudest one event. The first is infinite where
     service has no level."""
@@ -335,6 +366,18 @@ def _over_service(asd: Psd, service: Sequence[Service], frequency: np.ndarray
     return float(ratio[at]), float(f[at]), float(highest[at]), rms
 
 
+def over_service(asd: Psd) -> tuple[float, float, float, float] | None:
+    """How far a spectrum written here is over the service it stands for, at
+    every line or breakpoint of its own: the largest ratio on the PSD
+    (infinite where service has no level), the frequency it is at, the
+    service level there, and the ratio on the overall rms against the
+    loudest event. None for a spectrum that is service itself."""
+    service = _stands_for(asd)
+    if not service:
+        return None
+    return _over_service(asd, service, np.asarray(asd.abscissa, dtype=float))
+
+
 def _judged(ratio: float, rms: float, where: str,
             acceptance: Acceptance | None, instead: str = '') -> str | None:
     """What the notes say of a test over the caps that somebody accepted,
@@ -344,7 +387,7 @@ def _judged(ratio: float, rms: float, where: str,
     if (ratio <= CAP['asd'] * (1.0 + 1e-9)
             and rms <= CAP['rms'] * (1.0 + 1e-9)):
         return None
-    said = (f'{rms:.3g} on the rms ({ratio:.3g} on the ASD, '
+    said = (f'{rms:.3g} on the rms ({ratio:.3g} on the PSD, '
             f'{10.0 * math.log10(ratio):.2f} dB{where}) is over the caps of '
             f'{CAP["rms"]:g} and {CAP["asd"]:g}')
     if acceptance is None:
@@ -386,6 +429,9 @@ class Event:
     #: one of `ROUTES` when the event is to be replicated or run under
     #: kurtosis control, whatever its kurtosis
     route: str | None = None
+    #: the level its time history rests at, SI, where it is stated; read from
+    #: the record when None
+    rest: float | None = None
 
     def __post_init__(self) -> None:
         from .data import Psd, TimeHistory
@@ -411,6 +457,11 @@ class Event:
                            'nothing; give the event its spectrum instead')
         else:
             refused = 'an event holds a PSD or a time history'
+        if refused is None and self.rest is not None:
+            if not isinstance(self.data, TimeHistory):
+                refused = 'a spectrum has no level it rests at'
+            elif not math.isfinite(self.rest):
+                refused = 'the level it rests at is a finite number'
         if refused is not None:
             raise ValueError(f'{said}: {refused}')
         if self.duration is not None or not self.is_history:
@@ -568,6 +619,8 @@ class EventReading:
     held: str | None = None
     #: who accepted folding it in, where that was needed
     acceptance: Acceptance | None = None
+    #: the level taken off a time history; None for a spectrum
+    rest: Rest | None = None
 
 
 @dataclass(frozen=True)
@@ -640,6 +693,12 @@ class MissionSpectra:
         return source_of(each.event.data.source for each in self.events)
 
     @property
+    def findings(self) -> tuple[SpecifyFinding, ...]:
+        """What the records of the events folded in leave out of their damage:
+        a pulse's level of rest that could not be found, and ringing cut off."""
+        return tuple(found for each in self.folded for found in _record_findings(each))
+
+    @property
     def notes(self) -> tuple[str, ...]:
         """What the reader should know of each event, named."""
         said = []
@@ -694,6 +753,110 @@ def _kurtosis_of(event: Event) -> float | None:
     return value
 
 
+@dataclass(frozen=True)
+class Rest:
+    """What is taken off a time history before its response is read."""
+
+    #: the level, SI; None for steady vibration, which is leveled to its mean
+    level: float | None = None
+    #: whether the record is read as a pulse
+    pulse: bool = False
+    #: for a pulse whose level of rest the record does not show, the share of its
+    #: peak that taking its mean off may cost; None where nothing was assumed
+    low_by: float | None = None
+
+
+def _quiet_end(values: np.ndarray) -> float | None:
+    """The level of the longer of the two stretches at the ends of a record that
+    stay within `AT_REST` of its range of their first, or last, sample; None
+    when neither is `QUIET_END` of the record long."""
+    near = AT_REST * float(np.ptp(values))
+    best = values[:0]
+    for run in (values, values[::-1]):
+        away = np.abs(run - run[0]) > near
+        length = int(np.argmax(away)) if away.any() else run.size
+        if length > best.size:
+            best = run[:length]
+    return float(np.median(best)) if best.size >= QUIET_END * values.size else None
+
+
+def _crossings(values: np.ndarray) -> int:
+    """How often a record crosses its mean, going a tenth of its range past it."""
+    away, past = values - values.mean(), 0.1 * float(np.ptp(values))
+    sides = np.sign(away[np.abs(away) > past])
+    return int(np.count_nonzero(np.diff(sides)))
+
+
+def rest_of(event: Event) -> Rest:
+    """The level a time history event rests at, and how it was found.
+
+    A pulse has a mean of its own, the larger the shorter the record, and
+    taking it off as a sensor's offset would lower the pulse. In turn:
+
+    1. the level stated with the event;
+    2. for a record at rest for half its length, its median, or its mean where
+       the two are one, as for a burst of noise;
+    3. the level of the longer quiet stretch at its start or its end;
+    4. for a record more peaked than a Gaussian test stands for, as a pulse over
+       a noisy floor is, its median, where the mean is off it;
+    5. for one that crosses its mean too seldom to be vibration, a pulse with no
+       quiet about it: nothing shows the level, the mean is taken off, and
+       `Rest.low_by` says what that may cost;
+    6. for any other, steady vibration: its mean.
+    """
+    if event.rest is not None:
+        return Rest(float(event.rest), True)
+    values = np.asarray(event.data.ordinate[event.record], dtype=float)
+    mean, middle = float(values.mean()), float(np.median(values))
+    away = np.abs(values - middle)
+    peak = float(away.max())
+    off = abs(mean - middle) > OFF_MEDIAN * peak
+    if np.mean(away <= AT_REST * peak) >= 0.5:
+        return Rest(middle, True) if off else Rest()
+    quiet = _quiet_end(values)
+    if quiet is not None:
+        return Rest(quiet, True)
+    kurtosis = _kurtosis_of(event)
+    assert kurtosis is not None
+    if off and kurtosis > KURTOSIS_THRESHOLD:
+        return Rest(middle, True)
+    if _crossings(values) >= STEADY_CROSSINGS:
+        return Rest()
+    # the end the peak stands highest over is the lowest it can have started from
+    ends = [(float(np.max(np.abs(values - end))), float(end)) for end in values[[0, -1]]]
+    height, end = max(ends)
+    return Rest(None, True, abs(mean - end) / height)
+
+
+def _record_findings(reading: EventReading) -> list[SpecifyFinding]:
+    """What a pulse's record leaves out of its reading: a level of rest it does
+    not show, and ringing that goes on past its end."""
+    rest, name, out = reading.rest, reading.event.name, []
+    if rest is None or not rest.pulse:
+        return out
+    if rest.low_by is not None:
+        out.append(SpecifyFinding.of(
+            'rest_level_not_found', record_name=name,
+            effect='No part of its start or end is quiet. Its mean was taken for the '
+                   'level it rests at, so the peak may read up to about '
+                   f'{100.0 * rest.low_by:.2g} percent low, and the damage lower still. '
+                   'State the level it rests at, or give a record with quiet before or '
+                   'after the pulse.',
+            details={'low_by': rest.low_by}, facts={'low_by': rest.low_by}))
+    ringing = reading.spectra.at_end
+    if ringing is not None and np.any(ringing > STILL_RINGING):
+        at = reading.spectra.frequency[ringing > STILL_RINGING]
+        out.append(SpecifyFinding.of(
+            'ends_while_ringing', record_name=name, bands=((float(at.min()), float(at.max())),),
+            measured=100.0 * float(ringing.max()), unit='%',
+            measure='of the peak response left at the end of the record',
+            limit=100.0 * STILL_RINGING,
+            effect='The damage counted is a lower bound. A record that runs on until '
+                   'the ringing has died away counts it all.',
+            details={'natural_frequencies': int(at.size)}))
+    return out
+
+
 def held_reason(event: Event, *,
                 kurtosis_threshold: float = KURTOSIS_THRESHOLD) -> str | None:
     """Why `event` does not belong in a Gaussian test, in words, or None:
@@ -717,7 +880,7 @@ def _read(event: Event, fn: np.ndarray, b: float, q: float,
         if event.is_history:
             spectra = history_spectra(
                 event.data, event.record, b=b, q=q, duration=event.exposure,
-                frequencies=fn, progress=progress)
+                frequencies=fn, rest=rest_of(event).level, progress=progress)
             return spectra, _index_of(spectra.fds, fn, b)
         spectra = psd_spectra(
             event.data, event.record, b=b, q=q, duration=event.exposure,
@@ -801,7 +964,8 @@ def mission_spectra(profile: Profile, *, b: float, q: float,
             held = None
         spectra, index = _read(event, fn, b, q, progress)
         readings.append(EventReading(event, spectra, index,
-                                     _kurtosis_of(event), held, acceptance))
+                                     _kurtosis_of(event), held, acceptance,
+                                     rest_of(event) if event.is_history else None))
     folded = [each for each in readings if each.held is None]
     return MissionSpectra(
         profile=profile, frequency=fn, b=b, q=q, proxy=proxy,
@@ -839,7 +1003,7 @@ class ClosedFormGap:
 
     @property
     def level_db(self) -> np.ndarray:
-        """The same as a change of level on the ASD: 2 / b of it."""
+        """The same as a change of level on the PSD: 2 / b of it."""
         return self.damage_db * 2.0 / self.counted.b
 
     @property
@@ -864,22 +1028,31 @@ def closed_form_gap(event: Event, *, b: float, q: float,
     """How far the Gaussian closed form is from the rainflow count of an
     event given as a time history.
 
-    The record, leveled to its mean as the count levels it, is averaged
+    The record, leveled as the count levels it, is averaged
     into a spectrum with `averaging` (its own settings when omitted) and
     both are read over the event's exposure. Lines wider than a
     resonator's band fn / Q smear a peak in the spectrum, and that
     difference is then the averaging's and not the event's; give frames
     long enough for the lowest natural frequency.
     """
+    from .data import TimeHistory
+
     if not event.is_history:
         raise ValueError(f'event {event.name!r} is a spectrum; the two '
                          'readings are compared on a time history')
     fn = np.unique(np.atleast_1d(np.asarray(frequencies, dtype=float)))
     counted, _index = _read(event, fn, b, q, None)
-    leveled = copy.copy(event.data)
-    leveled.ordinate = (event.data.ordinate
-                        - event.data.ordinate.mean(axis=1, keepdims=True))
-    closed = psd_spectra(leveled.compute_psds(averaging), event.record, b=b,
+    # the event's own record alone: a spectrum of them all has a row to a
+    # channel, and two records of one name would be averaged into one
+    data, k = event.data, event.record
+    rest = rest_of(event).level
+    leveled = TimeHistory(
+        data.abscissa,
+        data.ordinate[[k]] - (data.ordinate[k].mean() if rest is None else rest),
+        **{key: None if held is None else [held[k]]
+           for key, held in data.record_fields().items()})
+    leveled.averaging = data.averaging
+    closed = psd_spectra(leveled.compute_psds(averaging), 0, b=b,
                          q=q, duration=event.exposure, frequencies=fn)
     kurtosis = _kurtosis_of(event)
     assert kurtosis is not None
@@ -987,7 +1160,7 @@ def response_finding(price: ResponsePrice, allowed_db: float
     name = price.event[price.at]
     unscaled = '' if name not in price.recorded else (
         f' The highest there is the peak of {name}, read from '
-        f'{price.recorded[name]:.4g} s of record and not scaled to the time '
+        f'{lasting(price.recorded[name])} of record and not scaled to the time '
         'it stands for, so some of the excess can be the short record.')
     return SpecifyFinding.of(
         'extreme_response_over_service',
@@ -996,8 +1169,10 @@ def response_finding(price: ResponsePrice, allowed_db: float
         measure='over the highest response in service', limit=allowed,
         effect=(
             f'The test reaches a response {price.largest_db:.2f} dB above the '
-            f'highest in service at {price.largest_frequency:.4g} Hz, so it '
+            f'highest in service at {hertz(price.largest_frequency)}, so it '
             'can fail the structure in a way service would not.' + unscaled),
+        facts={'at_hz': price.largest_frequency, 'event': name,
+               'read_from_s': price.recorded.get(name)},
         details={'frequency': price.largest_frequency,
                  'count': int(over.sum()), 'of': int(excess.size),
                  'event': name})
@@ -1072,7 +1247,7 @@ def _between(mission: MissionSpectra) -> np.ndarray:
 
 
 def _level_db(got: np.ndarray, wanted: np.ndarray, b: float) -> np.ndarray:
-    """A damage over the one wanted, as decibels of level on the ASD."""
+    """A damage over the one wanted, as decibels of level on the PSD."""
     with np.errstate(divide='ignore', invalid='ignore'):
         return 20.0 / b * np.log10(got / wanted)
 
@@ -1101,7 +1276,7 @@ class SynthesizedTest:
     test: ResponseSpectra
     price: ResponsePrice
     #: how far `extended` is from the target at each natural frequency, as
-    #: decibels of level on the ASD
+    #: decibels of level on the PSD
     extended_error_db: np.ndarray
     #: the most that the last octave of the reach changes that, dB: an
     #: estimate of what stopping there still leaves out
@@ -1110,7 +1285,11 @@ class SynthesizedTest:
     between_frequency: np.ndarray
     #: how far `extended` is from the mission's damage at each, dB of level
     between_error_db: np.ndarray
-    #: the test over the highest service ASD, the largest at any of its
+    #: how far the mission's own damage stands there over the straight line,
+    #: on log axes, between the natural frequencies on either side, dB of
+    #: level: what closer natural frequencies would show
+    between_rise_db: np.ndarray
+    #: the test over the highest service PSD, the largest at any of its
     #: breakpoints; infinite where service has no level
     asd_ratio: float
     #: its overall rms over that of the loudest event, over its own band
@@ -1131,7 +1310,7 @@ class SynthesizedTest:
 
     @property
     def level_error_db(self) -> np.ndarray:
-        """The same as a change of level on the ASD: 2 / b of it."""
+        """The same as a change of level on the PSD: 2 / b of it."""
         return self.damage_error_db * 2.0 / self.mission.b
 
 
@@ -1149,7 +1328,7 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     that falls between. Every shortfall over `LEVEL_TOLERANCE_DB` is in
     the notes.
 
-    The test is held to the caps of the simple rule, 4 on the ASD at each
+    The test is held to the caps of the simple rule, 4 on the PSD at each
     of its breakpoints and 2 on the overall rms, over the highest service
     level of the events folded in, as they were before any compression. A
     time history's level is that of the steady spectrum doing its damage
@@ -1211,15 +1390,15 @@ def synthesize(mission: MissionSpectra, duration: float, *,
                          'spectrum needs two breakpoints')
     notes = []
     if not some.all():
-        notes.append(f'{int((~some).sum())} natural frequencies hold no '
-                     'density in any event and are left out of the spectrum')
+        notes.append(f'{count_of(int((~some).sum()), "natural frequency", "natural frequencies", "hold")} no '
+                     'density in any event and left out of the spectrum')
     if mission.held_out:
         notes.append('held out of the damage: ' + ', '.join(
             each.event.name for each in mission.held_out))
     notes += mission.kurtosis_notes
     at = _dof(mission.folded) if dof is None else dof
     first = mission.folded[0].event
-    comment = (f'damage of {len(mission.folded)} events in {seconds:g} s, '
+    comment = (f'damage of {count_of(len(mission.folded), "event")} in {lasting(seconds)}, '
                f'b = {b:g}, Q = {q:g}, {form}')
 
     def written(frequency: np.ndarray, level: np.ndarray, said: str
@@ -1258,14 +1437,14 @@ def synthesize(mission: MissionSpectra, duration: float, *,
             each.event.data.source, None)
         service += (Service(each.event.name, each.event.exposure, own),)
     ratio, where, level, rms = _over_service(asd, service, fn[some])
-    over = _judged(ratio, rms, (f' at {where:.4g} Hz' if level > 0.0 else
-                                f', with no service level at {where:.4g} Hz'),
+    over = _judged(ratio, rms, (f' at {hertz(where)}' if level > 0.0 else
+                                f', with no service level at {hertz(where)}'),
                    acceptance)
     if over is not None:
         notes.append(over)
     below = 20.0 * math.log10(rms)
     longer = seconds > mission.duration * (1.0 + 1e-9)
-    if below < -LEVEL_TOLERANCE_DB or (longer and below < 0.0):
+    if below < -LEVEL_TOLERANCE_DB or (longer and below < -SAME_LEVEL_DB):
         notes.append(_quieter(-below, seconds, mission.duration))
     asd.stands_for = service
     asd.margins = tuple(dict.fromkeys(
@@ -1277,7 +1456,7 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     whole = whole[order]
     extended = written(whole, beyond,
                        f'{comment}, carried on past {fn[0]:g} and '
-                       f'{fn[-1]:g} Hz')
+                       f'{hertz(fn[-1])}')
     _carried(extended, asd)
     out = _apart(extended.abscissa, fn)
     if out.size:
@@ -1286,9 +1465,9 @@ def synthesize(mission: MissionSpectra, duration: float, *,
         if beyond_ratio > CAP['asd'] * (1.0 + 1e-9):
             notes.append(
                 'carried on past the band the test has '
-                + (f'{beyond_ratio:.3g} times the service ASD' if level > 0.0
+                + (f'{beyond_ratio:.3g} times the service PSD' if level > 0.0
                    else 'a level where service has none') +
-                f' at {where:.4g} Hz')
+                f' at {hertz(where)}')
     checked = np.concatenate([fn, between])
     target = np.concatenate([mission.fds, more_fds[
         np.searchsorted(more, between)]]) * factor
@@ -1297,6 +1476,9 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     got[order] = psd_spectra(extended, b=b, q=q, duration=seconds,
                              frequencies=checked[order]).fds
     errors = _level_db(got, target, b)
+    # what the mission has there that its natural frequencies do not show
+    rise = _level_db(target[fn.size:], factor * log_interpolate(
+        between, fn, mission.fds), b)
     near = 2.0 ** min(REACH_OCTAVES) * (1.0 + 1e-9)
     close = (whole >= fn[0] / near) & (whole <= fn[-1] * near)
     shorter = psd_spectra(written(whole[close], beyond[close], comment), b=b,
@@ -1304,8 +1486,8 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     edge = float(np.nanmax(np.abs(
         _level_db(shorter.fds, target[:fn.size], b) - errors[:fn.size])))
     notes += _shortfalls(fn, _level_db(test.fds, target[:fn.size], b),
-                         errors[:fn.size], between, errors[fn.size:],
-                         extended, edge, stopped)
+                         errors[:fn.size], between, errors[fn.size:], rise,
+                         mission, extended, edge, stopped)
     return SynthesizedTest(
         asd=asd, extended=extended, mission=mission, form=form,
         duration=seconds, user_damage_factor=factor,
@@ -1313,22 +1495,50 @@ def synthesize(mission: MissionSpectra, duration: float, *,
         price=response_price(mission, test),
         extended_error_db=errors[:fn.size], edge_error_db=edge,
         between_frequency=between, between_error_db=errors[fn.size:],
+        between_rise_db=rise,
         asd_ratio=ratio, rms_ratio=rms,
         acceptance=None if over is None else acceptance, notes=tuple(notes))
+
+
+def closer_helps(error: np.ndarray, rise: np.ndarray) -> bool:
+    """Whether the largest shortfall between the natural frequencies is for
+    want of closer ones: the mission's own damage rises over the straight
+    line between its neighbors there, by half the shortfall or more. A
+    shortfall where it does not rise is not mended by reading it closer."""
+    k = int(np.argmin(np.where(np.isfinite(error), error, np.inf)))
+    return bool(rise[k] > LEVEL_TOLERANCE_DB and rise[k] >= -0.5 * error[k])
+
+
+def _ending_near(mission: MissionSpectra, at: float) -> str:
+    """The end of a folded spectrum within a resonator's band of `at`, in
+    words, or ''."""
+    for each in mission.folded:
+        if each.event.is_history:
+            continue
+        f = np.asarray(each.event.data.abscissa, dtype=float)
+        held = f[(np.real(each.event.data.ordinate[each.event.record]) > 0.0)
+                 & (f > 0.0)]
+        for end in (held.min(), held.max()) if held.size else ():
+            if abs(math.log(at / end)) <= 1.0 / mission.q:
+                return (f'. The spectrum of {each.event.name} ends at '
+                        f'{hertz(end)}, within a resonator\'s band, fn / Q, of '
+                        'there')
+    return ''
 
 
 def _quieter(decibels: float, seconds: float, service: float) -> str:
     """What the notes say of a test under the level of service."""
     said = f'the test is {decibels:.2f} dB below service in level'
     if seconds > service:
-        said += (f', because it runs longer: {seconds:.4g} s for '
-                 f'{service:.4g} s')
+        said += (f', because it runs longer: {lasting(seconds)} for '
+                 f'{lasting(service)}')
     return (f'{said}. What depends on level and not on time, a rattle or a '
             'yield, is tested less than service does')
 
 
 def _shortfalls(fn: np.ndarray, own: np.ndarray, carried: np.ndarray,
-                between: np.ndarray, missed: np.ndarray,
+                between: np.ndarray, missed: np.ndarray, rise: np.ndarray,
+                mission: MissionSpectra,
                 extended: Specification, edge: float, stopped: float | None
                 ) -> list[str]:
     """What a test's notes say of the damage it does not do: at its
@@ -1340,33 +1550,42 @@ def _shortfalls(fn: np.ndarray, own: np.ndarray, carried: np.ndarray,
         return k if low.size and low[k] < -LEVEL_TOLERANCE_DB else None
 
     said = []
-    span = f'{extended.abscissa[0]:.4g} to {extended.abscissa[-1]:.4g} Hz'
+    span = hertz(extended.abscissa[0], extended.abscissa[-1])
     k = worst(own)
     if k is not None:
         count = int((own < -LEVEL_TOLERANCE_DB).sum())
         said.append(
-            f'the test spectrum stops at {fn[0]:.4g} and {fn[-1]:.4g} Hz and '
+            f'the test spectrum stops at {digits(fn[0])} and {hertz(fn[-1])} and '
             f'does less than the damage asked for at {count} of {fn.size} '
             f'natural frequencies, {-own[k]:.2f} dB low in level at '
-            f'{fn[k]:.4g} Hz. The same spectrum carried on over {span} is '
+            f'{hertz(fn[k])}. The same spectrum carried on over {span} is '
             'given with it')
     k = worst(carried)
     if k is not None:
         said.append(f'Carried on, it is still {-carried[k]:.2f} dB low in '
-                    f'level at {fn[k]:.4g} Hz')
+                    f'level at {hertz(fn[k])}')
     k = worst(missed)
     if k is not None:
         said.append(
             f'between the natural frequencies it is {-missed[k]:.2f} dB low in '
-            f'level at {between[k]:.4g} Hz: the mission has a peak or an edge '
-            'there that is narrower than their spacing. Read the mission on '
-            'closer natural frequencies')
+            f'level at {hertz(between[k])}. '
+            + (f'The damage of the mission stands {rise[k]:.2f} dB there over '
+               'the line between the natural frequencies on either side: it '
+               'has a peak or an edge narrower than their spacing. Read the '
+               'mission on closer natural frequencies'
+               if closer_helps(missed, rise) else
+               f'The damage of the mission is within {abs(rise[k]):.2f} dB of '
+               'the line between the natural frequencies on either side, so '
+               'closer ones do not mend it' + _ending_near(mission, between[k])
+               + f'. A test {-missed[k]:.2f} dB higher does the damage there'))
     said.append(
-        f'carrying the spectrum on two octaves past its ends in place of one '
-        f'changes its damage by up to {edge:.2g} dB of level, which is about '
+        'carrying the spectrum on two octaves past its ends in place of one '
+        'changes its damage by '
+        + (f'up to {edge:.2f}' if edge >= 0.005 else 'less than 0.01')
+        + ' dB of level, which is about '
         'what the ends still leave out')
     if stopped is not None:
-        said.append(f'it is carried on no higher than {stopped:.4g} Hz, a '
+        said.append(f'it is carried on no higher than {hertz(stopped)}, a '
                     'twentieth of the lowest sample rate of the records '
                     'folded in')
     return said
@@ -1404,9 +1623,7 @@ def raised(asd: Psd, decibels: float, record: int = 0, *,
 
     _one_record(asd, record)
     moved = float(decibels)
-    if not math.isfinite(moved):
-        raise ValueError(f'a change of {decibels!r} dB is not finite')
-    levels = np.real(asd.ordinate[record]) * 10.0 ** (moved / 10.0)
+    levels = np.real(asd.ordinate[record]) * db_ratio(moved)
     said = comment or f'{moved:+.2f} dB'
     if asd.interpolation == 'log_log':
         return _carried(
@@ -1440,13 +1657,13 @@ class Compression:
     acceptance: Acceptance | None = None
     #: the seconds of service before any compression
     original_duration: float = math.nan
-    #: what earlier compressions had already added to the ASD, dB
+    #: what earlier compressions had already added to the PSD, dB
     earlier_db: float = 0.0
     notes: tuple[str, ...] = ()
 
     @property
     def level_db(self) -> float:
-        """What the test adds to the ASD, dB."""
+        """What the test adds to the PSD, dB."""
         return self.trade.decibels
 
     @property
@@ -1475,9 +1692,9 @@ def compress(service_duration: float | Compression, *, exponent: float, conventi
     test_duration, level_db : float
         One of the two: the test's seconds, from which the level follows,
         or the decibels added, from which the time follows. Decibels are
-        the same number on the rms and on the ASD.
+        the same number on the rms and on the PSD.
     acceptance : Acceptance, optional
-        Who accepted a level over 2 on the rms (4 on the ASD).
+        Who accepted a level over 2 on the rms (4 on the PSD).
 
     Raises
     ------
@@ -1501,7 +1718,7 @@ def _compressed(service: float, original: float, earlier: float,
                 exponent: float, convention: str, test_duration: float | None,
                 level_db: float | None, acceptance: Acceptance | None
                 ) -> Compression:
-    """`compress`, with `earlier` dB already on the ASD of a test that
+    """`compress`, with `earlier` dB already on the PSD of a test that
     stands for `original` seconds."""
     if convention not in CONVENTIONS:
         raise ValueError(f'convention {convention!r} is not one of '
@@ -1518,9 +1735,7 @@ def _compressed(service: float, original: float, earlier: float,
         seconds = checked_duration(test_duration)
         factor = exaggeration(service / seconds, b)
     else:
-        if not math.isfinite(float(level_db)):
-            raise ValueError(f'a level change of {level_db!r} dB is not finite')
-        factor = 10.0 ** (float(level_db) / 10.0)
+        factor = db_ratio(level_db, what='a level change')
         seconds = service / fatigue.compression_ratio(factor, b)
     trade = TimeCompression(b, service / seconds, factor)
     whole = 10.0 ** (earlier / 10.0) * factor
@@ -1529,12 +1744,12 @@ def _compressed(service: float, original: float, earlier: float,
         ' with the compressions before it' if earlier else '', acceptance,
         '' if earlier else
         f'they allow {trade.at_cap:.4g} to 1, a test of '
-        f'{service / trade.at_cap:.4g} s, or ')
+        f'{lasting(service / trade.at_cap)}, or ')
     notes = [] if over is None else [over]
     total = 10.0 * math.log10(whole)
     if earlier:
         notes.append(f'compressed more than once: {total:+.2f} dB in all over '
-                     f'the {original:.4g} s of service it first stood for')
+                     f'the {lasting(original)} of service it first stood for')
     if total < -1e-9:
         notes.append(_quieter(-total, seconds, original))
     return Compression(trade, convention, given, service, seconds,
@@ -1589,7 +1804,7 @@ def compress_event(event: Event, *, exponent: float, convention: str,
         if not level > 0.0:
             raise ValueError(
                 f'event {event.name!r} was compressed or synthesized already, '
-                f'and has a level at {where:.4g} Hz where the service it '
+                f'and has a level at {hertz(where)} where the service it '
                 'stands for has none, so a second compression cannot be held '
                 'to a cap')
         earlier = 10.0 * math.log10(max(ratio, rms ** 2))
@@ -1633,12 +1848,12 @@ class Margin:
     axis_seconds: float | None = None
 
 
-_NASA = ('NASA-STD-7001C (2026), Table 1; the same margin in GSFC-STD-7000B '
-         '(2021), Table 2.2-2')
-_SMC = ('SMC-S-016 (2014), Table 6.3-3; the same margins for MIL-STD-1540C as '
-        'NASA-HDBK-7005 (2001) tabulates it')
+_NASA = 'NASA-STD-7001C (2026), Table 1'
+_SMC = ('SMC-S-016 (2014), 6.3.5.3 and Table 6.3-3 for random vibration, '
+        '6.3.6.1 for acoustics')
+_GSFC = 'GSFC-STD-7000B (2021), Table 2.2-2'
 
-#: margins on a random vibration environment by test purpose
+#: margins on a random vibration or acoustic environment by test purpose
 MARGINS: dict[str, Margin] = {each.name: each for each in (
     Margin('nasa_acceptance', 'acceptance', 0.0, _NASA, 'NASA-STD-7001', 60.0),
     Margin('nasa_protoflight', 'protoflight', 3.0, _NASA, 'NASA-STD-7001',
@@ -1650,11 +1865,233 @@ MARGINS: dict[str, Margin] = {each.name: each for each in (
            'SMC-S-016', 120.0),
     Margin('smc_qualification', 'qualification', 6.0, _SMC, 'SMC-S-016',
            180.0),
+    Margin('gsfc_acceptance', 'acceptance', 0.0, _GSFC, 'GSFC-STD-7000', 60.0),
+    Margin('gsfc_protoflight', 'protoflight', 3.0, _GSFC, 'GSFC-STD-7000',
+           60.0),
+    Margin('gsfc_qualification', 'prototype qualification', 3.0, _GSFC,
+           'GSFC-STD-7000', 120.0),
 )}
+
+
+#: what a step records (`minimum_workmanship` in its quality) of the minimum workmanship floor
+#: in the table a margin of `MARGINS` is from, when only the margin was added
+FLOOR_NOT_APPLIED = 'not applied'
+
+
+def floor_said(applied: str = FLOOR_NOT_APPLIED) -> str:
+    """What became of that floor, in words."""
+    return f"the table's minimum workmanship floor was {applied}"
 
 
 #: the name of a margin that is the user's own value and no preset
 FREE = 'free'
+
+
+def floor_of_table(margin: str, floors: Sequence[str]) -> str:
+    """What became of the minimum workmanship floor of the table a margin of
+    `MARGINS` is from, for `floor_said`, given the floors (by their names in
+    `profile_shape.FLOORS`, or `FREE`) the profile was raised to: applied
+    only where one of them is the table's own."""
+    if not floors:
+        return FLOOR_NOT_APPLIED
+    chosen = MARGINS.get(margin)
+    if chosen is not None and set(floors) & set(TABLE_FLOORS.get(chosen.family, ())):
+        return 'applied'
+    others = ' and '.join('an own floor' if each == FREE else f'`{each}`'
+                          for each in dict.fromkeys(floors))
+    return f'{FLOOR_NOT_APPLIED}, and the floor applied was {others}'
+
+
+#: the two orders a margin and a workmanship floor are applied in
+MARGIN_FIRST, FLOOR_FIRST = 'margin_first', 'floor_first'
+#: each in words, with where it leaves the bands the floor raised
+ORDER_WORDS = {
+    MARGIN_FIRST: 'margin added, then raised to the workmanship floor, so the '
+                  'bands raised stand at the floor itself',
+    FLOOR_FIRST: 'raised to the workmanship floor, then margin added, so the '
+                 'bands raised stand at the floor plus the margin'}
+#: each in a few words
+ORDER_SHORT = {MARGIN_FIRST: 'the margin first, then the minimum spectrum',
+               FLOOR_FIRST: 'the minimum spectrum first, then the margin'}
+
+
+@dataclass(frozen=True)
+class MarginOrder:
+    """The order a document applies its margin and its floor in."""
+
+    order: str
+    #: where the document has it
+    reference: str
+    #: its own floors, by their names in `profile_shape.FLOORS`; the order
+    #: is not said of another document's
+    floors: tuple[str, ...] = ()
+    #: why the order is not said of a floor of the user's own; '' where it is
+    not_own: str = ''
+
+
+_NASA_FLOORS = ('nasa_component', 'nasa_heavy')
+_SMC_FLOORS = ('smc_unit',)
+_GSFC_FLOORS = ('gsfc_component', 'gsfc_heavy')
+#: the floors offered that are of the same document as a margin, by its family
+TABLE_FLOORS = {'NASA-STD-7001': _NASA_FLOORS, 'SMC-S-016': _SMC_FLOORS,
+                'GSFC-STD-7000': _GSFC_FLOORS}
+
+#: SMC-S-016: both of its margins go on the acceptance level, and that is the
+#: envelope of the maximum predicted environment and the minimum spectrum
+_SMC_ORDER = MarginOrder(
+    FLOOR_FIRST, 'SMC-S-016 (2014), 6.3.5.3 and Table 6.3-3 for random '
+    'vibration, 6.3.6.1 for acoustics: a margin over acceptance, and '
+    'acceptance is the envelope of the predicted level and the minimum '
+    'spectrum', _SMC_FLOORS,
+    'the standard\'s own minimum spectrum goes first (6.3.5.3), and nothing '
+    'here says whether an own floor is that spectrum, that spectrum reduced '
+    'for a unit over 50 lb, of which SMC-S-016 (2014), B.2.1 does not state '
+    'whether the reduction comes before or after the margin, or something '
+    'else')
+#: GSFC-STD-7000B: the expected level with its margin, held to the
+#: workmanship level
+_GSFC_ORDER = MarginOrder(
+    MARGIN_FIRST, 'GSFC-STD-7000B (2021), Table 2.2-2, note 2, and '
+    'Appendix A: the envelope of the expected level +3 dB and the '
+    'workmanship level', _GSFC_FLOORS)
+
+#: the order of the margins that are not zero, from the document each is of.
+#: A margin of 0 dB needs none
+MARGIN_ORDERS: dict[str, MarginOrder] = {
+    'nasa_protoflight': MarginOrder(
+        MARGIN_FIRST, 'NASA-STD-7001C (2026), Table 1: the envelope of the '
+        'flight level +3 dB and the minimum workmanship', _NASA_FLOORS),
+    'nasa_qualification': MarginOrder(
+        FLOOR_FIRST, 'NASA-STD-7001C (2026), Table 1: acceptance +3 dB, and '
+        'acceptance is held to the minimum workmanship', _NASA_FLOORS),
+    'smc_protoqualification': _SMC_ORDER,
+    'smc_qualification': _SMC_ORDER,
+    'gsfc_protoflight': _GSFC_ORDER,
+    'gsfc_qualification': _GSFC_ORDER,
+}
+
+
+def margin_help(name: str) -> str:
+    """What a person reads of a margin of `MARGINS` before choosing it: the
+    clause it is from, and the order it and its document's minimum spectrum
+    are applied in, with the clause that has it."""
+    order = MARGIN_ORDERS.get(name)
+    return f'{MARGINS[name].reference}.' + (
+        '' if order is None else
+        f' With a minimum spectrum: {ORDER_SHORT[order.order]} '
+        f'({order.reference}).' + (
+            f' With an own floor the order is asked for: {order.not_own}.'
+            if order.not_own else ''))
+
+
+def document_order(margins: Sequence[str], floors: Sequence[str]
+                   ) -> MarginOrder | None:
+    """The order these margins and floors go in by the document of the margin;
+    None for more than one margin, for the floor of another document, and for
+    an own floor whose document speaks against it (`MarginOrder.not_own`)."""
+    known = MARGIN_ORDERS.get(margins[0]) if len(margins) == 1 else None
+    if known is None or not set(floors) <= {*known.floors, FREE}:
+        return None
+    return None if FREE in floors and known.not_own else known
+
+
+def other_order(margins: Sequence[str], floors: Sequence[str], order: str,
+                name: str) -> SpecifyFinding | None:
+    """The finding on `name` that its margin and floor went in another order
+    than the margin's document has; None where they did not, or where no
+    document says."""
+    known = document_order(margins, floors) if margins and floors else None
+    if known is None or known.order == order:
+        return None
+    return SpecifyFinding.of(
+        'order_not_documents', record_name=name,
+        effect=f'{margin_words(margins[0])} asks for '
+               f'{ORDER_SHORT[known.order]} ({known.reference}). Here it was '
+               f'{ORDER_SHORT[order]}. Apply the '
+               + ('margin before the floor.' if known.order == MARGIN_FIRST
+                  else 'floor before the margin.'),
+        details={'order': order, 'document_order': known.order},
+        facts={'order': order, 'document_order': known.order, 'margin': margins[0]})
+
+
+#: the operations that add a margin, each with the param of a user's own
+_ADDS_MARGIN = {'project.add_margin': 'margin_db',
+                'project.damage_test_margin': 'decibels'}
+
+
+def _margin_added(step: Mapping[str, Any]) -> float:
+    """The decibels a step that adds a margin added."""
+    chosen = MARGINS.get(step['params']['preset'])
+    return chosen.decibels if chosen is not None else float(
+        step['params'].get(_ADDS_MARGIN[step['operation']]) or 0.0)
+
+
+def margins_and_floors(steps: Sequence[Mapping[str, Any]], name: str
+                       ) -> tuple[list[tuple[str, float]], list[tuple[str, str]]]:
+    """What a record's steps did to the object they left as `name`, the last
+    first: (preset or `FREE`, dB) of each margin, and (floor, the object
+    before it) of each workmanship floor that raised something."""
+    margins: list[tuple[str, float]] = []
+    floors: list[tuple[str, str]] = []
+    wanted = {name}
+    for step in reversed(steps):
+        if not wanted & {each['name'] for each in step['produced']}:
+            continue
+        read = [each['name'] for each in step['reads']]
+        params = step['params']
+        if step['operation'] == 'project.workmanship_floor':
+            if {each['name'] for each in step['produced']} != set(read):
+                floors.append((params['floor'], read[0]))
+        elif step['operation'] in _ADDS_MARGIN:
+            margins.append((params['preset'], _margin_added(step)))
+        elif (step['operation'] == 'project.derive_specification'
+              and params.get('margin_db')):
+            margins.append((FREE, float(params['margin_db'])))
+        elif (step['operation'] == 'project.scale_specification'
+              and params.get('decibels')):
+            margins.append((FREE, float(params['decibels'])))
+        wanted |= set(read)
+    return margins, floors
+
+
+def floors_on(steps: Sequence[Mapping[str, Any]], name: str) -> list[str]:
+    """The workmanship floors a record's steps held the object they left as
+    `name` to, the last first, one that it was under nowhere among them."""
+    floors, wanted = [], {name}
+    for step in reversed(steps):
+        if wanted & {each['name'] for each in step['produced']}:
+            wanted |= {each['name'] for each in step['reads']}
+            if step['operation'] == 'project.workmanship_floor':
+                floors.append(str(step['params']['floor']))
+    return floors
+
+
+def orders_of(steps: Sequence[Mapping[str, Any]]) -> list[tuple[int, str]]:
+    """(step, order) of each step of a record, from 0, that put a floor on a
+    margin or a margin on a floor. One that does not name its order did what
+    its operation does: the floor on the level the margin gave, and the
+    margin on all of the raised profile."""
+    out = []
+    for k, step in enumerate(steps):
+        floor = step['operation'] == 'project.workmanship_floor'
+        if not floor and step['operation'] not in _ADDS_MARGIN:
+            continue
+        read = [each['name'] for each in step['reads']]
+        if {each['name'] for each in step['produced']} == set(read):
+            continue
+        margins, floors = margins_and_floors(steps[:k], read[0])
+        if any(db for _name, db in margins) if floor else (
+                floors and _margin_added(step)):
+            out.append((k, step['params'].get('order')
+                        or (MARGIN_FIRST if floor else FLOOR_FIRST)))
+    return out
+
+
+def margin_words(name: str) -> str:
+    """What a person reads for a margin's name: its document and purpose, or that it is an own
+    value."""
+    held = MARGINS.get(name)
+    return 'own' if name == FREE else name if held is None else f'{held.family} {held.purpose}'
 
 
 def margin(value: str | float | Margin,
@@ -1671,8 +2108,8 @@ def margin(value: str | float | Margin,
     chosen = value if isinstance(value, Margin) else Margin(
         FREE, 'chosen by the user', float(value),
         "no reference: the user's own value")
-    number = float(chosen.decibels)
-    if not math.isfinite(number) or (number < 0.0 and acceptance is None):
+    number = checked_db(chosen.decibels, 'a margin')
+    if number < 0.0 and acceptance is None:
         raise ValueError(f'a margin of {number:g} dB is not zero or more; one '
                          'below zero takes an acceptance naming who accepted')
     if number < 0.0:
@@ -1776,8 +2213,8 @@ def with_floor(asd: Psd, floor: str | Floor, record: int = 0) -> Floored:
         left, right = asd.bin_bounds()
         if left.min() > ff[0] or right.max() < ff[-1]:
             raise ValueError(
-                f'the profile\'s lines run {x[0]:g} to {x[-1]:g} Hz and the '
-                f'floor {ff[0]:g} to {ff[-1]:g} Hz; write the profile on '
+                f'the profile\'s lines run {hertz(x[0], x[-1])} and the '
+                f'floor {hertz(ff[0], ff[-1])}; write the profile on '
                 'breakpoints, or on lines that span the floor')
         low = np.nan_to_num(log_interpolate(x, ff, fl), nan=0.0)
         over = low > y

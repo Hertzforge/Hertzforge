@@ -72,30 +72,70 @@ at `confidence`: one record with 3 dB stated gives a limit 1.645 x 3 =
 (2.326 + 1.282) x 3 = 10.8 dB at 99 percent and 90 percent. The result
 says the scatter was stated and not measured.
 
-**The envelope written over the limit.** `fit_envelope` covers the
-limit with straight lines on log-log axes, by stated rules. The lines
-are at or above the limit at every line. The breakpoints are at lines
-of the limit and their levels are free: for a given set of breakpoint
-frequencies the levels are those of the cover that stands least above
-the limit on average, in decibels over log frequency, which is a
-linear program. The fit starts with one line across the band. While
-the lines stand more than `max_overshoot_db` above the limit at some
-line, a breakpoint is added in the span with the most area between its
-line and the limit, at the line of that span farthest from the straight
-line joining the limit at the span's ends, and the levels are fitted
-again. It stops there, or at `max_breakpoints`, in which case the
-allowance is not met and the result says by how much and where. Once
-the allowance is met, any breakpoint whose removal still meets it is
-removed. The area the envelope adds over the limit
-(a PSD's mean square, read log-log between lines for both) is reported
-in decibels; two straight runs that agree at neighboring lines agree
-between them, so a cover at every line is a cover everywhere. A
-narrowband limit is ragged from line to line, and lines that stay
-within a few decibels of every valley need a breakpoint at almost
-every other line; the limit of spectra banded first (`Psd.to_octave`)
-is the one a few lines can follow.
+**The envelope written over the limit.** `fit_envelope` covers the limit
+with straight lines on log-log axes, by stated rules. The lines are at
+or above the limit at every line and between them. The breakpoints are
+at lines of the limit, and at the edges of its bands where it has bands,
+and their levels are free: for a given set of breakpoint frequencies the
+levels are those of the cover that stands least above the limit on
+average, in decibels over log frequency, which is a linear program. The
+fit starts with one line across the band. While the lines stand more
+than `max_overshoot_db` above the limit at some line, a breakpoint is
+added in the span with the most area between its line and the limit, at
+the line of that span farthest from the straight line joining the limit
+at the span's ends, and the levels are fitted again. It stops there, or
+at `max_breakpoints`, in which case the allowance is not met, the cover
+of the counts tried that stands least over the limit is the one kept, so
+allowing more breakpoints never gives a profile that stands higher over
+it, and the result says by how much and where. Once the allowance is
+met, any breakpoint whose removal still meets it is removed. The area
+the envelope adds over the limit, a PSD's mean square, is reported in
+decibels. Each curve's is taken on its own reading: the envelope's
+log-log between its breakpoints, as a controller plays it; that of a
+limit at lines log-log between the lines; and that of a limit of banded
+spectra constant across each band, the reading on which `Psd.to_octave`
+keeps the area (straight lines through the band centers would cut the
+corners off every peak). All run from the limit's first line to its
+last. Two straight runs that agree at neighboring lines agree between
+them, so a cover at every line is a cover everywhere.
 
-A cover always raises the rms. Where the rms is to be kept instead
+A limit of banded spectra is a stair: each band's level holds from one
+edge of the band to the other. What it is to be at or above one has two
+readings (`BAND_RULES`), and the fit is by the one asked for. A limit at
+lines has one reading, and is covered line by line as above.
+
+- `mean_square`, the default: in every band the profile's mean square
+  over the band, its area on the band over the band's width, is at least
+  the band's level. A band's level is an average and does not say how the
+  level lies inside the band, so the profile may pass under a corner of
+  the stair where it stands over the same band elsewhere. Its area is
+  never less than the limit's, band by band. `core.band_cover` fits it.
+- `steps`: the profile is over the stair itself, at every center and at
+  every edge at the higher of the two bands that meet there
+  (`FieldLimit.covered`). Between those points a line whose ends are at
+  or above a band's level is at or above it all the way, so the profile
+  is under the limit in no part of any band. That takes more area,
+  steeper lines and often more breakpoints. Where the breakpoints allowed
+  run out over bands, the fit is also split on to twice as many, and is
+  kept if those it does not need leave no more than are allowed.
+
+The overshoot is read at the centers and edges under both. No straight
+line climbs a stair's step upright: the climb is inside the quieter
+band, where the lines stand over that band's level by up to the height
+of the step.
+
+Where the fit runs out of breakpoints before it is within the allowance,
+and the limit has no more points than `profile_shape.MOST_LINES`, the
+exact search `profile_shape.breakpoint_trade` uses is asked for a profile
+of as many breakpoints that is. So a fit is past its allowance only where
+neither finds one within it.
+
+A narrowband limit is ragged from line to line, and lines that stay
+within a few decibels of every valley need a breakpoint at almost every
+other line; the limit of spectra banded first (`Psd.to_octave`) is the
+one a few lines can follow.
+
+A cover never lowers the rms. Where the rms is to be kept instead
 (`rms='conserve'`, a PSD only, since an SRS has no area), the covering
 lines are lowered by the decibels they added, so the envelope's area
 equals the limit's; the lines where it then falls below the limit are
@@ -117,9 +157,8 @@ a test document names for summarizing a set of measured spectra.
    and the sampling distributions of a sample mean and variance
    (normal and chi-square) and of the Student t, on which the
    tolerance factor rests.
-2. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
-   Considerations and Laboratory Tests*, Method 514.8 (Vibration),
-   Annex F, Appendix B.
+2. MIL-STD-810H (2019), *Environmental Engineering Considerations and
+   Laboratory Tests*, Method 514.8 (Vibration), Annex F, Appendix B.
    The upper limits a set of measured spectra is summarized by: the
    normal tolerance limit, the envelope, the distribution-free
    tolerance limit and the empirical tolerance limit.
@@ -128,21 +167,31 @@ a test document names for summarizing a set of measured spectra.
 from __future__ import annotations
 
 import itertools
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .band_cover import BAND_RULE_SAID, BAND_RULES, MEAN_SQUARE, band_means, fits_over
 from .compliance import log_interpolate, log_log_area, units_check
+from .decibels import checked_db, db_ratio
 from .progress import Ticker
+from .ranges import digits, hertz
+from .wording import Needs, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import ShockSpecification, Specification
 
 #: the limits a set can be summarized by (see the module's text)
 STATISTICS = ('envelope', 'distribution_free', 'mean_k', 'tolerance')
+#: what each is called in a message
+STATISTIC_WORDS = {
+    'envelope': 'envelope', 'distribution_free': 'distribution-free',
+    'mean_k': 'mean plus k sigma', 'tolerance': 'tolerance'}
 
 #: the share of the population a limit is to stand above, unless told
 #: otherwise
@@ -158,8 +207,8 @@ CONFIDENCE = 0.50
 #: result states the allowance it was fitted with.
 OVERSHOOT_DB = 3.0
 
-#: what the envelope does to the rms: 'exceed', the cover, which
-#: always raises it, or 'conserve', the cover lowered until its area is
+#: what the envelope does to the rms: 'exceed', the cover, which is
+#: nowhere under the limit as the limit is read (`BAND_RULES`) and never lowers its rms, or 'conserve', the cover lowered until its area is
 #: the limit's
 RMS_RULES = ('exceed', 'conserve')
 
@@ -169,15 +218,35 @@ RMS_RULES = ('exceed', 'conserve')
 #: line to stay within a few decibels
 MAX_BREAKPOINTS = 12
 
+#: how many breakpoints the search for the fewest within an allowance goes up to before it takes
+#: out those it can do without, however few are allowed. The breakpoints are placed one at a time,
+#: so a profile of 12 can be found only by way of one of 14: a search stopped at 12 would answer
+#: that no profile of 12 holds where one does. This project's own
+SEARCHED_BREAKPOINTS = 60
+
+#: a profile and its limit within this of each other are at one level,
+#: in dB, wherever one is judged below or over the other: this project's
+#: own, far under what any spectrum is known to and far over what
+#: rounding, and the program that fits a profile's levels, leave
+SAME_LEVEL_DB = 1e-5
+
 #: a level read a hair above the allowance is within it: the
 #: overshoot of a straight line through two points of the limit is
 #: worked out in floating point
 _SLACK_DB = 1e-9
 
+#: two bands meet where the gap between them is under this share of a
+#: band: this project's own, for widths a file gives to a few digits
+_BANDS_MEET = 0.01
 
-def _count(n: int, word: str) -> str:
-    """'1 record', '2 records': a count and its noun."""
-    return f'{n} {word}' + ('s' if n != 1 else '')
+#: a frequency within this share of a band's edge is on it: rounding, and
+#: far under any band's width
+_ON_EDGE = 1e-9
+
+#: how a limit is read between its lines when its area is taken, in words
+AREA_READ = {
+    'bands': 'constant across each of its bands, as they were averaged',
+    'lines': 'along straight log-log lines between its lines'}
 
 
 def _checked_share(name: str, value: float) -> float:
@@ -217,6 +286,9 @@ class FieldSet:
             from another grid, a 0 Hz line left out, raw units.
         source: Where the records came from together (`data.source_of`):
             'SIM' when any is simulated.
+        band_edges: For levels that are each constant across a band, the
+            edges of the bands, in Hz, one more than there are lines;
+            None for levels at lines.
     """
 
     frequencies: np.ndarray
@@ -229,11 +301,30 @@ class FieldSet:
     srs_kind: str | None = None
     notes: list[str] = field(default_factory=list)
     source: str | None = None
+    band_edges: np.ndarray | None = None
 
     @property
     def count(self) -> int:
         """How many records the set holds."""
         return int(self.levels.shape[0])
+
+    @property
+    def area_read(self) -> str | None:
+        """How a level is read between the lines when its area is taken
+        (`AREA_READ`): 'bands', constant across each, or 'lines',
+        straight on log-log axes between them; None for an SRS, which
+        has no area."""
+        if self.kind != 'psd':
+            return None
+        return 'lines' if self.band_edges is None else 'bands'
+
+    def area(self, levels: np.ndarray) -> float:
+        """The area under one level a line, from the first line to the
+        last, on the set's own reading (`area_read`)."""
+        low, high = float(self.frequencies[0]), float(self.frequencies[-1])
+        if self.band_edges is None:
+            return log_log_area(self.frequencies, levels, low, high)
+        return float(levels @ np.diff(np.clip(self.band_edges, low, high)))
 
     @property
     def db_scale(self) -> float:
@@ -246,6 +337,29 @@ class FieldSet:
         """The levels in decibels re one SI unit, on the record's own
         convention (`db_scale`)."""
         return self.db_scale * np.log10(self.levels)
+
+
+def _beside(f: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """The indices of the two lines either side of each frequency, a row each."""
+    after = np.clip(np.searchsorted(f, at), 0, len(f) - 1)
+    return np.stack((np.maximum(after - 1, 0), after), axis=1)
+
+
+def band_edges(data: Any, keep: np.ndarray | None = None) -> np.ndarray | None:
+    """The edges of the bands a PSD's levels are constant across, one more
+    than the lines `keep` leaves; None for a PSD at lines, and for bands
+    that do not meet edge to edge, between which no level is known."""
+    if (getattr(data, 'bandwidth', None) is None
+            or getattr(data, 'interpolation', None) != 'bin'):
+        return None
+    left, right = (np.asarray(side)[slice(None) if keep is None else keep]
+                   for side in data.bin_bounds())
+    order = np.argsort(left)
+    left, right = left[order], right[order]
+    if left.size == 0 or np.any(np.abs(left[1:] - right[:-1])
+                                > _BANDS_MEET * (right - left)[1:]):
+        return None
+    return np.concatenate((left[:1], 0.5 * (left[1:] + right[:-1]), right[-1:]))
 
 
 def _members(spectra: Any, records: Sequence[int] | None
@@ -278,6 +392,22 @@ def _label(data: Any, record: int) -> str:
         return f'{type(data).__name__} object'
     return (f'{type(data).__name__} record {record + 1} '
             f'({data.response_dof[record] or "no DOF"})')
+
+
+def one_level_a_line(frequencies: np.ndarray, levels: np.ndarray, name: str
+                     ) -> None:
+    """Refuse a spectrum with two levels at one frequency: a limit has one
+    there, and which of them was meant is not known. ValueError, naming the
+    frequency and the levels."""
+    at, times = np.unique(frequencies, return_counts=True)
+    if (times > 1).any():
+        twice = at[times > 1][0]
+        held = levels[frequencies == twice]
+        raise ValueError(f'{name} has {count_of(len(held), "level")} at one frequency, '
+                         f'{hertz(twice)}: '
+                         + ' and '.join(f'{y:g}' for y in held[:3])
+                         + '. Keep one of them, or put the second a little '
+                         'higher in frequency where the level steps there')
 
 
 def gather(spectra: Any, records: Sequence[int] | None = None, *,
@@ -328,7 +458,7 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         # the range first: the refusals below name the record
         if isinstance(data, DataArray) and not 0 <= record < len(data.response_dof):
             raise ValueError(f'{type(data).__name__} has '
-                             f'{len(data.response_dof)} records; no record '
+                             f'{count_of(len(data.response_dof), "record")}; no record '
                              f'{record + 1}')
         if isinstance(data, Bounded):
             raise TypeError(
@@ -391,7 +521,7 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
     low = max(s[0] for s in spans)
     high = min(s[1] for s in spans)
     if not low < high:
-        listed = '; '.join(f'{_label(d, r)} {a:g} to {b:g} Hz'
+        listed = '; '.join(f'{_label(d, r)} {hertz(a, b)}'
                            for (d, r), (a, b) in zip(members, spans))
         raise ValueError(f'the records share no frequency range: {listed}')
     if band is not None:
@@ -401,13 +531,13 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
                              'first')
         outside = []
         if lo < low * (1 - 1e-9):
-            outside.append(f'{lo:g} to {low:g} Hz')
+            outside.append(hertz(lo, low))
         if hi > high * (1 + 1e-9):
-            outside.append(f'{high:g} to {hi:g} Hz')
+            outside.append(hertz(high, hi))
         if outside:
             raise ValueError(
                 f'the band reaches past the range every record covers '
-                f'({low:g} to {high:g} Hz): no data from '
+                f'({hertz(low, high)}): no data from '
                 + ' or '.join(outside))
         low, high = max(lo, low), min(hi, high)
 
@@ -423,7 +553,7 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
     if lines.size < 2:
         raise ValueError(f'fewer than two lines of '
                          f'{_label(first, first_record)} fall between '
-                         f'{low:g} and {high:g} Hz')
+                         f'{digits(low)} and {hertz(high)}')
 
     rows = []
     regridded = False
@@ -431,22 +561,35 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         f = np.asarray(data.abscissa, dtype=float)
         own = np.real(np.asarray(data.ordinate[record]))
         inside = (f >= low) & (f <= high)
+        one_level_a_line(f[inside], own[inside], _label(data, record))
         # a fault is named at the record's own line, before anything is
         # read onto another grid, so the frequency in the message is one
         # the reader can find in the record
         for at, value in zip(f[inside], own[inside]):
             if not np.isfinite(value):
-                raise ValueError(f'{_label(data, record)} has no level at '
-                                 f'{at:g} Hz (NaN)')
-        dead = inside & (own <= 0.0)
+                raise ValueError(f'{_label(data, record)} has '
+                                 + ('no level' if np.isnan(value) else
+                                    'an infinite level')
+                                 + f' at {hertz(at)}'
+                                 + (' (NaN)' if np.isnan(value) else
+                                    ', which is no measurement'))
+        negative = inside & (own < 0.0)
+        if negative.any():
+            at = float(f[negative][0])
+            raise ValueError(f'{_label(data, record)} has a level of '
+                             f'{own[negative][0]:g} at {hertz(at)}, and no level '
+                             'is below zero: levels below zero are usually '
+                             'decibels. Give the levels in the units they '
+                             'are stated in, not in decibels')
+        dead = inside & (own == 0.0)
         if inside.any() and dead[inside].all():
             raise ValueError(f'{_label(data, record)} is zero at every line '
-                             f'from {low:g} to {high:g} Hz: a dead channel '
+                             f'from {hertz(low, high)}: a dead channel '
                              'is not a measurement')
         if dead.any():
             at = float(f[dead][0])
             raise ValueError(f'{_label(data, record)} has a level of '
-                             f'{own[dead][0]:g} at {at:g} Hz, which has no '
+                             f'{own[dead][0]:g} at {hertz(at)}, which has no '
                              'logarithm; a dead line is not a quiet one')
         if f.shape == f0.shape and np.array_equal(f, f0):
             rows.append(own[keep][order])
@@ -460,24 +603,26 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         if not np.all(np.isfinite(read)):
             at = float(lines[~np.isfinite(read)][0])
             raise ValueError(f'{_label(data, record)} cannot be read at '
-                             f'{at:g} Hz, a line of '
+                             f'{hertz(at)}, a line of '
                              f'{_label(first, first_record)}: its own lines '
                              'there hold no level')
         rows.append(read)
     levels = np.asarray(rows, dtype=float)
     if regridded:
         notes.append(f'records on other lines were read onto the '
-                     f'{lines.size} lines of {_label(first, first_record)} '
-                     f'from {lines[0]:g} to {lines[-1]:g} Hz, log-log '
+                     f'{count_of(lines.size, "line")} of {_label(first, first_record)} '
+                     f'from {hertz(lines[0], lines[-1])}, log-log '
                      'between their own')
     dofs = [str(data.response_dof[record]) for data, record in members]
-    if len(set(dofs)) > 1:
-        notes.append(f'the set spans {len(set(dofs))} DOFs; the limit treats '
+    named = {dof for dof in dofs if dof}
+    if len(named) > 1:
+        notes.append(f'the set spans {len(named)} DOFs; the limit treats '
                      'them as one population')
     return FieldSet(frequencies=lines, levels=levels,
                     labels=[_label(d, r) for d, r in members], dofs=dofs,
                     kind=kind, dim=dim, q=q, srs_kind=srs_kind, notes=notes,
-                    source=source_of(data.source for data, _r in members))
+                    source=source_of(data.source for data, _r in members),
+                    band_edges=band_edges(first, keep) if kind == 'psd' else None)
 
 
 def tolerance_factor(count: int, coverage: float = COVERAGE,
@@ -523,8 +668,8 @@ def tolerance_factor(count: int, coverage: float = COVERAGE,
     if sigma_known:
         return z + float(stats.norm.ppf(confidence)) / np.sqrt(count)
     if count < 2:
-        raise ValueError('one record has no scatter to estimate; state a '
-                         'standard deviation (sigma_db), or take the envelope')
+        raise Needs('one record has no scatter to estimate; state a '
+                    'standard deviation, or take the envelope', 'sigma_db', 'statistic')
     root = np.sqrt(count)
     return float(stats.nct.ppf(confidence, count - 1, z * root) / root)
 
@@ -609,12 +754,68 @@ class FieldLimit:
         """The limit in decibels re one SI unit."""
         return self.fieldset.db_scale * np.log10(self.levels)
 
+    def read(self, frequencies: ArrayLike) -> np.ndarray:
+        """The limit's level at any frequencies from its first line to
+        its last, on its own reading (`FieldSet.area_read`): that of the
+        band a frequency is in, the higher of two where it is on their
+        edge, or straight on log-log axes between lines; NaN outside."""
+        edges = self.fieldset.band_edges
+        if edges is None:
+            return log_interpolate(frequencies, self.frequencies, self.levels)
+        f = np.asarray(frequencies, dtype=float)
+        last = len(self.levels) - 1
+        below = np.searchsorted(edges, f * (1.0 - _ON_EDGE), side='right') - 1
+        above = np.searchsorted(edges, f * (1.0 + _ON_EDGE), side='right') - 1
+        level = np.maximum(self.levels[np.clip(below, 0, last)],
+                           self.levels[np.clip(above, 0, last)])
+        inside = ((f >= self.frequencies[0] * (1.0 - _ON_EDGE))
+                  & (f <= self.frequencies[-1] * (1.0 + _ON_EDGE)))
+        return np.where(inside, level, np.nan)
+
+    def covered(self) -> tuple[np.ndarray, np.ndarray]:
+        """(frequencies, levels in decibels) a profile is held at or above
+        to be nowhere under the limit: its lines, and for bands the edges
+        between them too, each at the higher of the two bands that meet
+        there (see the module's text)."""
+        f, edges = self.frequencies, self.fieldset.band_edges
+        if edges is None:
+            return f, self.levels_db
+        near = np.abs(edges[:, None] - f[_beside(f, edges)]).min(axis=1)
+        inner = edges[(edges > f[0]) & (edges < f[-1]) & (near > _ON_EDGE * edges)]
+        at = np.union1d(f, inner)
+        return at, self.fieldset.db_scale * np.log10(self.read(at))
+
+    def band_rule(self, asked: str) -> str | None:
+        """Which of `BAND_RULES` a profile is held to this limit by: the one asked for over
+        bands, and None for a limit at lines, which has one reading.
+
+        Raises
+        ------
+        ValueError
+            For a rule there is none of.
+        """
+        if asked not in BAND_RULES:
+            raise ValueError(f'unknown reading of a band {asked!r}; one of '
+                             + ', '.join(BAND_RULES))
+        return asked if self.fieldset.area_read == 'bands' else None
+
+    def band_excess(self, frequencies: ArrayLike, levels_db: ArrayLike) -> np.ndarray:
+        """How far a profile's mean square over each band stands over the
+        band's level, in dB, for one straight between these breakpoints;
+        NaN for a band it does not reach across."""
+        edges = self.fieldset.band_edges
+        if edges is None:
+            raise ValueError('the limit is at lines and has no bands')
+        return band_means(edges, float(self.frequencies[0]), float(self.frequencies[-1]),
+                          np.asarray(frequencies, dtype=float),
+                          np.asarray(levels_db, dtype=float)) - self.levels_db
+
     @property
     def rests_on(self) -> str:
         """In words: how many records the limit was taken over, and the
         assumption it needs."""
         n = self.count
-        records = _count(n, 'record')
+        records = count_of(n, 'record')
         if self.statistic == 'envelope':
             return (f'{records}; no distribution assumed. The largest of '
                     f'{n} stands above {self.coverage:.0%} of records like '
@@ -641,7 +842,7 @@ class FieldLimit:
                      f'{self.confidence * 100:g}')
         if self.factor is not None:
             said += f', k = {self.factor:.3f}'
-        return f'{said} over {_count(self.count, "record")}'
+        return f'{said} over {count_of(self.count, "record")}'
 
 
 def field_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
@@ -689,12 +890,12 @@ def field_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     coverage = _checked_share('coverage', coverage)
     confidence = _checked_share('confidence', confidence)
     if k is not None and statistic != 'mean_k':
-        raise ValueError(f'k is the factor of the mean_k limit; the '
-                         f'{statistic} limit sets its own')
+        raise ValueError(f'k is the factor of the mean plus k sigma limit; the '
+                         f'{STATISTIC_WORDS[statistic]} limit sets its own')
     if sigma_db is not None:
         sigma_db = float(sigma_db)
         if statistic in ('envelope', 'distribution_free'):
-            raise ValueError(f'the {statistic} limit takes no standard '
+            raise ValueError(f'the {STATISTIC_WORDS[statistic]} limit takes no standard '
                              'deviation; it is the largest record')
         if not (np.isfinite(sigma_db) and sigma_db > 0.0):
             raise ValueError('a stated standard deviation is a positive '
@@ -710,24 +911,28 @@ def field_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
         if statistic == 'distribution_free':
             needed = records_needed(coverage, confidence)
             if n < needed:
-                raise ValueError(
-                    f'the largest of {_count(n, "record")} stands above '
+                raise Needs(
+                    f'the largest of {count_of(n, "record")} stands above '
                     f'{coverage:.0%} of the population with only '
                     f'{1 - coverage ** n:.0%} confidence; a distribution-free '
                     f'limit at {coverage:.0%} and {confidence:.0%} needs at '
-                    f'least {needed} records')
+                    f'least {count_of(needed, "record")}', 'statistic')
         else:
             stated_confidence = 1.0 - coverage ** n
         top = y.max(axis=0)
     else:
         if statistic == 'mean_k':
             if k is None:
-                raise ValueError('the mean_k limit needs k, the number of '
-                                 'standard deviations above the mean')
+                raise Needs('the mean plus k sigma limit needs k, the '
+                            'number of standard deviations above the mean', 'k')
             factor = float(k)
             if not np.isfinite(factor):
                 raise ValueError('k is a finite number of standard '
                                  'deviations')
+            if factor < 0.0:
+                raise ValueError(f'k = {factor:g} puts the limit under the '
+                                 'mean of the records, which is no limit of '
+                                 'them; k is zero or more')
             stated_confidence = None
         else:
             factor = tolerance_factor(n, coverage, confidence,
@@ -735,15 +940,15 @@ def field_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
         if sigma_db is not None:
             spread = np.full_like(mean, sigma_db)
         elif scatter is None:
-            raise ValueError('one record has no scatter to estimate; state a '
-                             'standard deviation (sigma_db), or take the '
-                             'envelope')
+            raise Needs('one record has no scatter to estimate; state a '
+                        'standard deviation, or take the envelope', 'sigma_db', 'statistic')
         else:
             spread = scatter
         top = mean + factor * spread
         if sigma_db is not None and scatter is not None:
             notes.append(f'the records scatter {float(np.median(scatter)):.2f} '
                          f'dB at the median line; {sigma_db:g} dB was stated')
+        checked_db(np.max(np.abs(top - mean)), 'the distance of the limit from the mean')
     return FieldLimit(
         frequencies=fieldset.frequencies.copy(),
         levels=10.0 ** (top / fieldset.db_scale), statistic=statistic,
@@ -803,7 +1008,9 @@ def _lines_at(x: np.ndarray, points: list[int],
 
 
 def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
-          max_points: int | None = None) -> tuple[list[int], np.ndarray]:
+          max_points: int | None = None,
+          progress: Callable[[int, int], None] | None = None
+          ) -> tuple[list[int], np.ndarray]:
     """Straight lines over a curve: at or above it at every point, and,
     where `max_points` allows, no more than `max_overshoot` above it at
     any.
@@ -830,6 +1037,9 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
         The allowance, in the units of `y`; zero or more.
     max_points : int, optional
         The most breakpoints, two or more; no limit when omitted.
+    progress : callable, optional
+        Called with ``(done, total)`` as each cover is fitted; the total
+        grows with the breakpoints found to be needed.
 
     Returns
     -------
@@ -839,14 +1049,81 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
-    points = [0, len(x) - 1]
-    levels = _least_cover(x, y, points)
-    while True:
-        over = _lines_at(x, points, levels) - y
-        if over.max() <= max_overshoot + _SLACK_DB:
+    splits = _splits_of(x.tobytes(), y.tobytes())
+    ticker = Ticker(progress)
+    ticker.add(1)
+    for step in itertools.count():
+        points, levels, over = splits.at(step)
+        if over <= max_overshoot + _SLACK_DB:
             break
         if max_points is not None and len(points) >= max_points:
-            return points, levels
+            ticker.tick()
+            return list(points), levels.copy()
+        ticker.add(1)
+        ticker.tick()
+    points, levels = splits.needed(step, max_overshoot, ticker)
+    ticker.tick()
+    return list(points), levels.copy()
+
+
+def best_cover(x: np.ndarray, y: np.ndarray, max_overshoot: float, max_points: int | None,
+               progress: Callable[[int, int], None] | None = None
+               ) -> tuple[list[int], np.ndarray]:
+    """The cover of a curve within the allowance, as `cover` gives it, or, where the breakpoints
+    allowed run out first, the one of every count up to them that stands least over the curve:
+    one breakpoint more can leave the lines standing higher somewhere, and a profile with fewer
+    is allowed too."""
+    points, levels = cover(x, y, max_overshoot, max_points, progress)
+    least = float(np.max(_lines_at(x, points, levels) - y))
+    if least <= max_overshoot + _SLACK_DB:
+        return points, levels
+    splits = _splits_of(x.tobytes(), y.tobytes())
+    for step in range((len(x) if max_points is None else min(max_points, len(x))) - 1):
+        trial, fitted, stands = splits.at(step)
+        # of two alike to rounding, the one with fewer breakpoints
+        if stands < least - _SLACK_DB or (stands <= least + _SLACK_DB and len(trial) < len(points)):
+            points, levels, least = trial, fitted, stands
+        if least <= max_overshoot + _SLACK_DB:
+            break
+    return list(points), levels.copy()
+
+
+class _Splits:
+    """The covers of one curve, a breakpoint more each time (`cover`): which breakpoint is added
+    next does not depend on the allowance or on how many are allowed, so every count and every
+    allowance asked of one curve reads the same row of covers, each fitted once."""
+
+    def __init__(self, x: np.ndarray, y: np.ndarray) -> None:
+        self.x, self.y = x, y
+        self._lock = threading.Lock()
+        self._steps: list[tuple[list[int], np.ndarray, float]] = []
+        self._needed: dict[float, tuple[list[int], np.ndarray]] = {}
+        self._fitted([0, len(x) - 1])
+
+    def _fitted(self, points: list[int]) -> None:
+        levels = _least_cover(self.x, self.y, points)
+        self._steps.append((points, levels, float(np.max(
+            _lines_at(self.x, points, levels) - self.y))))
+
+    def at(self, step: int) -> tuple[list[int], np.ndarray, float]:
+        """(breakpoints, levels, the most they stand over the curve) after `step` were added."""
+        with self._lock:
+            while len(self._steps) <= step:
+                points, levels, _over = self._steps[-1]
+                where = self._next(points, levels)
+                if where is None:
+                    # every span is two neighboring points and still the
+                    # lines stand above: cannot happen, since a line through
+                    # two points of the curve covers them exactly
+                    self._steps.append((points, levels, 0.0))    # pragma: no cover
+                else:
+                    self._fitted(sorted({*points, where}))
+            return self._steps[step]
+
+    def _next(self, points: list[int], levels: np.ndarray) -> int | None:
+        """Where the next breakpoint goes."""
+        x, y = self.x, self.y
+        over = _lines_at(x, points, levels) - y
         best, where = -1.0, None
         for p, q in itertools.pairwise(points):
             if q - p < 2:
@@ -856,7 +1133,9 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
             # is read from it
             excess = float(np.sum((inside[1:] + inside[:-1])
                                   * np.diff(x[p:q + 1])))
-            if excess > best:
+            # spans, or points, alike to rounding go to the low end: the
+            # last digit is the machine's, and the profile is not to be
+            if excess > best + _SLACK_DB:
                 # the split goes where the curve turns: the point
                 # farthest from the chord through the curve at the
                 # span's ends. The point the lines stand highest above
@@ -866,29 +1145,40 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
                 chord = y[p] + (y[q] - y[p]) * (x[p:q + 1] - x[p]) / (
                     x[q] - x[p])
                 turn = np.abs(y[p:q + 1] - chord)
-                best, where = excess, p + 1 + int(np.argmax(turn[1:-1]))
-        if where is None:
-            # every span is two neighboring points and still the lines
-            # stand above: cannot happen, since a line through two
-            # points of the curve covers them exactly
-            break                                    # pragma: no cover
-        points = sorted({*points, where})
-        levels = _least_cover(x, y, points)
-    # a breakpoint the others do not need. Passes from the low end
-    # until one removes nothing, since a removal can free a breakpoint
-    # that an earlier test kept
-    removed = True
-    while removed:
-        removed, i = False, 1
-        while i < len(points) - 1:
-            trial = points[:i] + points[i + 1:]
-            fitted = _least_cover(x, y, trial)
-            if (np.max(_lines_at(x, trial, fitted) - y)
-                    <= max_overshoot + _SLACK_DB):
-                points, levels, removed = trial, fitted, True
-            else:
-                i += 1
-    return points, levels
+                best, where = excess, p + 1 + int(np.argmax(
+                    turn[1:-1] >= np.max(turn[1:-1]) - _SLACK_DB))
+        return where
+
+    def needed(self, step: int, max_overshoot: float, ticker: Ticker
+               ) -> tuple[list[int], np.ndarray]:
+        """The cover after `step` without the breakpoints the others do not need. Passes from
+        the low end until one removes nothing, since a removal can free a breakpoint that an
+        earlier test kept."""
+        if max_overshoot in self._needed:
+            return self._needed[max_overshoot]
+        points, levels, _over = self.at(step)
+        removed = True
+        while removed:
+            removed, i = False, 1
+            ticker.add(len(points) - 2)
+            while i < len(points) - 1:
+                trial = points[:i] + points[i + 1:]
+                fitted = _least_cover(self.x, self.y, trial)
+                if (np.max(_lines_at(self.x, trial, fitted) - self.y)
+                        <= max_overshoot + _SLACK_DB):
+                    points, levels, removed = trial, fitted, True
+                else:
+                    i += 1
+                ticker.tick()
+        self._needed[max_overshoot] = points, levels
+        return points, levels
+
+
+@lru_cache(maxsize=4)
+def _splits_of(x: bytes, y: bytes) -> _Splits:
+    """The covers of a curve, kept for the last few: a profile is fitted, its trade tabled and
+    its advice worked out over one limit, and a preview before each."""
+    return _Splits(np.frombuffer(x), np.frombuffer(y))
 
 
 @dataclass
@@ -902,22 +1192,27 @@ class EnvelopeFit:
         limit: The limit covered.
         max_overshoot_db: The allowance it was fitted with.
         overshoot_db: The most the envelope stands above the limit at
-            any line, in dB.
+            any of the points it is held over (`FieldLimit.covered`), in
+            dB, before any lowering.
         rule: 'exceed' or 'conserve' (`RMS_RULES`).
         max_breakpoints: The most breakpoints it was allowed, or None.
         met: Whether the envelope is within the allowance at every
             line; False when the breakpoints allowed ran out first.
-        limit_area: The area under the limit over its lines, read
-            log-log between them (a PSD's mean square in SI); NaN for an
-            SRS.
-        envelope_area: The same for the covering lines, before any
-            lowering; NaN for an SRS.
+        limit_area: The area under the limit from its first line to its
+            last, on its own reading (`FieldSet.area_read`), a PSD's mean
+            square in SI; NaN for an SRS.
+        envelope_area: The same for the covering lines, read log-log
+            between breakpoints, before any lowering; NaN for an SRS.
         added_db: The area the cover adds over the limit, in dB
-            (10 log10 of the ratio); NaN for an SRS.
-        below: Under 'conserve', how many of the limit's lines the
-            lowered envelope falls below; 0 under 'exceed'.
+            (10 log10 of the ratio), never under zero; NaN for an SRS.
+        below: Under 'conserve', how many of the limit's lines, or of its
+            bands by their mean square, the lowered envelope falls below;
+            0 under 'exceed'.
         deepest_db: Under 'conserve', the most it falls below the limit
-            at any line, in dB (a positive number); 0 otherwise.
+            at any of the points it is held over, or in any band's mean
+            square, in dB (a positive number); 0 otherwise.
+        band_rule: How it is held to a limit of bands (`BAND_RULES`);
+            None over a limit at lines.
         notes: The limit's notes, and any the fit adds.
     """
 
@@ -935,6 +1230,7 @@ class EnvelopeFit:
     max_breakpoints: int | None = MAX_BREAKPOINTS
     met: bool = True
     notes: list[str] = field(default_factory=list)
+    band_rule: str | None = None
 
     @property
     def breakpoints(self) -> int:
@@ -955,6 +1251,11 @@ class EnvelopeFit:
             return self.limit_rms
         return float(np.sqrt(self.envelope_area))
 
+    @property
+    def moved(self) -> str:
+        """In words, how far the covering lines go to keep the rms."""
+        return f'lowered {abs(self.added_db):.2f} dB to keep the rms'
+
     def at(self, frequencies: ArrayLike) -> np.ndarray:
         """The envelope's level at any frequencies inside its band,
         straight between breakpoints on log-log axes; NaN outside."""
@@ -962,17 +1263,20 @@ class EnvelopeFit:
 
     def describe(self) -> str:
         """One line: the breakpoints, the overshoot and the area added."""
-        said = (f'{self.breakpoints} breakpoints, at most '
+        said = (f'{count_of(self.breakpoints, "breakpoint")}, at most '
                 f'{self.overshoot_db:.2f} dB over the limit'
                 + ('' if self.met else
                    f' (past the {self.max_overshoot_db:g} dB asked)'))
         if self.limit.kind == 'psd':
             if self.rule == 'conserve':
-                said += (f', lowered {self.added_db:.2f} dB to keep the rms: '
-                         f'{_count(self.below, "line")} under '
+                what = 'band' if self.band_rule == MEAN_SQUARE else 'line'
+                said += (f', {self.moved}: '
+                         f'{count_of(self.below, what)} under '
                          f'the limit, by up to {self.deepest_db:.2f} dB')
             else:
                 said += f', {self.added_db:+.2f} dB of area added'
+            if self.band_rule is not None:
+                said += f'; it {BAND_RULE_SAID[self.band_rule]}'
         return said
 
     def dof(self, dof: str | None = None) -> str:
@@ -988,17 +1292,14 @@ class EnvelopeFit:
             return str(dof)
         dofs = sorted(set(self.limit.fieldset.dofs))
         if len(dofs) != 1:
-            raise ValueError(f'the set spans {", ".join(dofs)}; name the DOF '
-                             'the specification is written at')
+            raise Needs(f'the set spans {", ".join(dofs)}; name the DOF '
+                        'the specification is written at', 'dof')
         return dofs[0]
 
     def margined(self, margin_db: float = 0.0) -> np.ndarray:
         """The breakpoint levels with `margin_db` added, on the set's
         decibel convention (10 log10 for a PSD, 20 log10 for an SRS)."""
-        margin_db = float(margin_db)
-        if not np.isfinite(margin_db):
-            raise ValueError('a margin is a finite number of decibels')
-        return self.levels * 10.0 ** (margin_db / self.limit.fieldset.db_scale)
+        return self.levels * db_ratio(margin_db, self.limit.fieldset.db_scale, 'a margin')
 
     def specification(self, margin_db: float = 0.0, dof: str | None = None,
                       comment: str = '') -> Specification | ShockSpecification:
@@ -1039,7 +1340,7 @@ class EnvelopeFit:
                              'units first')
         at = self.dof(dof)
         levels = self.margined(margin_db)
-        said = comment or (f'derived from {fieldset.count} records: '
+        said = comment or (f'derived from {count_of(fieldset.count, "record")}: '
                            f'{self.limit.describe()}; {self.describe()}'
                            + (f'; {margin_db:+g} dB margin' if margin_db else ''))
         if fieldset.kind == 'srs':
@@ -1068,9 +1369,47 @@ class EnvelopeFit:
         return made
 
 
+def _mean_square_fit(limit: FieldLimit, x: np.ndarray, _y: np.ndarray, allowance: float,
+                     most: int | None, progress: Callable[[int, int], None] | None
+                     ) -> tuple[list[int], np.ndarray]:
+    """The breakpoints, as places in `x`, and levels in dB that hold each band's mean square."""
+    fits, count = fits_over(limit), len(x) if most is None else min(most, len(x))
+    ticker = Ticker(progress)
+    ticker.add(count)
+    alive = partial(ticker.tick, 0)
+    found = fits.within(allowance, min(max(count, SEARCHED_BREAKPOINTS), len(x)), ticker.tick,
+                        alive)
+    if found is None or len(found.points) > count:
+        found = fits.at(count, alive)
+    return list(found.points), found.levels.copy()
+
+
+def _covering_fit(limit: FieldLimit, x: np.ndarray, y: np.ndarray, allowance: float,
+                  most: int | None, progress: Callable[[int, int], None] | None
+                  ) -> tuple[list[int], np.ndarray]:
+    """The breakpoints, as places in `x`, and levels in dB of a cover of the points `y`."""
+    def stands(points: list[int], levels_db: np.ndarray) -> float:
+        return float(np.max(_lines_at(x, points, levels_db) - y))
+
+    points, levels_db = best_cover(x, y, allowance, most, progress)
+    if most is None or stands(points, levels_db) <= allowance + _SLACK_DB:
+        return points, levels_db
+    # the splits reach what they need one at a time (a loud band has two edges): a cover split past
+    # the count may need no more than the count once the splits it can do without are out
+    trial, fitted_db = cover(x, y, allowance, max(2 * most, SEARCHED_BREAKPOINTS), progress)
+    if len(trial) <= most and stands(trial, fitted_db) <= allowance + _SLACK_DB:
+        return trial, fitted_db
+    from .profile_shape import MOST_LINES, exact_cover
+
+    Ticker(progress).busy()
+    return (exact_cover(x, y, allowance, most) if len(x) <= MOST_LINES else None) or (
+        points, levels_db)
+
+
 def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
                  rms: str = 'exceed', *,
                  max_breakpoints: int | None = MAX_BREAKPOINTS,
+                 band_rule: str = MEAN_SQUARE,
                  progress: Callable[[int, int], None] | None = None
                  ) -> EnvelopeFit:
     """Cover a limit with straight lines on log-log axes, by the rules
@@ -1081,7 +1420,8 @@ def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     limit : FieldLimit
         The limit (`field_limit`).
     max_overshoot_db : float, default `OVERSHOOT_DB`
-        The most the lines may stand above the limit at any line, in
+        The most the lines may stand above the limit at any of the
+        points they are held over (`FieldLimit.covered`), in
         dB on the set's convention.
     rms : str, default 'exceed'
         'exceed', the cover itself, or 'conserve', the cover lowered to
@@ -1090,9 +1430,12 @@ def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
         The most breakpoints, two or more; None for no limit. Where it
         stops the fit, the allowance is not met, and the result says so
         (`met`).
+    band_rule : str, default 'mean_square'
+        How the lines are held to a limit of bands (`BAND_RULES`): each
+        band's mean square, or its level from edge to edge. Over a limit
+        at lines it changes nothing.
     progress : callable, optional
-        Called with ``(done, total)``; the fit cannot count itself, so
-        it is announced as busy and ticked once when done.
+        Called with ``(done, total)`` as each cover is fitted.
 
     Returns
     -------
@@ -1102,8 +1445,8 @@ def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     ------
     ValueError
         For an allowance that is negative or not finite, fewer than two
-        breakpoints allowed, an unknown rule, or 'conserve' asked of an
-        SRS.
+        breakpoints allowed, an unknown rule or reading, or 'conserve'
+        asked of an SRS.
     """
     max_overshoot_db = float(max_overshoot_db)
     if not (np.isfinite(max_overshoot_db) and max_overshoot_db >= 0.0):
@@ -1119,44 +1462,44 @@ def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
     if rms == 'conserve' and limit.kind == 'srs':
         raise ValueError('an SRS has no area to conserve: each point is a '
                          'peak, not a share of a mean square')
-    ticker = Ticker(progress)
-    ticker.add(1)
-    ticker.busy()
-    f = limit.frequencies
+    held = limit.band_rule(band_rule)
+    f, y = limit.covered()
     x = np.log10(f)
-    y = limit.levels_db
-    points, fitted_db = cover(x, y, max_overshoot_db, max_breakpoints)
-    ticker.tick()
+    points, fitted_db = (_mean_square_fit if held == MEAN_SQUARE else _covering_fit)(
+        limit, x, y, max_overshoot_db, max_breakpoints, progress)
     breakpoints = f[points]
     levels = 10.0 ** (fitted_db / limit.fieldset.db_scale)
     line_db = _lines_at(x, points, fitted_db)
+    area = fit_area = added = float('nan')
+    if limit.kind == 'psd':
+        area = limit.fieldset.area(limit.levels)
+        fit_area = log_log_area(breakpoints, levels, float(f[0]), float(f[-1]))
+        added = float(10.0 * np.log10(fit_area / area))
     overshoot = float(np.max(line_db - y))
-    met = overshoot <= max_overshoot_db + _SLACK_DB
+    met = overshoot <= max_overshoot_db + SAME_LEVEL_DB
     notes = list(limit.notes)
     if not met:
         worst = float(f[int(np.argmax(line_db - y))])
-        notes.append(f'{len(points)} breakpoints, the most allowed, leave the '
-                     f'envelope {overshoot:.2f} dB over the limit at '
-                     f'{worst:g} Hz, past the {max_overshoot_db:g} dB asked')
-    area = fit_area = added = float('nan')
+        notes.append(f'{count_of(max_breakpoints or len(points), "breakpoint")}, the most '
+                     f'allowed, leave the envelope {overshoot:.2f} dB over the limit at '
+                     f'{hertz(worst)}, past the {max_overshoot_db:g} dB asked')
     below, deepest = 0, 0.0
-    if limit.kind == 'psd':
-        low, high = float(f[0]), float(f[-1])
-        area = log_log_area(f, limit.levels, low, high)
-        fit_area = log_log_area(breakpoints, levels, low, high)
-        added = float(10.0 * np.log10(fit_area / area))
-        if rms == 'conserve':
-            levels = levels * 10.0 ** (-added / 10.0)
-            short = (y - (line_db - added))
-            below = int(np.sum(short > _SLACK_DB))
-            deepest = float(max(np.max(short), 0.0))
+    if rms == 'conserve':
+        levels = levels * 10.0 ** (-added / 10.0)
+        if held == MEAN_SQUARE:
+            short = -limit.band_excess(breakpoints, fitted_db - added)
+            below = int(np.sum(short > SAME_LEVEL_DB))
+        else:
+            short = y - (line_db - added)
+            below = int(np.sum(short[np.isin(f, limit.frequencies)] > SAME_LEVEL_DB))
+        deepest = float(max(np.max(short), 0.0))
     return EnvelopeFit(
         frequencies=np.asarray(breakpoints, dtype=float),
         levels=np.asarray(levels, dtype=float), limit=limit,
         max_overshoot_db=max_overshoot_db, overshoot_db=max(overshoot, 0.0),
         rule=rms, limit_area=area, envelope_area=fit_area, added_db=added,
         max_breakpoints=max_breakpoints, met=met, below=below,
-        deepest_db=deepest, notes=notes)
+        deepest_db=deepest, notes=notes, band_rule=held)
 
 
 def derive(spectra: Any, records: Sequence[int] | None = None, *,
@@ -1166,6 +1509,7 @@ def derive(spectra: Any, records: Sequence[int] | None = None, *,
            band: tuple[float, float] | None = None,
            max_overshoot_db: float = OVERSHOOT_DB, rms: str = 'exceed',
            max_breakpoints: int | None = MAX_BREAKPOINTS,
+           band_rule: str = MEAN_SQUARE,
            progress: Callable[[int, int], None] | None = None
            ) -> EnvelopeFit:
     """The whole chain from a set of spectra: `gather`, `field_limit`
@@ -1185,7 +1529,8 @@ def derive(spectra: Any, records: Sequence[int] | None = None, *,
     limit = field_limit(fieldset, statistic, coverage=coverage,
                         confidence=confidence, k=k, sigma_db=sigma_db)
     return fit_envelope(limit, max_overshoot_db, rms,
-                        max_breakpoints=max_breakpoints, progress=progress)
+                        max_breakpoints=max_breakpoints, band_rule=band_rule,
+                        progress=progress)
 
 
 def settings_of(fit: EnvelopeFit) -> dict[str, Any]:
@@ -1203,5 +1548,7 @@ def settings_of(fit: EnvelopeFit) -> dict[str, Any]:
     out['max_overshoot_db'] = fit.max_overshoot_db
     out['max_breakpoints'] = fit.max_breakpoints
     out['rms'] = fit.rule
+    if fit.band_rule is not None:
+        out['band_rule'] = fit.band_rule
     return out
 

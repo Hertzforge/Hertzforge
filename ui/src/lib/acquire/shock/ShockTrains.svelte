@@ -18,6 +18,7 @@
 	const locked = $derived(shock.locked);
 	const E = $derived(shock.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
+	const W = $derived(shock.fieldWarnings);
 	const manual = $derived(d.schedule.mode === 'manual');
 </script>
 
@@ -32,7 +33,7 @@
 			<p class="aq-lead">Pulses one after another at the present level, at least the time between pulses apart. The drive in force fires each; the law does not change it inside the train.</p>
 			<div class="aq-fields">
 				<NumberField id="st-n" label="Pulses" integer step={1} min={1} bind:value={d.train.count} errors={errs('train.count')} disabled={locked} testid="shock-train-count" />
-				<NumberField id="st-s" label="Apart" unit="s" step={0.5} min={0} bind:value={d.train.spacing_s} errors={errs('train.spacing_s')} disabled={locked} testid="shock-train-spacing" help="At least the time between pulses." />
+				<NumberField id="st-s" label="Apart" unit="s" step={0.5} min={0} bind:value={d.train.spacing_s} errors={errs('train.spacing_s')} warnings={W['train.spacing_s'] ?? []} disabled={locked} testid="shock-train-spacing" help="At least the time between pulses." />
 			</div>
 		</div>
 		<div class="aq-group">
@@ -45,7 +46,7 @@
 			</label>
 			{#if d.gunfire.enabled}
 				<div class="aq-fields spaced">
-					<NumberField id="st-rpm" label="Rate" unit="per min" step={50} min={1} bind:value={d.gunfire.rounds_per_min} errors={errs('gunfire.rounds_per_min')} disabled={locked} testid="shock-gunfire-rpm" />
+					<NumberField id="st-rpm" label="Rate" unit="per min" step={50} min={1} bind:value={d.gunfire.rounds_per_min} errors={errs('gunfire.rounds_per_min')} warnings={W['gunfire.rounds_per_min'] ?? []} disabled={locked} testid="shock-gunfire-rpm" />
 					<NumberField id="st-r" label="Rounds" integer step={1} min={1} bind:value={d.gunfire.rounds} errors={errs('gunfire.rounds')} disabled={locked} testid="shock-gunfire-rounds" />
 				</div>
 				{#if Number.isFinite(d.gunfire.rounds_per_min) && d.gunfire.rounds_per_min > 0}

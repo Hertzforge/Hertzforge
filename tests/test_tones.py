@@ -486,12 +486,25 @@ def test_a_tone_defeats_a_plateau_until_it_is_lifted():
 
     with pytest.raises(ValueError, match='lift the tones') as refused:
         plateau(limit(found.psd))
-    assert 'tones.lift_tones' in str(refused.value)
+    assert 'off the spectra first and fit the floor' in str(refused.value)
     lifted = lift_tones(found.psd, found.tones, averaging=found.averaging)
     fit = plateau(limit(lifted.floor))
     assert fit.segments == 1 and fit.met
     assert fit.levels == pytest.approx(FLOOR * np.ones(2), rel=0.25)
     assert found.tones[0].amplitude == pytest.approx(2.0, rel=0.02)
+
+
+def test_a_match_names_the_tones_it_is_of(flights):
+    """So a class decided for the match can be given to each: every tone of
+    every record is in one match, once, and lies in its range."""
+    matched = match_tones(flights)
+    members = [each for tone in matched for each in tone.members]
+    assert sorted(members) == [(r, i) for r, finding in enumerate(flights)
+                               for i in range(len(finding.tones))]
+    for tone in matched:
+        assert len(tone.members) == tone.present
+        for r, i in tone.members:
+            assert tone.low <= flights[r].tones[i].frequency <= tone.high
 
 
 def test_bands_are_matched_by_frequency_and_levelled_by_density():
@@ -576,7 +589,7 @@ def test_a_tracked_tone_keeps_its_highest_level():
     # one flight or several, the same level
     assert matched.amplitude == pytest.approx(alone.amplitude, rel=1e-9)
     assert matched.tracked == 'highest'
-    assert any('1 of 2 records have no track' in n for n in matched.notes)
+    assert any('1 of 2 records has no track' in n for n in matched.notes)
     over, = match_tones([loud, plain], tracked='record')
     assert over.amplitude == pytest.approx(whole, rel=0.03)
     assert over.tracked == 'record' and 'whole' in ' '.join(over.notes)
@@ -629,6 +642,9 @@ def test_tones_run_one_after_another_as_a_list_of_dwells(flights):
                               together=False)
     assert [t.start_time for t in spec.tones] == [0.0, 30.0, 60.0]
     assert all(t.is_dwell(0) and t.amplitude.shape[1] == 2 for t in spec.tones)
+    # one level, in phase, at both channels, as its docstring says
+    assert all(np.ptp(t.amplitude, axis=1).max() == 0 and np.ptp(t.phase, axis=1).max() == 0
+               for t in spec.tones)
 
 
 def test_a_band_alone_is_no_sine_test(mixture):
@@ -871,3 +887,27 @@ def test_tones_of_two_settings_need_one_stated():
     with pytest.raises(ValueError, match='state floor_lines'):
         lift_tones(a.psd, mixed, averaging=a.averaging)
     lift_tones(a.psd, mixed, averaging=a.averaging, floor_lines=129)
+
+
+# ---- a tone and nothing else ------------------------------------------------
+
+@pytest.mark.parametrize('window', ['hann', 'hamming', 'boxcar', 'flattop'])
+@pytest.mark.parametrize('noise', [0.0, 1e-6, 1e-3])
+@pytest.mark.parametrize('tones', [
+    ((100.0, 3.0),), ((100.3, 3.0),), ((100.0, 3.0), (310.0, 0.5)), ((100.0, 3.0), (310.3, 0.5)),
+    tuple((50.0 * k, 1.0) for k in range(1, 13))])
+def test_tones_over_no_floor_are_found(window, noise, tones):
+    """On a line of its own a sine fills only the window's lines, and its own level is no
+    floor under it."""
+    x = noise * np.random.default_rng(5).standard_normal(N)
+    for k, (frequency, amplitude) in enumerate(tones):
+        x = x + _sine(frequency, amplitude, phase=0.3 * k)
+    found = _find(x, window=window, length=int(FS)).tones
+    assert [t.frequency for t in found] == pytest.approx([f for f, _a in tones], abs=0.02)
+    assert [t.amplitude for t in found] == pytest.approx([a for _f, a in tones], rel=0.01)
+    assert {t.suggestion for t in found} == {'sine'}
+
+
+def test_a_narrow_floor_among_empty_lines_is_still_a_floor():
+    """A band-limited record holds nothing past its band, and has no tone for that."""
+    assert _find(_band(7, 1.0, 200.0, 700.0)).tones == ()

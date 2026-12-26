@@ -45,6 +45,7 @@ fn config(spec: ClassicalPulseSpec) -> ClassicalTestConfig {
     // The plants are about 1 g per volt: the 20 g pulse needs about 20 V.
     let mut control = ClassicalControl::new(FS, 30.0, 40.0);
     control.sysid.duration_s = 2.0;
+    control.sysid.nfft = 2048;
     cfg.control = Some(control);
     cfg.schedule = ShockLevelSchedule {
         pulses_per_level: vec![1, 1, 1, 1, 3],

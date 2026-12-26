@@ -157,12 +157,13 @@ impl Service {
     /// names and its law.
     async fn mimo_twr_check(&self, config: &Value) -> Result<Checked, MethodError> {
         let mut w = config::parse(config)?;
-        let (tbl, table_report) = {
+        let (tbl, table_report, on_sim) = {
             let inner = self.inner.lock().await;
             w.structure = inner.stations.sim_models().twr_structure.clone();
             (
                 inner.table.table.clone(),
                 table::validate(&inner.table.table, &inner.ctx()),
+                matches!(inner.stations.selected(), Selection::Sim),
             )
         };
         let root = self.opts.data_root.clone();
@@ -177,6 +178,14 @@ impl Service {
         let (report, derived) = config::check(&w, &tbl, set.as_ref(), facts.as_ref());
         let mut all = table_report;
         all.extend(report);
+        if on_sim {
+            // What Start on the simulator would refuse, all of it and before Start.
+            all.warnings.extend(
+                sim_reasons(&w, w.structure.as_deref(), &tbl)
+                    .into_iter()
+                    .map(|(name, words, _)| table::Item::field(name, "station.simulator", words)),
+            );
+        }
         let derived = if all.errors.is_empty() { derived } else { None };
         Ok((w, all, derived, set.ok().map(Arc::new)))
     }
@@ -205,7 +214,7 @@ impl Service {
             return Ok((
                 json!({"errors": errors, "warnings": warnings,
                        "derived": derived.as_ref().map_or(Value::Null, Derived::to_json),
-                       "views": []}),
+                       "start_waits": start_waits(&report), "views": []}),
                 Arrays::new(),
             ));
         }
@@ -226,7 +235,7 @@ impl Service {
         let v = run.view();
         Ok((
             json!({"state": view::state_json(Some(&v)), "derived": run.derived,
-                   "warnings": items(&report).1}),
+                   "warnings": items(&report).1, "start_waits": start_waits(&report)}),
             Arrays::new(),
         ))
     }
@@ -377,11 +386,8 @@ impl Service {
             let (plan, hardware) = match inner.stations.selected() {
                 Selection::Sim => {
                     inner.stations.no_given_plant("MIMO TWR")?;
-                    station::models_unchanged(
-                        w.structure.as_deref(),
-                        inner.stations.sim_models().twr_structure.as_deref(),
-                    )?;
-                    (sim_plan(&w, &inner.table.table)?, false)
+                    let now = inner.stations.sim_models().twr_structure.as_deref();
+                    (sim_plan(&w, now, &inner.table.table)?, false)
                 }
                 selected @ (Selection::Ni { .. }
                 | Selection::Dt9837 { .. }
@@ -962,66 +968,134 @@ impl Service {
     }
 }
 
-/// The simulator station for `w` on `table`: the structure the station names,
-/// at its own rate, the table its size. Never the default simulator.
-fn sim_plan(
+/// What Start would refuse as things are, all of it: `[{"reason", "message"}]`.
+fn start_waits(report: &table::Report) -> Vec<Value> {
+    report
+        .warnings
+        .iter()
+        .map(|i| i.to_json())
+        .filter(|i| i["field"] == "station.simulator")
+        .map(|i| json!({"reason": i["reason"], "message": i["message"]}))
+        .collect()
+}
+
+/// Why the simulator cannot run `w` on `table` with the structure `chosen` now, every reason
+/// there is: each its name, its words and its detail. None when it can.
+fn sim_reasons(
     w: &WireMt,
+    chosen: Option<&str>,
     table: &hertzforge_channel_table::ChannelTable,
-) -> Result<StationPlan, MethodError> {
+) -> Vec<(&'static str, String, Value)> {
     use hertzforge_channel_table::ChannelRole as TR;
-    let names = station::twr_structure_names().join(", ");
-    let name = w.structure.as_deref().ok_or_else(|| {
-        MethodError::named(
-            ErrorCode::Refused,
+    use hertzforge_station::SimTwrStructure;
+    let count = |roles: &[TR]| {
+        table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && roles.contains(&c.role))
+            .count()
+    };
+    let (inputs, drives) = (count(&[TR::Control, TR::Monitor]), count(&[TR::Drive]));
+    let names = station::twr_structure_names();
+    let Some(name) = chosen else {
+        // One that would be refused next is not offered as if it would do.
+        let fits: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| {
+                SimTwrStructure::from_name(n).is_some_and(|s| {
+                    s.dims() == (inputs, drives) && (w.config.fs_hz - s.rate_hz()).abs() <= 1e-9
+                })
+            })
+            .collect();
+        let which = if fits.is_empty() {
+            format!(
+                "none of them has {inputs} inputs and {drives} drives at {} Hz, so this setup \
+                 cannot run on the simulator as it is",
+                protocol::num(w.config.fs_hz)
+            )
+        } else {
+            format!("this setup fits {}", fits.join(", "))
+        };
+        return vec![(
             "structure_not_chosen",
             format!(
                 "MIMO TWR on the simulator plays one of its structures; choose one with the \
-                 station's simulator models ({names})."
+                 station's simulator models ({}). Of these, {which}.",
+                names.join(", ")
             ),
-        )
-    })?;
-    let s = hertzforge_station::SimTwrStructure::from_name(name).ok_or_else(|| {
-        MethodError::named(
-            ErrorCode::Refused,
+            json!({"fits": fits}),
+        )];
+    };
+    let Some(s) = SimTwrStructure::from_name(name) else {
+        return vec![(
             "arm_refused",
             format!("No simulator structure \"{name}\"."),
-        )
-    })?;
+            json!({"structure": name}),
+        )];
+    };
+    let mut reasons = Vec::new();
     let (n_out, n_d) = s.dims();
-    let inputs = table
-        .channels
-        .iter()
-        .filter(|c| c.enabled && matches!(c.role, TR::Control | TR::Monitor))
-        .count();
-    let drives = table
-        .channels
-        .iter()
-        .filter(|c| c.enabled && c.role == TR::Drive)
-        .count();
     if (inputs, drives) != (n_out, n_d) {
-        return Err(MethodError::named(
-            ErrorCode::Refused,
+        reasons.push((
             "arm_refused",
             format!(
                 "The simulator's structure \"{name}\" has {n_out} responses and {n_d} drives; \
                  the table has {inputs} enabled inputs and {drives} drives. Enable that many rows."
             ),
-        )
-        .with_detail(json!({"structure": name, "inputs": n_out, "drives": n_d})));
+            json!({"structure": name, "inputs": n_out, "drives": n_d}),
+        ));
     }
     if (w.config.fs_hz - s.rate_hz()).abs() > 1e-9 {
-        return Err(MethodError::named(
-            ErrorCode::Refused,
+        reasons.push((
             "arm_refused",
             format!(
                 "The simulator's structure \"{name}\" plays at {} Hz; the run asks {} Hz.",
                 protocol::num(s.rate_hz()),
                 protocol::num(w.config.fs_hz)
             ),
-        )
-        .with_detail(json!({"structure": name, "rate_hz": s.rate_hz()})));
+            json!({"structure": name, "rate_hz": s.rate_hz()}),
+        ));
     }
-    Ok(StationPlan::twr(s))
+    reasons
+}
+
+/// The simulator station for `w` on `table`: the structure the station names now, at its own
+/// rate, the table its size. Never the default simulator. A refusal says every reason, the
+/// models having changed since the setup was applied among them.
+fn sim_plan(
+    w: &WireMt,
+    now: Option<&str>,
+    table: &hertzforge_channel_table::ChannelTable,
+) -> Result<StationPlan, MethodError> {
+    let changed = station::models_unchanged(w.structure.as_deref(), now).err();
+    let reasons = sim_reasons(w, now, table);
+    if changed.is_none() && reasons.is_empty() {
+        if let Some(s) = now.and_then(hertzforge_station::SimTwrStructure::from_name) {
+            return Ok(StationPlan::twr(s));
+        }
+    }
+    let mut words: Vec<String> = reasons.iter().map(|r| r.1.clone()).collect();
+    let mut detail = reasons.first().map_or(Value::Null, |r| r.2.clone());
+    if let Some(d) = detail.as_object_mut() {
+        if words.len() + usize::from(changed.is_some()) > 1 {
+            d.insert("reasons".into(), json!(words));
+        }
+    }
+    let named = reasons.first().map_or("arm_refused", |r| r.0);
+    match changed {
+        Some(e) if reasons.is_empty() => Err(e),
+        Some(e) => {
+            words.push(e.message.clone());
+            if let Some(d) = detail.as_object_mut() {
+                d.insert("reasons".into(), json!(words));
+            }
+            Err(MethodError::named(ErrorCode::Refused, named, words.join(" ")).with_detail(detail))
+        }
+        None => {
+            Err(MethodError::named(ErrorCode::Refused, named, words.join(" ")).with_detail(detail))
+        }
+    }
 }
 
 /// The station's last inputs while `v` has a play in flight.

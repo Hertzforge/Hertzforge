@@ -27,6 +27,9 @@ export function newRow(index: number, role: ChannelRole): ChannelRow {
 	};
 }
 
+/** An enabled control with no abort limit of its own: nothing in the table trips on it. */
+export const withoutLimits = (r: ChannelRow): boolean => r.enabled && r.role === 'control' && r.abort.accel_g === null && r.abort.velocity_ips === null && r.abort.displacement_mil === null;
+
 export function nextIndex(rows: ChannelRow[]): number {
 	return rows.reduce((m, r) => Math.max(m, Number.isFinite(r.index) ? r.index : 0), 0) + 1;
 }
@@ -166,7 +169,7 @@ const FIELD_WORDS: Record<keyof ChannelRow, string> = {
 	range_max: 'range',
 	polarity: 'polarity',
 	control_group: 'control group',
-	abort: 'abort limits',
+	abort: 'measured-level abort',
 	node: 'node',
 	direction: 'direction',
 	channel_type: 'channel type',

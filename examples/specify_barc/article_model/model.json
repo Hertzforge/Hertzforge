@@ -1,0 +1,296 @@
+{
+ "format": "hertzforge-article-model/1",
+ "format_minor": 0,
+ "content_hash": "sha256:ce7a5cb0538d67910b9949ec6b081f4d0b131a1a5f2f7d64af19242f712d3032",
+ "binary": {
+  "file": "model.bin",
+  "bytes": 98168,
+  "sha256": "sha256:22ffc591e649fbba9568e5f5a538ede9fd651c11076a8220c180ecd907d921bb"
+ },
+ "convention": "G = E[X X^H] per line",
+ "identity": {
+  "design": {
+   "name": "Example Article"
+  },
+  "setup": {
+   "channels": [
+    {
+     "channel": 1,
+     "label": "Channel 1",
+     "quantity": "acceleration",
+     "units": "g",
+     "role": "control",
+     "polarity": "positive",
+     "sensitivity": {
+      "mv_per_unit": 100.0,
+      "source": "not_stated"
+     },
+     "node": 113,
+     "direction": "Z+"
+    },
+    {
+     "channel": 2,
+     "label": "Channel 2",
+     "quantity": "acceleration",
+     "units": "g",
+     "role": "limit",
+     "polarity": "positive",
+     "sensitivity": {
+      "mv_per_unit": 100.0,
+      "source": "not_stated"
+     },
+     "node": 900,
+     "direction": "Z+"
+    },
+    {
+     "channel": 3,
+     "label": "Channel 3",
+     "role": "drive",
+     "units": "V",
+     "node": 1,
+     "direction": "Z+"
+    }
+   ],
+   "station": {
+    "kind": "sim",
+    "devices": []
+   }
+  }
+ },
+ "provenance": {
+  "source": "SIM",
+  "made_by": "stored_from_test",
+  "measured": {
+   "unix": 0
+  },
+  "run": {
+   "run_uid": "simulated",
+   "test": "model_finder"
+  },
+  "software": {
+   "version": "0.1.54"
+  }
+ },
+ "grid": {
+  "df_hz": 5.0,
+  "lines": 412,
+  "band": [
+   2,
+   411
+  ],
+  "sample_rate_hz": 4110.0,
+  "frame_length": 822
+ },
+ "storage": {
+  "form": "full",
+  "full_gauges": [
+   1,
+   2
+  ],
+  "diagonal_gauges": [],
+  "timing_level": 0
+ },
+ "level_reference": {
+  "description": "Stated for the simulation",
+  "rms": [
+   1.0
+  ]
+ },
+ "levels": [
+  {
+   "reached": {
+    "statistic": "band_rms",
+    "gauges": [
+     14.3003496532253,
+     19.947606655563202
+    ],
+    "overall_db": 23.10693312777657
+   },
+   "signal": {
+    "kind": "random_survey"
+   },
+   "drive_rms_v": [
+    14.300349646075146
+   ],
+   "time_at_level_s": 20.0,
+   "time_basis": "from_frames",
+   "resonances": [
+    {
+     "mode": 1,
+     "f_hz": 440.0,
+     "damping_ratio": 0.02,
+     "peak_response": [
+      0.1000000001,
+      14.400000000100002
+     ]
+    }
+   ],
+   "random": {
+    "frames": 100,
+    "noise_frames": 100,
+    "overlap": 0.0,
+    "window": "boxcar",
+    "delay": {
+     "aligned_s": 0.0,
+     "applied_s": 0.0
+    },
+    "matrices": {
+     "response": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       3
+      ],
+      "offset": 8,
+      "length": 19632
+     },
+     "drive": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       1
+      ],
+      "offset": 19640,
+      "length": 6544
+     },
+     "cross": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       2,
+       1
+      ],
+      "offset": 26184,
+      "length": 13088
+     },
+     "noise": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       3
+      ],
+      "offset": 39272,
+      "length": 19632
+     }
+    }
+   }
+  },
+  {
+   "reached": {
+    "statistic": "band_rms",
+    "gauges": [
+     45.22167622064096,
+     63.07987088612496
+    ],
+    "overall_db": 33.10693312386787
+   },
+   "signal": {
+    "kind": "random_survey"
+   },
+   "drive_rms_v": [
+    45.221676218380054
+   ],
+   "time_at_level_s": 20.0,
+   "time_basis": "from_frames",
+   "resonances": [
+    {
+     "mode": 1,
+     "f_hz": 440.0,
+     "damping_ratio": 0.02,
+     "peak_response": [
+      1.0000000001,
+      144.0000000001
+     ]
+    }
+   ],
+   "random": {
+    "frames": 100,
+    "noise_frames": 100,
+    "overlap": 0.0,
+    "window": "boxcar",
+    "delay": {
+     "aligned_s": 0.0,
+     "applied_s": 0.0
+    },
+    "matrices": {
+     "response": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       3
+      ],
+      "offset": 58904,
+      "length": 19632
+     },
+     "drive": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       1
+      ],
+      "offset": 78536,
+      "length": 6544
+     },
+     "cross": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       2,
+       1
+      ],
+      "offset": 85080,
+      "length": 13088
+     },
+     "noise": {
+      "dtype": "c16",
+      "shape": [
+       409,
+       3
+      ],
+      "offset": 39272,
+      "length": 19632
+     }
+    }
+   }
+  }
+ ],
+ "surveys": {
+  "reference_level": 0,
+  "gates": {
+   "current_below": 0.05,
+   "changed_above": 0.15,
+   "basis": "floor"
+  }
+ },
+ "validity": {
+  "band": [
+   2,
+   411
+  ],
+  "highest": {
+   "overall_db": 33.10693312386787,
+   "gauges": [
+    45.22167622064096,
+    63.07987088612496
+   ]
+  }
+ },
+ "limits": {
+  "response": [
+   {
+    "channel": 2,
+    "statistic": "psd",
+    "value": 1.0
+   }
+  ],
+  "drive": []
+ },
+ "station_limits": [
+  {
+   "channel": 3,
+   "source": "entered",
+   "voltage_peak_v": 50.0,
+   "voltage_rms_v": 10.0
+  }
+ ]
+}

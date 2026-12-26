@@ -73,6 +73,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .ranges import low_to_high
+
 #: the frequency limit, in percent of the frequency before the test,
 #: either way: an example of what test documents ask for
 FREQUENCY_LIMIT = 5.0
@@ -424,7 +426,7 @@ def read_peak(frequencies: ArrayLike, magnitude: ArrayLike,
     elif outside:
         notes.append(f'the top, placed between lines, is at '
                      f'{reading.frequency:.4g} Hz, outside the window '
-                     f'{low:.4g} to {high:.4g} Hz')
+                     f'{low_to_high(low, high):.4g} Hz')
     # what the reading touched: the band, and out to the crossings
     span_low = low if reading.low is None else min(low, reading.low)
     span_high = high if reading.high is None else max(high, reading.high)

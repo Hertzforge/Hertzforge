@@ -7,6 +7,7 @@
 	 * section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
+	import { bandWords } from '../sine/sineWords';
 	import { clock, db } from '../words';
 	import { MSINE_SECTIONS, msineItemKey, msineSectionOf, msineTitleOf, TEST_KINDS, type MsineSection } from './msineSetup';
 	import type { MimoSineStore } from './msineStore.svelte';
@@ -43,13 +44,13 @@
 		<h3>From the Control Service</h3>
 		<dl data-testid="msine-summary-derived">
 			<div><dt>Shape</dt><dd>{SHAPE[dry.shape] ?? dry.shape}</dd></div>
-			<div><dt>Band</dt><dd class="num">{formatNumber(dry.band_hz[0], 4)} to {formatNumber(dry.band_hz[1], 4)} Hz</dd></div>
+			<div><dt>Band</dt><dd class="num">{bandWords(dry.band_hz[0], dry.band_hz[1], 4)}</dd></div>
 			<div><dt>Grid</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz, a tick {formatNumber(dry.grid.tick_s * 1000, 3)} ms{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			{#if dry.test_s !== null}<div><dt>Test</dt><dd class="num">{clock(dry.test_s)}</dd></div>{/if}
 			<div><dt>Identification</dt><dd class="num">{clock(dry.identification_s)}</dd></div>
 			<div><dt>Tracking</dt><dd>{dry.tracking.verdict === 'ok' ? 'Keeps up with the sweep' : (dry.tracking.message ?? dry.tracking.verdict)}</dd></div>
 			{#each dry.profiles as p (p.channel)}
-				<div><dt>Control {p.channel}</dt><dd class="num">{formatNumber(p.peak_accel_g, 4)} g peak at full level</dd></div>
+				<div><dt>Control {ms.names.of(p.channel)}</dt><dd class="num">{formatNumber(p.peak_accel_g, 4)} g peak at full level</dd></div>
 			{/each}
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>

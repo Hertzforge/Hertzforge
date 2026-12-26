@@ -76,7 +76,8 @@ def origin(kind: str = 'typed', **members: Any) -> dict[str, Any]:
         the project) when there is one. For 'seed', `object` (the
         analysis object's name), `checksum` (its SHA-256, hex) and
         `fills` (what part of the setup it filled), which a seed's
-        builder sets.
+        builder sets. Any kind may carry `standing`, `state` and `words`:
+        what the specification it was first seeded from is (`io.seeds.standing_of`).
 
     Returns
     -------
@@ -178,13 +179,19 @@ class TestSetup:
             raise ValueError(f'the run is a {record.test or "unnamed"!r} test, which has no setup')
         if not record.config:
             raise ValueError('the run\'s record holds no configuration')
+        # a seed that was marked is marked in every setup made from its run
+        from ..io.seeds import standing_in
+
+        notes = str(record.manifest.get('notes', '') or '')
+        marked = standing_in(notes)
         table = {key: record.table[key] for key in ('rows', 'revision', 'sha256')
                  if key in record.table}
         return cls(record.test, record.config, protocol=PROTOCOL, table=table,
                    title=record.title or str(record.config.get('title', '') or ''),
-                   notes=str(record.manifest.get('notes', '') or ''),
+                   notes=notes,
                    origin=origin('run', run_uid=record.run_uid or None,
-                                 run_id=record.run_id or None, name=name))
+                                 run_id=record.run_id or None, name=name,
+                                 standing={'state': 'marked', 'words': marked} if marked else None))
 
     @property
     def configure(self) -> tuple[str, dict[str, Any]]:

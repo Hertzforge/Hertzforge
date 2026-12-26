@@ -43,18 +43,18 @@ def test_a_geometry_is_drawn_on_its_own(project, validate):
     (view,) = run(project, 'project.view_geometry')
     wire_views([view], validate)
     assert view['view'] == 'shape3d' and view['modes'] == []
-    assert len(view['nodes']) == len(project['Geometry'].node_id)
+    assert len(view['nodes']) == len(project['geometry'].node_id)
 
 
 def test_plates_take_a_material_and_thickness_and_then_solve(project, validate):
-    assert 'solve_modes' not in projects.verbs_of(project, 'Geometry')
+    assert 'solve_modes' not in projects.verbs_of(project, 'geometry')
     (reading,) = run(project, 'project.group_properties', material='7075-T6', thickness=6.35)
     wire_views([reading], validate)
     assert reading['rows'][0]['value'] == '7075-T6, 6.35 mm'
-    held = project['Geometry'].group_properties[1]
+    held = project['geometry'].group_properties[1]
     assert held.material.name == '7075-T6' and held.thickness == pytest.approx(0.00635)
-    assert 'solve_modes' in projects.verbs_of(project, 'Geometry')
-    shapes = project[project.solve_modes('Geometry', num_modes=8)]
+    assert 'solve_modes' in projects.verbs_of(project, 'geometry')
+    shapes = project[project.solve_modes('geometry', num_modes=8)]
     assert shapes.num_shapes == 8 and shapes.frequency[7] > 0
     assert OPS['project.group_properties'].edits
 
@@ -68,7 +68,7 @@ def test_what_the_groups_cannot_take_is_refused(project, given, match):
     with pytest.raises(ProtocolError, match=match) as error:
         run(project, 'project.group_properties', **given)
     assert error.value.code == 'refused'
-    assert project['Geometry'].group_properties == {}
+    assert project['geometry'].group_properties == {}
 
 
 def test_coincident_nodes_are_merged_and_drawn(project):
@@ -145,7 +145,7 @@ def _apart():
     left = mesh.block((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), 1.0, 'left', unit='m')
     right = mesh.block((1, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), 1.0, 'right', unit='m')
     project = hertzforge.Project('p')
-    project.add('Geometry', mesh.assemble(left, right, apart=True))
+    project.add('geometry', mesh.assemble(left, right, apart=True))
     return project
 
 
@@ -153,10 +153,10 @@ def test_merge_marks_the_places_and_a_click_leaves_one_out(validate):
     """The merge pane: every place is marked before anything merges, and a click on a
     place moves it between in and out, dim once it is out."""
     project = _apart()
-    before = project['Geometry'].num_nodes
+    before = project['geometry'].num_nodes
     reading, view = run(project, 'project.merge_coincident_nodes')
     wire_views([reading, view], validate)
-    assert project['Geometry'].num_nodes == before, 'marking merges nothing'
+    assert project['geometry'].num_nodes == before, 'marking merges nothing'
     places = view['pick']['ids']
     assert len(places) == 4 and view['pick']['off'] == 0 and view['pick']['count'] == 1
     assert view['node_ids'][:4].tolist() == places, 'a pick addresses the first rows'
@@ -170,16 +170,16 @@ def test_merge_marks_the_places_and_a_click_leaves_one_out(validate):
     assert view['pick']['off'] == 0, 'a second click puts it back'
     (done,) = run(project, 'project.merge_coincident_nodes', left_out=str(places[0]), keep=True)
     assert done['view'] == 'shape3d'
-    assert project['Geometry'].num_nodes == before - 3, 'one place of four left out'
+    assert project['geometry'].num_nodes == before - 3, 'one place of four left out'
 
 
 def test_merge_leaves_every_place_out_with_all(validate):
     project = _apart()
-    before = project['Geometry'].num_nodes
+    before = project['geometry'].num_nodes
     _reading, view = run(project, 'project.merge_coincident_nodes', left_out='all')
     assert view['pick']['off'] == 4
     run(project, 'project.merge_coincident_nodes', left_out='all', keep=True)
-    assert project['Geometry'].num_nodes == before
+    assert project['geometry'].num_nodes == before
 
 
 def test_align_marks_each_move_and_a_click_leaves_one_out(validate):
@@ -376,7 +376,7 @@ def test_the_merge_preview_and_the_merge_take_the_geometrys_one_tolerance(monkey
     from hertzforge.core.geometry import Geometry
 
     project = _apart()
-    geometry = project['Geometry']
+    geometry = project['geometry']
     low, high = geometry.extent
     assert geometry.merge_tolerance() == pytest.approx(1e-6 * np.linalg.norm(high - low))
     rule, asked = Geometry.merge_tolerance, []
@@ -388,7 +388,7 @@ def test_the_merge_preview_and_the_merge_take_the_geometrys_one_tolerance(monkey
     monkeypatch.setattr(Geometry, 'merge_tolerance', merge_tolerance)
     run(project, 'project.merge_coincident_nodes')
     assert asked == [geometry], 'the preview marks the places by the rule'
-    project.merge_coincident_nodes('Geometry')
+    project.merge_coincident_nodes('geometry')
     assert asked == [geometry, geometry], 'the merge takes the rule'
 
 
@@ -397,7 +397,7 @@ def test_a_custom_material_is_typed_number_by_number(project, validate):
                      material_name='steel (E 189 GPa)', modulus=189e9, poisson=0.3,
                      density=7885.0, thickness=6.35)
     wire_views([reading], validate)
-    held = project['Geometry'].group_properties[1]
+    held = project['geometry'].group_properties[1]
     assert held.material.name == 'steel (E 189 GPa)'
     assert (held.material.youngs_modulus, held.material.poissons_ratio,
             held.material.density) == (189e9, 0.3, 7885.0)
@@ -405,13 +405,13 @@ def test_a_custom_material_is_typed_number_by_number(project, validate):
     # the session's Python rebuilds it
     assert "Material(name='steel (E 189 GPa)', youngs_modulus=189000000000.0" in \
         project.session_script()
-    shapes = project[project.solve_modes('Geometry', num_modes=8)]
+    shapes = project[project.solve_modes('geometry', num_modes=8)]
     assert shapes.num_shapes == 8 and shapes.frequency[7] > 0
 
 
 def test_a_custom_material_without_a_name_is_named_custom(project):
     run(project, 'project.group_properties', material='custom', thickness=6.35)
-    held = project['Geometry'].group_properties[1].material
+    held = project['geometry'].group_properties[1].material
     assert (held.name, held.youngs_modulus, held.density) == ('custom', 200e9, 7850.0)
 
 
@@ -428,7 +428,7 @@ def test_the_custom_fields_show_only_for_a_custom_material():
 def test_a_library_material_ignores_the_custom_fields(project):
     run(project, 'project.group_properties', material='4130 steel', modulus=1.0,
         density=1.0, thickness=6.35)
-    held = project['Geometry'].group_properties[1].material
+    held = project['geometry'].group_properties[1].material
     assert held.name == '4130 steel' and held.youngs_modulus > 2e11
 
 
@@ -443,7 +443,7 @@ def test_what_a_custom_material_cannot_be_is_refused(project, given, match):
     with pytest.raises(ProtocolError, match=match) as error:
         run(project, 'project.group_properties', material='custom', thickness=6.35, **given)
     assert error.value.code == 'refused'
-    assert project['Geometry'].group_properties == {}
+    assert project['geometry'].group_properties == {}
 
 
 def test_a_custom_material_is_typed_in_the_display_system(project):
@@ -452,11 +452,11 @@ def test_a_custom_material_is_typed_in_the_display_system(project):
     op = OPS['project.group_properties']
     values = op.resolve({'material': 'custom', 'modulus': 2.7412132431e7,
                          'density': 7.378195321e-4, 'thickness': 6.35},
-                        objects={'Geometry': 'geometry'})
+                        objects={'geometry': 'geometry'})
     values = display_units.typed_lengths(op.params, values, 'in-slinch-lbf-s',
-                                         project['Geometry'])
+                                         project['geometry'])
     op.run(project, values)
-    held = project['Geometry'].group_properties[1].material
+    held = project['geometry'].group_properties[1].material
     assert held.youngs_modulus == pytest.approx(189e9, rel=1e-9)
     assert held.density == pytest.approx(7885.0, rel=1e-9)
 

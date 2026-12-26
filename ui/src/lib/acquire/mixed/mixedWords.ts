@@ -6,6 +6,7 @@
  * by side.
  */
 
+import { readOut } from '../entryUnits.svelte';
 import type { MixedConfig, MixedDerived, MixedToneJudging, MixedLawFaultReason, MixedLiveHead, MixedOutcome, MixedPart, MixedPartKind, MixedPartRow, MixedPhase, MixedSchedule, MixedState, MixedTrip } from '$lib/protocol/mixed';
 import type { RandomModelPhase, Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
@@ -352,7 +353,7 @@ export function mixedLevelStatus(s: MixedState | null, live: MixedLiveHead | nul
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'blocked':
 			return { mark: 'hold', text: "Blocked: the test exceeds the shaker's ratings", tone: 'warn' };
 		case 'armed':
@@ -400,7 +401,7 @@ export function motionWords(range: [number, number] | null): string {
 
 /** The predicted peak of the sum, in a line. */
 export function kinematicsWords(k: MixedDerived['kinematics']): string {
-	return `${num(k.peak_accel_g, 4)} g, ${num(k.peak_velocity_ips, 4)} in/s, ${num(k.peak_disp_pp_in, 4)} in pk-pk`;
+	return `${num(k.peak_accel_g, 4)} g, ${readOut(k.peak_velocity_ips, 'in/s')}, ${readOut(k.peak_disp_pp_in, 'in pk-pk')}`;
 }
 
 /** What is being held down now, for the run's header: the parts that are limiting by name, or the
