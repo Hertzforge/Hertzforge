@@ -807,6 +807,12 @@ impl Backend for RunStation {
         self.zeroed = true;
         self.inner.emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
+    fn output_step_v(&self) -> Option<f64> {
+        self.inner.output_step_v()
+    }
 }
 
 fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {

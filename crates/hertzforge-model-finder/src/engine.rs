@@ -439,6 +439,8 @@ struct Playing {
     ceiling_s: f64,
     /// Those as each control has them.
     by_control: Vec<f64>,
+    /// Each gauge's mean square in the last frame length counted.
+    last_ms: Vec<f64>,
     /// The time as the drive's own level would take to put the same on the article, s.
     at_level_s: f64,
     /// What the entry level before this one measured, for a burst that is stopped early in
@@ -1024,9 +1026,7 @@ impl ModelFinder {
     /// Bring the drives to zero now and end the run.
     pub fn abort(&mut self, why: &str) {
         if self.again.is_some() {
-            if let Some(p) = self.player.as_mut() {
-                p.halt();
-            }
+            self.halt();
             self.last_reading();
             self.keep_cut();
             return self.end_again(Err(format!("It was ended: {why}.")));
@@ -1040,8 +1040,8 @@ impl ModelFinder {
             if playing {
                 p.stopped_between();
             }
-            p.halt();
         }
+        self.halt();
         self.finish_stopped();
         if let Some(p) = self.player.as_mut() {
             p.stop(0);
@@ -1178,6 +1178,7 @@ impl ModelFinder {
                 true => self.play_out(),
                 false => Ok(()),
             };
+            self.halt();
             self.keep_cut();
             self.end_again(Err("It was stopped.".into()));
             return down;
@@ -1322,6 +1323,7 @@ impl ModelFinder {
                     return Ok(&self.state);
                 }
             }
+            self.halt();
             self.finish_stopped();
             self.stop_drives()?;
             self.state = FinderState::Done(Ending::Stopped);
@@ -1343,6 +1345,7 @@ impl ModelFinder {
             // Whatever could not be worked out, the drives do not stay on and the run
             // does not go on from half a step.
             let (words, why) = (format!("The run ended: {e}"), Ending::Failed(e.clone()));
+            self.halt();
             self.finish_stopped();
             self.stop_drives()?;
             self.note(words);
@@ -1367,6 +1370,21 @@ impl ModelFinder {
             .wrapping_add((self.plays + 1).wrapping_mul(0x9E37_79B9))
     }
 
+    /// Stop the station's outputs under what is playing, and count what the station played
+    /// as it stopped at the level it came down from: the drive it held and its own ramp. The
+    /// simulator holds none and has no ramp.
+    fn halt(&mut self) {
+        let beyond = self.player.as_mut().map_or(0.0, Player::halt);
+        if beyond == 0.0 {
+            return;
+        }
+        if let Some(mut p) = self.playing.take() {
+            let last = p.last_ms.clone();
+            self.count(&mut p, beyond, &last);
+            self.playing = Some(p);
+        }
+    }
+
     fn stop_drives(&mut self) -> Result<(), FinderError> {
         self.plays += 1;
         let seed = self.next_seed();
@@ -1378,18 +1396,31 @@ impl ModelFinder {
     /// Take the drives of `p` down and stop them, in this one step so that nothing is left
     /// playing. `false` when a protection ended the run on the way.
     fn end_play(&mut self, p: &mut Playing) -> Result<bool, FinderError> {
+        // What the output plays of the end in which the drives are down already.
+        let mut quiet = 0.0;
         if !p.cut_inside {
             match self.player()?.fall(&p.factor) {
                 Ok(c) => {
                     // What is driven is the fall; the rest of the frame length is silence.
-                    let share = c.mean_square.iter().map(|m| m * c.seconds / DOWN_S);
-                    self.count(p, DOWN_S, &share.collect::<Vec<_>>());
+                    let share = c
+                        .mean_square
+                        .iter()
+                        .map(|m| m * c.seconds / (c.fed_s + DOWN_S));
+                    self.count(p, c.fed_s + DOWN_S, &share.collect::<Vec<_>>());
+                    quiet = c.seconds - (c.fed_s + DOWN_S);
                 }
                 Err(trip) => {
                     self.tripped(p.clone(), trip);
                     return Ok(false);
                 }
             }
+        }
+        let player = self.player()?;
+        let beyond = player.halt();
+        if player.plays_out() {
+            // It is played, so it is told; it puts nothing on the article.
+            p.time_s += quiet + beyond;
+            self.driven_s += quiet + beyond;
         }
         self.stop_drives()?;
         Ok(true)
@@ -1660,6 +1691,7 @@ impl ModelFinder {
             asks_db = asks_db.max(self.predicted_db(hand, &drive));
         }
         let first = at_level(&drive, stages[0]);
+        self.player()?.find_lag_of_start();
         let factor = self.player()?.factor(&first).map_err(numbers)?;
         self.playing = Some(Playing {
             factor,
@@ -1680,6 +1712,7 @@ impl ModelFinder {
             highest: None,
             dose: DoseSum::default(),
             by_control: vec![0.0; self.reference_ms.len()],
+            last_ms: Vec::new(),
             at_level_s: 0.0,
             entry: None,
             part_s: Vec::new(),
@@ -1728,7 +1761,11 @@ impl ModelFinder {
     /// A trip while `p` played: what the frame had driven by then counts, and the run ends.
     fn tripped(&mut self, mut p: Playing, trip: Trip) {
         if let Some(c) = self.player.as_mut().and_then(Player::take_cut_short) {
-            self.count(&mut p, c.seconds, &c.mean_square);
+            let ms = match c.mean_square.is_empty() {
+                true => p.last_ms.clone(),
+                false => c.mean_square,
+            };
+            self.count(&mut p, c.seconds, &ms);
         }
         self.playing = Some(p);
         self.finish_stopped();
@@ -1765,6 +1802,7 @@ impl ModelFinder {
             *sum += seconds * s / at_ceiling;
         }
         p.at_level_s += seconds * 10f64.powf(p.db() / 10.0);
+        p.last_ms = mean_square.to_vec();
         let share = match self.fallen.is_empty() {
             true => share.iter().sum::<f64>() / self.reference_ms.len() as f64,
             false => self.sound_share(&share, p),
@@ -2284,6 +2322,7 @@ impl ModelFinder {
         if let Some(db) = near {
             self.survey_steps += 1;
             if self.survey_steps <= s.max_steps + 4 {
+                self.halt();
                 self.set_aside();
                 self.turn_survey(db - 0.5);
                 self.note(format!(
@@ -2310,6 +2349,7 @@ impl ModelFinder {
             }
             Heard::Overloaded(channels) => {
                 self.decide(Hold::Overloaded(channels.clone()));
+                self.halt();
                 self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::Overloaded(channels));
@@ -2318,6 +2358,7 @@ impl ModelFinder {
             // A survey is not lowered: the run ends in place of it.
             Heard::Complete | Heard::Lowered => {}
         }
+        self.halt();
         let mut p = self.playing.take().expect("playing");
         self.cut = None;
         self.stop_drives()?;
@@ -2520,6 +2561,7 @@ impl ModelFinder {
             let channels = chunk.overloads;
             self.playing = Some(p);
             self.decide(Hold::Overloaded(channels.clone()));
+            self.halt();
             self.set_aside();
             self.stop_drives()?;
             self.hold(Hold::Overloaded(channels));
@@ -3002,6 +3044,9 @@ impl ModelFinder {
         };
         if matches!(heard, Heard::Going) {
             return Ok(());
+        }
+        if matches!(heard, Heard::Overloaded(_)) {
+            self.halt();
         }
         let mut p = self.playing.take().expect("playing");
         if let Heard::Overloaded(channels) = &heard {
