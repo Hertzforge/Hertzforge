@@ -13072,6 +13072,12 @@
               ]
             },
             {
+              "id": "project.remove_shock",
+              "kinds": [
+                "shock"
+              ]
+            },
+            {
               "id": "project.detect_shocks",
               "kinds": [
                 "shock"
@@ -13151,6 +13157,12 @@
             },
             {
               "id": "project.limit_shocks",
+              "kinds": [
+                "shock"
+              ]
+            },
+            {
+              "id": "project.replicate_shock",
               "kinds": [
                 "shock"
               ]
@@ -13416,12 +13428,6 @@
           "operations": [
             {
               "id": "project.synthesize_shock_pulse",
-              "kinds": [
-                "shock"
-              ]
-            },
-            {
-              "id": "project.replicate_shock",
               "kinds": [
                 "shock"
               ]
@@ -14859,7 +14865,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -14892,7 +14898,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass (0: none)",
+              "label": "Moving mass, as \"40 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -14903,7 +14909,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass (0: none)",
+              "label": "Body mass, as \"2000 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -15044,7 +15050,7 @@
             },
             {
               "name": "warning",
-              "label": "Alarm band: \"below, above\" (blank: keep)",
+              "label": "Alarm band, dB below and above, as \"3, 3\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -15052,7 +15058,7 @@
             },
             {
               "name": "abort",
-              "label": "Abort band: \"below, above\" (blank: keep)",
+              "label": "Abort band, dB below and above, as \"6, 6\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -15200,7 +15206,7 @@
             },
             {
               "name": "warning",
-              "label": "Alarm band: \"below, above\" (blank: keep)",
+              "label": "Alarm band, dB below and above, as \"3, 3\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -15208,7 +15214,7 @@
             },
             {
               "name": "abort",
-              "label": "Abort band: \"below, above\" (blank: keep)",
+              "label": "Abort band, dB below and above, as \"6, 6\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -15693,6 +15699,35 @@
           ]
         },
         {
+          "id": "project.remove_shock",
+          "title": "Unmark Shock",
+          "summary": "One shock window dropped from a time history.",
+          "params": [
+            {
+              "name": "history",
+              "label": "Time history",
+              "type": "enum",
+              "options_from": "objects:time_history"
+            },
+            {
+              "name": "shock",
+              "label": "Shock",
+              "type": "integer",
+              "default": 1,
+              "min": 1,
+              "step": 1
+            },
+            {
+              "name": "record",
+              "label": "Record shown",
+              "type": "integer",
+              "default": 1,
+              "min": 1,
+              "step": 1
+            }
+          ]
+        },
+        {
           "id": "project.set_test_duration",
           "title": "Set Test Duration",
           "summary": "State how long the test runs at these levels, by the time a document asks for each axis or by your own. The levels do not change: to raise them for a shorter test, use Compress Test Time.",
@@ -15916,7 +15951,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -15949,7 +15984,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass (0: none)",
+              "label": "Moving mass, as \"40 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -15960,7 +15995,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass (0: none)",
+              "label": "Body mass, as \"2000 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -21392,7 +21427,7 @@
             },
             {
               "name": "stroke",
-              "label": "Stroke (0: none)",
+              "label": "Stroke, peak to peak (0: none)",
               "type": "number",
               "unit": "in",
               "default": 0.0,
@@ -21425,7 +21460,7 @@
             },
             {
               "name": "moving_mass",
-              "label": "Moving mass (0: none)",
+              "label": "Moving mass, as \"40 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -21436,7 +21471,7 @@
             },
             {
               "name": "body_mass",
-              "label": "Body mass (0: none)",
+              "label": "Body mass, as \"2000 lb\" (0: none)",
               "type": "number",
               "unit": "slinch",
               "default": 0.0,
@@ -23824,7 +23859,7 @@
               "label": "Classes (\"142.3: sine; 310: narrowband\")",
               "type": "string",
               "default": "",
-              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\"",
+              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
               "required_when": "a tone found has no class yet"
             },
@@ -24014,7 +24049,7 @@
               "label": "Classes (\"142.3: sine; 310: narrowband\")",
               "type": "string",
               "default": "",
-              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\"",
+              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
               "required_when": "a tone found has no class yet"
             },
