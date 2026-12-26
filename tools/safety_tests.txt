@@ -771,8 +771,12 @@ sds-control  src/model_finder/hardware_tests.rs  no_station_is_opened_without_a_
 sds-control  src/model_finder/hardware_tests.rs  a_ceiling_lowered_in_the_climb_holds_on_the_station  drive-ceiling  a ceiling lowered in a climb on a station holds for all that is played after it, and is not raised
 sds-control  src/model_finder/hardware_tests.rs  a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator  drive-ceiling  a climb on a station plays that station, and nothing over the ceiling a person typed
 sds-control  src/model_finder/run_tests.rs  a_requested_abort_is_not_called_the_stations_fault  drive-abort  the log names an abort a person asked for as that and a fault as the station's
-hertzforge-hal-ni  src/config.rs  an_output_is_opened_at_the_narrowest_range_that_covers_its_row  drive-ceiling  an analog output is opened at the narrowest range that covers its channel table row
+hertzforge-hal-ni  src/config.rs  an_output_is_opened_at_the_widest_range_its_device_has  drive-ceiling  an analog output is opened at the widest range its device has, never one narrower than a run may command
 hertzforge-hal-ni  src/config.rs  an_output_row_its_device_can_not_play_is_refused_by_name  drive-ceiling  a drive row over what its output can play is refused by name
+hertzforge-hal-ni  src/config.rs  a_drive_row_without_a_sensitivity_or_a_range_opens_no_narrow_output  drive-ceiling  a drive row that gives no range in volts picks no narrow output range
+hertzforge-hal-ni  src/backend.rs  a_drive_row_over_its_output_is_refused_before_an_output_task_is_made  arm-gate  a drive row over its output's range is refused before an output task exists
+hertzforge-hal-ni  src/backend.rs  a_sample_past_the_opened_range_is_held_at_it_and_counted  drive-ceiling  a sample past the opened range is held at it after the calibration's correction, and counted
+hertzforge-hal-ni  src/backend.rs  the_taper_starts_from_the_last_frame_accepted_never_a_refused_one  stop-ramp  the shutdown taper starts from the last frame the device accepted
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

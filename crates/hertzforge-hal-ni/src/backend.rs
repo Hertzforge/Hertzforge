@@ -247,6 +247,8 @@ pub struct NiBackend {
     /// the wire; starting from anywhere else puts a step at the top of the very
     /// ramp whose job is to avoid one.
     last_drive_frame: Vec<f32>,
+    /// Drive samples held at their output's range, not yet reported.
+    drive_samples_held: u64,
     /// Per-channel sensitivity in mV/EU, in task-channel order. The read path
     /// converts with these, host-side, exactly once.
     sensitivity_mv_per_eu: Vec<f64>,
@@ -284,6 +286,13 @@ impl std::fmt::Debug for NiBackend {
             .field("frames_written", &self.frames_written)
             .finish_non_exhaustive()
     }
+}
+
+/// One line in the service log, which is the process's error stream.
+fn say(line: &str) {
+    eprintln!("NI: {line}");
+    #[cfg(test)]
+    crate::fake_daqmx::said(line);
 }
 
 /// The AO clock-routing decision, extracted pure so the negative-control
@@ -392,6 +401,7 @@ impl NiBackend {
             taper_cut_short: false,
             stop_drive: Vec::new(),
             last_drive_frame: Vec::new(),
+            drive_samples_held: 0,
             warnings: WarningLog::new(),
             #[cfg(windows)]
             host_loop_timer: None,
@@ -869,15 +879,19 @@ impl NiBackend {
         parts.join("+")
     }
 
-    /// Build (or rebuild) both DAQmx tasks from `self.cfg`.
-    fn build_tasks(&mut self) -> Result<(), NiError> {
+    /// Build (or rebuild) the DAQmx tasks from `self.cfg`: the input task, and with
+    /// `with_output` the output task. A drive row its output cannot play is refused before
+    /// any task is made.
+    fn build_tasks(&mut self, with_output: bool) -> Result<(), NiError> {
         self.cfg.validate()?;
         self.clear_tasks();
         self.read_device_identity()?;
         let limits = self.ai_device_limits()?;
         self.cfg.validate_ai_ranges(&limits)?;
-        let ranges = self.ao_device_ranges()?;
-        self.cfg.choose_ao_ranges(&ranges)?;
+        if with_output {
+            let ranges = self.ao_device_ranges()?;
+            self.cfg.choose_ao_ranges(&ranges)?;
+        }
 
         self.sensitivity_mv_per_eu = self
             .cfg
@@ -1027,6 +1041,8 @@ impl NiBackend {
             // the AO task can ride the same clock. Without one, the AO task uses
             // its own clock and the domain stays Unknown (never asserted).
             self.ao_routing = derive_ao_routing(chassis.as_deref(), self.cfg.force_unrouted_ao);
+        }
+        if with_output && !self.cfg.ao_assignments.is_empty() {
             let ao_name = format!("hertzforge_ao_{}", task_name_seq());
             let ao = self.drv()?.create_task(&ao_name)?;
             self.ao = Some(ao);
@@ -1296,6 +1312,45 @@ impl NiBackend {
     /// 129 343).
     fn taper_generation_target(&self) -> u64 {
         self.generation_frames_written
+    }
+
+    /// Remember what the device accepted, and only that: the last frame, which the shutdown
+    /// taper starts from, and how many samples of `drive` were held at the output's range.
+    fn note_drive_accepted(&mut self, drive: &[f32], frames: usize, n_ch: usize) {
+        if frames == 0 {
+            return;
+        }
+        let wrote = &self.write_scratch[..frames * n_ch];
+        self.last_drive_frame = wrote[(frames - 1) * n_ch..]
+            .iter()
+            .map(|v| *v as f32)
+            .collect();
+        let held = (drive.iter().zip(wrote))
+            .filter(|(asked, wrote)| f64::from(**asked) != **wrote)
+            .count() as u64;
+        if held > 0 && self.drive_samples_held == 0 {
+            self.warnings.push(
+                "drive samples past an output's range are being held at it; the count is given \
+                 at the stop",
+            );
+        }
+        self.drive_samples_held += held;
+    }
+
+    /// Say how many drive samples were held at the outputs' range since the last time, if any.
+    fn report_drive_samples_held(&mut self) {
+        let held = std::mem::take(&mut self.drive_samples_held);
+        if held > 0 {
+            let ranges: Vec<String> = (self.cfg.ao_assignments.iter())
+                .map(|a| format!("{} +/-{} V", a.physical, a.range_v))
+                .collect();
+            let line = format!(
+                "{held} drive sample(s) past an output's range were held at it ({})",
+                ranges.join(", ")
+            );
+            say(&line);
+            self.warnings.push(line);
+        }
     }
 
     /// Account for `frames` the device's output buffer accepted.
@@ -1669,6 +1724,9 @@ impl Backend for NiBackend {
         }
     }
 
+    /// Loads the driver and builds the INPUT task. The output task waits for the channel
+    /// table ([`Backend::configure`]), which can refuse it; a caller that arms without a
+    /// table gets it at [`Backend::arm`].
     fn open(&mut self) -> Result<(), HalError> {
         if self.state != State::Closed {
             return Err(HalError::Config(format!(
@@ -1679,7 +1737,7 @@ impl Backend for NiBackend {
         if self.driver.is_none() {
             self.driver = Some(Driver::load().map_err(HalError::from)?);
         }
-        self.build_tasks().map_err(HalError::from)?;
+        self.build_tasks(false).map_err(HalError::from)?;
         self.state = State::Open;
         self.faulted = false;
         Ok(())
@@ -1739,7 +1797,15 @@ impl Backend for NiBackend {
             ..fresh
         };
         self.acq = *acq;
-        self.build_tasks().map_err(HalError::from)?;
+        let before = self.warnings.len();
+        let built = self.build_tasks(true);
+        // Said here as well as kept for the module: not every module reads them, and a
+        // refused configure has no run to put them in.
+        self.absorb_driver_warnings();
+        for w in self.warnings.snapshot().iter().skip(before) {
+            say(w);
+        }
+        built.map_err(HalError::from)?;
         self.state = State::Configured;
         Ok(ConfiguredActual {
             actual_rate_hz: self.actual_rate_hz,
@@ -1753,6 +1819,9 @@ impl Backend for NiBackend {
     fn arm(&mut self) -> Result<(), HalError> {
         match self.state {
             State::Open | State::Configured | State::Stopped => {
+                if self.state == State::Open && self.ao.is_none() {
+                    self.build_tasks(true).map_err(HalError::from)?;
+                }
                 self.require_ai().map_err(HalError::from)?;
                 // RE-COMMIT THE AI TASK - the AO re-commit's partner below, and
                 // what keeps `start()` a start.
@@ -1990,6 +2059,7 @@ impl Backend for NiBackend {
             if std::mem::take(&mut self.taper_cut_short) {
                 self.zero_outputs_after_cut_taper();
             }
+            self.report_drive_samples_held();
             self.state = State::Stopped;
         }
         // AFTER the taper and the task stops: the taper's generation wait polls
@@ -2132,17 +2202,16 @@ impl Backend for NiBackend {
         if self.write_scratch.len() < want {
             self.write_scratch.resize(want, 0.0);
         }
+        // Held at the range the output was opened with. This is the last place that can: the
+        // calibration's correction comes after every module's own limit, and the driver
+        // refuses a whole write for one sample over the range.
         for (i, v) in drive[..want].iter().enumerate() {
-            self.write_scratch[i] = *v as f64;
+            let range = self.cfg.ao_assignments[i % n_ch].range_v;
+            self.write_scratch[i] = match f64::from(*v) {
+                v if v.is_nan() => 0.0,
+                v => v.clamp(-range, range),
+            };
         }
-
-        // Remember the last frame heading to the device: the shutdown taper has
-        // to start from the value that is actually on the wire.
-        if self.last_drive_frame.len() != n_ch {
-            self.last_drive_frame = vec![0.0; n_ch];
-        }
-        self.last_drive_frame
-            .copy_from_slice(&drive[(n - 1) * n_ch..n * n_ch]);
 
         let (status, written) = {
             let d = self.drv().map_err(HalError::from)?;
@@ -2162,6 +2231,7 @@ impl Backend for NiBackend {
                 .map_err(HalError::from)?
         };
         self.absorb_driver_warnings();
+        self.note_drive_accepted(drive, written.max(0) as usize, n_ch);
 
         if written == 0 && n > 0 && !self.refuse_reported {
             self.refuse_reported = true;
@@ -2505,6 +2575,7 @@ impl Backend for NiBackend {
         // the names here is the abort SEMANTICS, not a convenience. Same call
         // close() and Drop use; idempotent with the later Drop.
         self.clear_tasks();
+        self.report_drive_samples_held();
         if matches!(self.state, State::Running | State::Armed) {
             self.state = State::Stopped;
         }
@@ -2517,6 +2588,7 @@ impl Backend for NiBackend {
 mod tests {
     use super::*;
     use crate::config::{AiAssign, AoAssign};
+    use crate::fake_daqmx;
     use crate::ffi::Task;
 
     fn ai(n: usize) -> Vec<AiAssign> {
@@ -2887,6 +2959,134 @@ mod tests {
     }
 
     // --- the reading thread's MMCSS registration (`crate::control_thread`) -----
+
+    // --- the output's range, on a driver that answers --------------------------
+
+    /// A table with one input row and one drive row of `volts`.
+    fn table_of(volts: f64) -> ChannelTable {
+        use hertzforge_channel_table::{Channel, ChannelRole};
+        let row = |index, role, range_max| Channel {
+            role,
+            range_max,
+            sensitivity_mv_per_eu: 1000.0,
+            ..Channel::new(index)
+        };
+        ChannelTable {
+            channels: vec![
+                row(1, ChannelRole::Control, 5.0),
+                row(2, ChannelRole::Drive, volts),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// An open backend of one input and one output whose device offers `ranges`.
+    fn open_on(ranges: &[f64]) -> NiBackend {
+        let mut inputs = ai(1);
+        inputs[0].interface = crate::config::AiInterface::Voltage;
+        let ao = vec![AoAssign::new("Mod2/ao0")];
+        let acq = AcquisitionConfig::new(1000.0, 64);
+        let mut b = NiBackend::new(NiConfig::new(inputs, ao), acq);
+        b.driver = Some(fake_daqmx::driver(ranges));
+        b.open().unwrap();
+        b
+    }
+
+    fn running_on(ranges: &[f64], row_v: f64) -> NiBackend {
+        let mut b = open_on(ranges);
+        let acq = b.acq;
+        b.configure(&table_of(row_v), &acq).unwrap();
+        b.arm().unwrap();
+        b.start().unwrap();
+        fake_daqmx::with(|f| f.wrote.clear());
+        b
+    }
+
+    #[test]
+    fn a_drive_row_over_its_output_is_refused_before_an_output_task_is_made() {
+        let mut b = open_on(&[-10.0, 10.0]);
+        let acq = b.acq;
+        let e = b.configure(&table_of(12.0), &acq).unwrap_err().to_string();
+        assert!(
+            e.contains("Drive channel 2") && e.contains("+/-10 V"),
+            "{e}"
+        );
+        let outputs =
+            || fake_daqmx::with(|f| f.tasks.iter().filter(|t| t.contains("_ao_")).count());
+        assert_eq!(outputs(), 0);
+        assert!(b.arm().is_err(), "nor by an arm after it");
+        assert_eq!(outputs(), 0);
+        // One it can play is opened, once, at the widest range and not the row's.
+        let mut b = open_on(&[-1.0, 1.0, -10.0, 10.0]);
+        b.configure(&table_of(0.5), &acq).unwrap();
+        assert_eq!(outputs(), 1);
+        assert_eq!(fake_daqmx::with(|f| f.opened.clone()), [10.0]);
+    }
+
+    #[test]
+    fn an_arm_without_a_table_still_builds_the_output() {
+        let mut b = open_on(&[-10.0, 10.0]);
+        b.arm().unwrap();
+        assert_eq!(fake_daqmx::with(|f| f.opened.clone()), [10.0]);
+    }
+
+    /// A calibration's correction can take a sample at the module's limit past the range,
+    /// and the driver refuses the whole write for it.
+    #[test]
+    fn a_sample_past_the_opened_range_is_held_at_it_and_counted() {
+        let mut b = running_on(&[-5.0, 5.0], 5.0);
+        let drive = [0.5, 5.15, -5.15, 5.0, f32::NAN, f32::INFINITY];
+        assert_eq!(b.write_drive(&drive).unwrap(), 6);
+        let wrote = fake_daqmx::with(|f| std::mem::take(&mut f.wrote));
+        assert_eq!(wrote, [0.5, 5.0, -5.0, 5.0, 0.0, 5.0]);
+        assert!(!b.poll_status().faulted);
+        b.stop().unwrap();
+        let line = "4 drive sample(s) past an output's range were held at it (Mod2/ao0 +/-5 V)";
+        assert!(b.take_warnings().iter().any(|w| w == line));
+        let said = || fake_daqmx::with(|f| f.said.iter().filter(|w| *w == line).count());
+        assert_eq!(said(), 1);
+        // A run that holds nothing says nothing.
+        b.arm().unwrap();
+        b.start().unwrap();
+        b.write_drive(&[1.0]).unwrap();
+        b.stop().unwrap();
+        assert_eq!(said(), 1);
+    }
+
+    #[test]
+    fn the_taper_starts_from_the_last_frame_accepted_never_a_refused_one() {
+        let mut b = running_on(&[-10.0, 10.0], 10.0);
+        b.write_drive(&[0.25]).unwrap();
+        fake_daqmx::with(|f| f.refuse = true);
+        assert!(b.write_drive(&[8.0]).is_err());
+        assert_eq!(b.last_drive_frame, [0.25]);
+        fake_daqmx::with(|f| (f.refuse, f.wrote) = (false, Vec::new()));
+        b.emergency_stop().unwrap();
+        let taper = fake_daqmx::with(|f| f.wrote.clone());
+        assert_eq!((taper[0], *taper.last().unwrap()), (0.25, 0.0));
+    }
+
+    #[test]
+    fn what_a_configure_warns_of_is_in_the_service_log_and_kept_for_the_run() {
+        // A device that gives no ranges, and cannot idle at 0 V.
+        let mut b = open_on(&[]);
+        let acq = b.acq;
+        b.configure(&table_of(1.0), &acq).unwrap();
+        assert_eq!(fake_daqmx::with(|f| f.opened.clone()), [10.0]);
+        let said = fake_daqmx::with(|f| f.said.clone());
+        let kept = b.take_warnings();
+        for part in [
+            "output ranges not readable",
+            "idle-output-behavior NOT settable",
+        ] {
+            assert_eq!(
+                said.iter().filter(|w| w.contains(part)).count(),
+                1,
+                "{said:?}"
+            );
+            assert!(kept.iter().any(|w| w.contains(part)), "{kept:?}");
+        }
+    }
 
     /// A backend whose AI task looks RUNNING to the read path, with a counting
     /// MMCSS API installed. There is no driver, so each read fails NotConnected,
