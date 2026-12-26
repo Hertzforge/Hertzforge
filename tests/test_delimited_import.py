@@ -577,3 +577,24 @@ def test_a_time_s_column_is_the_clock(tmp_path):
         warnings.simplefilter('ignore')
         history = read_delimited(str(path))
     assert history.sample_rate == pytest.approx(12800.0)
+
+
+@pytest.mark.parametrize('offset, first', [(0.0, 0.0), (-4.42e-13, 0.0), (-0.25, -0.25), (2e-6, 2e-6)])
+def test_a_first_time_off_zero_by_rounding_alone_is_zero(tmp_path, offset, first):
+    # times written to 9 places at 4096 samples per second, whose fitted start came out at -4e-13 s,
+    # and a start that is really offset, by as little as 0.8 % of a sample
+    t = offset + np.arange(20000) / 4096.0
+    path = _write(tmp_path, 'Time (s),Accel (g)\n' + ''.join(f'{x:.9f},{k % 7}\n' for k, x in enumerate(t)))
+    history, _notes = _read(path)
+    start = float(history.abscissa[0])
+    assert start == 0.0 if first == 0.0 else start == pytest.approx(first, abs=1e-9)
+    assert history.ordinate.shape[1] == 20000
+
+
+@pytest.mark.parametrize('offset, first', [(-1e-13, 0.0), (0.01, 0.01), (-1e-7, -1e-7)])
+def test_a_stored_clock_starts_at_zero_only_where_arithmetic_is_all_it_is_off(offset, first):
+    from hertzforge.io.channel_records import clock as even_clock
+
+    time = offset + np.arange(1000) / 4096.0
+    clock, _notes = even_clock(time, 'the clock', reach=1e-15)
+    assert float(clock[0]) == pytest.approx(first, abs=0.0 if first == 0.0 else 1e-12)

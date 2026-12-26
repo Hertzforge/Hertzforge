@@ -299,9 +299,11 @@ def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
     if np.allclose(steps, steps[0], rtol=1e-6, atol=0.0):
         span = float(time[-1] - time[0])
         whole = plain_rate((time.size - 1) / span, span, slack) if stated_rate is None else None
+        step = span / (time.size - 1)
+        start = start_of(float(time[0]), step, float(time[0]))
         if whole is None:
-            return time, []
-        return time[0] + np.arange(time.size) / whole, [
+            return (time if start == time[0] else time - time[0]), []
+        return start + np.arange(time.size) / whole, [
             Routine(f'{what} was rounded when it was stored, and its times mean {whole:g} samples '
                     'per second')]
     if slack > 0 and not gapped(time):
@@ -317,11 +319,25 @@ def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
             if stated_rate is not None:
                 step = 1.0 / stated_rate
                 start = float(time.mean() - step * index.mean())
+            start = start_of(start, step, float(time[0]))
             said = (f'{what} was rounded when it was stored; its times are within '
                     f'that rounding of an even step and were read as {1.0 / step:.6g} '
                     'samples per second')
             return start + step * index, [Routine(said)]
     return time, [kept_clock(time, what)]
+
+
+#: how far from zero a record's first time may be and still be zero, in sample periods, this
+#: project's own choices: by the arithmetic alone, and where the file itself writes that time as 0
+#: and the even step fitted to its rounded times begins beside it
+ZERO_START, ZERO_WRITTEN = 1e-6, 1e-3
+
+
+def start_of(start: float, step: float, written: float) -> float:
+    """The first time of an even clock, zero where all it is off zero is rounding: within
+    `ZERO_START` of a sample period of it, or within `ZERO_WRITTEN` where the file has the time as
+    0 (`written`). Any other start is a real one and is kept."""
+    return 0.0 if abs(start) <= (ZERO_WRITTEN if written == 0.0 else ZERO_START) * step else start
 
 
 def positive_rate(rate: Any, what: str = 'sample_rate') -> float:

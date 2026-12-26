@@ -121,6 +121,7 @@ from .channel_records import (
     renamed,
     rising,
     settle,
+    start_of,
 )
 from .notes import Routine, noted
 from .refusals import DamagedFile
@@ -791,8 +792,10 @@ def _line_within(values: np.ndarray, reach: np.ndarray, at: np.ndarray | None = 
     index = bounded if at is None else np.asarray(at)[bounded]
     # the margin is for the arithmetic: a value exactly half a unit away
     # is still what rounding can do, and a tie is common (1/5120 s ends in a
-    # 5 at the tenth place)
-    margin = reach[bounded] * (1.0 + 1e-9) + 8.0 * np.spacing(np.abs(values[bounded]))
+    # 5 at the tenth place). It is that of the largest value for them all: the line is worked out
+    # over every one, and a time beside zero, after a start before it, has next to none of its own
+    margin = reach[bounded] * (1.0 + 1e-9) + 8.0 * np.spacing(
+        np.abs(values[bounded]).max(initial=0.0))
     low, high = values[bounded] - margin, values[bounded] + margin
 
     def hull(heights: np.ndarray, sign: float) -> list[int]:
@@ -900,7 +903,7 @@ def _rows_not_there(time: np.ndarray, reach: np.ndarray, stated_rate: float | No
         raise ValueError(
             f'rows look to be missing, {digits(float(steps.max()))} s of them, and its times are '
             'too coarse to say how many; state the sample rate')
-    return replace(grid, sample_rate=1.0 / step, start=start)
+    return replace(grid, sample_rate=1.0 / step, start=start_of(start, step, float(time[0])))
 
 
 #: how many of a record's gaps its note places; the rest are counted
@@ -957,8 +960,8 @@ def _even_time(time: np.ndarray, rows: Sequence[tuple[int, str]],
                              f'{layout.columns[column]})') from None
         exact, refusal = False, error
     if exact:
-        return (float(time[0]),
-                float((time[-1] - time[0]) / (len(time) - 1)), 0.0, None)
+        step = float((time[-1] - time[0]) / (len(time) - 1))
+        return start_of(float(time[0]), step, float(time[0])), step, 0.0, None
     # the even step that fits every time best, not the one through the
     # first and last: those two are rounded like the rest, and over a
     # short record their rounding moved the rate by hundredths of a hertz
@@ -991,7 +994,7 @@ def _even_time(time: np.ndarray, rows: Sequence[tuple[int, str]],
     # above is not that line: on a step just over a whole unit it can sit
     # almost a unit from a time, with the rounding entirely honest
     if _line_within(time, printed / 2.0):
-        return start, step, float(off.max()), None
+        return start_of(start, step, float(time[0])), step, float(off.max()), None
     if missing and (grid := laid_out()) is not None:
         return grid.start, 1.0 / grid.sample_rate, 0.0, grid
     raise ValueError(

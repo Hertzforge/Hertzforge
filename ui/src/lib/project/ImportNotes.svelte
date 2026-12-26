@@ -26,7 +26,7 @@
 				</ul>
 			</details>
 		{/if}
-		<button class="btn ghost sm" type="button" data-testid="import-notes-close" onclick={() => (project.importNotes = [])}>Put away</button>
+		<button class="btn ghost sm" type="button" data-testid="import-notes-close" onclick={() => (project.importNotes = [])}>Put Away</button>
 	</div>
 {/if}
 
