@@ -7,6 +7,7 @@
  * but its dry runs; the service's refusals are shown in its words; and the origin the Arm verb
  * shows holds until the operator edits the draft.
  */
+import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,9 +28,11 @@ import { PlaybackStore } from '../playback/playbackStore.svelte';
 import { ModalTestStore } from '../modal_test/modalTestStore.svelte';
 import { MimoShockStore } from '../mimoshock/msStore.svelte';
 import { MimoSineStore } from '../mimosine/msineStore.svelte';
+import { MimoMixedStore } from '../mimomixed/mmixStore.svelte';
 import { MimoTwrStore } from '../mimotwr/mtwrStore.svelte';
 import { MimoState } from '../mimo/mimoStore.svelte';
-import { canonical, configDifferences, originWords, SETUP_MODULES, tableDifferences, vetSetup, type SetupModule, type TestSetupObject } from './setupFile';
+import { newRow } from '../table';
+import { canonical, configDifferences, heldFrom, originWords, savedWords, SETUP_MODULES, tableDifferences, vetSetup, type SetupModule, type TestSetupObject } from './setupFile';
 import { SetupFiles, type AnalysisClient } from './setupFiles.svelte';
 import { hostFor, type SetupHost } from './setupHosts';
 import { knownOrigin, originFor, SetupOriginState } from './setupOrigin.svelte';
@@ -52,12 +55,13 @@ const REQUESTS: Record<SetupModule, [string, string]> = {
 	mimo_random: ['request_mimo_random_setup', 'setup'],
 	mimo_shock: ['request_mimo_shock_configure', 'config'],
 	mimo_sine: ['request_mimo_sine_configure', 'config'],
+	mimo_mixed: ['request_mimo_mixed_configure', 'config'],
 	mimo_twr: ['request_mimo_twr_configure', 'config'],
 	playback: ['request_playback_configure', 'config'],
 	modal_test: ['request_modal_test_configure', 'config']
 };
 
-const GOLDEN_RUNS: SetupModule[] = ['random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer', 'recorder', 'mimo_random', 'playback'];
+const GOLDEN_RUNS: SetupModule[] = ['random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer', 'recorder', 'mimo_random', 'mimo_mixed', 'playback'];
 
 /** The analysis service's project, in memory: saved setups and run records. */
 class FakeAnalysis implements AnalysisClient {
@@ -109,6 +113,7 @@ async function shell() {
 		mimoShock: new MimoShockStore(acq, opts),
 		mimoSine: new MimoSineStore(acq, opts),
 		mimoTwr: new MimoTwrStore(acq, opts),
+		mimoMixed: new MimoMixedStore(acq, opts),
 		mimo: new MimoState(acq, opts),
 		playback: new PlaybackStore(acq, opts),
 		modalTest: new ModalTestStore(acq, opts)
@@ -145,12 +150,17 @@ describe('the shared setup bar on every test', () => {
 		for (const module of SETUP_MODULES) {
 			const files = bar(module);
 			const host = files.host;
+			const rows = acq.rows;
 			if (module === 'mimo_random') {
 				// MIMO Random's draft makes no setup before it has a reference: it starts from the protocol's
 				const [name, member] = REQUESTS[module];
 				analysis.setups.set('start', asSetup(module, golden(`${name}.json`).params[member], acq.server!.channels));
 				await files.openSaved('start');
 				if (files.pending) files.confirm();
+				// its reference is for four controls, and goes to no other number of them
+				expect(host.config()).toBeNull();
+				const ours = golden(`${name}.json`).params[member].channels.controls.map((c: { channel: number }) => c.channel) as number[];
+				acq.rows = [...ours.map((i) => ({ ...newRow(i, 'control'), description: acq.server!.channels.find((r) => r.index === i)?.description ?? '' })), ...golden(`${name}.json`).params[member].channels.drives.map((d: { channel: number }) => newRow(d.channel, 'drive'))];
 			}
 			const typed = host.config();
 			expect(typed, module).not.toBeNull();
@@ -173,12 +183,13 @@ describe('the shared setup bar on every test', () => {
 			expect(files.pending, module).toBeNull();
 			expect(host.config(), module).toEqual(typed);
 			expect(files.origin.edited).toBe(false);
+			acq.rows = rows;
 		}
 		expect(onlyChecks(asked)).toEqual([]);
 	});
 
 	it('opens the setup of each golden run only after naming every difference the draft cannot hold', async () => {
-		const { analysis, asked, bar } = await shell();
+		const { analysis, asked, bar, acq } = await shell();
 		for (const module of GOLDEN_RUNS) {
 			const files = bar(module);
 			const host = files.host;
@@ -199,7 +210,18 @@ describe('the shared setup bar on every test', () => {
 				expect(p!.vetting.config).toEqual(configDifferences(config, ours));
 				expect(files.confirm()).toBe(true);
 			} else expect(exact, module).toBe(true);
-			expect(host.config(), module).toEqual(ours);
+			if (module === 'mimo_random' || module === 'mimo_mixed') {
+				// the station's controls are not the run's, so its reference is not theirs to use
+				expect(host.config()?.reference ?? null, module).not.toEqual(ours.reference);
+				const kept = (c: Config | null) => ({ ...c, reference: null });
+				if (module === 'mimo_mixed') expect(kept(host.config()), module).toEqual(kept(ours));
+				else {
+					const rows = acq.rows;
+					acq.rows = table.rows;
+					expect(host.config()).toEqual(host.roundTrip(config));
+					acq.rows = rows;
+				}
+			} else expect(host.config(), module).toEqual(ours);
 			expect(files.originWords).toBe('Setup from run r-0001');
 		}
 		expect(onlyChecks(asked)).toEqual([]);
@@ -246,6 +268,7 @@ function stub(over: Partial<SetupHost> = {}): SetupHost & { filled: Config[] } {
 	let config: Config = { title: 'Stub', level: 1 };
 	const filled: Config[] = [];
 	return {
+		keepOrigin: () => {},
 		module: 'random',
 		store: {},
 		config: () => config,
@@ -284,6 +307,16 @@ describe('the setup bar on its own', () => {
 		host.fill({ title: 'Opened', level: 3 });
 		expect(files.serviceWords).toEqual([]);
 		words = [];
+	});
+
+	it('says that nothing is applied until the setup is applied to a run', async () => {
+		const store: { run: { run_id: string } | null } = { run: { run_id: 'r-0001' } };
+		const { files, analysis } = barOver(stub({ store }));
+		analysis.setups.set('s', asSetup('random', { title: 'Opened', level: 2 }, []));
+		expect(await files.openSaved('s')).toBe(true);
+		expect(files.said?.text).toMatch(/^"s" is in the draft\. Nothing is applied or armed/);
+		store.run = { run_id: 'r-0002' };
+		expect(files.said?.text).toBe('"s" is in the draft.');
 	});
 
 	it('opens nothing while the setup is locked or no project or service is there', async () => {
@@ -344,7 +377,26 @@ describe('the origin the Arm verb shows', () => {
 		key = 'b';
 		expect(o.edited).toBe(true);
 		expect(o.words).toBe('Setup edited here, after opening run r-0007');
-		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile' }, false)).toBe('Setup with profile seeded from "Spec 1" (SHA-256 ab)');
+		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile' }, false)).toBe('Setup with profile seeded from "Spec 1"');
+		const standing = { state: 'superseded', words: 'Setup seeded from "Spec 1", revision A, which is superseded by revision B.' } as const;
+		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile', standing }, false)).toBe(standing.words);
+		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile', standing }, true)).toBe(`${standing.words} Edited here since.`);
+	});
+
+	it('says in the one sentence what a reference that was not measured is from', () => {
+		const origin = { kind: 'seed', object: 'Levels Reference (2)', checksum: 'ab', issued: { specification: 'Legacy Levels', revision: 'B' }, standing: { state: 'issued', words: 'Setup seeded from "Legacy Levels", revision B, as issued.' }, reference_from: 'The reference was made from levels, not from a measured spectral matrix; its cross terms: one coherence, 0.3.' } as const;
+		const said = 'Setup seeded from "Legacy Levels", revision B, as issued; the reference was made from levels, not from a measured spectral matrix; its cross terms: one coherence, 0.3.';
+		expect(originWords(origin, false)).toBe(said);
+		expect(originWords(origin, true)).toBe(`${said} Edited here since.`);
+		// the reference's own heading has the name given at issue, not the object's
+		expect(heldFrom(origin)).toBe('Seeded from "Legacy Levels", revision B');
+	});
+
+	it('heads a reference held with the setup by the object it came from, never by a way it may not have been made', () => {
+		expect(heldFrom({ kind: 'seed', object: 'Typed Levels', checksum: 'ab' })).toBe('Seeded from "Typed Levels"');
+		expect(heldFrom({ kind: 'setup', name: 'A' })).toBe('From the setup opened');
+		expect(heldFrom(null)).toBe('From the setup opened');
+		for (const screen of ['mimo/MimoReference.svelte', 'mimomixed/MmixReference.svelte', 'mimo/MimoSummary.svelte']) expect(readFileSync(fileURLToPath(new URL('../' + screen, import.meta.url)), 'utf8'), screen).toMatch(/heldFrom\(knownOrigin\(/);
 	});
 
 	it('is found from the store the run verbs are given, and kept across a reload', () => {
@@ -357,5 +409,15 @@ describe('the origin the Arm verb shows', () => {
 		made.set({ kind: 'setup', name: 'Kept' }, 'k');
 		expect(new SetupOriginState(() => 'k', storage, 'origin').words).toBe('Setup from the saved setup "Kept"');
 		expect(new SetupOriginState(() => 'other', storage, 'origin').words).toBe('Setup edited here, after opening the saved setup "Kept"');
+	});
+});
+
+describe('a saved setup in the list', () => {
+	it('says what the specification it was seeded from is, before it is opened', () => {
+		const words = 'Setup seeded from "A", a specification that is not issued.';
+		const entry = { name: 'Kept', module: 'mimo_shock' as const, title: '', protocol: 'sds/1', holds: 'mimo_shock setup, typed' };
+		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'mimo_shock')).toBe(`mimo_shock setup, typed. ${words}`);
+		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'random')).toBe(`for MIMO Shock. ${words}`);
+		expect(savedWords({ ...entry, origin: { kind: 'typed' } }, 'mimo_shock')).toBe('mimo_shock setup, typed');
 	});
 });

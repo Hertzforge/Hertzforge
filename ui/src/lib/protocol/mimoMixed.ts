@@ -634,6 +634,8 @@ export interface MimoMixedPrediction {
 	/** The budget along the schedule: the moment nearest a ceiling, and the first that does not fit. */
 	forecast: { step_s: number; worst: MimoMixedForecastPoint | null; cannot_fit: MimoMixedForecastPoint | null; refused: string | null };
 	within: boolean;
+	/** That the floor is likely to start outside its abort lines, on which controls and why, in the service's words; only where it is so. */
+	start_outside?: string;
 }
 
 export interface MimoMixedIdentificationView {

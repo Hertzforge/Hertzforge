@@ -11,6 +11,7 @@
 	 * physical DT9837A or LAN-XI module is an experimental station: the first time one is used in this window the
 	 * view asks the operator to confirm it, and the selection carries the acknowledgment.
 	 */
+	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import type { SimModel, SimModels } from '$lib/protocol/types';
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
@@ -65,18 +66,18 @@
 	function selectedWords(): string {
 		if (!sel) return 'Waiting for the control service.';
 		if (sel.kind === 'sim' && acq.plantHeld) return `Simulator, on the plant "${acq.plantHeld.name}" from the project.`;
-		if (sel.kind === 'sim') return `Simulator, ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'} on one shared clock.`;
+		if (sel.kind === 'sim') return `Simulator, ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')} on one shared clock.`;
 		const names = sel.devices.join(', ');
 		if (sel.kind === 'dt9837') {
 			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
-			return `DT9837A (${what}): ${names}. ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}.`;
+			return `DT9837A (${what}): ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}.`;
 		}
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
 			const clock = sel.ptp ? ` Kept in step by PTP, on the clock of ${sel.ptp.master}.` : '';
-			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, ${sel.outputs || 'no'} ${sel.outputs === 1 ? 'output' : 'outputs'}.${clock}`;
+			return `LAN-XI (${what}): ${names}. ${counted(sel.inputs, 'input')}, ${sel.outputs ? counted(sel.outputs, 'output') : 'no outputs'}.${clock}`;
 		}
-		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
+		return `NI-DAQmx: ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}
 
 	function back() {

@@ -113,7 +113,8 @@ export interface MmixDraft {
 	drives: MmixDriveDraft[];
 	limits: MmixLimitDraft[];
 	reference: {
-		method: 'breakpoints' | 'import';
+		/** `opened`: held as the setup opened or the seed taken gave it; nothing rebuilds it from tables. */
+		method: 'breakpoints' | 'import' | 'opened';
 		importPath: string;
 		unit: string;
 		/** One squared coherence and one phase between every pair of controls. */
@@ -546,6 +547,131 @@ export function toMmixConfig(d: MmixDraft, reference: MimoReference | null, laws
 }
 
 // ---------------------------------------------------------------------------------------------
+// From the protocol
+
+/** One value per control, from a value for all or a list. */
+const perControlList = <T>(v: PerControl<T>, n: number): T[] => (Array.isArray(v) ? [...(v as T[])] : Array.from({ length: n }, () => v as T));
+
+/** One pair of bands per control, from one pair for all or a list of pairs. */
+const bandList = (v: PerControl<BandDb> | undefined, n: number, or: BandDb): BandDb[] =>
+	!v ? Array.from({ length: n }, () => band(or)) : Array.isArray(v[0]) ? (v as BandDb[]).map(band) : Array.from({ length: n }, () => band(v as BandDb));
+
+/** The schedule a part of the configuration keeps, read back. Segments have no place in the editor. */
+function scheduleFrom(s: MimoMixedSchedule, freq: number): ScheduleDraft {
+	const base = mmixSchedule(freq);
+	if (s.kind === 'follow') return { ...base, kind: 'follow', of: s.of, ratio: s.ratio };
+	if (s.kind === 'fixed') {
+		const dwell = s.for_s !== undefined ? { by: 'seconds' as const, seconds: s.for_s } : s.for_cycles !== undefined ? { by: 'cycles' as const, cycles: s.for_cycles } : { by: 'none' as const };
+		return { ...base, kind: 'fixed', freq_hz: s.hz, dwell: { ...base.dwell, ...dwell } };
+	}
+	if (s.kind !== 'sweep') throw new Error('a part runs in segments, which this screen has no editor for');
+	const t = s.target;
+	const end: Partial<ScheduleDraft> = t.kind === 'duration' ? { end_by: 'duration', duration_s: t.s } : t.kind === 'whichever_first' ? { end_by: 'both', sweeps: t.sweeps, duration_s: t.duration_s } : { end_by: 'sweeps', sweeps: t.n };
+	return {
+		...base,
+		kind: 'sweep',
+		band_hz: [s.lo_hz, s.hi_hz],
+		start_hz: s.start_hz,
+		direction: s.direction ?? 'up',
+		law: s.law === 'log_oct_per_min' ? 'log' : 'linear',
+		...(s.law === 'log_oct_per_min' ? { oct_per_min: s.rate } : { hz_per_s: s.rate }),
+		...end
+	};
+}
+
+const windowFrom = (w: { on_s?: number; off_s?: number | null } | undefined): WindowDraft => ({ on_s: w?.on_s ?? 0, off_s: w?.off_s ?? null });
+
+function toneFrom(p: MimoMixedPart<MimoMixedToneBody>, k: number, n: number): MmixToneDraft {
+	const b = newTone(p.id, k + 1, n);
+	const amp_g = perControlList(p.body.amplitude, n).map((a) => {
+		if (a.kind !== 'constant') throw new Error(`the tone ${p.name ?? p.id} has a level that varies along it, which this screen has no editor for`);
+		return a.g_pk;
+	});
+	return {
+		...b,
+		name: p.name ?? b.name,
+		enabled: p.enabled ?? true,
+		window: windowFrom(p.window),
+		schedule: scheduleFrom(p.body.schedule, 100),
+		amp_g,
+		phases_stated: p.body.phases_stated ?? false,
+		phase_deg: p.body.phase_deg ? [...p.body.phase_deg] : b.phase_deg,
+		alarm_db: bandList(p.body.alarm_db, 1, b.alarm_db)[0],
+		abort_db: bandList(p.body.abort_db, 1, b.abort_db)[0]
+	};
+}
+
+function bandFrom(p: MimoMixedPart<MimoMixedBandBody>, k: number, n: number): MmixBandDraft {
+	const b = newBand(p.id, k + 1, n);
+	const [w, s] = [p.body.width, p.body.statement];
+	if (s.kind === 'matrix') throw new Error(`the narrowband ${p.name ?? p.id} is stated as a full matrix, which this screen has no editor for`);
+	return {
+		...b,
+		name: p.name ?? b.name,
+		enabled: p.enabled ?? true,
+		window: windowFrom(p.window),
+		schedule: scheduleFrom(p.body.schedule, 250),
+		width: w.kind === 'hz' ? { ...b.width, by: 'hz', hz: w.hz } : { ...b.width, by: 'share', share: w.share },
+		statement: s.kind === 'raise' ? { ...b.statement, kind: 'raise', db: perControlList(s.db, n) } : { ...b.statement, kind: 'added', level_g2_hz: perControlList(s.level_g2_hz, n), coherence: s.coherence ?? 0 },
+		own_bands: !!(p.body.alarm_db || p.body.abort_db),
+		alarm_db: bandList(p.body.alarm_db, 1, b.alarm_db)[0],
+		abort_db: bandList(p.body.abort_db, 1, b.abort_db)[0]
+	};
+}
+
+/** Whether a configuration carries a reference at all: a draft with none sends an empty one. */
+const holdsReference = (r: MimoReference | null | undefined): r is MimoReference => !!r && (r.kind !== 'inline' || r.freqs_hz.length > 0);
+
+/**
+ * The draft for a configuration, and the reference it carries, as MIMO Random's (`fromMimoSetup`).
+ * The reference stays as it was given: the configuration does not hold the tables it was built
+ * from. A part the editor cannot hold is an error in words; any other member the draft has no
+ * place for is not carried, and the setup bar names it before the draft is touched.
+ */
+export function fromMmixConfig(c: MimoMixedConfig): { draft: MmixDraft; reference: MimoReference | null } {
+	const d = defaultMmixSetup();
+	const n = c.controls.length;
+	const of = <B extends MimoMixedPart['body']>(kind: B['kind']) => c.parts.filter((p) => p.body.kind === kind) as MimoMixedPart<B>[];
+	const floor = of<MimoMixedFloorBody>('floor')[0]?.body;
+	const alarms = bandList(floor?.alarm_db, n, MIMO_MIXED_DEFAULTS.floor_alarm_db);
+	const aborts = bandList(floor?.abort_db, n, MIMO_MIXED_DEFAULTS.floor_abort_db);
+	d.title = c.title ?? '';
+	d.controls = c.controls.map((ch, i) => ({ ...newControl(ch), alarm_db: alarms[i], abort_db: aborts[i] }));
+	d.drives = c.drives.map((x) => ({ channel: x.channel_index, ceiling_vrms: x.ceiling_vrms, peak_v: x.peak_v, abort_vrms: x.abort_vrms ?? null, abort_vpk: x.abort_vpk ?? null, pretest_max_vrms: x.pretest_max_vrms }));
+	d.limits = (c.limits ?? []).map((l) => {
+		if (l.ceiling_psd.length !== 1) throw new Error('a limit channel has a ceiling that varies with frequency, which this screen has no editor for');
+		return { channel: l.channel_index, ceiling: l.ceiling_psd[0], abort_margin_db: l.abort_margin_db ?? 3 };
+	});
+	d.reference.method = 'opened';
+	d.tones = of<MimoMixedToneBody>('tone').map((p, k) => toneFrom(p, k, n));
+	d.bands = of<MimoMixedBandBody>('narrowband').map((p, k) => bandFrom(p, k, n));
+	d.exclusion_hz = c.exclusion_hz ?? d.exclusion_hz;
+	d.tracking_hz = c.tracking_hz ?? d.tracking_hz;
+	d.estimation = pick(d.estimation, c.estimation);
+	d.identification = pick(d.identification, c.identification);
+	d.gates = pick(d.gates, c.gates);
+	d.protections = pick(d.protections, c.protections);
+	d.control = { ...pick(d.control, c), cap_up_db: c.caps?.up_db ?? d.control.cap_up_db, cap_down_db: c.caps?.down_db ?? d.control.cap_down_db };
+	// one dwell for each rung before full level, or one value for all of them
+	const { table_db, dwell_s, mode } = c.schedule;
+	d.schedule = {
+		mode: mode === 'manual' ? 'manual' : 'auto',
+		levels: table_db.map((db, i) => ({ db, dwell_s: i === table_db.length - 1 ? 0 : (dwell_s[i] ?? dwell_s[0] ?? 0) })),
+		full_level_s: c.full_level_duration_s ?? d.schedule.full_level_s
+	};
+	const params = (p: Record<string, unknown> | undefined) => ({ ...(p ?? {}) }) as LawDraft['params'];
+	d.laws = {
+		floor: { id: c.law?.floor?.id ?? d.laws.floor.id, params: params(c.law?.floor?.params) },
+		tones: { id: c.law?.tones?.id ?? d.laws.tones.id, params: params(c.law?.tones?.params) },
+		bands: c.law?.bands?.id ?? d.laws.bands,
+		ceiling_rule: c.law?.ceiling_rule?.id ?? d.laws.ceiling_rule,
+		fill_rule: c.law?.fill_rule?.id ?? d.laws.fill_rule
+	};
+	d.record = { operator: c.operator ?? '', article: c.article ?? '', notes: c.notes ?? '', document: c.specification?.document ?? '', clause: c.specification?.clause ?? '', streams: c.record?.streams ?? true };
+	return { draft: d, reference: holdsReference(c.reference) ? c.reference : null };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Where a finding belongs
 
 export type MmixSection = 'channels' | 'reference' | 'parts' | 'schedule' | 'laws' | 'limits' | 'forecast';
@@ -747,7 +873,7 @@ export function localErrors(d: MmixDraft): FieldErrors {
 		need(out, 'reference.coherence', d.reference.coherence);
 		if (d.reference.coherence < 0 || d.reference.coherence > 1) add(out, 'reference.coherence', 'A squared coherence from 0 to 1.');
 		need(out, 'reference.phase_deg', d.reference.phase_deg);
-	} else if (!d.reference.importPath.trim()) add(out, 'reference', 'Give the reference file\'s full path, then import it.');
+	} else if (d.reference.method === 'import' && !d.reference.importPath.trim()) add(out, 'reference', 'Give the reference file\'s full path, then import it.');
 	if (d.tones.length > MIMO_MIXED_MAX_TONES) add(out, 'parts', `At most ${MIMO_MIXED_MAX_TONES} tones.`);
 	if (d.bands.length > MIMO_MIXED_MAX_BANDS) add(out, 'parts', `At most ${MIMO_MIXED_MAX_BANDS} narrowbands.`);
 	const ids = new Set<string>();

@@ -14,8 +14,10 @@
 		words?: Record<string, string>;
 		/** A test type's own words for its states (TWR's `held`); the shared ones otherwise. */
 		stateWords?: Record<string, string>;
+		/** The run is set up and cannot start: the chip does not call it ready. */
+		held?: boolean;
 	}
-	let { run, words, stateWords }: Props = $props();
+	let { run, words, stateWords, held = false }: Props = $props();
 
 	const state = $derived(run?.state ?? 'unconfigured');
 	const outcome = $derived(run?.end?.outcome ?? null);
@@ -24,7 +26,7 @@
 	const modelHold = $derived(state === 'review' && (run as { phase?: string } | null)?.phase === 'model_check');
 	/** Held for a person's answer, which reads as an alarm; the check every run from a model waits for does not. */
 	const forPerson = $derived(modelHold && ['acknowledge', 'identify'].includes(run?.model?.waiting ?? ''));
-	const word = $derived(forPerson ? 'Holding for a Person' : modelHold ? 'Holding for the Model Check' : state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
+	const word = $derived(forPerson ? 'Holding for a Person' : modelHold ? 'Holding for the Model Check' : state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : held && state === 'configured' ? 'Set Up, Start Waits' : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
 	const shape = $derived.by(() => {
 		if (state === 'finished') return tone === 'pass' ? 'check' : tone === 'info' ? 'square' : 'octagon';
 		return state;

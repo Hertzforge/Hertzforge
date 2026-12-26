@@ -21,6 +21,7 @@
 	import MtwrLevelCard from './MtwrLevelCard.svelte';
 	import MtwrPredictionTable from './MtwrPredictionTable.svelte';
 	import MtwrReadings from './MtwrReadings.svelte';
+	import MtwrStartWaits from './MtwrStartWaits.svelte';
 	import MtwrUnseenHold from './MtwrUnseenHold.svelte';
 	import { driveBars, limitBars } from './mtwrGrid';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
@@ -124,6 +125,8 @@
 {/snippet}
 
 {#snippet notes()}
+	<!-- One thing is said by Start itself. -->
+	{#if mt.startWaits.length > 1}<MtwrStartWaits waits={mt.startWaits} />{/if}
 	{#if isPredictionHold(status)}<MtwrHold {mt} {compact} />{/if}
 	{#if isUnseenDriveHold(status)}<MtwrUnseenHold {mt} {compact} />{/if}
 {/snippet}

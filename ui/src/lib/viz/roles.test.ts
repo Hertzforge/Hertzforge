@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { theme } from '$lib/theme/theme.svelte';
-import { PAIR_COLORS, ROLE_STYLES, seriesLooks } from './roles';
+import { PAIR_COLORS, ROLE_STYLES, roleWords, seriesLooks } from './roles';
 
 describe('series looks', () => {
+	it('draws a series in the pattern it names, whatever its color', () => {
+		const [plain, dashed, dotted] = seriesLooks([{ role: 'measured' }, { role: 'tolerance', dash: 'dashed' }, { role: 'abort', dash: 'dotted' }]);
+		expect(plain.style.dash).toEqual([]);
+		expect(dashed.style.dash.length && dotted.style.dash.length).toBeTruthy();
+		expect(dashed.style.dash).not.toEqual(dotted.style.dash);
+		expect([dashed.style.styleName, dotted.style.styleName]).toEqual(['dashed', 'dotted']);
+	});
+
 	it('steps measured series through the blue family', () => {
 		const looks = seriesLooks([{ role: 'measured' }, { role: 'measured' }, { role: 'reference' }]);
 		expect(looks.map((l) => l.colorVar)).toEqual(['--series-measured', '--series-measured-2', '--series-reference']);
@@ -63,7 +71,7 @@ describe('series looks', () => {
 });
 
 describe('limits drawn as lines', () => {
-	it('draws alarm and abort lines thin and solid in their zones’ colors, a lower abort blue', () => {
+	it('draws alarm lines dashed and abort lines dotted, in their zones’ colors, a lower abort blue', () => {
 		// the names each service sends its limits under: the control service's high and low, the
 		// analysis service's upper and lower, a channel's name in front on a plot of several
 		const looks = seriesLooks([
@@ -83,7 +91,8 @@ describe('limits drawn as lines', () => {
 			'--series-abort-low',
 			'--series-abort'
 		]);
-		expect(looks.slice(1).every((l) => l.style.dash.length === 0 && l.style.width === 1.25)).toBe(true);
+		expect(looks.slice(1).map((l) => l.style.styleName)).toEqual(['dashed', 'dashed', 'dotted', 'dotted', 'dotted', 'dotted']);
+		expect(looks[1].style.dash).not.toEqual(looks[3].style.dash);
 	});
 
 	it('takes the limit colors from the zones', async () => {
@@ -94,6 +103,13 @@ describe('limits drawn as lines', () => {
 		expect(all('--series-tolerance')).toEqual([ZONE_COLORS.warning, ZONE_COLORS.warning, ZONE_COLORS.warning]);
 		expect(all('--series-abort')).toEqual([ZONE_COLORS.over, ZONE_COLORS.over, ZONE_COLORS.over]);
 		expect(all('--series-abort-low')).toEqual([ZONE_COLORS.under, ZONE_COLORS.under, ZONE_COLORS.under]);
+	});
+});
+
+describe('the order curves are drawn in', () => {
+	it('draws a dashed reference over the measurement, which would hide it', () => {
+		const [measured, floor] = seriesLooks([{ role: 'measured' }, { role: 'reference' }]);
+		expect(floor.style.z).toBeGreaterThan(measured.style.z);
 	});
 });
 
@@ -125,5 +141,12 @@ describe('many measured curves', () => {
 		expect(looks.map((l) => l.color)).toEqual(['#2a788e', '#7ad151']);
 		expect(looks.map((l) => l.style.dash)).toEqual([[], []]);
 		expect(looks.some((l) => l.follows)).toBe(false);
+	});
+
+	it('draws a curve of a role this shell does not know as any other curve', () => {
+		const [look] = seriesLooks([{ name: 'Tracked', role: 'result' as never }]);
+		expect([look.colorVar, look.style.styleName]).toEqual([ROLE_STYLES.other.colorVar, 'solid']);
+		// and the legend never prints the role itself, which is code
+		expect(['result', 'other', 'limit'].map((role) => roleWords(role as never))).toEqual(['line', 'line', 'limit line']);
 	});
 });

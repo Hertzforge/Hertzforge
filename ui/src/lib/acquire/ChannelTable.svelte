@@ -274,6 +274,7 @@
 						</td>
 						<td>
 							<input class="field desc" aria-label="Channel {row.index} description" value={row.description} disabled={locked} oninput={(e) => edit(i, { field: 'description', value: e.currentTarget.value })} />
+							{#if row.node !== null && row.node !== undefined && row.direction}<span class="aq-muted aq-small" data-testid="channel-place-{i}">Node {row.node}, {row.direction}</span>{/if}
 						</td>
 						<td>
 							<select class="field role" aria-label="Channel {row.index} role" data-testid="channel-role-{i}" value={row.role} disabled={locked || roles.length < 2} aria-invalid={marked(row.index, 'role')} onchange={(e) => edit(i, { field: 'role', value: e.currentTarget.value as ChannelRole })}>

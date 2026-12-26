@@ -8,6 +8,8 @@ import type { ChannelRow } from '$lib/protocol/types';
 import type { LawEntry, LawParam, MimoValidation } from '$lib/protocol/mimo';
 import { fromMimoSetup } from './mimoOpen';
 import {
+	ceilingNote,
+	defaultDrive,
 	assignRole,
 	breakpointParams,
 	channelErrors,
@@ -385,6 +387,16 @@ describe('the setup on the wire', () => {
 			{ alarm_db: [3, 3], abort_db: [6, 6] },
 			{ alarm_db: [1, 2], abort_db: [3, 4] }
 		]);
+	});
+});
+
+describe('a drive nobody has set', () => {
+	it('says its ceiling is the screen\'s own, and that a run can hold at its prediction, until each is set', () => {
+		const at = [{ index: 5 }, { index: 6 }];
+		expect(ceilingNote(at, { 5: defaultDrive(), 6: defaultDrive() })).toMatch(/^Every drive is at this screen's starting ceiling, 2 V rms and 6 V peak\..*holds at its prediction/);
+		expect(ceilingNote(at, { 5: { ...defaultDrive(), ceiling_vrms: 4 }, 6: defaultDrive() })).toMatch(/^Channel 6 is at/);
+		expect(ceilingNote(at, { 5: { ...defaultDrive(), ceiling_vrms: 4 }, 6: { ...defaultDrive(), peak_v: 9 } })).toBeNull();
+		expect(ceilingNote([], {})).toBeNull();
 	});
 });
 

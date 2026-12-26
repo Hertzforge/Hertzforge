@@ -4,6 +4,7 @@
 	 * whether the time histories are recorded. All optional, all part of the configuration the
 	 * control service takes; none of it changes how the run drives.
 	 */
+	import UseStationName from '$lib/shell/UseStationName.svelte';
 	import Findings from '../Findings.svelte';
 	import type { MimoSineStore } from './msineStore.svelte';
 
@@ -30,6 +31,7 @@
 		<div class="tf">
 			<label for="msine-operator" class="lbl">Operator</label>
 			<input id="msine-operator" class="field" bind:value={r.operator} disabled={locked} autocomplete="off" />
+			<UseStationName value={r.operator} disabled={locked} onuse={(name) => (r.operator = name)} />
 		</div>
 		<div class="tf">
 			<label for="msine-article" class="lbl">Test article</label>

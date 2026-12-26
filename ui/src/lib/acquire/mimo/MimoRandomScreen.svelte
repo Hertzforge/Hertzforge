@@ -9,7 +9,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { readyNote } from '$lib/acquire/words';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from '../setupFlow';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import ConfigureButton from '../ConfigureButton.svelte';
@@ -64,28 +64,25 @@
 	const liveDot = $derived(mimo.status?.state === 'running' || mimo.status?.state === 'stopping');
 
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
-	const proceedWhy = $derived.by(() => {
-		if (!mimo.isController || mimo.isLive) return null;
-		const a = mimo.actions.apply;
-		if (mimo.setupStatus === 'applied' || mimo.setupStatus === 'unread') return null;
-		return a.enabled ? null : a.reason;
-	});
-	const flowNote = $derived.by(() => {
-		if (mimo.isLive) return { tone: 'info', text: 'The run is live; the setup is locked until it ends.' };
-		if (!mimo.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
-		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (mimo.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: readyNote(tabs) };
-	});
+	const proceedWhy = $derived(proceedHold(mimo, tabs, mimo.acq));
+	/** Why Run in the header waits: a run the service holds can be looked at whatever this setup lacks. */
+	const runWhy = $derived(runHold(mimo, tabs, mimo.acq));
+	const flowNote = $derived(flowNoteOf(mimo, tabs, mimo.acq, proceedWhy));
 	let proceeding = $state(false);
 
-	async function proceed() {
-		if (proceedWhy || proceeding) return;
-		if (mimo.isController && !mimo.isLive && mimo.setupStatus !== 'applied' && mimo.setupStatus !== 'unread' && mimo.actions.apply.enabled) {
+	async function proceed(fresh = false) {
+		if ((fresh ? proceedWhy : runWhy) || proceeding) return;
+		if (appliesFirst(mimo, fresh)) {
 			proceeding = true;
 			const ok = await mimo.apply();
 			proceeding = false;
 			if (!ok) return;
+		}
+		// the footer's Proceed is to the next run, not to the one that ended
+		else if (fresh && opensNew(mimo)) {
+			proceeding = true;
+			await mimo.reset();
+			proceeding = false;
 		}
 		mimo.step = 'run';
 	}
@@ -236,7 +233,7 @@
 				{/if}
 				{flowNote.text}
 			</p>
-			<button class="btn primary" data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Apply the setup and show the run: start identification from there.'} onclick={proceed}>
+			<button class="btn primary" data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Apply the setup and show the run: start identification from there.'} onclick={() => proceed(true)}>
 				Proceed to Run
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>
@@ -372,8 +369,8 @@
 		gap: 2px;
 		margin: var(--sp-3) var(--sp-5) 0;
 		border-bottom: 1px solid var(--line-2);
-		overflow-x: auto;
-		scrollbar-width: none;
+		/* a second row before a tab nobody can see */
+		flex-wrap: wrap;
 	}
 
 	.tabs button {
@@ -453,6 +450,8 @@
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
+		/* what a seed's buttons, held to its foot, go down past to stand on its very edge */
+		--foot: var(--sp-6);
 	}
 
 	.body:focus {

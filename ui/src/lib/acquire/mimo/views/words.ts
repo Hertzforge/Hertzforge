@@ -35,7 +35,7 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 	const words = MIMO_PHASE_WORDS[s.phase] ?? s.phase;
 	// Idle is also the phase of an applied setup waiting for Start: say which (the card said
 	// "Setup not applied" beside the service's "The service holds this setup"; HMI pass, 2026-12-14).
-	if (s.phase === 'idle' && s.state === 'configured') return { mark: 'idle', text: 'Setup applied, ready to start', tone: 'info' };
+	if (s.phase === 'idle' && s.state === 'configured') return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 	if (s.phase === 'idle' && s.state === 'finished') return { mark: 'ended', text: s.end?.message ?? 'Finished', tone: 'info' };
 	switch (s.phase) {
 		case 'sysid_noise':
@@ -68,4 +68,10 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 		default:
 			return { mark: 'idle', text: words, tone: 'info' };
 	}
+}
+
+/** The service's rms error of each row of the error map, by the row's name: every line in the band counts in it, where the map draws one line to a pixel column. */
+export function errorOfRows(rows: readonly string[], status: Pick<MimoStatus, 'shape' | 'control_error_db'> | null): (number | null)[] {
+	const labels = status?.shape?.labels ?? [];
+	return rows.map((name) => status?.control_error_db?.[labels.indexOf(name)] ?? null);
 }

@@ -15,7 +15,8 @@ import type {
 	RunRecordRef,
 	Schedule,
 	StationRef,
-	View
+	View,
+	SpectrumView
 } from './types';
 
 /** Event topics of MIMO Random. */
@@ -252,6 +253,12 @@ export interface MimoValidation {
 export interface MimoSetupResult {
 	state: MimoStatus;
 	validation: MimoValidation;
+}
+
+/** What a dry run answers: the verdict, and the views of a reference the setup holds as its matrices, as the run would take it. */
+export interface MimoSetupDryRunResult {
+	validation: MimoValidation;
+	reference: { views: SpectrumView[] };
 }
 
 export interface MimoValidateResult {

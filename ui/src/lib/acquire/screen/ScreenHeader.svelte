@@ -12,6 +12,7 @@
 	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
+	import { startHold } from '../setupFlow';
 	import StationChip from './StationChip.svelte';
 	import { clock, db, phaseWord } from '../words';
 
@@ -115,7 +116,7 @@
 	</div>
 
 	<div class="state">
-		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} /></span>
+		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} /></span>
 		<dl class="nums">
 			{#if !acq.clockHidden}
 				<div class="opt2">

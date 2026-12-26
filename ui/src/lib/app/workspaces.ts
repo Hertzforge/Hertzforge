@@ -31,12 +31,25 @@ export const WORKSPACES: WorkspaceInfo[] = [
 	{ id: 'report', title: 'Report', rail: 'Report', summary: 'Reports from every workspace.' }
 ];
 
+/**
+ * The Specify workspace, between Analysis and Report while the setting that shows it is on
+ * (`specifySetting.ts`). Its operations stay in Analysis too: `specify` is still one of `STUDIES`,
+ * so `moduleOf` and `workspaceInfo` answer the analysis module for it, as an operation's home.
+ */
+export const SPECIFY: WorkspaceInfo = {
+	id: 'specify',
+	title: 'Specify',
+	rail: 'Specify',
+	summary: 'Test specifications derived from a service life: its events, their sources, and the record of every step.'
+};
+
 /** The workspaces that run on the control service: left out when the shell has none (`?control=none`). */
 const CONTROL_WORKSPACES = new Set<Workspace>(['acquire', 'simulate']);
 
-/** The rail's workspaces for a shell with (`control`) or without a control service beside it. */
-export function shownWorkspaces(control: boolean): WorkspaceInfo[] {
-	return control ? WORKSPACES : WORKSPACES.filter((w) => !CONTROL_WORKSPACES.has(w.id));
+/** The rail's workspaces for a shell with (`control`) or without a control service beside it, and with Specify when it is shown. */
+export function shownWorkspaces(control: boolean, specify = false): WorkspaceInfo[] {
+	const all = specify ? WORKSPACES.flatMap((w) => (w.id === 'report' ? [SPECIFY, w] : [w])) : WORKSPACES;
+	return control ? all : all.filter((w) => !CONTROL_WORKSPACES.has(w.id));
 }
 
 /** Whether `id` opens in a shell with or without a control service; without one, only the analysis and the report do. */

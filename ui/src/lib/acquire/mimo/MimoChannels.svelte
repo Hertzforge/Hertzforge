@@ -17,7 +17,7 @@
 	import TableFileMenu from '$lib/tables/TableFileMenu.svelte';
 	import { pathName, type FileResult } from '$lib/tables/tableFiles';
 	import { rolesFor, type RowEdit } from '../table';
-	import { assignRole, MIMO_ROLES, roleOf, type MimoRole } from './mimoSetup';
+	import { assignRole, ceilingNote, MIMO_ROLES, roleOf, type MimoRole } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -122,6 +122,8 @@
 	const summary = $derived(
 		[count(t.controls.length, 'control', 'controls'), count(t.drives.length, 'drive', 'drives'), count(t.limits.length, 'limit', 'limits'), count(t.monitors.length, 'monitor', 'monitors')].join(', ')
 	);
+
+	const lowCeilings = $derived(ceilingNote(mimo.channels.drives, mimo.setup.drives));
 </script>
 
 <section class="aq-panel" aria-labelledby="mc-title" data-testid="mimo-channels">
@@ -150,6 +152,8 @@
 	<p class="aq-muted aq-small lead">
 		A drive is an output to one shaker amplifier. A control is a response the reference is written on. A limit is a response the controller holds under its own ceiling. A monitor is recorded and shown only.
 	</p>
+
+	{#if lowCeilings && !locked}<p class="aq-small lead" data-testid="mimo-ceiling-note"><strong>Note:</strong> {lowCeilings}</p>{/if}
 
 	{#if fileResults.length}
 		<div class="fileresults">

@@ -38,6 +38,12 @@ describe('every kind the tree lists has a drawing of its own', () => {
 		expect(seen.get('specification')).not.toEqual(drawObject('octave_specification'));
 	});
 
+	it('an environment and a derivation have drawings of their own, not the plain circle', () => {
+		const [life, record, plain] = ['environment', 'derivation_record', 'mystery'].map((kind) => drawObject(objectIcon(kind)));
+		expect(new Set([life, record, plain]).size).toBe(3);
+		expect(life).not.toContain('<circle cx="32" cy="32" r="16"');
+	});
+
 	it('an unknown kind falls back to the plain circle, never to nothing', () => {
 		expect(drawObject('mystery')).toContain('<circle');
 	});

@@ -6,7 +6,7 @@
 	import { checkForUpdates, hasUpdater } from './updates';
 	import { tick } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { workspaceInfo } from '$lib/app/workspaces';
+	import { moduleOf, SPECIFY, workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { fuzzyMatch, highlightRuns } from './fuzzy';
 	import Icon, { type IconName } from './Icon.svelte';
@@ -170,12 +170,27 @@
 			})
 		);
 
+		if (!app.specifyShown) {
+			out.push({
+				id: 'ws:specify',
+				group: 'Workspaces',
+				title: 'Turn On Specify',
+				subtitle: `Off now. ${SPECIFY.summary}`,
+				keywords: `specify workspace ${SPECIFY.summary}`,
+				icon: 'specify',
+				run: () => {
+					app.showSpecify(true);
+					app.go('specify');
+				}
+			});
+		}
+
 		for (const op of app.catalog?.operations ?? []) {
 			out.push({
 				id: `op:${op.id}`,
 				group: 'Tools',
 				title: op.title,
-				subtitle: workspaceInfo(op.workspace).title,
+				subtitle: op.workspace === 'specify' ? (app.specifyShown ? SPECIFY.title : 'Specify (turned off; this turns it on)') : workspaceInfo(op.workspace).title,
 				keywords: `${op.id} ${op.summary ?? ''}`,
 				icon: 'tool',
 				run: () => openTool(op.id)
@@ -188,7 +203,14 @@
 	function openTool(opId: string) {
 		const op = app.catalog?.operations.find((o) => o.id === opId);
 		if (!op) return;
-		app.go(op.workspace);
+		if (op.workspace === 'specify') {
+			// where its environment, its record and what it reads are on screen with it
+			if (!app.specifyShown) app.showSpecify(true);
+			app.go('specify');
+			app.specify.openOp(op.id);
+			return;
+		}
+		app.go(moduleOf(op.workspace));
 		app.analyze.selectOp(op.id);
 		app.analyze.formRow = null;
 		app.analyze.openForm();

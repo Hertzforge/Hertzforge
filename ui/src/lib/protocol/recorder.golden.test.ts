@@ -140,7 +140,7 @@ describe('Recorder goldens through the shell', () => {
 	it.skipIf(!has('response_recorder_configure.json'))('the Recorder configure result is a configured state with what the service derived', () => {
 		const res = (readJson('response_recorder_configure.json') as ResponseOk<RecorderConfigureResult>).result;
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
-		expect(recorderCardStatus(res.state, null).text).toBe('Set up, ready to start');
+		expect(recorderCardStatus(res.state, null).text).toBe('Set up, not started');
 		expect(Object.keys(res.state).sort()).toEqual(STATE_KEYS);
 		const d = res.derived;
 		expect(Object.keys(d).sort()).toEqual(['analysis', 'disk', 'grid', 'outputs', 'rows', 'trigger']);

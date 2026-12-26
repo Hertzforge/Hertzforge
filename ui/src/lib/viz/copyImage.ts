@@ -57,6 +57,9 @@ export interface Box {
 	bottom: number;
 }
 
+/** What a 3-D stage has over its canvas and a copy of it needs to be read: a shaded span with no words says nothing. */
+export const OVER_STAGE = '.overlay, .note, .legend, .key, .marked';
+
 /** The canvas flattened onto `background`, grown to hold what `over` names, with that drawn on it. */
 function flatten(canvas: HTMLCanvasElement, background: string, over?: Over): HTMLCanvasElement | null {
 	const shown = canvas.getBoundingClientRect();
@@ -93,7 +96,7 @@ function marksOver(roots: (Element | null | undefined)[]): (Mark & { box: Box })
 			if (text) {
 				const color = el instanceof SVGElement ? style.fill : style.color;
 				const anchor = el instanceof SVGElement ? 'left' : textStart(style.textAlign);
-				const x = anchor === 'right' ? r.right : anchor === 'center' ? (r.left + r.right) / 2 : r.left;
+				const x = anchor === 'right' ? r.right : anchor === 'center' ? (r.left + r.right) / 2 : r.left + (parseFloat(style.paddingLeft) || 0);
 				const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 				if (!transparent(color)) marks.push({ kind: 'text', x, y: (r.top + r.bottom) / 2, text, font, color, align: anchor, box });
 			}

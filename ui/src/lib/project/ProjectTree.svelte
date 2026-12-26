@@ -24,6 +24,7 @@
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
+	import { counted } from './counts';
 	import { objectIcon, solidIcon } from './icons';
 	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
@@ -387,6 +388,7 @@
 	function startRename(name: string) {
 		p.renaming = name;
 		newName = name;
+		p.renameError = null;
 	}
 	// a name typed over is applied when its field is left, by Enter or by a click elsewhere, as the
 	// project's name and a DOF label are; Escape alone leaves it as it was. Each commit clears its
@@ -394,9 +396,25 @@
 	async function commitRename() {
 		const name = p.renaming;
 		const to = newName.trim();
+		if (name && refusedName === to && p.renameError) {
+			// the field left with the name just refused still in it: the object keeps its own
+			p.renaming = null;
+			p.renameError = null;
+			return;
+		}
 		p.renaming = null;
-		if (name && to && to !== name) await p.rename(name, to);
+		if (!name || !to || to === name) return;
+		if (await p.rename(name, to)) {
+			// the row is another once its object has another name
+			await tick();
+			backTo(treeBox?.querySelector<HTMLElement>(`[data-testid="object-${CSS.escape(to)}"]`));
+			return;
+		}
+		// refused (the name is in use): the field again, with what was typed and why
+		refusedName = to;
+		p.renaming = name;
 	}
+	let refusedName = '';
 	/** A photo's name typed over in its row (double-click, or F2 on the picked photo). */
 	function startPartRename(name: string, index: number, current: string) {
 		p.renamingPart = { name, index };
@@ -433,14 +451,24 @@
 		}
 	}
 	function focusAndSelect(node: HTMLInputElement) {
+		const row = node.closest<HTMLElement>('[role="treeitem"]');
 		node.focus();
 		node.select();
+		// the field goes with Enter or Escape: the row it was in takes the focus, and the keys go on from there
+		node.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter' || e.key === 'Escape') void tick().then(() => backTo(row));
+		});
+	}
+	/** The focus on a row where nothing else has taken it since. */
+	function backTo(row: HTMLElement | null | undefined) {
+		if (row?.isConnected && (!document.activeElement || document.activeElement === document.body)) row.focus();
 	}
 
 	/** The link brackets: each group's members as rows, and where those rows sit, measured after each render. */
 	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group))));
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
 	const striped = $derived(ticks(p.summary?.links, p.summary?.objects ?? []));
+	const groupAt = $derived(new Map(painted.map((s) => [s.rows[0], s])));
 	let treeBox = $state<HTMLDivElement | null>(null);
 	const rowBoxes = new Map<string, HTMLDivElement>();
 	let centers = $state<Record<string, number>>({});
@@ -610,6 +638,10 @@
 		{@const icon = objectIcon(o.kind, o.banded)}
 		{@const folder = folderAt.get(o.name)}
 		{@const inFolder = folderOf.get(o.name)}
+		{@const group = groupAt.get(o.name)}
+		{#if group}
+			<p class="group-words" data-testid="group-words" title="Objects linked with one another, joined by the bracket: an act on one finds what it needs among the others. Drag a row out to unlink it.">{group.words}</p>
+		{/if}
 		{#if folder}
 			{@const shut = closedFolders.has(folder.key)}
 			{@const all = groupIsPicked(p.selection, folder.members)}
@@ -642,7 +674,7 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} class:candidate={picking?.row.candidates?.includes(o.name)} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
+		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} class:candidate={picking?.row.candidates?.includes(o.name)} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
 			{#if o.opens}
 				<button class="twist" class:open aria-label={open ? `Close ${o.name}` : `Open ${o.name}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -662,18 +694,26 @@
 					onkeydown={(e) => {
 						e.stopPropagation();
 						if (e.key === 'Enter') void commitRename();
-						if (e.key === 'Escape') p.renaming = null;
+						if (e.key === 'Escape') {
+							p.renaming = null;
+							p.renameError = null;
+						}
 					}}
+					aria-invalid={!!p.renameError}
+					aria-describedby={p.renameError ? 'rename-error' : undefined}
 					onblur={() => void commitRename()}
 				/>
 			{:else}
+				<!-- a long name takes a second line, and is cut at the end of it; the row in focus shows it whole -->
 				<span class="name">{o.name}</span>
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
+				{#if o.issue}<span class="mark" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
-				<span class="holds" title={o.holds}>{o.holds ?? o.kind.replace(/_/g, ' ')}</span>
+				<span class="holds" title={o.holds}>{o.holds ? counted(o.holds) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
 			{/if}
 		</div>
+		{#if p.renaming === o.name && p.renameError}<p class="rename-error" id="rename-error" role="alert" data-testid="rename-error">Not renamed: {p.renameError}</p>{/if}
 		{#if open}
 			{@const kids = held(o.name)}
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1026,10 +1066,32 @@
 	}
 
 	.name {
-		color: var(--text-1);
-		white-space: nowrap;
+		display: -webkit-box;
+		min-width: 0;
 		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
+		color: var(--text-1);
+		line-height: 1.25;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+	}
+
+	.row:focus-visible .name {
+		-webkit-line-clamp: none;
+		line-clamp: none;
+	}
+
+	.group-words {
+		margin: 4px 0 1px;
+		color: var(--text-3);
+		font-size: 10px;
+	}
+
+	.rename-error {
+		margin: 2px 6px 4px 20px;
+		color: var(--text-1);
+		font-size: var(--text-xs);
 	}
 
 	.holds {
@@ -1037,10 +1099,12 @@
 		padding-left: 6px;
 		color: var(--text-4);
 		font-size: 10px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		max-width: 45%;
+		line-height: 1.25;
+		text-align: right;
+		/* a count cut short is another count: it takes a second line, and is never cut */
+		white-space: normal;
+		flex: 0 1 auto;
+		max-width: 50%;
 	}
 
 	.mark {

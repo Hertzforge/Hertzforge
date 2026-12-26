@@ -6,6 +6,8 @@
 	 * symbol beside the field, never a color alone.
 	 */
 	import { parseNumber } from '$lib/forms/params';
+	import { entryFor } from './entryUnits.svelte';
+	import { noteTyped, shownNumber } from './shownNumber';
 
 	interface Props {
 		id: string;
@@ -55,7 +57,16 @@
 	let remembered = $state<number | null>(null);
 
 	const off = $derived(nullable !== undefined && value === null);
-	const text = $derived(draft ?? (typeof value === 'number' && Number.isFinite(value) ? String(value) : ''));
+	// typed in the display system's unit where the setup's own is not it; the value stays in the setup's
+	const entry = $derived(entryFor(unit));
+	const unitShown = $derived(entry?.unit ?? unit);
+	const scale = $derived(entry?.toWire ?? 1);
+	const held = $derived(typeof value === 'number' && Number.isFinite(value) ? value / scale : null);
+	const text = $derived(draft ?? (held === null ? '' : shownNumber(held)));
+	/** The characters the box has room for: the number held, whole. What is being typed does not move the box. */
+	const chars = $derived(Math.min(12, held === null ? 0 : shownNumber(held).length));
+	/** The whole number, where the box writes it shorter. */
+	const whole = $derived(draft === null && held !== null && text !== String(held) ? `${label}: ${held}${unitShown ? ` ${unitShown}` : ''}` : undefined);
 	const invalid = $derived(errors.length > 0);
 	const describedBy = $derived([errors.length || warnings.length ? `${id}-msg` : null, help && !compact ? `${id}-help` : null].filter(Boolean).join(' ') || undefined);
 
@@ -66,13 +77,16 @@
 
 	function onInput(raw: string) {
 		draft = raw;
-		set(parseNumber(raw));
+		const v = parseNumber(raw);
+		set(v * scale);
+		noteTyped((v * scale) / scale, v);
+		if (scale !== 1) noteTyped(v * scale);
 	}
 
 	function bump(dir: 1 | -1) {
 		const s = step ?? (integer ? 1 : 0.1);
 		const cur = typeof value === 'number' && Number.isFinite(value) ? value : (min ?? 0);
-		let next = Number((cur + dir * s).toPrecision(12));
+		let next = Number(((cur / scale + dir * s) * scale).toPrecision(12));
 		if (min !== undefined) next = Math.max(min, next);
 		if (max !== undefined) next = Math.min(max, next);
 		if (integer) next = Math.round(next);
@@ -98,7 +112,7 @@
 	}
 </script>
 
-<div class="nf" class:compact class:invalid class:warned={!invalid && warnings.length > 0}>
+<div class="nf" class:compact class:invalid class:warned={!invalid && warnings.length > 0} style:--unit-w={unitShown ? `${Math.max(1.6, unitShown.length * 0.62 + 0.5)}em` : undefined} style:--chars={chars}>
 	{#if !compact}
 		<div class="top">
 			<label for={id} class="lbl">{label}</label>
@@ -110,7 +124,7 @@
 			{/if}
 		</div>
 	{/if}
-	<div class="box" style:--unit-w={unit ? `${Math.max(1.6, unit.length * 0.62 + 0.5)}em` : undefined}>
+	<div class="box">
 		<input
 			{id}
 			class="field num"
@@ -125,11 +139,12 @@
 			aria-invalid={invalid}
 			aria-describedby={describedBy}
 			data-testid={testid}
+			title={whole}
 			oninput={(e) => onInput(e.currentTarget.value)}
 			onblur={() => (draft = null)}
 			onkeydown={onKey}
 		/>
-		{#if unit}<span class="unit">{unit}</span>{/if}
+		{#if unitShown}<span class="unit">{unitShown}</span>{/if}
 		{#if compact && (invalid || warnings.length)}
 			<span class="cellmark" title={[...errors, ...warnings].join('\n')} aria-hidden="true">
 				{#if invalid}
@@ -204,10 +219,13 @@
 	.field {
 		text-align: right;
 		padding-right: 10px;
+		/* the number is never cut: past its share of the row the box grows to hold it */
+		min-width: calc(var(--chars, 0) * 1ch + 22px);
 	}
 
 	.box:has(.unit) .field {
 		padding-right: calc(12px + var(--unit-w, 3em));
+		min-width: calc(var(--chars, 0) * 1ch + 24px + var(--unit-w, 3em));
 	}
 
 	.unit {

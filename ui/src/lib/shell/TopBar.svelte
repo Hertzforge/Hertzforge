@@ -4,10 +4,10 @@
 	import FileBar from '$lib/project/FileBar.svelte';
 	import { hasFileMenu } from '$lib/project/files';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
 	import { db, STATE_WORDS } from '$lib/acquire/words';
+	import { unitsLong, unitsSaid } from '$lib/app/unitNames';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -45,7 +45,7 @@
 		</svg>
 		<span class="name">Hertzforge</span>
 		<span class="sep" aria-hidden="true">/</span>
-		<span class="ws">{workspaceInfo(app.workspace).title}</span>
+		<span class="ws">{app.info.title}</span>
 	</div>
 
 	<button class="trigger" data-testid="palette-trigger" onclick={() => (app.paletteOpen = true)} aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}>
@@ -55,6 +55,7 @@
 	</button>
 
 	<div class="right">
+		{#if app.project.summary?.modified}<span class="unsaved" data-testid="unsaved" title="{app.project.summary.title} has changes that are not saved">Unsaved</span>{/if}
 		{#if !hasFileMenu()}<FileBar {app} />{/if}
 		{#if app.config.mock}
 			<span class="mock" data-testid="mock-indicator" title="In-process mock services with synthetic data. Remove ?mock=1 to use the real services.">
@@ -72,10 +73,13 @@
 			</span>
 		{/if}
 		{#if app.units.systems.length}
-			<select class="field units" data-testid="unit-system" aria-label="Display units" title="Display units: every plot and reading is drawn in them"
+			<select class="field units" data-testid="unit-system" aria-label="Display units" title="Display units, now {unitsLong(app.units.name ?? '')}. Plots, readings and forms of the analysis workspaces are in them, and so are the masses of a test's setup. A test's levels stay in the units of its channels, as the channel table states them."
 				value={app.units.name} onchange={(e) => app.units.choose(e.currentTarget.value)}>
-				{#each app.units.systems as name (name)}<option value={name}>{name}</option>{/each}
+				{#each app.units.systems as name (name)}<option value={name} title={unitsLong(name)}>{unitsSaid(name)}</option>{/each}
 			</select>
+		{/if}
+		{#if app.person.asked}
+			<button class="btn ghost sm who" data-testid="station-who" title="At the station: {app.person.words}. Click to change." aria-label="At the station: {app.person.words}. Change" onclick={() => (app.person.changing = true)}>{app.person.words}</button>
 		{/if}
 		<button class="btn ghost sm" class:on={app.runLog.shown} data-testid="runlog-toggle" aria-pressed={app.runLog.shown} onclick={() => app.runLog.toggle()}
 			title="The run log, written while a test runs, beside any workspace">Run Log</button>
@@ -103,8 +107,9 @@
 
 	.topbar {
 		display: grid;
-		/* The right side keeps its full width; the brand and the search give way to it. */
-		grid-template-columns: minmax(24px, 1fr) minmax(36px, 400px) max-content;
+		/* The right side keeps its full width; the brand and the search give way to it, the search
+		   first: the workspace's name is a word or two, and cut it says nothing. */
+		grid-template-columns: minmax(24px, auto) minmax(36px, 400px) max-content;
 		align-items: center;
 		gap: var(--sp-4);
 		height: var(--topbar-height);
@@ -119,6 +124,10 @@
 		gap: var(--sp-2);
 		min-width: 0;
 		white-space: nowrap;
+	}
+
+	.mark {
+		flex: none;
 	}
 
 	.name {
@@ -180,6 +189,22 @@
 		justify-content: flex-end;
 		gap: var(--sp-2);
 		min-width: 0;
+	}
+
+	.unsaved {
+		padding: 1px 6px;
+		color: var(--text-2);
+		font-size: var(--text-2xs);
+		border: 1px solid var(--line-3);
+		border-radius: var(--radius-sm);
+	}
+
+	.who {
+		display: block;
+		max-width: 110px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.mock {
@@ -248,6 +273,14 @@
 		text-align: left;
 	}
 
+	/* where the workspace's name would be cut it goes: the rail names it */
+	@media (max-width: 1380px) {
+		.sep,
+		.ws {
+			display: none;
+		}
+	}
+
 	@media (max-width: 1020px) {
 		.ph,
 		.keys,
@@ -262,9 +295,32 @@
 			justify-content: center;
 			padding: 0;
 		}
+
+		/* the right side gives way, or its last button is past the edge: the units keep their words,
+		   whose end tells one from another, and a service that answers is its name and its mark */
+		.right {
+			gap: 4px;
+		}
+
+		.who {
+			max-width: 64px;
+		}
 	}
 
+	/* the name of the window's own workspace is on the rail: the product's name keeps its room */
 	@media (max-width: 1180px) {
+		.topbar {
+			grid-template-columns: minmax(max-content, 1fr) minmax(36px, 400px) max-content;
+		}
+
+		.sep,
+		.ws,
+		/* its mark stays: with a project unsaved the name would push the theme button past the edge */
+		.name,
+		.keys {
+			display: none;
+		}
+
 		.themebtn span,
 		.mock {
 			display: none;

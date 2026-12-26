@@ -99,6 +99,8 @@ export type Role = 'measured' | 'reference' | 'tolerance' | 'abort' | 'limit' | 
 export interface Series {
 	name: string;
 	role: Role;
+	/** The unit of its own values, where the view's curves are of several and its axis names none. */
+	unit?: string | null;
 	x: NumericArray;
 	y: NumericArray;
 	/**
@@ -122,6 +124,8 @@ export interface Series {
 	follows?: number;
 	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
 	color?: string;
+	/** A line pattern in place of its role's, where two limits are told apart on paper by it. */
+	dash?: 'dashed' | 'dotted' | 'dash-dot';
 	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
 	autoscale?: false;
 }
@@ -753,6 +757,20 @@ export type ParamType = 'number' | 'integer' | 'enum' | 'boolean' | 'string';
 export interface ParamOption {
 	value: string | number;
 	label: string;
+	/** What the choice rests on: the clause of a document, in words. */
+	help?: string;
+	/** What it takes for granted, what it has to be given, and when it is the one to use, in words. */
+	assumes?: string;
+	needs?: string;
+	use_when?: string;
+}
+
+/** One value of a line of a text of several lines: a field of its own in the form. */
+export interface ParamColumn {
+	label: string;
+	unit?: string;
+	/** A row may leave it out. */
+	optional?: boolean;
 }
 
 export interface ParamDescriptor {
@@ -773,12 +791,42 @@ export interface ParamDescriptor {
 	length?: boolean;
 	/** A number of this dimension ('force/length') typed in the display system (`withDisplayQuantities`). */
 	quantity?: string;
+	/** The unit of a `quantity` param's `default`: SI, whatever is displayed. */
+	default_unit?: string;
+	/** A physical quantity: the unit a bare number is read in, in words. A number may be sent as text with its unit ("100 m/s^2"). */
+	reads?: string;
 	/** The setting of the `source` object the param opens on, as `<group>.<field>`. */
 	setting?: string;
 	/** A request for this field's value, asked with the form's values by a button beside it; `{value}` comes back in the display units. */
 	suggest?: string;
+	/** A text of several lines, one thing a line. */
+	multiline?: boolean;
+	/** A text of names and values: `Name: value` to a line, or one JSON object of them. */
+	structured?: 'name_value' | 'json_object';
 	/** Shown only while another param holds a value: [its name, the value]. */
 	shown_with?: [string, unknown];
+	/** When a field that may be left blank is needed all the same, in words. */
+	required_when?: string;
+	/** A text whose every line is a row of values, joined by "; ": what each value is. */
+	columns?: ParamColumn[];
+	/** The summary entry its value is picked from: `series.tests` is `tests` of the object the param `series` names. */
+	picks?: string;
+	/** The same for a text that holds several of them: on a line of its own each where it is `multiline`, and else with commas between. */
+	offers?: string;
+	/** A number with no default that may be left blank, and is then not sent. */
+	optional?: boolean;
+	/** The service's word for the same: beside `required_when`, blank until what that says holds. */
+	blank_ok?: boolean;
+	/** Shown only while the param of this name holds something. */
+	shown_when_given?: string;
+	/** The kinds of event it is of; absent, of any. */
+	event_kinds?: string[];
+	/** It names a specification an environment has issued. */
+	issued?: boolean;
+	/** Where what is issued goes when it is of another kind than this takes, by what the project holds: the first that lists an object says it. */
+	issued_elsewhere?: { options_from: string; says: string }[];
+	/** Why the list is empty, for the objects of the project (`withObjects`); not sent by the service. */
+	none_said?: string;
 }
 
 /** One object of the open project (schema/PROTOCOL.md, Projects). */
@@ -796,12 +844,26 @@ export interface ProjectObject {
 	between?: [string, string];
 	/** A few words on what the object holds: its size, not its name. */
 	holds?: string;
+	/** An environment's events, in its order. */
+	events?: LifeEvent[];
+	/** What a derivation record is of, and the revision it was issued as; null while it is open. */
+	derives?: { environment: string; event: string; revision: string | null; specification?: string; superseded_by?: string | null; accepted?: { finding: string; /** As it is read, where that differs: with the unit the name leaves out. */ shown?: string; by: string; text: string; at: string; /** What tells the finding from another, whatever words it was accepted in. */ key?: string; /** Why it holds no longer, in words: it does not count. */ void?: string }[] };
+	/** What an environment issued it as, one entry for each revision it is. */
+	issued?: IssuedRevision[];
 	/** It holds a structure of items, so its row opens onto them (`project.children`). */
 	opens?: boolean;
 	/** Why the object does not fit what it answers to, and the records, modes or channels at fault. */
 	issue?: { message: string; sub_items: number[] };
 	/** Why a derived object no longer matches its source; absent while it does. */
 	stale?: string;
+	/** The hash of the measured model an article model is a refresh of: nothing is tailored to a refresh. */
+	refresh_of?: string;
+	/** An environment's title. */
+	title?: string;
+	/** What an import by an agent says a person did, in words: it counts for nothing until a person confirms it. */
+	brought_in?: string;
+	/** The file it came from and the agent that brought it, while it waits: what one press confirms. */
+	brought_from?: { file: string; agent: string };
 	groups: string[];
 	/** The core's processing verbs that apply to it, which `verb:` params are filled from. */
 	verbs?: string[];
@@ -809,6 +871,43 @@ export interface ProjectObject {
 	settings?: Record<string, Record<string, number | string | boolean>>;
 	/** A run record's run folder, while it is there: for Show Folder and Delete Run. */
 	run_folder?: string;
+}
+
+/** An issued revision of a specification: the name given at issue, its letter, and `label`, all of it in words. */
+export interface IssuedRevision {
+	environment: string;
+	specification: string;
+	event: string;
+	revision: string;
+	/** The record of its derivation. */
+	derivation: string;
+	/** The letter of the one that took its place; null for the one in force. */
+	superseded_by: string | null;
+	at: string;
+	label: string;
+}
+
+export type SourceClass = 'field' | 'lab' | 'model' | 'table';
+
+/** An event of an environment: what it is, what it will issue and has issued, and its sources. */
+export interface LifeEvent {
+	name: string;
+	kind: 'random' | 'random_and_tones' | 'shock' | 'sine' | 'replication';
+	/** Of one occurrence. */
+	duration_s: number;
+	occurrences: number;
+	location: string;
+	/** What it is specified as, in words. */
+	form: string;
+	/** The duration of every occurrence together. */
+	total_s: number;
+	/** What is missing before a specification can be derived; '' for nothing. */
+	needs: string;
+	issued: { specification: string; revision: string }[];
+	/** How its last revision, or the one an open derivation would issue, differs from the one before: `words` as the sheet prints them. */
+	change?: { before: string; words: string } | null;
+	/** `unit` is the article or vehicle it was measured on, there where it is stated. */
+	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string }[];
 }
 
 /** `runs.data_folder`: where the control service keeps runs, as the analysis service resolves it. */
@@ -837,8 +936,12 @@ export interface RunDeletePlan {
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
+	/** The unit system the project was saved in, where its file says. */
+	units?: string | null;
 	modified: boolean;
 	objects: ProjectObject[];
+	/** Who saved the file last, where that was an agent: when, and which steps of its derivations are the agent's own, in words. */
+	saved_by?: { agent: string; at: string; steps?: string } | null;
 	/** The geometry data is drawn on when nothing else names one. */
 	active_geometry?: string | null;
 	/** The object groups, as the tree brackets them: members, `Basis` or null, and a name or blank. */
@@ -853,11 +956,17 @@ export interface ProjectSummary {
  * (what leaves the file as it is), and sends the import again with the number as `param`.
  */
 export interface ImportQuestion {
-	param: 'reference_node';
+	param: 'reference_node' | 'replaces' | 'full_scale';
+	/** The answer is words to type ("50 g"), a blank among them, in place of a whole number. */
+	kind?: 'text';
+	/** Such an answer, shown while the field is empty and `value` gives none that a blank keeps. */
+	example?: string;
+	/** The answers to choose between, one press each, in place of a number to type. */
+	choices?: { value: number; label: string }[];
 	title: string;
 	question: string;
 	label: string;
-	value: number;
+	value: number | string;
 	/** The word on the button that imports with the answer. */
 	answer: string;
 }
@@ -867,6 +976,8 @@ export interface ImportAnswer {
 	added: string[];
 	project: ProjectSummary;
 	ask?: ImportQuestion;
+	/** What the person should know of what came in, a sentence each; left out when there is nothing. */
+	notes?: string[];
 }
 
 /** `project.actions`: the action table for a selection. */
@@ -986,6 +1097,8 @@ export interface Shown {
 		sine_readings: boolean;
 		/** A coherence alone: read on the flat plot as curves or as a map. */
 		coherence_map: boolean;
+		/** Drawn first as the matrix it is, a row and a column per channel, rather than as a stack of its records. */
+		opens_as?: 'matrix_grid';
 	};
 }
 
@@ -1168,6 +1281,8 @@ export interface OperationDescriptor {
 	commits?: string;
 	/** With `commits`: the form runs its preview as soon as it opens, and has only Apply. */
 	opens_previewed?: boolean;
+	/** What takes less time on a long record or a large matrix, in words, and the values that ask for it. */
+	cheaper?: { said: string; params: Record<string, string | number | boolean> };
 }
 
 export interface Catalog {
@@ -1231,6 +1346,9 @@ export const CONTROL_TOPICS = {
 } as const;
 
 export type RefusalReason =
+	| 'file_changed'
+	| 'format_leaves_out'
+	| 'voids_signature'
 	| 'bad_params'
 	| 'not_controller'
 	| 'controller_held'
@@ -2199,15 +2317,21 @@ export interface ReportPageBlock {
 	views?: View[];
 	/** A figure laid out as a table of plots: a column a direction, a row a node, each cell its figures by their place in `views`. */
 	grid?: { columns: string[]; rows: { label: string; cells: { view: number; caption: string; note?: string; facts?: [string, string][] }[][] }[] };
+	/** A grid of small plots under one legend, `[words, dash]` a line: no heads to its rows and columns. */
+	panels?: [string, '' | 'dashed' | 'dotted' | 'dash-dot'][];
 	/** An unbound slot: what the block was. */
 	was?: string;
 	empty?: boolean;
+	/** A figure drawn lower than others, to share one printed page with tables. */
+	short?: boolean;
 }
 
 /** The starter templates as `[template, label]`, and the one Generate Report starts from (`report.templates`). */
 export interface ReportTemplates {
 	templates: [string, string][];
 	default: string;
+	/** The project's runs, by run record, that the `run` template can be of. */
+	runs: { name: string; label: string }[];
 }
 
 /** A report as the shell's own page draws it (`report.views`). */
@@ -2241,4 +2365,6 @@ export interface ReportEditor {
 		special?: string | null;
 	} | null;
 	project?: ProjectSummary;
+	/** Why the report cannot be issued as it stands, and where to put that right; null where it can be asked for. */
+	no_issue?: string | null;
 }

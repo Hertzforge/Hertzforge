@@ -5,6 +5,7 @@
 	 * folder keeps the time histories, with what an hour of them takes on disk. Part of the
 	 * configuration the control service accepts; none of it changes how the run drives.
 	 */
+	import UseStationName from '$lib/shell/UseStationName.svelte';
 	import Findings from './Findings.svelte';
 	import { recordBytesPerHour, sizeWords, type RecordHost } from './setup';
 
@@ -35,6 +36,7 @@
 		<div class="tf">
 			<label for="rec-operator" class="lbl">Operator</label>
 			<input id="rec-operator" class="field" bind:value={r.operator} disabled={locked} autocomplete="off" data-testid="rec-operator" />
+			<UseStationName value={r.operator} disabled={locked} onuse={(name) => (r.operator = name)} />
 		</div>
 		<div class="tf">
 			<label for="rec-article" class="lbl">Test article</label>

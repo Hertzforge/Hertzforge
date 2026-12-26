@@ -7,11 +7,13 @@
 	 * is on the bar and the pane here. In the desktop app Save opens the dialog; in a browser it
 	 * asks for a path.
 	 */
+	import { trapFocus } from '$lib/shell/trapFocus';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { choosePdf, chooseReportPath, hasNativeFiles } from '$lib/project/files';
 	import ReportPage from '$lib/report/ReportPage.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { untrack } from 'svelte';
+	import { asSentence } from '$lib/forms/told';
 	import ActionTable from './ActionTable.svelte';
 	import { testOfScreen } from '$lib/report/templates';
 
@@ -42,15 +44,26 @@
 	const from = untrack(() => ({ module: app.lastModule, test: testOfScreen(app.tests.screen) }));
 	let offered = $state<[string, string][]>([]);
 	let template = $state('');
+	/** The project's runs and the one the recorded run's test is reported of: the last, until another is chosen. */
+	let runs = $state<{ name: string; label: string }[]>([]);
+	let run = $state('');
+	const several = $derived(template === 'run' && runs.length > 1);
 	let askingTemplates = false;
+	// asked again when a run is opened into the project or taken out of it
+	const recorded = $derived((app.project.summary?.objects ?? []).filter((o) => o.kind === 'run_record').map((o) => o.name).join('\n'));
+	let askedOf: string | null = null;
 	$effect(() => {
-		if (!app.analysis.isOpen || !app.project.summary || offered.length || askingTemplates) return;
+		if (!app.analysis.isOpen || !app.project.summary || askedOf === recorded || askingTemplates) return;
 		askingTemplates = true;
+		const of = recorded;
 		void r.templates(from.module, from.test).then((res) => {
 			askingTemplates = false;
+			askedOf = of;
 			if (!res) return;
 			offered = res.templates;
-			template = res.default;
+			template ||= res.default;
+			runs = res.runs ?? [];
+			if (!runs.some((each) => each.name === run)) run = runs.at(-1)?.name ?? '';
 		});
 	});
 	let inserting = $state('markdown');
@@ -138,12 +151,19 @@
 				<p class="muted">Open a project or import your files in any analysis module; a report is built from the project's objects.</p>
 			{:else}
 				<label class="lbl" for="report-template">Template</label>
-				<select id="report-template" class="field" bind:value={template} data-testid="report-template">
+				<select id="report-template" class="field" bind:value={template} onchange={() => r.leave(null)} data-testid="report-template">
 					{#each offered as [value, label] (value)}<option {value}>{label}</option>{/each}
 				</select>
-				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template)} disabled={r.busy !== null || !app.analysis.isOpen || !template}>
+				{#if several}
+					<label class="lbl" for="report-run">Run</label>
+					<select id="report-run" class="field" bind:value={run} onchange={(e) => r.leave(runs.find((each) => each.name === e.currentTarget.value)?.label ?? e.currentTarget.value)} data-testid="report-run">
+						{#each runs as { name, label } (name)}<option value={name}>{label}</option>{/each}
+					</select>
+				{/if}
+				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template, undefined, several ? run : undefined)} disabled={r.busy !== null || !app.analysis.isOpen || !template}>
 					Generate Report
 				</button>
+				{#if r.refused}<p class="error" role="alert" data-testid="report-refused">No report was made. {asSentence(r.refused)}</p>{/if}
 			{/if}
 		</section>
 		{#if reports.length}
@@ -151,20 +171,20 @@
 				<h2 class="eyebrow">In the project</h2>
 				<div class="choices" role="radiogroup" aria-label="Report" data-testid="report-list">
 					{#each reports as name (name)}
-						<button class="choice" role="radio" aria-checked={r.name === name} class:on={r.name === name} data-testid="report-{name}" onclick={() => r.show(name)}>
+						<button class="choice" role="radio" aria-checked={r.name === name && !r.awaited} class:on={r.name === name && !r.awaited} data-testid="report-{name}" onclick={() => r.show(name)}>
 							{name}
 						</button>
 					{/each}
 				</div>
 			</section>
 		{/if}
-		{#if r.name}
+		{#if r.name && !r.awaited}
 			<section class="block">
 				<button class="btn ghost sm" data-testid="report-save" onclick={save} disabled={r.busy !== null}>Save as Web Page</button>
 				{#if asking}
-					<form class="ask" onsubmit={submit} data-testid="report-path-form">
+					<form class="ask" onsubmit={submit} use:trapFocus={{ close: () => (asking = false) }} data-testid="report-path-form">
 						<label class="lbl" for="report-path">Save the page as</label>
-						<input id="report-path" class="field mono" bind:value={path} placeholder="/path/to/report.html" data-testid="report-path" spellcheck="false" />
+						<input id="report-path" data-first class="field mono" bind:value={path} placeholder="/path/to/report.html" data-testid="report-path" spellcheck="false" />
 						<button class="btn primary sm" type="submit" disabled={!path.trim() || r.busy !== null}>Save</button>
 					</form>
 				{/if}
@@ -189,8 +209,10 @@
 					<button class="btn ghost sm" data-testid="report-print" onclick={() => r.print()} disabled={r.busy !== null}
 						title="Print the page as a reader sees it; the print dialog saves it as a PDF">Print or Save as PDF</button>
 				{/if}
-				<button class="btn ghost sm" data-testid="report-issue" onclick={() => r.issue('begin')} disabled={r.busy !== null || r.issuing !== null}
+				<button class="btn ghost sm" data-testid="report-issue" onclick={() => { if (!ed?.no_issue) void r.issue('begin'); }} disabled={r.busy !== null || r.issuing !== null} aria-disabled={!!ed?.no_issue} aria-describedby={ed?.no_issue ? 'report-no-issue' : undefined}
 					title="Print the page as issued, then name the PDF, which issues the report and records its hash">Issue</button>
+				{#if ed?.no_issue}<p class="muted" id="report-no-issue" data-testid="report-no-issue">It cannot be issued yet. {asSentence(ed.no_issue)}</p>{/if}
+				{#if r.printedNote}<p class="muted" role="status" data-testid="report-print-note">{r.printedNote}</p>{/if}
 				{#if r.issuing}
 					<form class="ask" onsubmit={recordIssue} data-testid="report-issue-form">
 						<p class="muted">Not issued yet. Save the page from the print dialog as a PDF, then name it here to record the issue.</p>
@@ -200,10 +222,10 @@
 						<button class="btn ghost sm" type="button" onclick={() => r.issue('cancel')} disabled={r.busy !== null}>Cancel</button>
 					</form>
 				{/if}
-				{#if r.issued}<p class="muted" data-testid="report-issued">Issued {r.issued.number} revision {r.issued.revision}, PDF {r.issued.sha256?.slice(0, 12)}.</p>{/if}
+				{#if r.issued}<p class="muted" data-testid="report-issued">Issued {r.issued.number} revision {r.issued.revision}, PDF {r.issued.sha256?.slice(0, 12)}. {r.issuedBeside}</p>{/if}
 			</section>
 		{/if}
-		{#if r.name && app.project.summary}
+		{#if r.name && !r.awaited && app.project.summary}
 			<ActionTable {app} only="report" />
 			{#if a.reading}
 				<section class="block" data-testid="report-result" aria-label="The reading">
@@ -217,7 +239,7 @@
 				</section>
 			{/if}
 		{/if}
-		{#if ed}
+		{#if ed && !r.awaited}
 			<section class="block pane" data-testid="report-pane" aria-label="Selection">
 				{#if !block}
 					<h2 class="eyebrow">This report</h2>
@@ -263,11 +285,11 @@
 			</section>
 		{/if}
 		{#if r.busy}<p class="muted pad" role="status">{r.busy}.</p>{/if}
-		{#if r.error}<p class="error pad" role="alert" data-testid="report-error">{r.error}</p>{/if}
+		{#if r.error && !r.refused}<p class="error pad" role="alert" data-testid="report-error">{r.error}</p>{/if}
 	</aside>
 
 	<main class="stage" aria-label="Report page">
-		{#if ed}
+		{#if ed && !r.refused && !r.awaited}
 			<div class="bar" role="toolbar" aria-label="Report blocks" data-testid="report-bar">
 				<select class="field" bind:value={inserting} aria-label="What to insert" data-testid="report-insert-kind">
 					{#each ed.insert as [kind, label] (kind)}<option value={kind}>{label}</option>{/each}
@@ -279,7 +301,17 @@
 				<button class="btn ghost sm danger" data-testid="report-delete" onclick={() => block && r.operate('remove', { at: block.index })} disabled={!block || r.busy !== null}>Delete</button>
 			</div>
 		{/if}
-		{#if r.page}
+		{#if r.refused}
+			<div class="placeholder" data-testid="report-none-made">
+				<p>No report was made. {asSentence(r.refused)}</p>
+				{#if r.name}<button class="btn sm" onclick={() => r.name && r.show(r.name)}>Show {r.name}</button>{/if}
+			</div>
+		{:else if r.awaited}
+			<div class="placeholder" data-testid="report-awaited">
+				<p>No report of {r.awaited} is shown. Press Generate Report to make one.</p>
+				{#if r.name}<button class="btn sm" onclick={() => r.name && r.show(r.name)}>Show {r.name}</button>{/if}
+			</div>
+		{:else if r.page}
 			<div class="paper" data-testid="report-paper">
 				<ReportPage page={r.page} editing selected={ed?.selected ?? null} onselect={(at) => r.select(at)} />
 			</div>
@@ -462,8 +494,11 @@
 
 	.placeholder {
 		display: grid;
-		place-items: center;
+		place-content: center;
+		justify-items: center;
+		gap: var(--sp-2);
 		height: 100%;
+		padding: 0 var(--sp-4);
 		color: var(--text-4);
 		font-size: var(--text-sm);
 	}

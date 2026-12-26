@@ -12,7 +12,8 @@
  */
 
 import type { MimoTwrState } from '$lib/protocol/mimoTwr';
-import type { ActionId, ActionState, SetupStatus } from '../actions';
+import { TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
+import { heldWords } from '../setupFlow';
 import { isPredictionHold, isUnseenDriveHold } from './mtwrWords';
 
 export interface MtwrVerbContext {
@@ -25,7 +26,26 @@ export interface MtwrVerbContext {
 	pending: string | null;
 	/** Why the operator's answers to the hold cannot be sent yet, or null. */
 	holdProblem: string | null;
+	/** The service holds a channel table it restored; Arm and Start wait on it. */
+	tableRestored?: boolean;
+	/** What the station lacks for this run, each a sentence. */
+	stationWaits?: string[];
+	/** Why a control a seed made waits for its abort level, or null. */
+	limitsWait?: string | null;
 }
+
+/** All that holds Start beside the setup itself, each a sentence with what to do: the channel table, a control with no abort level, the station. */
+export const mtwrStartNeeds = (ctx: Pick<MtwrVerbContext, 'tableRestored' | 'limitsWait' | 'stationWaits'>): string[] => [...(ctx.tableRestored ? [TABLE_RESTORED_WAIT] : []), ...(ctx.limitsWait ? [ctx.limitsWait] : []), ...(ctx.stationWaits ?? [])];
+
+/** All that holds Start of the run the service has: a setup changed since it was applied too. */
+export function mtwrStartWaits(ctx: MtwrVerbContext): string[] {
+	if (ctx.run?.state !== 'configured' && ctx.run?.state !== 'armed') return [];
+	const needs = mtwrStartNeeds(ctx);
+	if (ctx.setup === 'changed') needs.splice(ctx.tableRestored ? 1 : 0, 0, SETUP_CHANGED);
+	return needs;
+}
+
+const SETUP_CHANGED = 'The setup changed since it was applied. Apply it first.';
 
 export const MTWR_LIVE_STATES: MimoTwrState['state'][] = ['armed', 'running', 'held', 'review', 'stopping'];
 
@@ -52,13 +72,14 @@ export function mtwrBarActions(ctx: MtwrVerbContext): Record<ActionId, ActionSta
 	const gate = gateWith(ctx);
 	const state = ctx.run?.state ?? 'unconfigured';
 	const live = MTWR_LIVE_STATES.includes(state);
-	const setupBlocks = ctx.pending ?? (ctx.setup === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null);
+	const waits = mtwrStartWaits(ctx);
+	const armBlocks = (verb: string) => ctx.pending ?? (waits.length > 1 ? heldWords(waits.length, verb) : (waits[0] ?? null));
 	const errors = ctx.setupErrors > 0 ? `Fix the ${ctx.setupErrors === 1 ? 'error' : `${ctx.setupErrors} errors`} in the setup first.` : null;
 	return {
 		apply: gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null)),
-		arm: gate(state === 'configured', 'arm', setupBlocks),
+		arm: gate(state === 'configured', 'arm', armBlocks('Arm')),
 		override: hidden,
-		start: gate(state === 'configured' || state === 'armed', 'start', setupBlocks),
+		start: gate(state === 'configured' || state === 'armed', 'start', armBlocks('Start')),
 		proceed: gate(state === 'review', 'proceed', null),
 		level: hidden,
 		mode: hidden,

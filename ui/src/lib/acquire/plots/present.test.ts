@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView, View } from '$lib/protocol/types';
 import { DASH_STYLES } from '$lib/viz/roles';
@@ -119,6 +121,13 @@ describe('trace looks', () => {
 		expect(traceOverrides(v, { B: { visible: true, width: null, dash: null, color: null, marker: 'none' } })[1]?.marker).toBeNull();
 		expect(traceOverrides(psd('C', [s('A', [1], [1])]), {})).toEqual([undefined]);
 	});
+
+	it('marks each target after the first as its measurement is marked, and names each line by its channel', () => {
+		const at = (channel: number) => ({ ...wave(`Pulse ${channel}`, [s('Target', [0], [1], 'reference'), s('Measured', [0], [1])]), channel });
+		const v = overlay([at(1), at(2), at(10)], 'Pulse: all inputs');
+		expect(v.series.map((x) => x.name)).toEqual(['Target, channel 1', 'Measured, channel 1', 'Target, channel 2', 'Measured, channel 2', 'Target, channel 10', 'Measured, channel 10']);
+		expect(traceOverrides(v, {}).map((o) => o?.marker ?? null)).toEqual([null, null, 'circle', 'circle', 'square', 'square']);
+	});
 });
 
 describe('a panel presented', () => {
@@ -150,6 +159,14 @@ describe('a panel presented', () => {
 			['channel 7', 'Channel 7']
 		]);
 		expect(present(untitled, spec, RESPONSE, { channels: [3] }).panes.map((x) => x.key)).toEqual(['0:', '1:Channel 7']);
+	});
+
+	it('ranges a pane drawn against run time anew as the run grows, and keeps the range of one against frequency', () => {
+		const dwell = [wave('Control 1', [s('Measured', [0, 0.4], [1, 2])])];
+		expect(present(dwell, newPlotSpec(RESPONSE, 'all'), RESPONSE).panes[0].growsX).toBe(true);
+		expect(present([psd('Control 1', [s('Measured', [20, 40], [1, 2])])], newPlotSpec(RESPONSE, 'all'), RESPONSE).panes[0].growsX).toBe(false);
+		const body = readFileSync(resolve(process.cwd(), 'src/lib/acquire/plots/PlotBody.svelte'), 'utf8');
+		expect(body).toContain('followX={p.growsX}');
 	});
 
 	it('stacks a time plot\'s channels as lanes when asked, and overlays them by default', () => {
@@ -184,13 +201,13 @@ describe('a run plot in the report look', () => {
 	const limits = (lo: number, hi: number, role: Series['role'], name: string) => [s(`${name} high`, [10, 100], [hi, hi], role), s(`${name} low`, [10, 100], [lo, lo], role)];
 	const control = psd('Channel 1', [s('Channel 1', [10, 100], [1, 1.2]), s('Reference', [10, 100], [1, 1], 'reference'), ...limits(0.5, 2, 'tolerance', 'Alarm'), ...limits(0.25, 4, 'abort', 'Abort')]);
 
-	it('shades the limits as zones and draws the reference wide and gray, every line solid', () => {
+	it('shades the limits as zones and names them as lines, and draws the reference thin and gray', () => {
 		const p = present([control], newPlotSpec(RESPONSE, [1]), RESPONSE);
 		const pane = p.panes[0];
-		expect(pane.view.series.map((x) => x.name)).toEqual(['Channel 1', 'Reference']);
+		expect(pane.view.series.map((x) => x.name)).toEqual(['Channel 1', 'Reference', 'Alarm high', 'Alarm low', 'Abort high', 'Abort low']);
 		expect(pane.view.bands?.map((b) => b.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
 		expect(pane.styles[1]).toMatchObject({ colorVar: RUN_REFERENCE.colorVar, width: RUN_REFERENCE.width });
-		expect(pane.styles.every((st) => st?.dash?.length === 0)).toBe(true);
+		expect(pane.styles.map((st) => st?.dashName)).toEqual(['solid', 'thin solid', 'dashed', 'dashed', 'dotted', 'dotted']);
 	});
 
 	it('leaves out the zones of the limits a person hid', () => {
@@ -223,10 +240,10 @@ describe('a run plot on octave bands', () => {
 		const spec = newPlotSpec(RESPONSE);
 		spec.display.spacing = 'bands';
 		const p = present([view()], spec, RESPONSE).panes[0];
-		expect(p.view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Control (lines)']);
+		expect(p.view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Abort high', 'Abort low', 'Control (lines)']);
 		expect(p.view.series[0].edges).toBe(sixth.edges);
 		expect(p.view.bands?.find((z) => z.kind === 'over')?.x).toEqual([8.9, 12.6, 12.6, 17.8]);
-		expect(p.styles[2]).toMatchObject({ alpha: 0.35, dash: [] });
+		expect(p.styles[4]).toMatchObject({ alpha: 0.35, dash: [] });
 		expect(p.styles[0]?.alpha).toBeUndefined();
 	});
 

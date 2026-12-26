@@ -1,9 +1,9 @@
 /**
  * Series roles: line style first, color second, so no meaning rests on hue alone.
  * measured solid, reference dashed, limit dash-dot-dot (a ceiling the controller holds a
- * channel under; it never aborts), drive thin solid. Alarm and abort limits are shaded as the
- * zones they bound (runLook.ts); one that cannot be paired into a zone is drawn thin and solid
- * in its zone's color: alarm yellow, an upper abort red, a lower one blue.
+ * channel under; it never aborts), drive thin solid, alarm limits dashed and abort limits dotted
+ * over the zones they bound (runLook.ts), in their zone's color: alarm yellow, an upper abort red,
+ * a lower one blue. A broken line is drawn over a solid one: under it, it cannot be seen at all.
  */
 
 import type { Role, Series } from '$lib/protocol/types';
@@ -21,12 +21,15 @@ export interface RoleStyle {
 	z: number;
 }
 
+/** The patterns a series may ask for by name (`Series.dash`), in CSS pixels. */
+export const NAMED_DASHES: Record<NonNullable<Series['dash']>, number[]> = { dashed: [8, 5], dotted: [2, 3], 'dash-dot': [9, 3, 2, 3] };
+
 export const ROLE_STYLES: Record<Role, RoleStyle> = {
 	measured: { dash: [], width: 1.6, colorVar: '--series-measured', styleName: 'solid', z: 5 },
-	reference: { dash: [7, 4], width: 1.6, colorVar: '--series-reference', styleName: 'dashed', z: 4 },
-	tolerance: { dash: [], width: 1.25, colorVar: '--series-tolerance', styleName: 'thin solid', z: 2 },
-	abort: { dash: [], width: 1.25, colorVar: '--series-abort', styleName: 'thin solid', z: 3 },
-	limit: { dash: [10, 3, 1.5, 3, 1.5, 3], width: 1.7, colorVar: '--series-limit', styleName: 'dash-dot-dot', z: 3 },
+	reference: { dash: [7, 4], width: 1.6, colorVar: '--series-reference', styleName: 'dashed', z: 6 },
+	tolerance: { dash: NAMED_DASHES.dashed, width: 1.25, colorVar: '--series-tolerance', styleName: 'dashed', z: 2 },
+	abort: { dash: NAMED_DASHES.dotted, width: 1.4, colorVar: '--series-abort', styleName: 'dotted', z: 3 },
+	limit: { dash: [10, 3, 1.5, 3, 1.5, 3], width: 1.7, colorVar: '--series-limit', styleName: 'dash-dot-dot', z: 5.5 },
 	drive: { dash: [], width: 1, colorVar: '--series-drive', styleName: 'thin solid', z: 1 },
 	other: { dash: [], width: 1.4, colorVar: '--series-other', styleName: 'solid', z: 1 }
 };
@@ -50,9 +53,13 @@ function limitColorVar(s: Pick<Series, 'role'> & { name?: string }, nth: number)
 	return s.role === 'abort' && limitSide({ name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
 }
 
+/** What a line is, in words: its role, or for one no role is known for, only that it is a line. */
+export const roleWords = (role: Role): string => (role in ROLE_STYLES && role !== 'other' ? `${role} line` : 'line');
+
 export function roleColorVar(role: Role, nthOfRole: number): string {
 	if (role === 'measured' || role === 'other') return MEASURED_VARIANTS[nthOfRole % MEASURED_VARIANTS.length];
-	return ROLE_STYLES[role].colorVar;
+	// a role this shell does not know is drawn plainly, as its style is, and never stops the plot
+	return (ROLE_STYLES[role] ?? ROLE_STYLES.other).colorVar;
 }
 
 /** How one series of a view is drawn. */
@@ -95,9 +102,10 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * follower (`follows`, an earlier series that is not itself a follower) takes its measurement's
  * color dashed and draws just above it. A plot of two lines alone, one following the other, is
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
- * `follows` that names no such series is ignored. A `color` the service sends replaces the role's.
+ * `follows` that names no such series is ignored. A `color` or a `dash` the service sends
+ * replaces the role's.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color'> & { name?: string })[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash'> & { name?: string })[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
@@ -121,7 +129,9 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color'> 
 		}
 		const nth = (counts[s.role] = (counts[s.role] ?? -1) + 1);
 		const color = s.color ?? (spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined);
-		looks.push({ style: ROLE_STYLES[s.role] ?? ROLE_STYLES.other, colorVar: limitColorVar(s, nth), color, follows: false });
+		const own = ROLE_STYLES[s.role] ?? ROLE_STYLES.other;
+		const style = s.dash ? { ...own, dash: NAMED_DASHES[s.dash], styleName: s.dash } : own;
+		looks.push({ style, colorVar: limitColorVar(s, nth), color, follows: false });
 	});
 	return looks;
 }
@@ -152,8 +162,8 @@ export function traceColor(hex: string | null | undefined): { id: string; words:
 export const DASH_STYLES = {
 	solid: { dash: ROLE_STYLES.measured.dash, words: 'solid' },
 	dashed: { dash: ROLE_STYLES.reference.dash, words: 'dashed' },
-	dotted: { dash: ROLE_STYLES.tolerance.dash, words: 'dotted' },
-	dashdot: { dash: ROLE_STYLES.abort.dash, words: 'dash-dot' }
+	dotted: { dash: NAMED_DASHES.dotted, words: 'dotted' },
+	dashdot: { dash: NAMED_DASHES['dash-dot'], words: 'dash-dot' }
 } as const satisfies Record<string, { dash: readonly number[]; words: string }>;
 
 export type MarkerShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';

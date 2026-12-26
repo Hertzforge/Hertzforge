@@ -53,8 +53,10 @@
 		reset: 'New Run: clear the finished run so the setup can be changed and run again.'
 	};
 	const hint = $derived.by(() => {
-		for (const id of [pressedId, focusId]) if (id && a[id].visible && !a[id].enabled) return a[id].reason;
+		// what holds the run is said whatever the pointer is on: another verb's reason read beside it as its own
 		if (primary && a[primary].visible && !a[primary].enabled) return a[primary].reason;
+		if (primary === 'apply' && a.start.visible && !a.start.enabled && !focusId) return a.start.reason;
+		for (const id of [pressedId, focusId]) if (id && a[id].visible && !a[id].enabled) return a[id].reason;
 		if (focusId && a[focusId].visible && a[focusId].enabled) return DOES[focusId] ?? null;
 		return null;
 	});
@@ -178,10 +180,13 @@
 	</div>
 </div>
 
-{#if hint}
-	<p class="hint" data-testid="run-hint" aria-live="polite">
+<!-- its place is kept while it says nothing: what is under it must not come up under the pointer -->
+{#if !compact}
+	<p class="hint" class:card-hint={layout === 'card'} data-testid="run-hint" aria-live="polite">
+		{#if hint}
 		<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="7" cy="4.1" r="0.9" fill="currentColor" /></svg>
-		{hint}
+		<span title={hint}>{hint}</span>
+		{/if}
 	</p>
 {/if}
 
@@ -284,14 +289,18 @@
 
 	.abort kbd {
 		margin-left: 4px;
-		color: var(--abort-ink);
+		/* the button's own ink, whatever it is filled with */
+		color: inherit;
 		background: transparent;
-		border-color: color-mix(in srgb, var(--abort-ink) 40%, transparent);
+		border-color: color-mix(in srgb, currentColor 40%, transparent);
 	}
 
 	.hint {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
+		/* its lines are there, said or not */
+		min-height: 1.4em;
+		line-height: 1.4;
 		gap: 6px;
 		margin: -2px var(--sp-4) 10px;
 		font-size: var(--text-xs);
@@ -300,6 +309,7 @@
 
 	.hint svg {
 		flex: none;
+		margin-top: 0.2em;
 		color: var(--text-3);
 	}
 
@@ -325,7 +335,6 @@
 
 	/* A Run card: the verbs large and stacked, Stop and Abort side by side across the bottom. */
 	.actions.card {
-		--abort-ink: var(--status-fail-text);
 		flex-direction: column;
 		flex-wrap: nowrap;
 		align-items: stretch;
@@ -375,6 +384,7 @@
 	}
 
 	.card + .hint {
+		min-height: 2.8em;
 		margin: var(--sp-2) 0 0;
 	}
 </style>

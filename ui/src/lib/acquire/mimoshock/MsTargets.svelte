@@ -9,6 +9,7 @@
 	 * from the dry run: a computation, never a measurement.
 	 */
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { bothSides } from '../plots/present';
 	import type { View } from '$lib/protocol/types';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
@@ -90,16 +91,16 @@
 		{#if n}
 			<section class="aq-panel" aria-labelledby="ms-tc-title" data-testid="ms-control-target">
 				<div class="aq-head">
-					<h2 id="ms-tc-title">Control {ch}</h2>
+					<h2 id="ms-tc-title">Control {ms.names.of(ch)}</h2>
 					<span class="aq-sub">Its own {d.kind === 'waveform' ? 'pulse' : 'SRS'} at full level.</span>
 					<span class="aq-spacer"></span>
-					{#if n > 1}<button class="btn sm" disabled={locked} onclick={() => sameTargetForAll(d)} data-testid="ms-same-target">Copy Control {d.controls[0]} to Every Control</button>{/if}
+					{#if n > 1}<button class="btn sm" disabled={locked} onclick={() => sameTargetForAll(d)} data-testid="ms-same-target">Copy Control {ms.names.of(d.controls[0])} to Every Control</button>{/if}
 				</div>
 				<div class="ctabs" role="tablist" aria-label="Controls">
 					{#each d.controls as c, k (c)}
 						{@const bad = controlErrors(k)}
 						<button role="tab" aria-selected={k === i} class:on={k === i} onclick={() => (at = k)} data-testid="ms-target-tab-{c}">
-							Control {c}
+							Control {ms.names.of(c)}
 							{#if bad}<span class="bad" title="{bad} {bad === 1 ? 'error' : 'errors'}"><svg viewBox="0 0 14 14" width="10" height="10" aria-hidden="true"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /></svg><span class="num">{bad}</span><span class="visually-hidden">{bad === 1 ? 'error' : 'errors'}</span></span>{/if}
 						</button>
 					{/each}
@@ -157,8 +158,8 @@
 						min={2}
 						make={(last) => ({ freq_hz: last ? Math.round(last.freq_hz * 2) : 100, accel_g: last?.accel_g ?? 10 })}
 						testid="ms-srs-points"
-						label="Control {ch} target breakpoints"
-						file={{ client: ms.acq.tableFiles, tableKind: 'srs_target', name: `SRS Target, Control ${ch}`, column: 'accel_g' }}
+						label="Control {ms.names.of(ch)} target breakpoints"
+						file={{ client: ms.acq.tableFiles, tableKind: 'srs_target', name: `SRS Target, Control ${ms.names.of(ch)}`, column: 'accel_g' }}
 					/>
 					<div class="aq-group">
 						<h3>Synthesis</h3>
@@ -191,10 +192,10 @@
 	</div>
 
 	<section class="aq-panel preview" aria-labelledby="ms-tp-title" data-testid="ms-target-preview" data-state={views.length ? 'ok' : 'none'}>
-		<div class="aq-head"><h2 id="ms-tp-title">Control {ch ?? '-'} at Full Level</h2><span class="aq-sub">A computation by the control service, never a measurement.</span></div>
+		<div class="aq-head"><h2 id="ms-tp-title">Control {ch === undefined ? '-' : ms.names.of(ch)} at Full Level</h2><span class="aq-sub">A computation by the control service, never a measurement.</span></div>
 		{#if views.length}
 			{#each views as v, k (k)}
-				<div class="plot"><ViewRenderer view={v} minHeight={220} /></div>
+				<div class="plot"><ViewRenderer view={v} minHeight={220} lowLine={bothSides(v)} /></div>
 			{/each}
 		{:else if ms.checking}
 			<p class="aq-muted aq-small">Checking the setup.</p>

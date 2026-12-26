@@ -6,11 +6,20 @@
 	 * opens; otherwise the mark comes only from Check for Updates. Until the updater
 	 * answers, and when it gives no answer (a closed network, a browser), the version stands alone:
 	 * the app never says it is up to date without being told.
+	 *
+	 * The menu also holds the switch that shows the Specify workspace, so the version opens it in a
+	 * browser too, without the updater's part.
 	 */
 	import { onMount } from 'svelte';
 	import { version } from '../../../package.json';
 	import Icon from './Icon.svelte';
 	import { checkForUpdates, checksOnLaunch, hasUpdater, onPublished, publishedAtLaunch, setChecksOnLaunch, type Published } from './updates';
+
+	interface Props {
+		specify: boolean;
+		onspecify: (on: boolean) => void;
+	}
+	let { specify, onspecify }: Props = $props();
 
 	const desktop = hasUpdater();
 	let found = $state<Published>(null);
@@ -44,30 +53,32 @@
 />
 
 <div class="foot" bind:this={foot}>
-	{#if desktop}
-		<button
-			class="version"
-			data-testid="app-version"
-			aria-expanded={open}
-			title={mark ? `v${version}. ${mark.words}.` : `v${version}. Click for updates.`}
-			onclick={() => (open = !open)}
-		>
-			v{version}
-			{#if mark}
-				<span class="mark {found}" data-testid="app-update" data-found={found} aria-label={mark.words}><Icon name={mark.icon} size={9} /></span>
-			{/if}
-		</button>
-		{#if open}
-			<div class="menu" data-testid="app-update-menu">
+	<button
+		class="version"
+		data-testid="app-version"
+		aria-expanded={open}
+		title={mark ? `v${version}. ${mark.words}.` : `v${version}. Click for ${desktop ? 'updates and options' : 'options'}.`}
+		onclick={() => (open = !open)}
+	>
+		v{version}
+		{#if mark}
+			<span class="mark {found}" data-testid="app-update" data-found={found} aria-label={mark.words}><Icon name={mark.icon} size={9} /></span>
+		{/if}
+	</button>
+	{#if open}
+		<div class="menu" data-testid="app-update-menu">
+			<label title="Service lives, and the specifications derived from them step by step. Still being built.">
+				<input type="checkbox" data-testid="show-specify" checked={specify} onchange={(e) => onspecify(e.currentTarget.checked)} />
+				Show the Specify workspace
+			</label>
+			{#if desktop}
 				<label>
 					<input type="checkbox" data-testid="app-update-on-launch" checked={onLaunch} onchange={(e) => setOnLaunch(e.currentTarget.checked)} />
 					Check for updates on launch
 				</label>
 				<button class="btn" onclick={() => ((open = false), void checkForUpdates())}>Check for Updates Now</button>
-			</div>
-		{/if}
-	{:else}
-		<span class="version" data-testid="app-version">v{version}</span>
+			{/if}
+		</div>
 	{/if}
 </div>
 

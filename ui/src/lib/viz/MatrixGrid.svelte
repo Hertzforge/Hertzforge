@@ -18,7 +18,7 @@
 	 */
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
-	import { formatFixed, formatNumber, formatTick } from './format';
+	import { formatFixed, formatNumber, formatTick, counted } from './format';
 	import { logTicks } from './logTicks';
 	import {
 		cellAtPoint,
@@ -526,8 +526,8 @@
 			bind:this={canvas}
 			tabindex="0"
 			aria-label={tiles
-				? `The autospectra of ${n} controls, a tile each. Arrow keys select a tile, Enter opens it, P pins its control, Page Up and Page Down scroll.`
-				: `Matrix grid of ${n} controls: spectra on the diagonal, ${off === 'csd' ? 'cross-spectrum magnitude off it' : 'coherence above and phase below'}. Arrow keys select a cell, Enter opens it, P pins its row, Page Up and Page Down scroll.`}
+				? `The autospectra of ${counted(n, 'control')}, a tile each. Arrow keys select a tile, Enter opens it, P pins its control, Page Up and Page Down scroll.`
+				: `Matrix grid of ${counted(n, 'control')}: spectra on the diagonal, ${off === 'csd' ? 'cross-spectrum magnitude off it' : 'coherence above and phase below'}. Arrow keys select a cell, Enter opens it, P pins its row, Page Up and Page Down scroll.`}
 			data-testid="grid-canvas"
 			onmousemove={onMove}
 			onmouseleave={() => (hover = null)}

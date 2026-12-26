@@ -13,9 +13,10 @@
  * ceiling; every enabled monitor row, and a control row taken out, is a monitor, a limit channel
  * or not used. On the wire a channel is named by its channel table id, the row's index as text.
  * Each control has its reference column and a monitor may; the columns are offered to the
- * channels by name first, then in order.
+ * channels by name, never by their place in the set.
  */
 
+import { sameRate, shownNumber } from '../shownNumber';
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { LawEntry, MimoShape } from '$lib/protocol/mimo';
 import type { MimoTwrChannel, MimoTwrConfig, MimoTwrConditioning, MimoTwrLawEntry, MimoTwrLimits, MimoTwrPredictionSettings, MimoTwrReferenceFacts, MimoTwrTolerances } from '$lib/protocol/mimoTwr';
@@ -213,35 +214,51 @@ export const SHAPE_WORDS: Record<MimoShape, string> = {
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+/** A place as it is written, `12X+`, with its sign (`+` where none is written); empty for any other text. */
+function placeOf(text: string): string {
+	const m = /^(\d+)([A-Z][A-Z]*)([+-]?)$/.exec(text.trim().toUpperCase());
+	return m ? `${m[1]}${m[2]}${m[3] || '+'}` : '';
+}
+
+/** The node and direction a channel's row states, `12X+`, or empty. */
+export const rowPlace = (r: ChannelRow | undefined): string => (r && r.node !== null && r.node !== undefined && r.direction ? placeOf(`${r.node}${r.direction}`) : '');
+
 /**
- * The columns of a set offered to the run's controls and monitors: a column whose name is a
- * channel's (its description or its id) goes to that channel; then every control still without a
- * column takes the next column left, in order; the rest go to nothing. Monitors take a column by
- * name only.
+ * The columns of a set offered to the run's controls and monitors, each by what it is called and
+ * never by its place in the set: a column named for a node and direction goes to the one channel
+ * there; any other, and one no row states the place of, to the one channel described so or of that
+ * number. A column that fits no channel, or more than one, goes to nothing and is given by hand.
  */
 export function offerColumns(names: readonly string[], controls: readonly number[], monitors: readonly number[], rows: readonly ChannelRow[]): MtwrColumnDraft[] {
 	const out: MtwrColumnDraft[] = names.map((column) => ({ column, channel: null }));
-	const taken = new Set<number>();
-	const nameOf = (i: number) => {
-		const r = rows.find((x) => x.index === i);
-		return [norm(r?.description ?? ''), norm(String(i))].filter(Boolean);
-	};
+	const row = (i: number) => rows.find((x) => x.index === i);
 	for (const c of out) {
-		const n = norm(c.column);
-		const hit = [...controls, ...monitors].find((ch) => !taken.has(ch) && nameOf(ch).includes(n));
-		if (hit !== undefined) {
-			c.channel = hit;
-			taken.add(hit);
-		}
+		const place = placeOf(c.column);
+		const fits = [...controls, ...monitors].filter((i) => {
+			const r = row(i);
+			const [stated, called] = [rowPlace(r), placeOf(r?.description ?? '')];
+			if (place) return stated === place || called === place;
+			return norm(c.column) !== '' && (norm(r?.description ?? '') === norm(c.column) || String(i) === c.column.trim());
+		});
+		// a row called one place that states another is neither
+		const clash = fits.some((i) => place && placeOf(row(i)?.description ?? '') && rowPlace(row(i)) && placeOf(row(i)!.description) !== rowPlace(row(i)));
+		if (fits.length === 1 && !clash) c.channel = fits[0];
 	}
-	for (const ch of controls) {
-		if (taken.has(ch)) continue;
-		const free = out.find((c) => c.channel === null);
-		if (!free) break;
-		free.channel = ch;
-		taken.add(ch);
-	}
+	const held = out.map((c) => c.channel);
+	for (const c of out) if (c.channel !== null && held.filter((x) => x === c.channel).length > 1) c.channel = null;
 	return out;
+}
+
+/** What each control is fed, by name: its channel, what the row calls it and where it is, its column, and whether the two names are of different places. */
+export function feeds(d: MtwrDraft, rows: readonly ChannelRow[]): { channel: number; name: string; place: string; column: string | null; differs: boolean }[] {
+	return d.controls.map(({ channel }) => {
+		const r = rows.find((x) => x.index === channel);
+		const column = d.reference.columns.find((c) => c.channel === channel)?.column ?? null;
+		const place = rowPlace(r);
+		const own = place || placeOf(r?.description ?? '');
+		const of = placeOf(column ?? '');
+		return { channel, name: r?.description ?? '', place, column, differs: !!own && !!of && own !== of };
+	});
 }
 
 /** Take an imported set: its rate becomes the run's, and its columns are offered to the channels. */
@@ -495,7 +512,7 @@ export function localErrors(d: MtwrDraft, set: MimoTwrReferenceFacts | null = nu
 		if (missing.length) add(out, 'reference.columns', `${missing.length === 1 ? `Control ${missing[0]} has` : `Controls ${missing.join(', ')} have`} no reference column: assign one to every control.`);
 	}
 	need(out, 'fs_hz', d.fs_hz);
-	if (set && Number.isFinite(d.fs_hz) && d.fs_hz !== set.rate_hz) add(out, 'fs_hz', `The set is at ${set.rate_hz} Hz; the run's rate must be the set's.`);
+	if (set && Number.isFinite(d.fs_hz) && !sameRate(d.fs_hz, set.rate_hz)) add(out, 'fs_hz', `The set is at ${shownNumber(set.rate_hz)} Hz; the run's rate must be the set's.`);
 	const c = d.conditioning;
 	needOptional(out, 'conditioning.highpass_hz', c.highpass_hz);
 	if (c.highpass_hz !== null && Number.isFinite(c.highpass_hz) && c.highpass_hz <= 0) add(out, 'conditioning.highpass_hz', 'The high-pass corner is above 0 Hz.');

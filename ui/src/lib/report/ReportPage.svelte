@@ -9,6 +9,10 @@
 	 * block is outlined; read, nothing is selectable and unbound slots are left out.
 	 */
 	import type { ReportPageBlock, ReportPageData, View } from '$lib/protocol/types';
+	import { axesSaid } from './panels';
+	import { withoutGaps } from './gaps';
+	import { columnParts } from './paper';
+	import { oneX } from '$lib/viz/axes';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
 	interface Props {
@@ -30,11 +34,29 @@
 		if (view.view === 'shape3d') return 380;
 		// a stage of every channel in depth, as wide as the page: room to read it
 		if (view.view === 'waterfall') return 520;
+		// a plot that shares one printed page with tables
+		if (block.short) return 300;
 		if (view.view === 'table' || view.view === 'bars' || view.view === 'reading') return 0;
 		// a coherence map or a MAC: tall enough that every row is labeled (the pane thins its
 		// labels below 13 px a row), with room under it for the tilted ticks and the legend
 		if (view.view === 'matrix') return Math.max(300, 16 * view.rows.ticks.length + 160);
 		return 300;
+	}
+
+	/** A table in the parts it is printed in (`columnParts`), where the paper is not wide enough for it whole; else none. */
+	function printedIn(view: View): View[] {
+		if (editing || view.view !== 'table') return [];
+		const parts = columnParts(view.columns, view.rows);
+		return parts.length < 2 ? [] : parts.map((part) => ({ ...view, columns: part.map((c) => view.columns[c]), rows: view.rows.map((row) => part.map((c) => row[c] ?? '')) }));
+	}
+
+	/** A caption as paper can say it, which has no list to open. */
+	const onPaper = (caption: string) => caption.replace('the rest are on the drop-down', 'the others are not printed');
+
+	/** A small plot of several: its axes have no room for their names, which its figure's legend says once. */
+	function untitled(view: View): View {
+		if (view.view !== 'spectrum') return view;
+		return { ...view, x: { ...view.x, label: '', unit: null }, y: { ...view.y, label: '', unit: null } };
 	}
 
 	function choose(e: MouseEvent, block: number | null) {
@@ -92,10 +114,39 @@
 		>
 			{#if block.kind === 'text'}
 				<!-- the core's escaped subset of markdown: headings, emphasis, code and lists -->
-				<div class="text">{@html block.html ?? ''}</div>
+				<div class="text">{@html editing ? (block.html ?? '') : withoutGaps(block.html ?? '')}</div>
 			{:else if block.kind === 'figure'}
 				<figure onwheelcapture={scrollsPage}>
-					{#if block.grid}
+					{#if block.grid && block.panels}
+						<!-- small plots of a printed page, under one legend -->
+						<div class="plotgrid panels" data-testid="report-panels" style:--columns={Math.max(1, block.grid.columns.length)}>
+							{#each block.grid.rows as row, r (r)}
+								{#each row.cells as cell, c (c)}
+									{#each cell as placed (placed.view)}
+										{@const view = block.views?.[placed.view]}
+										{#if view}
+											<div class="cell">
+												<p class="celltitle"><b>{placed.caption}</b></p>
+												<div class="panel">
+													<ViewRenderer view={untitled(view)} showTitle={false} minHeight={130} legend="off" />
+												</div>
+											</div>
+										{/if}
+									{/each}
+								{/each}
+							{/each}
+						</div>
+						<p class="key" data-testid="report-panel-lines">
+							<span>{axesSaid(block.views ?? [])}</span>
+							{#each block.panels as [words, dash] (words)}
+								<span class="keyed"><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="1.6" stroke-dasharray={dash === 'dashed' ? '7 4' : dash === 'dotted' ? '2 3' : dash === 'dash-dot' ? '9 3 2 3' : 'none'} /></svg>{words}{dash ? `, ${dash}` : ', solid'}</span>
+							{/each}
+							{#if block.views?.some((v) => v.view === 'spectrum' && v.series.some((s) => oneX(s.x) !== null))}
+								<span class="keyed"><svg width="12" height="10" aria-hidden="true"><circle cx="6" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>circle: a level at one frequency</span>
+							{/if}
+							<span class="lowsaid" data-testid="report-low-said">Some plots do not show their lower values</span>
+						</p>
+					{:else if block.grid}
 						<!-- a table of plots: a row a node, a column a direction -->
 						<div class="plotgrid" data-testid="report-grid" style:--columns={Math.max(1, block.grid.columns.length)}>
 							<div class="corner"></div>
@@ -123,14 +174,23 @@
 						</div>
 					{:else}
 					{#each block.views ?? [] as view, i (i)}
-						<div class="view" style:height={height(block) ? `${height(block)}px` : undefined}>
-							<ViewRenderer {view} showTitle={false} minHeight={height(block) || 160} whole />
+						{@const parts = printedIn(view)}
+						<!-- a plot has its legend under it: in a box as high as the plot alone, the legend was cut and the caption behind it -->
+						<div class="view" class:onscreen={parts.length > 0} style:height={height(block) && (block.short || view.view !== 'spectrum') ? `${height(block)}px` : undefined}>
+							<ViewRenderer {view} showTitle={false} minHeight={block.short ? 200 : view.view === 'spectrum' ? 240 : height(block) || 160} whole />
 						</div>
+						{#each parts as part, p (p)}
+							<div class="view onpaper" data-testid="report-table-part">
+								{#if p}<p class="continued">The same rows, their other columns</p>{/if}
+								<ViewRenderer view={part} showTitle={false} minHeight={160} whole />
+							</div>
+						{/each}
+						<p class="key lowsaid">Lower values not shown</p>
 						{@render zoneKey(view)}
 					{/each}
 					{/if}
 					{#if block.label || block.caption}
-						<figcaption><b>{block.label}</b>{block.label && block.caption ? '. ' : ''}{block.caption}</figcaption>
+						<figcaption><b>{block.label}</b>{block.label && block.caption ? '. ' : ''}<span class="onscreen">{block.caption}</span><span class="onpaper">{onPaper(block.caption ?? '')}</span></figcaption>
 					{/if}
 					{#if block.note}<p class="note">{block.note}</p>{/if}
 				</figure>
@@ -145,11 +205,96 @@
 </article>
 
 <style>
+	/* a line of dots leads to a page number, and only paper has those */
+	:global([data-contents] span:has(+ [data-part]:empty)) {
+		visibility: hidden;
+	}
 	.plotgrid {
 		display: grid;
 		grid-template-columns: max-content repeat(var(--columns), minmax(0, 1fr));
 		gap: var(--sp-2) var(--sp-3);
 		align-items: start;
+	}
+
+	.plotgrid.panels {
+		grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+		gap: 2px var(--sp-3);
+	}
+
+	.panel {
+		height: 134px;
+	}
+
+	/* a button over a plot this small covers its curve, so the words are under the plots */
+	.panel :global(.lowfoot),
+	.lowsaid,
+	.key.lowsaid {
+		display: none;
+	}
+
+	.plotgrid.panels:has(:global(.lowfoot)) + .key .lowsaid {
+		display: inline;
+	}
+
+	/* a table wider than the paper is printed in parts, and read whole on the screen */
+	.onpaper {
+		display: none;
+	}
+
+	.continued {
+		margin: 0 0 2px;
+		font-size: var(--text-xs);
+	}
+
+	@media print {
+		.onscreen {
+			display: none;
+		}
+
+		.onpaper {
+			display: block;
+		}
+
+		span.onpaper {
+			display: inline;
+		}
+
+		/* what is pressed or slid on the screen, with its words */
+		.view :global(button),
+		.view :global(select),
+		.view :global(input),
+		.view :global(label:has(input, select)) {
+			display: none;
+		}
+
+		.view :global(th),
+		.view :global(td) {
+			padding: 1px 4px;
+			font-size: 10.5px;
+			white-space: normal;
+			overflow-wrap: break-word;
+		}
+
+		.view :global(.scroll) {
+			overflow: visible;
+		}
+	}
+
+	/* and paper has nothing to press */
+	@media print {
+		.view :global(.lowfoot),
+		.view :global([data-testid='table-copy']) {
+			display: none;
+		}
+
+		.view:has(:global(.lowfoot)) + .key.lowsaid {
+			display: block;
+		}
+	}
+
+	/* nothing to press on paper, and its room is the plot's */
+	.panel :global(.head) {
+		display: none;
 	}
 
 	.colhead {

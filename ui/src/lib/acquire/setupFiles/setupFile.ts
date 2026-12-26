@@ -19,9 +19,9 @@
 import type { ChannelRow } from '$lib/protocol/types';
 
 /** The test modules, by the name a run's manifest gives its test. */
-export type SetupModule = 'random' | 'sine' | 'mixed' | 'classical_shock' | 'srs' | 'twr' | 'explorer' | 'recorder' | 'mimo_random' | 'mimo_shock' | 'mimo_sine' | 'mimo_twr' | 'playback' | 'modal_test';
+export type SetupModule = 'random' | 'sine' | 'mixed' | 'classical_shock' | 'srs' | 'twr' | 'explorer' | 'recorder' | 'mimo_random' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' | 'mimo_twr' | 'playback' | 'modal_test';
 
-export const SETUP_MODULES: readonly SetupModule[] = ['random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer', 'recorder', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_twr', 'playback', 'modal_test'];
+export const SETUP_MODULES: readonly SetupModule[] = ['random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer', 'recorder', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_mixed', 'mimo_twr', 'playback', 'modal_test'];
 
 /** Each module's name on its screen. */
 export const MODULE_TITLES: Record<SetupModule, string> = {
@@ -36,20 +36,64 @@ export const MODULE_TITLES: Record<SetupModule, string> = {
 	mimo_random: 'MIMO Random',
 	mimo_shock: 'MIMO Shock',
 	mimo_sine: 'MIMO Sine',
+	mimo_mixed: 'MIMO Mixed Mode',
 	mimo_twr: 'MIMO TWR',
 	playback: 'Playback',
 	modal_test: 'Modal Test'
 };
 
 /**
+ * What the specification a setup was seeded from is, in a sentence naming it and its revision. One
+ * in any state may seed a test; every state but `issued` is said wherever the setup goes.
+ */
+export interface SeedStanding {
+	state: 'issued' | 'not_issued' | 'superseded' | 'changed' | 'marked';
+	words: string;
+}
+
+/** How that sentence starts: a run keeps it at the head of its notes, and is found by it. */
+const SEEDED_FROM = 'Setup seeded from ';
+
+/** The sentence to say of `origin`, null where there is nothing to mark. */
+export const standingWords = (origin: SetupOrigin): string | null => (origin.standing && origin.standing.state !== 'issued' ? origin.standing.words : null);
+
+/** `notes` headed by what the specification is where it is not issued, an earlier seed's sentence taken off. */
+export function marked(notes: string, standing: SeedStanding | undefined): string {
+	const own = notes.split('\n').filter((line) => !line.trim().startsWith(SEEDED_FROM));
+	return [...(standing && standing.state !== 'issued' ? [standing.words] : []), ...own].join('\n').replace(/\n$/, own.at(-1) === '' && own.length > 1 ? '\n' : '');
+}
+
+/** An issued specification by the name it was given at issue and its revision; null for one that is not issued. */
+const issuedName = ({ issued }: Extract<SetupOrigin, { kind: 'seed' }>): string | null => (typeof issued?.specification === 'string' && typeof issued.revision === 'string' ? `"${issued.specification}", revision ${issued.revision}` : null);
+
+/** What a draft was seeded from, in the service's words, and what a reference that was not measured is from, in the one sentence. */
+export const seededWords = (origin: Extract<SetupOrigin, { kind: 'seed' }>): string | null => {
+	const [stood, from] = [origin.standing?.words ?? null, origin.reference_from];
+	return stood && from ? `${stood.replace(/\.$/, '')}; ${from.charAt(0).toLowerCase()}${from.slice(1)}` : stood;
+};
+
+/** Where a reference held with the setup came from, as a heading: never the way it was made, which the setup does not say. */
+export const heldFrom = (origin: SetupOrigin | null | undefined): string => (origin?.kind === 'seed' ? `Seeded from ${issuedName(origin) ?? `"${origin.object}"`}` : origin?.kind === 'run' ? 'From the run its setup was opened from' : 'From the setup opened');
+
+/** `config` as it is sent and saved: its notes headed from where the draft came from, whatever was deleted from them. */
+export const headed = <C extends { notes?: string }>(config: C, origin: SetupOrigin | undefined): C => (origin && standingWords(origin) ? { ...config, notes: marked(config.notes ?? '', origin.standing) } : config);
+
+/** What stays true of a draft from one origin to the next: the specification it was seeded from, and the controls its seed made. */
+export const carried = (origin: SetupOrigin | undefined): Pick<SetupOrigin, 'standing' | 'made_controls'> => ({
+	...(origin && standingWords(origin) ? { standing: origin.standing } : {}),
+	...(origin?.made_controls?.length ? { made_controls: origin.made_controls } : {})
+});
+
+/**
  * Where a setup came from. A `seed` names the analysis object that filled part of it and the
  * object's SHA-256, so the setup says which version of the object it took.
  */
-export type SetupOrigin =
+export type SetupOrigin = { standing?: SeedStanding; /** The channels a seed made controls: no run arms while one has no abort limits. */ made_controls?: number[] } & (
 	| { kind: 'typed' }
 	| { kind: 'setup'; name: string }
 	| { kind: 'run'; run_uid?: string; run_id?: string; name?: string }
-	| { kind: 'seed'; object: string; checksum: string; fills?: string; also?: { object: string; checksum: string }[] };
+	| { kind: 'seed'; object: string; checksum: string; fills?: string; also?: { object: string; checksum: string }[]; issued?: Record<string, unknown>; marks?: string[]; /** What a reference that was not measured is from, a sentence. */ reference_from?: string }
+);
 
 /** The channel table a setup was made with, each member when known. */
 export interface SetupTable {
@@ -115,30 +159,30 @@ function sorted(v: unknown): unknown {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const shown = (v: unknown): string => {
+const shown = (v: unknown, whole = false): string => {
 	const text = JSON.stringify(v);
-	return text === undefined ? 'nothing' : text.length > 40 ? `${text.slice(0, 37)}...` : text;
+	return text === undefined ? 'nothing' : text.length > 40 && !whole ? `${text.slice(0, 37)}...` : text;
 };
 
-/** Where two configurations differ, member by member, in words: what `ours` drops, adds or changes. */
-export function configDifferences(theirs: unknown, ours: unknown, path = ''): string[] {
+/** Where two configurations differ, member by member, in words: what `ours` drops, adds or changes. A long value is cut unless they are to be `whole`. */
+export function configDifferences(theirs: unknown, ours: unknown, path = '', whole = false): string[] {
 	if (canonical(theirs) === canonical(ours)) return [];
 	if (isObject(theirs) && isObject(ours)) {
 		const out: string[] = [];
 		const keys = [...new Set([...Object.keys(theirs), ...Object.keys(ours)])].sort();
 		for (const k of keys) {
 			const at = path ? `${path}.${k}` : k;
-			if (theirs[k] === undefined) out.push(`${at}: not in the setup; this screen adds ${shown(ours[k])}`);
-			else if (ours[k] === undefined) out.push(`${at}: in the setup (${shown(theirs[k])}); this screen does not keep it`);
-			else out.push(...configDifferences(theirs[k], ours[k], at));
+			if (theirs[k] === undefined) out.push(`${at}: not in the setup; this screen adds ${shown(ours[k], whole)}`);
+			else if (ours[k] === undefined) out.push(`${at}: in the setup (${shown(theirs[k], whole)}); this screen does not keep it`);
+			else out.push(...configDifferences(theirs[k], ours[k], at, whole));
 		}
 		return out;
 	}
 	if (Array.isArray(theirs) && Array.isArray(ours) && theirs.length === ours.length && theirs.length > 0) {
 		// a list of the same length differs member by member
-		return theirs.flatMap((t, i) => configDifferences(t, ours[i], path ? `${path}.${i}` : String(i)));
+		return theirs.flatMap((t, i) => configDifferences(t, ours[i], path ? `${path}.${i}` : String(i), whole));
 	}
-	return [`${path || 'the setup'}: ${shown(theirs)} in the setup; this screen would send ${shown(ours)}`];
+	return [`${path || 'the setup'}: ${shown(theirs, whole)} in the setup; this screen would send ${shown(ours, whole)}`];
 }
 
 const ROW_WORDS: Record<string, string> = {
@@ -227,15 +271,29 @@ export function vetSetup(setup: TestSetupObject, ctx: VetContext): Vetting {
 	return { refused: null, table, config: configDifferences(setup.config, ours) };
 }
 
+/** What the list of saved setups says of `entry` on `module`'s screen, before it is opened. */
+export function savedWords(entry: SavedSetupEntry, module: SetupModule): string {
+	const holds = entry.module === module ? entry.holds : `for ${MODULE_TITLES[entry.module] ?? entry.module}`;
+	return [holds, standingWords(entry.origin)].filter(Boolean).join('. ');
+}
+
 /** Where the draft's setup came from, in words, and whether it was edited since. */
 export function originWords(origin: SetupOrigin, edited: boolean): string {
+	const stood = origin.kind === 'seed' ? seededWords(origin) : null;
+	// a seed's own sentence already names the specification and its revision
+	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} Edited here since.` : stood;
+	const mark = standingWords(origin);
+	return mark ? `${whenceWords(origin, edited)}. ${mark}` : whenceWords(origin, edited);
+}
+
+function whenceWords(origin: SetupOrigin, edited: boolean): string {
 	const whence =
 		origin.kind === 'setup'
 			? `the saved setup "${origin.name}"`
 			: origin.kind === 'run'
 				? `run ${origin.run_id || origin.run_uid || ''}`.trim()
 				: origin.kind === 'seed'
-					? `${origin.fills ? `${origin.fills} ` : ''}seeded from "${origin.object}" (SHA-256 ${origin.checksum.slice(0, 12)})`
+					? `${origin.fills ? `${origin.fills} ` : ''}seeded from "${origin.object}"`
 					: '';
 	if (origin.kind === 'typed') return 'New setup, not saved to a file';
 	if (edited) return `Setup edited here, after opening ${whence}`;

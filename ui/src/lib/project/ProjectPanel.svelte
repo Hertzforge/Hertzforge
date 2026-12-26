@@ -3,10 +3,14 @@
 	 * The connection's own project: what is under way and the objects it holds. Files are the File
 	 * menu's, or the top bar's where there is none (FileBar); an empty panel offers them too.
 	 */
+	import { tick } from 'svelte';
+	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
 	import ProjectTree from './ProjectTree.svelte';
+	import ImportNotes from './ImportNotes.svelte';
 	import ImportQuestion from './ImportQuestion.svelte';
+	import TestLinks from './TestLinks.svelte';
 	import RunFolderActions from '$lib/acquire/RunFolderActions.svelte';
 	import { runRecordFolder } from './files';
 	import { canDragOut } from './files';
@@ -19,9 +23,15 @@
 	let { app, onaway }: Props = $props();
 
 	const p = $derived(app.project);
-	/** An unresolved reference whose drop waits on a second click. */
 	// one run record picked whose run folder is there: its folder's actions
 	const runFolder = $derived(runRecordFolder(p.summary?.objects ?? [], p.selection.objects));
+	/** The specification work the project holds, in words, or null. */
+	const specifyWork = $derived.by(() => {
+		const held = p.summary?.objects ?? [];
+		return held.some((o) => o.derives) ? 'a specification being derived' : held.some((o) => o.kind === 'environment') ? 'an environment for a specification' : null;
+	});
+	/** The one object picked, where the project holds specifications an environment issued: the tests it is for. */
+	const picked = $derived(p.selection.objects.length === 1 && (p.summary?.objects ?? []).some((o) => o.events?.some((e) => e.issued.length)) ? p.selection.objects[0] : null);
 	const fraction = $derived(p.progress && p.progress.total > 0 ? p.progress.done / p.progress.total : null);
 
 	// The project row dragged a few pixels starts the system's drag of a copy of the project, to
@@ -90,7 +100,7 @@
 	<div class="head">
 		<h2 id="project-title" class="eyebrow">Project</h2>
 		{#if p.summary}
-			<span class="counts">{p.summary.objects.length} objects</span>
+			<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
 		{:else}
 			<div class="actions">
 				<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
@@ -111,8 +121,9 @@
 			{/if}
 		</div>
 	{/if}
-	{#if p.error}<p class="error" role="alert" data-testid="project-error">{p.error}</p>{/if}
+	{#if p.error && !p.asking}<p class="error" role="alert" data-testid="project-error">{p.error}</p>{/if}
 	<ImportQuestion project={p} />
+	<ImportNotes project={p} />
 
 	{#if p.summary}
 		<!-- the project itself, picked: nothing in the tree, and the action table offers the project's acts (Save, Open, Import) -->
@@ -127,6 +138,9 @@
 					onkeydown={(e) => {
 						if (e.key === 'Enter') void commitTitle();
 						else if (e.key === 'Escape') titling = false;
+						else return;
+						// the button the field stood in for takes the focus back
+						void tick().then(() => document.querySelector<HTMLElement>('[data-testid="project-select"]')?.focus());
 					}}
 					onblur={() => void commitTitle()}
 				/>
@@ -136,15 +150,22 @@
 			<button type="button" class="choice" class:on={!p.selection.objects.length} aria-pressed={!p.selection.objects.length} data-testid="project-select" title={canDragOut() ? 'The project: Save, Open, Import and the acts that take no object. Double-click to rename it. Drag it to a folder to save a copy there. Delete starts a new, empty project.' : 'The project: Save, Open, Import and the acts that take no object. Double-click to rename it. Delete starts a new, empty project.'} onclick={(e) => { p.clearSelection(); e.currentTarget.focus(); }} ondblclick={startTitle} onkeydown={projectKey} onpointerdown={projectDown} onpointermove={projectMove} onpointerup={projectUp} onpointercancel={projectUp}>
 				<span class="ctitle">
 					{p.summary.title}
-					{#if p.summary.modified}<span class="dot" title="Changes not saved" aria-label="Changes not saved"></span>{/if}
+					{#if p.summary.modified}<span class="unsaved" data-testid="project-unsaved">Unsaved</span>{/if}
 				</span>
 				{@render fileLine(p.summary.file)}
 			</button>
+		{/if}
+		{#if specifyWork && !app.specifyShown}
+			<div class="offer" data-testid="specify-offer">
+				<p>This project holds {specifyWork}. The Specify workspace, where it is worked on, is turned off.</p>
+				<button class="btn sm" data-testid="specify-turn-on" onclick={() => { app.showSpecify(true); app.go('specify'); }}>Turn On Specify</button>
+			</div>
 		{/if}
 		{#if p.summary.objects.length || p.summary.unresolved?.length}
 			{#if p.summary.objects.length}
 				<ProjectTree {app} />
 			{/if}
+			{#if picked && app.config.control}<TestLinks {app} name={picked} />{/if}
 			{#if runFolder}
 				<div class="runfolder" data-testid="project-run-folder">
 					<p class="cdesc mono" title={runFolder}>{runFolder}</p>
@@ -325,11 +346,27 @@
 		text-align: left;
 	}
 
-	.dot {
-		width: 6px;
-		height: 6px;
-		background: var(--amber-2);
-		border-radius: 50%;
+	.unsaved {
+		flex: none;
+		padding: 0 5px;
+		color: var(--text-2);
+		font-size: var(--text-2xs);
+		font-weight: var(--weight-normal, 400);
+		border: 1px solid var(--line-3);
+		border-radius: var(--radius-sm);
+	}
+
+	.offer {
+		margin: var(--sp-2) 0;
+		padding: 8px 10px;
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm);
+	}
+
+	.offer button {
+		margin-top: 6px;
 	}
 
 

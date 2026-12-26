@@ -9,7 +9,8 @@
 	 */
 	import { onMount, type Snippet } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { readyNote } from '$lib/acquire/words';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from '../setupFlow';
+	import { acquireTable } from '../store.svelte';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import Notices from '../Notices.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
@@ -56,6 +57,8 @@
 		if (takeFocus?.()) heading?.focus();
 	});
 
+	/** The window's channel table and seed bar. */
+	const station = acquireTable();
 	const step = $derived(host.step);
 	/** The run holds for its stored model's check, which is then the next thing to press. */
 	const checking = $derived(host.run?.phase === 'model_check');
@@ -63,29 +66,26 @@
 	const tabs = $derived(sections.map((s) => ({ ...s, errors: host.counts[s.id]?.errors ?? 0, warnings: host.counts[s.id]?.warnings ?? 0 })));
 
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
-	const proceedWhy = $derived.by(() => {
-		if (!host.isController || host.isLive) return null;
-		if (host.setupStatus === 'applied' || host.setupStatus === 'unread') return null;
-		const a = host.actions.apply;
-		return a.enabled ? null : a.reason;
-	});
-	const flowNote = $derived.by(() => {
-		if (host.isLive) return { tone: 'info', text: liveNote };
-		if (!host.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
-		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (host.setupStatus === 'applied' && !missing) return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: missing ? 'warn' : 'info', text: readyNote(tabs, missing) };
-	});
+	const proceedWhy = $derived(proceedHold(host, tabs, station));
+	/** Why Run in the header waits: a run the service holds can be looked at whatever this setup lacks. */
+	const runWhy = $derived(runHold(host, tabs, station));
+	const flowNote = $derived(flowNoteOf(host, tabs, station, proceedWhy, liveNote, missing));
 	let proceeding = $state(false);
 
 	/** Setup to Run: apply the setup if this screen holds control and it changed, then show the run. */
-	async function proceed() {
-		if (proceedWhy || proceeding) return;
-		if (host.isController && !host.isLive && host.setupStatus !== 'applied' && host.setupStatus !== 'unread' && host.actions.apply.enabled) {
+	async function proceed(fresh = false) {
+		if ((fresh ? proceedWhy : runWhy) || proceeding) return;
+		if (appliesFirst(host, fresh)) {
 			proceeding = true;
 			const ok = await host.apply();
 			proceeding = false;
 			if (!ok) return;
+		}
+		// the footer's Proceed is to the next run, not to the one that ended
+		else if (fresh && opensNew(host)) {
+			proceeding = true;
+			await host.reset();
+			proceeding = false;
 		}
 		host.step = 'run';
 	}
@@ -116,6 +116,8 @@
 
 	let tablist = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
+	/** The height the section is shown in: the notices above it and a second row of tabs take from it. */
+	let room = $state(600);
 
 	// Each section opens at its top.
 	$effect(() => {
@@ -140,9 +142,9 @@
 </script>
 
 <div class="acquire" data-testid={testid}>
-	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={proceed} runWhy={proceedWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
-	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices"><div class="stack"><Notices acq={host} /></div></div>
+	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={() => proceed()} {runWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
+	<!-- Over the run they float, so one never pushes the plots down; over the setup they take their own room, or they would cover its tabs. -->
+	<div class="notices" class:flow={step === 'setup'}><div class="stack"><Notices acq={host} /></div></div>
 
 	{#if step === 'setup'}
 		<div class="tabrow">
@@ -175,7 +177,7 @@
 		</button>
 		</div>
 
-		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
+		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
 			<div class="withsum">
 				<div class="main">{@render setup(section)}</div>
 				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
@@ -200,7 +202,7 @@
 					Apply Setup
 				</button>
 			{/if}
-			<button class="btn" class:primary={!checking} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? proceedTitle} onclick={proceed}>
+			<button class="btn" class:primary={!checking} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? proceedTitle} onclick={() => proceed(true)}>
 				Proceed to Run
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>
@@ -236,6 +238,21 @@
 		pointer-events: none;
 	}
 
+	.notices.flow {
+		height: auto;
+	}
+
+	.flow .stack {
+		position: static;
+		transform: none;
+		width: auto;
+		margin: 0 var(--sp-5);
+	}
+
+	.flow .stack:has(> :global(*)) {
+		margin-top: var(--sp-3);
+	}
+
 	.stack > :global(*) {
 		pointer-events: auto;
 		box-shadow: var(--shadow-pop);
@@ -264,8 +281,8 @@
 		min-width: 0;
 		align-items: flex-end;
 		gap: 2px;
-		overflow-x: auto;
-		scrollbar-width: none;
+		/* a second row before a tab nobody can see */
+		flex-wrap: wrap;
 	}
 
 	.tabs button {
@@ -336,6 +353,8 @@
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
+		/* what a seed's buttons, held to its foot, go down past to stand on its very edge */
+		--foot: var(--sp-6);
 	}
 
 	.body:focus {
@@ -383,7 +402,8 @@
 		min-width: 0;
 		position: sticky;
 		top: 0;
-		max-height: calc(100vh - 220px);
+		max-height: calc(var(--room) - var(--sp-3));
+		--foot: 0px;
 		overflow-y: auto;
 	}
 
@@ -444,6 +464,13 @@
 		.side {
 			position: static;
 			max-height: none;
+			/* in one column its scroll is the section's, on whose edge a seed's buttons stand */
+			overflow: visible;
+			--foot: var(--sp-6);
+		}
+		/* a seed waiting for an answer comes first, or it would stand under the whole setup */
+		.side:has(:global(.pending)) {
+			order: -1;
 		}
 	}
 

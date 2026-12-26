@@ -739,7 +739,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		const v = vpkAt(r, r.levelDb);
 		const ceiling = r.config.limits.drive_vpk_ceiling;
 		if (v > r.config.limits.drive_vpk_abort) {
-			end(r, 'aborted', 'aborted', { kind: 'drive_vpk', pulse: r.rows.length + 1, at_level_db: r.levelDb, vpk: round(v), abort_vpk: r.config.limits.drive_vpk_abort, predicted: true });
+			end(r, 'aborted', 'aborted', { kind: 'drive_vpk', pulse: r.rows.length, at_level_db: r.levelDb, vpk: round(v), abort_vpk: r.config.limits.drive_vpk_abort, predicted: true });
 			return;
 		}
 		r.pending = { origin, limitScale: v > ceiling ? ceiling / v : 1 };
@@ -811,11 +811,11 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		const abortEvery = r.config.standard?.tolerance_abort === 'every_level';
 		const over = r.config.standard?.overshoot_abort ?? tol.amplitude * 2;
 		if (ratio > 1 + over) {
-			end(r, 'aborted', 'aborted', { kind: 'overshoot', pulse: row.index + 1, at_level_db: r.levelDb, peak_ratio: row.peak_ratio ?? 0, limit_ratio: 1 + over });
+			end(r, 'aborted', 'aborted', { kind: 'overshoot', pulse: row.index, at_level_db: r.levelDb, peak_ratio: row.peak_ratio ?? 0, limit_ratio: 1 + over });
 			return;
 		}
 		if (!passed && ratio > 1 && (full || abortEvery)) {
-			end(r, 'aborted', 'aborted', { kind: 'tolerance', pulse: row.index + 1, at_level_db: r.levelDb, envelope_pass: envelope, velocity_change_pass: velocity, error_pct: Math.abs(errPct), worst_deviation_frac: Math.abs(ratio - 1) });
+			end(r, 'aborted', 'aborted', { kind: 'tolerance', pulse: row.index, at_level_db: r.levelDb, envelope_pass: envelope, velocity_change_pass: velocity, error_pct: Math.abs(errPct), worst_deviation_frac: Math.abs(ratio - 1) });
 			return;
 		}
 		if (!passed) r.alarm = true;
@@ -836,7 +836,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			const need = r.pulsesPer[r.rung] ?? 1;
 			const done = onPass ? r.passedAtLevel >= need : r.firedAtLevel >= need;
 			if (onPass && !done && r.firedAtLevel >= maxPer) {
-				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index + 1, at_level_db: r.levelDb, limit: 'per_level', pulses: r.firedAtLevel });
+				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index, at_level_db: r.levelDb, limit: 'per_level', pulses: r.firedAtLevel });
 				return;
 			}
 			if (done) {
@@ -854,7 +854,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			setPhase(r, 'running', 'waiting');
 		} else {
 			if (onPass && r.failsInRow >= maxPer) {
-				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index + 1, at_level_db: r.levelDb, limit: 'per_level', pulses: r.failsInRow });
+				end(r, 'not_converged', 'stopped', { kind: 'not_converged', pulse: row.index, at_level_db: r.levelDb, limit: 'per_level', pulses: r.failsInRow });
 				return;
 			}
 			r.nextAt = r.t + r.derived.spacing_s;

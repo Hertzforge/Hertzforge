@@ -164,7 +164,7 @@
 {/snippet}
 
 {#snippet progress()}
-	{#if a.running && slow}
+	{#if (a.running && slow) || (a.suggestAsked && a.opProgress)}
 		<div class="oprogress" class:bare={!a.formOpen} data-testid="op-progress">
 			<span class="obar" class:busy={share === null} role="progressbar" aria-label="{a.formTitle} progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(share * 100)}>
 				<span style:width={share === null ? undefined : `${(share * 100).toFixed(1)}%`}></span>
@@ -211,7 +211,7 @@
 					{#if !reads.picked && reads.groups.length > 1}<dd class="muted">{isMac ? 'Cmd' : 'Ctrl'}-click groups in the project tree to use only those.</dd>{/if}
 				</dl>
 			{/if}
-			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} />
+			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} problems={a.problems} refusals={a.refusals} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} notes={a.notes} />
 			{#if liveForm}
 				{#if a.formRow?.shows}
 					<!-- a reading that asks nothing has no field to leave: its summary says what is dragged on it -->
@@ -224,6 +224,7 @@
 			{/if}
 			<!-- a live form that also makes something keeps its Apply, for that alone -->
 			{#if !liveForm || a.op.commits}
+			{#if a.waiting}<p class={a.triedRun ? 'error' : 'muted'} role={a.triedRun ? 'alert' : undefined} data-testid="form-waiting">{a.triedRun ? 'Nothing was run. ' : ''}{a.waiting}</p>{/if}
 			<div class="runrow">
 				{#if a.previewButton && !liveForm}
 					<button class="btn run" data-testid="preview-op" onclick={() => a.run(true)} disabled={a.running || !app.analysis.isOpen} title="Show what Apply would do, without changing the project">Preview</button>

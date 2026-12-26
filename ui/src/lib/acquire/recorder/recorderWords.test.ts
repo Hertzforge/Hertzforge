@@ -74,7 +74,7 @@ describe('the Recorder words', () => {
 		expect(text(run({ mode: 'manual', phase: 'recording', recording: { ...recording, seconds: 4.2, length_s: null, target_frames: null } }))).toBe('Recording rec_0002: 4.20 s, until cut');
 		expect(text(run({ state: 'starting', phase: 'opening' }))).toBe('Starting: the station is opening, nothing is recorded');
 		expect(text(run({ state: 'stopping', phase: 'closing' }))).toBe('Stopping: the recordings are being finished');
-		expect(text(run({ state: 'configured', phase: 'idle' }))).toBe('Set up, ready to start');
+		expect(text(run({ state: 'configured', phase: 'idle' }))).toBe('Set up, not started');
 		expect(text(null)).toBe('Setup not applied');
 	});
 

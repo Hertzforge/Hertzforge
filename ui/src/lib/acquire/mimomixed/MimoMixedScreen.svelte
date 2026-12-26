@@ -11,6 +11,7 @@
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
+	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import { clock } from '../words';
 	import MmixChannels from './MmixChannels.svelte';
 	import MmixForecast from './MmixForecast.svelte';
@@ -85,6 +86,7 @@
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}
+	<SetupFileBar {app} module="mimo_mixed" />
 	<MmixSummary {mm} onopen={(s: MmixSection) => open(s)} />
 {/snippet}
 

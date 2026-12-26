@@ -19,7 +19,7 @@
 	import MsVerdictGrid from './MsVerdictGrid.svelte';
 	import type { MimoShockStore } from './msStore.svelte';
 	import type { MsViewsState } from './msViews.svelte';
-	import { unreachableControls } from './msWords';
+	import { floorNote, unreachableControls } from './msWords';
 
 	interface Props {
 		ms: MimoShockStore;
@@ -35,13 +35,13 @@
 	const status = $derived(ms.now);
 	const state = $derived(ms.run?.state ?? null);
 	const streaming = $derived(state === 'running' || state === 'review' || state === 'stopping' || state === 'finished');
-	const channels = $derived(ms.runControls.map((c) => ({ index: c, name: `Control ${c}` })));
+	const channels = $derived(ms.runControls.map((c) => ({ index: c, name: `Control ${ms.names.of(c)}` })));
 	const unscaled = $derived(ms.unscaledNotice);
 	const shown = $derived(ms.shownPulse);
 	const fire = $derived(ms.fireAction);
 	const holdWords = $derived.by(() => {
 		const bad = unreachableControls(status?.review ?? null);
-		return status?.review?.hold?.message ?? (bad.length ? `Controls ${bad.join(', ')} cannot reach their targets.` : '');
+		return ms.names.said(status?.review?.hold?.message ?? (bad.length ? `Controls ${bad.join(', ')} cannot reach their targets.` : ''));
 	});
 
 	/** The quantities the service sends as tables, drawn as tables in their panels. */
@@ -71,6 +71,7 @@
 	<div class="tables" data-testid="ms-table-{panel.plot.quantity}">
 		{#if tables.length}
 			{#each tables as v, i (i)}<ViewRenderer view={v} showTitle={tables.length > 1} />{/each}
+			{#if panel.plot.quantity === 'review' && floorNote(status?.review)}<p class="aq-small">{floorNote(status?.review)}</p>{/if}
 		{:else}
 			<p class="aq-small aq-muted empty">{empty(panel as unknown as PlotPanel)}</p>
 		{/if}
@@ -103,11 +104,11 @@
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
 		<LawLine law={status?.law} testid="ms-run-law" />
-		<MsLevelCard {status} rows={ms.pulses} {compact} />
+		<MsLevelCard {status} names={ms.names} rows={ms.pulses} {compact} />
 	{:else if kind === 'verdicts'}
-		<MsVerdictGrid rows={ms.pulses} controls={ms.runControls} shown={ms.picked} onpick={(i) => ms.pick(i)} />
+		<MsVerdictGrid names={ms.names} tolerance={ms.tolerance} rows={ms.pulses} controls={ms.runControls} shown={ms.picked} onpick={(i) => ms.pick(i)} />
 	{:else if kind === 'pulse'}
-		<MsPulseDetail row={shown} windowS={ms.windowS} latest={ms.picked === null} onlatest={() => ms.pick(null)} />
+		<MsPulseDetail names={ms.names} row={shown} windowS={ms.windowS} tolerance={ms.tolerance} latest={ms.picked === null} onlatest={() => ms.pick(null)} />
 	{/if}
 {/snippet}
 

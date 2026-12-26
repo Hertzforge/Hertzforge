@@ -5,6 +5,7 @@
 	 * the identification's length, the stop ramp, the tracking check, feasibility); and what is left
 	 * to fix, each a click from its section.
 	 */
+	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
 	import { runChannels, SINE_SECTIONS, type SineSection } from './sineSetup';
@@ -56,7 +57,7 @@
 			<div><dt>Test time</dt><dd class="num">{dry.test_s === null ? 'Not set in advance' : `${formatNumber(dry.test_s, 4)} s`}</dd></div>
 			<div><dt>Identification</dt><dd class="num">{formatNumber(dry.identification_s, 4)} s</dd></div>
 			<div><dt>Stop ramp</dt><dd class="num">{formatNumber(dry.stop_ramp_db_per_s, 4)} dB/s, {formatNumber(dry.safe_stop_s, 3)} s from the ceiling</dd></div>
-			<div><dt>Peaks</dt><dd class="num">{formatNumber(dry.profile.peak_accel_g, 4)} g, {formatNumber(dry.profile.peak_velocity_ips, 4)} in/s, {formatNumber(dry.profile.peak_disp_pp_in, 4)} in pk-pk</dd></div>
+			<div><dt>Peaks</dt><dd class="num">{formatNumber(dry.profile.peak_accel_g, 4)} g, {readOut(dry.profile.peak_velocity_ips, 'in/s')}, {readOut(dry.profile.peak_disp_pp_in, 'in pk-pk')}</dd></div>
 			<div><dt>Tracking</dt><dd>{dry.tracking.verdict === 'ok' ? 'The filter follows the sweep' : (dry.tracking.message ?? dry.tracking.verdict)}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>

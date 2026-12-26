@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { rangedColumns, snappedRange } from './axes';
+	import { namesApart } from './segments';
+	import { niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
@@ -23,14 +24,14 @@
 	import { alignSeries, nearestLine, valueAt } from './align';
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
 	import { formatFixed, formatTick } from './format';
-	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
-	import { drawLows, isTimeHistory, layerOrder } from './lows';
+	import { atLeastTwo, decadeStride, linearTicks, logRange, logTicks, mantissasFor } from './logTicks';
+	import { drawLows, isTimeHistory } from './lows';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
-	import { MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount } from './runLook';
-	import { markerIndices, minorSplits, panBy, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
-	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
+	import { limitKey, MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount } from './runLook';
+	import { markerIndices, minorSplits, panBy, PLOT_KEYS_SAID, plotKey, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
+	import { MARKER_WORDS, roleWords, seriesLooks, type MarkerShape } from './roles';
 	import { widthName } from './bandView';
 	import { stepsPath } from './steps';
 	import { showsWhole, spanAsker, spanSeries } from './spanSource';
@@ -80,6 +81,13 @@
 		/** The legend above the plot, drawn inside it at `legendCorner`, or none. */
 		legend?: LegendMode;
 		legendCorner?: Corner;
+		/** With the legend switched off, the alarm and abort lines are still named. */
+		keyLimits?: boolean;
+		/**
+		 * Every curve can be named: the title and the legend under the plot take the lines they need,
+		 * a long legend says how many it lists, and a curve is named by pointing at it or from a list.
+		 */
+		named?: boolean;
 		/** The cursor's readout: the x it is at, and each line's value there. */
 		readout?: boolean;
 		/** The Copy Image button above the plot. */
@@ -157,6 +165,7 @@
 		grid = 'major',
 		legend = 'outside',
 		legendCorner = 'top-right',
+		keyLimits = false,
 		readout = true,
 		copyButton = true,
 		scaleToggle = false,
@@ -179,7 +188,8 @@
 		xLabel = null,
 		yLabel = null,
 		envelope = false,
-		lowLine: askedLowLine
+		lowLine: askedLowLine,
+		named = false
 	}: Props = $props();
 
 	/** The view as it was when the pane froze; null while live. */
@@ -242,6 +252,15 @@
 	const logX = $derived(choosesX && chosen.x !== undefined ? chosen.x : view.x.scale === 'log');
 	const logY = $derived(choosesY && chosen.y !== undefined ? chosen.y : view.y.scale === 'log');
 
+	const atOneX = (s: Series) => s.shape !== 'steps' && oneX(s.x) !== null;
+	/** The one frequency everything drawn is at, which the axis is centered on and labels; null for a plot with a length. */
+	const onlyX = $derived.by(() => {
+		const at = view.series.map((s) => oneX(s.x));
+		return at.length && at.every((x) => x !== null && Math.abs(x - at[0]!) <= 1e-4 * at[0]!) ? at[0] : null;
+	});
+	/** The range of x a plot opens on and View All goes back to, where that is not the data's own. */
+	const homeX = $derived<[number, number] | null>(view.x_home && (!logX || view.x_home[0] > 0) ? view.x_home : onlyX !== null ? [onlyX / 1.5, onlyX * 1.5] : null);
+
 	/**
 	 * Per-series style, with measured series stepping through the blue family and followers dashed;
 	 * then the caller's looks, which keep a dash or a marker beside any colour they give.
@@ -252,20 +271,24 @@
 			const look = looks[i];
 			const o = styles[i];
 			const style = o ? { ...look.style, width: o.width ?? look.style.width, dash: o.dash ? [...o.dash] : look.style.dash, styleName: o.dashName ?? look.style.styleName } : look.style;
-			// a translucent line is drawn behind every other
-			if (o?.alpha !== undefined) style.z = -1;
+			// a translucent line is drawn behind every other, and a crowd behind what is drawn over it
+			// (a crowd of limits stays over what it bounds)
+			if (o?.z !== undefined) style.z = o.z;
+			if (o?.alpha !== undefined || (o?.crowd && (s.role === 'measured' || s.role === 'other'))) style.z = -1;
 			const colorVar = o?.colorVar ?? look.colorVar;
-			const plain = o?.color ?? look.color;
+			const plain = o?.color ?? (o?.offRamp ? undefined : look.color);
 			const color = o?.alpha !== undefined ? translucent(plain ?? cssVar(colorVar), o.alpha) : plain;
-			const markerShape: MarkerShape | null = o?.marker ?? null;
+			// a curve at one frequency (a tone that dwells) has no length to draw: its marker is all of it
+			const markerShape: MarkerShape | null = o?.marker ?? (atOneX(s) ? 'circle' : null);
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
 			const halo = o?.halo === true;
-			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, halo, crowd: o?.crowd, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
-	const drawOrder = $derived(layerOrder(styled));
+	/** Plot order: low-z roles first, so a broken line is seen over the solid one it lies on. */
+	const drawOrder = $derived([...styled].sort((a, b) => a.style.z - b.style.z || a.index - b.index));
 	const lowLine = $derived(askedLowLine ?? isTimeHistory(view));
 
 	/**
@@ -282,8 +305,9 @@
 		styled.map(({ series }) => (cursorX === null ? null : valueAt(series, cursorX, logX, logY)))
 	);
 
-	function axisTitle(label: string, unit: string | null) {
-		return unit ? `${label} (${unit})` : label;
+	/** An axis's name with its unit; none for an axis without a name, which then takes no room for one. */
+	function axisTitle(label: string, unit: string | null): string | undefined {
+		return (unit ? `${label} (${unit})` : label) || undefined;
 	}
 
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
@@ -316,6 +340,14 @@
 		return lo <= hi ? [lo, hi] : null;
 	}
 
+	/** Where the log axis opens at its foot when some of a curve lies far under it (`openingFoot`), and whether all of it was asked for. */
+	let foot = $state.raw<number | null>(null);
+	let showsAll = $state(false);
+	function showAllLow() {
+		showsAll = true;
+		applyZoom({ y: null });
+	}
+
 	/** y range for data, snapped; with `live`, only moves when the data leaves it or shrinks far inside. */
 	function nextYRange(cols: ArrayLike<number | null>[], xs?: ArrayLike<number>): [number, number] {
 		if (yFixed) return yFixed;
@@ -326,6 +358,16 @@
 		// a decimated series drawn with its smallest values (a band or a second line) is ranged on them too
 		const lows = envelope || lowLine ? view.series.filter((sr, i) => sr.y_min && styled[i]?.kept !== false && sr.autoscale !== false).map((sr) => sr.y_min as ArrayLike<number>) : [];
 		const ext = finiteExtent([...within, ...lows], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
+		// worked out aside and set once: read back here, it would run this effect again
+		let opens: number | null = null;
+		if (logY && !live && !showsAll) {
+			// (a `limit` is computed from the records and falls away with them)
+			const whole = (i: number) => ['reference', 'tolerance', 'abort'].includes(view.series[i]?.role ?? '');
+			const at = view.series.map((_, i) => i).filter((i) => styled[i]?.kept !== false && view.series[i].autoscale !== false);
+			opens = openingFoot(within.filter((_, k) => !whole(at[k])), within.filter((_, k) => whole(at[k])));
+			if (opens !== null) ext[0] = opens;
+		}
+		foot = opens;
 		let target = logY ? logRange(ext[0], ext[1]) : snappedRange(ext[0], ext[1]);
 		// the windows of averaging frames stand on a rail along the top: the curves keep clear of it
 		const rail = logY ? 0 : railShare(shownRegions);
@@ -351,7 +393,14 @@
 	/** Ticks for a log axis, as dense as its pixels (and the tick density asked for) allow and never denser. */
 	function logSplits(u: uPlot, axis: 0 | 1, min: number, max: number): number[] {
 		const ppd = pxPerDecade(u, axis, min, max) / TICK_SPACE[axis === 0 ? xTicks : yTicks];
-		return logTicks(min, max, mantissasFor(ppd), decadeStride(ppd));
+		return atLeastTwo(logTicks(min, max, mantissasFor(ppd), decadeStride(ppd)), min, max, (axis === 0 ? u.bbox.width : u.bbox.height) / devicePixelRatio);
+	}
+
+	/** The labels of an axis about one frequency: that frequency, and round values clear of it. */
+	function aroundOneX(min: number, max: number): number[] {
+		const at = Number((onlyX ?? 1).toPrecision(4));
+		const clear = niceTicks(min, max, 4).values.filter((v) => Math.abs(v - at) > 0.12 * (max - min));
+		return [...clear, ...(at >= min && at <= max ? [at] : [])].sort((a, b) => a - b);
 	}
 
 	let measureCtx: CanvasRenderingContext2D | null = null;
@@ -403,6 +452,7 @@
 		if (keptTitle !== view.title) {
 			// another plot: what was zoomed by hand on the last one is not this one's
 			zoomed = false;
+			showsAll = false;
 			yZoom = null;
 		}
 		keptTitle = view.title;
@@ -480,7 +530,7 @@
 					space: (logX ? 36 : 56) * TICK_SPACE[xTicks],
 					grid: { show: gridShown, stroke: gridColor, width: 1 },
 					ticks: { stroke: gridColor, width: 1, size: 4 },
-					splits: logX ? (u, _i, min, max) => logSplits(u, 0, min, max) : undefined,
+					splits: onlyX !== null ? (_u, _i, min, max) => aroundOneX(min, max) : logX ? (u, _i, min, max) => logSplits(u, 0, min, max) : undefined,
 					filter: logX ? (_u, splits) => splits : undefined,
 					values: (_u, splits) => splits.map((v) => (v == null ? '' : formatTick(v)))
 				},
@@ -496,7 +546,7 @@
 					space: 28 * TICK_SPACE[yTicks],
 					grid: { show: gridShown, stroke: gridColor, width: 1 },
 					ticks: { stroke: gridColor, width: 1, size: 4 },
-					splits: logY ? (u, _i, min, max) => logSplits(u, 1, min, max) : undefined,
+					splits: logY ? (u, _i, min, max) => logSplits(u, 1, min, max) : (_u, _i, min, max, step) => linearTicks(min, max, step),
 					filter: logY ? (_u, splits) => splits : undefined,
 					values: (_u, splits) => splits.map((v) => (v == null ? '' : formatTick(v))),
 					size: (_u, values) => {
@@ -536,6 +586,7 @@
 				setCursor: [
 					(u) => {
 						const left = u.cursor.left ?? -1;
+						if (named) pointed = left < 0 || quiet ? null : curveAt(u, left, u.cursor.top ?? -1);
 						if (left < 0 || quiet) {
 							cursorIsLocal = false;
 							if (view.link) cursors.clear(view.link, paneId);
@@ -602,6 +653,7 @@
 		plot.over.addEventListener('click', (e) => {
 			const moved = pressedAt === null ? 0 : Math.abs(e.clientX - pressedAt);
 			pressedAt = null;
+			if (named && moved <= 3) heldCurve = heldCurve === pointed ? null : pointed;
 			if (!plot || !onPick || moved > 3) return;
 			const raw = plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x');
 			onPick(withinData(snapX(raw) ?? raw, view.series));
@@ -609,7 +661,7 @@
 		if (xFixed) plot.setScale('x', { min: xFixed[0], max: xFixed[1] });
 		else if (kept) plot.setScale('x', kept);
 		// it opens on the range the view names (a requirement's own band), not on all its data
-		else if (view.x_home && (!logX || view.x_home[0] > 0)) plot.setScale('x', { min: view.x_home[0], max: view.x_home[1] });
+		else if (homeX) plot.setScale('x', { min: homeX[0], max: homeX[1] });
 		appliedX = xFixed;
 		measureArea();
 		resizeObs = new ResizeObserver(() => {
@@ -678,7 +730,7 @@
 		else if (change.x === null) {
 			// View All goes back to the range the plot opened on: a requirement's own band when it names one
 			const xs = plot.data[0];
-			if (view.x_home && (!logX || view.x_home[0] > 0)) plot.setScale('x', { min: view.x_home[0], max: view.x_home[1] });
+			if (homeX) plot.setScale('x', { min: homeX[0], max: homeX[1] });
 			else if (xs.length) plot.setScale('x', { min: xs[0], max: xs[xs.length - 1] });
 		}
 		if (change.y !== undefined) {
@@ -693,6 +745,7 @@
 
 	function resetZoom() {
 		zoomed = false;
+		showsAll = false;
 		applyZoom({ x: null, y: null });
 	}
 
@@ -785,6 +838,59 @@
 		const at = { x: plot.posToVal(e.clientX - box.left, 'x'), y: plot.posToVal(e.clientY - box.top, 'y') };
 		const s = wheelScale(e.deltaY, e.deltaMode);
 		moveBy(axes, (lo, hi) => zoomAbout(lo, hi, at.x, s, logX), (lo, hi) => zoomAbout(lo, hi, at.y, s, logY));
+	}
+
+	/** The reading as it is said after a key moves it; the pointer's own is not said, or every move of the mouse would be. */
+	let keySaid = $state('');
+
+	/** Put the reading at `x`, on the nearest computed line. */
+	function readAt(x: number) {
+		if (!plot) return;
+		const left = plot.valToPos(x, 'x');
+		plot.setCursor({ left: Math.min(plot.over.clientWidth, Math.max(0, left)), top: plot.over.clientHeight / 2 });
+	}
+
+	/** The keys of a plot with the focus (`plotKey`): the reading, the zoom and the pan a mouse has. */
+	function onKey(e: KeyboardEvent) {
+		if (!plot || e.target !== plotEl) return;
+		const did = plotKey(e);
+		const { min, max } = plot.scales.x;
+		if (!did || min == null || max == null || ('clear' in did && cursorX === null)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const y = plot.scales.y;
+		if ('read' in did) {
+			const xs = (styled.find((s) => s.shown)?.series.x ?? plot.data[0]) as ArrayLike<number>;
+			const inView = Array.from(xs).filter((x) => x >= min && x <= max);
+			if (!inView.length) return;
+			if (did.read === 'first' || did.read === 'last') readAt(inView[did.read === 'first' ? 0 : inView.length - 1]);
+			else {
+				// a computed line a press, and never less than a pixel, so a press always moves the reading
+				const u = plot;
+				const from = cursorX ?? u.posToVal(u.over.clientWidth / 2, 'x');
+				const px = u.valToPos(from, 'x') + did.read * ('far' in did && did.far ? 40 : 1);
+				const ahead = did.read > 0 ? inView.filter((x) => x > from) : inView.filter((x) => x < from).reverse();
+				readAt(ahead.find((x) => did.read === 1 ? u.valToPos(x, 'x') >= px : u.valToPos(x, 'x') <= px) ?? ahead[ahead.length - 1] ?? from);
+			}
+			queueMicrotask(() => {
+				const said = styled.filter((s) => s.shown && !s.crowd).slice(0, 6).map((s) => `${s.series.name} ${readoutText(readouts[s.index]) || 'no value'}`);
+				keySaid = `${view.x.label} ${xReadout ?? ''} ${view.x.unit ?? ''}: ${said.join('; ')}`;
+			});
+		} else if ('pan' in did) {
+			const step = did.pan * 0.15;
+			moveBy({ x: did.axis === 'x', y: did.axis === 'y' }, (lo, hi) => panBy(lo, hi, step, logX), (lo, hi) => panBy(lo, hi, step, logY));
+		} else if ('zoom' in did) {
+			const factor = did.zoom === 'in' ? 0.7 : 1 / 0.7;
+			const mid = (lo: number, hi: number, log: boolean) => (log ? Math.sqrt(lo * hi) : (lo + hi) / 2);
+			const about = cursorX !== null && cursorX >= min && cursorX <= max ? cursorX : mid(min, max, logX);
+			moveBy({ x: did.axis === 'x', y: did.axis === 'y' }, (lo, hi) => zoomAbout(lo, hi, about, factor, logX), (lo, hi) => zoomAbout(lo, hi, mid(y.min ?? lo, y.max ?? hi, logY), factor, logY));
+		} else if ('all' in did) viewAll();
+		else if ('pick' in did) {
+			if (cursorX !== null) onPick?.(withinData(cursorX, view.series));
+		} else {
+			plot.setCursor({ left: -10, top: -10 });
+			keySaid = '';
+		}
 	}
 
 	function viewAll() {
@@ -928,15 +1034,19 @@
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		ctx.setLineDash([]);
-		ctx.lineWidth = 1.3 * r;
+		ctx.lineWidth = 1.5 * r;
+		// filled with the plot's ground, so a mark stands off the noise of its own line
+		ctx.fillStyle = plotBackground(u.root);
 		withMarkers.forEach(({ o, k }, n) => {
 			const col = u.data[k + 1] as (number | null)[];
+			// the marks of a line that is dimmed are dimmed with it
+			ctx.globalAlpha = forward === null || forward === o.index ? 1 : 0.2;
 			ctx.strokeStyle = o.color ?? cssVar(o.colorVar);
-			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), 72 * r, (12 + n * 14) * r);
+			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), 54 * r, (12 + ((n * 14) % 54)) * r);
 			for (const i of at) {
 				const y = col[i];
 				if (y === null || y === undefined) continue;
-				drawMarker(ctx, o.markerShape as MarkerShape, u.valToPos(xs[i], 'x', true), u.valToPos(y, 'y', true), 3.6 * r);
+				drawMarker(ctx, o.markerShape as MarkerShape, u.valToPos(xs[i], 'x', true), u.valToPos(y, 'y', true), 4.2 * r, true);
 			}
 		});
 		ctx.restore();
@@ -1300,7 +1410,7 @@
 				if (r.label) {
 					const caption = document.createElement('span');
 					caption.className = 'caption';
-					caption.textContent = r.label;
+					caption.textContent = r.status === 'warn' ? `${r.label} (waits)` : r.label;
 					caption.style.top = `${CAPTION_TOP + (r.level ?? 0) * CAPTION_ROW}px`;
 					el.appendChild(caption);
 				}
@@ -1364,6 +1474,12 @@
 			el.style.left = `${a}px`;
 			el.style.width = `${b - a}px`;
 		});
+		// names of close marks would be written over one another: a zoom brings back those left out
+		const written = drawnRegions.flatMap((r, i) => {
+			const el = regionEls[i]?.querySelector<HTMLElement>('.caption');
+			return el && regionEls[i].style.display !== 'none' ? [{ el, row: r.level ?? 0, left: parseFloat(regionEls[i].style.left), text: el.textContent ?? '' }] : [];
+		});
+		namesApart(written).forEach((shown, k) => (written[k].el.style.visibility = shown ? '' : 'hidden'));
 	}
 
 	/** Put the playback line at its time, or hide it when there is none or it is off the plot. */
@@ -1445,6 +1561,7 @@
 		build();
 		document.fonts?.ready.then(() => plot?.redraw(false, true));
 		// the mouse model listens on the pane, axes and all, across rebuilds of the plot
+		plotEl.addEventListener('keydown', onKey);
 		plotEl.addEventListener('pointerdown', onPress);
 		plotEl.addEventListener('wheel', onWheel, { passive: false });
 		plotEl.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1722,25 +1839,63 @@
 		});
 	});
 
+	/** Nothing while no cursor is on the plot; a dash says a line has no value where the cursor is. */
 	function readoutText(v: number | null): string {
-		return v === null ? '-' : formatFixed(v, 4);
+		return cursorX === null ? '' : v === null ? '-' : formatFixed(v, 4);
 	}
 
 	const xReadout = $derived(cursorX === null ? null : formatFixed(cursorX, 4));
 
+	/** The curve chosen by name, or by a click on the plot, and the one the pointer is near. */
+	let heldCurve = $state<number | null>(null);
+	let pointed = $state<number | null>(null);
+	/** The curve drawn forward of the others, for the marks drawn with it. */
+	let forward: number | null = null;
+	const NEAR_PX = 24;
+	/** The curve shown that passes nearest the pointer, if one is near it. */
+	function curveAt(u: uPlot, left: number, top: number): number | null {
+		const x = u.posToVal(left, 'x');
+		let best: number | null = null;
+		let least = NEAR_PX;
+		for (const e of styled) {
+			const y = e.shown && !e.follows ? valueAt(e.series, x, logX, logY) : null;
+			const off = y === null ? Infinity : Math.abs(u.valToPos(y, 'y') - top);
+			if (off < least) [best, least] = [e.index, off];
+		}
+		return best;
+	}
+	const namedEntry = $derived(styled[heldCurve ?? pointed ?? -1] ?? null);
+	$effect(() => {
+		if (named) focusSeries(heldCurve ?? pointed);
+	});
+
 	/** Pointing at a legend entry brings its line forward and dims the others: a cue besides color. */
-	function focusSeries(index: number | null) {
+	function focusSeries(over: number | null) {
 		if (!plot) return;
+		const index = over ?? heldCurve;
+		forward = index;
 		const at = index === null ? null : drawOrder.findIndex((o) => o.index === index) + 1;
 		plot.setSeries(at && at > 0 ? at : null, { focus: true });
 	}
 
 	function legendLabel(s: Series, styleName: string, shown = true) {
-		return `${s.name}, ${s.role} line, ${styleName}${shown ? '' : ', hidden'}`;
+		return `${s.name}, ${roleWords(s.role)}, ${styleName}${shown ? '' : ', hidden'}`;
 	}
 
 	/** The series the legend lists: every one but a follower, which reads with its measurement. */
 	const legendEntries = $derived(styled.filter((e) => !e.follows && e.grouped));
+	/** A named legend under the plot lists this many whole; a longer one its first few, and says so. */
+	const LISTED = 12;
+	const FEW = 8;
+	let listAll = $state(false);
+	const crowded = $derived(legendEntries.filter((e) => e.crowd));
+	/** One line for each look several share. */
+	const crowds = $derived([...new Set(crowded.map((e) => e.crowd))].map((what) => ({ what, all: crowded.filter((e) => e.crowd === what) })));
+	const apartEntries = $derived(named ? legendEntries.filter((e) => !e.crowd) : legendEntries);
+	/** What the plot is of comes first and is always listed: the specification and its limits, not the many curves behind them. */
+	const isSource = (e: (typeof styled)[number]) => e.series.role === 'measured' || e.series.role === 'other' || e.series.role === 'drive';
+	const ownFirst = $derived(named ? [...apartEntries.filter((e) => !isSource(e)), ...apartEntries.filter(isSource)] : apartEntries);
+	const listed = $derived(named && !listAll && ownFirst.length > LISTED ? ownFirst.slice(0, Math.max(FEW, ownFirst.filter((e) => !isSource(e)).length)) : ownFirst);
 	/**
 	 * A legend inside the plot with more entries than this folds to one line until opened: MIMO
 	 * Mixed's 24 entries covered the plot (HMI pass, 2026-12-14). Opened, it scrolls within the plot.
@@ -1748,6 +1903,7 @@
 	const LEGEND_FOLD = 8;
 	let legendOpen = $state(false);
 	const legendFolds = $derived(legendEntries.length > LEGEND_FOLD);
+	const limitKeys = $derived(limitKey(styled));
 
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
@@ -1800,6 +1956,12 @@
 	</svg>
 {/snippet}
 
+{#snippet limitsNamed()}
+	{#each limitKeys as k, i (i)}
+		<li>{@render swatch(k.entry)}<span class="name">{k.words}</span> <span class="style">{k.entry.styleWords}</span></li>
+	{/each}
+{/snippet}
+
 {#snippet entry(e: (typeof styled)[number])}
 	{@render swatch(e)}
 	<span class="name">{e.series.name}</span>
@@ -1807,7 +1969,7 @@
 	{#if readout}<span class="val num">{readoutText(readouts[e.index])}</span>{/if}
 {/snippet}
 
-<div class="spectrum" class:live class:quiet data-testid="view-spectrum">
+<div class="spectrum" class:named class:live class:quiet data-testid="view-spectrum">
 	{#if showHead}
 	<div class="head">
 		{#if showTitle}
@@ -1871,7 +2033,9 @@
 		{/if}
 	</div>
 	{/if}
-	<div class="plot" bind:this={plotEl} style:min-height="{minHeight}px">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="plot" bind:this={plotEl} style:min-height="{minHeight}px" tabindex="0" role="group" aria-roledescription="plot" aria-label="{view.title || view.y.label}. {PLOT_KEYS_SAID}." data-testid="spectrum-plot">
+		<span class="visually-hidden" aria-live="polite">{keySaid}</span>
 		{#if area}
 			<div class="area" style:left="{area.left}px" style:top="{area.top}px" style:width="{area.width}px" style:height="{area.height}px">
 				{#if legend === 'inside' && legendEntries.length}
@@ -1882,6 +2046,7 @@
 						{#if legendFolds}
 							<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
 						{/if}
+						{#if legendFolds && !legendOpen}{@render limitsNamed()}{/if}
 						{#each legendFolds && !legendOpen ? [] : legendEntries as e (e.index)}
 							<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
 								{#if onlegend}
@@ -1891,6 +2056,11 @@
 								{/if}
 							</li>
 						{/each}
+					</ul>
+				{:else if legend === 'off' && keyLimits && limitKeys.length}
+					<ul class="inbox {legendCorner}" aria-label="Limits" data-testid="spectrum-limit-key">
+						{#if readout && xReadout !== null}<li class="xline num">{view.x.label} {xReadout} {view.x.unit ?? ''}</li>{/if}
+						{@render limitsNamed()}
 					</ul>
 				{:else if legend === 'off' && readout && xReadout !== null}
 					<div class="inbox {legendCorner} num" aria-live="off">{view.x.label} {xReadout} {view.x.unit ?? ''}</div>
@@ -1902,6 +2072,9 @@
 					{@const at = dragNote?.id === n.id ? dragNote : n}
 					<div class="note" class:movable={!!onnote} style:left="{at.fx * 100}%" style:top="{at.fy * 100}%" onpointerdown={(e) => startNote(e, n)} role="note" title={onnote ? 'Drag to move the note' : undefined}>{n.text}</div>
 				{/each}
+				{#if foot !== null && !zoomed}
+					<button class="lowfoot" data-testid="spectrum-show-low" title="Some values lie far below this axis. Press to draw it down to the lowest." onclick={showAllLow}>Lower values not shown</button>
+				{/if}
 				{#if zoomed || held}
 					<!-- pyqtgraph's A: the ranges were moved by hand, and this views all again -->
 					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>A</button>
@@ -1916,8 +2089,23 @@
 	</div>
 	<!-- under the plot, in a box of its own that scrolls: many records never push the plot away -->
 	{#if legend === 'outside'}
+	{#if named && (crowded.length || legendEntries.length > FEW)}
+		<div class="naming" data-testid="spectrum-naming">
+			{#if crowded.length}<span>{crowded.length} curves share a look.</span>{/if}
+			<label>Name a curve
+				<select class="field sm" bind:value={heldCurve}>
+					<option value={null}>All curves</option>
+					{#each legendEntries as e (e.index)}<option value={e.index}>{e.series.name}</option>{/each}
+				</select>
+			</label>
+			<span class="which" aria-live="off">{#if namedEntry}<b>{namedEntry.series.name}</b>{heldCurve !== null ? ', held' : ''}{:else}Or point at one; a click holds it.{/if}</span>
+		</div>
+	{/if}
 	<ul class="legend" aria-label="Legend">
-		{#each legendEntries as e (e.index)}
+		{#each crowds as { what, all }, i (i)}
+			<li>{@render swatch(all[0])}<span class="name">{all.length} curves: {what}</span> <span class="style">{all[0].styleWords}</span></li>
+		{/each}
+		{#each listed as e (e.index)}
 			<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
 				{#if onlegend}
 					<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
@@ -1926,6 +2114,9 @@
 				{/if}
 			</li>
 		{/each}
+		{#if named && (listAll || listed.length < apartEntries.length)}
+			<li>{listAll ? '' : `${listed.length} of ${apartEntries.length} curves listed.`} <button class="btn ghost sm" data-testid="spectrum-legend-all" onclick={() => (listAll = !listAll)}>{listAll ? 'List fewer' : 'List all'}</button></li>
+		{/if}
 	</ul>
 	{/if}
 </div>
@@ -2068,14 +2259,76 @@
 		gap: 2px var(--sp-4);
 		flex: 0 1 auto;
 		min-height: 0;
-		/* about four rows, and never more than a quarter of the pane: the rest scrolls, so a
-		   plot of many records keeps its room */
-		max-height: min(25%, 5.5rem);
+		/* about six rows, a level with its four limits in one column, and never more than a third of
+		   the pane: the rest scrolls, so a plot of many records keeps its room */
+		max-height: min(33%, 7.5rem);
 		overflow-y: auto;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-1) 0;
 		list-style: none;
 		font-size: var(--text-xs);
+	}
+
+	/* named: nothing is cut or scrolled out of sight, and the plot keeps its height */
+	.named .legend {
+		/* columns, each filled from the top before the next, so that the curves are read down in
+		   their order; each has room for a name, a style with its mark, and the reading */
+		display: block;
+		columns: 270px;
+		column-gap: var(--sp-4);
+		flex: none;
+		max-height: none;
+		overflow: visible;
+	}
+
+	/* one curve has the width of the plot for its name */
+	.named .legend:has(li:only-child) {
+		columns: auto;
+	}
+
+	.named .legend li {
+		display: flex;
+		padding-bottom: 2px;
+		break-inside: avoid;
+	}
+
+	.named .legend .name {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.named .title {
+		flex: 1 1 320px;
+		overflow: visible;
+		white-space: normal;
+	}
+
+	.named .plot {
+		flex: 1 0 auto;
+	}
+
+	.naming {
+		display: flex;
+		flex: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px var(--sp-3);
+		padding: var(--sp-2) var(--sp-1) 0;
+		color: var(--text-2);
+		font-size: var(--text-xs);
+	}
+
+	.naming select {
+		width: auto;
+		max-width: 100%;
+	}
+
+	.which {
+		min-width: 20ch;
+	}
+
+	.which b {
+		color: var(--text-1);
 	}
 
 	.legend li {
@@ -2097,10 +2350,13 @@
 	.style {
 		color: var(--text-3);
 		font-size: var(--text-2xs);
+		white-space: nowrap;
 	}
 
 	.val {
+		flex: none;
 		min-width: 7.5ch;
+		white-space: nowrap;
 		color: var(--text-2);
 		text-align: right;
 	}
@@ -2113,6 +2369,10 @@
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-md);
 		overflow: hidden;
+	}
+
+	.plot:focus-visible {
+		outline-offset: -2px;
 	}
 
 	.plot :global(.uplot) {
@@ -2218,6 +2478,12 @@
 		background:
 			repeating-linear-gradient(-45deg, color-mix(in srgb, var(--region-frame-edge) 35%, transparent) 0 1px, transparent 1px 6px),
 			var(--region-frame);
+	}
+
+	/* one that waits for an answer: its edges broken, so it shows without its color */
+	.plot :global(.region.segment[data-status='warn']) {
+		border-left-style: dashed;
+		border-right-style: dashed;
 	}
 
 	/* the name runs past a short segment's right edge, over the plot, and is never cut */
@@ -2422,6 +2688,25 @@
 		border-radius: 4px;
 		pointer-events: auto;
 		cursor: pointer;
+	}
+
+	.lowfoot {
+		position: absolute;
+		right: 4px;
+		bottom: 4px;
+		padding: 1px 6px;
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: 4px;
+		pointer-events: auto;
+		cursor: pointer;
+	}
+
+	.lowfoot:hover {
+		color: var(--text-1);
+		background: var(--bg-3);
 	}
 
 	.autorange:hover {

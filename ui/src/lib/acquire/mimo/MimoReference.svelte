@@ -13,6 +13,9 @@
 	 * editor shows what it made.
 	 */
 	import Findings from '../Findings.svelte';
+	import { heldFrom } from '../setupFiles/setupFile';
+	import { knownOrigin } from '../setupFiles/setupOrigin.svelte';
+	import HeldReference from '../HeldReference.svelte';
 	import NumberField from '../NumberField.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import type { ProfileHost } from '../setup';
@@ -87,6 +90,9 @@
 		};
 	});
 
+	/** Where the reference the setup brought came from: a seed made from typed levels is not from field data. */
+	const from = $derived(heldFrom(knownOrigin(mimo)?.origin));
+
 	function copyToAll() {
 		const src = d.reference.tables[label];
 		if (!src || locked) return;
@@ -122,7 +128,7 @@
 <div class="refwrap">
 	<div class="tabs" role="tablist" aria-label="How the reference is made" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
 		{#each TABS as t (t.id)}
-			<button role="tab" data-ref-tab={t.id} data-testid="ref-tab-{t.id}" aria-selected={r.method === t.id} tabindex={r.method === t.id ? 0 : -1} class:on={r.method === t.id} disabled={locked && r.method !== t.id} onclick={() => mimo.setMethod(t.id)}>{t.label}</button>
+			<button role="tab" data-ref-tab={t.id} data-testid="ref-tab-{t.id}" aria-selected={r.method === t.id} tabindex={r.method === t.id ? 0 : -1} class:on={r.method === t.id} disabled={locked && r.method !== t.id} onclick={() => mimo.setMethod(t.id)}>{t.id === 'field' && mimo.openedReference ? 'From the Setup' : t.label}</button>
 		{/each}
 	</div>
 
@@ -251,6 +257,12 @@
 				{:else if r.method === 'breakpoints'}
 					<p class="aq-panel aq-muted aq-small">Give channels the Control role under Channels; each control gets its breakpoint table here.</p>
 				{/if}
+			{:else if mimo.openedReference}
+				<section class="aq-panel" aria-labelledby="rs-title" data-testid="ref-held">
+					<div class="aq-head"><h2 id="rs-title">{from}</h2></div>
+					{#if mimo.untied}<HeldReference {...mimo.untied} {locked} onkeep={() => mimo.keepReference()} />{/if}
+					<p class="aq-small body">Held as the setup gave it, with its cross terms. Choose Import, Breakpoints or Rigid Body to give another.</p>
+				</section>
 			{:else}
 				<section class="aq-panel" aria-labelledby="rf-title" data-testid="ref-field">
 					<div class="aq-head"><h2 id="rf-title">A Reference From Field Data</h2></div>

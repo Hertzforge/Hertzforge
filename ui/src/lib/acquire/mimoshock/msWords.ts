@@ -3,7 +3,7 @@
  * failed, how the run ended and what stopped it, the ladder and the reachable floors before the
  * first pulse. Display only: every number is the service's, and nothing here computes a
  * measurement. Pulses are numbered from 1 on screen; a row's `index` counts from 0. Controls are
- * named by their channel ("Control 3" is the table's row 3).
+ * named by their channel ("Control 3" is the table's row 3); a screen puts the table's name beside the number (`controlNames.ts`).
  */
 
 import type {
@@ -103,6 +103,18 @@ const END_REASON_WORDS: Record<string, string> = {
 	reference_out_of_band: "Identification held the run: too little of a target's energy is on lines that can be trusted."
 };
 
+const DRIVE_ABORT = /^drive (\d+) would play ([\d.]+) V, over its abort of ([\d.]+) V/;
+/** The reasons whose message carries what was measured and the line it crossed. */
+const WITH_FIGURES = ['control_abort_absolute', 'control_abort_scaled', 'limit_abort', 'kinematics', 'drive_abort'];
+
+/** What ended the run with the figures the service sent for it: which drive, control or limit, what it read and its line. */
+function withFigures(end: MimoShockEnd, why: string): string {
+	const drive = end.reason === 'drive_abort' ? DRIVE_ABORT.exec(end.message) : null;
+	if (drive) return `Drive ${drive[1]} would have played ${drive[2]} V, over its abort voltage of ${drive[3]} V, so the pulse was not fired.`;
+	if (!WITH_FIGURES.includes(end.reason ?? '') || !/\d/.test(end.message)) return why;
+	return `${why.replace(/\.$/, '')}: ${end.message.replace(/\.$/, '')}.`;
+}
+
 /** The run's end in a sentence a person can act on: what happened, and where it happened. */
 export function endWords(end: MimoShockEnd): string {
 	let why: string;
@@ -112,8 +124,26 @@ export function endWords(end: MimoShockEnd): string {
 		why = miss ? `The control law gave no usable drives: ${miss}.` : 'The control law gave no usable drives.';
 	} else if (end.outcome === 'fault') why = end.message || 'The run or the station failed.';
 	else why = (end.reason && END_REASON_WORDS[end.reason]) || END_REASON_WORDS[end.outcome] || end.message;
+	why = withFigures(end, why);
 	const where = end.pulse === null ? (end.outcome === 'completed' ? '' : ' Before the first pulse.') : ` At pulse ${end.pulse + 1}${end.level_db === null ? '' : `, ${db(end.level_db)}`}.`;
 	return `${why}${where}`;
+}
+
+/** The drives full level is predicted to take past their ceiling or their abort, each in a sentence, to read before the first pulse. */
+export function driveNeeds(review: MimoShockReview | null | undefined): string[] {
+	return (review?.drives ?? []).flatMap((d) => {
+		const needs = `Full level is predicted to need ${num(d.full_vpk, 4)} V on drive ${d.channel}, over its`;
+		if (d.full_vpk > d.abort_vpk) return [`${needs} abort voltage of ${num(d.abort_vpk, 4)} V: the run would end before full level.`];
+		if (d.full_vpk > d.ceiling_vpk) return [`${needs} ceiling of ${num(d.ceiling_vpk, 4)} V: the drive would be scaled down and the pulse fall short.`];
+		return [];
+	});
+}
+
+/** Why a control reads all its energy and still stands outside its tolerance, or null where none does. */
+export function floorNote(review: MimoShockReview | null | undefined): string | null {
+	return review?.controls.some((c) => !c.reachable_ok && c.reachable >= 0.995)
+		? 'The energy is of the whole pulse, and the tolerance is judged at each frequency: a control can have all its energy and still be outside its tolerance at one of them.'
+		: null;
 }
 
 /** Which abort line ended the run, when one did: `scaled`, `absolute`, or null. */
@@ -144,6 +174,25 @@ export function reasonsWords(reasons: readonly MimoShockFailReason[]): string {
 	const w = reasons.map((r, i) => (i === 0 ? FAIL_WORDS[r]?.word ?? r : (FAIL_WORDS[r]?.word ?? r).toLowerCase()));
 	if (w.length <= 1) return w[0] ?? '';
 	return `${w.slice(0, -1).join(', ')} and ${w[w.length - 1]}`;
+}
+
+/** An SRS target's tolerance, dB: how far under (negative) and over it a band may fall. */
+export type SrsTolerance = readonly [number, number];
+
+/**
+ * The error to read beside a control's verdict. A control out of its SRS tolerance is told by the
+ * side it left and that side's limit: the largest over-test alone says nothing of a band too low.
+ */
+export function errorSaid(c: MimoShockControlVerdict, tolerance: SrsTolerance | null): { value: string; said: string } {
+	const plain = { value: signedDb(c.over_test_db), said: overUnder(c.over_test_db) };
+	if (!c.srs || !tolerance || !c.reasons.includes('tolerance')) return plain;
+	const [lo, hi] = tolerance;
+	const over = c.over_test_db > hi;
+	const worst = c.srs.worst_err_db;
+	const at = ` at ${num(c.srs.worst_band_hz)} Hz`;
+	if (over) return { value: signedDb(c.over_test_db), said: `Over the ${signedDb(hi)} limit${worst > 0 ? at : ''}` };
+	// the worst band is the farthest from the target on either side: where it is over, inside its limit, no number is held for the low one
+	return worst < lo ? { value: signedDb(worst), said: `Under the ${signedDb(lo)} limit${at}` } : { value: `Below ${signedDb(lo)}`, said: `Under the ${signedDb(lo)} limit` };
 }
 
 /** One control's verdict in a sentence. */
@@ -285,7 +334,7 @@ export function msLevelStatus(s: MimoShockState | null): LevelStatus {
 		case 'unconfigured':
 			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
-			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
+			return { mark: 'idle', text: 'Set up, not started', tone: 'info' };
 		case 'armed':
 			return { mark: 'armed', text: 'Armed, nothing driven', tone: 'info' };
 		case 'review':

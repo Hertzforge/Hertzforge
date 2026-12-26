@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView } from '$lib/protocol/types';
-import { growsWithRun, limitLook, limitZones, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
+import type { SeriesOverride } from './paneOptions';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { growsWithRun, limitKey, limitLook, limitZones, LIMIT_LOOKS, marksApart, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
 
 const lines = Float64Array.from([10, 12, 14]);
 const edges = Float64Array.from([9, 11, 13, 15]);
@@ -59,15 +62,16 @@ describe('a run plot in the report look', () => {
 		expect(limitZones(series).zones).toEqual([]);
 	});
 
-	it('keeps the measured and reference lines, solid, the reference thin and gray, the measurement bold in teal with a gap around it, and moves a follower with its line', () => {
+	it('keeps every line, the alarm dashed and the abort dotted, the measured and reference solid, the reference thin and gray, the measurement bold in teal with a gap around it, and moves a follower with its line', () => {
 		const follower: Series = { ...stepped('Control (held)', 'measured', 1.1), follows: 0 };
 		const { view, styles } = runLook(control([follower]));
-		expect(view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Control (held)']);
-		expect(view.series[2].follows).toBe(0);
+		expect(view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Alarm high', 'Alarm low', 'Abort high', 'Abort low', 'Control (held)']);
+		expect(view.series[6].follows).toBe(0);
 		expect(view.bands).toHaveLength(4);
 		expect(styles[1]).toBe(RUN_REFERENCE);
 		expect(styles[0]).toBe(RUN_MEASURED);
-		expect(styles.every((s) => s?.dash?.length === 0)).toBe(true);
+		expect([0, 1, 6].every((i) => styles[i]?.dash?.length === 0)).toBe(true);
+		expect(styles.slice(2, 6).map((s) => s?.dashName)).toEqual(['dashed', 'dashed', 'dotted', 'dotted']);
 		expect(RUN_REFERENCE).toMatchObject({ width: 1.25, colorVar: '--series-run-reference' });
 		expect(RUN_MEASURED).toMatchObject({ width: 2, colorVar: '--series-run-measured', halo: true });
 		expect(RUN_MEASURED.width!).toBeGreaterThan(RUN_REFERENCE.width!);
@@ -105,9 +109,34 @@ describe('a plot drawn in the run look only where it has limits', () => {
 
 	it('shades a specification’s alarm and abort limits, sent as lower and upper', () => {
 		const { view, styles } = limitLook(spec(['Alarm, lower', 'Alarm, upper', 'Abort, lower', 'Abort, upper']));
-		expect(view.series.map((s) => s.name)).toEqual(['101X+/101X+']);
+		expect(view.series.map((s) => s.name)).toEqual(['101X+/101X+', 'Alarm, lower', 'Alarm, upper', 'Abort, lower', 'Abort, upper']);
 		expect(view.bands?.map((z) => z.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
-		expect(styles).toEqual([RUN_MEASURED]);
+		expect(styles).toEqual([RUN_MEASURED, LIMIT_LOOKS.tolerance, LIMIT_LOOKS.tolerance, LIMIT_LOOKS.abort, LIMIT_LOOKS.abort]);
+	});
+
+	it('draws and names the alarm limits of a specification that has no abort', () => {
+		const all = spec(['Alarm, lower', 'Alarm, upper', 'Abort, lower', 'Abort, upper']);
+		const { view, styles } = limitLook({ ...all, series: all.series.slice(0, 3) });
+		expect(view.series.map((s) => s.name)).toEqual(['101X+/101X+', 'Alarm, lower', 'Alarm, upper']);
+		expect(styles.map((s) => s?.dashName)).toEqual(['solid', 'dashed', 'dashed']);
+	});
+
+	it('marks each of several measured curves after the first, so none is told by its color alone', () => {
+		const line = (name: string): Series => ({ name, role: 'measured', x: lines, y: lines });
+		const looked = marksApart({ view: { ...control(), series: ['A', 'B', 'C'].map(line) }, styles: [] as (SeriesOverride | undefined)[] });
+		expect(looked.styles.map((s) => s?.marker)).toEqual([undefined, 'circle', 'square']);
+		// a level drawn as steps is a curve like another; one sent with a pattern has its own cue
+		const steps = marksApart({ view: { ...control(), series: [stepped('A', 'measured', 1), stepped('B', 'measured', 2), { ...stepped('C', 'measured', 3), dash: 'dotted' as const }] }, styles: [] as (SeriesOverride | undefined)[] });
+		expect(steps.styles.map((s) => s?.marker)).toEqual([undefined, 'circle', undefined]);
+	});
+
+	it('leaves a limit sent with its own pattern beside the zones the view brings', () => {
+		const bands: SpectrumView['bands'] = [{ kind: 'over', x: [10, 14], lower: [4, 4], upper: null }];
+		const line: Series = { ...stepped('Abort, upper', 'abort', 4), dash: 'dotted' };
+		const sent: SpectrumView = { ...control(), series: [stepped('Level', 'reference', 1), line], bands };
+		const { view, styles } = limitLook(sent);
+		expect(view.series).toEqual(sent.series);
+		expect(styles).toEqual([RUN_REFERENCE, undefined]);
 	});
 
 	it('leaves a plot with no limits as it was sent', () => {
@@ -119,9 +148,12 @@ describe('a plot drawn in the run look only where it has limits', () => {
 		const one = spec(['101X+: Alarm, lower', '101X+: Alarm, upper', '101X+: Abort, lower', '101X+: Abort, upper']);
 		const other = one.series.map((s) => ({ ...s, name: s.name.replace('101X+', '102X+'), y: s.y.map((y) => y * 10) }));
 		const { view, styles } = limitLook({ ...one, series: [...one.series, ...other] });
-		expect(view.series.map((s) => s.name)).toEqual(['101X+/101X+', '102X+/101X+']);
+		expect(view.series.filter((s) => s.role === 'measured').map((s) => s.name)).toEqual(['101X+/101X+', '102X+/101X+']);
+		// the limits of the two are named together, one line of the legend a kind
+		expect([...new Set(styles.map((s) => s?.crowd))]).toEqual([undefined, 'Alarm limits', 'Abort limits']);
+		const own = styles.filter((_, i) => view.series[i].role === 'measured');
 		// two records are not both the run's teal: each keeps its own color, drawn solid
-		expect(styles.every((s) => s !== RUN_MEASURED && s?.colorVar === undefined && s?.dash?.length === 0)).toBe(true);
+		expect(own.every((s) => s !== RUN_MEASURED && s?.colorVar === undefined && s?.dash?.length === 0)).toBe(true);
 		expect(view.bands?.length).toBe(8);
 		// each record's abort zone starts at its own abort line, not the other's
 		const over = (view.bands ?? []).filter((z) => z.kind === 'over').map((z) => z.lower?.[0]);
@@ -162,9 +194,9 @@ describe('the error spread in the run look', () => {
 		regions: [{ x0: 9, x1: 15, kind: 'over' }]
 	};
 
-	it('shades its alarm and abort lines as the matrix grid does, keeps its three controls as lines, and keeps its past-abort marks', () => {
+	it('shades its alarm and abort lines as the matrix grid does, keeps every line, and keeps its past-abort marks', () => {
 		const { view } = runLook(spread);
-		expect(view.series.map((s) => s.name)).toEqual(['Lowest control', 'Median', 'Highest control']);
+		expect(view.series.map((s) => s.name)).toEqual(spread.series.map((s) => s.name));
 		expect(view.bands?.map((z) => z.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
 		const warm = view.bands!.filter((z) => z.kind === 'warning');
 		expect(warm.map((z) => [z.lower?.[0], z.upper?.[0]]).sort()).toEqual([
@@ -193,9 +225,9 @@ describe('the outside-tolerance history in the run look', () => {
 		]
 	};
 
-	it('shades above the level the abort trips at, as above a high abort line, and keeps the three shares as lines', () => {
+	it('shades above the level the abort trips at, as above a high abort line, and keeps the three shares and that level as lines', () => {
 		const { view } = runLook(history);
-		expect(view.series.map((s) => s.name)).toEqual(['Outside alarm, all controls', 'Outside abort, all controls', 'Outside abort, worst control']);
+		expect(view.series.map((s) => s.name)).toEqual(history.series.map((s) => s.name));
 		expect(view.bands).toHaveLength(1);
 		const [zone] = view.bands!;
 		expect(zone.kind).toBe('over');
@@ -225,5 +257,20 @@ describe('the outside-tolerance history in the run look', () => {
 	it('has an axis that grows with the run, where a spectrum keeps its own', () => {
 		expect(growsWithRun(runLook(history).view)).toBe(true);
 		expect(growsWithRun(control())).toBe(false);
+	});
+});
+
+describe('the key of the limits on a run plot', () => {
+	const entry = (role: string, styleWords: string, shown = true) => ({ series: { role }, styleWords, shown });
+	it('names each limit once, in words, with its line, and only those drawn', () => {
+		const lines = [entry('measured', 'solid'), entry('tolerance', 'dashed'), entry('tolerance', 'dashed'), entry('abort', 'dotted'), entry('abort', 'dotted'), entry('limit', 'dash-dot-dot')];
+		expect(limitKey(lines as never).map((k) => `${k.words}, ${k.entry.styleWords}`)).toEqual(['Alarm limits, dashed', 'Abort limits, dotted']);
+		expect(limitKey([entry('abort', 'dotted', false)] as never)).toEqual([]);
+	});
+	it('stands on a run plot whose legend is folded or switched off', () => {
+		const pane = readFileSync(resolve('src/lib/viz/SpectrumPane.svelte'), 'utf8');
+		expect(pane).toMatch(/legendFolds && !legendOpen\}\s*\{@render limitsNamed/);
+		expect(pane).toMatch(/legend === 'off' && keyLimits/);
+		expect(readFileSync(resolve('src/lib/acquire/plots/PlotBody.svelte'), 'utf8')).toMatch(/<SpectrumPane[\s\S]*?\bkeyLimits\b/);
 	});
 });

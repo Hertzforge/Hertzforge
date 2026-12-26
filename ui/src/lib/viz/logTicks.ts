@@ -4,6 +4,8 @@
  * construction and safe on degenerate input.
  */
 
+import { niceTicks } from './axes';
+
 const MAX_TICKS = 120;
 const FLOOR = 1e-15;
 
@@ -31,6 +33,44 @@ export function logTicks(min: number, max: number, mantissas?: number[], stride 
 		}
 	}
 	return out;
+}
+
+/**
+ * `ticks`, or, where a log axis over less than a decade has fewer than two of them, round values
+ * spread evenly over it: an axis with one label gives no scale to read a curve by. `px` is the
+ * axis's length.
+ */
+export function atLeastTwo(ticks: number[], min: number, max: number, px: number): number[] {
+	const inside = (values: number[]) => values.filter((v) => v >= min * (1 - 1e-9) && v <= max * (1 + 1e-9));
+	if (inside(ticks).length >= 2 || !(min > 0) || !(max > min) || !Number.isFinite(max)) return ticks;
+	const finer = inside(logTicks(min, max, [1, 2, 5]));
+	if (finer.length >= 2 && max / min >= 4) return finer;
+	for (let want = Math.max(2, Math.min(5, Math.floor(px / 64))); want <= 8; want++) {
+		const { values } = niceTicks(min, max, want);
+		if (values.length >= 2) return values;
+	}
+	return ticks;
+}
+
+/**
+ * A linear axis's ticks at `step`, the one its pixels have room for, or, where only one falls on
+ * it, at the largest finer step that gives two: a low plot about zero was labeled at zero alone,
+ * and no level could be read from it.
+ */
+export function linearTicks(min: number, max: number, step: number): number[] {
+	if (!(max > min) || !Number.isFinite(min) || !Number.isFinite(max)) return [min];
+	const at = (by: number) => {
+		const out: number[] = [];
+		for (let k = Math.ceil(min / by - 1e-9); k * by <= max + by * 1e-9 && out.length < MAX_TICKS; k++) out.push(Number((k * by).toPrecision(12)) || 0);
+		return out;
+	};
+	const held = step > 0 ? at(step) : [];
+	if (held.length >= 2) return held;
+	for (let want = 2; want <= 8; want++) {
+		const { values } = niceTicks(min, max, want);
+		if (values.length >= 2) return values;
+	}
+	return held;
 }
 
 /** Mantissas that fit `pxPerDecade` of axis without crowding the labels. */

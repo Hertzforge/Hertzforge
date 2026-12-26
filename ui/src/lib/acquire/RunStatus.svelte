@@ -7,6 +7,7 @@
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost } from './actions';
 	import StateChip from './StateChip.svelte';
+	import { startHold } from './setupFlow';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { agentSeatFeed } from '$lib/agent/context';
@@ -48,7 +49,7 @@
 </script>
 
 <div class="status">
-	<StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} />
+	<StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} />
 	{#if run && run.state !== 'unconfigured'}
 		<span class="phase" data-testid="run-phase">{acq.phaseWords?.[run.phase] ?? phaseWord(run.phase)}</span>
 	{/if}

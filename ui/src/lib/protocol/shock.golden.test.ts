@@ -105,7 +105,7 @@ describe('classical shock goldens through the shell', () => {
 		expect([res.state.state, res.state.phase]).toEqual(['configured', 'idle']);
 		const q = res.derived.quiet_window;
 		expect(q.inside).toBe(q.worst_frac <= q.limit_frac);
-		expect(shockLevelStatus(res.state).text).toBe('Set up, ready to arm');
+		expect(shockLevelStatus(res.state).text).toBe('Set up, not started');
 	});
 
 	it.skipIf(!has('response_error_shock_config_invalid.json'))("an invalid configuration's findings land on the fields they name", () => {

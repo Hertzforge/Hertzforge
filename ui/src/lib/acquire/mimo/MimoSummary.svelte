@@ -5,6 +5,9 @@
 	 * shape as the service checked it, and where the setup stands on the service.
 	 */
 	import { STATE_WORDS } from '../words';
+	import { startHold } from '../setupFlow';
+	import { heldFrom } from '../setupFiles/setupFile';
+	import { knownOrigin } from '../setupFiles/setupOrigin.svelte';
 	import type { MimoSection } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 	import { missingList, missingWords, summarize } from './summary';
@@ -23,7 +26,7 @@
 			labels: mimo.labels,
 			ref: mimo.ref && mimo.refKey === mimo.refInputKey ? mimo.ref : null,
 			refBusy: mimo.refBusy,
-			held: mimo.setup.reference.method === 'field' && !!mimo.openedReference,
+			held: mimo.setup.reference.method === 'field' && mimo.openedReference ? heldFrom(knownOrigin(mimo)?.origin) : null,
 			law: mimo.law,
 			lawsLoaded: mimo.laws !== null,
 			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
@@ -36,6 +39,7 @@
 	const check = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null);
 	const status = $derived(mimo.setupStatus);
 	const run = $derived(mimo.status);
+	const waits = $derived(startHold(mimo));
 	const SHAPE: Record<string, string> = { square: 'Square', more_controls_than_drives: 'More controls than drives', fewer_controls_than_drives: 'Fewer controls than drives' };
 </script>
 
@@ -48,7 +52,7 @@
 				Checking
 			{:else if missing.length === 0}
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M4.2 7.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Ready to run
+				Setup complete
 			{:else}
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
 				{missingWords(missing.length)}
@@ -91,7 +95,7 @@
 		{#if status === 'none'}
 			Not applied yet. Apply Setup sends it; the service checks it again and holds it for the run.
 		{:else if status === 'applied'}
-			Applied{run?.run_id ? ` to run ${run.run_id}` : ''}: {run ? STATE_WORDS[run.state].toLowerCase() : ''}.
+			Applied{run?.run_id ? ` to run ${run.run_id}` : ''}{waits ? `. Start waits: ${waits}` : `: ${run ? STATE_WORDS[run.state].toLowerCase() : ''}.`}
 		{:else if status === 'changed'}
 			Changed on this screen since the service took it. Apply it again to run it.
 		{:else}

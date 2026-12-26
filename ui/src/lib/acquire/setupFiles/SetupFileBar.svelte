@@ -9,13 +9,17 @@
 	 * checks it as it checks an edit, and nothing is applied or armed by opening it. The browser's
 	 * storage keeps the draft as a cache; the project is where a setup is saved.
 	 */
-	import { untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { MODULE_TITLES, type SetupModule } from './setupFile';
+	import { afterLayout, showTop } from './testFrom.svelte';
+	import { MODULE_TITLES, savedWords, type SetupModule } from './setupFile';
 	import { SetupFiles } from './setupFiles.svelte';
 	import { hostFor } from './setupHosts';
-	import { originFor, SetupOriginState } from './setupOrigin.svelte';
-	import { typedForm } from './seed';
+	import { originFor, originKey, SetupOriginState } from './setupOrigin.svelte';
+	import SeedPanel from './SeedPanel.svelte';
+	import WaitLine from './WaitLine.svelte';
+	import { offerLine, readBy, typedForm, type SeedOffer } from './seed';
+	import type { SeedOptions } from './setupFiles.svelte';
 	import { simulation } from '$lib/app/simulation.svelte';
 
 	interface Props {
@@ -35,35 +39,105 @@
 	// One bar per screen: the screen's app and module do not change while it is mounted.
 	const files = untrack(() => {
 		const host = hostFor(app, module);
-		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), `hertzforge.acquire.${module}.setup.origin.v1`));
+		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), originKey(module)));
 		return new SetupFiles(host, app.analysis, app.project, origin);
 	});
 	const host = files.host;
+	// a seed not taken leaves nothing behind it, whatever screen comes next
+	onDestroy(() => void files.leave());
 	const origin = files.origin;
 
 	let open = $state<'save' | 'setup' | 'run' | 'seed' | null>(null);
 	/** The channel (or record) each offered object is read at, by its name. */
 	let readAt = $state<Record<string, string>>({});
 	/** Random and SRS read a specification at a channel; Classical Shock and TWR a record. */
-	const byRecord = $derived(module === 'classical_shock' || module === 'twr');
+	const by = $derived(readBy(module));
 	/** The differences listed before the rest are counted. */
 	const SHOWN = 12;
 
 	async function show(which: 'save' | 'setup' | 'run' | 'seed') {
 		files.refused = null;
-		files.cancel();
+		if (!(await files.cancel())) return;
 		open = open === which ? null : which;
 		if (open === 'save' && !files.saveName) files.saveName = host.title();
 		if (open === 'seed') await files.refreshSeeds();
 		else if (open) await files.refresh();
 	}
 
-	function seedOptions(name: string, channels: string[], tones?: string): { channel?: string; record?: number; tones?: string } {
-		const at = readAt[name];
+	function seedOptions(name: string, channels: string[], tones?: string): SeedOptions {
+		// what the list shows is what is read, picked or not
+		const at = readAt[name] ?? channels[0];
 		const beside = tones ? { tones } : {};
-		if (!at || channels.length < 2) return beside;
-		return { ...beside, ...(byRecord ? { record: Math.max(0, channels.indexOf(at)) } : { channel: at }) };
+		if (!at || !by || new Set(channels).size < 2) return beside;
+		return { ...beside, ...(by === 'record' ? { record: Math.max(0, channels.indexOf(at)) } : { channel: at }) };
 	}
+
+	let bar = $state<HTMLElement | null>(null);
+	/** What a press put away leaves the keyboard on: what came in its place, else the button that opened the list. */
+	async function settle() {
+		await tick();
+		const at = document.activeElement;
+		if (at && at !== document.body && at.isConnected) return;
+		// what came is read before it is answered: the keyboard goes to its top, not to a control past it
+		const came = bar?.querySelector<HTMLElement>('.pending');
+		if (came) {
+			came.focus({ preventScroll: true });
+			await afterLayout(() => showTop(came));
+			return;
+		}
+		const next = bar?.querySelector<HTMLElement>(`[data-testid="setup-${open === 'run' ? 'open-run' : open === 'setup' ? 'open' : (open ?? 'seed')}"]`);
+		next?.focus();
+	}
+	async function pick(name: string, options?: SeedOptions) {
+		await files.chooseSeed(name, options);
+		await settle();
+	}
+	async function take() {
+		if (files.seedPending && files.untyped.length) {
+			await files.takeSeed();
+			bar?.querySelector<HTMLElement>('[data-testid="setup-seed-typed"][aria-invalid="true"]')?.focus();
+			return;
+		}
+		if (await files.takeSeed()) open = null;
+		await settle();
+	}
+	async function applyTable() {
+		await files.applySeedTable();
+		await settle();
+	}
+	async function putAway() {
+		await files.cancel();
+		await settle();
+	}
+	/** Stop waiting for the seed this screen was opened for, or for the one just picked. */
+	function stopWaiting() {
+		if (wanted) app.testFrom.take(module);
+		files.stopReading();
+	}
+
+	// in one column this bar stands under the whole setup, where nobody would look for what was just asked for
+	const toBar = () => bar?.scrollIntoView({ block: 'start' });
+	// opened from an issued specification: its seed is read as soon as the draft can take one
+	const wanted = $derived(app.testFrom?.wanted?.module === module ? app.testFrom.wanted.name : null);
+	$effect(() => {
+		if (!wanted || !files.seedable) return;
+		open = 'seed';
+		if (files.openBlocked) return;
+		untrack(() => {
+			const name = app.testFrom.take(module);
+			// the seed asked for first: the list of all there are takes far longer, and does not decide it
+			if (name)
+				void pick(name)
+					.then(() => afterLayout(toBar))
+					.then(() => files.refreshSeeds());
+		});
+	});
+	$effect(() => {
+		if (wanted) void afterLayout(toBar);
+	});
+	$effect(() => files.host.awaitSeed?.(wanted ? `The seed of "${wanted}" is awaited. Take it, or cancel it, before a run.` : files.awaiting));
+	const seat = $derived(app.acquire.session?.controller ?? null);
+	const canClaim = $derived(app.acquire.connected && !app.acquire.isController && !seat?.present);
 
 	// Simulate: the specification flagged on the project tree seeds this screen once for each
 	// flagging, its protective numbers taken as it gives them (a simulation has nothing to protect)
@@ -90,12 +164,39 @@
 	const service = $derived(files.serviceWords);
 	const seedPending = $derived(files.seedPending);
 	const untyped = $derived(files.untyped);
+	const tablePending = $derived(files.tablePending);
+	const offered = $derived(files.seedList);
 </script>
 
-<section class="aq-panel sfb" aria-label="Setup file" data-testid="setup-file-{module}">
+{#snippet blocked(why: string)}
+	<p class="aq-small" role="status">{why}</p>
+	{#if canClaim}<button class="btn sm" data-testid="setup-claim" onclick={() => app.acquire.claim()} disabled={app.acquire.busy === 'Take Control'}>Take Control</button>{/if}
+{/snippet}
+
+{#snippet offers(title: string, list: SeedOffer[])}
+	{#if list.length}
+		<h4>{title}</h4>
+		<ul>
+			{#each list as o (o.name)}
+				<li>
+					<button class="btn link name" data-testid="setup-seed-item" disabled={files.busy !== null} onclick={() => pick(o.name, seedOptions(o.name, o.channels, o.tones))}>{o.name}</button>
+					<span class="aq-small">{offerLine(o, files.issuedNames.size > 0).text}</span>
+					{#if by && new Set(o.channels).size > 1}
+						<label class="aq-small">{by === 'record' ? 'Record' : 'Channel'}
+							<select class="field" data-testid="setup-seed-at" value={readAt[o.name] ?? o.channels[0]} onchange={(e) => (readAt = { ...readAt, [o.name]: (e.currentTarget as HTMLSelectElement).value })}>
+								{#each new Set(o.channels) as ch, i (i)}<option value={ch}>{ch}</option>{/each}
+							</select>
+						</label>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+{/snippet}
+
+<section class="aq-panel sfb" bind:this={bar} aria-label="Setup file" data-testid="setup-file-{module}">
 	<div class="line">
 		<span class="origin" data-testid="setup-origin" data-kind={origin.origin.kind} data-edited={origin.edited}>{files.originWords}</span>
-		<span class="aq-spacer"></span>
 		<button class="btn" data-testid="setup-save" aria-expanded={open === 'save'} aria-disabled={!!saveWhy} title={saveWhy ?? 'Save this setup into the open project'} onclick={() => show('save')}>Save Setup</button>
 		<button class="btn" data-testid="setup-open" aria-expanded={open === 'setup'} aria-disabled={!!openWhy} title={openWhy ?? 'Open a setup saved in the project'} onclick={() => show('setup')}>Open Setup</button>
 		<button class="btn" data-testid="setup-open-run" aria-expanded={open === 'run'} aria-disabled={!!openWhy} title={openWhy ?? "Open the setup a run in the project ran with"} onclick={() => show('run')}>Open Setup From Run</button>
@@ -104,27 +205,35 @@
 		{/if}
 	</div>
 
-	{#if open === 'seed'}
+	<!-- while one is asked about, the list it was picked from is not in its way -->
+	{#if open === 'seed' && !tablePending && !seedPending && !files.reading}
 		<div class="form" data-testid="setup-seed-list">
 			{#if openWhy}
-				<p class="aq-small" role="status">{openWhy}</p>
+				{#if wanted}<p>The seed of "{wanted}" is read as soon as this setup can take it. <button class="btn sm" data-testid="setup-seed-stop" onclick={stopWaiting}>Cancel</button></p>{/if}
+				{@render blocked(openWhy)}
+			{:else if files.seedOffers === null}
+				<WaitLine what="Reading what the project holds" onstop={() => (open = null)} />
 			{:else}
-				{#if (files.seedOffers ?? []).length === 0}<p class="aq-small">The project holds no object that can fill this setup.</p>{/if}
-				<ul>
-					{#each files.seedOffers ?? [] as o (o.name)}
-						<li>
-							<button class="btn link" data-testid="setup-seed-item" disabled={files.busy !== null} onclick={() => files.chooseSeed(o.name, seedOptions(o.name, o.channels, o.tones))}>{o.name}</button>
-							<span class="aq-small">{o.holds}; fills {o.fills}{o.tones ? `, with the tones of "${o.tones}"` : ''}</span>
-							{#if o.channels.length > 1}
-								<label class="aq-small">{byRecord ? 'Record' : 'Channel'}
-									<select class="field" data-testid="setup-seed-at" value={readAt[o.name] ?? o.channels[0]} onchange={(e) => (readAt = { ...readAt, [o.name]: (e.currentTarget as HTMLSelectElement).value })}>
-										{#each o.channels as ch, i (i)}<option value={ch}>{ch}</option>{/each}
-									</select>
-								</label>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+				{#if !offered.issued.length && !offered.others.length}<p class="aq-small">The project holds no object that can fill this setup.</p>{/if}
+				{@render offers('Issued Specifications', offered.issued)}
+				{@render offers(offered.issued.length ? 'Other Objects That Fit, Not Issued' : 'Objects That Fit', offered.others)}
+				{#if offered.not.length}
+					<details class="nothere" open={!offered.issued.length && !offered.others.length} data-testid="setup-seed-not">
+						<summary>Not for This Test ({offered.not.length})</summary>
+						<ul>
+							{#each offered.not as n (n.name)}
+								<li>
+									<strong class="name">{n.name}</strong>
+									<span class="aq-small">{n.why}.</span>
+									{#each n.modules as m (m)}
+										{@const why = app.testFrom.whyNot(m)}
+										<button class="btn sm" data-testid="setup-seed-elsewhere" aria-disabled={!!why} title={why ?? `Open ${MODULE_TITLES[m]} with this specification ready to take`} onclick={() => app.testFrom.open(n.name, m)}>Open {MODULE_TITLES[m]} With This</button>
+									{/each}
+								</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -150,14 +259,14 @@
 	{#if open === 'setup' || open === 'run'}
 		<div class="form" data-testid="setup-open-list">
 			{#if openWhy}
-				<p class="aq-small" role="status">{openWhy}</p>
+				{@render blocked(openWhy)}
 			{:else if open === 'setup'}
 				{#if files.setups.length === 0}<p class="aq-small">The project holds no saved setup.</p>{/if}
 				<ul>
 					{#each files.setups as s (s.name)}
 						<li>
-							<button class="btn link" data-testid="setup-open-item" disabled={files.busy !== null} onclick={() => files.openSaved(s.name)}>{s.name}</button>
-							<span class="aq-small">{s.module === module ? s.holds : `for ${MODULE_TITLES[s.module] ?? s.module}`}</span>
+							<button class="btn link name" data-testid="setup-open-item" disabled={files.busy !== null} onclick={() => files.openSaved(s.name)}>{s.name}</button>
+							<span class="aq-small">{savedWords(s, module)}</span>
 						</li>
 					{/each}
 				</ul>
@@ -166,7 +275,7 @@
 				<ul>
 					{#each files.runs as r (r.name)}
 						<li>
-							<button class="btn link" data-testid="setup-open-run-item" disabled={files.busy !== null} onclick={() => files.openRun(r.name)}>Run {r.run_id || r.run_uid}</button>
+							<button class="btn link name" data-testid="setup-open-run-item" disabled={files.busy !== null} onclick={() => files.openRun(r.name)}>Run {r.run_id || r.run_uid}</button>
 							<span class="aq-small">{r.title || r.name}, {r.module === module ? (r.outcome || 'did not end cleanly') : `a ${r.module} run`}{r.source ? `, ${r.source}` : ''}</span>
 						</li>
 					{/each}
@@ -176,11 +285,11 @@
 	{/if}
 
 	{#if files.refused}
-		<p class="msg refused" role="alert" data-testid="setup-refused"><strong>Not opened.</strong> {files.refused}</p>
+		<p class="msg refused" role="alert" data-testid="setup-refused"><strong>{open === 'seed' ? 'Not seeded.' : 'Not opened.'}</strong> {files.refused}</p>
 	{/if}
 
 	{#if pending}
-		<div class="msg pending" role="alert" data-testid="setup-pending">
+		<div class="msg pending" role="alert" tabindex="-1" data-testid="setup-pending">
 			<p><strong>Check before opening "{pending.name}".</strong> Nothing has changed yet.</p>
 			{#if pending.vetting.table.length}
 				<p>It was made with a different channel table:</p>
@@ -196,45 +305,21 @@
 					{#if pending.vetting.config.length > SHOWN}<li>and {pending.vetting.config.length - SHOWN} more</li>{/if}
 				</ul>
 			{/if}
-			<button class="btn primary" data-testid="setup-pending-open" onclick={() => files.confirm()}>Open Into the Draft Anyway</button>
-			<button class="btn" data-testid="setup-pending-cancel" onclick={() => files.cancel()}>Cancel</button>
+			<div class="actions">
+				<button class="btn primary" data-testid="setup-pending-open" onclick={() => files.confirm()}>Open Into the Draft Anyway</button>
+				<button class="btn" data-testid="setup-pending-cancel" onclick={() => files.cancel()}>Cancel</button>
+			</div>
 		</div>
 	{/if}
 
-	{#if seedPending}
-		<div class="msg pending" role="alert" data-testid="setup-seed-pending">
-			<p><strong>Check before seeding from "{seedPending.name}".</strong> Nothing has changed yet.</p>
-			{#if seedPending.vetting.changes.length}
-				<p>The seed changes:</p>
-				<ul data-testid="setup-seed-changes">
-					{#each seedPending.vetting.changes.slice(0, SHOWN) as line, i (i)}<li>{line}</li>{/each}
-					{#if seedPending.vetting.changes.length > SHOWN}<li>and {seedPending.vetting.changes.length - SHOWN} more</li>{/if}
-				</ul>
-			{:else}
-				<p>The draft already holds what it gives.</p>
-			{/if}
-			{#if seedPending.vetting.lost.length}
-				<p>This screen cannot hold it exactly:</p>
-				<ul data-testid="setup-seed-lost">{#each seedPending.vetting.lost.slice(0, SHOWN) as line, i (i)}<li>{line}</li>{/each}</ul>
-			{/if}
-			{#each seedPending.answer.notes as line, i (i)}<p class="aq-small">{line}</p>{/each}
-			{#if seedPending.answer.protective.length}
-				<p>It gives protective numbers. Type each one as it is given to take it:</p>
-				{#each seedPending.answer.protective as n (n.path)}
-					<label class="typed">
-						<span>{n.words}: <strong>{typedForm(n.value)}</strong></span>
-						<input class="field" data-testid="setup-seed-typed" aria-invalid={untyped.includes(n.path)} bind:value={seedPending.typed[n.path]} />
-						<span class="aq-small">{untyped.includes(n.path) ? 'Not typed yet' : 'Typed'}</span>
-					</label>
-				{/each}
-			{/if}
-			<button class="btn primary" data-testid="setup-seed-take" aria-disabled={untyped.length > 0 || files.busy !== null} title={untyped.length ? 'Type each protective number first' : 'Put the seed into the draft'} onclick={() => files.takeSeed()}>Take Into the Draft</button>
-			<button class="btn" data-testid="setup-seed-cancel" onclick={() => files.cancel()}>Cancel</button>
-		</div>
+	{#if files.reading}<WaitLine what={`Reading "${files.reading}"`} onstop={stopWaiting} />{/if}
+
+	{#if tablePending || seedPending}
+		<SeedPanel table={tablePending} seed={seedPending} held={files.tableHeld} {untyped} busy={files.busy !== null} onapply={applyTable} ontake={take} oncancel={putAway} onlines={(name, options) => pick(name, options)} />
 	{/if}
 
-	{#if files.note}
-		<p class="msg {files.note.tone}" role="status" data-testid="setup-note">{files.note.text}</p>
+	{#if files.said}
+		<p class="msg {files.said.tone}" role="status" data-testid="setup-note">{files.said.text}</p>
 	{/if}
 
 	{#if service.length}
@@ -258,6 +343,7 @@
 		flex-wrap: wrap;
 	}
 	.origin {
+		margin-right: auto;
 		font-weight: 600;
 	}
 	.form {
@@ -275,26 +361,71 @@
 		list-style: none;
 		padding-left: 0;
 		width: 100%;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	/* the whole name of an object, on as many lines as it takes: two may differ in their last words */
+	.name {
+		max-width: 100%;
+		height: auto;
+		white-space: normal;
+		text-align: left;
+		overflow-wrap: anywhere;
+	}
+	.form h4 {
+		width: 100%;
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-2);
+	}
+	.nothere {
+		width: 100%;
+	}
+	.nothere summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+	}
+	.nothere li {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 3px;
+		margin-top: 6px;
 	}
 	.form label {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
 	}
-	.typed {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		margin: 0 0 4px;
-	}
 	.form .notes {
 		flex: 1 1 240px;
 	}
 	.msg {
+		overflow-wrap: anywhere;
 		margin: 0;
 		padding: 6px 8px;
 		border-left: 3px solid var(--border, #888);
+	}
+	.msg.pending {
+		scroll-margin-top: var(--sp-4);
+		padding-bottom: 0;
+	}
+	.msg.pending:focus {
+		outline: none;
+	}
+	/* what answers it stays on the edge of what scrolls round it while it is read */
+	.actions {
+		position: sticky;
+		bottom: calc(-1 * var(--foot, 0px));
+		z-index: 1;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 6px -8px 0;
+		padding: 8px;
+		background: var(--bg-1);
+		border-top: 1px solid var(--border, #888);
 	}
 	.msg p {
 		margin: 0 0 4px;

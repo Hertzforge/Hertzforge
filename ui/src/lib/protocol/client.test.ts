@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ARM_REQUEST_TIMEOUT_MS, RequestError, ServiceClient, WORKING_INTERVALS, WORKING_TOPIC, requestTimeoutFor, type SocketLike } from './client.svelte';
 import { createAnalysisServer } from './mock/analysis';
 import { createControlServer } from './mock/control';
@@ -287,5 +287,33 @@ describe('mock control service events', () => {
 		await until(() => events.at(-1)?.state === 'stopped');
 		expect(await c.request('sim.state')).toEqual({ state: 'stopped', run_id });
 		c.close();
+	});
+});
+
+describe('a client nobody looks at', () => {
+	it('does not ask again for a service that does not answer until it is looked at', () => {
+		vi.useFakeTimers();
+		try {
+			let made = 0;
+			const c = new ServiceClient({
+				service: 'control',
+				url: 'ws://t/',
+				socketFactory: () => {
+					made++;
+					throw new Error('refused');
+				}
+			});
+			c.connect();
+			c.rest(true);
+			vi.advanceTimersByTime(60_000);
+			expect(made).toBe(1);
+			c.rest(false);
+			expect(made).toBe(2);
+			vi.advanceTimersByTime(60_000);
+			expect(made).toBeGreaterThan(4);
+			c.close();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

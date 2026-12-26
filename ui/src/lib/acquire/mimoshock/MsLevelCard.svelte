@@ -9,15 +9,18 @@
 	import type { MimoShockPulseRow, MimoShockState } from '$lib/protocol/mimoShock';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
+	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { clock, db } from '../words';
-	import { abortLineOf, endWords, ladderRungs, lastPulseWords, msLevelStatus, msOutcomeTone, MS_OUTCOME_WORDS, rungWord, signedDb, stepNoteWords, VERDICT_WORDS } from './msWords';
+	import { abortLineOf, driveNeeds, endWords, floorNote, ladderRungs, lastPulseWords, msLevelStatus, msOutcomeTone, MS_OUTCOME_WORDS, rungWord, signedDb, stepNoteWords, VERDICT_WORDS } from './msWords';
 
 	interface Props {
 		status: MimoShockState | null;
 		rows: MimoShockPulseRow[];
+		/** The table's names beside the channels' numbers. */
+		names?: ChannelNames;
 		compact?: boolean;
 	}
-	let { status, rows, compact = false }: Props = $props();
+	let { status, rows, names = NUMBERS, compact = false }: Props = $props();
 
 	const st = $derived(msLevelStatus(status));
 	const last = $derived(rows.at(-1) ?? status?.last_pulse ?? null);
@@ -48,7 +51,7 @@
 	{#if end}
 		<div class="end {msOutcomeTone(end.outcome)}" role={msOutcomeTone(end.outcome) === 'fail' ? 'alert' : 'status'} data-testid="ms-end" data-reason={end.reason ?? ''} data-line={line ?? ''}>
 			<p class="head"><StatusMark status={msOutcomeTone(end.outcome)} word={false} /><strong>{MS_OUTCOME_WORDS[end.outcome]}</strong></p>
-			<p class="why" data-testid="ms-end-words">{endWords(end)}</p>
+			<p class="why" data-testid="ms-end-words">{names.said(endWords(end))}</p>
 			{#if line}<p class="aq-small" data-testid="ms-end-line">Abort line: {line === 'scaled' ? 'scaled to the level played' : 'absolute, at full level'}.</p>{/if}
 		</div>
 	{/if}
@@ -76,11 +79,11 @@
 		<div class="floors" data-testid="ms-floors">
 			<h3>Reachable Before the First Pulse</h3>
 			<table class="aq-table">
-				<thead><tr><th>Control</th><th class="num">Reachable</th><th class="num">Floor</th><th>Within tolerance</th>{#if review.controls.some((c) => c.predicted_peak_ratio !== null)}<th class="num">First peak</th>{/if}</tr></thead>
+				<thead><tr><th>Control</th><th class="num">Target energy the drives can make</th><th class="num">Error of the best response</th><th>Inside tolerance</th>{#if review.controls.some((c) => c.predicted_peak_ratio !== null)}<th class="num">First peak</th>{/if}</tr></thead>
 				<tbody>
 					{#each review.controls as c (c.channel)}
 						<tr data-testid="ms-floor-{c.channel}" data-ok={c.reachable_ok}>
-							<td>{c.channel}</td>
+							<td>{names.of(c.channel)}</td>
 							<td class="num">{formatNumber(c.reachable * 100, 4)}%</td>
 							<td class="num">{signedDb(c.floor_db)}</td>
 							<td><StatusMark status={c.reachable_ok ? 'pass' : 'fail'} word={false} /> {c.reachable_ok ? 'Yes' : 'No'}</td>
@@ -89,6 +92,8 @@
 					{/each}
 				</tbody>
 			</table>
+			{#if floorNote(review)}<p class="aq-small">{floorNote(review)}</p>{/if}
+			{#each driveNeeds(review) as need, i (i)}<p class="aq-small" role="status" data-testid="ms-drive-need"><StatusMark status="warn" word={false} /> {names.said(need)}</p>{/each}
 		</div>
 	{/if}
 

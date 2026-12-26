@@ -25,10 +25,11 @@
 	 */
 	import { tick, untrack } from 'svelte';
 	import type { TableEdit, TableView } from '$lib/protocol/types';
+	import CellText from './CellText.svelte';
 	import Self from './TablePane.svelte';
 	import { mark, marked, markedRow } from './marks.svelte';
 	import { markedBy } from './pick';
-	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, rideMark, riding, spanned, tableHtml, tableText, toggled, type Block } from './table';
+	import { amount, blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, rideMark, riding, spanned, tableHtml, tableText, toggled, type Block, stacks } from './table';
 
 	interface Props {
 		view: TableView;
@@ -45,9 +46,13 @@
 		onrowpick?: (id: string, more?: Record<string, unknown>) => void;
 		/** Drawn whole, as a report page shows it: every row, no scrolling, each row one line of text. */
 		whole?: boolean;
+		/** Every row and every word shown with no scrolling: cells wrap, and a table with more columns than fit has each row as a block, its headings beside its cells. */
+		uncut?: boolean;
+		/** Every cell shown whole in the width there is: words wrap, and a list in a cell is drawn as one. */
+		fit?: boolean;
 	}
 
-	let { view, showTitle = true, onedit, onremove, onrows, onnested, onrowpick, whole = false }: Props = $props();
+	let { view, showTitle = true, onedit, onremove, onrows, onnested, onrowpick, whole = false, uncut = false, fit = false }: Props = $props();
 	/** The rows opened onto their own tables (`view.nested`), from 0: those the view opens to start with, then as they are clicked. */
 	let opened = $state(openedAtFirst(untrack(() => view.open)));
 	let copied = $state(false);
@@ -81,7 +86,37 @@
 		return all;
 	});
 	const blank = $derived(view.columns.map(() => ''));
-	const long = $derived(!whole && count > DRAWN_FROM);
+	const HASH = /\b[0-9a-f]{64}\b/;
+	const long = $derived(!whole && !uncut && count > DRAWN_FROM);
+	let width = $state(0);
+	/** The width the table's longest words ask for, where that is more than there is. */
+	let need = $state(0);
+	/** Each row a block of its own: more columns than wrap legibly, or too little room for the few there are. */
+	const blocks = $derived(uncut && (view.columns.length > 8 || (width > 0 && width < Math.max(need, 90 * view.columns.length))));
+	let table = $state<HTMLTableElement | null>(null);
+	$effect(() => {
+		void view;
+		need = 0;
+	});
+	$effect(() => {
+		void view;
+		if (uncut && !blocks && table && width > 0 && table.offsetWidth > width + 1) need = table.offsetWidth;
+	});
+	/** A long table's rows are one line each, and a typed one's cells are what is typed. */
+	const fits = $derived(fit && !uncut && !view.edit && !whole && !long);
+	/** The width the pane has, and the width the columns took where that was more. */
+	let paneWidth = $state(0);
+	let needs = $state(0);
+	/** Columns of words that do not stand side by side here: each row is stacked, a line for each heading. */
+	const stacked = $derived(fits && !view.nested && !view.select && !view.marks && stacks(view.columns.length, view.rows, paneWidth, needs));
+	$effect(() => {
+		void view.rows;
+		needs = 0;
+	});
+	$effect(() => {
+		void [paneWidth, view.rows, needs];
+		if (fits && grid && grid.scrollWidth > grid.clientWidth + 1) needs = grid.scrollWidth;
+	});
 	const span = $derived(drawnRows(count, scrollTop, viewHeight, rowHeight));
 	const drawn = $derived(long ? Array.from(known.slice(span.first, span.last), (row) => row ?? blank) : known);
 	function scrolled() {
@@ -499,7 +534,7 @@
 
 <svelte:window onpointermove={moved} onpointerup={released} />
 
-<section class="table" data-testid="view-table" aria-label={view.title}>
+<section class="table" data-testid="view-table" aria-label={view.title} bind:clientWidth={paneWidth}>
 	<header>
 		{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
 		<button class="btn ghost sm" data-testid="table-copy" onclick={copy} title="Copy the table as tab-separated text">
@@ -515,10 +550,21 @@
 			{/if}
 		</div>
 	{/if}
+	{#if stacked}
+		<ol class="stacked" data-testid="table-stacked">
+			{#each view.rows as row, r (r)}
+				<li>
+					<dl>
+						{#each view.columns as column, i (i)}<div class="line"><dt>{column}</dt><dd>{#if row[i]}<CellText text={row[i]} />{:else}<span aria-label="nothing" role="img">-</span>{/if}</dd></div>{/each}
+					</dl>
+				</li>
+			{/each}
+		</ol>
+	{:else}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="scroll" class:long class:whole class:typed={!!view.edit} bind:this={grid} onscroll={scrolled} tabindex={onedit && view.edit ? 0 : undefined} role={onedit && view.edit ? 'grid' : undefined}
+	<div class="scroll" class:long class:whole class:uncut class:stacked={blocks} class:fits bind:clientWidth={width} class:typed={!!view.edit} bind:this={grid} onscroll={scrolled} tabindex={onedit && view.edit ? 0 : undefined} role={onedit && view.edit ? 'grid' : undefined}
 		aria-label={onedit && view.edit ? `${view.title}, editable` : undefined} onkeydown={gridKey} onpaste={paste} data-testid="table-grid">
-		<table>
+		<table bind:this={table}>
 			<thead>
 				<tr>
 					{#each view.columns as c, i (i)}<th scope="col">{c}</th>{/each}
@@ -537,7 +583,7 @@
 									{#if kindOf(i) === 'choice' && choicesOf(i)}
 										<select bind:value={draft} class="cell" aria-label="{view.columns[i]}, row {r + 1}" onchange={() => commit()} onkeydown={editKey} onblur={() => commit()} data-testid="table-cell-select">
 											{#if !choicesOf(i)?.includes(draft)}<option value={draft}>{draft || '(blank)'}</option>{/if}
-											{#each choicesOf(i) ?? [] as choice (choice)}<option value={choice}>{choice}</option>{/each}
+											{#each choicesOf(i) ?? [] as choice, k (k)}<option value={choice}>{choice}</option>{/each}
 										</select>
 									{:else if kindOf(i) === 'date'}
 										<input bind:this={field} bind:value={draft} type="date" class="cell mono" aria-label="{view.columns[i]}, row {r + 1}" onkeydown={editKey} onblur={() => commit()} data-testid="table-cell-input" />
@@ -546,13 +592,13 @@
 											onkeydown={editKey} onblur={() => commit()} data-testid="table-cell-input" />
 										{#if choicesOf(i)}
 											<datalist id="table-cell-choices">
-												{#each choicesOf(i) ?? [] as choice (choice)}<option value={choice}></option>{/each}
+												{#each choicesOf(i) ?? [] as choice, k (k)}<option value={choice}></option>{/each}
 											</datalist>
 										{/if}
 									{/if}
 								</td>
 							{:else}
-								<td data-r={r} data-c={i} class:num={numeric(cell)} class:editable={editable(i)}
+								<td data-r={r} data-c={i} data-label={blocks ? view.columns[i] : undefined} class:num={numeric(cell)} class:amount={amount(cell)} class:hash={uncut && HASH.test(cell)} class:editable={editable(i)}
 									class:picked={picks && inside(block, r, i)} class:filling={inside(fillBlock, r, i) && !inside(block, r, i)}
 									onpointerdown={(e) => picks && down(e, r, i)} ondblclick={() => kindOf(i) !== 'flag' && open(r, i)}>
 									{#if opens}
@@ -563,7 +609,7 @@
 										<input type="checkbox" class="flag" checked={flagOn(cell)} aria-label="{view.columns[i]}, row {r + 1}" disabled={saving} onclick={(e) => { e.preventDefault(); void toggleFlag(r, i); }} data-testid="table-cell-flag" />
 									{:else}
 										{@const swatch = view.edit?.swatches?.[keys[i] ?? '']?.[cell]}
-										{#if swatch}<span class="swatch" style:background={swatch} aria-hidden="true" data-testid="table-cell-swatch"></span>{/if}{cell}
+										{#if swatch}<span class="swatch" style:background={swatch} aria-hidden="true" data-testid="table-cell-swatch"></span>{/if}{#if fits}<CellText text={cell} />{:else}{cell}{/if}
 									{/if}
 									{#if onedit && view.edit && block && r === block.r1 && i === block.c1 && !saving}
 										<span class="handle" role="presentation" title="Drag to fill; double-click to fill down" onpointerdown={grabHandle} ondblclick={fillDown} data-testid="table-fill-handle"></span>
@@ -586,6 +632,7 @@
 		</table>
 		{#if count === 0}<p class="empty">No rows.</p>{/if}
 	</div>
+	{/if}
 	{#if saving}<p class="note" role="status">Saving.</p>{/if}
 	{#if refusal}<p class="refusal" role="alert" data-testid="table-refusal">{refusal}</p>{/if}
 </section>
@@ -659,6 +706,126 @@
 		white-space: nowrap;
 	}
 
+	.uncut {
+		position: relative;
+		max-height: none;
+		overflow: visible;
+		container-type: inline-size;
+	}
+
+	.uncut th,
+	.uncut td,
+	.uncut td.num {
+		position: static;
+		white-space: normal;
+		overflow-wrap: break-word;
+		user-select: text;
+	}
+
+	/* a hash is read a character at a time, and runs over as many lines as it needs */
+	.uncut td.hash {
+		font-family: var(--font-mono);
+		overflow-wrap: anywhere;
+	}
+
+	/* the headings are read beside each cell; the row of them stays for a screen reader */
+	.stacked thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.stacked table,
+	.stacked tbody {
+		display: block;
+	}
+
+	.stacked tr {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+		padding: var(--sp-2) 0;
+		border-bottom: 1px solid var(--line-2);
+	}
+
+	.stacked tr:last-child {
+		border-bottom: 0;
+	}
+
+	.stacked td,
+	.stacked td.num {
+		display: grid;
+		grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr);
+		gap: var(--sp-2);
+		padding: 3px var(--sp-3);
+		border-bottom: 0;
+		text-align: left;
+		overflow-wrap: anywhere;
+	}
+
+	/* too narrow for two columns of words: the heading goes above its cell */
+	@container (max-width: 280px) {
+		.stacked td,
+		.stacked td.num {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0;
+		}
+	}
+
+	.stacked td::before {
+		content: attr(data-label);
+		color: var(--text-2);
+	}
+
+	ol.stacked {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+		margin: 0;
+		padding: 0;
+		font-size: var(--text-sm);
+		list-style: none;
+	}
+
+	.stacked li {
+		padding: var(--sp-2) var(--sp-3);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-md);
+	}
+
+	.stacked dl {
+		margin: 0;
+	}
+
+	.stacked .line {
+		display: grid;
+		grid-template-columns: minmax(110px, 190px) minmax(0, 1fr);
+		gap: var(--sp-3);
+		padding: 2px 0;
+	}
+
+	.stacked dt {
+		color: var(--text-2);
+	}
+
+	.stacked dd {
+		margin: 0;
+		color: var(--text-1);
+		overflow-wrap: break-word;
+	}
+
+	/* a table that fits its width: words wrap between words, headings too */
+	.fits th {
+		white-space: normal;
+		vertical-align: bottom;
+	}
+
+	.fits td {
+		overflow-wrap: break-word;
+		vertical-align: top;
+	}
+
 	.spacer td {
 		padding: 0;
 		border: 0;
@@ -667,6 +834,10 @@
 	td.num {
 		text-align: right;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	td.amount {
 		white-space: nowrap;
 	}
 
