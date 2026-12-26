@@ -6,7 +6,6 @@
 use crate::series::runner::ModelReport;
 use crate::series::{Outcome, Tailored};
 use crate::series_record::read_json;
-use hertzforge_article_model::ledger::Verdict;
 use hertzforge_article_model::ArticleModel;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -99,6 +98,7 @@ impl SeriesParts for Prepared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hertzforge_article_model::ledger::Verdict;
 
     /// Told nothing of it, the report of a series said that the model had no closing check.
     #[test]

@@ -260,8 +260,8 @@ parameters, as a sequence does. No article has a test that nobody could count. W
 the reason (`to_sign.would_stop`), and the signature is refused `would_stop` until it is put right: in the
 setup, and the series built and loaded again, or in the channel table, which is judged again as it is
 edited; while there is something, the service looks again every 5 seconds, so a hold answered or an analysis
-service that is back clears it. A hold is answered on the MIMO Random screen: load the model there, start,
-and acknowledge the check with your name. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
+service that is back clears it. A hold is answered on the MIMO Random screen: load the model there in the
+mode Step, start, and acknowledge the check with your name; a run in Compare plays no check and leaves the hold open. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
 a gauge the model does not know is judged at the second signature, when the choice is made.
 
 What only a measurement can tell is said on the sheet (`later`): whether the article still answers as its

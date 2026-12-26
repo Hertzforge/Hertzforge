@@ -300,7 +300,8 @@ fn open_hold(why: &str) -> (String, String) {
         "open_hold".to_owned(),
         format!(
             "An earlier hold still waits for a person: {why}. Answer it on the MIMO Random screen: \
-             load the model there, start, and acknowledge the check with your name.",
+             load the model there in the mode Step, start, and acknowledge the check with your \
+             name. A run in Compare plays no check and leaves the hold open.",
         ),
     )
 }

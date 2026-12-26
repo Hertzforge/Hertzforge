@@ -1079,6 +1079,9 @@ async fn a_trip_in_a_series_check_burst_leaves_a_hold_the_next_series_meets() {
     let s = b.load(&mut c).await;
     let ahead = &s["to_sign"]["would_stop"];
     assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
+    // Compare is the mode the screen comes up in, and it answers no hold.
+    let words = ahead[0]["message"].as_str().unwrap();
+    assert!(words.contains("in the mode Step"), "{words}");
     let sign = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
     let e = c.refused("series.sign", sign).await;
     assert_eq!(e["reason"], "would_stop", "{e}");
