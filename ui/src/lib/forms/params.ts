@@ -442,10 +442,12 @@ export function rescaled(params: ParamDescriptor[], values: ParamValues, ratio: 
 	return out;
 }
 
-/** The choices a form cannot be sent without that nobody has made yet, in words; null where there are none. */
-export function waitsFor(params: ParamDescriptor[], values: ParamValues): string | null {
-	const open = params.filter((p) => p.type === 'enum' && p.default === undefined && !p.optional && (!p.options_from || optionsFor(p).length > 0) && !optionsFor(p).some((o) => o.value === values[p.name]));
-	return open.length ? `Still to choose: ${open.map((p) => `"${p.label.replace(/ \(.*\)$/, '')}"`).join('; ')}.` : null;
+/** What a form cannot be sent without and does not hold yet, in words: a choice nobody has made, and a field of `required` left blank; null where there is none. */
+export function waitsFor(params: ParamDescriptor[], values: ParamValues, required: string[] = []): string | null {
+	const unmade = (p: ParamDescriptor) => (required.includes(p.name) || (p.default === undefined && !p.optional)) && (!p.options_from || optionsFor(p).length > 0) && !optionsFor(p).some((o) => o.value === values[p.name]);
+	const blank = (p: ParamDescriptor) => required.includes(p.name) && (holdsNothing(values[p.name]) || String(values[p.name]).trim() === '');
+	const open = params.filter((p) => (p.type === 'enum' ? unmade(p) : blank(p)));
+	return open.length ? `Still needed: ${open.map((p) => `"${p.label.replace(/ \(.*\)$/, '')}"`).join('; ')}.` : null;
 }
 
 /** Keep values that are still valid after the descriptor or the project's objects change; reset the rest. */

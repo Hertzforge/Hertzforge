@@ -423,16 +423,24 @@ describe('a needed choice of fixed values with no default', () => {
 		expect(reconcile([signs], { two_people: 'required' })).toEqual({ two_people: 'required' });
 	});
 	it('is named as what the form waits for, until one is chosen', () => {
-		expect(waitsFor([signs, { ...signs, name: 'how', default: 'required' }], { two_people: '', how: 'required' })).toBe('Still to choose: "Who signs".');
+		expect(waitsFor([signs, { ...signs, name: 'how', default: 'required' }], { two_people: '', how: 'required' })).toBe('Still needed: "Who signs".');
 		expect(waitsFor([signs], { two_people: 'required' })).toBeNull();
 	});
 	it('names an object nobody has picked with them, and not a list that holds none', () => {
 		const data: ParamDescriptor = { name: 'source', label: 'Source', type: 'enum', options_from: 'objects:psd' };
 		const [some] = withObjects([data], [{ name: 'A', kind: 'psd', groups: [] }]);
-		expect(waitsFor([some, signs], { source: '', two_people: '' })).toBe('Still to choose: "Source"; "Who signs".');
+		expect(waitsFor([some, signs], { source: '', two_people: '' })).toBe('Still needed: "Source"; "Who signs".');
 		expect(waitsFor([some], { source: 'A' })).toBeNull();
 		const [none] = withObjects([data], []);
 		expect(waitsFor([none], { source: '' })).toBeNull();
+	});
+	it('names every field that is needed and blank with them, in the order of the form', () => {
+		const name = { name: 'name', label: 'Name', type: 'string' } as ParamDescriptor;
+		const mass = { name: 'mass', label: 'Mass (kg)', type: 'number' } as ParamDescriptor;
+		const note = { name: 'note', label: 'Note', type: 'string', optional: true } as ParamDescriptor;
+		const all = [name, signs, mass, note];
+		expect(waitsFor(all, { name: ' ', two_people: '', mass: NaN, note: '' }, ['name', 'two_people', 'mass'])).toBe('Still needed: "Name"; "Who signs"; "Mass".');
+		expect(waitsFor(all, { name: 'A', two_people: 'required', mass: 0, note: '' }, ['name', 'two_people', 'mass'])).toBeNull();
 	});
 	it('leaves a list of the project\'s objects on the first of them', () => {
 		const [data] = withObjects([{ name: 'source', label: 'Data', type: 'enum', options_from: 'objects:psd' }], [{ name: 'A', kind: 'psd', groups: [] }]);

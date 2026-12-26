@@ -347,9 +347,9 @@ class AnalyzeState {
 		return { ...this.problems, ...validateAll(this.paramsOf(op), this.currentValues) };
 	}
 
-	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	/** What the form cannot be sent without and does not hold yet, in words. */
 	get waiting(): string | null {
-		return waitsFor(this.formParams, this.currentValues);
+		return waitsFor(this.formParams, this.currentValues, this.required);
 	}
 
 	/** The fields the form cannot run without, marked by a word before it is tried. */

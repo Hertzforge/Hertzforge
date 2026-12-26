@@ -933,9 +933,9 @@ export class SpecifyState {
 		if (Object.keys(free).length) this.values = { ...this.values, ...free };
 		if (settled) this.settledAs = this.asked();
 	}
-	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	/** What the form cannot be sent without and does not hold yet, in words. */
 	get waiting(): string | null {
-		return waitsFor(this.formParams, this.values);
+		return waitsFor(this.formParams, this.values, this.required);
 	}
 
 	/** The fields that hold what the app put there, while nobody has worked in them. */

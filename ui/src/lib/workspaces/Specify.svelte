@@ -366,6 +366,12 @@
 		s.openAtSources(op);
 		void toForm(field);
 	}
+	/** Open the operation picked in the list. In a low window the list goes to the top of the column, so that the first fields are in sight under it. */
+	async function chosen(list: HTMLSelectElement) {
+		s.openOp(list.value);
+		await tick();
+		if (low) list.closest('label')?.scrollIntoView?.({ block: 'start' });
+	}
 	/** The tests one can be sent to, opened under its buttons and brought into view, or folded again. */
 	async function openTests(object: string, button: HTMLElement) {
 		testsOf = testsOf === object ? null : object;
@@ -792,7 +798,7 @@
 				{#if s.operations.length > 1}
 					<label class="choose">
 						<span>Operation</span>
-						<select class="field" data-testid="operation-picker" value={s.op ? s.opId : ''} onchange={(e) => s.openOp(e.currentTarget.value)}>
+						<select class="field" data-testid="operation-picker" value={s.op ? s.opId : ''} onchange={(e) => void chosen(e.currentTarget)}>
 							{#if !s.op}<option value="" disabled>{s.settling ? 'Reading what is offered' : 'Choose one'}</option>{/if}
 							{#if s.op && !s.operations.some((o) => o.id === s.opId)}<option value={s.opId}>{s.op.title}</option>{/if}
 							{#each grouped(s.operations, s.opensOn) as group (group.heading)}<optgroup label={group.heading}>{#each group.operations as op (op.id)}<option value={op.id}>{op.title}</option>{/each}</optgroup>{/each}

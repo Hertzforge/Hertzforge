@@ -2399,7 +2399,7 @@ describe('the form that signs a tailoring policy', () => {
 	it('opens with neither chosen, says what it waits for, and signs nothing', async () => {
 		const { s, runs } = await open();
 		expect(s.values.two_people).toBe('');
-		expect(s.waiting).toBe('Still to choose: "Who gives the two signatures of a series".');
+		expect(s.waiting).toBe('Still needed: "Who gives the two signatures of a series".');
 		await s.run();
 		expect(runs).toEqual([]);
 		expect(s.stopped).toBe('Nothing was run. Put right first: Who gives the two signatures of a series.');
