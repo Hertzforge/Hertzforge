@@ -203,6 +203,32 @@
         "floor": {"type": ["number", "null"]}
       }
     },
+    "scatterView": {
+      "type": "object", "required": ["view", "title", "x", "y", "x_values", "y_values", "ids", "point", "reads", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "view": {"const": "scatter"},
+        "title": {"type": "string"},
+        "x": {"$ref": "#/$defs/axis"},
+        "y": {"$ref": "#/$defs/axis"},
+        "x_values": {"$ref": "#/$defs/arrayRef"},
+        "y_values": {"$ref": "#/$defs/arrayRef"},
+        "ids": {"$ref": "#/$defs/arrayRef"},
+        "point": {"type": "string"},
+        "reads": {
+          "type": "object", "required": ["label", "unit", "values"], "additionalProperties": false,
+          "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "values": {"$ref": "#/$defs/arrayRef"}}
+        },
+        "lines": {"type": "array", "items": {
+          "type": "object", "required": ["label", "factors", "dashed"], "additionalProperties": false,
+          "properties": {
+            "label": {"type": "string"},
+            "factors": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+            "dashed": {"type": "boolean"}
+          }
+        }}
+      }
+    },
     "region": {
       "type": "object", "required": ["x0", "x1", "kind"], "additionalProperties": false,
       "properties": {
@@ -569,7 +595,7 @@
         }
       }
     },
-    "view": {"oneOf": [{"$ref": "#/$defs/spectrumView"}, {"$ref": "#/$defs/readingView"}, {"$ref": "#/$defs/shape3dView"}, {"$ref": "#/$defs/waterfallView"}, {"$ref": "#/$defs/matrixView"}, {"$ref": "#/$defs/heatmapView"}, {"$ref": "#/$defs/sdmView"}, {"$ref": "#/$defs/tableView"}, {"$ref": "#/$defs/imageView"}, {"$ref": "#/$defs/barsView"}]},
+    "view": {"oneOf": [{"$ref": "#/$defs/spectrumView"}, {"$ref": "#/$defs/readingView"}, {"$ref": "#/$defs/shape3dView"}, {"$ref": "#/$defs/waterfallView"}, {"$ref": "#/$defs/matrixView"}, {"$ref": "#/$defs/heatmapView"}, {"$ref": "#/$defs/sdmView"}, {"$ref": "#/$defs/tableView"}, {"$ref": "#/$defs/imageView"}, {"$ref": "#/$defs/barsView"}, {"$ref": "#/$defs/scatterView"}]},
     "heatmapView": {
       "type": "object",
       "required": ["view", "title", "rows", "x", "x_values", "values", "value", "row_bands"],
@@ -713,7 +739,7 @@
         "opens_previewed": {"type": "boolean"},
         "summary": {"type": "string"},
         "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
-        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "table", "image", "bars"]}}
+        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "table", "image", "bars", "scatter"]}}
       }
     },
     "projectObject": {

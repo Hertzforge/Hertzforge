@@ -110,12 +110,14 @@ def stress_views(project: Any, name: str) -> list[dict]:
     """A stress or a comparison of the project as it is drawn when it is picked."""
     from hertzforge.core.element_stress import StressComparison
 
+    from .element_maps import stress_scatter
+
     held = project[name]
     if not isinstance(held, StressComparison):
         return [_stage(project, [name], held), v.reading(name, _stress_rows(held))]
     field = (project.provenance.get(name) or {}).get('params', {}).get('field')
     return [_stage(project, [name, *([field] if field in project else [])], held),
-            v.reading(name, _comparison_rows(held))]
+            stress_scatter(held), v.reading(name, _comparison_rows(held))]
 
 
 def _density_plot(name: str, density: Any, project: Any, band: tuple[float, float]) -> dict | None:
@@ -161,8 +163,10 @@ def compute_element_stress(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def compare_element_stresses(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.compare_element_stresses`: one element stress over another in dB, drawn on the
-    test's model with its scores; with `keep`, added to the project
+    test's model beside the test's stress against the field's and the scores; with `keep`, added to the project
     (`Project.compare_element_stresses`)."""
+    from .element_maps import stress_scatter
+
     test, field, tolerance = params['test'], params['field'], params['tolerance']
     with core_refusals():
         if params['keep']:
@@ -174,7 +178,8 @@ def compare_element_stresses(project: Any, params: dict[str, Any]) -> list[dict]
     rows = _comparison_rows(compared)
     if added:
         rows.insert(0, v.row('Added', added, None, 'info'))
-    return [_stage(project, [test, field], compared), v.reading(added or f'{test} over {field}', rows)]
+    return [_stage(project, [test, field], compared), stress_scatter(compared),
+            v.reading(added or f'{test} over {field}', rows)]
 
 
 def _kept(params: dict[str, Any]) -> bool:
@@ -191,7 +196,8 @@ OPERATIONS = (
     Operation(
         id='project.compare_element_stresses', title='Compare Stress', workspace='modal',
         summary='The first stress picked over the second on each element, in dB, with the RMS '
-                'error, the mean and the share within the tolerance, by volume.',
-        params=(TEST, FIELD, TOLERANCE, KEEP), outputs=('shape3d', 'reading'),
+                'error, the mean and the share within the tolerance, by volume, and a plot of one '
+                'against the other.',
+        params=(TEST, FIELD, TOLERANCE, KEEP), outputs=('shape3d', 'scatter', 'reading'),
         run=compare_element_stresses, edits_when=_kept, commits='keep', opens_previewed=True),
 )

@@ -783,6 +783,25 @@ shaded. A row with no number keeps its name and its note. Bars grow from `baseli
 given), which is a kurtosis's Gaussian 3 rather than a zero no record sits at. Rows are named down
 the side and the chart is as tall as its rows, so sixty channels stay legible.
 
+**`scatter`** (a point a thing, one quantity read two ways, such as each element's stress in a test against its stress in the field)
+
+```
+{"view":"scatter","title":"...",
+ "x":{"label":"Field RMS stress","unit":"Pa","scale":"log"},
+ "y":{"label":"Test RMS stress","unit":"Pa","scale":"log"},
+ "x_values":{"$array":.. f64 [N]},"y_values":{"$array":.. f64 [N]},
+ "point":"Element","ids":{"$array":.. u32 [N]},              what one point is, and which
+ "reads":{"label":"Test over field","unit":"dB","values":{"$array":.. f32 [N]}},
+ "lines":[{"label":"Test equals field","factors":[1],"dashed":false},
+          {"label":"±3 dB","factors":[0.708,1.413],"dashed":true}]}
+```
+
+Both axes hold the same quantity, so they carry the same unit and the same scale, and the shell
+draws them over one range, on a square, with one Lin/Log choice for the two. Each of `lines` is
+drawn through the origin at every factor of x it names. `reads` is a third value the shell says
+at the point under the pointer, not finite where that point has none. On a log axis a point at
+zero has no place: the shell leaves it out and says how many it left out.
+
 **`image`** (a photo of the test)
 
 ```

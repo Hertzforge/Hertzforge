@@ -167,12 +167,48 @@ def test_what_cannot_be_drawn_is_refused(model):
             _still(project, **setting)
 
 
-def test_the_view_is_one_the_protocol_allows(model):
-    project, _geometry, stress = model
+def _allowed():
     schema = json.loads((Path(__file__).resolve().parent.parent / 'schema'
                          / 'protocol.schema.json').read_text(encoding='utf-8'))
-    check = jsonschema.Draft202012Validator(
+    return jsonschema.Draft202012Validator(
         {'$schema': schema['$schema'], '$defs': schema['$defs'], '$ref': '#/$defs/views'})
+
+
+def test_the_scatter_is_a_figure_in_the_units_asked_for(model):
+    """`save_figure` of a comparison: the scatter alone, in psi as every figure opens or in the
+    system named, and refused with a setting that would do nothing."""
+    from hertzforge.figure import FigureError, figure_block, figure_page
+    from hertzforge.units import SYSTEMS
+
+    _project, _geometry, stress = model
+    compared = est.compare(stress, _scaled(stress, 0.5))
+    block = figure_block(compared, name='Law A over Field', caption='Every element')
+    [view] = block['views']
+    assert (view['view'], view['title'], view['y']['unit']) == ('scatter', 'Law A over Field', 'psi')
+    np.testing.assert_allclose(view['y_values'], compared.test / PSI, rtol=1e-6)
+    assert 'Every element' == block['caption'] and figure_page(block, 600, 600, 'light')
+    [plain] = figure_block(compared, unit_system=SYSTEMS['m-kg-N-s'])['views']
+    np.testing.assert_array_equal(plain['x_values'], compared.field)
+    for setting in ({'grid': True}, {'mode': 'mac'}, {'channel': '1X+'}, {'channels': ['1X+']},
+                    {'component': 'phase'}, {'max_points': 100}):
+        with pytest.raises(FigureError, match='does not change'):
+            figure_block(compared, **setting)
+
+
+def test_the_scatter_is_one_the_protocol_allows(model):
+    _project, _geometry, stress = model
+    check = _allowed()
+    view = element_maps.stress_scatter(est.compare(stress, _scaled(stress, 0.5)))
+    wire, _arrays = frames.to_wire({'views': [view]})
+    check.validate(wire['views'])
+    wire['views'][0]['lines'][0]['factors'] = [0]
+    with pytest.raises(jsonschema.ValidationError):
+        check.validate(wire['views'])
+
+
+def test_the_view_is_one_the_protocol_allows(model):
+    project, _geometry, stress = model
+    check = _allowed()
     for drawn, top in ((stress, 2e6), (est.compare(stress, _scaled(stress, 0.5)), None)):
         view = _still(project, drawn, color_max=top, alone=True)
         wire, _arrays = frames.to_wire({'views': [view]})

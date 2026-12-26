@@ -122,6 +122,74 @@ def test_a_comparison_is_the_first_picked_over_the_second(state):
         _run(state, COMPARE, {**row['fill'], 'tolerance': 0.0})
 
 
+def test_the_scatter_is_the_test_against_the_field_a_point_an_element(state):
+    test, field = _pair(state)
+    project = state.project
+    project[field].element = project[field].element + 1000
+    views = _run(state, COMPARE, {'test': test, 'field': field, 'tolerance': 6.0, 'keep': True})
+    assert [view['view'] for view in views] == ['shape3d', 'scatter', 'reading']
+    drawn = views[1]
+    np.testing.assert_array_equal(drawn['y_values'], project[test].rms)
+    np.testing.assert_allclose(drawn['x_values'], project[test].rms / 2.0)
+    assert (drawn['y']['label'], drawn['x']['label']) == ('Test RMS stress', 'Field RMS stress')
+    # the point is named by the test's element, as the map's is
+    assert drawn['point'] == 'Element'
+    np.testing.assert_array_equal(drawn['ids'], project[test].element)
+    np.testing.assert_allclose(drawn['reads']['values'], 20 * np.log10(2.0), rtol=1e-5)
+    equal, sides = drawn['lines']
+    assert equal == {'label': 'Test equals field', 'factors': [1.0], 'dashed': False}
+    assert sides['label'] == '±6 dB' and sides['dashed']
+    np.testing.assert_allclose(20 * np.log10(sides['factors']), [-6.0, 6.0])
+    assert drawn['x']['scale'] == drawn['y']['scale'] == 'log'
+    # the comparison kept is drawn the same way when it is picked
+    kept = _rows(views)['Added']['value']
+    shown = projects.show(state, {'objects': [kept], 'records': {}, 'part': None})['views']
+    assert [view['view'] for view in shown] == ['shape3d', 'scatter', 'reading']
+    np.testing.assert_array_equal(shown[1]['y_values'], drawn['y_values'])
+    assert shown[1]['lines'] == drawn['lines']
+
+
+def test_the_scatter_opens_linear_when_no_element_has_both_stresses(state):
+    test, field = _pair(state)
+    held = state.project[field]
+    held.rms = np.where(np.arange(len(held.rms)) == 0, held.rms, 0.0)
+    drawn = _run(state, COMPARE, {'test': test, 'field': field})[1]
+    assert drawn['x']['scale'] == drawn['y']['scale'] == 'log'
+    # every element is sent, those a log axis has no place for as well
+    assert len(drawn['x_values']) == len(held.rms) and (drawn['x_values'] == 0).sum() > 0
+    held.rms = np.zeros(len(held.rms))
+    drawn = _run(state, COMPARE, {'test': test, 'field': field})[1]
+    assert drawn['x']['scale'] == drawn['y']['scale'] == 'linear'
+
+
+def test_the_scatter_is_in_the_display_units_on_both_axes(state):
+    from hertzforge.service import display_units
+
+    test, field = _pair(state)
+    plain = _run(state, COMPARE, {'test': test, 'field': field})[1]
+    moved = _run(state, COMPARE, {'test': test, 'field': field})[1]
+    display_units.convert([moved], 'in-slinch-lbf-s (g)')
+    for axis in ('x', 'y'):
+        assert moved[axis]['unit'] == 'psi'
+        np.testing.assert_allclose(moved[f'{axis}_values'], plain[f'{axis}_values'] / 6894.757293,
+                                   rtol=1e-6)
+    np.testing.assert_array_equal(moved['reads']['values'], plain['reads']['values'])
+    assert moved['lines'] == plain['lines']
+
+
+def test_a_scatter_holds_one_quantity_and_a_value_of_each_kind_a_point():
+    from hertzforge.service import views as v
+
+    pa, psi = v.axis('a', 'Pa', 'log'), v.axis('b', 'psi', 'log')
+    say = {'point': 'Element', 'ids': [1, 2], 'reads': ('c', 'dB', [0.0, 0.0])}
+    with pytest.raises(ValueError, match='one quantity on one scale'):
+        v.scatter('s', pa, psi, [1.0, 2.0], [1.0, 2.0], **say)
+    with pytest.raises(ValueError, match='one quantity on one scale'):
+        v.scatter('s', pa, v.axis('b', 'Pa', 'linear'), [1.0, 2.0], [1.0, 2.0], **say)
+    with pytest.raises(ValueError, match='every point has'):
+        v.scatter('s', pa, pa, [1.0, 2.0], [1.0], **say)
+
+
 def test_a_test_read_on_another_model_is_drawn_on_the_fields(state):
     """A stress from another project, linked with nothing here or with a model that lacks the
     component: the comparison is on the field's model, and its elements are the right ones."""
@@ -161,9 +229,9 @@ def test_scores_that_are_not_finite_are_said_in_words(state):
 def test_both_are_drawn_when_picked_alone_or_with_their_model(state):
     test, field = _pair(state)
     ratio = state.project.compare_element_stresses(test, field)
-    for name in (test, ratio):
+    for name, kinds in ((test, ['shape3d', 'reading']), (ratio, ['shape3d', 'scatter', 'reading'])):
         alone = projects.show(state, {'objects': [name], 'records': {}, 'part': None})
-        assert [view['view'] for view in alone['views']] == ['shape3d', 'reading']
+        assert [view['view'] for view in alone['views']] == kinds
         assert _stage(alone)['element_map']['elements'] == 14
         with_model = projects.show(state, {'objects': ['Bar', name], 'records': {}, 'part': None})
         assert _stage(with_model)['element_map']['label'] == _stage(alone)['element_map']['label']

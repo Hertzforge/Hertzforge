@@ -5,7 +5,8 @@ another (`StressComparison`).
 The view is the model standing still, with the elements that have a value drawn over it
 (`element_map`) and the rest gray, or those elements alone. A stress is on the colormap from zero;
 a ratio is on flat steps as wide as its tolerance, gray within it, red above and blue below, with
-the scores written over its legend.
+the scores written over its legend. `stress_scatter` draws a comparison's other reading, the test's
+stress against the field's with a point an element.
 """
 
 from __future__ import annotations
@@ -52,6 +53,21 @@ def element_map(stress: Any, color_max: float = 0.0) -> dict:
     if color_max > 0:
         out['stated'] = True
     return out
+
+
+def stress_scatter(compared: Any) -> dict:
+    """The test's stress against the field's, a point an element, with a line where they are equal
+    and one at each side of the tolerance. The axes open logarithmic, where a ratio in dB is a
+    distance from the line, or linear when no element has a stress in both."""
+    both = (compared.test > 0) & (compared.field > 0)
+    scale: v.Scale = 'log' if both.any() else 'linear'
+    factor = 10.0 ** (compared.tolerance_db / 20.0)
+    return v.scatter('Test Against Field RMS von Mises Stress',
+                     v.axis('Field RMS stress', 'Pa', scale), v.axis('Test RMS stress', 'Pa', scale),
+                     compared.field, compared.test, point='Element', ids=compared.element,
+                     reads=('Test over field', 'dB', compared.ratio_db),
+                     lines=[('Test equals field', [1.0], False),
+                            (f'±{compared.tolerance_db:g} dB', [1.0 / factor, factor], True)])
 
 
 def map_view(geometry: Any, name: str, stress: Any, color_max: float = 0.0,

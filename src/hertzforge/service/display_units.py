@@ -425,6 +425,11 @@ def convert(views: list[dict], name: str) -> list[dict]:
                 for region in view.get('regions', []):
                     region['x0'] = float(_values(region['x0'], x))
                     region['x1'] = float(_values(region['x1'], x))
+        elif kind == 'scatter':
+            for axis in ('x', 'y'):
+                change = _axis(view[axis], system)
+                if change is not None:
+                    view[f'{axis}_values'] = _values(view[f'{axis}_values'], change)
         elif kind == 'reading':
             for row in view['rows']:
                 change = _change(row.get('unit'), system)

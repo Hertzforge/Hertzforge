@@ -763,7 +763,31 @@ export interface BarsView {
 	floor?: number | null;
 }
 
-export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView;
+/**
+ * A point a thing (an element), one quantity read two ways and set against itself. The axes share
+ * their unit, their scale and the range they are drawn over, so a point on the diagonal reads the
+ * same both ways.
+ */
+export interface ScatterView {
+	view: 'scatter';
+	title: string;
+	x: Axis;
+	y: Axis;
+	/** f64 [N]. */
+	x_values: Float64Array;
+	/** f64 [N]. */
+	y_values: Float64Array;
+	/** u32 [N]: which thing each point is. */
+	ids: Uint32Array;
+	/** What one point is ("Element"). */
+	point: string;
+	/** A third value said at a point, f32 [N]; not finite where there is none. */
+	reads: { label: string; unit: string; values: Float32Array };
+	/** Lines through the origin, y a factor of x. */
+	lines: { label: string; factors: number[]; dashed: boolean }[];
+}
+
+export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView | ScatterView;
 export type ViewKind = View['view'];
 
 // ---------------------------------------------------------------------------------------------
