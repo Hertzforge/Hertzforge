@@ -384,6 +384,16 @@
 		margin-bottom: var(--sp-2);
 	}
 
+	/* Choices in words are wider than a field's column: they take two, and wrap where there is one. */
+	.sel:has(> .aq-seg > :nth-child(3)) {
+		grid-column: span 2;
+	}
+
+	.sel .aq-seg {
+		flex-wrap: wrap;
+		max-width: 100%;
+	}
+
 	.sel {
 		display: flex;
 		flex-direction: column;

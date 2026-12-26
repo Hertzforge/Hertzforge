@@ -245,6 +245,14 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 	return { mark: 'control', text: `Controlling at ${db(level)}`, tone: 'pass' };
 }
 
+/** The control against its limits at a run's last control loop, as the end of the run says it. */
+export function limitsVerdict(lines: { alarm: number; abort: number }): { status: 'pass' | 'warn'; text: string } {
+	const of = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
+	if (lines.abort > 0) return { status: 'warn', text: `Control ended with ${of(lines.abort)} outside abort` };
+	if (lines.alarm > 0) return { status: 'warn', text: `Control ended with ${of(lines.alarm)} outside alarm, none outside abort` };
+	return { status: 'pass', text: 'Control ended within alarm and abort' };
+}
+
 export const LOG_WORDS: Record<LogKind, string> = {
 	state: 'State',
 	feasibility: 'Feasibility',

@@ -43,6 +43,9 @@
 	const levels = $derived(run?.levels_db ?? []);
 	const commanded = $derived(identifying ? null : (run?.level_db ?? null));
 	function rung(l: number): 'done' | 'now' | 'next' {
+		// a finished run keeps the ticks of the levels it was held at
+		const end = run?.end;
+		if (end) return end.level_db !== null && l < end.level_db + (end.outcome === 'completed' ? 0.01 : -0.01) ? 'done' : 'next';
 		if (commanded === null) return 'next';
 		if (Math.abs(l - commanded) < 0.01) return 'now';
 		return l < commanded ? 'done' : 'next';
@@ -231,7 +234,7 @@
 	.rms div {
 		display: flex;
 		flex-direction: column;
-		padding: 5px 7px;
+		padding: 5px 6px;
 		background: var(--bg-2);
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-sm);
@@ -240,7 +243,8 @@
 	.rms dt {
 		font-size: var(--text-2xs);
 		font-weight: var(--weight-strong);
-		letter-spacing: 0.05em;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
 		text-transform: uppercase;
 		color: var(--text-3);
 	}

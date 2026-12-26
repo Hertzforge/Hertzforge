@@ -239,6 +239,19 @@
 		border-color: var(--blue-2);
 	}
 
+	/* The warnings before a proceed have the card's whole width, and the button its own row under them. */
+	.hold {
+		flex-wrap: wrap;
+	}
+
+	.hold .what {
+		flex: 1 1 calc(100% - 32px);
+	}
+
+	.hold .btn {
+		margin-left: auto;
+	}
+
 	.end {
 		flex-wrap: wrap;
 	}
