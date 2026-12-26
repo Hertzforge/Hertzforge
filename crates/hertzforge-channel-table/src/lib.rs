@@ -583,7 +583,7 @@ impl fmt::Display for TableWarning {
             TableWarning::DriveChannelPresent(i) => {
                 write!(
                     f,
-                    "channel {i} is a drive output; a hardware station checks its range (Range x Sensitivity) when it arms"
+                    "channel {i} is a drive output; a hardware station checks Range x Sensitivity at arming"
                 )
             }
             TableWarning::UnitUnknown(i) => write!(
