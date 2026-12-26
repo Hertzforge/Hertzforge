@@ -21,7 +21,15 @@ things are not bounded by any protection, in size or in time:
 
 The ceiling a person types for the article bounds what the climb plays, and bounds neither of these. It holds
 the level asked for and predicted from the model in hand: a gauge can still read over it. See The Over-Test
-Experiment.
+Experiment. Two limits of the typed ceiling itself:
+
+- **It bounds the predicted response, not volts.** The drive that gives that response comes from the model, so
+  a model that reads the article too low asks for more voltage under the same ceiling. What bounds the voltage is each
+  drive's own ceiling, in the channel setup.
+- **Lowering it during a burst is not at once.** The engine reads the ceiling once a step, and a step plays one
+  frame length. Up to one frame length can still play at the old level, and then the drives take 0.4 seconds to
+  fall: with the filled-in setup up to 1.4 s in all on one drive and 1.7 s on several. **Abort** stops the
+  drives at once.
 
 In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
 must all be true before that changes, and the third is not yet:
@@ -179,6 +187,20 @@ on few frames and 35 with both. The others end at a lower level, and the model s
 gone in 0.4 seconds. They do not stop in one step. A step leaves all that a lightly damped article held away from its
 resonance ringing at the resonance: on one simulated structure whose burst stood 1 dB under its limits, the
 stop alone brought a line to 9 dB over. A trip, an overload and an abort still stop the drives at once.
+
+**The same in seconds.** The looks are tied to the frame, so closer lines make every one of them later:
+
+| | One drive, as filled in | Several drives, as filled in | One drive, 0.5 Hz lines set by hand |
+|---|---|---|---|
+| Lines | 1 Hz apart | 0.78 Hz apart | 0.5 Hz apart |
+| The look at the end of each frame length | Every 1.0 s | Every 1.28 s | Every 2.0 s |
+| The looks inside a frame length | Every 0.125 s | Every 0.16 s | Every 0.25 s |
+| The fall of the drives after a cut | 0.4 s | 0.4 s | 0.4 s |
+
+These are the times between looks. An excess that needs several frames to tell from scatter is cut only after
+those frames, so its time grows with the frame too. The frame in seconds is one over the line spacing in Hz: half the
+spacing doubles the first two rows, and the time of every survey and burst. A Mixed Mode test of an article with a
+resonance narrower than 3 Hz needs the last column: `docs/model-finder-screens.md`, Setup.
 
 **The first frames.** A spectrum averaged over few frames scatters: one frame of a random signal
 that sits exactly at its limit reads more than 10 dB over it on some of its lines. So there are two

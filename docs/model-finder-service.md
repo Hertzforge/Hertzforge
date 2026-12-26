@@ -38,8 +38,9 @@ refused first, `simulator_only`; behind that, it is not armed without one, `ceil
 - It holds for this run, and for the design, part number, unit and setup it was typed for. A new
   `configure` drops it.
 - Once the run is armed it can only be lowered. A higher one is refused `ceiling_raise`: end the run and
-  type it in a new one. A burst over a lowered ceiling comes down at the next frame. One lowered under
-  the level of the surveys stops the run.
+  type it in a new one. A burst over a lowered ceiling comes down at the next frame: up to one frame length
+  still plays at the old level, and the fall takes 0.4 s. One lowered under the level of the surveys stops the run.
+- It bounds the predicted response, not volts. Each drive's own ceiling bounds those.
 - Two checks hold it, each without the other: the plan of every burst and survey, and the last step before
   a level is given to the drives, which ends the run rather than play one over it.
 - The state, the record and the stored model have each ceiling typed, by whom, at which seat, when and

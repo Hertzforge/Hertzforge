@@ -86,7 +86,7 @@ take that model too. What it costs, with the levels as they are filled in:
 | The protections look at the limits | Every 1 s | Every 2 s |
 | Between those, they look for a large excess | Every 0.125 s | Every 0.25 s |
 
-So an excess can last about twice as long before the drives come down, and the article is shaken for twice as
+The drives still fall in 0.4 s after a cut. So an excess can last about twice as long before the drives come down, and the article is shaken for twice as
 long at each level. If the model is already measured, give Mixed Mode a frame of 8192 samples instead: its lines
 are then the model's own, 1 Hz apart, and its control is that much coarser.
 
@@ -175,7 +175,8 @@ them, in control or not.
 - **Protections** has the three protections and the ceiling. When a person typed the ceiling for the
   article, **Lower the Ceiling** is there while the run is live, also at a hold. It asks for the new
   ceiling, your name and a reason, and it only goes down: a higher one needs a new run. A burst over the
-  new ceiling comes down at the next frame, and no later one passes it. A ceiling under the level of the
+  new ceiling comes down at the next frame, and no later one passes it. Up to one frame length can still play
+  at the old level, and the fall takes 0.4 s. **Abort** is at once. A ceiling under the level of the
   surveys stops the run. The last one is shown with who lowered it and why.
 
 ## A Hold
