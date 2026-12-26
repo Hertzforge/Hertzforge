@@ -323,6 +323,11 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
         }
         "\\S" => text.chars().any(|c| !c.is_whitespace()),
         "^[0-9a-fA-F]{64}$" => text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+        "^sha256:[0-9a-f]{64}$" => text.strip_prefix("sha256:").is_some_and(|h| {
+            h.len() == 64
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }),
         "^#[0-9a-f]{6}$" => {
             text.len() == 7
                 && text.starts_with('#')

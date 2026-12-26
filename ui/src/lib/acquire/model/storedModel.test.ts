@@ -227,7 +227,7 @@ describe('the words', () => {
 
 	it('has a line for every reason to hold, and a title for every refusal', () => {
 		expect(HOLD_WORDS).toMatchObject({ added_up: expect.any(String), changed_in_run: expect.any(String), earlier_hold: expect.any(String) });
-		for (const r of ['model_is_refresh', 'model_hardware_off', 'no_recent_check', 'start_at_level_not_offered']) expect(refusalTitle(r)).not.toBe(refusalTitle(null, 'refused'));
+		for (const r of ['model_is_refresh', 'model_other_structure', 'model_hardware_off', 'no_recent_check', 'start_at_level_not_offered']) expect(refusalTitle(r)).not.toBe(refusalTitle(null, 'refused'));
 	});
 
 	it('gives the time with and without the burst as the service gives it', () => {

@@ -50,6 +50,15 @@ describe('a hold nobody has answered', () => {
 		const said = render(ModelRun, { props: { model: acq.model } }).body;
 		expect(said).toContain('data-count="2"');
 		expect(text(said)).toMatch(/2 Open Holds.*This run is not held.*Look at the article before you start/);
+		// With a model chosen and not loaded yet, the run it becomes is the one that is held.
+		const chosen = screen({ open_holds: two });
+		const beside = (mode: 'step' | 'compare') => {
+			chosen.model.draft = { ...chosen.model.draft, source: 'model', mode };
+			return text(render(ModelRun, { props: { model: chosen.model } }).body);
+		};
+		expect(beside('step')).toMatch(/2 Open Holds.*the next run from a stored model on this setup stops for a person/);
+		expect(beside('step')).not.toContain('This run is not held');
+		expect(beside('compare')).toContain('This run is not held');
 		const ending = screen({ open_holds: two, state: 'running', phase: 'full_level' });
 		expect(text(render(ModelRun, { props: { model: ending.model } }).body)).not.toMatch(/before you start/);
 		expect(screen({ open_holds: two, model: copy({ mode: 'step' }) }).model.besideStart).toEqual([]);
@@ -199,6 +208,17 @@ describe('answering a hold', () => {
 		expect(said(null)).toMatch(/ledger could not take it\. Recorded in the service's register of holds only/);
 	});
 
+	it('tells what a held reading said as past once a person has answered it', () => {
+		const last = { ...MODEL.checks.at(-1)!, message: 'The run holds until a person acknowledges it.' };
+		const said = (after: number) => {
+			const acknowledged = { reason: 'The gauge was looked at', by: 'Kim', at_unix: last.at_unix + after, closes: [], recorded_in: [] };
+			return text(render(ModelCheck, { props: { model: screen({ state: 'running', phase: 'running', model: copy({ mode: 'step', checks: [last], acknowledged } as never) }).model } }).body);
+		};
+		expect(said(60)).toContain('Before the reason below was given: The run holds until a person acknowledges it.');
+		// A burst played after the reason is a reading of its own.
+		expect(said(-60)).not.toContain('Before the reason');
+	});
+
 	it('says that nothing is driven when it only allows another check', () => {
 		const m = copy({ waiting: 'acknowledge', hold: { ...MODEL.hold!, because: ['over_prediction'] } as never });
 		m.bursts = { ...m.bursts, left: 1 };
@@ -280,6 +300,9 @@ describe('choosing the model', () => {
 	it('asks for the serial number, not for a declaration, when the unit is not known', () => {
 		expect(setupWords('remounted', { outcome: 'not_stated' } as never)).toMatchObject({ word: 'Unit Not Known', text: expect.stringMatching(/serial number/) });
 		expect(setupWords('remounted', { outcome: 'same' } as never).word).not.toBe('Unit Not Known');
+		// Declared untouched, and a control gauge was no control in the model: never "not declared untouched".
+		expect(setupWords('remounted', { outcome: 'same' } as never, ['channels: role: monitor in the model, control here'])).toMatchObject({ word: 'Not the Same Setup', text: expect.stringMatching(/declared untouched, but the setup is not the model's\..*monitor in the model, control here/) });
+		expect(setupWords('remounted', { outcome: 'same' } as never, ['nobody declared the setup untouched since the model was measured']).text).toBe('The same unit, on a setup not declared untouched.');
 	});
 
 	it('is on the list of what is left before a run until it is loaded', () => {

@@ -92,6 +92,8 @@ pub struct InFront {
     /// The station as it is selected; its calibration is known once it is built, so
     /// it is compared again as the run arms.
     pub station: Result<Station, String>,
+    /// What the simulator would play the test on ([`Test::structure`]).
+    pub structure: Option<String>,
 }
 
 impl InFront {
@@ -100,7 +102,11 @@ impl InFront {
             let table = &self.table;
             self.setup.test(&self.run_id, table, station, stated)
         });
-        test.map(Arc::new).map_err(|e| {
+        let on = |mut test: Test| {
+            test.structure = self.structure.clone();
+            Arc::new(test)
+        };
+        test.map(on).map_err(|e| {
             refused(
                 "setup_invalid",
                 format!("The setup could not be used: {e}."),
@@ -421,6 +427,7 @@ pub fn store(
             },
         },
         identity: test.identity.identity,
+        climb: None,
     };
     hertzforge_article_model::write(dir, header, blocks).map_err(not_written)
 }

@@ -20,8 +20,8 @@ describe('headerStation', () => {
 describe('softeningWords', () => {
 	it('says the plant softens, how many modes and by how much', () => {
 		const said = softeningWords({ ...sim, softening: { modes: 25, fraction: 0.16 } });
-		expect(said?.text).toBe('Softening plant');
-		expect(said?.title).toBe("The simulator's plant softens: 25 modes fall in frequency with level, by up to 16 %.");
+		expect(said?.text).toBe('Softening Structure');
+		expect(said?.title).toBe("The simulated structure softens: 25 modes fall in frequency with level, by up to 16 %.");
 		expect(softeningWords({ ...sim, softening: { modes: 1, fraction: 0.07 } })?.title).toContain('one mode falls in frequency with level, by up to 7 %');
 	});
 	it('says nothing of a linear plant or of hardware', () => {

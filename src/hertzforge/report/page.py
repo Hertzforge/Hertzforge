@@ -721,8 +721,9 @@ function plotBlock(block, into) {
       const which = curve.color === undefined ? i : curve.color;
       item.style.setProperty('--swatch', curve.gray ? '#9a9aa2'
         : curve.ink ? 'currentColor' : curveColor(which));
-      if (curve.dash) item.className = 'dashed'; // the swatch says so too
-      item.textContent = curve.label; legend.appendChild(item); });
+      if (curve.dash || (curve.pattern || []).length) item.className = 'dashed'; // the swatch says so too
+      item.textContent = curve.label + (curve.style ? ` (${curve.style})` : '');
+      legend.appendChild(item); });
     /* and what the shading means, for the channel on show */
     const ch = block.channels ? block.channels[picked] : null;
     ((ch && ch.key) || []).forEach(([zone, name]) => {
@@ -1065,7 +1066,7 @@ function plotBlock(block, into) {
       g.strokeStyle = curve.ink ? ink
                     : curve.gray ? '#9a9aa2'
                     : curveColor(which);
-      g.setLineDash(curve.dash ? [6, 4] : []);
+      g.setLineDash(curve.pattern || (curve.dash ? [6, 4] : []));
       /* the app's widths, sent with the curve: the one response read
          against a specification and the specification behind it */
       g.lineWidth = curve.width || DATA.curve_width || 1;
@@ -2719,9 +2720,10 @@ def renderer_js(version: str) -> str:
 
 #: line styles and end labels (feature `plot_conventions`)
 _STYLE_SPLICES = (
-    ("      if (curve.dash) item.className = 'dashed'; // the swatch says so too\n",
+    (("      if (curve.dash || (curve.pattern || []).length) item.className = 'dashed';"
+      " // the swatch says so too\n"),
      "      legendStyle(block, curve, i, item);\n"),
-    ("      g.setLineDash(curve.dash ? [6, 4] : []);\n",
+    ("      g.setLineDash(curve.pattern || (curve.dash ? [6, 4] : []));\n",
      ("      g.setLineDash(lineDash(block, curve, index));\n"
       "      curve.pen = g.strokeStyle;\n")),
     ("    g.setLineDash([]);\n    // mode bookmarks",
@@ -2751,6 +2753,8 @@ function peerIndex(block, index) {
   return k;
 }
 function lineDash(block, curve, index) {
+  /* a curve that was given its own pattern keeps it */
+  if (curve.pattern) return curve.pattern;
   if (!styledPeers(block) || curve.gray || curve.ink)
     return curve.dash ? [6, 4] : [];
   const patterns = DATA.line_patterns;

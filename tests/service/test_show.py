@@ -103,7 +103,7 @@ def test_a_shape_set_shows_on_its_geometry_or_as_its_table_and_mac(plate, valida
     project.add('Modes', shapes)
     try:
         out = shown(plate, 'Modes', validate=validate)
-        assert [v['view'] for v in out['views']] == ['shape3d'], 'on the active geometry'
+        assert [v['view'] for v in out['views']] == ['table'], 'no geometry is picked to draw on'
         both = shown(plate, 'Modes', named(plate, 'geometry'), records={'Modes': [1]})
         assert [v['view'] for v in both['views']] == ['shape3d']
         project.add('Modes 2', shapes)
@@ -156,8 +156,11 @@ def test_a_pair_with_no_joint_reading_shows_each_on_its_own(plate, validate):
     out = shown(plate, frf, table, validate=validate)
     assert [v['view'] for v in out['views']] == ['waterfall', 'table']
     assert 'each object on its own' in out['note']
-    three = shown(plate, frf, table, named(plate, 'geometry'), validate=validate)
-    assert len(three['views']) == 3
+    # the geometry too: the FRF's shape on it, which the table's arrows can be drawn over
+    three = shown(plate, frf, table, named(plate, 'geometry'), prefs={'arrows': True},
+                  validate=validate)
+    assert [v['view'] for v in three['views']] == ['shape3d', 'spectrum']
+    assert 'arrows' in three['views'][0] and three['offers']['arrow_roles']
 
 
 def test_a_part_of_a_geometry_is_drawn_alone_or_is_noted(plate, validate):
@@ -413,13 +416,14 @@ def test_two_shape_sets_show_their_mac_and_the_pair_it_selects(plate, validate):
     _two_sets(project)
     try:
         out = shown(plate, 'Set A', 'Set B', validate=validate)
-        matrix, stage = out['views']
-        assert matrix['view'] == 'matrix' and matrix['selects'] == 'shape3d'
+        (matrix,) = out['views']
+        assert matrix['view'] == 'matrix' and 'selects' not in matrix, 'no geometry to draw on'
         assert matrix['values'].shape == (3, 2) and 'matched' not in matrix
-        assert stage['view'] == 'shape3d' and len(stage['overlays']) == 2
-        assert out['offers']['projection'] is False, 'one geometry: nothing to project'
         three = shown(plate, geometry, 'Set A', 'Set B', validate=validate)
         assert [v['view'] for v in three['views']] == ['matrix', 'shape3d']
+        matrix, stage = three['views']
+        assert matrix['selects'] == 'shape3d' and len(stage['overlays']) == 2
+        assert three['offers']['projection'] is False, 'one geometry: nothing to project'
         assert three['views'][0]['rows']['label'] == 'Set A'
         # the matches kept so far ride on the matrix
         from hertzforge.service.ops_tables import OPERATIONS
@@ -454,7 +458,10 @@ def test_a_matched_modes_object_draws_its_pairs_overlaid_beside_its_table(plate,
         add = next(op for op in OPERATIONS if op.id == 'project.add_matches')
         add.run(project, {'first': 'Set A', 'second': 'Set B', 'pairs': '1,1; 3,2'})
         name = named(plate, 'matched_modes')
-        out = shown(plate, name, validate=validate)
+        (table,) = shown(plate, name, validate=validate)['views']
+        assert table['view'] == 'table' and len(table['rows']) == 2, 'alone it is its table'
+        geometry = named(plate, 'geometry')
+        out = shown(plate, name, geometry, validate=validate)
         stage, table = out['views']
         assert stage['view'] == 'shape3d' and stage['paired'] is True
         assert table['view'] == 'table' and len(table['rows']) == 2
@@ -463,7 +470,7 @@ def test_a_matched_modes_object_draws_its_pairs_overlaid_beside_its_table(plate,
         assert stage['overlays'][0]['label'] == 'Set B mode 1'
         assert stage['overlay_phase'].shape == (2, 2)
         # a pair picked in the tree is the one drawn and listed (Brandon, 2026-11-14)
-        one = shown(plate, name, records={name: [1]}, validate=validate)
+        one = shown(plate, name, geometry, records={name: [1]}, validate=validate)
         stage, table = one['views']
         assert [m['index'] for m in stage['modes']] == [3]
         assert [m['index'] for m in stage['overlays']] == [2]
@@ -475,19 +482,28 @@ def test_a_matched_modes_object_draws_its_pairs_overlaid_beside_its_table(plate,
         project.remove('Set A')
 
 
-def test_a_lone_shape_set_has_four_views_one_at_a_time(plate, validate):
+def test_a_shape_sets_views_are_those_of_what_is_picked_with_it(plate, validate):
+    """Alone, what needs nothing else: its table, its MAC and its values. On the geometry picked
+    with it the modes animate, and the MAC's squares do; with a channel table the values are
+    read at its channels."""
     project = plate.project
-    geometry = project[named(plate, 'geometry')]
+    stage = named(plate, 'geometry')
+    geometry = project[stage]
     dofs = [f'{int(n)}Z+' for n in geometry.node_id[:6]]
     project.add('Lone', ShapeSet(frequency=[10.0, 20.0], damping=[0.01, 0.01],
                                  shape_matrix=np.arange(12.0).reshape(2, 6), coordinate=dofs))
     try:
         out = shown(plate, 'Lone', validate=validate)
-        assert [v['view'] for v in out['views']] == ['shape3d'], 'the animation, by default'
+        assert [v['view'] for v in out['views']] == ['table'], 'the modes, by default'
+        animated = shown(plate, 'Lone', stage, validate=validate)
+        assert [v['view'] for v in animated['views']] == ['shape3d']
         assert out['offers']['shapes'] is True and out['offers']['values_dofs'] == ['all']
         listed = shown(plate, 'Lone', prefs={'shape_view': 'table'}, validate=validate)
         assert [v['view'] for v in listed['views']] == ['table']
         mac = shown(plate, 'Lone', prefs={'shape_view': 'mac'}, validate=validate)
+        assert [v['view'] for v in mac['views']] == ['matrix']
+        assert 'selects' not in mac['views'][0]
+        mac = shown(plate, 'Lone', stage, prefs={'shape_view': 'mac'}, validate=validate)
         assert [v['view'] for v in mac['views']] == ['shape3d', 'matrix'], 'with what its squares animate'
         assert mac['views'][1]['selects'] == 'shape3d' and 'overlays' in mac['views'][0]
         values = shown(plate, 'Lone', prefs={'shape_view': 'values'}, validate=validate)
@@ -498,8 +514,13 @@ def test_a_lone_shape_set_has_four_views_one_at_a_time(plate, validate):
         response = shown(plate, 'Lone', prefs={'shape_view': 'values', 'values_form': 'response'})
         assert response['views'][-1]['title'] == 'Lone, response transformation'
         assert len(response['views'][-1]['rows']) == 2, 'a row per mode'
-        chosen = shown(plate, 'Lone', prefs={'shape_view': 'values', 'values_dofs': 'control'})
-        assert 'shape values:' in chosen['note'] and 'channel table' in chosen['note']
+        # a choice of channels left from another selection reads every DOF, as no table is picked
+        whole = shown(plate, 'Lone', prefs={'shape_view': 'values', 'values_dofs': 'response'})
+        assert len(whole['views'][0]['rows']) == 6
+        channels = named(plate, 'channel_table')
+        at = shown(plate, 'Lone', channels, prefs={'values_dofs': 'reference'}, validate=validate)
+        assert at['offers']['shapes'] is True and 'reference' in at['offers']['values_dofs']
+        assert at['views'][0]['view'] == 'table' or 'shape values:' in at['note']
         with pytest.raises(ProtocolError, match='"values_form"'):
             projects.show(plate, {'objects': ['Lone'], 'prefs': {'values_form': 'inverse'}})
         with pytest.raises(ProtocolError, match='"shape_view"'):
@@ -640,12 +661,15 @@ def test_a_histories_live_forms_are_averaging_truncation_and_the_readings_it_dra
     # Check change nothing and are drawn as they open
     history = named(plate, 'time_history')
     table = projects.actions(plate, {'objects': [history]})['table']
-    rows = [row for column in table['columns'] for row in column['rows']]
+    rows = table['rows']
     live = {row['id'] for row in rows if row.get('live')}
     assert live == {'project.set_averaging', 'project.set_truncation', 'project.wavelet',
-                    'project.shocks', 'project.rigid_body_check'}
+                    'project.shocks'}
     assert {row['id'] for row in rows if row.get('shows')} == {
-        'project.wavelet', 'project.shocks', 'project.rigid_body_check'}
+        'project.wavelet', 'project.shocks'}
+    both = projects.actions(plate, {'objects': [history, named(plate, 'geometry')]})['table']
+    check = next(row for row in both['rows'] if row['id'] == 'project.rigid_body_check')
+    assert check['live'] and check['shows'], 'it reads the geometry, so it waits for one'
 
 
 def test_a_coherence_reads_as_a_map_on_the_flat_plot(plate, validate):
@@ -862,10 +886,16 @@ def test_the_frames_alone_are_asked_for_without_the_plot(plate, validate):
 def test_dof_arrows_and_sensors_mark_every_stage(plate, validate):
     project = plate.project
     geometry, history = named(plate, 'geometry'), named(plate, 'time_history')
-    plain = shown(plate, geometry, history, validate=validate)
+    table_name = named(plate, 'channel_table')
+    # the arrows and the sensors are the table's, so they are there with the table picked
+    without = shown(plate, geometry, history, prefs={'arrows': True}, validate=validate)
+    assert without['offers']['arrows'] is without['offers']['sensors'] is False
+    assert 'arrows' not in without['views'][0]
+    plain = shown(plate, geometry, history, table_name, validate=validate)
     assert plain['offers']['arrows'] is True and plain['offers']['sensors'] is False
     assert 'arrows' not in plain['views'][0]
-    marked = shown(plate, geometry, history, prefs={'arrows': True}, validate=validate)
+    marked = shown(plate, geometry, history, table_name, prefs={'arrows': True},
+                   validate=validate)
     stage = marked['views'][0]
     assert stage['view'] == 'shape3d' and stage['arrows']['tails'].shape[1] == 3
     assert stage['arrows']['axes'].dtype == np.uint8 and len(stage['arrows']['axes']) > 0
@@ -873,19 +903,18 @@ def test_dof_arrows_and_sensors_mark_every_stage(plate, validate):
     assert 'DOF arrows' in marked['note']
     roles = marked['offers']['arrow_roles']
     assert roles[0] == 'all' and 'reference' in roles
-    some = shown(plate, geometry, history, prefs={'arrows': True, 'arrow_role': 'reference'},
-                 validate=validate)
+    some = shown(plate, geometry, history, table_name,
+                 prefs={'arrows': True, 'arrow_role': 'reference'}, validate=validate)
     assert 0 < len(some['views'][0]['arrows']['axes']) < len(stage['arrows']['axes'])
     assert '(references)' in some['note']
-    table_name = next(n for n, o in project.items() if projects.kind_of(o) == 'channel_table')
     table = project[table_name]
     was = table['model'][0]
     table.set_cell('model', 0, 'generic')
     try:
-        offered = shown(plate, geometry, history)
+        offered = shown(plate, geometry, history, table_name)
         assert offered['offers']['sensors'] is True
-        with_sensors = shown(plate, geometry, history, prefs={'sensors': True, 'arrows': False},
-                             validate=validate)
+        with_sensors = shown(plate, geometry, history, table_name,
+                             prefs={'sensors': True, 'arrows': False}, validate=validate)
         assert '1 sensors' in with_sensors['note'] and 'arrows' not in with_sensors['views'][0]
         stage = with_sensors['views'][0]
         bodies = stage['bodies']
@@ -910,13 +939,14 @@ def test_picked_modes_limit_every_view_of_a_lone_shape_set(plate, validate):
                                   shape_matrix=np.arange(18.0).reshape(3, 6), coordinate=dofs))
     try:
         picks = {'Three': [2, 0]}
-        (stage,) = shown(plate, 'Three', records=picks, validate=validate)['views']
+        on = named(plate, 'geometry')
+        (stage,) = shown(plate, 'Three', on, records=picks, validate=validate)['views']
         assert [m['index'] for m in stage['modes']] == [1, 3]
         (table,) = shown(plate, 'Three', records=picks, prefs={'shape_view': 'table'},
                          validate=validate)['views']
         assert [row[0] for row in table['rows']] == ['1', '3']
         assert table['edit']['rows'] == [1, 3], 'an edit of the second shown row is mode 3'
-        stage, matrix = shown(plate, 'Three', records=picks, prefs={'shape_view': 'mac'},
+        stage, matrix = shown(plate, 'Three', on, records=picks, prefs={'shape_view': 'mac'},
                               validate=validate)['views']
         assert [o['index'] for o in stage['overlays']] == [1, 3], 'the MAC picks a pair to overlay'
         assert matrix['selects'] == 'shape3d'
@@ -926,11 +956,11 @@ def test_picked_modes_limit_every_view_of_a_lone_shape_set(plate, validate):
         assert matrix['rows']['ticks'] == ['10.0 Hz', '30.0 Hz']
         assert values['columns'] == ['DOF', 'M1', 'M3']
         assert '2 modes picked' in shown(plate, 'Three', records=picks)['note']
-        one = shown(plate, 'Three', records={'Three': [1]}, prefs={'shape_view': 'mac'},
+        one = shown(plate, 'Three', on, records={'Three': [1]}, prefs={'shape_view': 'mac'},
                     validate=validate)
         assert [m['index'] for m in one['views'][0]['modes']] == [2]
         assert one['views'][1]['values'].shape == (1, 1)
-        every = shown(plate, 'Three', prefs={'shape_view': 'mac'}, validate=validate)
+        every = shown(plate, 'Three', on, prefs={'shape_view': 'mac'}, validate=validate)
         assert len(every['views'][0]['modes']) == 3 and every['views'][1]['values'].shape == (3, 3)
     finally:
         project.remove('Three')
@@ -954,7 +984,9 @@ def test_a_finite_element_set_offers_no_dof_arrows(plate, validate):
         # the plate's channel table would mark its own channels; a set with no table marks its DOFs
         assert len(show._arrow_dofs(project, ['Few'], None)[0]) == 6
         assert show._arrow_dofs(project, ['Dense'], None) == ([], [])
-        assert shown(plate, 'Few', validate=validate)['offers']['arrows'] is True
+        on = named(plate, 'geometry')
+        assert shown(plate, 'Few', on, validate=validate)['offers']['arrows'] is True
+        assert shown(plate, 'Few', validate=validate)['offers']['arrows'] is False, 'no stage'
     finally:
         project.remove('Dense')
         project.remove('Few')
@@ -1085,12 +1117,16 @@ def _played_modes():
     return state, shapes
 
 
-def test_modal_responses_play_on_a_geometry_with_or_without_their_set(validate):
-    """The geometry and the responses are enough, since the responses name
-    the set they came from, and the set can be selected with them."""
+def test_modal_responses_play_on_a_geometry_with_their_set(validate):
+    """The set is what turns modal coordinates into motion, so it is picked with them: the
+    geometry and the responses alone say so, and play nothing."""
     state, shapes = _played_modes()
     project = state.project
-    out = projects.show(state, {'objects': ['Geometry', 'Responses'], 'records': {}, 'prefs': {}})
+    lacking = projects.show(state, {'objects': ['Geometry', 'Responses'], 'records': {},
+                                    'prefs': {}})
+    assert 'motion' not in lacking['views'][0] and 'select their shape set' in lacking['note']
+    out = projects.show(state, {'objects': ['Geometry', 'Responses', shapes], 'records': {},
+                                'prefs': {}})
     wire_views(out['views'], validate)
     stage = out['views'][0]
     assert stage['view'] == 'shape3d' and 'motion' in stage and out['views'][1]['view'] == 'spectrum'
@@ -1107,9 +1143,6 @@ def test_modal_responses_play_on_a_geometry_with_or_without_their_set(validate):
     first = list(held.coordinate).index(f'{int(stage["node_ids"][motion["node"][0]])}X+')
     assert summed[0, 0] == pytest.approx(u[first], rel=1e-5)
     assert motion['peak'] > 0
-    three = projects.show(state, {'objects': ['Geometry', 'Responses', shapes], 'records': {},
-                                  'prefs': {}})
-    assert three['views'][0]['motion']['modes'].shape == motion['modes'].shape
 
 
 def test_modal_responses_with_no_set_to_name_say_what_to_select():

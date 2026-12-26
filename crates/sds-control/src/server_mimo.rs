@@ -75,6 +75,7 @@ impl Service {
                     answer_wait: crate::mimo::adapter::ANSWER_WAIT,
                     station_built: None,
                     station_armed: None,
+                    sim_fault: None,
                 })
                 .on_station(ctx),
             ),
@@ -83,7 +84,7 @@ impl Service {
 
     /// Parse `setup` and validate it with a fresh driver: the setup, its driver
     /// (configured) and the validation report.
-    async fn mimo_check(
+    pub(super) async fn mimo_check(
         &self,
         setup: &Value,
     ) -> Result<

@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 222,
+ "method": "model_finder.set_ceiling",
+ "params": {
+  "ceiling_percent": 90,
+  "reason": "The qualification level is the one in doubt."
+ }
+}

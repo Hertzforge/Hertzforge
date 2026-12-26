@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 75,
+ "method": "article_model.timeline",
+ "params": {
+  "path": "/Users/someone/tests/bracket/model",
+  "ledger": "/Users/someone/tests/bracket/checks.json"
+ }
+}

@@ -2,6 +2,7 @@
 //! started with test options, and the schema checker.
 #![allow(dead_code)]
 
+pub mod finder;
 pub mod golden_runs;
 pub mod mmix;
 pub mod mmix_golden;

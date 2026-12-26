@@ -43,7 +43,7 @@ def _row(state, name, records=None, op='project.synthesize_modal_frfs', validate
     columns = projects.actions(state, {'objects': [name], 'records': records or {}})
     if validate:
         validate(columns, 'actions')
-    return next(row for row in columns['table']['columns'][0]['rows'] if row['id'] == op)
+    return next(row for row in columns['table']['rows'] if row['id'] == op)
 
 
 def _synthesize(state, row):
@@ -148,7 +148,7 @@ def _driven_state():
 
 
 def _at_0_hz(state, modal, records):
-    out = projects.show(state, {'objects': [modal, 'Force', 'Plate'], 'records': records,
+    out = projects.show(state, {'objects': [modal, 'Force', 'Plate', 'Plate Modes'], 'records': records,
                                 'part': None, 'prefs': {'line': 0.0}})
     stage = out['views'][0]
     return out['note'], stage, np.asarray(stage['modes'][0]['shape'])

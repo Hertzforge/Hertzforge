@@ -154,10 +154,11 @@ describe('Delete Run', () => {
 			expect(await new RunFiles(h).deleteRun(FOLDER)).toBe(true);
 		});
 
-		it('is refused when it is the record of a live MIMO Mixed Mode or Playback run', async () => {
+		it('is refused when it is the record of a live MIMO Mixed Mode, Playback or Model Finder run', async () => {
 			for (const [method, state, words] of [
 				['mimo_mixed.state', 'running', 'is the record of a MIMO Mixed Mode test that is live now'],
-				['playback.state', 'starting', 'is the record of a Playback run that is live now']
+				['playback.state', 'starting', 'is the record of a Playback run that is live now'],
+				['model_finder.status', 'held', 'is the record of a Model Finder run that is live now']
 			] as const) {
 				const { h, calls, asked } = unclean({ ...IDLE, [method]: { state, record: { folder: FOLDER } } });
 				const files = new RunFiles(h);
@@ -190,6 +191,9 @@ describe('Delete Run', () => {
 		const text = deleteQuestion({ ...PLAN, project_file_exists: false });
 		expect(text).toContain(FOLDER);
 		expect(text).toContain('has no project file');
+		expect(text).toContain('The folder goes from the disk');
+		expect(text).not.toContain('article model');
+		expect(deleteQuestion({ ...PLAN, folder: '/runs/20261224-162740_model_finder_model-finder-0002' })).toContain('The article model the run stored is in this folder');
 		expect(text).toContain('cannot be undone');
 	});
 });

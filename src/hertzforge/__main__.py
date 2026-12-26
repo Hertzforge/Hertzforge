@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     figure.add_argument("-o", "--output", required=True, help="the picture to write (.png)")
     figure.add_argument("--data", required=True, help="the data plotted")
     figure.add_argument("--specification", help="the specification the data is drawn against")
-    figure.add_argument("--channel", help="the one control channel of a comparison to draw")
+    figure.add_argument("--channel", help="the one channel to draw, by its DOF (as 101Z+)")
     figure.add_argument("--mode", default="curves",
                         choices=("curves", "stage", "cmif", "mac", "map"),
                         help="the plot's reading (default curves)")

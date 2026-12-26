@@ -902,3 +902,16 @@ fn a_capture_in_a_claimed_folder_keeps_what_is_already_there() {
     assert_eq!(read_sidecar(&run_dir).frames_written, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Windows counts from local time to UTC, in minutes; a record states the way back, in seconds.
+#[test]
+fn a_windows_zone_gives_the_offset_a_record_states() {
+    // Mountain Time, India, and a zone that has no daylight saving time.
+    assert_eq!(zone_offset_s(1, 420, 0, -60), Some(-25_200));
+    assert_eq!(zone_offset_s(2, 420, 0, -60), Some(-21_600));
+    assert_eq!(zone_offset_s(1, -330, 0, -60), Some(19_800));
+    assert_eq!(zone_offset_s(0, 420, 0, -60), Some(-25_200));
+    assert_eq!(zone_offset_s(u32::MAX, 0, 0, 0), None);
+    #[cfg(windows)]
+    assert!(windows_utc_offset_s().is_some());
+}

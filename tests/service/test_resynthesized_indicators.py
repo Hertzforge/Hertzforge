@@ -33,7 +33,7 @@ def _row(state, records=None, validate=None):
     out = projects.actions(state, {'objects': ['FRF', 'Modes'], 'records': records or {}})
     if validate:
         validate(out, 'actions')
-    return next(row for row in out['table']['columns'][0]['rows'] if row['id'] == 'project.cmif')
+    return next(row for row in out['table']['rows'] if row['id'] == 'project.cmif')
 
 
 def _run(state, row, **given):

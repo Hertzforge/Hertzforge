@@ -521,16 +521,16 @@ describe('the words of a stored model', () => {
 	it('says the design, the unit, the level read and a difference', () => {
 		expect(modelName(EVENT.model)).toBe('Bracket, B-1, revision A, serial SN 1');
 		expect(modelName({ design: { name: 'Bracket' }, unit: null })).toBe('Bracket');
-		expect(levelWords(fresh())).toBe('The one level stored, -20.1 dB from the reference');
-		expect(levelWords(fresh({ level: { index: 2, of: 3, overall_db: -6, chosen: 'highest', asked_db: null } }))).toBe('Level 3 of 3, the highest, -6.0 dB from the reference');
+		expect(levelWords(fresh())).toBe("The one level stored, -20.1 dB from the model's own reference");
+		expect(levelWords(fresh({ level: { index: 2, of: 3, overall_db: -6, chosen: 'highest', asked_db: null } }))).toBe("Level 3 of 3, the highest, -6.0 dB from the model's own reference");
 		expect(differenceWords({ part: 'channels', name: 'serial_number', outcome: 'only_in_test', model: null, test: '77', channel: 2 })).toEqual({ where: 'Channel 2: serial number', model: 'Not stated', test: '77' });
 	});
 
 	it('says how a model was made, its levels and its last checks', () => {
 		expect(madeWords(PREVIEW.made)).toBe('Stored from a test, on the simulator, run 20261112-120000_mimo_random_m-0002');
 		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
-		expect(levelsWords(PREVIEW)).toBe('The one level stored, -20.1 dB from the reference');
-		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe('-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the reference');
+		expect(levelsWords(PREVIEW)).toBe("The one level stored, -20.1 dB from the model's own reference");
+		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe("-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the model's own reference");
 		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.62% off in the band at 500 Hz on channel 1, serial SN 1');
 		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null, decided: null })).toBe('serial number not stated');
 	});
@@ -585,6 +585,8 @@ describe('the words of a stored model', () => {
 		const [h] = openHolds({ history: PREVIEW.ledger });
 		expect(openHoldWords(h)).toMatch(/: read Changed, .* on serial SN 1\. The reading is over the upper gate\. Model in \/home\/operator\/hertzforge\/models\/bracket, ledger entry \d+\.$/);
 		expect(openHoldWords({ ...h, seq: null, unit_serial: null, why: null })).toMatch(/on a unit whose serial number was not stated\. Model in .*bracket, not in its ledger\.$/);
+		// one that a Model Finder run left is told as that, not as a check of a model
+		expect(openHoldWords({ ...h, test: 'model_finder', seq: null, folder: '/data/mf-1', run_uid: 'mf-1', unit_serial: '0007', why: 'the last step was abrupt' })).toMatch(/: a Model Finder run held, on serial 0007\. The last step was abrupt\. Run mf-1, in \/data\/mf-1\.$/);
 		expect(openHoldsEffect(2)).toMatch(/whichever model it uses, whatever that reads and whichever unit is on the station/);
 		expect(closedWords([{ seq: 2, run_uid: 'u-1', folder: '/m/a' }, { seq: null, run_uid: 'u-2', folder: '/m/b' }])).toBe('It closed 2 holds: ledger entry 2 of /m/a; run u-2 of /m/b.');
 	});

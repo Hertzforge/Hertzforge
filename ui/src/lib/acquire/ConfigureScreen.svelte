@@ -64,19 +64,19 @@
 
 	function selectedWords(): string {
 		if (!sel) return 'Waiting for the control service.';
-		if (sel.kind === 'sim' && acq.plantHeld) return `Simulator, on the plant "${acq.plantHeld.name}" from the project.`;
-		if (sel.kind === 'sim') return `Simulator, ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'} on one shared clock.`;
+		if (sel.kind === 'sim' && acq.plantHeld) return `Simulator, on the structure "${acq.plantHeld.name}" from the project.`;
+		if (sel.kind === 'sim') return `Simulator, ${sel.inputs} ${sel.inputs === 1 ? 'input' : 'inputs'} and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'} on one shared clock.`;
 		const names = sel.devices.join(', ');
 		if (sel.kind === 'dt9837') {
 			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
-			return `DT9837A (${what}): ${names}. ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}.`;
+			return `DT9837A (${what}): ${names}. ${sel.inputs} ${sel.inputs === 1 ? 'input' : 'inputs'} and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}.`;
 		}
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
 			const clock = sel.ptp ? ` Kept in step by PTP, on the clock of ${sel.ptp.master}.` : '';
 			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, ${sel.outputs || 'no'} ${sel.outputs === 1 ? 'output' : 'outputs'}.${clock}`;
 		}
-		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
+		return `NI-DAQmx: ${names}. ${sel.inputs} ${sel.inputs === 1 ? 'input' : 'inputs'} and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}
 
 	function back() {
@@ -147,6 +147,7 @@
 						</div>
 					{/each}
 				</div>
+				<p class="aq-small aq-muted" data-testid="model-finder-structures">Model Finder plays a structure of the channel table's own size: 1, 2 or 4 gauges by 1, 1 or 4 drives, or 12 by 6, 24 by 24 or 72 by 24. For any other table, or for an article whose resonances move with level, give the simulator a structure from a project.</p>
 			</section>
 		{/if}
 
@@ -229,6 +230,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-3);

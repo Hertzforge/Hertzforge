@@ -141,6 +141,38 @@ describe('control of the service', () => {
 		b.client.close();
 	});
 
+	it('asks before a reloaded page takes a series under way back, and a page that only lost its connection does not', async () => {
+		const server = createControlServer({ speed: 10 });
+		const session = memoryStorage();
+		const page = async (state: string) => {
+			const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
+			const request = client.request.bind(client);
+			client.request = ((method: string, ...rest: [never]) => (method === 'series.status' ? Promise.resolve({ state }) : request(method, ...rest))) as typeof client.request;
+			const acq = new AcquireState(client, { name: 'Shell on bench-pc', session, local: null, checkDelayMs: 0 });
+			client.connect();
+			await client.whenOpen();
+			await acq.sync();
+			return acq;
+		};
+		const before = await page('running');
+		expect(await before.claim()).toBe(true);
+		for (const state of ['running', 'waiting_for_signature', 'stopped']) {
+			const copy = await page(state);
+			expect([copy.asksBack, copy.role]).toEqual([true, 'observer']);
+			expect(before.role).toBe('controller');
+		}
+		const back = await page('running');
+		expect(await back.claim()).toBe(true);
+		expect([back.asksBack, back.role]).toEqual([false, 'controller']);
+		// The same page, its connection come back: nobody has to say so again.
+		back.session = { ...back.session!, role: 'observer' };
+		await back.sync();
+		expect([back.asksBack, back.role]).toEqual([false, 'controller']);
+		// No series under way: as before.
+		const other = await page('none');
+		expect([other.asksBack, other.role]).toEqual([false, 'controller']);
+	});
+
 	it('resumes control with its lease after the connection drops, mid-run', async () => {
 		const server = createControlServer({ speed: 10, timeoutS: 5 });
 		const storage = memoryStorage();

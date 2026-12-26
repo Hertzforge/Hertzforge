@@ -10,7 +10,7 @@ describe('table', () => {
 
 	it('copies as tab-separated text, headings first, a tab inside a cell made a space', () => {
 		expect(tableText({ columns: ['Mode', 'Frequency [Hz]'], rows: [['1', '439.2'], ['2', 'a\tb']] })).toBe(
-			'Mode\tFrequency [Hz]\n1\t439.2\n2\ta b'
+			'Mode\tFrequency (Hz)\n1\t439.2\n2\ta b'
 		);
 	});
 

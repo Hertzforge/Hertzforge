@@ -202,7 +202,7 @@ def test_a_flipped_gauge_fails_in_axis_and_polarity_and_stops_the_series(service
     assert status['state'] == 'stopped', status
     assert [s['state'] for s in status['steps']] == ['done', 'done', 'failed', 'pending']
     assert 'setup.in_axis_polarity failed' in status['stop_reason']
-    assert f'polarity on channel {GAUGE}' in status['stop_reason']
+    assert 'polarity on Level check' in status['stop_reason']          # the gauge by its name
     one = _verdicts(log)['setup.in_axis_polarity']
     bad = [c for c in one['verdict']['checks'] if c['result'] == 'fail']
     assert [(c['criterion'], c['channel']) for c in bad] == [('polarity', GAUGE)]

@@ -12,7 +12,7 @@ import { untrack } from 'svelte';
 import type { MimoModelLoadResult, MimoModelPreview, MimoModelPreviewResult, MimoModelStored, MimoModelStoreResult } from '$lib/protocol/mimo';
 import { canonical } from '../mimo/mimoSetup';
 import type { AcquireState } from '../store.svelte';
-import type { Refusal } from '../words';
+import { refusalFacts, type Refusal } from '../words';
 import {
 	comparedKey,
 	defaultModelDraft,
@@ -57,6 +57,8 @@ export interface ModelHost {
 	readonly isController: boolean;
 	/** The setup is locked: a run is live. */
 	readonly locked: boolean;
+	/** Why the run and its model are another's to decide on, a test series' say, or null. Absent: they never are. */
+	readonly heldFor?: string | null;
 	readonly busy: string | null;
 	readonly refusal: Refusal | null;
 	/** The setup or the table on the screen is another than the one the service holds. */
@@ -421,7 +423,7 @@ export class StoredModel {
 		const p = this.previewed?.preview;
 		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
 		const r = p.modes[this.draft.mode].refusal;
-		const own = r && r.reason !== 'wrong_state' ? r.message : null;
+		const own = r && r.reason !== 'wrong_state' ? [r.message, ...refusalFacts(r.reason, undefined)].join(' ') : null;
 		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
 	}
 
@@ -458,7 +460,7 @@ export class StoredModel {
 	/** A model another client loaded, or one loaded before a reload: the choice shown is the service's. */
 	private adopt(s: ModelRunState) {
 		const m = s.model;
-		if (!m || s.state !== 'configured' || !this.host.drafts || this.host.busy === MODEL_VERBS.load) return;
+		if (this.host.heldFor || !m || s.state !== 'configured' || !this.host.drafts || this.host.busy === MODEL_VERBS.load) return;
 		const l = this.loaded;
 		if (l && l.runId === s.run_id && l.hash === m.content_hash && l.mode === m.mode) return;
 		if (m.path !== this.draft.path) this.previewed = null;
@@ -472,6 +474,7 @@ export class StoredModel {
 
 	/** Why the check waits, or null while the run holds for it. */
 	get checkWhy(): string | null {
+		if (this.host.heldFor) return this.host.heldFor;
 		if (!this.holding) return 'The check is asked for while the run holds for it.';
 		const m = this.model;
 		if (m?.waiting === 'acknowledge') return "Another check does not take the place of a person's reason. Go on with one, or stop the run.";
@@ -514,6 +517,7 @@ export class StoredModel {
 
 	/** Why the run cannot be let go on past its check, or null while it waits for a person's reason. */
 	get acknowledgeWhy(): string | null {
+		if (this.host.heldFor) return this.host.heldFor;
 		if (!this.holding || !this.needsReason) return 'The run does not wait for a reason.';
 		return this.seatWhy('go on past the check');
 	}

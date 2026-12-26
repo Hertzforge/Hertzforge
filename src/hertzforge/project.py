@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
+from .core.article_model import ArticleModel
 from .core.calibration import CalibrationCheck
 from .core.channel_table import ChannelTable
 from .core.data import (
@@ -89,7 +90,7 @@ ObjectGroup = dict[str, Any]
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Report)
+              RunLogExtract, RunRecord, TestSetup, ArticleModel, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -145,7 +146,7 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup)):
+    elif isinstance(obj, (RunRecord, TestSetup, ArticleModel)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -192,6 +193,16 @@ def _imported_name(key: str, obj: Any) -> str:
     kind = display_name(type(obj).__name__)
     _, dash, which = key.partition(' - ')
     return f'{kind} - {which}' if dash and which else kind
+
+
+def _single_name(obj: Any) -> str:
+    """The name the one object of a file takes: what it is, and for an
+    article model the article it is of, so two models are told apart."""
+    if isinstance(obj, ArticleModel) and obj.refusal is None:
+        design = str(obj.header['identity']['design']['name']).strip()
+        if design and '/' not in design:
+            return f'{design} Model'
+    return display_name(type(obj).__name__)
 
 
 def holds_of_names(project: Mapping[str, Any], names: Sequence[str]) -> str:
@@ -333,6 +344,7 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
     ('run_record', 'run_records', RunRecord),
     ('test_setup', 'test_setups', TestSetup),
+    ('article_model', 'article_models', ArticleModel),
     ('report', 'reports', Report),
 )
 
@@ -422,6 +434,8 @@ class Selection:
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 
@@ -605,6 +619,8 @@ class Project(dict):
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 
@@ -967,13 +983,33 @@ class Project(dict):
                 with contextlib.suppress(ValueError):
                     self.link(*added, name=os.path.basename(str(path)))
         else:
-            added = [self.add(display_name(type(result).__name__), result)]
+            held = self._held_already(result)
+            if held is not None:
+                return [held]
+            added = [self.add(_single_name(result), result)]
             if large:
                 refer(added[0], '')
         self._index_import(local, result, added, checksum, received)
         # computed from the file's objects, not read from it, so the
         # index lists what the file holds and these follow it
         return added + self._transformed_on_import(added)
+
+    def _held_already(self, read: Any) -> str | None:
+        """For an article model the project already holds, its name: it is
+        one measurement, and a second copy of it would say nothing new. One
+        read with more of the surveys taken after its run gives them to the
+        held one. None for anything else."""
+        if not isinstance(read, ArticleModel):
+            return None
+        for name, obj in self.items():
+            if not isinstance(obj, ArticleModel) or obj.model_hash != read.model_hash:
+                continue
+            if len(read.later_surveys) > len(obj.later_surveys):
+                obj.later_surveys = read.later_surveys
+                return name
+            if obj == read:
+                return name
+        return None
 
     def _transformed_on_import(self, added: Sequence[str]) -> list[str]:
         """For a run read with its channel table, the rows of each
@@ -11422,15 +11458,18 @@ class Project(dict):
             threshold=(RESIDUAL_THRESHOLD if threshold is None
                        else float(threshold)))
 
-    def _shape_dofs(self, name: str, dofs: Any) -> list[str] | None:
+    def _shape_dofs(self, name: str, dofs: Any, table_name: str | None = None
+                    ) -> list[str] | None:
         """`dofs` as DOF strings for the shape values of `name`: a list as
         given, None for every DOF of the set, or a channel choice read
-        from the channel table in its object group, in table order and
+        from the channel table `table_name`, or the one in its object group
+        when none is named, in table order and
         with a channel's sign as the table writes it. One reading for
         the window's drop-down and a script's `table`."""
         if dofs is None or not isinstance(dofs, str):
             return None if dofs is None else [str(dof) for dof in dofs]
-        found = self.channel_table_for(name)
+        found = ((table_name, self[table_name]) if table_name
+                 else self.channel_table_for(name))
         if found is None:
             raise ValueError(f'{name} has no channel table in its object '
                              f'group to take {dofs!r} channels from')
@@ -12631,16 +12670,6 @@ def mapping_why(project: Project, source: Any, onto: Any, method: str) -> str:
     if not isinstance(project[onto], ShapeSet):
         return f'{onto} is not a shape set'
     return projection_why(project, onto, source)
-
-
-def drawn_elsewhere(project: Project, shapes: Any, geometry: Any) -> bool:
-    """Whether the shape set `shapes` belongs on a geometry other than
-    `geometry`, or on none (`Project.geometry_for`). Picked together, a
-    geometry the set does not belong on is not where its DOFs are, and
-    drawing the set there by DOF name would move nodes that only share a
-    number: it is projected onto that geometry instead, or said why not."""
-    found = project.geometry_for(shapes)
-    return found is None or found[1] is not project[project.name_of(geometry)]
 
 
 def _measured_why(project: Project, source: str, onto: str) -> str:

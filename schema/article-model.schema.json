@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hertzforge-article-model/1",
   "title": "A Hertzforge article model's header (model.json, beside model.bin)",
-  "description": "What a test article answered to its drives at rising response levels: who and what was measured, on what grid, the spectral matrices of each level, and the limits, surveys and resonances that go with them. Written once, never edited, and named by its content_hash. docs/article-model.md describes every member, the block file and the hash. This schema is exact for format_minor 0; a reader of a later minor version does not validate by it.",
+  "description": "What a test article answered to its drives at rising response levels: who and what was measured, on what grid, the spectral matrices of each level, and the limits, surveys and resonances that go with them. Written once, never edited, and named by its content_hash. docs/article-model.md describes every member, the block file and the hash. This schema is exact for format_minor 0 and 1; a reader of a later minor version leaves out the members it does not know and holds the rest to it.",
   "$ref": "#/$defs/model",
   "$defs": {
     "text": {"type": "string", "pattern": "\\S"},
@@ -608,13 +608,119 @@
         }
       }
     },
+    "climb": {
+      "description": "How a Model Finder run climbed to its levels. Minor version 1.",
+      "type": "object", "additionalProperties": false,
+      "required": ["ceiling_share", "ladder_db", "protections", "bursts", "exposure", "ended"],
+      "properties": {
+        "ceiling_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "ladder_db": {"type": "array", "minItems": 1, "items": {"type": "number", "maximum": 0}},
+        "exposure_budget_s": {"$ref": "#/$defs/positive"},
+        "protections": {
+          "type": "object", "additionalProperties": false, "required": ["growth_cap_db"],
+          "properties": {
+            "measured_limit": {
+              "type": "object", "additionalProperties": false,
+              "required": ["false_cut", "cut_db", "hold_db"],
+              "properties": {
+                "false_cut": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                "cut_db": {"$ref": "#/$defs/nonnegative"},
+                "hold_db": {"$ref": "#/$defs/nonnegative"},
+                "early_db": {"$ref": "#/$defs/nonnegative"},
+                "move_shift": {"type": "number", "minimum": 0, "maximum": 1},
+                "move_db": {"$ref": "#/$defs/nonnegative"},
+                "quick_db": {"$ref": "#/$defs/nonnegative"},
+                "frame_db": {"$ref": "#/$defs/nonnegative"}
+              }
+            },
+            "widened_dips": {
+              "type": "object", "additionalProperties": false, "required": ["shift", "slack_db"],
+              "properties": {
+                "shift": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                "slack_db": {"$ref": "#/$defs/nonnegative"}
+              }
+            },
+            "neighbor_bound": {
+              "type": "object", "additionalProperties": false, "required": ["octaves", "over_db"],
+              "properties": {
+                "octaves": {"$ref": "#/$defs/positive"},
+                "over_db": {"$ref": "#/$defs/nonnegative"}
+              }
+            },
+            "growth_cap_db": {"$ref": "#/$defs/nonnegative"}
+          }
+        },
+        "bursts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["asked_db", "kind", "outcome"],
+            "properties": {
+              "asked_db": {"type": "number"},
+              "kind": {"enum": ["ladder", "half_step", "retry"]},
+              "outcome": {"enum": ["completed", "held", "cut", "refused", "overloaded", "stopped"]},
+              "stage_db": {"type": "number", "maximum": 0},
+              "level": {"$ref": "#/$defs/level_index"},
+              "worst": {
+                "type": "object", "additionalProperties": false,
+                "required": ["channel", "f_hz", "over_db", "frames"],
+                "properties": {
+                  "channel": {"$ref": "#/$defs/channel"},
+                  "f_hz": {"$ref": "#/$defs/nonnegative"},
+                  "over_db": {"type": "number"},
+                  "frames": {"type": "integer", "minimum": 1}
+                }
+              },
+              "over_limit": {
+                "type": "object", "additionalProperties": false,
+                "required": ["time_s", "exponents", "equivalent_s"],
+                "properties": {
+                  "time_s": {"$ref": "#/$defs/nonnegative"},
+                  "exponents": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/positive"}},
+                  "equivalent_s": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/nonnegative"}}
+                }
+              },
+              "shaped": {"$ref": "#/$defs/array_u1"},
+              "verdict": {
+                "type": "object", "additionalProperties": false, "required": ["step", "error_db"],
+                "properties": {
+                  "step": {"enum": ["as_predicted", "smooth", "abrupt", "not_judged"]},
+                  "error_db": {"$ref": "#/$defs/per_channel"}
+                }
+              },
+              "reasons": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
+            }
+          }
+        },
+        "exposure": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["part", "time_s", "ceiling_s"],
+            "properties": {
+              "part": {"enum": ["opening_survey", "burst", "closing_survey"]},
+              "burst": {"type": "integer", "minimum": 0},
+              "time_s": {"$ref": "#/$defs/nonnegative"},
+              "ceiling_s": {"$ref": "#/$defs/nonnegative"}
+            },
+            "if": {"properties": {"part": {"const": "burst"}}},
+            "then": {"required": ["burst"]},
+            "else": {"properties": {"burst": false}}
+          }
+        },
+        "ended": {"enum": ["completed", "budget", "refused", "stopped"]},
+        "closing_state": {"enum": ["unchanged", "not_back", "different", "not_judged"]},
+        "simulated_structure": {"$ref": "#/$defs/text"},
+        "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
+      }
+    },
     "model": {
       "type": "object", "additionalProperties": false,
       "required": ["format", "format_minor", "content_hash", "binary", "convention", "identity",
                    "provenance", "grid", "storage", "level_reference", "levels", "surveys", "validity"],
       "properties": {
         "format": {"const": "hertzforge-article-model/1"},
-        "format_minor": {"const": 0},
+        "format_minor": {"enum": [0, 1]},
         "content_hash": {"$ref": "#/$defs/sha256"},
         "binary": {
           "type": "object", "additionalProperties": false,
@@ -638,10 +744,12 @@
         "limits": {"$ref": "#/$defs/limits"},
         "station_limits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/station_limit"}},
         "surveys": {"$ref": "#/$defs/surveys"},
-        "validity": {"$ref": "#/$defs/validity"}
+        "validity": {"$ref": "#/$defs/validity"},
+        "climb": {"$ref": "#/$defs/climb"}
       },
       "if": {"not": {"required": ["limits"]}},
-      "then": {"properties": {"levels": {"items": {"properties": {"limit_mask": false}}}}}
+      "then": {"properties": {"levels": {"items": {"properties": {"limit_mask": false}}}}},
+      "allOf": [{"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}}]
     }
   }
 }

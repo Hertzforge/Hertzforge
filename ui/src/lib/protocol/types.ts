@@ -124,6 +124,9 @@ export interface Series {
 	color?: string;
 	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
 	autoscale?: false;
+	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
+	dash?: number[];
+	dash_name?: string;
 }
 
 /** One width of octave bands a run's spectrum is sent on. */
@@ -874,7 +877,7 @@ export interface Actions {
 	table: ActionTable;
 }
 
-/** A lone shape set's views, shown one at a time. */
+/** A shape set's views, one at a time: alone, its table, MAC and values; on the geometry picked with it, the animation and MAC. */
 export type ShapeView = 'animate' | 'table' | 'mac' | 'values';
 
 export interface ExportFormat {
@@ -901,8 +904,8 @@ export interface ActionRow {
 	/** The modules that offer it; absent, every module. */
 	modules?: Workspace[];
 	fill?: Record<string, string>;
-	/** In a combination column, the objects that complete the row. */
-	candidates?: string[];
+	/** Object params its form still asks, each one of the objects picked or none: which of them plays which part is the person's to say (Infer Geometry's two uses of a geometry). */
+	roles?: string[];
 	/** An operation on the part of a geometry picked in the tree. */
 	part?: true;
 	/** Params its form leaves out, since they do not apply to what is picked (a thickness for solid elements). */
@@ -942,17 +945,14 @@ export interface ActionReads {
 	picked: boolean;
 }
 
-/** One column: the selection (`current`), or the selection with one more object of the last kind ('*' for any). */
-export interface ActionColumn {
+/** What the objects picked in the tree can do, each action one that uses every one of them. */
+export interface ActionTable {
 	kinds: string[];
-	current?: true;
-	/** A geometry's part picked in the tree, once per part picked (or to pick, in a column of parts together). */
+	/** A geometry's part picked in the tree, its kind once per part picked. */
 	parts?: string[];
 	rows: ActionRow[];
-}
-
-export interface ActionTable {
-	columns: ActionColumn[];
+	/** The kinds of object, or of part, that could be used with these if picked too. */
+	more: string[];
 }
 
 /** `project.show`: what a selection in the tree shows. */
@@ -968,10 +968,10 @@ export interface Shown {
 		limits: boolean;
 		complex: boolean;
 		projection: boolean;
-		/** A lone shape set: its four views, one at a time, and where its values are read. */
+		/** A shape set, alone or with its geometry or a channel table: its views, and where its values are read. */
 		shapes: boolean;
 		values_dofs: string[];
-		/** A stage on a geometry with DOFs to mark, or a channel table that places sensors. */
+		/** A geometry picked with DOFs to mark; `sensors`, with a channel table that places them. */
 		arrows: boolean;
 		/** The channel choices whose arrows can be drawn alone (`all` first); empty with no table's arrows to draw. */
 		arrow_roles: string[];
@@ -2157,7 +2157,7 @@ export interface RandomData extends RandomLiveHead {
 }
 
 /** `pulse` and `law` are classical shock's: a line per pulse fired, and the law's calls that were not used. */
-export type LogKind = 'state' | 'feasibility' | 'override' | 'station' | 'gate' | 'level' | 'alarm' | 'overload' | 'trip' | 'note' | 'pulse' | 'law' | 'record';
+export type LogKind = 'state' | 'feasibility' | 'override' | 'station' | 'gate' | 'level' | 'alarm' | 'overload' | 'trip' | 'note' | 'pulse' | 'law' | 'record' | 'seat' | 'agent_note' | 'sequence' | 'model';
 
 export interface LogEntry {
 	seq: number;

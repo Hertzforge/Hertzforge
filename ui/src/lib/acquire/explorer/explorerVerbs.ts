@@ -7,7 +7,7 @@
  * is no Arm), New Run, Stop and Abort. There is no review hold, no level ladder and no ladder mode.
  * The steering verbs (the frequency, the level, a sweep, Hold, clearing the survey) apply while the
  * run is running; once a stop has begun nothing may raise or move the drive, so they wait with the
- * reason said. A dB step needs a level to step from. Stop and Abort need no control; everything
+ * reason said. A dB step from 0 V brings the level up. Stop and Abort need no control; everything
  * else does.
  */
 

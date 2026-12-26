@@ -584,7 +584,7 @@ export interface ModelDecided {
 
 /** A hold no person has answered: why that check held, the run it held and the folder that run had
  * the model from. `seq` is null when that folder's ledger does not have it. */
-export type ModelOpenHold = Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string };
+export type ModelOpenHold = Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; test: string; folder: string };
 
 /** A hold that a person's word closed; `seq` is null for one that is in no ledger. */
 export interface ModelClosedHold {

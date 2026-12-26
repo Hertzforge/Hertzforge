@@ -272,6 +272,9 @@ def _said_as_preview(views: list[dict[str, Any]], units: Any) -> list[dict[str, 
 #: take back (`project.claim`), as it does when it connects again a moment later. A project can
 #: hold gigabytes, so it is let go after this.
 KEPT_S = 600.0
+#: the same for a page that went away (close code 1001): a reload comes back within seconds and
+#: a closed tab never does, and the two say the same, so this is as long as a reload may take
+RELOAD_S = 60.0
 
 #: the keepalive: the service pings each browser this often and drops one that has not answered
 #: within the timeout (`websockets.asyncio.server.serve`'s own defaults, named here so the line
@@ -290,6 +293,14 @@ class Kept:
     fit: Any
     uploads: uploads.Uploads
     since: float
+    #: how long it is held, seconds; `KEPT_S` when not given
+    held_s: float | None = None
+
+    @property
+    def over(self) -> bool:
+        """Whether it was held as long as it is to be."""
+        held = KEPT_S if self.held_s is None else self.held_s
+        return time.monotonic() - self.since > held
 
 
 class Service:
@@ -330,11 +341,12 @@ class Service:
             self.kept.pop(session).uploads.close()
 
     def keep(self, session: str, kept: Kept) -> None:
-        """Hold a broken-off connection's project for `KEPT_S`, for its session to claim."""
+        """Hold a project whose connection ended, for its session to claim."""
         self.let_go()
         self.kept[session] = kept
         with contextlib.suppress(RuntimeError):
-            asyncio.get_running_loop().call_later(KEPT_S + 1.0, self.let_go)
+            held = KEPT_S if kept.held_s is None else kept.held_s
+            asyncio.get_running_loop().call_later(held + 1.0, self.let_go)
 
     def claim(self, session: str) -> Kept | None:
         """The project held for `session`, now no longer held; None when there is none."""
@@ -342,9 +354,8 @@ class Service:
         return self.kept.pop(session, None)
 
     def let_go(self) -> None:
-        """Let go of every project held longer than `KEPT_S`."""
-        now = time.monotonic()
-        for session in [s for s, kept in self.kept.items() if now - kept.since > KEPT_S]:
+        """Let go of every project held longer than it is to be."""
+        for session in [s for s, kept in self.kept.items() if kept.over]:
             self.kept.pop(session).uploads.close()
 
     async def in_worker(self, call: Callable[..., Any], *args: Any) -> Any:
@@ -1011,6 +1022,10 @@ class Connection:
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
                                                      time.monotonic()))
                 self.kept = True
+            elif self.session is not None and went_away(self.socket):
+                # reloaded, or its tab closed: a reload claims it in a moment
+                self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
+                                                     time.monotonic(), RELOAD_S))
             else:
                 self.uploads.close()
 
@@ -1138,8 +1153,15 @@ class Connection:
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
             elif method in article_models.ARTICLE_MODEL_METHODS:
-                # a model by its path needs nothing of the connection
-                result = await self.service.in_worker(article_models.request, method, params)
+                # a model by its path needs nothing of the connection; one in the
+                # open project is read under its lock
+                if article_models.needs_project(params):
+                    async with self.project_lock:
+                        project = self.project.project if self.project is not None else None
+                        result = await self.service.in_worker(article_models.request, method,
+                                                              params, project)
+                else:
+                    result = await self.service.in_worker(article_models.request, method, params)
                 frame = await self.service.in_worker(
                     frames.pack, {'type': 'response', 'id': ident, 'result': result})
             elif method in fitting.FIT_METHODS:
@@ -1409,6 +1431,12 @@ async def start(service: Service, host: str = '127.0.0.1',
                        max_size=MAX_INCOMING, process_request=pages,
                        ping_interval=PING_INTERVAL_S, ping_timeout=PING_TIMEOUT_S,
                        close_timeout=CLOSE_TIMEOUT_S)
+
+
+def went_away(socket: ServerConnection) -> bool:
+    """Whether the page itself left, as one that is reloaded or whose tab is closed does."""
+    received = socket.protocol.close_rcvd
+    return received is not None and received.code == 1001
 
 
 def why_closed(socket: ServerConnection) -> str | None:

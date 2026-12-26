@@ -22,7 +22,7 @@
 	import type { Region } from '$lib/protocol/types';
 	import { alignSeries, nearestLine, valueAt } from './align';
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
-	import { formatFixed, formatTick } from './format';
+	import { formatFixed, formatTick, titled } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawLows, isTimeHistory, layerOrder } from './lows';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
@@ -89,6 +89,8 @@
 		 * not for the window: a PSD's log axes say nothing of a time history's.
 		 */
 		scaleToggle?: boolean;
+		/** On a page that scrolls: the wheel scrolls it, and zooms the plot only with Ctrl, Cmd or Shift held. */
+		wheelNeedsKey?: boolean;
 		/** What is plotted, as the choice of scales is kept: the kinds of the objects selected. */
 		scaleOf?: string;
 		/**
@@ -160,6 +162,7 @@
 		readout = true,
 		copyButton = true,
 		scaleToggle = false,
+		wheelNeedsKey = false,
 		spacing = 'lines',
 		onspacing,
 		bandWidths = [],
@@ -261,7 +264,7 @@
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
 			const halo = o?.halo === true;
-			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, markEvery: o?.markEvery === true, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -281,10 +284,6 @@
 	const readouts = $derived(
 		styled.map(({ series }) => (cursorX === null ? null : valueAt(series, cursorX, logX, logY)))
 	);
-
-	function axisTitle(label: string, unit: string | null) {
-		return unit ? `${label} (${unit})` : label;
-	}
 
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
 	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, lowLine, shownGroup?.label ?? null]));
@@ -472,7 +471,7 @@
 					stroke: axisColor,
 					font: tickFont,
 					labelFont,
-					label: axisTitle(xLabel ?? view.x.label, view.x.unit),
+					label: titled(xLabel ?? view.x.label, view.x.unit),
 					labelSize: 22,
 					labelGap: 2,
 					size: 34,
@@ -489,7 +488,7 @@
 					stroke: axisColor,
 					font: tickFont,
 					labelFont,
-					label: axisTitle(yLabel ?? view.y.label, view.y.unit),
+					label: titled(yLabel ?? view.y.label, view.y.unit),
 					labelSize: 20,
 					labelGap: 0,
 					gap: 6,
@@ -770,7 +769,7 @@
 
 	/** The wheel zooms both axes about the pointer, or over an axis that axis alone; turned sideways, it pans x. */
 	function onWheel(e: WheelEvent) {
-		if (!plot || (e.target as HTMLElement | null)?.closest?.('.inbox, .menu')) return;
+		if (!plot || (wheelNeedsKey && !(e.ctrlKey || e.metaKey || e.shiftKey)) || (e.target as HTMLElement | null)?.closest?.('.inbox, .menu')) return;
 		const box = areaBox();
 		const axes = box && axesAt(e.clientX, e.clientY, box);
 		if (!box || !axes) return;
@@ -932,7 +931,7 @@
 		withMarkers.forEach(({ o, k }, n) => {
 			const col = u.data[k + 1] as (number | null)[];
 			ctx.strokeStyle = o.color ?? cssVar(o.colorVar);
-			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), 72 * r, (12 + n * 14) * r);
+			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), o.markEvery ? 0 : 72 * r, o.markEvery ? 0 : (12 + n * 14) * r);
 			for (const i of at) {
 				const y = col[i];
 				if (y === null || y === undefined) continue;
@@ -1706,7 +1705,8 @@
 	onDestroy(() => {
 		if (spanTimer) clearTimeout(spanTimer);
 		if (drawFrame !== null) cancelAnimationFrame(drawFrame);
-		if (view.link) cursors.clear(view.link, paneId);
+		// not `view`: see `cleanups.test.ts`
+		if (subscribedLink) cursors.clear(subscribedLink, paneId);
 		unsubscribeCursor?.();
 		unsubscribePlayhead?.();
 		destroyPlot();
@@ -1904,7 +1904,7 @@
 				{/each}
 				{#if zoomed || held}
 					<!-- pyqtgraph's A: the ranges were moved by hand, and this views all again -->
-					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>A</button>
+					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>View All</button>
 				{/if}
 			</div>
 		{/if}
@@ -2068,9 +2068,9 @@
 		gap: 2px var(--sp-4);
 		flex: 0 1 auto;
 		min-height: 0;
-		/* about four rows, and never more than a quarter of the pane: the rest scrolls, so a
-		   plot of many records keeps its room */
-		max-height: min(25%, 5.5rem);
+		/* about four rows, and never more than a quarter of the pane, though two rows always show:
+		   the rest scrolls, so a plot of many records keeps its room */
+		max-height: max(min(25%, 5.5rem), 3.75rem);
 		overflow-y: auto;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-1) 0;
@@ -2150,7 +2150,7 @@
 		margin: -6px 0 0 -6px;
 		border-radius: 50%;
 		border: 2px solid var(--accent);
-		background: var(--surface-1, #111);
+		background: var(--bg-1);
 		cursor: ns-resize;
 		pointer-events: auto;
 		touch-action: none;
@@ -2565,6 +2565,8 @@
 	.note {
 		position: absolute;
 		max-width: 40%;
+		/* a word wider than that keeps its box around it */
+		min-width: min-content;
 		padding: 2px 6px;
 		font-size: var(--text-xs);
 		color: var(--text-1);

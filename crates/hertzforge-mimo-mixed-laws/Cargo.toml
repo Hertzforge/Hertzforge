@@ -31,10 +31,10 @@ hertzforge-channel-table.workspace = true
 hertzforge-module-abi.workspace = true
 # The tone law's clock, which a test harness may hand a check run.
 hertzforge-sine = { path = "../hertzforge-sine", default-features = false }
+# A law's identity and parameters, which the harness's floor law passes on.
+hertzforge-law-host.workspace = true
 
 [dev-dependencies]
-# A catalog entry's identity, in the hardware rule's tests.
-hertzforge-law-host.workspace = true
 # The built-in tone law a test wraps into a law that misses its level.
 hertzforge-mimo-sine = { path = "../hertzforge-mimo-sine", default-features = false }
 # TEST FIXTURE ONLY: the check's stations, the simulator's existing

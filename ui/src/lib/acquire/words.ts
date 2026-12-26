@@ -257,7 +257,11 @@ export const LOG_WORDS: Record<LogKind, string> = {
 	note: 'Note',
 	pulse: 'Pulse',
 	law: 'Control Law',
-	record: 'Recording'
+	record: 'Recording',
+	seat: 'Seat',
+	agent_note: 'Agent',
+	sequence: 'Sequence',
+	model: 'Stored Model'
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -337,6 +341,28 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 /** Refusals of one test type's own methods (classical shock's, Sine's, TWR's, Explorer's), beside the shared ones. */
 const MORE_REFUSAL_TITLES: Record<string, string> = {
 	not_yet: 'Not Yet',
+	series_simulator_only: 'Simulator Only',
+	series_running: 'A Series Has the Station',
+	sequence_running: 'A Sequence Has the Station',
+	bad_series: 'The Series Cannot Be Loaded',
+	bad_plan: 'The Series Cannot Be Built',
+	no_series: 'No Series Is Loaded',
+	not_signed: 'Not Signed',
+	already_started: 'Already Started',
+	nothing_to_sign: 'Nothing Waits for a Signature',
+	not_what_is_signed: 'Not What Was Shown',
+	not_shown: 'It Cannot Be Shown',
+	would_stop: 'The Series Would Stop',
+	same_person: 'Another Person Must Sign',
+	not_stopped: 'The Series Is Not Stopped',
+	not_offered: 'Not Offered Here',
+	no_reason: 'A Reason Is Needed',
+	not_running: 'No Step Is Under Way',
+	stopped_meanwhile: 'Stopped Meanwhile',
+	run_held: 'The Test Is Still Held',
+	record_altered: 'The Record Was Altered',
+	record_not_written: 'The Record Could Not Be Written',
+	record_unreadable: 'The Record Could Not Be Read',
 	wrong_mode: 'Not in This Ladder Mode',
 	drive_ceiling: 'Over the Drive Abort',
 	not_a_sweep: 'Not a Sweep',
@@ -364,8 +390,16 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
 	model_hardware_off: 'Starting From a Model Is Off on Hardware',
-	model_hold_not_recorded: 'A Hold Could Not Be Recorded',
+	model_hold_not_recorded: 'The Register of Holds Cannot Be Written',
 	person_only: 'Only a Person Can Do This',
+	simulator_only: 'Only on the Simulator',
+	protected_setting: 'A Person Sets This',
+	ceiling_needs_person: 'A Person Raises the Ceiling',
+	nothing_measured: 'Nothing Is Measured Yet',
+	nothing_to_survey: 'Nothing to Survey Again',
+	no_such_burst: 'No Burst by That Number',
+	no_such_level: 'That Level Was Not Measured',
+	model_other_structure: 'The Model Is of Another Simulated Structure',
 	model_is_refresh: 'This Is a Refresh of Another Model',
 	no_recent_check: 'No Recent Check Can Stand In',
 	start_at_level_not_offered: 'This Test Type Has No Start at Level'
@@ -399,8 +433,12 @@ export function refusalTitle(reason: string | null | undefined, code?: string): 
 
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : String(v));
 
+/** What a person does when the service's register of holds cannot be written. */
+export const REGISTER_HELP = "Check that the data folder's disk is there and has room, and that its folder model_holds may be written. Leave the control service running: a hold that waits to be written is tried every two seconds, and is lost when the service is closed before.";
+
 /** The facts a refusal carries, in words. Only the facts the protocol names are shown. */
 export function refusalFacts(reason: string | null | undefined, detail: Record<string, unknown> | undefined): string[] {
+	if (reason === 'model_hold_not_recorded') return ['Nothing was played by this request.', 'When another service is using the register, ask again in a moment.', REGISTER_HELP];
 	if (!detail) return [];
 	const out: string[] = [];
 	const has = (k: string) => detail[k] !== undefined && detail[k] !== null;

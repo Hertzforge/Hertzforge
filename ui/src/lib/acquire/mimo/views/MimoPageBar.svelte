@@ -19,14 +19,12 @@
 	const page = $derived(views.page);
 	const index = $derived(views.pages.findIndex((p) => p.id === page.id));
 	let nameText = $state('');
-	let removing = $state(false);
 	let blocked = $state(false);
 	let nameInput = $state<HTMLInputElement | null>(null);
 
 	function startRename() {
 		nameText = page.name;
 		views.renaming = page.id;
-		removing = false;
 		queueMicrotask(() => nameInput?.select());
 	}
 
@@ -51,7 +49,6 @@
 
 	function add(kind: string) {
 		if (!kind) return;
-		removing = false;
 		views.addPage(kind as MimoPageKind);
 	}
 
@@ -81,15 +78,7 @@
 			<option value="">Add Page</option>
 			{#each MIMO_PAGE_KINDS as k (k)}<option value={k}>{MIMO_PAGE_WORDS[k]}</option>{/each}
 		</select>
-		{#if removing}
-			<span class="confirm" role="alert" data-testid="mimo-page-remove-confirm">
-				Remove "{page.name}"?
-				<button class="btn sm" data-testid="mimo-page-remove-yes" onclick={() => ((removing = false), views.removePage(page.id))}>Remove</button>
-				<button class="btn ghost sm" onclick={() => (removing = false)}>Keep</button>
-			</span>
-		{:else}
-			<button class="btn ghost sm" data-testid="mimo-page-remove" disabled={!views.canRemovePage} title={views.canRemovePage ? 'Remove this page' : 'The last page stays.'} onclick={() => (removing = true)}>Remove Page</button>
-		{/if}
+			<button class="btn ghost sm" data-testid="mimo-page-remove" disabled={!views.canRemovePage} title={views.canRemovePage ? 'Remove this page' : 'The last page stays.'} onclick={() => views.removePage(page.id)}>Remove Page</button>
 	</div>
 
 	<div class="plots">
@@ -156,13 +145,6 @@
 
 	.name {
 		width: 14em;
-	}
-
-	.confirm {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: var(--text-sm);
 	}
 
 	.rate {

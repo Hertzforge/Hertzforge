@@ -77,7 +77,7 @@ def _tone_record(tone, row, lead=1.0, tail=1.0):
 def offered(project, name):
     """The ids of the rows the action table offers on `name`."""
     table = action_table.action_table(project, [name], {})
-    return {row['id'] for row in table['columns'][0]['rows']}
+    return {row['id'] for row in table['rows']}
 
 
 # ---- the stage ------------------------------------------------------------------------------
@@ -672,7 +672,7 @@ def test_a_record_cut_into_captures_shows_its_windows_and_drags_none():
 
 def _action_rows(project, name):
     table = action_table.action_table(project, [name], {})
-    return {row['id']: row for row in table['columns'][0]['rows']}
+    return {row['id']: row for row in table['rows']}
 
 
 def test_shocks_is_drawn_as_its_form_opens_and_shock_window_opens_on_the_first_window():

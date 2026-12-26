@@ -86,9 +86,9 @@ def test_a_complex_set_is_not_offered_and_a_real_one_is():
     project.add('Complex', ShapeSet([10.0], [0.02], ['1X+'], [[1.0 + 1j]], modal_mass=[1j]))
     assert 'synthesize_modal_frfs' in projects.verbs_of(project, 'Real')
     assert 'synthesize_modal_frfs' not in projects.verbs_of(project, 'Complex')
-    rows = {row['id']: row for row in action_table(project, ['Complex'], {})['columns'][0]['rows']}
+    rows = {row['id']: row for row in action_table(project, ['Complex'], {})['rows']}
     assert not rows['project.synthesize_modal_frfs']['ready']
-    rows = {row['id']: row for row in action_table(project, ['Real'], {})['columns'][0]['rows']}
+    rows = {row['id']: row for row in action_table(project, ['Real'], {})['rows']}
     assert rows['project.synthesize_modal_frfs']['ready']
 
 
@@ -125,5 +125,8 @@ def test_a_table_with_no_force_reference_is_refused_in_the_cores_words(project):
 def test_the_action_table_offers_expand_for_modal_frfs_with_a_table(project):
     modal = project.synthesize_modal_frfs('Modes', sample_rate=256.0, frame_length=256)
     rows = {row['id']: row for row in
-            action_table(project, [modal, 'Channels'], {})['columns'][0]['rows']}
+            action_table(project, [modal, 'Channels'], {})['rows']}
+    assert rows['project.expand']['reason'] == 'It needs Modes picked too'
+    rows = {row['id']: row for row in
+            action_table(project, [modal, 'Channels', 'Modes'], {})['rows']}
     assert rows['project.expand']['ready']

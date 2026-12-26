@@ -4,6 +4,7 @@
  * is lost on the way back.
  */
 
+import { SERIES_RUN, type RunStores } from './liveRun';
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry } from '$lib/acquire/syncRetry';
@@ -25,6 +26,8 @@ import { MimoSineStore } from '$lib/acquire/mimosine/msineStore.svelte';
 import { MsineViewsState } from '$lib/acquire/mimosine/msineViews.svelte';
 import { MimoMixedStore } from '$lib/acquire/mimomixed/mmixStore.svelte';
 import { MmixViewsState } from '$lib/acquire/mimomixed/mmixViews.svelte';
+import { HeldMimoState } from '$lib/acquire/series/heldMimo.svelte';
+import { SeriesStore } from '$lib/acquire/series/seriesStore.svelte';
 import { MimoTwrStore } from '$lib/acquire/mimotwr/mtwrStore.svelte';
 import { MtwrViewsState } from '$lib/acquire/mimotwr/mtwrViews.svelte';
 import { SrsStore } from '$lib/acquire/srs/srsStore.svelte';
@@ -43,6 +46,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
+import { ModelFinderStore } from '$lib/acquire/modelfinder/finderStore.svelte';
 import { CalibrateStore } from '$lib/acquire/calibrate/calibrateStore.svelte';
 import { SensorCalibrateStore } from '$lib/acquire/calibrate/sensorCalibrateStore.svelte';
 import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
@@ -52,7 +56,7 @@ import { createAnalysisServer } from '$lib/protocol/mock/analysis';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { openerMock, shareMock } from '$lib/protocol/mock/shared';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ActionColumn, ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
+import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
 	Catalog,
 	DisplayEvent,
 	OperationDescriptor,
@@ -79,6 +83,7 @@ import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, resca
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
+import { pageSession } from './pageSession';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -101,10 +106,11 @@ function objectsKey(objects: string[]): string {
 
 /**
  * Whether a row holds a param so that its form does not ask it: an object the tree's selection
- * names, a field the row leaves out, the solid a form that applies as it goes is editing.
+ * names, a field the row leaves out, the solid a form that applies as it goes is editing. A row's
+ * `roles` are asked: the objects are picked, and which plays which part is not.
  */
 function heldByRow(row: ActionRow | null, p: ParamDescriptor): boolean {
-	if (!row) return false;
+	if (!row || row.roles?.includes(p.name)) return false;
 	return (!!p.options_from && !!row.fill && p.name in row.fill) || (!!row.live && p.name === 'solid') || !!row.omit?.includes(p.name);
 }
 
@@ -155,9 +161,7 @@ class AnalyzeState {
 	shapeView = $state<ShapeView | null>(null);
 	/** The reading drawn in place of what the selection shows, by its row's id. */
 	readingId = $state<string | null>(null);
-	/** A combination waiting on its last pick in the tree: an object of `kind`, or with `part`, another part of that kind. */
-	picking = $state<{ verb: string; kind: string; row: ActionRow; part?: string } | null>(null);
-	/** The row to run once the object it needed has joined the selection. */
+	/** The row to run once the selection it is for has been answered: a shape just added, whose form opens on it. */
 	private joined: string | null = null;
 	private showSeq = 0;
 	private actionSeq = 0;
@@ -267,6 +271,7 @@ class AnalyzeState {
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
+			.map((p) => (row?.roles?.includes(p.name) ? this.amongPicked(p) : p))
 			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p))
 			.map((p) => {
 				// the row's own words for a param's options, and the options it offers: DOF Mapping's
@@ -275,6 +280,12 @@ class AnalyzeState {
 				if (words && !p.options) return { ...p, type: 'enum' as const, options: offered(p, words) };
 				return words && p.options ? { ...p, options: p.options.filter((o) => String(o.value) in words).map((o) => ({ ...o, label: words[String(o.value)] })) } : p;
 			});
+	}
+
+	/** An object param that takes one of the objects picked, or none: a form lists no object that is not picked. */
+	private amongPicked(p: ParamDescriptor): ParamDescriptor {
+		const picked = this.app.project.selection.objects;
+		return { ...p, options: (p.options ?? []).filter((o) => o.value === '' || picked.includes(String(o.value))) };
 	}
 
 	get currentValues(): ParamValues {
@@ -516,11 +527,7 @@ class AnalyzeState {
 
 	/** The row of the action table that runs the operation `id` on the selection, when it offers one. */
 	private rowOf(id: string): ActionRow | null {
-		for (const column of this.actions?.table.columns ?? []) {
-			const row = column.current ? column.rows.find((r) => r.id === id) : undefined;
-			if (row) return row;
-		}
-		return null;
+		return this.actions?.table.rows.find((r) => r.id === id) ?? null;
 	}
 
 	/** What the selection can take; the current tool stays when it still applies, else the first reading. */
@@ -541,18 +548,18 @@ class AnalyzeState {
 			this.actions = res;
 			this.actionsError = null;
 			if (!this.onProject) return;
-			const current = res.table.columns.find((column) => column.current);
+			const rows = res.table.rows;
 			if (this.joined) {
-				const row = current?.rows.find((r) => r.id === this.joined);
+				const row = rows.find((r) => r.id === this.joined);
 				this.joined = null;
-				if (row?.ready && current) void this.perform(row, current);
+				if (row?.ready) void this.perform(row);
 				return;
 			}
 			// an open form follows picks under the objects it opened on (records, modes, parts;
 			// `showSelection` closes it when others are picked) while the selection can still take
 			// it; only what the selection now fills differently is filled again, so a value typed stays
 			if (this.formOpen) {
-				const row = current?.rows.find((r) => r.id === this.opId && r.ready);
+				const row = rows.find((r) => r.id === this.opId && r.ready);
 				if (row) this.followRow(row);
 				else this.closeForm();
 			}
@@ -561,8 +568,8 @@ class AnalyzeState {
 			const picked = JSON.stringify(selection.objects);
 			if (picked !== this.openedFor) {
 				this.openedFor = picked;
-				const opens = current?.rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
-				if (opens && current && !this.formOpen) void this.perform(opens, current);
+				const opens = rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
+				if (opens && !this.formOpen) void this.perform(opens);
 			}
 		} catch (err) {
 			if (seq !== this.actionSeq) return;
@@ -580,7 +587,7 @@ class AnalyzeState {
 	}
 
 	/** A row of the action table, clicked. */
-	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
+	async perform(row: ActionRow): Promise<void> {
 		if (!row.ready) return;
 		if (row.picks) {
 			// an act that picks (Drive Points): what it picks is shown, and stays picked; one that
@@ -596,21 +603,6 @@ class AnalyzeState {
 			// made at once with its defaults; what it adds is picked in the tree
 			this.openRow(row);
 			await this.run();
-			return;
-		}
-		if (!column.current && column.parts) {
-			const part = column.parts[column.parts.length - 1];
-			const picked = this.app.project.selection.part;
-			const candidates = row.candidates ?? [];
-			if (picked && candidates.length === 1) this.joinPart(picked.name, part, Number(candidates[0]), row);
-			else this.picking = { verb: row.verb, kind: part === 'group' ? 'element_group' : part, row, part };
-			return;
-		}
-		if (!column.current) {
-			const partner = column.kinds[column.kinds.length - 1];
-			const candidates = row.candidates ?? [];
-			if (candidates.length === 1) this.join(candidates[0], row);
-			else this.picking = { verb: row.verb, kind: partner, row };
 			return;
 		}
 		if (row.kind === 'default') {
@@ -636,7 +628,7 @@ class AnalyzeState {
 		// a field the row fills is asked for nothing only when the form hides it: an object, or
 		// one the row omits. A value it opens on, such as a projection's distance, is still asked
 		const fill = row.fill ?? {};
-		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && (p.options_from || row.omit?.includes(p.name))));
+		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && !row.roles?.includes(p.name) && (p.options_from || row.omit?.includes(p.name))));
 		// a form that applies as it goes is filled in full and opens all the same
 		if (asks.length || row.live) this.openForm();
 		else await this.run();
@@ -751,21 +743,6 @@ class AnalyzeState {
 		}
 		await this.run();
 		await this.loadActions();
-	}
-
-	/** The object a combination needed was chosen: it joins the selection, and the row runs once the table has caught up. */
-	join(name: string, row: ActionRow): void {
-		this.picking = null;
-		this.joined = row.kind === 'default' ? null : row.id;
-		const p = this.app.project;
-		p.clickObject(name, p.summary?.objects.map((o) => o.name) ?? [], { toggle: true });
-	}
-
-	/** The part a combination of parts needed was chosen: it is picked with the others, and the row runs once the table has caught up. */
-	joinPart(name: string, kind: string, id: string | number, row: ActionRow): void {
-		this.picking = null;
-		this.joined = row.id;
-		this.app.project.clickPart(name, kind, id, { toggle: true });
 	}
 
 	/** The current operation's form takes the action pane, on the objects picked now. */
@@ -1761,6 +1738,20 @@ export class ReportState {
 		});
 	}
 
+	/** A test series' report, made from its folder `path` into the project; why it was not, or null. */
+	async ofSeries(path: string): Promise<string | null> {
+		await this.act('Generating the report', async () => {
+			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path } });
+			if (!res.project) return;
+			this.app.project.apply(res.project);
+			// Its curves are put into the project before it.
+			const made = res.project.objects.find((o) => o.kind === 'report' && !before.has(o.name));
+			if (made) await this.load(made.name);
+		});
+		return this.error;
+	}
+
 	/** Show the report `name`. */
 	async show(name: string): Promise<void> {
 		await this.act(`Opening ${name}`, () => this.load(name));
@@ -1828,7 +1819,7 @@ export class ReportState {
 		const name = this.name;
 		if (!name) return;
 		this.held = null;
-		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Cancelling the issue' }[step];
+		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Canceling the issue' }[step];
 		await this.act(doing, async () => {
 			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',
@@ -2027,11 +2018,8 @@ function readPrefs(): ShowPrefs {
 export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
 const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
 
-/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
-export const PAGE_SESSION: string =
-	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-		? crypto.randomUUID()
-		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+/** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
+export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
@@ -2265,8 +2253,7 @@ export class ProjectState {
 	 * nothing yet, otherwise imported into it. The service converts the folder; the objects it
 	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
 	 */
-	async takeRun(path: string): Promise<string[]> {
-		const fresh = this.empty;
+	async takeRun(path: string, fresh = this.empty): Promise<string[]> {
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
@@ -2338,7 +2325,6 @@ export class ProjectState {
 		return this.call('Starting a project', 'project.new', {}, false);
 	}
 
-	/** The service connected: every connection starts with an empty project, which the shell takes up. */
 	/**
 	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
 	 * project the service kept when the connection before broke off. A project the tree shows that
@@ -2945,8 +2931,11 @@ export class AppState {
 	readonly playbackRunOpen: RunOpen;
 	/** A finished Modal Test's way to its FRFs: the modal fit, in the Modal workspace. */
 	readonly modalTestRunOpen: RunOpen;
+	/** The same for a Model Finder run, and for the model it stored. */
+	readonly modelFinderRunOpen: RunOpen;
+	readonly modelFinderModelOpen: RunOpen;
 	/** MIMO Random's setup and run; the station and table are the Acquire store's. */
-	readonly mimo: MimoState;
+	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
 	readonly tests: TestTypeView;
 	/** The Random run's display: its pages and plots, and the data this window asks for. */
@@ -2971,6 +2960,8 @@ export class AppState {
 	readonly mimoMixedViews: MmixViewsState;
 	/** MIMO TWR's setup and run; the station and table are the Acquire store's. */
 	readonly mimoTwr: MimoTwrStore;
+	/** The Series board: the series the service holds, its record and what a person does with it. */
+	readonly series: SeriesStore;
 	/** The MIMO TWR run's pages and this window's subscription. */
 	readonly mimoTwrViews: MtwrViewsState;
 	/** SRS shock's setup and run; the station and table are the Acquire store's. */
@@ -3003,6 +2994,8 @@ export class AppState {
 	readonly playbackViews: PlaybackViewsState;
 	/** The Modal Test's setup, its points, its hits and its live frame; the station and table (with each row's DOF) are the Acquire store's. */
 	readonly modalTest: ModalTestStore;
+	/** The Model Finder's setup, its climb and what it stored. */
+	readonly modelFinder: ModelFinderStore;
 	/** Station calibration (Calibrate, opened from Configure). */
 	readonly calibrate: CalibrateStore;
 	/** Sensor calibration (Calibrate's Accelerometer tab). */
@@ -3062,12 +3055,17 @@ export class AppState {
 		this.recorderRunOpen = new RunOpen(runHost, 'recorder');
 		this.playbackRunOpen = new RunOpen(runHost, 'playback');
 		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
-		this.mimo = new MimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.modelFinderRunOpen = new RunOpen(runHost, 'model_finder');
+		// the stored model alone, imported from its own folder so that it opens on its page
+		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeRun(`${folder}/model.json`, false) }, 'model_finder');
+		this.mimo = new HeldMimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoSine = new MimoSineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoMixed = new MimoMixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoTwr = new MimoTwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.series = new SeriesStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimo.inSeries = () => this.series.underWay;
 		this.srs = new SrsStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.sine = new SineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mixed = new MixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -3075,6 +3073,7 @@ export class AppState {
 		this.explorer = new ExplorerStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.recorder = new RecorderStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.modalTest = new ModalTestStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.modelFinder = new ModelFinderStore(this.acquire, config.popout ? { local: null, drafts: false } : { mimoReference: () => this.mimo.reference });
 		this.calibrate = new CalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.calibrateSensor = new SensorCalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
@@ -3315,7 +3314,17 @@ export class AppState {
 
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
-		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr);
+		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr, this.series, this.modelFinder);
+	}
+
+	/** Every test type's own store, for what the shell does with a run whatever its type. */
+	get runs(): RunStores {
+		return {
+			random: this.acquire, sine: this.sine, mixed: this.mixed, shock: this.shock, srs: this.srs, twr: this.twr,
+			recorder: this.recorder, explorer: this.explorer, playback: this.playback, modal_test: this.modalTest, model_finder: this.modelFinder,
+			series: SERIES_RUN,
+			mimo_random: this.mimo, mimo_shock: this.mimoShock, mimo_sine: this.mimoSine, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr
+		};
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
@@ -3391,10 +3400,16 @@ export class AppState {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
 			});
 			$effect(() => {
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.series, () => this.control.status === 'open'));
+			});
+			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.playback, () => this.control.status === 'open'));
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modalTest, () => this.control.status === 'open'));
+			});
+			$effect(() => {
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modelFinder, () => this.control.status === 'open'));
 			});
 			$effect(() => {
 				const ws = this.workspace;
@@ -3417,6 +3432,7 @@ export class AppState {
 		this.mimoTwr.watch();
 		this.playback.watch();
 		this.modalTest.watch();
+		this.modelFinder.watch();
 		this.tests.watch();
 		this.display.watch();
 		this.mimoViews.watch();

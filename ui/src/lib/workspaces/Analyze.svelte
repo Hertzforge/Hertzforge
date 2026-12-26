@@ -7,6 +7,8 @@
 	import type { Snippet } from 'svelte';
 	import { paneKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
+	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
+	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import ActionTable from './ActionTable.svelte';
 	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
@@ -36,6 +38,12 @@
 	let { app, only, replacing }: Props = $props();
 
 	const a = $derived(app.analyze);
+	/** The article model selected by itself, which is shown on a page of its own. */
+	const articleModel = $derived.by(() => {
+		const { objects } = app.project.selection;
+		return objects.length === 1 && app.project.summary?.objects.find((o) => o.name === objects[0])?.kind === 'article_model' ? objects[0] : null;
+	});
+	const articleModels = new ArticleModelStore({ request: (method, params) => app.analysis.request(method, params) });
 	/** What the selection plots, as a plot's choice of scales is kept: the kinds of its objects. */
 	const scaleOf = $derived.by(() => {
 		const kinds = new Map((app.project.summary?.objects ?? []).map((o) => [o.name, o.kind]));
@@ -278,6 +286,8 @@
 				</div>
 				{/if}
 			</section>
+		{:else if articleModel !== null}
+			<ArticleModelPage store={articleModels} name={articleModel} revision={app.project.summary} onclose={() => app.project.clearSelection()} onreport={() => { app.go('report'); void app.report.generate('article_model'); }} />
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>
@@ -396,9 +406,9 @@
 											<button role="radio" aria-checked={a.prefs.bars} class:on={a.prefs.bars} data-testid="read-bars" title="The MAC as 3-D bars, height and color the value" onclick={() => !a.prefs.bars && a.setPref('bars', true)}>Bars</button>
 											<button role="radio" aria-checked={!a.prefs.bars} class:on={!a.prefs.bars} data-testid="read-grid" title="The MAC as a flat grid" onclick={() => a.prefs.bars && a.setPref('bars', false)}>Grid</button>
 										</div>
-									{:else if shapes && v.view === 'table' && a.shapeView === 'values'}
+									{:else if shapes && v.view === 'table' && (a.shapeView === 'values' || offers.values_dofs.length > 1)}
 										{#if offers.values_dofs.length > 1}
-											<select class="field sm" aria-label="Where the values are read" data-testid="read-values-dofs" value={a.prefs.values_dofs} onchange={(e) => a.setPref('values_dofs', (e.currentTarget as HTMLSelectElement).value)} title="Where the values are read: every DOF of the set, or a choice of the channel table in its group, signs as the table writes them">
+											<select class="field sm" aria-label="Where the values are read" data-testid="read-values-dofs" value={a.prefs.values_dofs} onchange={(e) => a.setPref('values_dofs', (e.currentTarget as HTMLSelectElement).value)} title="Where the values are read: every DOF of the set, or a choice of the channel table selected with it, signs as the table writes them">
 												{#each offers.values_dofs as choice (choice)}
 													<option value={choice}>{VALUES_CHOICES[choice] ?? choice}</option>
 												{/each}

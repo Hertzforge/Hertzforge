@@ -328,10 +328,15 @@ pub fn judge_recipe_verdict(step: &ConfirmStep, v: &Value) -> Result<String, Str
                         .filter(|c| c["result"] == "fail")
                         .take(3)
                         .map(|c| {
+                            // A check of the whole run is on no channel.
+                            let on = match (c["label"].as_str(), &c["channel"]) {
+                                (Some(l), _) => format!(" on {l}"),
+                                (None, Value::Null) => String::new(),
+                                (None, ch) => format!(" on channel {ch}"),
+                            };
                             format!(
-                                "{} on channel {} ({} {} {}, measured {})",
+                                "{}{on} ({} {} {}, measured {})",
                                 c["criterion"].as_str().unwrap_or("?"),
-                                c["channel"],
                                 c["measure"].as_str().unwrap_or("?"),
                                 c["test"].as_str().unwrap_or("?"),
                                 c["limit"],
@@ -791,7 +796,16 @@ pub fn parse(
                 );
                 let module = need("module", &mut out);
                 if let Some(m) = module.as_deref() {
-                    if crate::seat_protected::of_module(m).is_none() {
+                    if m == "model_finder" {
+                        // Its start does not arm it, and its holds are a person's to answer.
+                        out.push(Problem::at(
+                            at,
+                            "module_not_carried_out",
+                            "A sequence cannot run Model Finder, which is armed before it is \
+                             started and may hold for a person. Take the step out and run Model \
+                             Finder by itself, from its own screen.",
+                        ));
+                    } else if crate::seat_protected::of_module(m).is_none() {
                         out.push(Problem::at(
                             at,
                             "unknown_module",
@@ -1324,6 +1338,14 @@ mod tests {
         assert!(judge_recipe_verdict(&step, &verdict("pass", "tightened", json!([]))).is_ok());
         let failed = judge_recipe_verdict(&step, &verdict("fail", "as_recipe", json!([])));
         assert!(failed.unwrap_err().contains("level on channel 3"));
+        // A check of the whole run names no channel, and one with a label is named by it.
+        let mut whole = verdict("fail", "as_recipe", json!([]));
+        whole["checks"][0]["channel"] = Value::Null;
+        let said = judge_recipe_verdict(&step, &whole).unwrap_err();
+        assert!(said.contains("level (level_error_db"), "{said}");
+        whole["checks"][0]["label"] = json!("3X+");
+        let said = judge_recipe_verdict(&step, &whole).unwrap_err();
+        assert!(said.contains("level on 3X+ (level_error_db"), "{said}");
         let undetermined =
             judge_recipe_verdict(&step, &verdict("not_judged", "as_recipe", json!([])));
         assert!(undetermined.unwrap_err().contains("undetermined"));

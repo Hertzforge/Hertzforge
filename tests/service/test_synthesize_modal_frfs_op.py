@@ -23,9 +23,8 @@ def _shapes():
 
 
 def _row(state, records=None):
-    columns = projects.actions(state, {'objects': ['Modes'], 'records': records or {},
-                                       'part': None})['table']['columns']
-    rows = [row for column in columns for row in column['rows']]
+    rows = projects.actions(state, {'objects': ['Modes'], 'records': records or {},
+                                    'part': None})['table']['rows']
     return next(row for row in rows if row['id'] == OP)
 
 

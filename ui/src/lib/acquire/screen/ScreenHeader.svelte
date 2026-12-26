@@ -115,7 +115,7 @@
 	</div>
 
 	<div class="state">
-		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} /></span>
+		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} caution={acq.outcomeCaution} /></span>
 		<dl class="nums">
 			{#if !acq.clockHidden}
 				<div class="opt2">
@@ -411,18 +411,6 @@
 		color: var(--amber-1);
 		background: var(--amber-weak);
 		border-color: var(--amber-line);
-	}
-
-	.abort {
-		font-weight: var(--weight-strong);
-		color: var(--status-fail-text);
-		background: var(--status-fail-fill);
-		border: 2px solid var(--amber-1);
-	}
-
-	.abort:hover:not(.off) {
-		background: var(--amber-1) !important;
-		border-color: var(--amber-1) !important;
 	}
 
 	@keyframes pulse {

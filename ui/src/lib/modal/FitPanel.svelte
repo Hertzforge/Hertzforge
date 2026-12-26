@@ -491,7 +491,7 @@
 	}
 
 	.modes tbody tr.on {
-		background: var(--select-bg, var(--bg-3));
+		background: var(--bg-3);
 	}
 
 	.modes:focus-within tbody tr.on {
@@ -562,6 +562,6 @@
 
 	.error {
 		font-size: var(--text-xs);
-		color: var(--danger, #d55e00);
+		color: var(--amber-2);
 	}
 </style>

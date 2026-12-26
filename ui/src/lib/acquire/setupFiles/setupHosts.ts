@@ -20,6 +20,7 @@ import { fromTwrConfig, toTwrConfig } from '../twr/twrSetup';
 import { fromExplorerConfig, toExplorerConfig } from '../explorer/explorerSetup';
 import { fromRecorderConfig, toRecorderConfig } from '../recorder/recorderSetup';
 import { fromPlaybackConfig, toPlaybackConfig } from '../playback/playbackSetup';
+import { fromFinderConfig, toFinderConfig } from '../modelfinder/finderSetup';
 import { fromModalConfig, toModalConfig } from '../modal_test/modalTestSetup';
 import { fitChannels, fromMsConfig, toMsConfig } from '../mimoshock/msSetup';
 import { fitChannels as fitMsineChannels, fromMsineConfig, toMsineConfig } from '../mimosine/msineSetup';
@@ -235,9 +236,34 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			const s = app.modalTest;
 			return wireHost(module, s, protocol, (c) => fromModalConfig(c as never), (d) => toModalConfig(d));
 		}
+		case 'model_finder':
+			return finderHost(app, protocol);
 		case 'mimo_random':
 			return mimoHost(app, protocol);
 	}
+}
+
+/** The Model Finder's setup holds each test's reference, so its draft makes none until the service has built them from its tables. */
+function finderHost(app: AppState, protocol: () => string | null): SetupHost {
+	const s = app.modelFinder;
+	const open = (c: Config) => fromFinderConfig($snapshot(c) as never, 'From the opened setup.');
+	return {
+		module: 'model_finder',
+		store: s,
+		config: () => (s.wire ? ($snapshot(s.wire) as unknown as Config) : null),
+		key: () => s.key,
+		title: () => s.setup.title,
+		roundTrip: (c) => {
+			const d = open(c);
+			return $snapshot(toFinderConfig(d, s.rows, d.tests.map((t) => t.held!.reference))) as unknown as Config;
+		},
+		fill: (c) => {
+			s.setup = open(c);
+		},
+		findings: () => messages(s.current?.errors),
+		checking: () => s.checking,
+		...stationParts({ acq: s.acq, protocol }, () => s.locked)
+	};
 }
 
 function mimoHost(app: AppState, protocol: () => string | null): SetupHost {

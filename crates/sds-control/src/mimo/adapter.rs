@@ -76,7 +76,7 @@ use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use hertzforge_station::{BackendKind, SimPlant, SimPlantSpec, SimStandardPlant, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -118,6 +118,9 @@ pub struct AdapterOptions {
     /// hardware this arm is the slow part of a start. Tests stand in for a slow arm
     /// with it; `None` in service.
     pub station_armed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Raised by a test: the simulator's next read fails, once, as a module that drops
+    /// out does. It is never looked at on a hardware station; `None` in service.
+    pub sim_fault: Option<Arc<AtomicBool>>,
 }
 
 impl AdapterOptions {
@@ -135,6 +138,7 @@ impl AdapterOptions {
             answer_wait: ANSWER_WAIT,
             station_built: None,
             station_armed: None,
+            sim_fault: None,
         }
     }
 }
@@ -415,9 +419,8 @@ fn resolve_law(
     controls: usize,
     opts: &AdapterOptions,
 ) -> Result<ResolvedLaw, String> {
-    if let Some(b) = BuiltinMimo::from_id(id) {
-        let specs = builtin_mimo_manifest(b).law.params;
-        return Ok((LawChoice::new(id, params_of(&specs, params)), None, None));
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
     }
     let Some(cell) = opts.catalog.as_ref() else {
         return Err(format!(
@@ -433,6 +436,24 @@ fn resolve_law(
         *guard = Some(LawCatalog::open(&opts.data_root).map_err(|e| e.to_string())?);
     }
     let cat = guard.as_ref().ok_or("the law catalog did not open")?;
+    law_in(cat, id, params, controls)
+}
+
+fn builtin_law(id: &str, params: &Map<String, Value>) -> Option<ResolvedLaw> {
+    let specs = builtin_mimo_manifest(BuiltinMimo::from_id(id)?).law.params;
+    Some((LawChoice::new(id, params_of(&specs, params)), None, None))
+}
+
+/// [`resolve_law`] in the catalog at hand.
+pub(crate) fn law_in(
+    cat: &LawCatalog,
+    id: &str,
+    params: &Map<String, Value>,
+    controls: usize,
+) -> Result<ResolvedLaw, String> {
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
+    }
     let entry = cat
         .entry(id)
         .ok_or_else(|| format!("the law `{id}` is not in the catalog; import it first"))?;
@@ -490,7 +511,7 @@ fn catalog_entry(id: &str, opts: &AdapterOptions) -> Option<CatalogEntry> {
 
 /// A law as a run takes it: the choice, the factory for a law file (none for a
 /// built-in) and the law file's place in the catalog.
-type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
+pub(crate) type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
 
 /// The controller's configuration of `setup` on `table`.
 pub fn config_of(
@@ -615,6 +636,32 @@ pub fn sim_plant_for(inputs: usize, drives: usize) -> Option<SimStandardPlant> {
         .find(|p| p.dims() == (inputs, drives))
 }
 
+/// The simulator a test with several drives plays: the plant `given` on the table's rows,
+/// and with none the standard plant of the table's size, or why it has none.
+pub fn sim_station(
+    given: Option<&PlantFile>,
+    fs_hz: f64,
+    table: &ChannelTable,
+) -> Result<SimPlantSpec, MethodError> {
+    if let Some(p) = given {
+        let given = station::given_plant_on(p, fs_hz, table)?;
+        return Ok(station::sim_spec(fs_hz, Some(&given), None));
+    }
+    let (inputs, drives) = sim_size(table);
+    let plant = sim_plant_for(inputs, drives)
+        .ok_or_else(|| refused("arm_refused", sim_size_words(inputs, drives)))?;
+    Ok(SimPlantSpec {
+        sample_rate_hz: fs_hz,
+        noise_level: 1e-4,
+        shared_clock: true,
+        seed: 0x4D49_4D4F,
+        max_input_channels: inputs as u32,
+        max_output_channels: drives as u32,
+        plant: SimPlant::Modal(plant),
+        ..SimPlantSpec::default()
+    })
+}
+
 /// The size a table asks of the simulator, `(inputs, drives)`: its enabled input
 /// rows (every role but drive) and its enabled drive rows.
 pub fn sim_size(table: &ChannelTable) -> (usize, usize) {
@@ -656,18 +703,25 @@ pub fn sim_size_words(inputs: usize, drives: usize) -> String {
 /// The station wrapper the run drives through: paced on the simulator, and the
 /// drive to zero when it is dropped (the end of a run, a panic on the run thread, or
 /// the service dropping the run). Every call is forwarded explicitly.
-struct RunStation {
+pub(crate) struct RunStation {
     inner: Box<dyn Backend>,
     /// `(fs_hz, frames, pace)` on the simulator.
     pace: Option<(f64, u64, Arc<Mutex<Pace>>)>,
+    /// [`AdapterOptions::sim_fault`], on the simulator only.
+    fault: Option<Arc<AtomicBool>>,
     zeroed: bool,
 }
 
 impl RunStation {
-    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, Arc<Mutex<Pace>>)>) -> Box<dyn Backend> {
+    pub(crate) fn wrap(
+        inner: Box<dyn Backend>,
+        pace: Option<(f64, Arc<Mutex<Pace>>)>,
+        fault: Option<Arc<AtomicBool>>,
+    ) -> Box<dyn Backend> {
         Box::new(RunStation {
             inner,
             pace: pace.map(|(fs, p)| (fs, 0, p)),
+            fault,
             zeroed: false,
         })
     }
@@ -718,6 +772,15 @@ impl Backend for RunStation {
         self.inner.pause()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if self
+            .fault
+            .as_ref()
+            .is_some_and(|f| f.swap(false, Ordering::SeqCst))
+        {
+            return Err(HalError::Io(
+                "a fault raised by a test: the read failed".into(),
+            ));
+        }
         let r = self.inner.read_input(out);
         if let (Ok(InputRead::Frames(n)), Some((fs, frames, pace))) = (&r, &mut self.pace) {
             *frames += *n as u64;
@@ -1776,12 +1839,27 @@ fn in_front(
         }),
         table: (ctx.table.clone())
             .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?,
+        structure: structure_of(ctx, ctx.table.as_ref()),
         // A MIMO setup names its channels, and is read on the table as it is.
         table_changed: false,
         // The station's calibration is known once the station is built, so it is
         // compared again as the run arms.
         station: station_before_arm(ctx),
     })
+}
+
+/// What the simulator plays a run on `table` ([`station::structure_name`]); `None` on
+/// hardware, and where it has nothing to play, which the arm refuses.
+fn structure_of(ctx: &StartContext, table: Option<&ChannelTable>) -> Option<String> {
+    if ctx.kind != "sim" {
+        return None;
+    }
+    let name = station::structure_name;
+    if ctx.plant.is_some() {
+        return Some("structure_file".to_owned());
+    }
+    let (inputs, drives) = sim_size(table?);
+    sim_plant_for(inputs, drives).map(|p| name(&SimPlant::Modal(p)))
 }
 
 /// What is held on the channels a setup uses.
@@ -1799,6 +1877,27 @@ fn setup_channels(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -
         .chain(setup.limits.iter().map(|l| l.channel))
         .chain(setup.drives.iter().map(|d| d.channel));
     channels_of(ctx.kind, ctx.selection.devices(), used, table)
+}
+
+/// What stands on the station's channels that `setup` uses, and on the measurement of `model`,
+/// one sentence for each hold no person has answered, or what keeps that from being known.
+pub fn held_on(
+    root: &Path,
+    model: Option<&Path>,
+    setup: &MimoSetup,
+    ctx: &StartContext,
+) -> Vec<String> {
+    let on = place_of(root, Some(setup), ctx);
+    let model = model.and_then(|m| hertzforge_article_model::ArticleModel::read(m).ok());
+    let met = model.map_or(on.clone(), |m| on.of_model(&m)).met(None);
+    let whys = met.open.iter().map(|h| {
+        let v = model::open_hold_json(h);
+        v["why"]
+            .as_str()
+            .unwrap_or("A check of this setup held.")
+            .to_owned()
+    });
+    whys.chain(met.problem).collect()
 }
 
 /// What is held on the setup of a run that uses no stored model; `set` is the folder of the
@@ -2674,30 +2773,12 @@ impl Actor {
             MethodError::internal("the MIMO run was started without the channel table")
         })?;
         // The station.
-        let (inputs, drives) = sim_size(&table);
         let fs = setup.estimation.fs_hz;
         let mut sim_identity = None;
         let built = if ctx.kind == "sim" {
             // The plant the station holds, on this table's rows; with none held, the
             // standard plant of the table's size.
-            let sim =
-                match &ctx.plant {
-                    Some(p) => {
-                        station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None)
-                    }
-                    None => SimPlantSpec {
-                        sample_rate_hz: fs,
-                        noise_level: 1e-4,
-                        shared_clock: true,
-                        seed: 0x4D49_4D4F,
-                        max_input_channels: inputs as u32,
-                        max_output_channels: drives as u32,
-                        plant: SimPlant::Modal(sim_plant_for(inputs, drives).ok_or_else(|| {
-                            refused("arm_refused", sim_size_words(inputs, drives))
-                        })?),
-                        ..SimPlantSpec::default()
-                    },
-                };
+            let sim = sim_station(ctx.plant.as_deref(), fs, &table)?;
             let spec = StationSpec {
                 sim,
                 ..StationSpec::default()
@@ -2783,6 +2864,7 @@ impl Actor {
         let backend = RunStation::wrap(
             Interruptible::wrap(recorded, self.shared.signal.clone()),
             pace,
+            self.opts.sim_fault.clone().filter(|_| !hardware),
         );
         let class = built.station;
         let provenance = built.provenance.clone();
@@ -3375,7 +3457,7 @@ impl Actor {
                 held_frames: self.svc.as_ref().map_or(0, |s| s.held_frames()),
             };
             let stated = &loaded.request.stated;
-            let armed = station
+            let mut armed = station
                 .clone()
                 .and_then(|s| on.test(&a.ctx.run_id, a.table, s, stated))
                 .map_err(|e| {
@@ -3385,6 +3467,7 @@ impl Actor {
                     )
                 })?;
             let channels = setup_channels(&self.setup, a.table, a.ctx);
+            armed.structure = structure_of(a.ctx, Some(a.table));
             let loaded = loaded.at_arm(armed, channels)?;
             loaded.begin()?;
             self.model = Some(ModelRun::new(Arc::new(loaded)));
@@ -4760,7 +4843,7 @@ mod tests {
             }))
         };
         let all: Vec<(&str, Box<dyn Backend>)> = vec![
-            ("RunStation", RunStation::wrap(station(), None)),
+            ("RunStation", RunStation::wrap(station(), None, None)),
             (
                 "TimeTap",
                 crate::mimo_sine::time::TimeTap::wrap(station(), Arc::default(), 1),

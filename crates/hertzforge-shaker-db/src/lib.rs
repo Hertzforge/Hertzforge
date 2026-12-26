@@ -204,6 +204,19 @@ pub enum Quantity {
     OverturningMoment,
 }
 
+impl Quantity {
+    /// The unit a [`FeasibilityItem`]'s value and rating are in.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Quantity::Force => "lbf",
+            Quantity::Velocity => "in/s",
+            Quantity::Displacement => "in",
+            Quantity::Acceleration => "g",
+            Quantity::OverturningMoment => "lbf*in",
+        }
+    }
+}
+
 impl fmt::Display for Quantity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

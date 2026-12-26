@@ -74,6 +74,11 @@ def test_an_older_reader_refuses_a_setup_file_and_an_older_file_opens(tmp_path, 
     assert isinstance(native.load(older)['Run Record'], RunRecord)
 
 
+def test_a_setup_is_told_in_words_not_by_its_module_token():
+    assert _setup(origin=origin()).describe() == 'random setup, typed'
+    assert _setup(module='model_finder', origin=origin()).describe() == 'model finder setup, typed'
+
+
 def test_an_origin_names_what_its_kind_needs():
     assert origin() == {'kind': 'typed'}
     assert origin('run', run_id='r-0001', name=None) == {'kind': 'run', 'run_id': 'r-0001'}

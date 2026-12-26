@@ -43,7 +43,8 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
               'srs': 'SRS Shock', 'twr': 'Time Waveform Replication',
               'mimo_shock': 'MIMO Shock', 'explorer': 'Explorer',
               'recorder': 'Recorder', 'playback': 'Playback',
-              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication'}
+              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication',
+              'model_finder': 'Model Finder'}
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
@@ -339,6 +340,9 @@ def facts(record: Any) -> RunFacts:
     if outcome:
         words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
         message = str(end.get('message') or '').strip()
+        left_out = end.get('left_out')  # what the end broke off, which gave no reading
+        if isinstance(left_out, Mapping) and left_out.get('message'):
+            message = f'{message} {left_out["message"]}'.strip()
         outcome_text = f'{words}: {message}' if message else words
         if end.get('emergency_stop') is True:
             outcome_text += '; the emergency stop was issued'

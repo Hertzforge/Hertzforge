@@ -56,7 +56,7 @@
 	about="Say why the setup can be driven after what the earlier checks found."
 	closes={h?.open_holds ?? []}
 	only
-	refusal={mimo.refusal?.verb === VERB ? `${mimo.refusal.title}: ${mimo.refusal.message}` : null}
+	refusal={mimo.refusal?.verb === VERB ? [`${mimo.refusal.title}: ${mimo.refusal.message}`, ...mimo.refusal.facts].join(' ') : null}
 	busy={mimo.busy !== null}
 	send={(name, text) => mimo.acknowledgeSetupHold(name, text)}
 	stop={() => mimo.stop()}
