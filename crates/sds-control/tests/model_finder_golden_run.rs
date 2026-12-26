@@ -32,8 +32,22 @@ fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/runs/model_finder/smooth")
 }
 
+/// The two tests on 27 lines, 64 to 168 Hz, written as whole numbers. The model and the run
+/// keep some 550 bytes for each line, and both modes are well inside these; `setup.json` keeps
+/// a reference as it was given, and `64.0` for `64` a hundred times over tells a reader nothing.
+fn small(config: &mut Value) {
+    const LINES: usize = 27;
+    for test in config["series"].as_array_mut().unwrap() {
+        let r = &mut test["reference"];
+        r["freqs_hz"] = (16..16 + LINES).map(|k| json!(k * 4)).collect();
+        r["re"].as_array_mut().unwrap().truncate(LINES);
+        r["im"] = json!(vec![0; LINES]);
+    }
+}
+
 async fn run() -> (Bench, PathBuf) {
-    let (plant, rows, config) = two_modes();
+    let (plant, rows, mut config) = two_modes();
+    small(&mut config);
     let mut b = Bench::on("golden", &plant, rows, 0.0, LONG).await;
     b.person
         .ok("model_finder.configure", json!({"config": config}))
