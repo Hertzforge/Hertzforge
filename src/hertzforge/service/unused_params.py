@@ -116,6 +116,8 @@ TAKES: dict[str, dict[str, Taken]] = {
                        'give'),
         **dict.fromkeys(('coherence', 'phase_deg'), Taken(
             _one_of('cross', 'constant'), 'only constant coherence and phase takes them'))},
+    'project.make_component_map': {
+        'basis': Taken(lambda params: 'stated' in params['bands'].lower(), 'no band is stated')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),
                                        'no zone level is named')},

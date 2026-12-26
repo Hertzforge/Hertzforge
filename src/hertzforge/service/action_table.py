@@ -224,6 +224,8 @@ WHOLE = {
     'project.add_environment_source': 'a source is hashed whole, so a change to any of it '
                                       'shows; the operations that reduce it read the records '
                                       'picked',
+    'project.make_component_map': 'the lowest elastic mode of the shapes is read, whichever is '
+                                  'picked',
     'project.state_stood': 'what stood in the component\'s place is the same for every channel of a '
                            'source',
     'project.issue_derivation': 'a specification is issued whole',
@@ -246,7 +248,7 @@ WHOLE = {
     **dict.fromkeys((
         'project.derive_reference_matrix', 'project.derive_limit_rebuild',
         'project.reference_from_levels', 'project.derive_table_reference',
-        'project.expand_field', 'project.preview_lab_test'),
+        'project.expand_field', 'project.map_to_component', 'project.preview_lab_test'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((

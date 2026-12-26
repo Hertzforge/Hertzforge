@@ -146,6 +146,7 @@ Set up what is known: the service life, its events and the objects each event re
 | Declare Component | Says what a specification is for, a component or a whole subsystem: the points it is mounted at, the point its motions are referred to, the points its own response is read at, and its mass where that is known. A point is a node of a geometry or typed coordinates. A reference point left blank is the center of the interface points, and a mass left blank is not known; the component says both |
 | Say What Stood in the Component's Place | For one source of an event: the component itself, another unit of the same design, a mass simulator, or nothing, with who stated it. A source nobody stated it of is shown as not stated, and nothing is filled in. Said again of the same source, it takes the place of what was said |
 | Declare Region | Names a set of channels, such as the gauges on the mounting face. Reference in Table Coordinates and Map Field to Control Points take a region, read its channels alone, and name the ones the source does not have |
+| Make Map to Component | Says how a component's motions are reached from the gauges of a region, a route for each band. It shows first what each route can do for these gauges. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
 | Import Files | Several files at once, or a folder of them, each object named for its file. The project keeps its own name. A file brought in before is said, by its checksum, and so is one that holds the same samples as an object of the project |
@@ -334,6 +335,7 @@ Turn what the mask leaves into spectra.
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
 | Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
+| Map to Component | A matrix at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
 lengths near the one it suggests, with their lines and whether the modules run them, and Reduce Data says the same of
@@ -1353,6 +1355,41 @@ a method that matches every control can do it with drives no shaker has. The Tik
 this project's own.
 
 ![Simulated: Derive Reference Matrix at Combine, with the levels of six channels and the coherence of their pairs](screenshots/specify-several-shakers.png)
+
+### From System Gauges to a Component
+
+The gauges of a system are seldom on the interface of the component a test is written for. A map to a
+component says how its motions are reached from the gauges that were measured. It is made once, in Sources,
+and applied to every measured matrix, in Reduce, before a reference is derived.
+
+1. Declare Component and Declare Region say what the test is for and which gauges are read.
+2. Make Map to Component shows the routes there are for these gauges: whether each can run, what it
+   reaches, the band it holds over and what is known of its error. With no band typed it shows only that.
+3. Type a route for each band, one to a line, and make the map. `rigid` alone is every line.
+4. Map to Component takes each measured matrix through the map.
+
+| Route | Typed As | What It Is |
+|---|---|---|
+| Direct | `20-60: direct` | The target is one of the gauges. Its own rows, with nothing to check |
+| Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
+| Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
+
+A stated level is of translations; add one for the rotations with *and*, such as
+`stated 0.01 g^2/Hz and 0.5 (rad/s^2)^2/Hz`. An agent may make a map, and may not state a level in it.
+
+The map gives the interface's motions about the component's reference point, or the component's points that
+are nodes of a geometry. A target that some band does not reach is left out of the whole map, and the map
+says why, so that a matrix is whole at every line.
+
+**How far up the rigid body holds** follows the first elastic mode of the structure. It is suggested up to
+0.50 of that mode where it was measured or typed by a person, and 0.31 where it comes from a model nobody has
+checked. Both are from studies in simulation of two families of structures, and are this project's own. There, four spread
+triaxial gauges gave the interface within 3 dB on average up to 0.50. Nothing is refused past the band suggested: the
+map and the answer say how far past it is. Where the mode is not known, the map says the band is not judged.
+
+Lines in no band of the map are left out, and the answer says which. What a rigid body or a stated level
+reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
+reference made from it. A small misfit at the gauges does not show that the interface is right.
 
 ## Data Quality and Gaps
 

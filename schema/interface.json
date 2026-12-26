@@ -10911,6 +10911,34 @@
         "min_level": 1
       },
       {
+        "id": "project.make_component_map",
+        "workspace": "specify",
+        "params": [
+          "name",
+          "component",
+          "region",
+          "geometry",
+          "target",
+          "bands",
+          "first_mode",
+          "shapes",
+          "basis",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.map_to_component",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "map",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.derive_reference_matrix",
         "workspace": "specify",
         "params": [
@@ -13072,6 +13100,9 @@
               "id": "project.declare_region"
             },
             {
+              "id": "project.make_component_map"
+            },
+            {
               "id": "project.create_specification",
               "kinds": [
                 "random",
@@ -13178,6 +13209,13 @@
             },
             {
               "id": "project.expand_field",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
+              "id": "project.map_to_component",
               "kinds": [
                 "random",
                 "random_and_tones"
@@ -14620,7 +14658,7 @@
               "name": "object",
               "label": "Object",
               "type": "enum",
-              "options_from": "objects:test_series|tailoring_policy|environment|derivation_record|article_model|component|report"
+              "options_from": "objects:test_series|tailoring_policy|environment|derivation_record|article_model|component|component_map|report"
             },
             {
               "name": "by",
@@ -16705,6 +16743,137 @@
               ]
             }
           ]
+        },
+        {
+          "id": "project.make_component_map",
+          "title": "Make Map to Component",
+          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past.",
+          "params": [
+            {
+              "name": "name",
+              "label": "Name (blank: the component and the region)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "region",
+              "label": "Region of the gauges",
+              "type": "enum",
+              "options_from": "objects:region"
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry the gauges are on",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry",
+              "required_when": "a band is rigid"
+            },
+            {
+              "name": "target",
+              "label": "Give",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "interface",
+                  "label": "The interface's motions"
+                },
+                {
+                  "value": "interface_points",
+                  "label": "Interface points"
+                },
+                {
+                  "value": "response_points",
+                  "label": "Response points"
+                },
+                {
+                  "value": "points",
+                  "label": "Interface and response points"
+                }
+              ]
+            },
+            {
+              "name": "bands",
+              "label": "Route of each band, one to a line (blank: show the routes)",
+              "type": "string",
+              "default": "",
+              "reads": "a line each, \"20-60: rigid\", \"20-60: direct\" or \"60-2000: stated 0.01 g^2/Hz\"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, \"stated 2 x 12Z+\", and \"and\" before a level for the rotations, \"0.5 (rad/s^2)^2/Hz\"",
+              "required_when": "the map is made",
+              "multiline": true
+            },
+            {
+              "name": "first_mode",
+              "label": "First elastic mode (blank: not known)",
+              "type": "number",
+              "unit": "Hz",
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays",
+              "blank_ok": true
+            },
+            {
+              "name": "shapes",
+              "label": "Or read it from shapes",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:shape_set"
+            },
+            {
+              "name": "basis",
+              "label": "Basis of each stated level, one to a line",
+              "type": "string",
+              "default": "",
+              "required_when": "a band is stated",
+              "multiline": true
+            },
+            {
+              "name": "keep",
+              "label": "Make it (else show it)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
+        },
+        {
+          "id": "project.map_to_component",
+          "title": "Map to Component",
+          "summary": "Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Field matrix, at the gauges",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "more",
+              "label": "And these, mapped alike (one to a line)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
         },
         {
           "id": "project.derive_reference_matrix",

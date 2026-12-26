@@ -50,6 +50,7 @@ from hertzforge.core.environment import (
     ORIGINS,
     Environment,
     content_hash,
+    how_mapped,
     nothing_changes,
 )
 from hertzforge.core.event_lineage import current_matrices
@@ -71,7 +72,7 @@ from .whole_steps import all_whole
 
 #: the kinds of object that hold a person's acts, which an import may bring
 BROUGHT = ('test_series', 'tailoring_policy', 'environment', 'derivation_record', 'article_model',
-           'component', 'report')
+           'component', 'component_map', 'report')
 
 ENVIRONMENT = Param('environment', 'Environment', 'enum', options_from='objects:environment')
 DERIVATION = Param('derivation', 'Derivation', 'enum', options_from='objects:derivation_record')
@@ -243,8 +244,9 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                 step.quality.append(entry := {'record': of})
             entry.setdefault('findings', []).append(SpecifyFinding.of(
                 'rests_on_mapping', record_name=of,
-                effect='It was expanded through mode shapes, so it and what is made from it are '
-                       'a model\'s prediction, and no check of the shapes at points left out is '
+                effect=f'It was {how_mapped(project[of]) or "expanded through mode shapes"}, '
+                       'so it and what is made from it are '
+                       'a model\'s prediction, and no check of the mapping at points left out is '
                        'held with it.').as_dict())
     # said only where there is one, so a step without reads as it did in the journal
     said = {key: plain(value) for key, value in (('quality', step.quality),
@@ -1200,6 +1202,8 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                 # what a specification is for, and the channels read (`ops_specify_component`)
                 Offered('project.declare_component'), Offered('project.state_stood'),
                 Offered('project.declare_region'),
+                # how the component is reached from the gauges (`ops_specify_map`)
+                Offered('project.make_component_map'),
                 Offered('project.create_specification', _DENSITY)),
     'screen': (_BY_HAND,),
     'reduce': (_BY_HAND,),
@@ -1328,7 +1332,8 @@ STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENS
                                 Offered('project.reference_from_levels', _DENSITY))
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
-STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),)
+STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
+                               Offered('project.map_to_component', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))

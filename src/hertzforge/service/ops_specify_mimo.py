@@ -39,9 +39,10 @@ from hertzforge.core.environment import (
     EXPANDED,
     INHERITED,
     PREDICTED,
+    REACHED,
     content_hash,
+    how_mapped,
     marks_of,
-    rests_on_expansion,
     stated_label,
 )
 from hertzforge.core.event_lineage import current_matrices, events_of, field_events_of
@@ -1055,9 +1056,16 @@ def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMa
                         'averages, which is the field\'s scatter and not the model\'s error.')
         for r in records if marks_of(project[r.label])['predicted']]
     return counted + [_finding('rests_on_mapping', name,
-                     effect='It was mapped through mode shapes, so the reference is a model\'s '
-                            f'prediction too, and no better than that mapping\'s check: {said}.')
+                     effect=f'It was {_mapping_said(project[name])}, so the reference is a '
+                            'model\'s prediction too, and no better than that mapping\'s check: '
+                            f'{said}.')
             for name, said in _checks_of(project, names).items()]
+
+
+def _mapping_said(obj: Any) -> str:
+    """How an object was mapped: through mode shapes, or by the routes of a map to a component."""
+    how = how_mapped(obj)
+    return how if how.startswith(REACHED) else 'mapped through mode shapes'
 
 
 def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
@@ -1068,16 +1076,20 @@ def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
 
 
 def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False,
-            check: str = '') -> Any:
+            check: str = '', reached: str = '') -> Any:
     """`obj` with the marks its sources' comments give, said on a record each: an inherited
     table's values, or a model's prediction (`core.environment.marks_of`). With the prediction
-    goes how its mapping's check came out: `check`, or what its sources say of theirs."""
+    goes how its mapping's check came out: `check`, or what its sources say of theirs. `reached` is
+    the words of a map to a component (`core.component_map.ComponentMap.reached`)."""
     check = check or '; '.join(f'{name}: {said}' for name, said
                                in _checks_of(project, names).items())
     marks = marks_of(*(project[name] for name in names))
-    mapped = predicted or any(rests_on_expansion(project[name]) for name in names)
-    said = [mark for mark, on in ((f'{PREDICTED}: {EXPANDED}mode shapes' if mapped else PREDICTED,
-                                   predicted or marks['predicted']),
+    # by the routes of a map to a component where `reached` or a source says so
+    how = ', '.join(dict.fromkeys(filter(None, (
+        reached or (f'{EXPANDED}mode shapes' if predicted else ''),
+        how_mapped(*(project[name] for name in names))))))
+    said = [mark for mark, on in ((f'{PREDICTED}: {how}' if how else PREDICTED,
+                                   bool(how) or marks['predicted']),
                                   (INHERITED, marks['inherited'])) if on]
     comment = [str(each) for each in obj.comment]
     for k, mark in enumerate(said):

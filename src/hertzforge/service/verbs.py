@@ -148,6 +148,8 @@ VERBS = {f'project.{name}': verb for name, verb in {
     # what a specification is for, and the channels read (`ops_specify_component`)
     'declare_component': 'Declare Component', 'state_stood': 'What Stood',
     'declare_region': 'Declare Region',
+    # how the component is reached from the gauges (`ops_specify_map`)
+    'make_component_map': 'Make Map', 'map_to_component': 'To Component',
     'compare_revisions': 'Compare Revisions',
     'plan_specifications': 'Issues',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',

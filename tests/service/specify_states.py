@@ -361,6 +361,18 @@ def _changed() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _map() -> tuple[Project, dict]:
+    project, names = state('table')
+    done(project, 'declare_component', name='Box', geometry='Fixture',
+         interface_points='1\n2\n3\n4')
+    done(project, 'declare_region', name='Face', channels='\n'.join(
+        f'{node}{axis}+' for node in (1, 2, 3) for axis in 'XYZ'))
+    done(project, 'make_component_map', component='Box', region='Face', geometry='Fixture',
+         target='interface_points', bands='rigid', name='Map', keep=True)
+    return project, names
+
+
+@functools.cache
 def _component() -> tuple[Project, dict]:
     project, names = state('random')
     done(project, 'declare_component', name='Box', interface_points='Foot: 0, 0, 0 m')
@@ -368,7 +380,7 @@ def _component() -> tuple[Project, dict]:
 
 
 STATES = {
-    'component': _component, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'map': _map, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -398,6 +410,11 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'state_stood': ('component', {'component': 'Box', 'environment': 'Life', 'event': 'Cruise',
                                   'source': 'Flight 1', 'stood': 'mass_simulator'}),
     'declare_region': ('random', {'name': 'Mounting face', 'channels': '1Z+'}),
+    'make_component_map': ('map', {'component': 'Box', 'region': 'Face', 'geometry': 'Fixture',
+                                   'target': 'interface', 'keep': True, 'first_mode': 200.0,
+                                   'basis': 'As the last test', 'bands':
+                                   '20-60: rigid\n60-100: stated 0.01 g^2/Hz and 2 (rad/s^2)^2/Hz'}),
+    'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),
     'edit_environment_event': ('random', {'environment': 'Life', 'event': 'Cruise',

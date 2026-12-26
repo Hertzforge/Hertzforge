@@ -48,6 +48,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.compare_time_histories', 'project.geometry_from_motion',
          'project.remove_internal_nodes', 'project.octave_bands',
          'project.combine_sources', 'project.shape_profile',
+         # a map to a component, after the routes there are
+         'project.make_component_map',
          # mission and damage
          'project.life_damage', 'project.damage_test', 'project.compress_test',
          'project.damage_test_margin',

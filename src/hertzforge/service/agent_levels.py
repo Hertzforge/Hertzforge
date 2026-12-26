@@ -426,6 +426,9 @@ OPERATIONS: dict[str, int | None] = {
     # a fact about the hardware that only somebody who was there knows: a person's, never guessed
     'project.state_stood': PERSON_ONLY,
     'project.declare_region': PLAN,
+    # an agent may not state a level in it, and is refused in words (`ops_specify_map`)
+    'project.make_component_map': PLAN,
+    'project.map_to_component': PLAN,
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
     'project.derivation_stages': PLAN,

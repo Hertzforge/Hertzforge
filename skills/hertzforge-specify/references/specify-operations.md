@@ -37,6 +37,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.declare_component` (level 1)
 - `project.state_stood` (a person's alone)
 - `project.declare_region` (level 1)
+- `project.make_component_map` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
 ## Stage 2, Screen (`screen`)
@@ -62,6 +63,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.octave_bands` (level 1; for random, random_and_tones)
 - `project.find_tones` (level 1; for random, random_and_tones)
 - `project.expand_field` (level 1; for random, random_and_tones)
+- `project.map_to_component` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 4, Combine (`combine`)
@@ -1037,6 +1039,36 @@ Sine Limit. One amplitude against frequency over several tables, tracked levels 
 - `band_high` (number; default `0.0`): Limit to (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
 - `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.make_component_map`
+
+Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past.
+
+- `name` (string; default `""`): Name (blank: the component and the region).
+- `component` (the name of an object: `component`; required): Component.
+- `region` (the name of an object: `region`; required): Region of the gauges.
+- `geometry` (the name of an object: `geometry`; default `""`): Geometry the gauges are on.
+- `target` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
+- `bands` (string; default `""`): Route of each band, one to a line (blank: show the routes). Units: a line each, "20-60: rigid", "20-60: direct" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
+- `first_mode` (number; required): First elastic mode (blank: not known). Units: a bare number is in Hz, whatever the project displays.
+- `shapes` (the name of an object: `shape_set`; default `""`): Or read it from shapes.
+- `basis` (string; default `""`): Basis of each stated level, one to a line.
+- `keep` (boolean; default `false`): Make it (else show it).
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.map_to_component`
+
+Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
+
+- `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
+- `more` (string; default `""`): And these, mapped alike (one to a line).
+- `map` (the name of an object: `component_map`; required): Map to the component.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.

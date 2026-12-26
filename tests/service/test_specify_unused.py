@@ -46,6 +46,7 @@ IDLE = {
         'frfs': 'Lab FRFs', 'measured': 'Run 1', 'low_level': 'Run 1',
         'drive_levels': '1, 2', 'unmet': 'none',
         'coherence': 0.5, 'phase_deg': 30.0}),
+    'make_component_map': ({'bands': 'rigid'}, {'basis': 'Judged'}),
     'expand_field': ({}, {'factor': 2.0, 'zone_record': 2}),
     'choose_gauges_and_controls': ({}, {'factor': 2.0}),
     'preview_lab_test': ({'method': 'pseudo_inverse'}, {'weight': 0.5, 'iterations': 7}),

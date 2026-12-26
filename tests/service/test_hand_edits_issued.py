@@ -28,7 +28,7 @@ from .test_specify_tailor import article
 HELD = ('Flight', 'Run', 'Channels', 'Solids', 'Given', 'Model', 'Compared')
 #: the kinds an operation takes that no object here is, so that nothing here is said of them
 NOT_HELD = {
-    'coherence', 'component', 'derivation_record', 'element_shape_set', 'environment', 'frf',
+    'coherence', 'component', 'component_map', 'derivation_record', 'element_shape_set', 'environment', 'frf',
     'matched_modes', 'multiple_coherence', 'photos', 'predictions', 'region', 'report',
     'run_log_extract', 'shape_set',
     'shock_specification', 'sine_level', 'sine_level_set', 'sine_sweep_specification',
