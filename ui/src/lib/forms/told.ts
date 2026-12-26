@@ -7,6 +7,8 @@ export interface Column {
 	label: string;
 	unit?: string;
 	optional?: boolean;
+	/** The words a value is one of, picked and not typed. */
+	choices?: string[];
 }
 
 type Told = ParamDescriptor & { required_when?: string; columns?: Column[]; picks?: string };
@@ -144,3 +146,13 @@ export function writeShakers(rows: string[][]): string {
 		.map(([name, ...cells]) => `${clean(name)}: ${cells.flatMap((cell, i) => (clean(cell) ? [`${SHAKER_WORDS[i]} ${clean(cell)}`] : [])).join(', ')}`)
 		.join('\n');
 }
+
+/** The class of each tone as columns: where it is, and what it is said to be. */
+export const CLASS_COLUMNS: Column[] = [{ label: 'Frequency', unit: 'Hz' }, { label: 'Class', choices: ['sine', 'narrowband', 'not a tone', 'separate sines', 'undecided'] }];
+/** "142.3: sine; 310: narrowband" as rows; null for a text that is not of that form, which is then edited as text. */
+export function readClasses(text: string): string[][] | null {
+	const rows = text.split(/[;\n]/).filter((each) => each.trim()).map((each) => each.split(':').map((cell) => cell.trim()));
+	return rows.every((row) => row.length === 2 && ['', ...CLASS_COLUMNS[1].choices!].includes(row[1])) ? rows : null;
+}
+export const writeClasses = (rows: string[][]): string =>
+	rows.filter((row) => row.some((cell) => cell.trim())).map(([at, word]) => `${at.replace(/[:;\n]/g, ' ').trim()}: ${word}`).join('; ');

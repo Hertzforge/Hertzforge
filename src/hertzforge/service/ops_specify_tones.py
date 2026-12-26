@@ -108,7 +108,8 @@ BAND = Param('band', 'Band read, Hz ("20-2000")', 'string', default='',
 LEAVE_OUT = Param('leave_out', 'Leave out, s ("2-2.5; 8-9")', 'string', default='')
 CLASS_LIST = Param('classes', 'Classes ("142.3: sine; 310: narrowband")', 'string', default='',
                    suggest='project.suggest_tone_classes', reads=(
-                       'a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband"'),
+                       'a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". '
+                       'A class is one of sine, narrowband, not a tone and separate sines'),
                    required_when='a tone found has no class yet')
 FINDER = (
     SOURCE, RECORDS, MORE, MORE_RECORDS,
@@ -684,7 +685,13 @@ def _tones_first(worked: Worked, rows: Sequence[Mapping[str, Any]]) -> list[dict
                              + (' at most' if each.get('at_most') else '') for each in row['at'])
         else:
             said = f'{scale * row["level"]:.4g} {unit}'
-        out.append(v.row(f'{hertz(row["frequency_hz"])}, {row["class"]}',
+        said_of = row['class']
+        if said_of == UNDECIDED:
+            # what the tests say is no class until it is given, and is said beside that
+            suggested = {_suggested(worked, k) for k, each in enumerate(worked.candidates)
+                         if each.frequency == row['frequency_hz']} - {UNDECIDED}
+            said_of = f'{suggested.pop()} suggested, no class given' if suggested else said_of
+        out.append(v.row(f'{hertz(row["frequency_hz"])}, {said_of}',
                          f'{said}, in {row["present"]} of {count_of(row["records"], "record")}',
                          None, 'info'))
     return [v.reading('Tones', out)]

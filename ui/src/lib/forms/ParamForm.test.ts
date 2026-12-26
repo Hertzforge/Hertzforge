@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
-import { readShakers, writeShakers } from './told';
+import { readClasses, readShakers, writeClasses, writeShakers } from './told';
 import { readConfig } from '$lib/app/config';
 import { AppState } from '$lib/app/state.svelte';
 import type { ParamDescriptor } from '$lib/protocol/types';
@@ -239,6 +239,17 @@ describe('what a field says before it is run', () => {
 		const all = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
 		for (const [, ids] of html.matchAll(/aria-(?:describedby|labelledby)="([^"]+)"/g)) for (const id of ids.split(' ')) expect(all.has(id), id).toBe(true);
 		expect(/<(?:input|textarea)[^>]*data-testid="param-by"[^>]*>/.exec(html)?.[0]).toMatch(/aria-describedby="[^"]*pf-by-note pf-by-err"/);
+	});
+
+	it('asks the class of each tone in a row, picked and not typed', () => {
+		const text = '142.3: sine; 0.31 kHz: not a tone';
+		expect(readClasses(text)).toEqual([['142.3', 'sine'], ['0.31 kHz', 'not a tone']]);
+		expect(writeClasses(readClasses(text)!)).toBe(text);
+		// a row begun is still a row; a word that is no class is left as text
+		expect([readClasses('142.3: '), readClasses('142.3: loud'), readClasses('')]).toEqual([[['142.3', '']], null, []]);
+		const params = [{ name: 'classes', label: 'Classes', type: 'string', default: '' }];
+		expect(formWith({ params, values: { classes: text } }).match(/<option value="not a tone"/g)).toHaveLength(2);
+		expect(formWith({ params, values: { classes: '142.3: loud' } })).toMatch(/<input[^>]*value="142.3: loud"/);
 	});
 
 	it('asks the limits of each shaker in a row of fields, and keeps a text it cannot read as text', () => {

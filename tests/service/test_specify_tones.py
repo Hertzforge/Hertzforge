@@ -142,6 +142,10 @@ def test_each_candidate_comes_with_its_evidence_and_waits_for_a_class(project, v
     rows = table(views, 'Candidates')['rows']
     assert [(row[0], row[2], row[3]) for row in rows] == [
         ('A', 'sine', 'undecided'), ('B', 'narrowband', 'undecided')]
+    # the line of each at the top says what the tests say, and that nobody has given it yet
+    (first_said,) = [each for each in views if each.get('title') == 'Tones']
+    assert [row['label'].partition(', ')[2] for row in first_said['rows']] == [
+        'sine suggested, no class given', 'narrowband suggested, no class given']
     assert all(word in rows[0][4] for word in ('width', 'kurtosis', 'spread'))
     assert rows[0][8] == '2 of 2', 'one tone, matched over the records'
     # the marks are letters on the plot

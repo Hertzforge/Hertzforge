@@ -43,7 +43,7 @@
 		<fieldset data-testid="{testid}-row" {disabled}>
 			<legend>Row {k + 1}</legend>
 			{#each columns as column, c (c)}
-				<label><span>{column.label}{column.unit ? `, ${column.unit}` : ''}{#if column.optional}{' '}<em>(may be blank)</em>{/if}</span><input class="field" type="text" autocomplete="off" list={offered.length ? `${id}-offered` : undefined} aria-label="{column.label}, row {k + 1}" aria-invalid={invalid && !column.optional && !row[c]?.trim()} value={row[c]} oninput={(e) => ((row[c] = e.currentTarget.value.replaceAll(';', ',')), changed())} /></label>
+				<label><span>{column.label}{column.unit ? `, ${column.unit}` : ''}{#if column.optional}{' '}<em>(may be blank)</em>{/if}</span>{#if column.choices}<select class="field" aria-label="{column.label}, row {k + 1}" aria-invalid={invalid && !row[c]?.trim()} value={row[c]} onchange={(e) => ((row[c] = e.currentTarget.value), changed())}><option value="">Choose one</option>{#each column.choices as word (word)}<option value={word}>{word}</option>{/each}</select>{:else}<input class="field" type="text" autocomplete="off" list={offered.length ? `${id}-offered` : undefined} aria-label="{column.label}, row {k + 1}" aria-invalid={invalid && !column.optional && !row[c]?.trim()} value={row[c]} oninput={(e) => ((row[c] = e.currentTarget.value.replaceAll(';', ',')), changed())} />{/if}</label>
 			{/each}
 			<button type="button" class="btn ghost sm" aria-label="Remove row {k + 1}" onclick={() => (rows.splice(k, 1), changed())}>Remove</button>
 		</fieldset>

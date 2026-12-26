@@ -330,7 +330,7 @@ Turn what the mask leaves into spectra.
 | Reduce Data | Power spectral densities (PSDs), a cross-spectral matrix, the maximax of a changing level, or shock response spectra |
 | Reduce Shocks | The maximax shock response spectrum of every valid shock, on one grid, with its effective durations |
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
-| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
+| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time. The class of each is picked in a row of its own: sine, narrowband, not a tone or separate sines |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
@@ -376,7 +376,7 @@ Take one limit from several records.
 |---|---|
 | Combine Sources | The limit over the records of one or more sources, as a spectrum of its own, over the band given or the one they share |
 | Field Limit | The limit and an envelope over it, to look at before a specification is derived. Applied in a derivation, it adds the limit itself, so that Shape Profile opens on it. That limit is for one control: of a source that holds several, Field Limit is run once for each, with its records under Records, and each limit is named for its control. A profile shaped over a record as measured says that no statistic is in it. From and To state the band, here and in Derive Specification: past it a record may hold only the roll-off of its filter |
-| Derive Specification | Limit, straight-line envelope and margin in one step |
+| Derive Specification | Limit, straight-line envelope and margin in one step, over the band stated under From and To, also where the records are in octave bands |
 | Shock Limit | The limit over every event and channel, held to a published floor if asked |
 | Sine Limit | One amplitude against frequency over tables, tracked levels and one-tone specifications |
 | Lift Tones | Takes the classed tones off each spectrum, leaving the floor to combine |

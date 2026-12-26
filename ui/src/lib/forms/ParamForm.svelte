@@ -11,7 +11,7 @@
 	import LevelField from './LevelField.svelte';
 	import PairsField from './PairsField.svelte';
 	import RowsField from './RowsField.svelte';
-	import { columnsOf, comparedOf, levelHow, motionOf, neededWhen, readsApart, readShakers, SHAKER_COLUMNS, whyNone, writeShakers } from './told';
+	import { CLASS_COLUMNS, columnsOf, comparedOf, levelHow, motionOf, neededWhen, readClasses, readsApart, readShakers, SHAKER_COLUMNS, whyNone, writeClasses, writeShakers } from './told';
 	import { holdsNothing, notItsUnit, optionsFor, otherUnit, parseQuantity, rangeHint, readNote, readNumber, shareOf, takesLines, validate, withUnit, type ParamValues } from './params';
 
 	interface Props {
@@ -241,6 +241,7 @@
 		{@const err = errorFor(p)}
 		{@const hint = rangeHint(p)}
 		{@const tid = `${testidPrefix}-${p.name}`}
+		{@const classed = p.name === 'classes' && p.type === 'string' && readClasses(String(values[p.name] ?? '')) !== null}
 		{@const shakers = p.name === 'shakers' && !!p.multiline && readShakers(String(values[p.name] ?? '')) !== null}
 		{@const reads = readAs[p.name] && !shakers && !(motionOf(p) && levelHow(values[p.name]) !== 'level') ? unitSaid(p) : ''}
 		<div class="param" data-param={p.name} class:invalid={!!err} class:boolean={p.type === 'boolean'}>
@@ -353,6 +354,8 @@
 					{/if}
 				{:else if shakers}
 					<RowsField {id} testid={tid} label={p.label} columns={SHAKER_COLUMNS} read={(text) => readShakers(text) ?? []} write={writeShakers} value={String(values[p.name] ?? '')} {disabled} invalid={!!err} describedby={described(p, id, reads, err)} onchange={(text) => (values[p.name] = text)} onleave={() => (touched[p.name] = true)} />
+				{:else if classed}
+					<RowsField {id} testid={tid} label={p.label} columns={CLASS_COLUMNS} read={(text) => readClasses(text) ?? []} write={writeClasses} value={String(values[p.name] ?? '')} {disabled} invalid={!!err} describedby={described(p, id, reads, err)} onchange={(text) => (values[p.name] = text)} onleave={() => (touched[p.name] = true)} />
 				{:else if columnsOf(p).length}
 					<RowsField {id} testid={tid} label={p.label} columns={columnsOf(p)} offered={choices[p.name]?.options} value={String(values[p.name] ?? '')} {disabled} invalid={!!err} describedby={described(p, id, reads, err)} onchange={(text) => (values[p.name] = text)} onleave={() => (touched[p.name] = true)} />
 				{:else if motionOf(p) && p.default === ''}
