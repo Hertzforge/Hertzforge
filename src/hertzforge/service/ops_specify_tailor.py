@@ -47,7 +47,7 @@ from hertzforge.core.drive_prediction import DURATION
 from hertzforge.core.environment import PREDICTED, content_hash, nothing_changes
 from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.ranges import digits, hertz, lasting, low_to_high
-from hertzforge.core.reference_matrix import CROSS_READING
+from hertzforge.core.reference_matrix import CROSS_NONE, CROSS_READING, ReferenceMatrix
 from hertzforge.core.series_setup import MODULES
 from hertzforge.core.specify_check import compared_as, from_drives
 from hertzforge.core.tailored import tailoring_of
@@ -75,7 +75,7 @@ from .ops_environment import (
     param_label,
     step_of,
 )
-from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate
+from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate, matrix_views
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .series_hold import life_of, not_held, person_takes_out, unsigned_first
 from .station_limits import lasts_otherwise
@@ -1116,7 +1116,28 @@ def _from_derived(project: Any, params: Mapping[str, Any]) -> None:
     name = params['derivation']
     if name and not project[name].frozen and params['specification'] != (
             base := _base(project, name)):
-        raise refused(f'this is done to what {name} derived, {base}')
+        raise refused(f'this is done to what {name} derived before it was tailored, {base}, and '
+                      f'not to {params["specification"]}. To do it to that, start another '
+                      'derivation of the event and make it there before the model is attached',
+                      detail=of_param('specification'))
+
+
+def _drawn(name: str, spec: Psd, cross: str) -> list[dict]:
+    """The levels of a reference, and the coherence and phase of its pairs as `cross` gave them."""
+    names, held = tc.controls_of(spec), {}
+    for row in range(spec.num_records):
+        held[str(spec.response_dof[row]), str(spec.reference_dof[row])] = row
+    values = np.asarray(spec.ordinate, dtype=complex)
+    zero = np.zeros(values.shape[1], dtype=complex)
+    matrix = np.array([[values[held[a, b]] if (a, b) in held else zero for b in names]
+                       for a in names]).transpose(2, 0, 1)
+    units = ['g' if str(spec.ordinate_dim[held[each, each]]) == 'acceleration**2/frequency' else ''
+             for each in names]
+    scale = np.array([si_factor(unit) if unit else 1.0 for unit in units])
+    return matrix_views(name, ReferenceMatrix(
+        np.asarray(spec.abscissa, dtype=float), matrix / scale[:, None] / scale[None, :],
+        tuple(names), tuple(units), 'levels', CROSS_NONE if cross == 'none' else tc.CROSS[cross],
+        {}))
 
 
 def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1159,7 +1180,7 @@ def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     return [v.reading('Reference', [v.row('Made', added, None, 'info'),
                                     _policy_row(project, params, outside), *v.notes([step.note]),
                                     *_estimate_rows(estimate), *_said(findings),
-                                    *v.notes(notes)])]
+                                    *v.notes(notes)]), *_drawn(added, out, params['cross'])]
 
 
 def tailor_levels(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -2101,6 +2122,12 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                       'whether it counts', None, 'info'), *v.notes(notes)])]
 
 
+#: what a person who writes a series to a file has to know before taking it to a test
+NOT_LOADED = ('the Test Series board does not load this file yet: it is a record of the series, and '
+              'Read Test Series reads it back into a project. To run the tests, build the series '
+              'on the board from the setups saved for them')
+
+
 def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.write_test_series`: a series as a file."""
     path = params['path'].strip()
@@ -2123,12 +2150,6 @@ def read_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
         series = ts.read(params['path'].strip())
     if acting.agent() is not None:
         # who chose what is as the file says, which the agent may have written
-#: what a person who writes a series to a file has to know before taking it to a test
-NOT_LOADED = ('the Test Series board does not load this file yet: it is a record of the series, and '
-              'Read Test Series reads it back into a project. To run the tests, build the series '
-              'on the board from the setups saved for them')
-
-
         series.record_choice(ts.BROUGHT, '', {'path': choice('agent', acting.agent())})
     with core_refusals():
         added = project.add(project._unique(
@@ -2214,7 +2235,7 @@ OPERATIONS = all_whole((
                     Option('minimum_drive', 'Least drive that gives the levels'),
                     Option('none', 'None: zero coherence'))),
                 CONTROL_SET, POLICY, NAME, INSIDE),
-        outputs=('reading',), run=tailor_reference, previews=True),
+        outputs=('reading', 'spectrum', 'heatmap'), run=tailor_reference, previews=True),
     Operation(
         id=LEVELS, title='Match Field Response', workspace='specify',
         summary='Run the derivation again with its field data taken to the control through the '

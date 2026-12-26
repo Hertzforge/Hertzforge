@@ -814,7 +814,10 @@ def test_cross_terms_left_open_are_filled_inside_the_bounds_and_no_level_changes
                                             'phase_deg': [-180.0, 180.0]}]})
     given = {'derivation': 'Next', 'article_model': 'Bracket', 'policy': 'Policy',
              'specification': 'Spec', 'cross': cross}
-    run(p, ops.REFERENCE, 'Helper', name='Filled', **given)
+    views = run(p, ops.REFERENCE, 'Helper', name='Filled', **given)
+    drawn = {each['title']: each['series'] for each in views if each['view'] == 'spectrum'}
+    assert [each['y'][5] for each in drawn['Filled: levels']] == pytest.approx([0.01, 0.02])
+    assert ('Filled: coherence' in drawn) == ('Filled: phase' in drawn) == (cross != 'none')
     made = p['Filled']
     assert made.num_records == 4 and made.interpolation == 'bin'
     np.testing.assert_allclose(made.ordinate[0].real, 0.01 * G2, rtol=1e-9)

@@ -223,8 +223,10 @@ def fill_cross_terms(model: ArticleModel, specification: Psd, cross: str,
     if n < 2:
         raise ValueError('the specification has one control, so it has no cross term to fill')
     if specification.num_records != n:
-        raise ValueError('the specification writes cross terms, or a level twice; only one that '
-                         'left all of them open is filled')
+        raise ValueError('the specification already has cross terms, or a level twice, and only '
+                         'one that left all of them open is filled. To fill them from the model, '
+                         'start another derivation, make the levels there with Reference from '
+                         'Levels and its cross terms set to none, and attach the model to that')
     if getattr(specification, 'narrowbands', ()):
         raise ValueError('the specification has narrowbands laid over it, and cross terms are '
                          'filled for a random spectrum only')
