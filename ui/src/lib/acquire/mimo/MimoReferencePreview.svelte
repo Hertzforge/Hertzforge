@@ -19,7 +19,7 @@
 
 	const r = $derived(mimo.setup.reference);
 	// a reference held by the setup is not the one last built here: that one is another test's
-	const res = $derived(r.method === 'field' ? null : mimo.ref);
+	const res = $derived(mimo.shownRef);
 	const current = $derived(!!res && mimo.refKey === mimo.refInputKey);
 	/** A reference the setup holds, as its dry run drew it. */
 	const held = $derived(r.method === 'field' ? (mimo.heldViews ?? []) : []);
@@ -75,18 +75,18 @@
 					{/each}
 				{/each}
 			</select>
-			{#if !current}<span class="aq-muted aq-small">Updating to the latest edits.</span>{/if}
+			{#if !current}<span class="aq-muted aq-small">{r.method === 'import' ? 'As it was last read. Import it again: the path, the lines or the controls changed since.' : 'Updating to the latest edits.'}</span>{/if}
 		</div>
 		<div class="plots" class:stale={!current}>
 			{#each res.views as v, i (i)}
-				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} /></div>
+				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} sourceOf={() => null} /></div>
 			{/each}
 		</div>
 	{:else if held.length}
 		{#if !heldCurrent}<p class="aq-muted aq-small">Updating to the latest edits.</p>{/if}
 		<div class="plots" class:stale={!heldCurrent}>
 			{#each held as v, i (i)}
-				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} /></div>
+				<div class="plot" data-testid="preview-view-{i}"><ViewRenderer view={v} minHeight={170} sourceOf={() => null} /></div>
 			{/each}
 		</div>
 	{:else}

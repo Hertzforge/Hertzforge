@@ -455,4 +455,37 @@ describe('a reference held from a setup or a seed', () => {
 		expect(mimo.reference).toBeNull();
 		expect(mimo.pending).toMatch(/Import the reference again/);
 	});
+
+	it('and an imported one in its place ends what the setup said of the first, in what a run records', async () => {
+		const { mimo, acq } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		const { draft, reference } = fromMimoSetup({ ...JSON.parse(JSON.stringify(mimo.wire)), title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' } });
+		mimo.openSetup(draft, reference);
+		acq.origins = { mimo_random: { kind: 'seed', object: 'Flight Life', checksum: 'ab', standing: { state: 'issued', words: 'Setup seeded from "Flight Life", revision A, as issued.' } } };
+		expect(mimo.wire?.specification).toEqual({ document: 'Flight Life', clause: 'revision A' });
+		mimo.setMethod('import');
+		expect(mimo.shownRef, 'nothing was imported, so nothing is shown').toBeNull();
+		mimo.setup.reference.importPath = '/data/table6';
+		mimo.ref = refResult(true);
+		mimo.refKey = mimo.refInputKey;
+		// run.json takes its title, specification and notes from the setup sent
+		expect(mimo.wire).toMatchObject({ title: 'MIMO Random', specification: null });
+		expect(mimo.wire?.notes).toMatch(/^Setup seeded from "Flight Life".*; its reference was since replaced by .*table6/);
+		mimo.setMethod('field');
+		expect(mimo.wire).toMatchObject({ title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' }, notes: '' });
+	});
+
+	it('says what it is marked for beside it, the dry run\'s findings on the reference too', async () => {
+		const { mimo } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		mimo.check = { ...VALIDATION, errors: [{ reason: 'reference_grid', field: 'setup.reference', message: 'Its lines are 1 Hz apart.' }], warnings: [{ reason: 'reference_rank_above_drives', field: 'setup.reference', message: 'Rank 2 on 1 drive.' }] };
+		mimo.checkedKey = mimo.key;
+		expect(mimo.counts.reference.errors).toBe(1);
+		expect(mimo.referenceFindings).toEqual([
+			{ level: 'error', message: 'Its lines are 1 Hz apart.' },
+			{ level: 'warning', message: 'Rank 2 on 1 drive.' }
+		]);
+	});
 });

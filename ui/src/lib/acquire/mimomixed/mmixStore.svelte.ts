@@ -58,6 +58,7 @@ import { actionable } from '../table';
 import { mmixBarActions, mmixIsLive, mmixModuleVerbs, mmixPartToggle, mmixPrimary, type MmixVerbContext, type MmixVerbId } from './mmixVerbs';
 import { MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, MMIX_STATE_WORDS, mmixRefusalFacts } from './mmixWords';
 import { headed } from '../setupFiles/setupFile';
+import { broughtBy, endBrought, originNow, replacedWords, takeBrought } from '../setupFiles/brought';
 import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_mixed.setup.v1';
@@ -294,6 +295,7 @@ export class MimoMixedStore {
 	 */
 	openSetup(draft: MmixDraft, reference: MimoReference | null, controls?: string[]): void {
 		this.setup = draft;
+		if (reference) this.setup.reference.brought = broughtBy(draft);
 		this.openedReference = reference;
 		this.openedFor = controls ?? this.tie;
 		this.readingReference = false;
@@ -312,7 +314,24 @@ export class MimoMixedStore {
 		this.openedReference = reference;
 	}
 
-	readonly wire = $derived.by((): MimoMixedConfig => headed(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }), this.acq.origins.mimo_mixed));
+	/** What took the place of the reference the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { method, importPath, brought } = this.setup.reference;
+		return brought && method !== 'opened' ? replacedWords(method === 'import' ? importPath : null) : null;
+	}
+
+	/** Choose how the floor's reference is made. */
+	setMethod(m: MmixDraft['reference']['method']): void {
+		if (this.locked) return;
+		const { method, brought } = this.setup.reference;
+		if (brought && method !== m) {
+			if (m === 'opened') takeBrought(this.setup, brought, '');
+			else if (method === 'opened') endBrought(this.setup, brought, '');
+		}
+		this.setup.reference.method = m;
+	}
+
+	readonly wire = $derived.by((): MimoMixedConfig => headed(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }), originNow(this.acq.origins.mimo_mixed, this.replacedBy)));
 	/**
 	 * The simulator's structure the station names (Configure), null on NI or when it is sized to the
 	 * table. The service plays it and checks it at configure and arm, so it is part of what is applied.

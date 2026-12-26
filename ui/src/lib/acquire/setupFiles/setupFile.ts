@@ -284,6 +284,8 @@ export function originWords(origin: SetupOrigin, edited: boolean): string {
 	// a seed's own sentence already names the specification and its revision
 	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} Edited here since.` : stood;
 	const mark = standingWords(origin);
+	// a setup seeded and then given another reference says both in that sentence
+	if (origin.kind === 'typed' && mark) return mark;
 	return mark ? `${whenceWords(origin, edited)}. ${mark}` : whenceWords(origin, edited);
 }
 

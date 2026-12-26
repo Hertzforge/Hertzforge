@@ -39,7 +39,7 @@
 	// One bar per screen: the screen's app and module do not change while it is mounted.
 	const files = untrack(() => {
 		const host = hostFor(app, module);
-		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), originKey(module)));
+		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), originKey(module), () => host.replaced?.() ?? null));
 		return new SetupFiles(host, app.analysis, app.project, origin);
 	});
 	const host = files.host;

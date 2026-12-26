@@ -22,6 +22,7 @@ import type { LawEntry, MimoShape } from '$lib/protocol/mimo';
 import type { MimoTwrChannel, MimoTwrConfig, MimoTwrConditioning, MimoTwrLawEntry, MimoTwrLimits, MimoTwrPredictionSettings, MimoTwrReferenceFacts, MimoTwrTolerances } from '$lib/protocol/mimoTwr';
 import { MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '$lib/protocol/mimoTwr';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
+import type { Brought } from '../setupFiles/brought';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 
 // ---------------------------------------------------------------------------------------------
@@ -71,7 +72,7 @@ export interface MtwrDraft {
 	drives: MtwrDriveDraft[];
 	/** Every enabled monitor row and every control row taken out, in the table's order. */
 	inputs: MtwrInputDraft[];
-	reference: { sha256: string; columns: MtwrColumnDraft[] };
+	reference: { sha256: string; columns: MtwrColumnDraft[]; /** What the setup opened or the seed taken said of the reference it brought. */ brought?: Brought & { sha256: string } };
 	conditioning: MimoTwrConditioning;
 	identification: { grid_points: number | null; coherence_floor: number; level_db: number; max_drive_vrms: number };
 	prediction: MimoTwrPredictionSettings;
@@ -263,7 +264,9 @@ export function feeds(d: MtwrDraft, rows: readonly ChannelRow[]): { channel: num
 
 /** Take an imported set: its rate becomes the run's, and its columns are offered to the channels. */
 export function useReference(d: MtwrDraft, set: MimoTwrReferenceFacts, rows: readonly ChannelRow[]) {
+	const brought = d.reference.brought;
 	d.reference = {
+		...(brought ? { brought } : {}),
 		sha256: set.sha256,
 		columns: offerColumns(
 			set.columns.map((c) => c.name),

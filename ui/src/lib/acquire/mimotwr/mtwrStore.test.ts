@@ -107,6 +107,18 @@ describe('the MIMO TWR store', () => {
 		expect(mt.refusal?.reason).toBe('bad_params');
 	});
 
+	it('ends what a seed said of its reference set when another is imported over it', async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		mt.setup.title = 'Road Record, revision A';
+		mt.setup.record = { ...mt.setup.record, document: 'Road Record', clause: 'revision A' };
+		mt.setup.reference.brought = { title: mt.setup.title, document: 'Road Record', clause: 'revision A', sha256: 'e'.repeat(64) };
+		mt.setup.reference.sha256 = 'e'.repeat(64);
+		expect(await mt.importReference('/data/road_4096hz_4col')).toBe(true);
+		expect(mt.wire).toMatchObject({ title: 'MIMO TWR', specification: null });
+		expect(mt.replacedBy).toMatch(/another reference set/);
+	});
+
 	it("sends the run record's operator and article, as MIMO Shock's and TWR's do, and reads them back", async () => {
 		const { mt } = await screen();
 		await withReference(mt);
