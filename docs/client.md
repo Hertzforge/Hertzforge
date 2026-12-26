@@ -268,6 +268,12 @@ start (exit 2). It never falls back on the people's listener, where it would hol
   with the time. Leases and other secrets are written as `[redacted]`, live data only as counts by
   topic, and the file moves to `FILE.1` once it reaches 16 MB.
 
+- **The analysis service.** With `--service analysis` (before `mcp`, or on `python -m
+  hertzforge.mcp`) and the analysis service's agent address, one port up, the tools are that
+  service's requests that an agent may send. `op_run` runs every operation. There is no seat to
+  claim there: the service follows the one held on the control service. The open project lives on
+  the connection, so one not saved is gone when the connection drops (`docs/specify-agents.md`).
+
 Its standard output is the MCP channel; it says what goes wrong on its standard error.
 
 ### Skills
@@ -282,6 +288,7 @@ the MCP skills extension (`io.modelcontextprotocol/skills`), read-only. Each ski
 | `hertzforge-approved-run` | configure, ask for approval, Setup is ready, the review hold, `run.outcome` |
 | `hertzforge-series` | sequence files, person and confirm steps, instruments, the walk-away rules |
 | `hertzforge-run-analysis` | judging a finished run with a recipe and reporting the verdict |
+| `hertzforge-specify` | deriving a test specification from measured data, for a person to approve and issue |
 
 The adapter declares the extension in its capabilities and answers `skills/list` and
 `skills/get`: each skill's entry carries its frontmatter as written and every file's

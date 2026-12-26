@@ -116,7 +116,7 @@ nothing else installed. `desktop/packaging/build.sh` builds it and its installer
 `docs/desktop-app.md` says what they contain and how the app stops a run when it quits.
 
 The end-to-end check drives Random on the simulator through the real control service, in the
-installed Chrome. It starts both services itself on free ports, takes about three minutes, and is not
+installed Chrome, or in the browser `HERTZFORGE_CHROME` names. It starts both services itself on free ports, takes about three minutes, and is not
 part of `npm --prefix ui test`:
 
 ```bash
@@ -142,6 +142,9 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/playback.md`](docs/playback.md), [`docs/drive-file.md`](docs/drive-file.md) | Playback: a drive file you made, played open loop on every drive; and the drive folder's layout |
 | [`docs/modal-test.md`](docs/modal-test.md) | Modal Test: FRFs at every point of a structure, by hammer or by shakers, for the modal fit |
 | [`docs/control-laws.md`](docs/control-laws.md), [`docs/control-law-spec.md`](docs/control-law-spec.md) | Writing a control law as a law file, and the interface it is written against |
+| [`docs/specify.md`](docs/specify.md) | Specify: a test specification derived from field data, step by step, with who chose each value and what it rests on |
+| [`docs/series-files.md`](docs/series-files.md) | The test series and tailoring policy files a runner reads, field by field, with who writes each and which signature covers it |
+| [`docs/specify-agents.md`](docs/specify-agents.md) | Specify from scripts and AI agents: what an agent may do, and what only a person may |
 | [`docs/reference-file.md`](docs/reference-file.md), [`docs/reference-from-field-data.md`](docs/reference-from-field-data.md) | Reference files, and references from field data |
 | [`docs/calibration-record.md`](docs/calibration-record.md) | Station calibration records and the specification files they are judged by: the record's contents, the uncertainty budget and decision rule, corrections, and a station's calibration status |
 | [`docs/sensor-calibration.md`](docs/sensor-calibration.md) | Accelerometer calibration by comparison with a reference accelerometer: the reference and its class, the channel swap, the uncertainty budget, the record, sensor specification files, and the procedure |

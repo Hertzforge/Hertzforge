@@ -22,3 +22,5 @@ src/hertzforge/shell/
 src/hertzforge/mcp/schema/
 # the agent skills, copied in by the release workflow for the MCP adapter
 src/hertzforge/mcp/agent_skills/
+# more patterns for tools/check_tree.py to look for, on the machine that has them (optional)
+tools/extra_patterns.txt

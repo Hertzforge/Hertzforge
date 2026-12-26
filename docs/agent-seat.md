@@ -148,7 +148,8 @@ The agent box needs a certificate of its own and the station certificate's finge
    service answers with the same `hello` as on the people's listener.
 
 The listener speaks TLS 1.3 alone, with a client certificate required. A certificate is accepted
-by its fingerprint alone; its names and dates are not read. The key exchange is the classical
+by its fingerprint alone; its names and dates are not read, so the control service goes on taking a
+certificate that has expired until its client is removed. The analysis service does not (below). The key exchange is the classical
 one (X25519 and the NIST curves), with no post-quantum exchange.
 
 From Python, the client library and `hertzforge client` connect as an agent box with `cert`,
@@ -169,11 +170,38 @@ who holds it, and an agent holding it works at the lowest of its own ceiling, th
 level it was handed. Observe reads, Plan works on its own scratch project, Prepare may write
 files. While the control service cannot be reached, an agent may read and plan but not write. A
 few requests (printing or issuing a report, deleting a run, the system's file dialog) are a
-person's alone. An agent names files only inside the data folder, to read or to write. Turning
-the seat off closes this listener too; removing a client closes its connections here as well.
+person's alone. An agent names files only inside the data folder, to read or to write, and nothing
+there that a person did or set at the station: the records of a person's saves, the copies of work
+not saved, and the station's recipes, report templates, calibration records, sensor library, channel
+table and laws, in any case of letters and with any dots or spaces after a name. A request that adds
+an ending to a path is checked again on the path it writes. The control service refuses the same names, to read or to write (`station_folder`);
+its laws and tables are reached by the requests made for them. Nor does an agent save over a
+project file that a person has open or saved last here (`persons_file`): it saves under another name. What an agent changes and does not
+save is offered to the person as that agent's changes, to restore or to discard. Turning the seat
+off closes this listener too; removing a client closes its connections here as well.
+
+What an agent accepts, discards or approves in a report, and each entry it makes in a run log beside the
+author it types, is recorded there with its client's name and the level it worked at (`schema/PROTOCOL.md`, "Methods"). The name is the one the client was installed under,
+found by its certificate; the agent cannot give another. It says which client acted, not which
+model or person was behind it.
+
+The station's own listener (loopback, `ws://127.0.0.1:8791/`) asks for no certificate and is trusted
+as the person at the station. Any program on that computer can connect to it, so what arrives there is
+written as done "at the station, not named", which is all that is known. An agent, on the station's own
+computer too, must connect to the agent listener with its certificate to be recorded as an agent. The
+MCP adapter connects no other way; a script written with the Python client can, and must not.
 
 It verifies the client certificate with pyOpenSSL, since Python's own TLS cannot accept a
-certificate by its fingerprint alone. On Windows the analysis service does not yet read the
+certificate by its fingerprint alone. Unlike the control service, it also reads the dates: a
+certificate that has expired, or that is not valid yet by this computer's clock, is refused, and the
+service's log says between which dates it holds. The Python client says so of its own certificate.
+Make a new one and install it with `add-client`; give it a life that suits the site, since `openssl
+req` makes one for 30 days unless told otherwise. The station certificate made by the first `enable`
+is valid to the year 4096 and is not renewed.
+
+An agent that is to write is asked for twice whether it holds the seat: when its request arrives, and
+again when its work begins and as each file is about to take its place. A request that waited while a
+person took the seat back writes nothing and is refused. On Windows the analysis service does not yet read the
 folder's access list, so it does not honour the setting and never listens for agents there.
 
 ## In the Run Records

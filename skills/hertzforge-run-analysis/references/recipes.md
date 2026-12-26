@@ -2,7 +2,7 @@
 
 # Built-in Recipes
 
-Each is run with `recipe.run` by `id` and `version`, on a run folder. A lab may have saved more: `recipe.list` gives them all.
+Each is run with `recipe.run` by `id` and `version`, on a run folder, or, for one that judges a derivation, on a project: its file as `run`, or no `run` for the project open on the connection. A lab may have saved more: `recipe.list` gives them all.
 
 ## `setup.amplifier_projection`, version 1
 
@@ -75,3 +75,39 @@ A level-check accelerometer, mounted in the control's axis beside it, reads the 
 
 - Inputs: `run`
 - Parameters: `gauge`, `reference`, `low_hz`, `high_hz`, `segment_s`, `level_tol_db`, `coherence_min`, `max_seconds`
+
+## `specify.issued_replays`, version 1
+
+Issued specification replays. Status `ready`.
+
+Whether an issued specification can be made again: it and its derivation are what the service life lists, and every recorded operation, run again on copies, gives what was recorded. A step recorded by hand cannot be run again and is listed as not checked. One only a person may take is not judged for an agent.
+
+- Inputs: `run` (a project)
+- Parameters: `derivation`
+
+## `specify.ready_to_issue`, version 1
+
+Ready to issue. Status `ready`.
+
+Whether anything found stands in the way of a person issuing a derivation: it is open, it has the one specification an issue takes, with no earlier stage run again since, and no finding that blocks is left. What an agent chose is listed for the person to look at and approve as they issue; it does not fail this check. A pass is not an issue, which is a person's act.
+
+- Inputs: `run` (a project)
+- Parameters: `derivation`
+
+## `specify.seed_as_issued`, version 1
+
+Module seed as issued. Status `ready`.
+
+Whether what an issued specification fills of a module's setup is what was issued: the specification and its derivation are unchanged since, no later revision stands, and the levels read back the same where the module's setup reads back as a specification. With a setup saved in the project named, every value the seed fills is compared with it.
+
+- Inputs: `run` (a project)
+- Parameters: `specification`, `module`, `setup`, `channel`, `record`, `units`, `tones`
+
+## `specify.tailored_in_policy`, version 1
+
+Tailored inside its policy. Status `ready`.
+
+Whether every notch of a tailored revision is inside the tailoring policy a person signed: the notches are worked out again from the article model, the specification and the policy the step read, and held to the policy's depth, width, count and bands.
+
+- Inputs: `run` (a project)
+- Parameters: `derivation`

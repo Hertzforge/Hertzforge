@@ -118,7 +118,8 @@ children.push(spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix
 const URL_ = (extra = '') => `http://127.0.0.1:${port}/?mock=1&mock_speed=4&theme=light${extra}#acquire`;
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${port}/`)).ok, 60_000);
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 let failed = null;
 

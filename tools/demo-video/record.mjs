@@ -1,8 +1,8 @@
 // Scripted walkthrough of the shell, recorded to an H.264 MP4.
 //
-// Drives the running stack (scripts/dev.sh) through the installed Chrome, captures every
-// painted frame over the DevTools screencast, and lets ffmpeg lay the frames out on their
-// real timestamps. Captions and a pointer are drawn into the page so they land in the frames.
+// Drives the running stack (scripts/dev.sh) through the browser HERTZFORGE_CHROME names, else the
+// installed Chrome, captures every painted frame over the DevTools screencast, and lets ffmpeg lay
+// the frames out on their real timestamps. Captions and a pointer are drawn into the page so they land in the frames.
 //
 //   node record.mjs [output.mp4] [--url http://127.0.0.1:5191/] [--examples <folder>]
 //
@@ -28,7 +28,8 @@ fs.rmSync(FRAMES, { recursive: true, force: true });
 fs.mkdirSync(FRAMES, { recursive: true });
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
 const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: SCALE });
 const page = await context.newPage();
 const tid = (id) => page.locator(`[data-testid="${id}"]`).first();

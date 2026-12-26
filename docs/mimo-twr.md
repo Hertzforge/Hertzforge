@@ -454,7 +454,9 @@ are not timed. The budget is the same as before; the run still holds every call 
 
 The run bar holds the state, the elapsed time, the level, the rung and the plays. The run card
 holds the verbs: Start, Proceed, Resolve the Hold, Iterate, Play Again and the rung moves in the
-manual mode, Stop and Abort. The level card holds the phase, the repeats, the identification's
+manual mode, Stop and Abort. All that holds Start is listed before Start is pressed, each with what
+to do about it: on the run card where there is more than one thing, and at the top of the setup's
+summary. The level card holds the phase, the repeats, the identification's
 verdict in a line, the ladder, and what stopped the run. The pages hold the controls against their
 envelopes, each control's error by play, the drives against their ceilings, the limit channels
 against their bounds, every play's readings in a table that sorts, the identification with the

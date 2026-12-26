@@ -296,7 +296,8 @@ for (const t0 = Date.now(); ctl.status.last?.phase !== 'full_level'; ) {
 if (acknowledged.size) console.log(`acknowledged on the way: ${[...acknowledged].join(', ')}`);
 console.log('the run is at full level');
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 const viewport = { width: 1440, height: 900 };
 const report = {};
 let failed = null;

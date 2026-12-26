@@ -201,7 +201,8 @@ await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1
 await setTable(`ws://127.0.0.1:${controlPort}/`);
 const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${controlPort}/&analysis=ws://127.0.0.1:${analysisPort}/&theme=light#acquire`;
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 let failed = null;
 let page = null;
 try {

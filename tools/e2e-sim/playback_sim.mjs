@@ -179,7 +179,8 @@ const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${controlPor
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
 console.log(`playback: control ws://127.0.0.1:${controlPort}/ (data ${DATA_ROOT}), analysis ws://127.0.0.1:${analysisPort}/, shell ${URL_}`);
 
-const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
+// the browser HERTZFORGE_CHROME names, else the installed Chrome
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !HEADED });
 let failed = null;
 let page = null;
 
