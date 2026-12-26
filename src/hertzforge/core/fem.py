@@ -4037,6 +4037,20 @@ def mated_ties(geometry: Geometry) -> list[tuple]:
     return ties
 
 
+def solved_positions(geometry: Geometry) -> np.ndarray:
+    """Where each of the geometry's nodes is in the model `from_geometry`
+    builds of it, (nodes, 3) in the geometry's order: its own place, or
+    for a node a mated surface ties, the point it is tied to
+    (`mated_ties`)."""
+    positions = np.asarray(geometry.node_xyz, dtype=np.float64).copy()
+    ties = mated_ties(geometry)
+    if ties:
+        row = {int(n): k for k, n in enumerate(geometry.node_id)}
+        for _mated, _nodes, _weights, node, _normal, point in ties:
+            positions[row[int(node)]] = point
+    return positions
+
+
 def _bring_to(model: Model, total_mass: float) -> None:
     """Make up the difference between what the model already weighs and
     `total_mass`, shared over the beams (`distribute_mass`)."""

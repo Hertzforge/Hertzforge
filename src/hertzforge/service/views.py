@@ -535,6 +535,32 @@ def editing(op: str, params: dict[str, Any], columns: Sequence[str | None],
     return out
 
 
+def scatter(title: str, x: dict[str, Any], y: dict[str, Any], x_values: Any, y_values: Any, *,
+            point: str, ids: Any, reads: tuple[str, str, Any],
+            lines: Sequence[tuple[str, Sequence[float], bool]] = ()) -> dict[str, Any]:
+    """A `scatter` view: a point a thing, one quantity read two ways and set against itself.
+
+    Both axes hold the same quantity, so they share a unit, a scale and a range, and a point on the
+    diagonal reads the same both ways; ValueError when they do not. `point` names what one point is
+    ('Element') and `ids` which; `reads` is a third value to say at a point, its label, unit and
+    values. `lines` are drawn through the origin, each a label, the factors of x they stand at and
+    whether they are dashed.
+    """
+    if (x['unit'], x['scale']) != (y['unit'], y['scale']):
+        raise ValueError(f'scatter {title!r}: the axes hold one quantity on one scale')
+    label, unit, values = reads
+    arrays = {'x_values': np.ascontiguousarray(x_values, np.float64),
+              'y_values': np.ascontiguousarray(y_values, np.float64),
+              'ids': np.ascontiguousarray(ids, np.uint32)}
+    read = np.ascontiguousarray(values, np.float32)
+    if len({len(held) for held in (*arrays.values(), read)}) != 1:
+        raise ValueError(f'scatter {title!r}: every point has an x, a y, an id and a reading')
+    return {'view': 'scatter', 'title': title, 'x': x, 'y': y, **arrays, 'point': point,
+            'reads': {'label': label, 'unit': unit, 'values': read},
+            'lines': [{'label': said, 'factors': [float(f) for f in factors],
+                       'dashed': bool(dashed)} for said, factors, dashed in lines]}
+
+
 def bars(title: str, label: str, unit: str | None, labels: Sequence[str],
          values: Sequence[float | None], *, under: float | None = None,
          over: float | None = None, at_limit: Literal['in', 'out'] = 'in',

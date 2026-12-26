@@ -163,6 +163,8 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.compute_modal_responses': 'modal_response',
 	'project.synthesize_modal_frfs': 'frf',
 	'project.element_shapes': 'element_shape_set',
+	'project.compute_element_stress': 'element_shape_set',
+	'project.compare_element_stresses': 'ratio',
 	'project.compute_multiple_coherence': 'multiple_coherence',
 	'project.compute_psds': 'psd',
 	'project.compute_spectra': 'spectrum',

@@ -54,6 +54,7 @@ from .core.data_index import digest as digest_file
 from .core.data_index import now as _index_now
 from .core.derivation import ROLES, DerivationRecord, about_to_edit, carried_sources
 from .core.element_shapes import ElementShapeSet
+from .core.element_stress import TOLERANCE_DB, ElementStress, StressComparison
 from .core.environment import (
     EXPANDED,
     PREDICTED,
@@ -110,7 +111,8 @@ ObjectGroup = dict[str, Any]
 # record, where an FRF and a coherence need a reference as well.
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
-              _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
+              _CoherenceBase, ShapeSet, ElementShapeSet, ElementStress, StressComparison,
+              MatchedModes, Predictions,
               RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
               ArticleModel, TailoringPolicy, TestSeries, Report)
 
@@ -141,6 +143,8 @@ def describe(obj: Any) -> str:
     elif isinstance(obj, ElementShapeSet):
         counts = [(obj.num_shapes, 'mode'), (len(obj.elements), 'element'),
                   (obj.num_points, 'stress point')]
+    elif isinstance(obj, (ElementStress, StressComparison)):
+        return obj.describe()
     elif isinstance(obj, SineLevelSet):
         return (f'{len(obj.levels)} tone{"s" * (len(obj.levels) != 1)}, '
                 f'{len(obj.response_dof)} channel'
@@ -336,7 +340,8 @@ _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'limit_sines': ('sources',), 'notch_sine': ('function',),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
-    'element_shapes': ('geometry',)}
+    'element_shapes': ('geometry',), 'compute_element_stress': ('response',),
+    'compare_element_stresses': ('field',)}
 
 
 def _renamed(value: Any, mapping: Mapping[str, str]) -> Any:
@@ -414,6 +419,8 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('coherence', 'coherences', _CoherenceBase),
     ('shapes', 'shape_sets', ShapeSet),
     ('element_shapes', 'element_shape_sets', ElementShapeSet),
+    ('element_stress', 'element_stresses', ElementStress),
+    ('stress_comparison', 'stress_comparisons', StressComparison),
     ('matches', 'match_sets', MatchedModes),
     ('predictions', 'prediction_sets', Predictions),
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
@@ -503,6 +510,10 @@ class Selection:
         shape_sets: list[ShapeSet]
         element_shapes: ElementShapeSet
         element_shape_sets: list[ElementShapeSet]
+        element_stress: ElementStress
+        element_stresses: list[ElementStress]
+        stress_comparison: StressComparison
+        stress_comparisons: list[StressComparison]
         matches: MatchedModes
         match_sets: list[MatchedModes]
         predictions: Predictions
@@ -696,6 +707,10 @@ class Project(dict):
         shape_sets: list[ShapeSet]
         element_shapes: ElementShapeSet
         element_shape_sets: list[ElementShapeSet]
+        element_stress: ElementStress
+        element_stresses: list[ElementStress]
+        stress_comparison: StressComparison
+        stress_comparisons: list[StressComparison]
         matches: MatchedModes
         match_sets: list[MatchedModes]
         predictions: Predictions
@@ -2374,7 +2389,7 @@ class Project(dict):
                 seen.add(step)
                 entry = self.provenance[step]
                 shapes = entry.get('params', {}).get('shapes')
-                if entry.get('verb') == 'transform' and shapes:
+                if entry.get('verb') in ('transform', 'compute_modal_responses') and shapes:
                     named.add(shapes)
                     break
                 step = entry.get('source')
@@ -6683,6 +6698,234 @@ class Project(dict):
         return self._derive(source, _read_in_elements(self, source, params),
                             name or f'{source} Strain/Stress',
                             recipe=('element_shapes', params))
+
+    def modes_of_elements(self, shapes: Any) -> tuple[str | None, list[int]] | None:
+        """The shape set an element shape set was read from, and which of its modes each of the
+        element shape set's is.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set, by name or as the object itself.
+
+        Returns
+        -------
+        tuple of (str or None, list of int), or None
+            The shape set's name, None when it is gone or its modes are no longer the ones read,
+            and each mode's index in it, from zero. None when nothing says what the set was read
+            from.
+
+        Raises
+        ------
+        TypeError
+            If `shapes` is not an element shape set.
+        """
+        name = self.name_of(shapes)
+        held = self[name]
+        if not isinstance(held, ElementShapeSet):
+            raise TypeError(f'{name!r} is not an element shape set')
+        record = self.provenance.get(name) or {}
+        if record.get('verb') != 'element_shapes':
+            return None
+        chosen = (record.get('params') or {}).get('modes')
+        picks = [int(k) for k in chosen] if chosen is not None else list(range(held.num_shapes))
+        if len(picks) != held.num_shapes:
+            return None
+        source = record.get('source')
+        modal = self.get(source)
+        if (not isinstance(modal, ShapeSet) or max(picks, default=-1) >= modal.num_shapes
+                or not np.allclose(modal.frequency[picks], held.frequency)):
+            source = None
+        return source, picks
+
+    def read_element_stress(self, shapes: Any, response: Any, *,
+                            band: Sequence[float] | None = None) -> ElementStress:
+        """Read each element's rms von Mises stress under a random response, without adding it
+        to the project: what `compute_element_stress` adds, with its refusals.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set (`element_shapes`), by name or as the object itself.
+        response : str or object
+            The CPSD of the forces or of the modal displacements, by name or as the object itself.
+        band : sequence of float, optional
+            The band to sum over, (low, high) in Hz; every line when omitted.
+
+        Returns
+        -------
+        ElementStress
+            Each element's rms stress, in Pa.
+        """
+        from .core.element_stress import stress_of
+
+        name, density_name = self.name_of(shapes), self.name_of(response)
+        held, density = self[name], self[density_name]
+        found = self.modes_of_elements(name)
+        if not isinstance(density, Psd):
+            raise TypeError(f'{density_name!r} is not a CPSD')
+        if density.reference_dof is None:
+            raise ValueError(f'{density_name} holds autospectra alone, and stress needs how the '
+                             'forces or the modes move together: compute a CPSD')
+        if found is None:
+            raise ValueError(f'nothing says which modes {name} was read from: read the strain and '
+                             'stress again from its shape set')
+        source, modes = found
+        basis = self.modal_basis(density_name)
+        if basis is not None and basis != source:
+            raise ValueError(f'{density_name} holds responses of the modes of {basis}, and {name} '
+                             f'was read from {source or "a shape set that is gone"}: use the '
+                             'CPSD of the forces, or responses of the modes it was read from')
+        modal, said = (None, '') if source is None else self._modes_at_forces(source, density_name)
+        made = stress_of(held, modes, density, modal,
+                         None if band is None else (float(band[0]), float(band[1])),
+                         comment=f'{name} under {density_name}{said}')
+        self._carry_label(made, [name, density_name])
+        return made
+
+    def _modes_at_forces(self, shapes: str, density: str) -> tuple[ShapeSet, str]:
+        """The shape set `shapes` at the DOFs `density` has forces at, and how they were matched.
+        Forces on another geometry than the set's are matched by place (`project_shapes`): two
+        geometries number their nodes apart, and node 201 of a test is not node 201 of its
+        model."""
+        from .core.correlate import project_shapes
+        from .core.element_stress import drives_of
+
+        modal, dofs = self[shapes], drives_of(self[density])
+        homes = [self.geometry_for(each) for each in (shapes, density)]
+        if not dofs or not any(homes):
+            return modal, ''
+        for each, home in zip((shapes, density), homes, strict=True):
+            if home is None:
+                raise ValueError(f'{each} has no geometry; link one to it, so the forces can be '
+                                 'placed on the model')
+        (_model, on), (theirs, at) = homes
+        if on is at:
+            return modal, ''
+        target = ShapeSet([], [], dofs, np.zeros((0, len(dofs))))
+        placed, report = project_shapes(modal, on, target, at)
+        if report['dropped']:
+            raise ValueError(f'{shapes} has no node near {", ".join(report["dropped"][:6])} of '
+                             f'{theirs}, where {density} has forces')
+        if report['worst'] < 1e-9:
+            return placed, f', its forces placed by {theirs}'
+        unit = ' m' if at.units_defined else ''
+        return placed, (f', its forces placed by {theirs} at the nearest nodes, up to '
+                        f'{report["worst"]:.2g}{unit} away')
+
+    def compute_element_stress(self, shapes: Any, response: Any, *,
+                               band: Sequence[float] | None = None,
+                               name: str | None = None) -> str:
+        """Compute each element's rms von Mises stress under a random response (RMS Stress), as
+        a new object beside the element shape set.
+
+        The modal displacements' covariance is their CPSD summed over the band, and an element's
+        mean-square stress follows from it and the element's modal stresses, averaged over the
+        element's volume (`core.element_stress`). The response is a CPSD of forces at DOFs of the
+        shape set the strain was read from, or of its modal displacements
+        (`compute_modal_responses` with ``quantity='displacement'``). Modes at 0 Hz strain nothing
+        and are left out. Forces on another geometry than the shape set's, such as a test's,
+        act at the model's nodes nearest theirs.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set (`element_shapes`), by name or as the object itself.
+        response : str or object
+            The CPSD, with every cross term, by name or as the object itself.
+        band : sequence of float, optional
+            The band to sum over, (low, high) in Hz; every line when omitted.
+        name : str, optional
+            What to call the result. Defaults to the response's name followed by 'RMS Stress'.
+
+        Returns
+        -------
+        str
+            The name the result was added under, unique within the project.
+
+        Raises
+        ------
+        TypeError
+            If `shapes` is not an element shape set or `response` not a PSD.
+        ValueError
+            When the response is not a CPSD of forces or modal displacements, lacks a cross term,
+            holds a value that is not a number, belongs to another shape set, has a force where
+            the model has no node, or has no line in the band.
+        """
+        source, density = self.name_of(shapes), self.name_of(response)
+        params: dict[str, Any] = {'response': density}
+        if band is not None:
+            params['band'] = [float(band[0]), float(band[1])]
+        return self._derive(source, self.read_element_stress(source, density, band=band),
+                            name or f'{density} RMS Stress',
+                            recipe=('compute_element_stress', params))
+
+    def read_stress_comparison(self, test: Any, field: Any, *,
+                               tolerance_db: float = TOLERANCE_DB) -> StressComparison:
+        """Compare two element stresses without adding the comparison to the project: what
+        `compare_element_stresses` adds, with its refusals.
+
+        Parameters
+        ----------
+        test, field : str or object
+            The stress judged and the one it is judged against, by name or as the objects
+            themselves.
+        tolerance_db : float, default 3
+            The ratio, up or down, that counts as agreement.
+
+        Returns
+        -------
+        StressComparison
+            The ratio on each element both hold, and its scores.
+        """
+        from .core.element_stress import compare
+
+        names = [self.name_of(test), self.name_of(field)]
+        for each in names:
+            if not isinstance(self[each], ElementStress):
+                raise TypeError(f'{each!r} is not an element stress')
+        made = compare(self[names[0]], self[names[1]], tolerance_db)
+        self._carry_label(made, names)
+        return made
+
+    def compare_element_stresses(self, test: Any, field: Any, *,
+                                 tolerance_db: float = TOLERANCE_DB,
+                                 name: str | None = None) -> str:
+        """Compare two element stresses as a ratio in dB on each element, test over field
+        (Compare Stress), as a new object beside the test's.
+
+        The two may be read on two models that hold one component: an element of one is matched
+        to the other's by its place and volume, not by its number. The RMS error, the mean and
+        the share within the tolerance are weighted by the elements' volumes
+        (`core.element_stress.compare`).
+
+        Parameters
+        ----------
+        test, field : str or object
+            The stress judged and the one it is judged against, by name or as the objects
+            themselves.
+        tolerance_db : float, default 3
+            The ratio, up or down, that counts as agreement.
+        name : str, optional
+            What to call the result. Defaults to the two names, 'A over B'.
+
+        Returns
+        -------
+        str
+            The name the result was added under, unique within the project.
+
+        Raises
+        ------
+        TypeError
+            If either is not an element stress.
+        ValueError
+            When the two share no element, or the tolerance is not above 0 dB.
+        """
+        first, second = self.name_of(test), self.name_of(field)
+        made = self.read_stress_comparison(first, second, tolerance_db=tolerance_db)
+        return self._derive(first, made, name or f'{first} over {second}',
+                            recipe=('compare_element_stresses',
+                                    {'field': second, 'tolerance_db': float(tolerance_db)}))
 
     def merge_coincident_nodes(self, source: Any,
                                tolerance: float | None = None,
@@ -13173,7 +13416,10 @@ class Project(dict):
         'synthesize_modal_frfs': 'model',
         # the modes and the model they were solved on: a moved node, a
         # new material or a mated surface changes the strain
-        'element_shapes': 'elements'}
+        'element_shapes': 'elements',
+        # the stress shapes, the density, and the modes that answer forces
+        'compute_element_stress': 'stress',
+        'compare_element_stresses': 'stresses'}
 
     #: the fingerprints that hold settings only: a verb reading one reads
     #: the record's values as well, and those are compared on their own
@@ -13257,6 +13503,15 @@ class Project(dict):
             return ('sources', digest.hexdigest())
         if reads == 'elements':
             return ('elements', _elements_digest(obj, self.get((params or {}).get('geometry'))))
+        if reads == 'stress':
+            digest = _stress_digest(self, source, (params or {}).get('response'))
+            return None if digest is None else ('content', digest)
+        if reads == 'stresses':
+            field = self.get((params or {}).get('field'))
+            if not isinstance(obj, ElementStress) or not isinstance(field, ElementStress):
+                return None
+            return ('content', _array_digest(each for held in (obj, field) for each in
+                                             (held.rms, held.volume, held.xyz)))
         if reads == 'model':
             import hashlib
 
@@ -14180,6 +14435,8 @@ _VERB_APPLIES: tuple = (
     # modes solved on a model of solids, read as strain and stress element
     # by element (2026-11-22, for the benchmark's stress table)
     ('element_shapes', lambda p, o: _on_solids(p, o)),
+    ('compute_element_stress', lambda p, o: _strains_by_mode(p, o)),
+    ('compare_element_stresses', lambda p, o: isinstance(o, ElementStress)),
     # a geometry is a model once its element groups say what they are made of
     ('solve_modes', lambda p, o: (isinstance(o, Geometry)
                                   and bool(o.group_properties))),
@@ -14501,6 +14758,9 @@ _SELECTION_APPLIES: tuple = (
     # a shape set at a channel table's channels, for Rattlesnake's
     # state-space hardware (Brandon, 2026-10-31)
     ('export_state_space', lambda p, o: _set_and_table(o)),
+    ('compute_element_stress', lambda p, o: _stresses(p, o)),
+    ('compare_element_stresses', lambda p, o: (len(o) == 2 and all(
+        isinstance(x, ElementStress) for x in o))),
     ('merge', _mergeable),
 )
 
@@ -14555,7 +14815,8 @@ _JOURNALED_VERBS = (
     'filter_histories', 'rescale_histories', 'integrate',
     'differentiate', 'fit_modes', 'generate_rigid_body_modes', 'solve_modes',
     'generate_signal', 'compute_modal_responses', 'synthesize_modal_frfs',
-    'element_shapes', 'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
+    'element_shapes', 'compute_element_stress', 'compare_element_stresses',
+    'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
     'geometry_from_motion',
     'merge_coincident_nodes', 'align_meshes', 'remove_internal_nodes', 'new_geometry',
     'new_channel_table', 'add_channels', 'delete_channels',
@@ -14699,6 +14960,10 @@ _RECOMPUTE = {
     'compute_modal_responses': lambda p, s, k: _answered(p, s, k),
     'synthesize_modal_frfs': lambda p, s, k: _synthesized(p, s, k),
     'element_shapes': lambda p, s, k: _read_in_elements(p, s, k),
+    'compute_element_stress': lambda p, s, k: p.read_element_stress(
+        s, k['response'], band=k.get('band')),
+    'compare_element_stresses': lambda p, s, k: p.read_stress_comparison(
+        s, k['field'], tolerance_db=k.get('tolerance_db', TOLERANCE_DB)),
     'author_specification': lambda p, s, k: _authored(p, s, k),
     'derive_specification': lambda p, s, k: _derived_again(p, k),
     'compare_time_histories': lambda p, s, k: _compared_again(p, k),
@@ -14981,6 +15246,64 @@ def _read_in_elements(project, source, params):
         raise ValueError(f'{source!r} was read on the geometry {geometry!r}, which is gone')
     return element_shapes(project[geometry], shapes, groups=params.get('groups'),
                           modes=params.get('modes'), comment=source)
+
+
+def _array_digest(arrays) -> str:
+    import hashlib
+
+    digest = hashlib.blake2b(digest_size=16)
+    for array in arrays:
+        digest.update(np.ascontiguousarray(array).tobytes())
+    return digest.hexdigest()
+
+
+#: how many stress points an element shape set is told apart by. Every mode's strain at them, with
+#: every point's weight and elasticity, changes with the modes, the mesh and the materials; the
+#: whole of a set is up to 1 GB, and what is out of date is asked after every edit
+_STRAIN_ROWS = 512
+
+
+def _stress_digest(project, source, response) -> str | None:
+    """The digest of what an element stress is read from: the strain shapes, the density, and
+    the frequencies, damping and modal masses of the shape set forces are answered through."""
+    shapes, density = project.get(source), project.get(response)
+    if not isinstance(shapes, ElementShapeSet) or not isinstance(density, Psd):
+        return None
+    step = max(shapes.num_points // _STRAIN_ROWS, 1)
+    arrays = [np.frombuffer(_values_digest(density).encode(), np.uint8), shapes.frequency,
+              shapes.weight, shapes.strain[:, ::step]]
+    arrays += [each for each in (shapes.lame, shapes.shear) if each is not None]
+    found = project.modes_of_elements(source)
+    if found is not None and found[0] is not None:
+        modes = project[found[0]]
+        arrays += [modes.frequency, modes.damping, modes.modal_mass]
+        homes = [project.geometry_for(each) for each in (found[0], response)]
+        if None not in homes and homes[0][1] is not homes[1][1]:
+            # the forces are placed on the model by where both geometries' nodes are
+            arrays += [geometry.node_xyz for _name, geometry in homes]
+    return _array_digest(arrays)
+
+
+def _strains_by_mode(project, obj) -> bool:
+    """Whether `obj` is an element shape set whose modes are known by the shape set's numbers."""
+    return (isinstance(obj, ElementShapeSet)
+            and project.modes_of_elements(obj) is not None)
+
+
+def _stresses(project, objects) -> bool:
+    """Whether a pair is an element shape set and a CPSD of forces or modal responses."""
+    from .core.data import channel_quantities
+    from .core.validate import modal_coordinate
+
+    if len(objects) != 2:
+        return False
+    shapes = next((x for x in objects if _strains_by_mode(project, x)), None)
+    density = next((x for x in objects if isinstance(x, Psd)), None)
+    if shapes is None or density is None or density.reference_dof is None:
+        return False
+    return any(modal_coordinate(density.response_dof[i]) is not None
+               or channel_quantities(density.known_dim(i))[0] in ('force', 'modal_force')
+               for i in range(density.num_records))
 
 
 def _on_solids(project, obj) -> bool:

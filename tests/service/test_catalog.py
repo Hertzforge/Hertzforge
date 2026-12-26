@@ -47,6 +47,7 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.expand_modes',
          'project.compare_time_histories', 'project.geometry_from_motion',
          'project.remove_internal_nodes', 'project.octave_bands',
+         'project.compute_element_stress', 'project.compare_element_stresses',
          'project.combine_sources', 'project.shape_profile',
          # mission and damage
          'project.life_damage', 'project.damage_test', 'project.compress_test',
@@ -63,9 +64,11 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
             assert 'keep' not in named, f'{op["id"]} has a keep tickbox and no Preview'
     # Fit Sensors, Expand, TRAC Overlay, Infer Geometry and Remove Internal Nodes open on their
     # previews, which need nothing asked, and have only Apply; Octave Bands opens on its
-    # preview at the default spacing and draws it again as the spacing is changed
+    # preview at the default spacing and draws it again as the spacing is changed, as RMS Stress
+    # does its band and Compare Stress its tolerance
     opening = sorted(op['id'] for op in catalog['operations'] if op.get('opens_previewed'))
-    assert opening == ['project.compare_time_histories', 'project.create_sensors',
+    assert opening == ['project.compare_element_stresses', 'project.compare_time_histories',
+                       'project.compute_element_stress', 'project.create_sensors',
                        'project.expand_modes', 'project.geometry_from_motion',
                        'project.octave_bands', 'project.remove_internal_nodes']
 

@@ -144,6 +144,18 @@ def _table_of(param: str) -> Any:
     return read
 
 
+def _stressed(project: Any, fill: dict[str, str]) -> list[Read]:
+    """Reads the model an element shape set is on, and the geometry the forces are given on
+    when that is another, since they are placed on the model by it."""
+    from hertzforge.core.element_stress import drives_of
+
+    source, response = fill['source'], fill['response']
+    found = [_geometry(project, source)]
+    if apart(project, source, response) and drives_of(project[response]):
+        found.append(_geometry(project, response))
+    return found
+
+
 def _ranges_of(param: str) -> Any:
     """Reads the channel table that states the ranges of a time history, where one is linked with
     it: with none, the range is the one typed in the form."""
@@ -211,6 +223,7 @@ def _sweep(project: Any, fill: dict[str, str]) -> list[Read]:
 #: another object is given a param for it, or a row here
 READS: dict[str, Any] = {
     'project.element_shapes': _own('source'),
+    'project.compute_element_stress': _stressed,
     'project.plan_instrumentation': _own('source'),
     'project.sensors': _own('table'),
     'project.set_projection': _mapped('first', 'second'),

@@ -34,6 +34,21 @@ class FigureError(RecordError):
     """A figure that cannot be drawn, in words for the person drawing it."""
 
 
+def _stress_block(compared: Any, name: str | None, caption: str,
+                  unit_system: Any) -> dict[str, Any]:
+    """The figure block of a comparison of two stresses: the test's against the field's, a point an
+    element, in `unit_system` or the one every other figure defaults to."""
+    from .service import display_units
+    from .service.element_maps import stress_scatter
+    from .units import DEFAULT_SYSTEM
+
+    view = stress_scatter(compared)
+    if name:
+        view['title'] = name
+    display_units.convert([view], (unit_system or DEFAULT_SYSTEM).name)
+    return {'kind': 'figure', 'views': [view], 'caption': caption, 'note': ''}
+
+
 def figure_block(data: Any, *, specification: Any = None, channel: str | None = None,
                  mode: str = 'curves', name: str | None = None, caption: str = '',
                  unit_system: Any = None, channels: Sequence[str] | None = None,
@@ -43,12 +58,23 @@ def figure_block(data: Any, *, specification: Any = None, channel: str | None = 
     its `views`, `caption` and `note`, and with `grid` the table of plots it lays them out in
     (`grid`, a row a node and a column a direction, each cell one control channel's plot), as
     a report's plot block with Grid set draws it. FigureError when there is nothing to plot."""
+    from .core.element_stress import StressComparison
     from .report import _figure_payload
     from .report.views import page_blocks
 
     if data is None:
         raise FigureError('a figure plots data; give the data to draw (a scene of a geometry is '
                           'drawn by hertzforge.still)')
+    if isinstance(data, StressComparison):
+        given = [said for said, value, unset in (
+            ('a specification', specification, None), ('a channel', channel, None),
+            ('channels', channels, None), ('a number of points', max_points, None),
+            ('a mode', mode, 'curves'), ('a component', component, 'magnitude'),
+            ('a grid', grid, False)) if value != unset]
+        if given:
+            raise FigureError(f'a comparison of two stresses is one plot of every element, which '
+                              f'{given[0]} does not change')
+        return _stress_block(data, name, caption, unit_system)
     try:
         report, holder = _figure_payload(data, specification, channel, mode, None, None, None,
                                          name, caption, None, unit_system, False, channels,
@@ -448,14 +474,15 @@ def save_figure(path: str | os.PathLike, data: Any, *, specification: Any = None
     The plot is the one a report's figure block draws, and `export_html` writes as a page, drawn
     by the app's own viewers: `data` against `specification` and its zones when one is given, of
     one `channel` when named, in `mode` ('curves', 'stage', 'cmif', 'mac' or 'map'). A spectrum
-    is drawn as it was computed, flat across each line's bin. The picture is `width` by `height`
+    is drawn as it was computed, flat across each line's bin. A comparison of two element stresses
+    is the test's stress against the field's, a point an element. The picture is `width` by `height`
     CSS pixels, and `scale` device pixels to each (2 by default, so a printed figure is sharp).
 
     Parameters
     ----------
     path : str or path-like
         Where the .png goes.
-    data : DataArray or ShapeSet
+    data : DataArray, ShapeSet or StressComparison
         What the plot draws.
     specification : Specification, optional
         What `data` is drawn against.

@@ -83,11 +83,12 @@ STAMP = 'hertzforge_schema'
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
 #: an element shape set's elasticity in place of its stress; schema 9
 #: adds the article model; schema 10 adds the service life, the derivation
-#: record, the tailoring policy and the test series. The schema grows by
+#: record, the tailoring policy and the test series; schema 11 adds the
+#: element stress and the comparison of two. The schema grows by
 #: addition, and a file is stamped with the earliest version that holds
 #: everything in it, so an older build opens every file that does not need a
 #: later one.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -136,6 +137,10 @@ ARTICLE_MODEL_SCHEMA = 9
 #: record of a derivation from one (`core.derivation`), a tailoring policy
 #: or a test series
 ENVIRONMENT_SCHEMA = 10
+
+#: the stamp of a file holding an element stress or a comparison of two
+#: (`core.element_stress`)
+ELEMENT_STRESS_SCHEMA = 11
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -1241,6 +1246,59 @@ def load_element_shapes(group: h5py.Group) -> Any:
         comment=str(group.attrs.get('comment', ''))), group)
 
 
+def save_element_stress(stress: Any, group: h5py.Group) -> None:
+    """Write an element stress into `group`: each element's id, centroid, volume and rms von
+    Mises stress, with the band it was summed over. `source` is written only when it has one."""
+    group.attrs['band'] = np.asarray(stress.band, dtype=np.float64)
+    group.attrs['comment'] = stress.comment
+    if stress.source:
+        group.attrs['source'] = stress.source
+    for name in ('element', 'xyz', 'volume', 'rms'):
+        _write_array(group, name, getattr(stress, name))
+
+
+def load_element_stress(group: h5py.Group) -> Any:
+    """Read an element stress written by `save_element_stress`."""
+    from ..core.element_stress import ElementStress
+
+    low, high = (float(v) for v in group.attrs['band'])
+    return ElementStress(
+        *(np.asarray(group[name][()]) for name in ('element', 'xyz', 'volume', 'rms')),
+        band=(low, high), comment=str(group.attrs.get('comment', '')),
+        source=str(group.attrs['source']) if 'source' in group.attrs else None)
+
+
+#: what a stress comparison holds, by how it is stored: one value per element, and one in all
+_COMPARED = ('element', 'field_element', 'xyz', 'volume', 'test', 'field', 'ratio_db')
+_SCORED = ('tolerance_db', 'error_db', 'mean_db', 'within')
+
+
+def save_stress_comparison(compared: Any, group: h5py.Group) -> None:
+    """Write a comparison of two element stresses into `group`: the elements matched, by both
+    models' ids, both stresses, the ratio and the scores. `source` is written only when it has
+    one."""
+    for name in _SCORED:
+        group.attrs[name] = float(getattr(compared, name))
+    group.attrs['judged'] = int(compared.judged)
+    group.attrs['unmatched'] = np.asarray(compared.unmatched, dtype=np.int64)
+    if compared.source:
+        group.attrs['source'] = compared.source
+    for name in _COMPARED:
+        _write_array(group, name, getattr(compared, name))
+
+
+def load_stress_comparison(group: h5py.Group) -> Any:
+    """Read a comparison written by `save_stress_comparison`."""
+    from ..core.element_stress import StressComparison
+
+    first, second = (int(v) for v in group.attrs['unmatched'])
+    return StressComparison(
+        **{name: np.asarray(group[name][()]) for name in _COMPARED},
+        **{name: float(group.attrs[name]) for name in _SCORED},
+        judged=int(group.attrs['judged']), unmatched=(first, second),
+        source=str(group.attrs['source']) if 'source' in group.attrs else None)
+
+
 def save_report(report: Report, group: h5py.Group) -> None:
     """Write a report into `group`: title and marking as attributes, its
     blocks as one JSON string. Features and identity are written only
@@ -1968,6 +2026,7 @@ def _savers():
     from ..core.data import DataArray, TimeComparison
     from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
+    from ..core.element_stress import ElementStress, StressComparison
     from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
@@ -1998,6 +2057,8 @@ def _savers():
             (DataArray, 'data', save_data),
             (ShapeSet, 'shapes', save_shapes),
             (ElementShapeSet, 'element_shapes', save_element_shapes),
+            (ElementStress, 'element_stress', save_element_stress),
+            (StressComparison, 'stress_comparison', save_stress_comparison),
             (Report, 'report', save_report),
             (Photos, 'photos', save_photos),
             (MatchedModes, 'matches', save_matches),
@@ -2013,6 +2074,8 @@ _LOADERS = {'geometry': load_geometry,
             'time_comparison': load_data,
             'shapes': load_shapes,
             'element_shapes': load_element_shapes,
+            'element_stress': load_element_stress,
+            'stress_comparison': load_stress_comparison,
             'report': load_report,
             'photos': load_photos,
             'scan': load_scan,
@@ -2065,8 +2128,9 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
-        `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
-        record, a tailoring policy or a test series, otherwise
+        `ELEMENT_STRESS_SCHEMA` when any is an element stress or a comparison
+        of two, otherwise `ENVIRONMENT_SCHEMA` when any is an environment, a
+        derivation record, a tailoring policy or a test series, otherwise
         `ARTICLE_MODEL_SCHEMA` when any is an article model, otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
@@ -2077,6 +2141,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if kinds & {'element_stress', 'stress_comparison'}:
+        return ELEMENT_STRESS_SCHEMA
     if kinds & {'environment', 'derivation', 'tailoring_policy', 'test_series'}:
         return ENVIRONMENT_SCHEMA
     if 'article_model' in kinds:

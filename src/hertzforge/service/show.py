@@ -662,11 +662,16 @@ def _alone(project: Any, name: str, picks: list[int],
         return views, []
     from hertzforge.core.article_model import ArticleModel
     from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.report import Report
     from hertzforge.core.run_record import RunRecord
 
     if isinstance(obj, ElementShapeSet):
         return _element_table(name, obj, picks)
+    if isinstance(obj, (ElementStress, StressComparison)):
+        from .ops_element_stress import stress_views
+
+        return stress_views(project, name), []
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -1740,6 +1745,7 @@ def _on_the_one_geometry(project: Any, objects: list[str]) -> tuple[str | None, 
     drawn on it, so that each shape or strain set, matched modes or comparison is still on
     the geometry picked for it. (None, []) with none or several geometries selected."""
     from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -1748,8 +1754,26 @@ def _on_the_one_geometry(project: Any, objects: list[str]) -> tuple[str | None, 
         return None, []
     held = [name for name in objects
             if isinstance(project[name], (ShapeSet, ElementShapeSet))
-            and stage_for(project, name, stages) is not None]
+            and stage_for(project, name, stages) is not None
+            or isinstance(project[name], (ElementStress, StressComparison))
+            and not _stress_apart(project, [name, *stages])]
     return (stages[0], held) if held else (None, [])
+
+
+def _stress_apart(project: Any, objects: list[str]) -> str:
+    """Why a stress or a comparison is not drawn on the one geometry selected with it: it
+    belongs to another. '' when it is drawn there, or the selection is something else."""
+    from hertzforge.core.element_stress import ElementStress, StressComparison
+    from hertzforge.core.geometry import Geometry
+
+    from .ops_element_stress import not_its_model, read_from
+
+    stages = _of_type(project, objects, Geometry)
+    if len(stages) != 1:
+        return ''
+    held = [name for name in objects if isinstance(project[name], (ElementStress, StressComparison))]
+    return next(filter(None, (not_its_model(project, read_from(project, name), stages[0])
+                              for name in held)), '')
 
 
 def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
@@ -2034,6 +2058,7 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         TimeHistory,
         TransientSpecification,
     )
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -2061,6 +2086,12 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
 
         if isinstance(obj, TimeComparison):
             return _comparison_shown(project, other, picks, geometry), []
+        if isinstance(obj, (ElementStress, StressComparison)):
+            from .ops_element_stress import stress_views
+
+            # on another geometry than its own nothing is drawn there, and `_why_apart` says so
+            return None if _stress_apart(project, [first, second]) else (
+                stress_views(project, other, geometry), [])
         if (matched := _matched_stages(project, [first, second])) is not None:
             return _matched_shown(project, other, picks, matched[1:])
         if isinstance(obj, ChannelTable):
@@ -2366,8 +2397,9 @@ def _without_table(project: Any, objects: list[str]) -> list[str] | None:
 
 
 def _why_apart(project: Any, objects: list[str]) -> str:
-    """For two shape sets on two geometries, what else to select to compare them, and for a
-    set and a channel table on two, that nothing reads them together; '' otherwise."""
+    """For two shape sets on two geometries, what else to select to compare them; for a
+    set and a channel table on two, that nothing reads them together; for a stress and a
+    geometry that is not its own, which one is; '' otherwise."""
     from hertzforge.core.shapes import ShapeSet
 
     sets = _of_type(project, objects, ShapeSet)
@@ -2377,7 +2409,7 @@ def _why_apart(project: Any, objects: list[str]) -> str:
         return (f'{sets[0]} is on {homes[0]} and {table[0]} on {homes[1]}, so the channels '
                 'are not at its nodes')
     if len(sets) != 2 or not apart(project, *sets):
-        return ''
+        return _stress_apart(project, objects)
     homes = [project.geometry_for(name)[0] for name in sets]
     return (f'{sets[0]} is on {homes[0]} and {sets[1]} on {homes[1]}: select both geometries '
             'too to compare them')

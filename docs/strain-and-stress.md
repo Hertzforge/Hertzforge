@@ -144,3 +144,120 @@ record(project, Recording(geometry='RC Plate', data='Pseudoinverse Deformation',
 `hertzforge record` takes the same settings as `--strain-stress`, `--quantity`, `--color`,
 `--color-max`, `--color-groups` and `--units`, and `hertzforge still` with them draws one frame of
 the clip at `--at` seconds, or of a mode at `--at` of its cycle, to a PNG.
+
+## RMS stress under a random response
+
+RMS Stress finds each element's RMS von Mises stress over a frequency band. In the app, select the
+element shape set, the model's geometry and a CPSD together and click RMS Stress. It opens drawn,
+over every line of the CPSD. Drag the band on the CPSD's plot, or type its ends, and it is drawn
+again; Apply adds the stress to the project beside the element shape set.
+
+The CPSD is one of two kinds. A force CPSD at DOFs on the model is the usual one: the forces are
+applied to the modes the strain was read from, with those modes' frequencies, damping and modal
+masses. Forces measured on a test geometry are applied at the model's nearest nodes, so in the app
+that geometry is selected too, and a force with no node near it is refused by its DOF. The other
+kind is the CPSD of the modal displacements, which Compute Modal Responses makes with its quantity
+set to displacement. Both need every cross term, because stress depends on how the forces or the
+modes move together. A drive that is uncorrelated with another has a cross term of zero, and the
+zero has to be there. Modes at 0 Hz strain nothing and are left out.
+
+The mean square of von Mises stress at a point comes from the covariance of the modal displacements
+over the band and the modes' stress components at the point (Segalman, Fulcher, Reese and Field,
+*Journal of Sound and Vibration* 230 (2), 2000). An element's mean square is the average over its
+volume, from the values at its rule points, and its RMS stress is the square root of that, so the
+stress at one point of the element can be higher. No stress spectrum is formed for any element, so
+the size of the model costs little.
+
+The model is drawn still, with the elements read in color and the rest gray, on a scale from zero to
+the largest RMS stress. The reading beside it says which element that is and the RMS stress over the
+whole volume. Select the stress and the model's geometry to see it this way again. The stress on its
+own opens as a table of its elements, the highest first.
+
+## Comparing two RMS stresses
+
+Compare Stress divides one RMS stress by another on each element, in dB. It is made for a component
+that is on its service structure in one model and on a test fixture in the other. Select the test's
+stress first and the field's second, and click Compare Stress. The two stresses give the scatter
+plot and the scores; select a geometry with them to see the ratio on that model too. From Python, a
+stress read in another project can be added to this one first, as below.
+
+The two models number their elements differently, so elements are matched by their place and volume:
+the centroids within 1 % of the element's size, and the volumes within 1 %. The component has to
+have the same mesh and be at the same place in both models. An element that only one stress has is
+left out, and the reading says how many there were. Solving a model moves the nodes of a mated
+surface onto the surface they are tied to, so an element beside a tie that only one of the models
+has can differ in volume by more than 1 %, and is then left out too.
+
+On the model, an element within the tolerance is gray, one where the test is higher is red and one
+where it is lower is blue. The tolerance is 3 dB unless another is typed, and each step of color is
+as wide as the tolerance. The scatter plot has a dot for each element, the test's
+RMS stress against the field's, with a solid line where they are equal and a dashed line at each
+side of the tolerance. Pointing at a dot gives its element, both stresses and the ratio. Both axes
+have one range and one Lin/Log choice. A log axis has no place for an element with zero stress, and
+the plot says how many it left out.
+
+Three scores are given, each weighted by the elements' volumes, so that a finer mesh in one corner
+does not make that corner count for more:
+
+- the RMS error, the root mean square of the ratio in dB;
+- the mean of the ratio in dB, above zero when the test is higher than the field;
+- the share of the volume within the tolerance.
+
+An element where the field has no stress has no ratio and is not scored. If the test has no stress
+in an element that the field strains, the ratio there is minus infinity, and the reading says that
+the error and the mean are not finite.
+
+Both results are saved in the project. When the CPSD, the modes or either stress changes, the result
+is marked as out of date and can be refreshed. A stress is labeled as simulated when its modes were
+solved on a model or its response is simulated, and a comparison when either of its stresses is.
+
+From Python, with the field in one project and the test in another:
+
+```python
+import hertzforge
+from hertzforge.still import Still, write_still
+
+component = ['right channel', 'left channel', 'beam']
+
+service = hertzforge.Project.open('service.hforge')
+strain = service.element_shapes('BARC Modes', groups=component)
+field = service.compute_element_stress(strain, 'Field Forces', band=(20, 2000))
+
+project = hertzforge.Project.open('plate test.hforge')
+strain = project.element_shapes('RC Plate Modes', groups=component)
+test = project.compute_element_stress(strain, 'Drive Forces', band=(20, 2000))
+project.add('Field RMS Stress', service[field])
+
+name = project.compare_element_stresses(test, 'Field RMS Stress', tolerance_db=3)
+scores = project[name]
+print(scores.error_db, scores.mean_db, scores.within)       # dB, dB, and a share from 0 to 1
+```
+
+Each result can be drawn to a PNG for a paper or a report. `write_still` draws a stress or a
+comparison on its model, or on the component alone, and `save_figure` draws the scatter plot. Both
+use Chrome, Chromium or Edge, which has to be installed.
+
+```python
+write_still(project, Still('RC Plate', stress=test, units='in-slinch-lbf-s', theme='light'),
+            'stress.png')
+write_still(project, Still('RC Plate', stress=name, alone=True, theme='light'), 'ratio.png')
+hertzforge.save_figure('scatter.png', project[name], width=620, height=640)
+```
+
+The command line draws the same pictures from a saved project. `hertzforge still` takes `--stress`
+with the name of a stress or a comparison, and `hertzforge figure` draws a comparison's scatter plot:
+
+```bash
+hertzforge still tests.hforge -o stress.png --geometry 'RC Plate' --stress 'Drive Forces RMS Stress' --units in-slinch-lbf-s --color-max 500
+hertzforge still tests.hforge -o ratio.png --geometry 'RC Plate' --stress 'Drive Forces RMS Stress over Field RMS Stress' --alone
+hertzforge figure tests.hforge -o scatter.png --data 'Drive Forces RMS Stress over Field RMS Stress'
+```
+
+`--color-max` is the top of a stress's color scale, in the pressure of `--units`, so that pictures of
+several tests can have one scale. A comparison's scale is set by its tolerance and takes no maximum.
+`--alone` draws the elements that have a value and leaves out the rest of the model.
+A model that would run under the picture's legend is drawn smaller, above it.
+
+What "Reading it with care" says applies here as well. The RMS stress also depends on the damping of
+the modes. Where the force CPSD is about flat across a lightly damped resonance, the mean square
+goes as one over the damping, so half the damping gives 1.4 times the RMS stress.

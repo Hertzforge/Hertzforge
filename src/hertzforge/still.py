@@ -55,6 +55,12 @@ class Still:
     (`record.Recording`): how solid the surface is, the camera, the element groups it is
     framed on, and the light or dark look. `labels` writes each arrow's DOF at its free end; when
     None they are written for at most `LABEL_LIMIT` arrows.
+
+    `stress` names an element stress (`Project.compute_element_stress`), whose elements of
+    `geometry` are colored by their rms von Mises stress on a scale up to `color_max` or the
+    largest of them, or a comparison of two (`Project.compare_element_stresses`), colored by their
+    ratio in dB. The legend and a comparison's scores are drawn in. The stress is said in `units`. `alone` draws those elements
+    without the rest of the model.
     """
 
     geometry: str
@@ -70,6 +76,10 @@ class Still:
     frame: Sequence[str] | None = None
     theme: str = 'dark'
     labels: bool | None = None
+    stress: str | None = None
+    color_max: float | None = None
+    units: str = 'm-kg-N-s'
+    alone: bool = False
 
 
 def measured_on(project: Any, name: str) -> str | None:
@@ -111,6 +121,28 @@ def marked_dofs(obj: Any, name: str) -> tuple[list[str], list[bool]]:
     return dofs, into
 
 
+def _stress_view(project: Any, still: Still) -> dict[str, Any]:
+    """The still's stress on its geometry, in its units."""
+    from .core.element_stress import ElementStress, StressComparison
+    from .service import display_units
+    from .service.element_maps import map_view
+
+    stress = project[still.stress]
+    if not isinstance(stress, (ElementStress, StressComparison)):
+        raise StillError(f'{still.stress} is not an element stress or a comparison of two')
+    if still.units not in display_units.systems():
+        raise StillError(f'the units are one of {", ".join(display_units.systems())}; not '
+                         f'{still.units!r}')
+    if still.color_max is not None and not still.color_max > 0:
+        raise StillError(f'the top of the color scale is above 0, not {still.color_max}')
+    top = display_units.pressure_to_si(still.color_max or 0.0, still.units)
+    try:
+        view = map_view(project[still.geometry], still.geometry, stress, top, still.alone)
+    except ValueError as error:
+        raise StillError(str(error)) from None
+    return display_units.element_map_in(view, still.units)
+
+
 def still_view(project: Any, still: Still) -> dict[str, Any]:
     """The `shape3d` view the picture is drawn from: the app's view of the geometry alone, its
     free nodes left off, with the DOF arrows, opening at the still's opacity and camera and
@@ -120,7 +152,8 @@ def still_view(project: Any, still: Still) -> dict[str, Any]:
     from .service import show
     from .service.protocol import ProtocolError
 
-    names = [still.geometry, *still.dofs, *([still.on] if still.on else [])]
+    names = [still.geometry, *still.dofs, *([still.on] if still.on else []),
+             *([still.stress] if still.stress else [])]
     missing = [name for name in names if name not in project]
     if missing:
         raise StillError(f'the project has no object named {missing[0]!r}')
@@ -136,6 +169,13 @@ def still_view(project: Any, still: Still) -> dict[str, Any]:
     view = next((v for v in shown['views'] if v.get('view') == 'shape3d'), None)
     if view is None:
         raise StillError(f'{still.geometry} draws nothing in 3-D')
+    if still.stress is not None:
+        home = view.get('home')
+        view = _stress_view(project, still)
+        if home is not None:
+            view['home'] = home
+    elif still.alone or still.color_max is not None or still.units != Still.units:
+        raise StillError('a color scale, units and drawing elements alone need a stress to draw')
     view.pop('points', None)
     view.pop('arrows', None)
     view.pop('bodies', None)
