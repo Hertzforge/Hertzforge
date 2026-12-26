@@ -523,6 +523,27 @@ fn what_is_not_there_is_named() {
     assert!(e.contains("no level 5"), "{e}");
 }
 
+/// A model that cannot be opened is met after a folder was moved or renamed, or when the folder
+/// of the run is named and not the one of the model: each says what to do.
+#[test]
+fn a_folder_that_is_no_model_says_what_to_do() {
+    let scratch = Scratch::new("no-model");
+    let run = scratch.at("run");
+    let why = |at: &std::path::Path| ArticleModel::read(at).unwrap_err().to_string();
+    let gone = why(&run);
+    assert!(gone.contains("moved, renamed or deleted"), "{gone}");
+    golden().copy_to(&run.join("model")).unwrap();
+    let outer = why(&run);
+    assert!(
+        outer.contains("The folder \"model\" inside it is one"),
+        "{outer}"
+    );
+    let empty = scratch.at("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let bare = why(&empty);
+    assert!(bare.contains("may not have finished"), "{bare}");
+}
+
 /// The golden model with only its control in the full matrix, its second gauge on
 /// the diagonal and its third with no autospectrum, controlled through both
 /// transformations.

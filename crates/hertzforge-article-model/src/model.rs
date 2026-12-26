@@ -113,16 +113,25 @@ pub fn write(dir: &Path, mut header: Header, blocks: Blocks) -> Result<ArticleMo
     Ok(model)
 }
 
+/// Why `dir` is no model when it has no header, with the way on that there is.
+fn no_header(dir: &Path) -> &'static str {
+    if !dir.exists() {
+        "there is no folder here: it was moved, renamed or deleted. Put it back, or name the \
+         folder the model is in now"
+    } else if dir.join("model").join(HEADER_FILE).is_file() {
+        "there is no header here, so the folder is not a model. The folder \"model\" inside it is \
+         one: name that"
+    } else {
+        "there is no header here, so the folder is not a model (its writing may not have finished)"
+    }
+}
+
 impl ArticleModel {
     /// Read and check the model in the folder `dir`.
     pub fn read(dir: &Path) -> Result<Self, ModelError> {
         let path = dir.join(HEADER_FILE);
         let text = read_file(&path, LONGEST_TEXT).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => file_error(
-                &path,
-                "there is no header here, so the folder is not a model (its writing may not have \
-                 finished)",
-            ),
+            std::io::ErrorKind::NotFound => file_error(&path, no_header(dir)),
             _ => file_error(&path, e),
         })?;
         let text = String::from_utf8(text)
