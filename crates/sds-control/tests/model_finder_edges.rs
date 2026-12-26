@@ -376,17 +376,14 @@ async fn a_run_whose_folder_is_deleted_ends_and_says_so() {
     // Gone at once; deleted in place, the writer puts files back under the deletion.
     gone(&folder(&v), &b.dir.join("deleted"));
     let v = b.until("the end", |s| s["state"] == "finished").await;
-    // Deleted while a result was being written, it is that write that is told of.
-    let told = v["record"]["problem"].as_str().unwrap_or_default();
-    let written = told.contains("could not be written");
-    lost(
-        &v,
-        if written {
-            "could not be written"
-        } else {
-            "is gone"
-        },
-    );
+    // What the writer was at when the folder went is told of: a look for the folder, a result,
+    // or `run.json`, which Windows refuses to put back into a folder that is being deleted.
+    let told = v["end"]["message"].as_str().unwrap_or_default();
+    let why = ["could not be written", "could not be rewritten"]
+        .into_iter()
+        .find(|w| told.contains(w))
+        .unwrap_or("is gone");
+    lost(&v, why);
     assert!(v["exposure"]["driven_s"].as_f64().unwrap() >= before);
     assert!(v["exposure"]["ceiling_s"].as_f64().unwrap() > 0.0);
     assert!(
