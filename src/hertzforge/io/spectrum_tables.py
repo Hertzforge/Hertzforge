@@ -55,6 +55,7 @@ import numpy as np
 
 from . import delimited, tables
 from .channel_records import say
+from .notes import Routine
 from .stated_units import unit_problem
 
 #: what an inherited table's comments begin with
@@ -320,7 +321,8 @@ def _asd(grid: Any, name: str, dof: str | Sequence[str], frequency_unit: str | N
 
 
 def _unplaced(dofs: Sequence[str]) -> list[str]:
-    said = "the table names no point it applies to; give dof, such as '101Z+'"
+    said = ('the table names no point it applies to: state the DOF it is written at, such as '
+            '101Z+, where it is used')
     return [] if all(dofs) else [said]
 
 
@@ -411,7 +413,7 @@ def _sine(grid: Any, name: str, dof: str | Sequence[str], amplitude: str | None,
     stated = _AMPLITUDE[said[1].lower()] if said else amplitude
     found = [(k, heading, column) for k, heading in enumerate(headings[1:], 1)
              if (column := _amplitude_column(heading))]
-    notes = [f'read "{headings[0]}" as frequency in {x_unit}']
+    notes: list[str] = [Routine(f'read "{headings[0]}" as frequency in {x_unit}')]
     left = [heading for k, heading in enumerate(headings[1:], 1)
             if heading and k not in {each[0] for each in found}]
     rows = [(line, [tables._number(cell) for cell in cells]) for line, cells in grid.rows[1:]]
@@ -452,15 +454,16 @@ def _sine(grid: Any, name: str, dof: str | Sequence[str], amplitude: str | None,
         read = (f'"{heading}" read as {quantity} in {unit}, '
                 + (UNSTATED if what is None else shown if what == 'peak' else
                    f'{shown}, and held as peak'))
-        notes.append(read)
+        # one that does not say peak or RMS is read as one of them, which a person has to know
+        notes.append(read if what is None else Routine(read))
         dims.append(dim)
         units.append(unit)
         comments.append(f'{INHERITED}: sine amplitude from {name}, {read}')
     if left:
         notes.append(f'left out {", ".join(repr(each) for each in left)}, which '
                      f'{"are" if len(left) > 1 else "is"} no amplitude')
-    notes.append('taken as the amplitude of a sine against frequency; a shock response spectrum '
-                 'has "SRS" in its heading')
+    notes.append(Routine('taken as the amplitude of a sine against frequency; a shock response '
+                         'spectrum has "SRS" in its heading'))
     dofs = [dof] * len(found) if isinstance(dof, str) else list(dof)
     if len(dofs) != len(found):
         raise ValueError(f'{len(dofs)} points were given for {len(found)} columns of amplitude')

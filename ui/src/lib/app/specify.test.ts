@@ -2581,6 +2581,13 @@ describe('what a form of Specify opens with, and who signs', () => {
 		expect(s.notes.origin).toEqual({ lead: 'As the last source.', text: 'Change it where this one differs.' });
 		s.values.source_class = 'model';
 		expect(s.notes.source_class).toBeUndefined();
+		s.values.source_class = 'field';
+		// a source of another kind is another thing: nothing is stated of it until a person does
+		app.project.summary = { ...app.project.summary!, objects: [...app.project.summary!.objects, { ...psd('Table'), kind: 'specification' }] } as never;
+		s.values.source = 'Table';
+		s.edit('source');
+		expect(s.values).toMatchObject({ source_class: '', origin: '' });
+		expect(s.notes.source_class).toBeUndefined();
 		// another project starts anew
 		app.project.replaced++;
 		await s.refresh();

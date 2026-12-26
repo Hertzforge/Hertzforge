@@ -559,9 +559,20 @@ def _as_named(error: ProtocolError, path: str, received: bool) -> ProtocolError:
     return error
 
 
+def first_to_look_at(notes: Iterable[str]) -> tuple[list[str], list[str]]:
+    """What an import says that a person has to look at, and what is only how the file was read."""
+    from hertzforge.io.notes import Routine
+
+    notes = list(notes)
+    return ([each for each in notes if not isinstance(each, Routine)],
+            [each for each in notes if isinstance(each, Routine)])
+
+
 def again_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of a file brought in before: the same file, by its checksum, or one
     that holds the same data as an object the project has."""
+    from hertzforge.core.environment import holds_data
+
     from .ops_specify_names import twin_of
 
     added, out, said = list(added), [], set()
@@ -587,7 +598,8 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
                        'came from')
             said.update(mine)
     out += [f'{name} holds exactly what {twin} holds: the same data may have been brought in twice'
-            for name in added if name not in said and (twin := twin_of(project, name))
+            for name in added if name not in said and holds_data(project[name])
+            and (twin := twin_of(project, name))
             and twin not in added]
     return out
 

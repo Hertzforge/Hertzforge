@@ -266,6 +266,15 @@ export class SpecifyState {
 	private justAdded = false;
 	/** The class and the origin a person stated of the source last added, which the next one opens on. */
 	private carried: ParamValues = {};
+	/** The kind of object that source was: a table of levels is not what a recording was. */
+	private carriedFrom = '';
+	/** What was stated of the last source, where the one picked is of the same kind. */
+	private get carriedOn(): ParamValues {
+		return this.opId === ADD_SOURCE && this.kindOf(this.values.source) === this.carriedFrom ? this.carried : {};
+	}
+	private kindOf(name: unknown): string {
+		return this.objects.find((o) => o.name === name)?.kind ?? '';
+	}
 	/** The values kept from earlier steps for the form on show, by param, and the form they are of. */
 	private kept_ = $state.raw<{ of: string; values: Record<string, Kept> }>({ of: '', values: {} });
 	/** What the fields kept hold where nothing is kept. */
@@ -847,7 +856,7 @@ export class SpecifyState {
 		if (this.opId === ISSUE && this.inForce.length) out.revises = { text: 'In force for this event now. Pick the one this takes the place of, or leave it and give this one a name of its own.' };
 		if (this.events_?.said && this.combines) out.combine_events = { text: this.events_.said };
 		if (!this.again) for (const name of this.preselected) out[name] = { lead: 'DEFAULT.', text: this.opId === ADD_SOURCE && name === 'source' && this.justIn.includes(String(this.values.source)) ? 'It came in with the last import.' : 'Picked by the app and not by you.' };
-		if (this.opId === ADD_SOURCE) for (const name of Object.keys(this.carried)) if (!this.edited.has(name) && this.values[name] === this.carried[name]) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
+		for (const [name, value] of Object.entries(this.carriedOn)) if (!this.edited.has(name) && this.values[name] === value) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
 		const [signer, station] = [String(this.values.by ?? '').trim(), this.app.person.name ?? ''];
 		const signs = SIGNS[this.opId ?? ''];
 		if (signs && signer && station && !samePerson(signer, station)) out.by = { lead: 'Not the name at the station.', text: `${station} is at the station.${signs.replace('{signer}', () => signer)}` };
@@ -939,7 +948,7 @@ export class SpecifyState {
 	}
 	/** What the app puts in the form as it opens: a value where the operation has no default, or another than its default. A name to sign with, and what a person said of the source before, are not the app's. */
 	private putBy(given: ParamValues): ParamValues {
-		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || (this.opId === ADD_SOURCE && p.name in this.carried);
+		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || p.name in this.carriedOn;
 		const by = this.opId === ADD_STEP ? [] : this.params.filter((p) => p.type !== 'boolean' && !named(p) && (p.default === undefined || (p.default !== null && this.opened[p.name] !== p.default)));
 		return Object.fromEntries(by.map((p) => [p.name, this.opened[p.name]]).filter(([, value]) => value !== '' && !holdsNothing(value)));
 	}
@@ -962,6 +971,11 @@ export class SpecifyState {
 			this.kept_ = { ...this.kept_, values };
 			this.opened = { ...this.opened, [other]: this.bare[other] };
 			this.values = { ...this.values, [other]: this.bare[other] };
+		}
+		if (name === 'source' && this.opId === ADD_SOURCE) {
+			const on = this.carriedOn;
+			const mine = Object.keys(this.carried).filter((each) => !this.edited.has(each) && [this.carried[each], this.bare[each]].includes(this.values[each]));
+			this.values = { ...this.values, ...Object.fromEntries(mine.map((each) => [each, on[each] ?? this.bare[each]])) };
 		}
 		if (name === 'specification' && this.opId === SET_TOLERANCE) this.values = { ...this.values, ...Object.fromEntries(Object.keys(BANDS).filter((band) => !this.edited.has(band)).map((band) => [band, NaN])), ...Object.fromEntries(Object.entries(this.standing(String(this.values.specification ?? ''))).filter(([band]) => !this.edited.has(band))) };
 	}
@@ -1517,7 +1531,8 @@ export class SpecifyState {
 		const kept = Object.fromEntries(Object.entries(this.kept_.values).map(([name, each]) => [name, each.value]));
 		this.opened = { ...this.bare, ...kept };
 		// what it is opened with is kept like a typed value when the project changes under it
-		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...(this.opId === ADD_SOURCE ? this.carried : {}), ...given };
+		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...given };
+		this.values = { ...this.values, ...this.carriedOn, ...given };
 		this.edited = new Set();
 		this.put = Object.fromEntries(Object.entries(this.putBy(given)).filter(([name]) => !(name in kept)));
 		this.settledAs = this.asked();
@@ -2376,6 +2391,7 @@ export class SpecifyState {
 			this.notDone = null;
 			this.restored = false;
 			this.justAdded = op.id === ADD_SOURCE;
+			if (op.id === ADD_SOURCE) this.carriedFrom = this.kindOf(this.values.source);
 			if (op.id === ADD_SOURCE) this.carried = Object.fromEntries(['source_class', 'origin'].filter((name) => !holdsNothing(this.values[name])).map((name) => [name, this.values[name]]));
 			this.closeFlow();
 			// what was made or named is what the workspace is on next

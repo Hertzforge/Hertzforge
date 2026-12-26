@@ -1601,6 +1601,36 @@ describe('open, import and save in a browser', () => {
 		expect(app.project.importNotes).toEqual([]);
 	});
 
+	it('asks again with what was typed and why where the answer to an import is refused', async () => {
+		const ask = { param: 'full_scale', kind: 'text', title: 'Full scale', question: 'What does full scale read?', label: 'Full scale', value: '', answer: 'Import' };
+		const { app, sent } = browser((method, params) => {
+			if (method !== 'project.import') return {};
+			if (params.full_scale === undefined) return { project: summary, added: [], ask };
+			if (params.full_scale === '50') throw new RequestError('refused', 'full scale needs its unit', method, undefined, { param: 'full_scale' });
+			return { project: summary, added: [], notes: ['mic: read'] };
+		});
+		const done = app.project.importPaths(['/d/mic.wav']);
+		const asked = async (is: (q: NonNullable<typeof app.project.question>) => boolean) => {
+			for (let i = 0; i < 50 && !(app.project.question && is(app.project.question)); i++) await Promise.resolve();
+			return app.project.question;
+		};
+		expect(await asked(() => true)).toMatchObject({ file: 'mic.wav' });
+		app.project.answer('50');
+		expect(await asked((q) => !!q.refused)).toMatchObject({ file: 'mic.wav', refused: expect.stringMatching(/^full scale needs its unit/i), typed: '50' });
+		// said on the question, and not in a second place
+		expect(app.project.error).toBeNull();
+		app.project.answer('50 g');
+		expect(await done).toEqual([]);
+		expect(app.project.question).toBeNull();
+		expect(sent.filter(([m]) => m === 'project.import').map(([, p]) => p.full_scale)).toEqual([undefined, '50', '50 g']);
+	});
+
+	it('puts what the last import says over what those before it said', async () => {
+		const { app } = browser((method, params) => ({ project: summary, added: [], notes: method === 'project.import' ? [`${params.path}: read`, 'the same of each'] : undefined }));
+		await app.project.importPaths(['/d/a.csv', '/d/b.csv']);
+		expect(app.project.importNotes).toEqual(['/d/b.csv: read', 'the same of each', '/d/a.csv: read']);
+	});
+
 	it('does nothing when the dialog is cancelled', async () => {
 		const { app, sent } = browser(() => ({ paths: [] }));
 		await app.project.fileAct('open');

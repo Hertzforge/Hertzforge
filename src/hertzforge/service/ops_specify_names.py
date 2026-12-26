@@ -265,7 +265,7 @@ def import_files(project: Any, params: Mapping[str, Any]) -> list[dict]:
     """`project.import_files`: each file imported, and what it holds named for the file."""
     from hertzforge.io import wav
 
-    from .projects import _unread, again_notes
+    from .projects import _unread, again_notes, first_to_look_at
 
     paths, left = _files(params['paths'])
     rows, notes, scales, bad = [], [], [], []
@@ -298,14 +298,16 @@ def import_files(project: Any, params: Mapping[str, Any]) -> list[dict]:
     if not rows:
         raise refused(' '.join(f'{name}: {why.rstrip(".")}.' for name, why in bad))
     good = len(paths) - len(bad)
+    look, routine = first_to_look_at(notes)
     of = f' of {len(paths)}' if bad else ''
     return [v.table(f'{good}{of} file{"s" * (len(paths) != 1)} imported',
                     ('File', 'Object', 'States its unit'), rows),
             *([v.table(f'{count_of(len(bad), "file")} not imported', ('File', 'Why'), bad)]
               if bad else []),
-            *([v.reading('Look at this', [
-                *(v.row('Note', each, None, 'info') for each in scales), *v.notes(notes)])]
-              if scales or notes else [])]
+            *([v.reading('Look at this', v.notes(look))] if look else []),
+            *([v.reading('How the files were read', [
+                *(v.row('Note', each, None, 'info') for each in scales), *v.notes(routine)])]
+              if scales or routine else [])]
 
 
 OPERATIONS = all_whole((

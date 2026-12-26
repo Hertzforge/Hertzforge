@@ -2232,7 +2232,7 @@ export class ProjectState {
 	/** The path a browser is asking for in the top bar, and what it is for. */
 	asking = $state<'open' | 'import' | 'save' | null>(null);
 	/** What an import asks before it reads a file (`project.import`'s `ask`), and the file it is about; the project panel shows it. */
-	question = $state.raw<{ ask: ImportQuestion; file: string } | null>(null);
+	question = $state.raw<{ ask: ImportQuestion; file: string; refused?: string; typed?: number | string } | null>(null);
 	/** What the service said of the files brought in, a sentence each. */
 	importNotes = $state.raw<string[]>([]);
 	/** The objects the last import brought in, by name. */
@@ -2486,7 +2486,7 @@ export class ProjectState {
 				added = res.project.objects.map((o) => o.name);
 			} else {
 				const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
-				this.noted(res);
+				this.noted(res, true);
 				this.apply(res.project);
 				added = res.added;
 			}
@@ -2506,37 +2506,47 @@ export class ProjectState {
 	/**
 	 * `project.import`, answering what it asks first: the question is shown, and the import sent again
 	 * with the number typed. Cancelled, the file is skipped and true is returned, so the files after it
-	 * still come in; false only for a refusal, which is shown.
+	 * still come in; false only for a refusal, which is shown. An answer that is refused is asked for
+	 * again, with what was typed and why.
 	 */
 	private async imported(doing: string, file: string, params: Record<string, unknown>): Promise<boolean> {
 		const before = new Set(this.summary?.objects.map((each) => each.name) ?? []);
 		let res = await this.send<ImportAnswer>(doing, 'project.import', params);
-		while (res?.ask) {
-			const answer = await this.ask(res.ask, file);
+		let asked = res?.ask;
+		while (asked) {
+			const { param } = asked;
+			const refused = res ? undefined : (this.error ?? undefined);
+			this.error = null;
+			const answer = await this.ask(asked, file, refused, res ? undefined : (params[param] as number | string));
 			if (answer === null) return true;
-			params = { ...params, [res.ask.param]: answer };
+			params = { ...params, [param]: answer };
 			res = await this.send<ImportAnswer>(doing, 'project.import', params);
+			if (res) asked = res.ask;
+			// words are read by the service, which refuses those it cannot use: 50 with no unit
+			else if (this.refusal?.code !== 'refused' || (asked.kind !== 'text' && this.refusal.detail?.param !== param)) asked = undefined;
 		}
 		if (res) {
-			this.noted(res);
+			this.noted(res, true);
 			const came = (this.summary?.objects ?? []).filter((each) => !before.has(each.name)).map((each) => each.name);
 			if (came.length) this.cameIn = came;
 		}
 		return res !== null;
 	}
 
-	/** Keep what an import says of its file, under what those before it said. */
-	noted(res: { notes?: string[] }): void {
-		if (res.notes?.length) this.importNotes = [...this.importNotes.filter((note) => !res.notes!.includes(note)), ...res.notes];
+	/** Keep what is said of a file; what an import says goes `over` what those before it said. */
+	noted(res: { notes?: string[] }, over = false): void {
+		if (!res.notes?.length) return;
+		const before = this.importNotes.filter((note) => !res.notes!.includes(note));
+		this.importNotes = over ? [...res.notes, ...before] : [...before, ...res.notes];
 	}
 
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
-	private ask(ask: ImportQuestion, file: string): Promise<number | string | null> {
+	private ask(ask: ImportQuestion, file: string, refused?: string, typed?: number | string): Promise<number | string | null> {
 		this.answered?.(null);
 		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
 		// the path typed has been taken; its box would cover the question
 		this.asking = null;
-		this.question = { ask, file };
+		this.question = { ask, file, refused, typed };
 		return new Promise((resolve) => (this.answered = resolve));
 	}
 

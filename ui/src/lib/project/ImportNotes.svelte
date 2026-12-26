@@ -4,14 +4,28 @@
 	import { foldedNotes } from './importNotes';
 
 	let { project }: { project: ProjectState } = $props();
+
+	/** The ones in sight; the service gives what has to be looked at first, and the last file read leads. */
+	const FEW = 3;
+	const notes = $derived(foldedNotes(project.importNotes));
+	// one line folded away takes the room it would have
+	const shown = $derived(notes.length > FEW + 1 ? FEW : notes.length);
 </script>
 
 {#if project.importNotes.length}
 	<div class="notes" role="status" data-testid="import-notes">
 		<strong>About the files read</strong>
 		<ul>
-			{#each foldedNotes(project.importNotes) as note, i (i)}<li>{note}</li>{/each}
+			{#each notes.slice(0, shown) as note, i (i)}<li>{note}</li>{/each}
 		</ul>
+		{#if notes.length > shown}
+			<details data-testid="import-notes-more">
+				<summary>{notes.length - shown} more notes</summary>
+				<ul>
+					{#each notes.slice(shown) as note, i (i)}<li>{note}</li>{/each}
+				</ul>
+			</details>
+		{/if}
 		<button class="btn ghost sm" type="button" data-testid="import-notes-close" onclick={() => (project.importNotes = [])}>Put away</button>
 	</div>
 {/if}
@@ -28,9 +42,14 @@
 		overflow-wrap: anywhere;
 	}
 	ul {
-		max-height: 24em;
+		max-height: 14em;
 		margin: 4px 0;
 		padding-left: 16px;
 		overflow-y: auto;
+	}
+	summary {
+		padding: 2px 0;
+		color: var(--text-2);
+		cursor: pointer;
 	}
 </style>

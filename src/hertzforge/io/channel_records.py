@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 
-from .notes import ImportNote
+from .notes import Routine, noted
 from .stated_units import CHANNEL_QUANTITIES, declare_stated_units, unit_problem
 
 #: how far a time vector's rate may sit from a stated one, relative, and
@@ -302,8 +302,8 @@ def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
         if whole is None:
             return time, []
         return time[0] + np.arange(time.size) / whole, [
-            (f'{what} was rounded when it was stored, and its times mean {whole:g} samples per '
-            'second')]
+            Routine(f'{what} was rounded when it was stored, and its times mean {whole:g} samples '
+                    'per second')]
     if slack > 0 and not gapped(time):
         # the least-squares step, not first to last: those two are rounded
         # like the rest
@@ -320,7 +320,7 @@ def clock(time: np.ndarray, what: str, *, stated_rate: float | None = None,
             said = (f'{what} was rounded when it was stored; its times are within '
                     f'that rounding of an even step and were read as {1.0 / step:.6g} '
                     'samples per second')
-            return start + step * index, [said]
+            return start + step * index, [Routine(said)]
     return time, [kept_clock(time, what)]
 
 
@@ -392,4 +392,4 @@ def table_of(dofs: Sequence[str], units: Sequence[str | None],
 def say(name: str, notes: Sequence[str]) -> None:
     """Give a file's notes as `ImportNote` warnings."""
     for note in notes:
-        warnings.warn(ImportNote(f'{name}: {note}'), stacklevel=3)
+        warnings.warn(noted(name, note), stacklevel=3)

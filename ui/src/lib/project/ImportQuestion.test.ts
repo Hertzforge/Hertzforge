@@ -25,6 +25,11 @@ describe('the question an import asks', () => {
 		expect(html).toContain('placeholder="100 g, as before"');
 		expect(text(html)).toContain('Left blank, it is read at 100 g full scale, as before.');
 	});
+	it('says on the question why its answer was refused', () => {
+		const html = render(ImportQuestion as never, { props: { project: { question: { file: 'mic.wav', refused: 'full scale needs its unit, and 50 is a number alone', ask: { ...ask, param: 'full_scale', kind: 'text', value: '' } }, answer: vi.fn() } } as never }).body.replace(/<!--.*?-->/g, '');
+		expect(html).toContain('aria-invalid="true"');
+		expect(text(html)).toContain('Not imported. Full scale needs its unit, and 50 is a number alone.');
+	});
 	it('is a number to type where it gives none', () => {
 		const html = drawn({ param: 'reference_node' });
 		expect(html).toContain('data-testid="import-question-value"');

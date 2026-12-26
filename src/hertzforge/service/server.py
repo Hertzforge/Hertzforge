@@ -990,9 +990,10 @@ class Connection:
             read: list[str] = []
             added = (await self._edited(EDIT_TITLES[method], projects.import_file, params,
                                         report, received, read))[1]
-            notes = [*await call(projects.again_notes, self.project.project, added),
-                     *projects.origin_notes(self.project.project, added), *read,
-                     *projects.unit_notes(self.project.project, added, read)]
+            look, routine = projects.first_to_look_at(read)
+            notes = [*await call(projects.again_notes, self.project.project, added), *look,
+                     *projects.unit_notes(self.project.project, added, read),
+                     *projects.origin_notes(self.project.project, added), *routine]
             return {'added': added, 'project': projects.summary(self.project),
                     **({'notes': notes} if notes else {})}
         if method == 'project.rests_on':

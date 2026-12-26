@@ -119,6 +119,27 @@ def test_a_tab_file_with_no_header_takes_its_rising_first_column_as_time(tmp_pat
     assert any('names no unit: read as seconds, 5120 samples' in n for n in notes)
 
 
+def test_a_line_not_understood_as_the_names_is_named(tmp_path):
+    path, _ = _csv(tmp_path, header='foo;;bar"baz,,,')
+    history, notes = _read(path)
+    assert history.num_records == 2
+    (left,) = [n for n in notes if 'left out' in n]
+    assert 'line 1 was left out' in left and 'foo;;bar"baz,,' in left
+    assert 'a name for each of the 3 columns' in left and 'import the file again' in left
+    # a preamble over names that were read is no loss of them
+    path, _ = _csv(tmp_path, preamble='some words\n', name='named.csv')
+    _history, notes = _read(path)
+    assert not any('left out' in n for n in notes)
+
+
+def test_how_a_clean_time_column_was_read_is_routine(tmp_path):
+    path, _ = _csv(tmp_path, decimals=6)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        read_delimited(path)
+    assert caught and all(issubclass(w.category, hertzforge.io.notes.RoutineNote) for w in caught)
+
+
 def test_a_semicolon_file_with_a_decimal_comma(tmp_path):
     t, a, f = _signal(64)
     rows = [f'{ti:.9f};{ai:.6f};{fi:.6f}'.replace('.', ',')
