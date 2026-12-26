@@ -340,6 +340,9 @@ An agent's `configure` is also refused `protected_setting` when it would change 
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap,
 the drop a gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
 until a person configures or clears.
+Where no person has configured Model Finder at the station, an agent's `configure` is refused either way: with a
+drive's `ceiling_vrms` it is refused `protected_setting`, and without one `bad_params`, as each drive needs its own.
+A person configures first.
 `docs/agent-seat.md` explains the levels.
 
 ## Refusals
