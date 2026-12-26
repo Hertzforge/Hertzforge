@@ -491,7 +491,7 @@ def _matched_stages(project: Any, objects: list[str]) -> tuple[str, str, str] | 
 def _matched_shown(project: Any, name: str, picks: list[int],
                    homes: tuple[str, str] | None = None) -> tuple[list[dict], list[str]]:
     """Matched modes: the table of pairs, and on the geometries `homes` selected with them
-    the pairs overlaid, each second-set mode over its first-set mode (Brandon, 2026-11-14).
+    the pairs overlaid, each second-set mode over its first-set mode.
     Pairs picked in the tree are the ones drawn and listed."""
     from .mode_pairs import matched_stage
 

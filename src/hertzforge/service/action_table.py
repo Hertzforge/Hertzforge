@@ -117,7 +117,7 @@ SHOWN_LIVE = frozenset({'project.wavelet', 'project.shocks', 'project.cmif',
                         'project.set_time_comparison_window'})
 #: forms that open as their object is picked, alone or with its geometry, beside the views it
 #: draws, so the settings behind those views are at hand without a click: the views come first
-#: with the defaults, and the form is where they are changed (Brandon, 2026-12-06)
+#: with the defaults, and the form is where they are changed
 OPENS = frozenset({'project.set_time_comparison_window'})
 #: readings of one record that ask which, by name, when more than one is in play: the records
 #: picked under the object, or all of them when it is picked whole
