@@ -746,16 +746,18 @@ async fn under_way(b: &Bench, c: &mut Client) {
     sign(c, &s, untouched).await;
 }
 
-/// A series' folder once the service has written the last of it: the status says a series
-/// rests a moment before that.
-async fn written(folder: &Path) -> Opened {
-    for _ in 0..100 {
-        if let Ok(o) = SeriesRecord::look(folder) {
-            return o;
+/// A series' folder once the service has written the last of it. The status says that a series
+/// rests a moment before that, and takes no word to put it down until then.
+async fn written(c: &mut Client, folder: &Path) -> Opened {
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let s = c.ok("series.status", json!({})).await;
+        if s["takes"].as_array().unwrap().iter().any(|t| t == "unload") {
+            return SeriesRecord::look(folder).unwrap_or_else(|e| panic!("{e:?}"));
         }
+        assert!(std::time::Instant::now() < until, "{s}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    SeriesRecord::look(folder).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 async fn entries(c: &mut Client) -> Vec<Value> {
@@ -868,7 +870,7 @@ async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signatu
 
     // The same is in its folder, and the folder reads back whole.
     let folder = b.folder(&s);
-    let opened = written(&folder).await;
+    let opened = written(&mut c, &folder).await;
     assert_eq!(opened.prepared, b.prepared());
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     let lines: Vec<Value> = text
@@ -1785,7 +1787,7 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(stop["release"]["by"], PERSON, "{stop}");
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     assert_eq!(text.matches("\"kind\":\"resumed\"").count(), 1);
-    written(&folder).await;
+    written(&mut c, &folder).await;
 }
 
 /// A series stopped with its first run held at a check that read Changed. A release that stops
@@ -2192,7 +2194,7 @@ async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until
     SeriesRecord::look(&in_test).unwrap_or_else(|e| panic!("{e:?}"));
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");
-    written(&folder).await;
+    written(&mut c, &folder).await;
     done.store(1, Ordering::SeqCst);
     let taken = copies.join().unwrap();
     assert!(taken >= 8, "{taken} stages");
