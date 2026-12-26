@@ -497,6 +497,17 @@ describe('a count of breakpoints', () => {
 		expect(s.listOld).toBeNull();
 	});
 
+	it('says of any preview left on show that a value was changed since', async () => {
+		const op = { ...KEPT, params: [{ name: 'floor_db', label: 'Floor', type: 'number', default: 1 }] };
+		const { s } = await open(op);
+		await s.run(true);
+		expect(s.listOld).toBeNull();
+		s.values.floor_db = 2;
+		expect(s.listOld).toEqual({ asks: false });
+		s.values.floor_db = 1;
+		expect(s.listOld).toBeNull();
+	});
+
 	it('is asked for once for a choice the service refuses, and not over and over', async () => {
 		let refuses = false;
 		const op = { ...KEPT, params: [...KEPT.params, { name: 'shape', label: 'Shape', type: 'enum', default: 'log', options: [{ value: 'log', label: 'Log' }, { value: 'step', label: 'Steps' }] }] };

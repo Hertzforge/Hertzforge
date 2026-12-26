@@ -2257,10 +2257,15 @@ export class SpecifyState {
 	private countsListed = $state.raw<{ op: string; answer: unknown; values: ParamValues; picked: string } | null>(null);
 	/** The form as it was last run or previewed, whatever came of it. */
 	private lastAsked = '';
-	/** The list of counts on show is for other values than the form holds now: `asks` where a choice was changed, for which it is asked again by itself. */
+	/** The preview on show, and the form as it was asked for. */
+	private previewShown = $state.raw<{ op: string; answer: unknown; of: string } | null>(null);
+	/** The preview on show is for other values than the form holds now: `asks`, of a list of counts, where a choice was changed, for which it is asked again by itself. */
 	get listOld(): { asks: boolean } | null {
 		const listed = this.countsListed;
-		if (!listed || listed.op !== this.opId || listed.answer !== this.result) return null;
+		if (!listed || listed.op !== this.opId || listed.answer !== this.result) {
+			const shown = this.previewShown;
+			return shown && shown.op === this.opId && shown.answer === this.result && shown.of !== this.asked() ? { asks: false } : null;
+		}
 		const sources = listed.picked !== JSON.stringify(this.picked);
 		const changed = this.formParams.filter((p) => !asksCount(p) && !Object.is(listed.values[p.name], this.values[p.name]));
 		if (!sources && !changed.length) return null;
@@ -2375,6 +2380,7 @@ export class SpecifyState {
 			if (preview || !res.project || this.print(res.project.objects) === this.print(this.objects)) this.accountOf = { result: this.result, objects: this.print(this.objects) };
 			if (preview) {
 				this.previewedAs = of;
+				this.previewShown = { op: op.id, answer: this.result, of };
 				if (this.formParams.some(asksCount)) this.countsListed = { op: op.id, answer: this.result, ...was };
 				return;
 			}
