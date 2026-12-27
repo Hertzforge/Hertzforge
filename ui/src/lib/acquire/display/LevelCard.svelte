@@ -29,9 +29,11 @@
 	/** The check of the stored model plays: driven, and not at a level of the schedule. */
 	const checking = $derived(driving && modelRunNow(run?.phase)?.mark === 'identify');
 	const now = $derived(driving && !identifying ? (f?.level_db ?? null) : null);
-	const moving = $derived(ramping(f) && !identifying);
+	/** Stopping, the drive leaves the schedule: neither a level it heads for nor time left there. */
+	const stopping = $derived(run?.state === 'stopping');
+	const moving = $derived(ramping(f) && !identifying && !stopping);
 	const progress = $derived.by(() => {
-		if (!f || f.at_level_s === null || identifying) return null;
+		if (!f || f.at_level_s === null || identifying || stopping) return null;
 		const total = f.level_s;
 		const frac = total && total > 0 ? Math.min(1, Math.max(0, f.at_level_s / total)) : null;
 		return { at: f.at_level_s, total, left: f.remaining_at_level_s, frac };

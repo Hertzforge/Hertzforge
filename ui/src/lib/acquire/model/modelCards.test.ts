@@ -420,6 +420,19 @@ describe('the level while the check plays', () => {
 	});
 });
 
+describe('the level while a run ramps down', () => {
+	it('names no level it heads for and no time left at the one it leaves', () => {
+		const at = (state: string, phase: string) => {
+			const run = screen({ state, phase, level_db: 0 }).run!;
+			const frame = { run_id: run.run_id, level_db: -27.5, commanded_db: 0, at_level_s: 7, level_s: 60, remaining_at_level_s: 53, channels: [], alarms: [] };
+			return text(render(LevelCard, { props: { run: run as never, frame: frame as never } }).body);
+		};
+		expect(at('running', 'engaged')).toMatch(/to 0\.0 dB.*left/);
+		expect(at('stopping', 'ramping_down')).toMatch(/Stopping, ramping down from -27\.5 dB/);
+		expect(at('stopping', 'ramping_down')).not.toMatch(/to 0\.0 dB|left/);
+	});
+});
+
 describe('a run stopped at its check', () => {
 	const side = (model: ModelStatus) => text(render(ModelRun, { props: { model: screen({ state: 'finished', phase: 'stopped', model }).model } }).body);
 	it('does not say it used the model, and says the hold stays open', () => {
