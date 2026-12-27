@@ -1748,7 +1748,8 @@ def limit_levels(**settings: Any) -> LevelRule:
                          'most_above_highest_db': float(over.max()),
                          'rms': float(np.sqrt(_mean_square(c.frequencies,
                                                            out[:, i:i + 1])[0]))})
-        if limit.confidence is not None:
+        # an envelope states no coverage: what it reaches is said of its count of records
+        if limit.confidence is not None and limit.statistic != 'envelope':
             notes.append(COVERAGE_HOLDS)
         notes.append('no limit on the spread of coherence and phase between records is '
                      'claimed: the cross terms are the average')

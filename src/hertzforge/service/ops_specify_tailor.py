@@ -42,12 +42,13 @@ from hertzforge.core.derivation import (
     open_findings,
     run_through,
     since_said,
+    time_on_test,
 )
 from hertzforge.core.drive_prediction import DURATION
 from hertzforge.core.environment import PREDICTED, content_hash, nothing_changes
 from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.ranges import digits, hertz, lasting, low_to_high
-from hertzforge.core.reference_matrix import CROSS_READING
+from hertzforge.core.reference_matrix import CROSS_NONE, CROSS_READING, ReferenceMatrix
 from hertzforge.core.series_setup import MODULES
 from hertzforge.core.sine import SineLevel, SineSweepSpecification
 from hertzforge.core.specify_check import compared_as, from_drives
@@ -76,7 +77,7 @@ from .ops_environment import (
     param_label,
     step_of,
 )
-from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate
+from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate, matrix_views
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .series_hold import life_of, not_held, person_takes_out, unsigned_first
 from .station_limits import lasts_otherwise
@@ -1286,7 +1287,28 @@ def _from_derived(project: Any, params: Mapping[str, Any]) -> None:
     name = params['derivation']
     if name and not project[name].frozen and params['specification'] != (
             base := _base(project, name)):
-        raise refused(f'this is done to what {name} derived, {base}')
+        raise refused(f'this is done to what {name} derived before it was tailored, {base}, and '
+                      f'not to {params["specification"]}. To do it to that, start another '
+                      'derivation of the event and make it there before the model is attached',
+                      detail=of_param('specification'))
+
+
+def _drawn(name: str, spec: Psd, cross: str) -> list[dict]:
+    """The levels of a reference, and the coherence and phase of its pairs as `cross` gave them."""
+    names, held = tc.controls_of(spec), {}
+    for row in range(spec.num_records):
+        held[str(spec.response_dof[row]), str(spec.reference_dof[row])] = row
+    values = np.asarray(spec.ordinate, dtype=complex)
+    zero = np.zeros(values.shape[1], dtype=complex)
+    matrix = np.array([[values[held[a, b]] if (a, b) in held else zero for b in names]
+                       for a in names]).transpose(2, 0, 1)
+    units = ['g' if str(spec.ordinate_dim[held[each, each]]) == 'acceleration**2/frequency' else ''
+             for each in names]
+    scale = np.array([si_factor(unit) if unit else 1.0 for unit in units])
+    return matrix_views(name, ReferenceMatrix(
+        np.asarray(spec.abscissa, dtype=float), matrix / scale[:, None] / scale[None, :],
+        tuple(names), tuple(units), 'levels', CROSS_NONE if cross == 'none' else tc.CROSS[cross],
+        {}))
 
 
 def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1329,7 +1351,7 @@ def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     return [v.reading('Reference', [v.row('Made', added, None, 'info'),
                                     _policy_row(project, params, outside), *v.notes([step.note]),
                                     *_estimate_rows(estimate), *_said(findings),
-                                    *v.notes(notes)])]
+                                    *v.notes(notes)]), *_drawn(added, out, params['cross'])]
 
 
 def tailor_levels(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1746,7 +1768,9 @@ def _series_views(project: Any, name: str) -> list[dict]:
                      at_revision(spec['object'], spec['revision']), test['axis'],
                      ', '.join(f'{each["db"]:g} dB {lasting(each["duration_s"])}'
                                for each in test['levels']),
-                     digits(test['required_s']), ', '.join(test['controls']), test['control_law'],
+                     digits(test['required_s']),
+                     '' if (stated := _stated_s(project, test)) is None else digits(stated),
+                     ', '.join(test['controls']), test['control_law'],
                      '' if model is None else f'{model["name"]}, level {model["level"]}',
                      '; '.join(test['pass_conditions']), label_words(test['source']),
                      '; '.join(series.missing(test['name'])),
@@ -1766,7 +1790,7 @@ def _series_views(project: Any, name: str) -> list[dict]:
     return [*_tailored_tests(project, series), *_models_rest_on(project, series),
             v.table(f'{name}, for {series.environment}', (
         'Order', 'Test', 'Event', 'Specification', 'Axis or configuration', 'Levels, in order',
-        'Event lasts [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
+        'Event lasts [s]', 'Specification\'s time on test [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
         'Not said yet', 'Since added', 'Tailored setup', 'Note'), rows),
         v.table('How Each Test Is Run', ('Test', 'Module', 'Setup before tailoring', 'Start', 'Recipes',
                                          'Recipes not as named'), run),
@@ -1784,7 +1808,7 @@ def _series_views(project: Any, name: str) -> list[dict]:
             *_signers_rows(policy, series),
             v.row('Envelope', 'Built' if series.envelope else 'None', None, 'info'), *signed,
             *_brought_rows(series)]),
-        *_times_apart(series),
+        *_times_apart(project, series),
         *([] if not series.chosen else [v.table('Who Chose', ('When', 'Change', 'Test', 'Chosen'), [
             [when_said(each['at']), _op_title(each['operation']), each['test'],
              ', '.join(f'{param_label(each["operation"], key)} ({_who(by)})'
@@ -1834,13 +1858,22 @@ def _models_rest_on(project: Any, series: TestSeries) -> list[dict]:
     return [v.reading('Before Relying on the Article Models', rows)] if rows else []
 
 
-def _times_apart(series: TestSeries) -> list[dict]:
-    """A remark for each test much shorter at its full level than the event it stands for."""
+def _stated_s(project: Any, test: Mapping[str, Any]) -> float | None:
+    """The seconds on test a test's specification was derived for; None where nothing states it."""
+    record = project.get(test['derivation']['name'])
+    return time_on_test(record, test['specification']['object']) \
+        if isinstance(record, DerivationRecord) else None
+
+
+def _times_apart(project: Any, series: TestSeries) -> list[dict]:
+    """A remark for each test much shorter at its full level than the event it stands for, unless
+    that is the time its specification was derived for."""
     out = []
     for test in series.tests:
         full = max((each['db'] for each in test['levels']), default=None)
         ran = sum(each['duration_s'] for each in test['levels'] if each['db'] == full)
-        if ran and test['required_s'] > FAR_LONGER * ran:
+        if ran and test['required_s'] > FAR_LONGER * ran \
+                and ran < 0.999 * (_stated_s(project, test) or np.inf):
             out.append(f'{test["name"]}: {test["event"]} lasts {lasting(test["required_s"])}, and '
                        f'the '
                        f'test runs {lasting(ran)} at its highest level, '
@@ -2236,11 +2269,14 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                         'b' if params['b'] is None else 'q')
         else:
             b, q, whose = params['b'], params['q'], 'as given'
-        levels = test['levels'] or [{'db': 0.0, 'duration_s': test['required_s']}]
+        stated = _stated_s(project, test)
+        levels = test['levels'] or [{'db': 0.0, 'duration_s': stated or test['required_s']}]
         rows, notes = se.pretest_share(project[model_name], spec, levels, b, q)
     if not test['levels']:
-        notes.append('the test names no level yet, so it is taken at 0 dB for as long as the '
-                     'event lasts')
+        notes.append('the test names no level yet, so it is taken at 0 dB for '
+                     + (f'{lasting(stated)}, the time on test its specification was derived for'
+                        if stated else f'{lasting(test["required_s"])}, as long as the event lasts '
+                        'in all: its specification states no time on test'))
     return [v.table('Pretest Exposure', ('Control', 'Level', 'Time [s]', 'Share of the test\'s damage'),
                     [row for each in rows for row in (
                         *([each['dof'], str(level['level']) if level['what'] == 'level' else
@@ -2259,6 +2295,12 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                       'whether it counts', None, 'info'), *v.notes(notes)])]
 
 
+#: what a person who writes a series to a file has to know before taking it to a test
+NOT_LOADED = ('the Test Series board does not load this file yet: it is a record of the series, and '
+              'Read Test Series reads it back into a project. To run the tests, build the series '
+              'on the board from the setups saved for them')
+
+
 def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.write_test_series`: a series as a file."""
     path = params['path'].strip()
@@ -2268,7 +2310,8 @@ def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
         path += '.json'
     with core_refusals():
         written = ts.write(project[params['series']], path, project)
-    return [v.reading('Test Series File', [v.row('Written', written, None, 'info')])]
+    return [v.reading('Test Series File', [v.row('Written', written, None, 'info'),
+                                           *v.notes([NOT_LOADED], 'info')])]
 
 
 def read_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -2365,7 +2408,7 @@ OPERATIONS = all_whole((
                     Option('minimum_drive', 'Least drive that gives the levels'),
                     Option('none', 'None: zero coherence'))),
                 CONTROL_SET, POLICY, NAME, INSIDE),
-        outputs=('reading',), run=tailor_reference, previews=True),
+        outputs=('reading', 'spectrum', 'heatmap'), run=tailor_reference, previews=True),
     Operation(
         id=LEVELS, title='Match Field Response', workspace='specify',
         summary='Run the derivation again with its field data taken to the control through the '
@@ -2402,7 +2445,7 @@ OPERATIONS = all_whole((
         params=(Param('environment', 'Environment', 'enum', options_from='objects:environment'),
                 NAME, Param('title', 'Title', 'string', default=''),
                 Param('notes', 'Notes', 'string', default=''),
-                *_terms({'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'})),
+                *_terms({'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'})),
         outputs=('table', 'reading'), run=new_test_series),
     Operation(
         id='project.add_series_test', title='Add Test to Series', workspace='specify',
@@ -2485,7 +2528,8 @@ OPERATIONS = all_whole((
     Operation(
         id='project.write_test_series', title='Write Test Series', workspace='specify',
         summary='Write a series, with its policy\'s name, envelope and signatures and '
-                'each test\'s setup whole, as a JSON file.',
+                'each test\'s setup whole, as a JSON file. The Test Series board does not load '
+                'this file yet: build the series there from the saved setups of its tests.',
         params=(SERIES, Param('path', 'File', 'string', path=True)), outputs=('reading',),
         run=write_test_series),
     Operation(

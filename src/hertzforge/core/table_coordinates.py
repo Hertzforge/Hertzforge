@@ -611,6 +611,13 @@ def fit_quality(record: RecordMatrix, fit: RigidFit) -> FitQuality:
 
 # ---- the reference ---------------------------------------------------------
 
+#: what becomes of a specified motion entered as zero
+NOT_CONTROLLED = (
+    'No controller can hold a level of zero, which has no decibels. The reference folder leaves '
+    'the motion out, and nothing controls or limits it in the test. To control it, enter a small '
+    'level. To hold it down, mark it limited and give it a ceiling')
+
+
 @dataclass(frozen=True, eq=False)
 class TableReference:
     """A reference in table coordinates, and what goes with it.
@@ -619,7 +626,9 @@ class TableReference:
     transformation. `ceilings` holds each limited motion's autospectrum
     ceiling and `free` the highest measured autospectrum of each resolved
     free motion, both on the reference's lines and in `units`. Neither is
-    in the reference, and nothing here enforces a ceiling.
+    in the reference, and nothing here enforces a ceiling. A specified
+    motion entered as zero (`at_zero`) is in the reference and not in the
+    folder a controller reads (`as_controlled`).
     """
 
     reference: ReferenceMatrix
@@ -647,6 +656,35 @@ class TableReference:
         rests = {m: tuple(g for g in self.fit.rests_on(m) if g in alone)
                  for m in MOTIONS if self.states[m] != 'free'}
         return {m: gauges for m, gauges in rests.items() if gauges}
+
+    @property
+    def at_zero(self) -> tuple[str, ...]:
+        """The specified motions that are zero at every line, which no
+        controller can hold: a level of zero has no decibels."""
+        asked = self.reference.autospectra.any(axis=0)
+        return tuple(m for m, some in zip(self.reference.channels, asked) if not some)
+
+    def as_controlled(self) -> TableReference:
+        """This reference as a controller can run it: a motion at zero
+        (`at_zero`) is free, and out of the reference and of its response
+        transformation. The others keep their levels and cross terms."""
+        zero = self.at_zero
+        if not zero:
+            return self
+        old = self.reference
+        at = [k for k, m in enumerate(old.channels) if m not in zero]
+        kept = tuple(old.channels[k] for k in at)
+        reference = replace(
+            old, matrix=old.matrix[:, at][:, :, at], channels=kept,
+            units=tuple(old.units[k] for k in at),
+            levels=tuple(row for row in old.levels if row['channel'] in kept),
+            average=None if old.average is None else old.average[:, at][:, :, at],
+            highest=None if old.highest is None else old.highest[:, at],
+            zeroed=tuple(z for z in old.zeroed if not set(z.pair) & set(zero)),
+            dimensions=tuple(old.dimensions[k] for k in at) if old.dimensions else (),
+            transform=ResponseTransform(old.transform.matrix[at], kept, old.transform.columns))
+        return replace(self, reference=reference,
+                       states={**self.states, **dict.fromkeys(zero, 'free')})
 
     @property
     def units(self) -> dict[str, str]:
@@ -750,14 +788,17 @@ class TableReference:
         transformation in it, and beside it `GEOMETRY_FILE`: the sensors the
         transformation expects and each limited motion's ceiling, weights
         and unit, which the layout has no field for. The random module for
-        several shakers does not read that file, so a limited motion is not
-        enforced. `assumptions` are said in the
-        reference's provenance before those of the coordinates. Returns the
-        content hash."""
-        digest = self.reference.write(
+        several shakers reads that file and holds a limited motion when its
+        setup asks for it. A motion at zero is written as free
+        (`as_controlled`), and `entered_at_zero` names it. `assumptions` are
+        said in the reference's provenance before those of the coordinates.
+        Returns the content hash."""
+        zero, run = self.at_zero, self.as_controlled()
+        digest = run.reference.write(
             folder, df_hz=df_hz, lines=lines, unit=self.geometry.sensor_unit or 'not declared',
-            assumptions=[*assumptions, *self.assumptions()], created_unix_secs=created_unix_secs)
-        said = {'content_hash': digest, **self.as_dict()}
+            assumptions=[*assumptions, *run.assumptions()], created_unix_secs=created_unix_secs)
+        said = {'content_hash': digest, **run.as_dict(),
+                **({'entered_at_zero': list(zero)} if zero else {})}
         path = os.path.join(os.fspath(folder), GEOMETRY_FILE)
         with open(path + '.partial', 'w', encoding='utf-8') as f:
             json.dump(said, f, indent=2)
@@ -883,7 +924,10 @@ def _entered(reference: ReferenceMatrix, levels: Mapping[str, Any] | None,
         return reference
     f, matrix = reference.frequencies, reference.matrix.copy()
     highest = None if reference.highest is None else reference.highest.copy()
-    notes = list(reference.notes)
+    # a rule's note of one level starts with its name
+    notes = [note for note in reference.notes
+             if not note.startswith(tuple(f'{m} {said}' for m in given
+                                          for said in ('was held to', 'stands more than')))]
     for m, value in given.items():
         k = reference.channels.index(m)
         value = np.asarray(value, dtype=float)
@@ -898,8 +942,7 @@ def _entered(reference: ReferenceMatrix, levels: Mapping[str, Any] | None,
         matrix[:, k, k] = value
         if highest is not None:
             highest[:, k] = np.nan               # no cap was applied to it
-        notes.append(f'the level of {m} was entered as zero: the test asks for none of it, and a '
-                     'level of zero has no tolerance in decibels' if not value.any() else
+        notes.append(f'{m} was entered as zero. {NOT_CONTROLLED}' if not value.any() else
                      f'the level of {m} was entered, and is not what the records gave; its '
                      'coherence and phase are the records\'')
     if not np.real(np.einsum('kii->ki', matrix)).any():

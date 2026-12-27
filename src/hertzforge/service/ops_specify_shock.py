@@ -109,8 +109,8 @@ GRID = Param('per_octave', 'Frequency grid', 'enum', options=(
 Q = Param('q', 'Q', 'number', default=10.0, min=Q_RANGE[0], max=Q_RANGE[1], step=1.0)
 LOW = Param('low', 'From (0: the lowest the events hold)', 'number', default=0.0, unit='Hz',
             min=0.0, step=5.0)
-HIGH = Param('high', 'To (0: a tenth of the sample rate)', 'number', default=0.0, unit='Hz',
-             min=0.0, step=100.0)
+HIGH = Param('high', 'To (0: a tenth of the sample rate; a fifth of it at most)', 'number',
+             default=0.0, unit='Hz', min=0.0, step=100.0)
 PYROSHOCK = Param('pyroshock', 'Pyroshock', 'boolean', default=False)
 FULL_SCALE = Param('full_scale', 'Range where the channel table states none (0: not known)',
                    'number', default=0.0, min=0.0, unit='m/s²', quantity='acceleration')
@@ -621,14 +621,18 @@ def _curves(events: Sequence[se.ShockEvent], used: Sequence[tuple[str, str]] | N
 
 
 def _specified(name: str, spec: Any) -> list[dict[str, Any]]:
+    """A shock specification with its bands: a line for each control, named, where it has several."""
     x = np.asarray(spec.abscissa, dtype=float)
-    out = [_positive(name, 'reference', x, np.real(spec.ordinate[0]))]
+    controls = [f', {dof}' for dof in spec.response_dof] if len(spec.response_dof) > 1 else ['']
+    out = [_positive(f'{name}{of}', 'reference', x, np.real(spec.ordinate[k]))
+           for k, of in enumerate(controls)]
     for key, label, role in (('warning_lower', 'Inner band, lower', 'tolerance'),
                              ('warning_upper', 'Inner band, upper', 'tolerance'),
                              ('abort_lower', 'Outer band, lower', 'abort'),
                              ('abort_upper', 'Outer band, upper', 'abort')):
         if key in spec.limits:
-            out.append(_positive(label, role, x, np.real(spec.limits[key][0])))
+            out += [_positive(f'{label}{of}', role, x, np.real(spec.limits[key][k]))
+                    for k, of in enumerate(controls)]
     return out
 
 

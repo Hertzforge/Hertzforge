@@ -592,7 +592,7 @@ def test_several_shakers_from_records_to_the_reference_folder(walk, demonstratio
     assert states == {'X': 'Specified', 'Y': 'Specified', 'Z': 'Specified', 'RX': 'Limited',
                       'RY': 'Free', 'RZ': 'Free'}
     raised = {row['Finding'].split(' (')[0] for row in walk.open_findings('Blocks issue')}
-    assert raised == {'Rigid fit nothing checks', 'Limited motion nothing enforces'}
+    assert raised == {'Rigid fit nothing checks', 'Limited motion held only if asked'}
     with pytest.raises(ServiceError, match='refused'):
         walk.issue(table)
     for row in walk.open_findings('Blocks issue'):
@@ -613,7 +613,7 @@ def test_several_shakers_from_records_to_the_reference_folder(walk, demonstratio
         np.ravel(held['re']) + 1j * np.ravel(held['im']),
         back.sdm[lines][:, upper[0], upper[1]].ravel(), rtol=1e-9)
     finish(walk, table, 'Run 2', seed='mimo_random', form='A spectral density matrix',
-           sheet=[matrix, 'Limited motion nothing enforces', 'Annex E'])
+           sheet=[matrix, 'Limited motion held only if asked', 'Annex E'])
 
 
 def test_a_field_mapped_to_control_points_keeps_its_leave_one_out_check(walk, demonstration):

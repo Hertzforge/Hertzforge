@@ -1226,13 +1226,21 @@ writes the reference in X, Y, Z and the three rotations. Each motion is one of:
 
 - **Specified**: in the reference, and controlled.
 - **Limited**: not in the reference. It has a ceiling, which goes to a side file beside the reference
-  folder. Nothing in this version enforces it during a run.
+  folder. MIMO Random reads that file, and holds the motion under its ceiling where the setup asks for it, under
+  **Limits on Combinations of Controls**. It is off until switched on there.
 - **Free**: neither. It is reported and not held.
 
 The level of each specified motion, a rotation or a translation, is from the data, one you enter, or zero. A level
-entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. Zero asks for none
-of the motion. The step records which of the three it was, and who chose. With no reference point typed, the motions
-are those of the centroid of the control points, and the preview gives its coordinates.
+entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. The
+step records which of the three it was, and who chose.
+
+A motion entered as zero is not controlled. No controller can hold a level of zero, which has no decibels. The
+reference folder leaves the motion out of the reference and of its response transformation, and its side file marks the
+motion free and names it as entered at zero. Nothing holds it down in the test, so it moves as the fixture and the
+shakers make it. The result, What Will Be Issued, the sheet and the written folder all say so. To control it near
+nothing, enter a small level. To hold it under a level, mark it limited and give it a ceiling.
+
+With no reference point typed, the motions are those of the centroid of the control points, and the preview gives its coordinates.
 
 A specification in all six motions does not give back everything one in three translations loses. It adds the
 rotations and holds only rigid motion. Of the component stress lost by replacing the field's boundary with three
@@ -1256,7 +1264,7 @@ can be used.
 | Part not rigid | Limit the band, leave a gauge out, specify at the gauges, or accept the fit. The share asked for is 0.9, this project's own |
 | Rigid fit nothing checks, Gauge nothing checks | Add gauges, or accept it. Six sensors fit six motions exactly, so nothing is left to check them with |
 | Motions poorly resolved, Motions not resolved | Leave them free or add gauges. The condition number allowed is 25, this project's own. A reference point far from the gauges is found too, where it raises their noise in a translation over 16 times, also this project's own: take a nearer point, or spread the gauges |
-| Limited motion nothing enforces, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is not enforced |
+| Limited motion held only if asked, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is held only where the setup asks for it |
 | Transformation only the random module reads | Run it in MIMO Random, or specify at the gauges |
 
 **From field gauges to lab controls.** The points gauged in the field are often not the points the lab
@@ -1556,7 +1564,8 @@ Flight Limit Profile, Revision B".
 A figure is found by the name and the content the record holds, so an object that has changed since is
 refused and none is drawn in its place.
 
-The sheet is one printed page, of the revision asked for: how the specification was made, its plot and its
+The sheet is one printed page, of the revision asked for, and more only where several controls have plots the first
+page has no room for: how the specification was made, its plot and its
 table, with the unit on every number or column. Where a wide plot and the table do not both fit, the plot is a small
 one with the table in columns under it. Limits that are the same number of decibels off the level at every point are
 then left to the Tolerance entry. A table still too long is begun on the sheet, which says how many of its
@@ -1564,11 +1573,11 @@ points it has and that the table continues in the derivation report, or is in th
 are dashed and the abort limits dotted. These are the lines the test is held between while it runs. The *normal tolerance
 limit* in the text of the same sheet is another thing: the statistical limit over the records, which the
 level was made from. With several control channels each has a small plot, under one legend. Where the
-page has no room for all of it, the sheet has the plots and tables that fit, the first channels first, and
-says what it left out and where that is. The sheet ends with lines to sign: who prepared it, who approved it
+first page has no room for every plot, the first channels are on it and the others on a second page, or as many more
+as they take, so every control is on the sheet. The first page says so, and says where a table it has no room for is. The sheet ends with lines to sign: who prepared it, who approved it
 and the date of each. Levels there have four significant figures, zeros at the end included, and times are in the zone
 of the computer that wrote it, which is named. A matrix's cross terms are one line on the sheet: how many pairs
-have one, how coherent they are and what filled them. The derivation report has every channel. It has every
+have one that is not zero at every line, how coherent they are and what filled them. The derivation report has every channel. It has every
 pair for up to 12 pairs, and beyond that it draws the six most coherent and maps the coherence of them all.
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.
@@ -1641,9 +1650,9 @@ article would see is a prediction through its model.
 | Tailor to Article | Starts the next revision and does Attach Article Model, Notch at Resonances, Check Station and Predict Gauges as its steps | Anyone, inside the rules below |
 | Attach Article Model | Records the model by its hash, the level read and its last check. It also says what to know before relying on the model, and nothing waits for it: a closing check that was not Current or was not made, an abrupt step of the climb at or below the level read, and by how much the specification is over the highest response measured, above which the model is held as it was | Same |
 | Choose Control Set | Records which of the specification's gauges the test is controlled at, of those the policy names. No level changes, and the control law stays as the test names it | Same |
-| Fill Cross Terms | Puts a specification that gives only levels on the model's lines, and fills the cross terms with the article's own as measured, those of the buzz test, those of the least drive that gives the levels, or none. The buzz test takes its low-level data from the model: the frequency responses the station identified on the mounted article, with uncorrelated drives of one size. With no level given it reads the lowest level of the model, since it is a low-level run, and the other fills read the highest. The step names the level. No level changes. Which to take: *When only levels exist*, under [Several Shakers](#several-shakers) | Same |
+| Fill Cross Terms | Puts a specification that gives only levels on the model's lines, and fills the cross terms with the article's own as measured, those of the buzz test, those of the least drive that gives the levels, or none. The buzz test takes its low-level data from the model: the frequency responses the station identified on the mounted article, with uncorrelated drives of one size. With no level given it reads the lowest level of the model, since it is a low-level run, and the other fills read the highest. The step names the level. No level changes. Which to take: *When only levels exist*, under [Several Shakers](#several-shakers). It draws the levels and the coherence and phase of the pairs. Only what the derivation made before it was tailored is filled, and only where it left every cross term open: for a matrix that has them, start another derivation, make its levels with Reference from Levels and no cross terms, and attach the model to that | Same |
 | Match Field Response | Runs the derivation again with its field data taken to the control through the model, so that the gauges the policy names have their field response. For one control. The margin, duration and statistics are kept | Only by a policy. An agent may prepare it, and a person always approves it |
-| Notch at Resonances | Lowers a copy at the article's resonances, just enough to hold each limited gauge at its limit | Same as Attach Article Model |
+| Notch at Resonances | Lowers a copy at the article's resonances, just enough to hold each limited gauge at its limit. A gauge over its limit away from a resonance is one finding, with every band it is over in and the most it is over by | Same as Attach Article Model |
 | Check Station | Records the drives the specification takes, against the station limits the model holds. Its force rating is an rms for random and is compared with the rms; Check Feasibility does the same when its force limit is stated as an rms | Same |
 | Predict Gauges | Records the response at every gauge, marked as a prediction | Same |
 
@@ -1726,7 +1735,7 @@ cannot. This holds for every request that changes a project, such as a new revis
 
 | Operation | What it does | Who may run it |
 |---|---|---|
-| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as go on in steps, go on in steps and run by a person | Anyone |
+| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as stop for a person, stop for a person and run by a person, as the Test Series board's do | Anyone |
 | Set Series Terms | Who runs the series, and what a runner does after a check of the article that reads Drifted or Compared Only: go on in steps, or stop for a person | Anyone; only a person once it is signed |
 | Add Test to Series, Edit Test of Series, Remove Test of Series | In Edit, a blank field stays as it is, and one named under Clear is left with nothing. The axis, the levels in order, the control law and what passes; the module that runs it, how it is started, and the recipes that judge it. The module is filled in where only one can run the specification, and is chosen by name where several can. The setup is the part of that module's setup the untailored specification fills. Who chose each value is kept | Anyone |
 | Test Series | Shows the tests, what is still blank, and what changed since each was added | Anyone |
@@ -1734,8 +1743,8 @@ cannot. This holds for every request that changes a project, such as a new revis
 | Build Series Envelope | Records the highest level any revision may have at each gauge: the highest over the revisions its tests run, raised by the most the policy lets a level rise. Spectral densities only; the others are listed as left out. A series need not have one | Anyone |
 | Check Against Envelope | Says whether what each test runs, or one specification named, is inside the envelope, and where it is not. A predicted response is refused. Records nothing | Anyone |
 | What Measuring Needs | Shows the highest response asked for at each gauge, its role, the response limits, the policy, and how exposure is counted. Records nothing | Anyone |
-| Count Pretest Exposure | Reports the share of a random test's damage that measuring put on the article, by the exponent and Q of the specification, or by ones given together. It counts the levels and the surveys of the model, and names each part of the measurement that left no response spectrum and is not counted. The share is given as "at least" where a part is left out, or where a time is known only as a lower bound. Records nothing and shortens no test | Anyone |
-| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). Today's runner refuses this format, and the policy's, by name and reads its own ([Test Series](series.md)), so the file is a record and a plan and not yet something the runner plays | Anyone; an agent at level 2 |
+| Count Pretest Exposure | Reports the share of a random test's damage that measuring put on the article, by the exponent and Q of the specification, or by ones given together. It counts the levels and the surveys of the model, and names each part of the measurement that left no response spectrum and is not counted. The share is given as "at least" where a part is left out, or where a time is known only as a lower bound. Where the test names no level yet it is taken at 0 dB for the time on test its specification was derived for, or for as long as the event lasts where the specification states none, and the result says which. Records nothing and shortens no test | Anyone |
+| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). The Test Series board does not load it yet and reads a form of its own ([Test Series](series.md)), so the file is a record and a plan: to run the tests, build the series on the board from the setups saved for them. The step says so when it writes | Anyone; an agent at level 2 |
 | Read Test Series | Reads a series from its file | Anyone; what an agent brings waits for a person ([Imports](#imports)) |
 
 ## A Worked Example
@@ -1934,7 +1943,7 @@ What you may meet:
 - **Several shakers.** Seeds were checked by reading them back and by runs on the simulator. No range is given for how coherence and phase vary between records. Force is not checked with
   several controls.
 - **Table coordinates.** They run only in MIMO Random, and only the reference folder carries the transformation.
-  Limited motions are not enforced. The folders this workspace wrote were read back by the Python reader and not by
+  Limited motions are held only where the setup asks for it. The folders this workspace wrote were read back by the Python reader and not by
   the controller's own.
 - **Mapping.** The check was measured on one simulated structure, with exact shapes and no noise. A model built from a
   test has errors that were not tried. The averages a mapped matrix inherits say nothing of the model's error. Mode

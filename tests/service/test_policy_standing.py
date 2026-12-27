@@ -178,7 +178,7 @@ def test_an_agent_does_not_tailor_for_a_series_whose_first_signature_does_not_st
     assert 'Series, test Spec: its signature before measuring does not stand: it was never signed' \
         in said
     sign(project, 'before_measuring', policy='Policy')
-    run(project, 'project.set_series_terms', series='Series', on_drifted='person')
+    run(project, 'project.set_series_terms', series='Series', on_drifted='step')
     said = refusal(tailored, project, 'Helper', policy='Policy')
     assert 'Series, test Spec: its signature before measuring does not stand: its terms are not ' \
         'the ones signed before measuring' in said and WAYS in said

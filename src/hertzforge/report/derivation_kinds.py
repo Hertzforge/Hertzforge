@@ -341,7 +341,7 @@ def kind_facts(held: Mapping[str, Any], spec: Any, tones: Any = None) -> list[tu
         out.append((RIGID_MISFIT, str(rigid['words'])))
     out += _motions(held, spec)
     if froms := last(entries, 'levels_from'):
-        words = {'data': 'the data', 'zero': 'held at zero', 'entered': 'typed in'}
+        words = {'data': 'the data', 'zero': 'entered as zero, so not controlled', 'entered': 'typed in'}
         out.append(('Levels from', '; '.join(
             f'{words.get(of, of)} ({", ".join(m for m, each in froms.items() if each == of)})'
             for of in dict.fromkeys(froms.values()))))
@@ -397,18 +397,25 @@ def _motions(held: Mapping[str, Any], spec: Any) -> list[tuple[str, str]]:
                  if ':' in part)
     typed = {name.strip().upper(): value.strip() for name, value in typed.items()}
     chosen = _STATES.get(str(given.get('states')), ('specified',) * 6)
-    states: dict[str, list[str]] = {'specified': [], 'limited': [], 'free': []}
+    zero = {name for name, of in (last(said, 'levels_from') or {}).items() if of == 'zero'}
+    states: dict[str, list[str]] = {'specified': [], 'zero': [], 'limited': [], 'free': []}
     per_meter = given.get('rotations', 'sensor') == 'sensor'
     for name, usual in zip(MOTIONS, chosen, strict=True):
         state = 'limited' if name in limited else str(given.get(f'state_{name.lower()}') or usual)
         words = name
+        if state == 'specified' and name in zero:
+            state = 'zero'
         if state == 'limited':
             words += _ceiling(name, ceilings.get(name), typed.get(name), per_meter)
         states.setdefault(state, []).append(words)
-    rotations = [(name, rms) for name, rms in _rms_of(spec) if name.startswith('R')]
+    rotations = [(name, rms) for name, rms in _rms_of(spec)
+                 if name.startswith('R') and name not in zero]
     parts = []
     if states['specified']:
         parts.append('specified: ' + ', '.join(states['specified']))
+    if states['zero']:
+        parts.append('entered as zero, so left out of the reference folder and not controlled: '
+                     + ', '.join(states['zero']))
     if states['limited']:
         parts.append('limited by a ceiling, not specified: ' + ', '.join(states['limited']))
     if states['free']:

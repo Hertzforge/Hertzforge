@@ -46,6 +46,8 @@ KINDS = {'random': 'a power spectral density',
 KIND_LABELS = {'random': 'Random', 'random_and_tones': 'Random and tones', 'sine': 'Swept sine',
                'shock': 'Shock', 'replication': 'Replication'}
 
+#: what makes the specification of a kind of event whose steps before the last make none
+_WITH = {'replication': ' (Replication Reference, at Check and issue, makes it)'}
 #: the types of object each kind of event is specified by
 _MADE_OF = {
     'random': ('Specification',),
@@ -854,11 +856,12 @@ class Environment:
             waiting = sum(each.severity == 'blocks' for each in together(
                 open_findings(objects, record, self, event))[0])
             if not record.steps:
-                out.append(f'derive it in {name}')
+                out.append(f'derive it in {name}' + _WITH.get(event['kind'], ''))
             elif waiting:
                 out.append(f'settle {count_of(waiting, "finding")} in {name}')
             elif objects and not made_for(objects, record, event):
-                out.append(f'go on in {name}: no step has made a specification yet')
+                out.append(f'go on in {name}: no step has made a specification yet'
+                           + _WITH.get(event['kind'], ''))
             else:
                 out.append(f'issue {name}')
         for each in self.specifications:

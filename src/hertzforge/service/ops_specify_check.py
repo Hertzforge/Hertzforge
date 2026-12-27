@@ -361,17 +361,24 @@ def unchecked(record: DerivationRecord) -> bool:
 
 
 def _overall(spec: Any, sines: Any = None) -> str:
-    """The rms of a random specification in the units shown, of each channel where they differ;
-    of all of a mixed one with its `sines`."""
+    """The rms of a random specification in the units shown: one where every channel has the same,
+    else each with the channels that have it, in the unit of its own quantity; of all of a mixed
+    one with its `sines`."""
     from hertzforge.core.data import autospectrum
     from hertzforge.core.mixed_mode import MixedSpecification
 
     held = MixedSpecification(spec, sines)
-    return ', '.join(dict.fromkeys(
-        amount(held.reference_rms(str(spec.response_dof[k]))['floor' if sines is None else 'total'],
-               str(spec.ordinate_dim[k]).removesuffix('**2/frequency'),
-               display_units.words_system()) + ' rms'
-        for k in range(spec.num_records) if autospectrum(spec, k)))
+    levels: dict[str, list[str]] = {}
+    for k in range(spec.num_records):
+        if autospectrum(spec, k):
+            dof = str(spec.response_dof[k])
+            rms = held.reference_rms(dof)['floor' if sines is None else 'total']
+            levels.setdefault('zero, so not controlled' if rms == 0 else amount(
+                rms, str(spec.ordinate_dim[k]).removesuffix('**2/frequency'),
+                display_units.words_system()) + ' rms', []).append(dof)
+    if len(levels) == 1:
+        return next(iter(levels))
+    return '; '.join(f'{", ".join(dofs)}: {level}' for level, dofs in levels.items())
 
 
 def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -> list[list[str]]:
@@ -380,12 +387,11 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
     it changes against the revision in force. None of an issued record."""
     from hertzforge.core.data import Specification
     from hertzforge.core.derivation import (
-        _TEST_TIMES,
-        _rests_on,
         ends_of_chain,
         next_revision,
     )
     from hertzforge.project import _ISSUED_KINDS
+    from hertzforge.report.derivation import time_on_test
     from hertzforge.report.revision_change import change_between, change_since
 
     if record.frozen or life is None:
@@ -409,10 +415,7 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
                 if len(sines) == 1 and sines[0] in project:
                     level = (f'{level} for the floor, '
                              f'{_overall(spec, project[sines[0]])} with its tones')
-        steps = record.steps
-        lasts = next((float(steps[k]['params'][key]) for k in sorted(
-            _rests_on(steps, own), reverse=True) for key in _TEST_TIMES
-            if steps[k]['params'].get(key)), None)
+        lasts = time_on_test(record, own)
         change = change_between(project, in_place, record, own) if isinstance(
             in_place, DerivationRecord) else change_since(project, record, own)
         rows.append([end.name, name, revision, level,

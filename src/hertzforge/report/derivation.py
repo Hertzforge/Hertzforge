@@ -1305,14 +1305,17 @@ def _panels(spec: Any) -> list[dict[str, Any]]:
 
 
 def _between(spec: Any, specified: Mapping[str, Any]) -> dict[str, Any] | None:
-    """How many pairs of a matrix's channels have a cross term, of how many there are, and the
-    least and the most coherence among them; None for one channel or a kind with none."""
+    """How many pairs of a matrix's channels have a cross term, of how many there are and how many
+    are written, and the least and the most coherence among them; None for one channel or a kind
+    with none. A pair written as zero at every line has none."""
     channels = len(_panels(spec)) if isinstance(spec, Psd) else 0
     if channels < 2:
         return None
     pairs = next((each['rows'] for each in specified['tables']
                   if each['title'] == BETWEEN), [])
-    return {'channels': channels, 'pairs': len(pairs), 'of': channels * (channels - 1) // 2,
+    written, pairs = len(pairs), [row for row in pairs if row[2] is None or row[2] > 0.0]
+    return {'channels': channels, 'pairs': len(pairs), 'written': written,
+            'of': channels * (channels - 1) // 2,
             'least': min((row[1] for row in pairs if row[1] is not None), default=None),
             'most': max((row[2] for row in pairs if row[2] is not None), default=None),
             'records': _crossed(spec)}
@@ -2263,13 +2266,15 @@ def _between_said(held: Mapping[str, Any], between: Mapping[str, Any], most: int
     made = f'cross terms: {_whole(filled, most)}' if filled else \
         'no step says what the cross terms are'
     if not between['pairs']:
-        return f'{count_of(between["channels"], "channel")}, levels only; {made}'
+        none = 'every cross term zero' if between['written'] else 'levels only'
+        return f'{count_of(between["channels"], "channel")}, {none}; {made}'
     ranged = '' if between['least'] is None else (
         f'; coherence {low_to_high(_numbers(between["least"], 3), _numbers(between["most"], 3))}')
     pairs = f'the {count_of(between["of"], "pair")} of {count_of(between["channels"], "channel")}'
     return (f'The{pairs[3:]} has' if between['of'] == 1 else
             f'{between["pairs"]} of {pairs} {"has" if between["pairs"] == 1 else "have"}'
-            ) + f' a cross term{ranged}; {made}'
+            ) + ' a cross term' + (', the rest zero at every line' * (
+                between['written'] > between['pairs'])) + f'{ranged}; {made}'
 
 
 def _sources(held: Mapping[str, Any]) -> str:
@@ -2503,14 +2508,18 @@ def _title_said(title: Mapping[str, Any]) -> str:
 def _caption_said(page: Mapping[str, Any], drawn: int) -> str:
     """The caption under the sheet's first `drawn` plots."""
     title, panels = page['title'], page['plot']['panels']
-    name = _family(title)
     # the tones of a channel are a plot of their own, and not a channel more
     every = sum(not each.get('beside') for each in panels)
     left = f', the first {drawn} of {count_of(every, "channel")}' if drawn < every else \
         ', without the tones beside it' if drawn < len(panels) else ''
+    return _captioned(title) + left + _limits_said(page['plot']['limits'])
+
+
+def _captioned(title: Mapping[str, Any]) -> str:
+    """What a plot of the sheet is of, as its caption has it."""
+    name = _family(title)
     return (f'{name if len(name) <= SHEET_TEXTS[1] else "The specification of this sheet"}, '
-            f'revision {title["revision"]}'
-            + left + _limits_said(page['plot']['limits']))
+            f'revision {title["revision"]}')
 
 
 def _facts_with(page: Mapping[str, Any], laid: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -2649,18 +2658,29 @@ def _named(panels: Sequence[Mapping[str, Any]]) -> str:
     return ', '.join(names)
 
 
+def _on_more_pages(held: Mapping[str, Any], laid: Mapping[str, Any]) -> list[list[dict[str, Any]]]:
+    """The plots of a specification of several channels its sheet's first page has no room for, a
+    list for each page more, so that every control is on the sheet."""
+    left = laid['plots_left'] if len(held['plot']['panels']) > 1 else []
+    return [left[k:k + PLOTS_A_FIGURE] for k in range(0, len(left), PLOTS_A_FIGURE)]
+
+
 def _left_out(held: Mapping[str, Any], laid: Mapping[str, Any]) -> str:
     """What the page has no room for and where that is, '' where it has everything."""
+    pages = len(_on_more_pages(held, laid))
     rows = [(heading, (f'{heading or "the table of its points"}, {len(each)} '
                        f'row{"s" * (len(each) != 1)}'))
             for heading, _columns, each in laid['tables_left']]
     report = [said for heading, said in rows if heading]
-    if laid['plots_left']:
+    if laid['plots_left'] and not pages:
         report.insert(0, ('the plots of ' if laid['plots'] or len(laid['plots_left']) > 1
                           else 'its plot, ') + _named(laid['plots_left']))
     report += [said for heading, said in rows if not heading]
     return ' '.join(filter(None, (
         held['table']['why'],
+        f'On page{"s 2 to" if pages > 1 else ""} {pages + 1} of this sheet: the '
+        f'plot{"s" * (len(laid["plots_left"]) > 1)} of {_named(laid["plots_left"])}.'
+        if pages else '',
         f'In the derivation report: {"; ".join(report)}.' if report else '')))
 
 
@@ -2693,10 +2713,11 @@ def _plot_of(held: Mapping[str, Any], panels: Sequence[Mapping[str, Any]], capti
 
 
 def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`sheet` as a report's blocks, one printed page in all: what the specification is and
+    """`sheet` as a report's blocks, one printed page: what the specification is and
     where it came from, then its plots and its tables. It begins a new page, so it can be handed
-    on alone. Where the page has no room for all of them it says which it left out and where they
-    are; it never cuts a table, a legend or a caption short."""
+    on alone. Where the page has no room for the plots of all of several channels, the rest are on
+    a second page, or as many more as they take, and the first says so. Of a table it has no room
+    for it says where that is; it never cuts a table, a legend or a caption short."""
     title, laid = held['title'], _laid_out(held)
     lines = '\n'.join(f'| {name} | {line.replace("|", "\\|")} |'
                       for name, line in _facts_with(held, laid))
@@ -2718,6 +2739,12 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
         out[-1]['sign'] = True
     else:
         out.append({'kind': 'text', 'text': '', 'tables': True, 'exact': True, 'sign': True})
+    pages = _on_more_pages(held, laid)
+    for number, panels in enumerate(pages, 2):
+        out += [{'kind': 'text', 'new_page': True, 'exact': True, 'standing': _standing(title),
+                 'text': f'### {_title_said(title)}, Page {number} of {len(pages) + 1}'},
+                _plot_of(held, panels, f'{_captioned(title)}, page {number} of the sheet'
+                         f'{_limits_said(held["plot"]["limits"])}')]
     return out
 
 
@@ -2752,10 +2779,9 @@ def rest_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     laid = _laid_out(held)
     name = _family(held['title'])
     out: list[dict[str, Any]] = []
-    for k in range(0, len(laid['plots_left']), PLOTS_A_FIGURE):
-        # as many figures as they need, each no more than a page
-        out.append(_plot_of(held, laid['plots_left'][k:k + PLOTS_A_FIGURE],
-                            f'{name}, the channels the sheet has no room for'
+    if laid['plots_left'] and not _on_more_pages(held, laid):
+        out.append(_plot_of(held, laid['plots_left'],
+                            f'{name}, which the sheet has no room for'
                             f'{_limits_said(held["plot"]["limits"])}'))
     if out:
         out.insert(0, {'kind': 'text', 'text': '### Plots Not on the Sheet', 'heads': True,
@@ -2828,7 +2854,7 @@ def _between_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     some more; of many there is a map of them all, the most coherent drawn, and a line to a
     channel. A term that is zero has no phase, so none is drawn or said."""
     between = held['plot']['between']
-    if not between or not between['pairs']:
+    if not between or not between['written']:
         return []
     rows = next(each['rows'] for each in held['specified']['tables'] if each['title'] == BETWEEN)
     columns = next(each['columns'] for each in held['specified']['tables']
@@ -2838,10 +2864,14 @@ def _between_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
              if row[2] is None or row[2] > 0.0]
     drawn = pairs if len(pairs) <= body.PAIRS_DRAWN else sorted(
         pairs, key=lambda each: -(each[1][2] or 0.0))[:body.MOST_COHERENT]
-    said = [f'{count_of(count, "pair")} of channels {"has" if count == 1 else "have"} a cross term']
-    if len(pairs) < count:
-        zero = count - len(pairs)
-        said.append(f'{zero} of them {"is" if zero == 1 else "are"} zero at every line, so '
+    zero = count - len(pairs)
+    said = [f'{count_of(count, "pair")} of channels {"has" if count == 1 else "have"} a cross term'
+            if not zero else f'{len(pairs) or "None"} of the {count_of(count, "pair")} of channels '
+            f'{"has" if len(pairs) < 2 else "have"} a cross term']
+    if zero:
+        said.append(f'{"All" if zero == count > 1 else "The other"}'
+                    f'{f" {zero}" if zero > 1 and pairs else ""} '
+                    f'{"is" if zero == 1 else "are"} zero at every line, so '
                     f'{"it has" if zero == 1 else "they have"} no phase and '
                     f'{"is" if zero == 1 else "are"} not drawn')
     if turning := sum(1 for _k, row in pairs if row[3] is None):
@@ -3454,7 +3484,7 @@ def _derived(read: Read, objects: Mapping[str, Any], within: bool = False) -> li
     held, page, name, record = read
     if held['in_short']:
         return _superseded(held, page)
-    said = {'several': bool((page['plot']['between'] or {}).get('pairs')),
+    said = {'several': bool((page['plot']['between'] or {}).get('written')),
             'appendix': bool(appendix_blocks(page))}
     if within:
         opening, *others = blocks_from(held, name, (), rest_blocks(page), **said)

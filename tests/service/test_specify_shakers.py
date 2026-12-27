@@ -4,6 +4,8 @@ played, and what a table can and cannot represent."""
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -12,8 +14,10 @@ from hertzforge.core.derivation import replay
 from hertzforge.core.environment import content_hash
 from hertzforge.core.geometry import Geometry
 from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.io import reference_convert
 from hertzforge.io.module_lines import run_at
 from hertzforge.service.ops_environment import became, run_operation
+from hertzforge.service.ops_specify_check import to_issue
 from hertzforge.service.ops_specify_mimo import (
     suggest_combination,
     suggest_cross_terms,
@@ -25,6 +29,7 @@ from hertzforge.service.server import OPERATIONS
 from .conftest import wire_views
 from .test_environment_ops import request, run
 from .test_specify_mimo import G, psd_of
+from .test_specify_revisions_apart import issue
 from .test_specify_screen import RATE, history, life, noise
 
 OPS = {op.id: op for op in OPERATIONS}
@@ -407,7 +412,7 @@ def test_the_level_of_each_motion_is_a_persons_to_set(validate):
     assert step['chosen']['level_rz']['by'] == 'person'
     assert step['chosen']['level_y']['by'] == 'default'
     assert {r[0]: r[2] for r in next(view for view in views if view.get('title') == 'Motions')[
-        'rows']}['RZ'] == 'Zero'
+        'rows']}['RZ'] == 'Zero, not controlled'
     assert replay(p, p['Record'], run_operation)['identical']
 
 
@@ -708,6 +713,22 @@ def test_what_needs_a_look_there_is_listed_with_where_it_is_from():
     assert 'input_blocked' not in {each.kind for each in open_in(p, 'Of Descent')}
 
 
+def test_what_an_issued_one_found_of_a_product_not_read_is_not_listed():
+    p, made, _reference = descent_on_cruise()
+    # Cruise derives its own matrix 10 dB up, which the cap holds, and is issued; Descent reads
+    # only the spectra reduced before that
+    run(p, ANNEX, combine_by='annex', derivation='Record', source=made['Flight'],
+        **{**SAME, 'margin_db': 10.0})
+    accept_all(p, 'Record')
+    run(p, 'project.issue_derivation', derivation='Record', by='A. Person', name='Cruise',
+        with_open=True)
+    kept = {each['kind'] for each in p['Record'].issued['findings']}
+    assert 'cap_held' in kept
+    listed = {each.kind for each in open_in(p, 'Of Descent')
+              if each.finding.startswith('Record: ')}
+    assert 'cap_held' not in listed
+
+
 def test_a_finding_of_a_derivation_read_keeps_the_weight_it_was_given_there():
     """A replication's own high kurtosis is a note; one that was found where a Gaussian spectrum
     was made of its record is not made one by the replication that reads the spectrum."""
@@ -923,3 +944,146 @@ def test_a_level_a_hair_under_is_not_minus_zero():
     from hertzforge.service import ops_specify_mimo as mimo
 
     assert mimo._db(-0.0001) == '0.00' and str(mimo._rounded(-0.0001)) == '0.0'
+
+
+def issued_table(p, record='Record', **given):
+    _made, _views = table_reference(p, **given)
+    issue(p, record, name='Table')
+    return p[record].specification['name']
+
+
+def test_a_motion_entered_as_zero_is_written_as_not_controlled(tmp_path):
+    # RY at zero and RZ entered: the other five are the reference, in their own rows of the fit
+    p = table_of(on_a_rigid_part(CORNER.mean(axis=0), together=((0, 1, 1.2), (0, 4, 2.0)))[0])
+    name = issued_table(p, level_ry='zero', level_rz='0.5')
+    folder = tmp_path / 'reference'
+    views = run(p, 'project.write_reference_folder', derivation='Record', specification=name,
+                folder=str(folder))
+    back = reference_convert.read(folder)
+    five = ['X', 'Y', 'Z', 'RX', 'RZ']
+    assert list(back.response_transformation.row_labels) == five
+    lines = np.round(LINES / back.df_hz).astype(int)
+    level = np.real(np.einsum('kii->ki', back.sdm[lines]))
+    assert np.allclose(level, [1.0, 2.0, 3.0, 40.0, 0.5]) and np.allclose(
+        back.sdm[lines][:, 0, 1], 1.2), 'the cross term of X and Y is kept'
+    beside = json.loads((folder / 'table_coordinates.json').read_text())
+    assert beside['states'] == {**dict.fromkeys(five, 'specified'), 'RY': 'free'}
+    assert beside['entered_at_zero'] == ['RY'] and not beside['limited_motions']
+    said = row(views, 'Not controlled')
+    assert said['status'] == 'warn' and said['value'].startswith('RY, entered as zero')
+    assert any('RY was entered as zero' in each for each in back.provenance['assumptions'])
+
+
+def test_the_folder_says_the_cap_held_only_the_levels_it_held():
+    # an average of 1 and 100 is 50.5, and 10 dB over it is 505: over 3 dB on the highest, 200
+    from hertzforge.service.ops_specify_mimo import build_table
+
+    quiet = on_a_rigid_part(CORNER.mean(axis=0))[0]
+    p = table_of(quiet)
+    p.add('Loud', psd_of(LINES, 100.0 * quiet, SENSORS))
+    table_reference(p, more='Loud', margin_db=10.0, level_ry='0.1', level_rz='zero')
+    built, _records, _notes = build_table(
+        p, {**p['Record'].steps[-1]['params'], 'derivation': 'Record'})
+    held = {note.split(' ')[0] for note in built.assumptions() + list(built.reference.notes)
+            if ' was held to ' in note}
+    assert held == {'X', 'Y', 'Z', 'RX'}
+
+
+def test_a_revision_that_raises_one_rotation_from_zero_names_it():
+    p = table_of(on_a_rigid_part(CORNER.mean(axis=0))[0])
+    issued_table(p, level_ry='zero')
+    before = set(p)
+    run(p, 'project.start_derivation', environment='Life', event='Cruise', revises='Record')
+    (record,) = set(p) - before
+    run(p, TABLE, derivation=record, source='Table', geometry='Fixture', states='6dof',
+        **SAME, level_ry='0.01', level_x='1.5')
+    ((_made, _name, letter, level, lasts, change),) = to_issue(p, p[record], p['Life'])
+    assert letter == 'B' and lasts == '60 s'
+    # X went from 1 to 1.5 g²/Hz, 10 log10(1.5) = 1.76 dB; RY from nothing; the other four stand
+    assert change == ('Against revision A: overall level +1.76 dB at X+, up from zero at RY+, '
+                      'unchanged at the other 4 controls; time on test 60 s, unchanged')
+    # each motion has its own level in its own unit: 37 lines 5 Hz wide make 185 Hz, and
+    # sqrt(0.01 (g/m)²/Hz x 185 Hz) = 1.360 g/m, which is 13.34 rad/s²
+    said = dict(each.split(': ') for each in level.split('; '))
+    assert list(said) == ['X+', 'Y+', 'Z+', 'RX+', 'RY+', 'RZ+']
+    assert said['RY+'] == '13.3 rad/s² rms' and said['X+'].endswith(' rms')
+    assert 'rad' not in said['X+']
+
+
+def test_the_level_of_every_control_is_named_and_a_zero_is_said():
+    p = table_of(on_a_rigid_part(CORNER.mean(axis=0))[0])
+    table_reference(p, level_ry='zero', level_y='1')
+    ((_made, _name, _letter, level, _lasts, _change),) = to_issue(p, p['Record'], p['Life'])
+    first, *_others = level.split('; ')
+    assert first.startswith('X+, Y+: '), 'two of one level, together'
+    assert 'RY+: zero, so not controlled' in level
+
+
+# ---- what a refusal and a finding name --------------------------------------------------------
+
+
+def test_the_overall_level_of_a_rotation_is_given_in_both_of_its_units():
+    p = table_of(on_a_rigid_part(CORNER.mean(axis=0))[0])
+    _made, views = table_reference(p, level_ry='0.01')
+    held = next(each for each in views if each.get('title') == 'Motions')
+    overall = {line[0]: line[held['columns'].index('Overall')] for line in held['rows']}
+    # 37 lines 5 Hz wide make 185 Hz: sqrt(0.01 x 185) = 1.360 g/m, and x 9.80665 = 13.34 rad/s²
+    assert overall['RY'] == '1.36 g/m rms, which is 13.34 rad/s² rms'
+    # sqrt(1 g²/Hz x 185 Hz) = 13.6 g, which is a level along a line and has the one unit
+    assert overall['X'] == '13.6 g rms'
+
+
+def test_a_folder_of_anothers_reference_says_which_derivation_to_open(tmp_path):
+    p = two_events()
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    ((made),) = p['Of Cruise'].steps[-1]['produced']
+    with pytest.raises(ProtocolError, match='Of Cruise made it: open that derivation'):
+        run(p, 'project.write_reference_folder', derivation='Of Descent',
+            specification=made['name'], folder=str(tmp_path / 'reference'))
+
+
+def test_a_finding_of_a_matrix_made_of_several_names_them_all():
+    # an average of 1 and 100 is 50.5; 10 dB over it is 505, and the cap is 3 dB over 100: held
+    p = two_events()
+    p.add('Loud', flat([100.0, 100.0]))
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Loud',
+        events='Cruise; Cruise', **{**SAME, 'margin_db': 10.0})
+    found = [each for entry in p['Of Cruise'].steps[-1]['quality']
+             for each in entry.get('findings', ()) if each['kind'] == 'cap_held']
+    assert [each['record_name'] for each in found] == ['Cruise 1, Loud']
+
+
+def test_reference_from_levels_opens_on_what_the_derivation_made():
+    p = two_events()
+
+    def opens_on():
+        views = run(p, 'project.derivation_stages', derivation='Of Cruise')
+        (held,) = [each for each in views
+                   if each.get('title') == 'Sources each operation opens with']
+        return dict(held['rows']).get('project.reference_from_levels')
+
+    assert opens_on() is None
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    assert opens_on() == p['Of Cruise'].steps[-1]['produced'][0]['name']
+
+
+def test_a_replication_event_says_what_makes_its_reference():
+    p = life({'Flight': history(noise(seconds=4))}, kind='replication')
+    ((*_event, needs),) = rows_of(run(p, 'project.plan_specifications', environment='Life'),
+                                  'Life will issue')
+    assert 'Replication Reference, at Check and issue, makes it' in needs
+
+
+def test_a_check_not_made_opens_its_form_on_the_specification():
+    from hertzforge.service.ops_specify_issue import list_findings
+
+    p = two_events()
+    run(p, ANNEX, derivation='Of Cruise', source='Cruise 1', more='Cruise 2', **SAME)
+    (made,) = p['Of Cruise'].steps[-1]['produced']
+    table = list_findings(p, {'derivation': 'Of Cruise'})[1]
+    (opens,) = [dict(zip(table['columns'], each, strict=True))['Opens'] for each in table['rows']
+                if 'No check was made of' in str(each)]
+    assert json.loads(opens) == [{
+        'label': 'Check Feasibility', 'operation': 'project.check_feasibility',
+        'stage': 'check_issue',
+        'params': {'derivation': 'Of Cruise', 'specification': made['name']}}]

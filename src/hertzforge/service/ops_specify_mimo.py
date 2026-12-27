@@ -29,6 +29,7 @@ from hertzforge.core.compliance import rms
 from hertzforge.core.data import parse_dof
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import (
+    DerivationRecord,
     acceptance_of,
     being_replayed,
     rests_on_simulated,
@@ -106,10 +107,9 @@ CHECK_LIMITS = (
     'channel; every-gauge rule 0 of 35.'))
 MEASURED_ON = 'Measured on one simulated structure, with exact shapes and no noise:'
 
-SIDE_FILE = ('A limited motion is not enforced in the test: the random module for several shakers '
-             'does not read its ceiling, which is written with its weights and unit in a side '
-             'file beside the reference. Watch it on a measured channel, or '
-             'specify the motion.')
+SIDE_FILE = ('A limited motion is held in the test only when the setup asks for it. Its ceiling is '
+             'written in a side file beside the reference, which MIMO Random reads. Switch it on '
+             'there, under Limits on Combinations of Controls. It is off until then.')
 ONE_READER = ('Only the random module for several shakers reads a response transformation today; '
               'the sine, shock, replication and mixed modules for several shakers do not.')
 
@@ -861,8 +861,10 @@ def _of_core(found: Mapping[str, Any], record: str, details: Mapping[str, Any] |
 
 def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[SpecifyFinding]:
     """Every repair, the pairs set to zero, the caps and the core's findings of a reference, `fill`
-    the way its cross terms were filled when only its levels were known. What one rule did to many
-    channels or pairs is one finding that names them, with each in its details."""
+    the way its cross terms were filled when only its levels were known. `record` names every
+    record it was made of, so that a finding of the whole is not read as one of its first. What
+    one rule did to many channels or pairs is one finding that names them, with each in its
+    details."""
     out = []
     for each in ref.repairs:
         said = each.describe()
@@ -1075,6 +1077,10 @@ def _pairs(n: int) -> list[tuple[int, int]]:
     return [(i, j) for i in range(n) for j in range(i + 1, n)]
 
 
+#: the coherence at or under which a cross term is zero but for rounding: its phase says nothing
+LEAST_COHERENCE = 1e-9
+
+
 def matrix_views(title: str, ref: rm.ReferenceMatrix) -> list[dict]:
     """A matrix as its levels, and the coherence and phase of every pair as curves, with
     the coherence of more than `MANY_PAIRS` as rows of a map too."""
@@ -1096,8 +1102,10 @@ def matrix_views(title: str, ref: rm.ReferenceMatrix) -> list[dict]:
          for (i, j), each in zip(pairs, coherence, strict=True)], link='frequency'))
     out.append(v.spectrum(
         f'{title}: phase', FREQUENCY, v.axis('Phase', '°', 'linear'),
-        [v.drawable(f'{names[i]} and {names[j]}', 'reference', f, ref.phase(i, j),
-                    x_above_zero=True) for i, j in pairs], link='frequency'))
+        # a term that is zero but for rounding has no phase to draw
+        [v.drawable(f'{names[i]} and {names[j]}', 'reference', f,
+                    np.where(each > LEAST_COHERENCE, ref.phase(i, j), np.nan), x_above_zero=True)
+         for (i, j), each in zip(pairs, coherence, strict=True)], link='frequency'))
     if len(pairs) > MANY_PAIRS:
         out.append(v.heatmap(
             f'{title}: coherence of every pair', 'Pair',
@@ -1118,7 +1126,7 @@ def _said(findings: Sequence[SpecifyFinding], notes: Sequence[str]) -> list[dict
              each.effect, ACTIONS[each.default_action], 'Yes' if each.person_only else 'No']
             for each in findings]))
     if notes:
-        out.append(v.reading('Notes', v.notes(dict.fromkeys(notes), 'warn')))
+        out.append(v.reading('Notes', v.notes(dict.fromkeys(notes), 'info')))
     return out
 
 
@@ -1457,11 +1465,11 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
-                    *_of_reference(ref, names[0]), *shared, *left,
+                    *_of_reference(ref, ', '.join(names)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
-                    *under_the_range(spec, names[0])]
+                    *under_the_range(spec, ', '.join(names))]
         name = of_several(project, names, {'annex': 'Reference Matrix',
                                 'damage_weighted': 'Reference Matrix (Damage-Weighted)',
                                 'limit_rebuild': 'Limit Rebuild (Proposed)'}[method],
@@ -1749,8 +1757,7 @@ def _levels_alone(project: Any, params: Mapping[str, Any]
     if keep.sum() < 2:
         raise ValueError(f'{name} has fewer than two lines with a level in the band')
     notes = [] if len(rows) == data.num_records else [
-        (f'{count_of(data.num_records - len(rows), "record")} of {name} '
-        f'{agreeing(data.num_records - len(rows), "were")} not read: only its levels are')]
+        f'only the levels of {name} are read; its cross terms are not used']
     return f[keep], levels[keep], channels, notes
 
 
@@ -2270,7 +2277,21 @@ def _level_from(table: tc.TableReference, motion: str) -> str:
     ref = table.reference
     if motion not in ref.settings.get('levels_entered', []):
         return 'From the data'
-    return 'As entered' if ref.autospectra[:, ref.channels.index(motion)].any() else 'Zero'
+    return 'As entered' if ref.autospectra[:, ref.channels.index(motion)].any() else 'Zero, not controlled'
+
+
+def _overall_of(table: tc.TableReference, motion: str) -> str:
+    """The rms of a motion specified in its own unit, and that of a rotation in g per meter in
+    rad/s² too, which is how a specification's overall level gives it."""
+    ref = table.reference
+    if motion not in ref.channels:
+        return ''
+    level = rms(ref.frequencies, ref.autospectra[:, ref.channels.index(motion)])
+    unit = table.units[motion]
+    said = f'{digits(level)} {pretty_unit(unit)} rms'
+    if level == 0.0 or not motion.startswith('R') or 'rad' in unit:
+        return said
+    return f'{said}, which is {digits(level * si_factor(unit))} rad/s² rms'
 
 
 def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
@@ -2314,11 +2335,11 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
-                    *_of_table(table, names[0]), *shared, *left,
+                    *_of_table(table, ', '.join(names)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
-                    *under_the_range(spec, names[0])]
+                    *under_the_range(spec, ', '.join(names))]
         added = _added(project, of_several(project, names, 'Table Reference' + {
             'annex': '', 'damage_weighted': ' (Damage-Weighted)',
             'limit_rebuild': ' (Proposed)'}[method], params['derivation']), spec, names[0])
@@ -2364,8 +2385,10 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
         [v.drawable(motion, 'tolerance', ref.frequencies, level, positive=True,
                     x_above_zero=True)], link='frequency')
         for motion, level in table.ceilings.items()]
-    states = v.table('Motions', ('Motion', 'State', 'Level', 'Unit', 'Rests on Unchecked'), [
-        [m, table.states[m].capitalize(), _level_from(table, m), table.units[m],
+    states = v.table('Motions', ('Motion', 'State', 'Level', 'Overall', 'Unit',
+                                 'Rests on Unchecked'), [
+        [m, table.states[m].capitalize(), _level_from(table, m), _overall_of(table, m),
+         pretty_unit(table.units[m]),
          ', '.join(table.unchecked_motions.get(m, ()))] for m in tc.MOTIONS])
     return [v.reading(added, rows), *matrix_views(added, ref), *limits, *quality, states,
             *_shortfall_view(ref), *_apart_view(ref), *_agreement_view(ref),
@@ -2385,6 +2408,19 @@ BUILDERS = {'project.derive_reference_matrix': build_annex,
             'project.derive_table_reference': build_table}
 
 
+def _made_by_another(project: Any, name: str) -> str:
+    """Which derivation did make a reference, and so where its folder is written from; else that
+    none did and which steps would."""
+    for other, record in project.items():
+        if isinstance(record, DerivationRecord):
+            was = {now: then for then, now in record.aliases.items()}.get(name, name)
+            if any(step['operation'] in BUILDERS and any(
+                    each['name'] == was for each in step['produced']) for step in record.steps):
+                return f'. {other} made it: open that derivation, and write it from there'
+    return ('. The folder is written of what Derive Reference Matrix, Rebuild Matrix at a Limit, '
+            'Reference from Levels or Table Coordinates made')
+
+
 def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.write_reference_folder`: a reference a step of the derivation made, as the folder
     the random module for several shakers reads, with the response transformation and the
@@ -2396,7 +2432,8 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
     step = next((each for each in reversed(record.steps) if each['operation'] in BUILDERS
                  and any(made['name'] == was for made in each['produced'])), None)
     if step is None:
-        raise refused(f'no step of {params["derivation"]} made {name} as a reference matrix')
+        raise refused(f'no step of {params["derivation"]} made {name} as a reference matrix'
+                      + _made_by_another(project, name))
     made = next(each for each in step['produced'] if each['name'] == was)
     if content_hash(project[name]) != made['sha256']:
         raise refused(f'{name} is not what its step made; do the step again')
@@ -2438,6 +2475,8 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Data', SIMULATED, None, 'warn'))
     rows += _rests_on(project, [name])
     if isinstance(built, tc.TableReference):
+        rows += [v.row('Not controlled', f'{", ".join(built.at_zero)}, entered as zero. '
+                       f'{tc.NOT_CONTROLLED}', None, 'warn')] if built.at_zero else []
         rows += v.notes([ONE_READER, *([SIDE_FILE] if built.ceilings else [])], 'warn')
     return [v.reading(f'{name} written', rows)]
 
@@ -3417,8 +3456,8 @@ OPERATIONS = all_whole((
         title='Rebuild Matrix at a Limit (This Project\'s Own Proposal)', workspace='specify',
         summary='This project\'s own proposal, not standard practice: a statistical limit of the '
                 'measured levels, with the averaged coherence and phase put back. It claims '
-                'nothing of how coherence and phase spread between records, and '
-                + rm.COVERAGE_HOLDS + '. The published '
+                'nothing of how coherence and phase spread between records. Where the '
+                'limit states a coverage, ' + rm.COVERAGE_HOLDS + '. The published '
                 'method is Derive Reference Matrix. ' + _PHASE_HELP + ' ' + _ORDER_HELP,
         params=(*_READ, COMBINE_EVENTS, *_LIMIT, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_limit_rebuild,
