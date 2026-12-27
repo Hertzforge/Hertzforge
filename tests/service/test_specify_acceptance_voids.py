@@ -66,6 +66,9 @@ VOIDS = {
     'rests_on_level_alone': 'record bands route',
     'rests_on_frf_map': 'record bands route frfs',
     'frf_map_stretched': 'record bands route frfs',
+    'lab_gauges_stand_in': 'record bands lab',
+    'lab_gauges_one_matrix': 'record bands lab',
+    'lab_gauges_difference': 'record channel measured limit bands lab',
     'response_only_map': 'record bands route frfs',
     'field_outside_map': 'record measured limit bands route frfs',
     'field_share': 'record measured limit bands route frfs',
@@ -264,6 +267,9 @@ STEPS = {
         'test_a_low_share_is_a_look_and_a_high_one_a_note_that_proves_nothing',
         'test_with_no_gauge_to_spare_the_share_is_not_judged',
         'test_a_map_from_the_responses_alone_says_what_it_is_and_what_it_holds_for',
+    ),
+    'test_specify_lab_gauges': (
+        'test_a_record_unlike_the_lab_test_is_a_known_difference_with_what_was_measured',
     ),
     'test_specify_map_check': (
         'test_what_a_check_found_goes_with_the_map_and_stops_nothing',

@@ -60,8 +60,16 @@ def _modes_read(params: Mapping[str, Any]) -> bool:
     return not typed.strip() or 'modal' in typed or 'suggested' in typed
 
 
-_BY_FRFS = Taken(lambda params: bool(params['frfs'] or params['lab']),
-                 'no FRFs and no lab test are named')
+def _by_lines(params: Mapping[str, Any], *routes: str) -> bool:
+    """Whether a map to a component tries one of these routes that hold a matrix to a line, or the
+    package is to say what they give."""
+    typed = params['bands'].lower()
+    return not typed.strip() or any(each in typed for each in routes)
+
+
+_FRF_ROUTES = ('measured', 'predicted', 'suggested')
+_BY_FRFS = Taken(lambda params: _by_lines(params, *_FRF_ROUTES) and bool(params['frfs'] or params['lab']),
+                 'no band is by FRFs, or nothing is named to make one from')
 #: by operation, the params that another of its params can leave unread
 TAKES: dict[str, dict[str, Taken]] = {
     'project.derive_specification': _LIMIT,
@@ -139,7 +147,13 @@ TAKES: dict[str, dict[str, Taken]] = {
            for key, held in _MODES.items()},
         'allowed_db': Taken(lambda params: _modes_read(params) and bool(params['check']),
                             'no modal band is checked with a matrix'),
-        'records': _BY_FRFS, 'inverse': _BY_FRFS,
+        'lab': Taken(lambda params: _by_lines(params, 'lab') or not params['frfs']
+                     and _by_lines(params, *_FRF_ROUTES),
+                     'no band is by the lab\'s gauges, and none is measured with no FRFs named'),
+        'records': Taken(lambda params: _by_lines(params, 'lab', *_FRF_ROUTES)
+                         and bool(params['frfs'] or params['lab']),
+                         'no band is by FRFs or by the lab\'s gauges'),
+        'inverse': _BY_FRFS,
         'truncation': Taken(lambda params: _BY_FRFS.when(params)
                             and params['inverse'] != 'tikhonov',
                             'no direction is dropped by a share'),

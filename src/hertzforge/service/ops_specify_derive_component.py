@@ -38,7 +38,7 @@ from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_environment import _a_persons_to_change, _edited, _events, run_operation
-from .ops_specify_map import APPLY, MAP, _map_one, _share_table, made_again
+from .ops_specify_map import APPLY, MAP, _lab_table, _map_one, _share_table, made_again
 from .ops_specify_redo import bring_up_to_date, out_of_date
 from .protocol import ProtocolError, core_refusals, of_param, refused
 from .redo import doing_again
@@ -75,8 +75,9 @@ class _Line:
     why: str = ''
     #: the mapped source there is, by name
     product: str = ''
-    #: how much of the record the map carries, and what that and the rest of its mapping leave to know
+    #: how much of the record the map carries, how far it is from the lab test, and what that and the rest of its mapping leave to know
     shares: list[dict[str, Any]] = field(default_factory=list)
+    against_lab: list[dict[str, Any]] = field(default_factory=list)
     findings: list[Any] = field(default_factory=list)
 
 
@@ -207,7 +208,8 @@ def _line(project: Any, held: cm.ComponentMap, system: str, by: str, own: str, e
             try:
                 one = _map_one(project, held, by, line.matrix)
                 line.route = one.reached or _DIRECT
-                line.shares, line.findings = one.shares, one.findings
+                line.shares, line.against_lab, line.findings = (one.shares, one.against_lab,
+                                                                one.findings)
             except (ValueError, ProtocolError) as error:
                 line.why = str(error)
     if line.done in (NEW, AGAIN) and not line.why and there:
@@ -486,7 +488,9 @@ def _as_mapped(step: ce.MappedBy, line: _Line) -> None:
     held = next((each for each in step.record.steps[step.step]['quality']
                  if each.get('record') == line.matrix), {})
     line.shares = list(held.get('share_of_the_field') or ())
-    line.findings = cm.share_findings(line.matrix, line.shares)
+    line.against_lab = list(held.get('against_the_lab_test') or ())
+    line.findings = [*cm.share_findings(line.matrix, line.shares),
+                     *cm.lab_findings(line.matrix, line.against_lab)]
 
 
 # ---- how it is shown ----------------------------------------------------------------------------
@@ -500,8 +504,10 @@ def _table(lines: Sequence[_Line]) -> dict:
 
 
 def _of_records(lines: Sequence[_Line]) -> list[dict]:
-    """How much of each record the map carries, once for a matrix in several events."""
-    return _share_table({each.matrix: each.shares for each in lines if each.shares})
+    """How much of each record the map carries, and how far it is from the lab test, once for a matrix
+    in several events."""
+    return [*_share_table({each.matrix: each.shares for each in lines}),
+            *_lab_table({each.matrix: each.against_lab for each in lines})]
 
 
 def _known(lines: Sequence[_Line]) -> list[Any]:

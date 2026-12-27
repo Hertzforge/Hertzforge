@@ -1384,6 +1384,7 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 | Measured map | `60-2000: measured` | The FRFs of a system-level lab test, from its drives to the gauges and to the component, give the motion at the component that goes with the motion at the gauges, a matrix at each line |
 | Measured map, from responses | `60-2000: measured` | The same, where no drive signal was kept: name the lab test's matrix in place of FRFs, and the map is estimated from what it measured at both |
 | Model's FRFs | `60-2000: predicted` | The same calculation on a model's FRFs, those of an article model among them. It is a model's prediction, and is marked so |
+| Lab's gauges | `60-2000: lab` | What a lab test measured at the component, taken as it is, at the level of each field record |
 | Nearest gauge | `500-2000: nearest` | Each target takes the nearest gauge that senses its direction, as it is. The map names the gauge and how far away it is |
 | Zone's level | `500-2000: zone` | Each target takes the highest level of the region's gauges in its direction, with no coherence between targets. A rotation takes its level from the rigid body fitted to the gauges |
 | Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
@@ -1471,7 +1472,22 @@ more over the whole band, though not in every band. **A high share does not show
 map does not know makes motion inside its directions too. On a simulated bar a map from six drives carried 0.97 of a field
 forced somewhere else, and was 27 dB off at a line.
 
-Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes, FRFs or a stated level
+**The lab's gauges taken directly** use the matrix a lab test measured at the component as the component's environment.
+For each field record it is multiplied by one number at each line: the power of the record over that of the lab test, each
+summed over the gauges both have. One number for the whole matrix keeps it a motion that can exist, and keeps the part of the component's motion that the
+reference gauges do not explain, which an FRF map drops. The mark says *lab gauges standing in*. What it rests on goes with it:
+
+- It is one unit and one test. Its coherence and phase are the lab test's for every record, and nothing checks it at the component.
+- Every record shares the one lab matrix, so the scatter at the component is only that of the level at the shared
+  gauges, and a limit taken over the records understates it. The lab test is not a field record, and no count includes it.
+- How far each record is from the lab test at the shared gauges is shown an octave at a time: in level, and then in level,
+  coherence and phase with that level taken out. They are said to match within 3 dB, 0.2 in coherence and 30 degrees, where the two
+  were within 6 dB to begin with. These limits are this project's own and decide only what is said. Past one of them, or with one gauge to
+  compare, it is a known difference for the sheet.
+
+It is listed among the routes and never suggested.
+
+Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes, FRFs, the lab's gauges or a stated level
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
 
@@ -1519,6 +1535,9 @@ step of Map to Component, and nothing in this table blocks:
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
 | Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
+| Lab gauges stand in for the field | A look: one unit, one test, and nothing checks it at the component | Another route in that band, or use it as it is |
+| Scatter is of the level alone | A note: a limit over the records understates the scatter | Nothing |
+| Field record and lab test at the shared gauges | A look: how far the two are apart, and whether that is a known difference | Another route in that band, or use it as it is |
 | Map estimated from responses alone | A look: noise on the gauges makes it low, and it holds for the forces of that run | FRFs from the drives, or another run to check it with |
 | Field motion the map does not carry | A look: the share of a record that is under 0.9, by band | Another route in that band, or use it as it is |
 | Share of the field the map carries | A note: a share of 0.9 or more, and what it does not show | Nothing |

@@ -68,7 +68,7 @@ MAP_FORMAT = 'hertzforge-component-map/1'
 
 #: the routes there are, as they are held and as they are said
 ROUTES = {'direct': 'Direct', 'rigid': 'Rigid body', 'modal': 'Modal',
-          'measured': 'Measured map', 'predicted': 'Model\'s FRFs',
+          'measured': 'Measured map', 'predicted': 'Model\'s FRFs', 'lab': 'Lab\'s gauges',
           'nearest': 'Nearest gauge', 'zone': 'Zone\'s level', 'stated': 'Stated level or factor'}
 #: what the targets of a map can be
 TARGETS = {'interface': 'the interface\'s motions about the reference point',
@@ -78,7 +78,8 @@ BY_FRFS = ('measured', 'predicted')
 #: how a product says which route reached a band; a direct one is the gauge itself
 REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'nearest': 'the nearest gauge',
                  'zone': 'the zone\'s level', 'stated': 'a stated level',
-                 'measured': 'a measured map', 'predicted': 'a model\'s FRFs'}
+                 'measured': 'a measured map', 'predicted': 'a model\'s FRFs',
+                 'lab': 'lab gauges standing in'}
 #: the routes that take a level from gauges elsewhere, with no model of the way between
 LEVEL_ALONE = ('nearest', 'zone')
 #: the least cosine between a gauge's direction and a target's for the gauge to stand for it; this
@@ -116,9 +117,16 @@ _NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'lab', 'against
            'frfs')
 _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'stated', 'basis',
          'why', 'chosen', 'beside')
-#: what a band by FRFs holds beside its matrix, an array each: the `lines` it is given at, and the
-#: `directions` its forces can move the gauges in (`frf_map.Carried`)
-BESIDE = ('lines', 'directions')
+#: what a band that is a matrix to a line holds beside it, an array each: the `lines` it is given at,
+#: and by FRFs the `directions` its forces can move the gauges in (`frf_map.Carried`), by the lab's
+#: gauges the lab test's own matrix `at_gauges`
+BESIDE = ('lines', 'directions', 'at_gauges')
+#: which of them a band of each such route has
+_HOLDS = {**dict.fromkeys(BY_FRFS, ('lines', 'directions')), 'lab': ('lines', 'at_gauges')}
+#: how near a lab test has to be to a field record at the gauges both have, once it is scaled to it, to
+#: be said to match: in level at a gauge, in coherence and in phase over the pairs; and before it is
+#: scaled, in level (`map_check.FAR_LEVEL_DB`). This project's own, and it decides what is said only
+LAB_MATCH_DB, LAB_MATCH_COHERENCE, LAB_MATCH_DEG = 3.0, 0.2, 30.0
 #: how the name of each array of a map begins, the number of its band after it
 ARRAYS = tuple(f'{each}_' for each in ('matrix', *BESIDE))
 
@@ -624,18 +632,8 @@ def _by_lines(made: fm.Carried, lines: np.ndarray, gauges: Sequence[str], points
               targets: Sequence[str], interface: tc.RigidGeometry | None,
               said: Mapping[str, Any]) -> Reached:
     """A map that is a matrix to a line, at the targets asked for, with what is known of it."""
-    if interface is None:
-        rows, missed = np.zeros((len(targets), len(points))), {}
-        for k, target in enumerate(targets):
-            if target in points:
-                rows[k, list(points).index(target)] = 1.0
-            else:
-                missed[target] = 'there is no FRF to it'
-    else:
-        fitted = rigid(interface, targets)
-        rows = fitted.matrix
-        missed = dict.fromkeys(fitted.missed, needs_gauges(
-            interface, 'point', 'the interface points there are FRFs to'))
+    rows, missed = _rows_of(points, targets, interface, 'there is no FRF to it',
+                            'the interface points there are FRFs to')
     octave_of = octaves(max(float(lines[0]), 1e-9), float(lines[-1])) if len(lines) > 1 else [
         (float(lines[0]), float(lines[0]))]
     by_octave = []
@@ -743,6 +741,143 @@ def share_in(held: Mapping[str, Any], lines: np.ndarray, directions: np.ndarray,
     if not total > 0.0:
         return None, 'not judged: the field has no level there'
     return float(np.clip((power * width).sum() / total, 0.0, 1.0)), ''
+
+
+@dataclass(frozen=True, eq=False)
+class LabAt:
+    """A lab test's own matrix at the gauges and at the points asked for, each at the same `lines`; what
+    it was `read` from; and the runs behind it."""
+
+    lines: np.ndarray
+    gauges: tuple[str, ...]
+    at_gauges: np.ndarray
+    points: tuple[str, ...]
+    at_points: np.ndarray
+    read: str
+    runs: tuple[str, ...] = ()
+
+
+#: what the lab's gauges are, and are not, said wherever they are used
+LAB_ALONE = ('It is one unit and one test. Its coherence and its phase are the lab test\'s for every '
+             'record, and nothing checks it at the component')
+ONE_LAB_MATRIX = ('Every record shares the one lab matrix, so the scatter at the component is only that of '
+                  'the level at the shared gauges, and a limit taken over the records understates it')
+
+
+def by_lab(held: LabAt, targets: Sequence[str], low: float, high: float,
+           interface: tc.RigidGeometry | None = None) -> Reached:
+    """The lab's gauges taken directly in one band: what the lab test measured at the component, to be
+    scaled to each field record by `lab_factor`. For the interface's motions it is the rigid body
+    fitted to the interface points measured. Unlike the other routes its matrix is targets by targets."""
+    first = max(int(np.searchsorted(held.lines, low, side='right')) - 1, 0)
+    last = min(int(np.searchsorted(held.lines, high, side='left')), len(held.lines) - 1)
+    at = slice(first, last + 1)
+    rows, missed = _rows_of(held.points, targets, interface, 'the lab test has no gauge there',
+                            'the interface points the lab test has')
+    return Reached(through(rows[None], held.at_points[at]), missed, {
+        'read': held.read, 'gauges': list(held.gauges), 'runs': list(held.runs),
+        'points': list(held.points), 'line_count': last + 1 - first},
+        {'lines': np.asarray(held.lines[at], dtype=float), 'at_gauges': held.at_gauges[at]})
+
+
+def _rows_of(points: Sequence[str], targets: Sequence[str], interface: tc.RigidGeometry | None,
+             none: str, which: str) -> tuple[np.ndarray, dict[str, str]]:
+    """(the targets from the points, why each other is not given): a point itself, or the rigid body
+    fitted to them."""
+    if interface is not None:
+        fitted = rigid(interface, targets)
+        return fitted.matrix, dict.fromkeys(fitted.missed, needs_gauges(interface, 'point', which))
+    rows, missed = np.zeros((len(targets), len(points))), {}
+    for k, target in enumerate(targets):
+        if target in points:
+            rows[k, list(points).index(target)] = 1.0
+        else:
+            missed[target] = none
+    return rows, missed
+
+
+def lab_factor(lines: np.ndarray, at_gauges: np.ndarray, frequency: np.ndarray, density: np.ndarray
+               ) -> np.ndarray:
+    """What a lab test's matrix is scaled by to stand for a field record: at each line the power of the
+    record over that of the lab test, each summed over the gauges both have. One real factor for the whole
+    matrix, so what it gives is a motion that can exist."""
+    of_lab = fm.between_lines(lines, np.real(np.einsum('kgg->kg', at_gauges)), frequency).sum(axis=1)
+    return np.real(np.einsum('kgg->k', density)) / of_lab
+
+
+def lab_difference(held: Mapping[str, Any], lines: np.ndarray, at_gauges: np.ndarray,
+                   frequency: np.ndarray, density: np.ndarray, over: Sequence[Any]
+                   ) -> list[dict[str, Any]]:
+    """How far a field record is from a lab test at the shared gauges, over each span of `over`:
+    `level_db`, the record's level over the lab test's, over all of them; and what is left once the lab
+    test is scaled to it line by line, `left_db` in level at the gauge `left_at` where it is most, and
+    the `coherence` and `phase_deg` errors over the pairs, None where a matrix has no cross terms.
+    `matches` is whether all of it is within this project's own limits, None with one gauge, which the
+    scaling makes the same."""
+    from .map_check import FAR_LEVEL_DB, compare, lines_in
+
+    lab = fm.between_lines(lines, at_gauges, frequency)
+    scaled = lab_factor(lines, at_gauges, frequency, density)[:, None, None] * lab
+    apart = ~np.eye(len(held['gauges']), dtype=bool)
+    crossed = all(np.abs(each[:, apart]).any() for each in (lab, density)) if apart.any() else False
+    out = []
+    width = np.gradient(frequency) if frequency.size > 1 else np.ones(1)
+    for k, each in enumerate(compare(frequency, scaled, density, held['gauges'], over, LAB_MATCH_DB)):
+        at = lines_in(frequency, over[k], k + 1 == len(over))
+        power = [float((np.real(np.einsum('kgg->k', s[at])) * width[at]).sum()) for s in (density, lab)]
+        level = 10.0 * math.log10(power[0] / power[1]) if min(power) > 0.0 else None
+        coherence, phase = (each[name] if crossed else None
+                            for name in ('coherence_error', 'phase_error_deg'))
+        matches = None if len(held['gauges']) == 1 or level is None or each['worst_db'] is None else bool(
+            each['worst_db'] <= LAB_MATCH_DB and abs(level) <= FAR_LEVEL_DB + 1e-6
+            and (coherence is None or coherence <= LAB_MATCH_COHERENCE)
+            and (phase is None or phase <= LAB_MATCH_DEG))
+        out.append({'low': each['low'], 'high': each['high'], 'lab': held['read'], 'level_db': level,
+                    'left_db': each['worst_db'], 'left_at': each['worst_point'] or '',
+                    'coherence': coherence, 'phase_deg': phase, 'matches': matches})
+    return out
+
+
+def lab_findings(record: str, differences: Sequence[Mapping[str, Any]]) -> list[SpecifyFinding]:
+    """A look with what one field record differs from the lab test by at the shared gauges
+    (`ComponentMap.against_lab`), and where they do not match, that as a known difference."""
+    from .map_check import runs, spans_said
+
+    out = []
+    for lab in dict.fromkeys(each['lab'] for each in differences):
+        mine = [each for each in differences if each['lab'] == lab]
+        off = [each for each in mine if not each['matches']]
+        here = off or mine
+        worst = max(here, key=lambda each: each['left_db'] or 0.0)
+        levels = [each['level_db'] for each in here if each['level_db'] is not None]
+        said = []
+        if levels:
+            said.append(f'{record} is {_ends(levels, "+.1f")} dB from {lab}')
+        if worst['left_db'] is not None and worst['left_at'] and worst['matches'] is not None:
+            said.append(f'once that is taken out, up to {worst["left_db"]:.2g} dB is left at '
+                        f'{worst["left_at"]}')
+        for key, what, form in (('coherence', 'in coherence', '.2g'), ('phase_deg', 'degrees in phase', '.2g')):
+            values = [each[key] for each in here if each[key] is not None]
+            if values:
+                said.append(f'{max(values):{form}} {what}')
+        if all(each['matches'] is None for each in here):
+            said.append('there is nothing at the shared gauges to say whether the two match')
+        words = f'At the shared gauges, {spans_said(here)}, {", ".join(said)}'
+        verdict = ('This is a known difference' if off else 'They match there within what this project '
+                   'asks, which is not a check at the component')
+        out.append(SpecifyFinding.of(
+            'lab_gauges_difference', record_name=record, bands=tuple(runs(here)),
+            channel_name=worst['left_at'], measured=worst['left_db'], unit='dB',
+            measure='left at a shared gauge, at worst', limit=LAB_MATCH_DB, facts={'lab': lab},
+            effect=f'{words}. {verdict}.',
+            details={'known_difference': bool(off),
+                     'sheet': f'{"Known difference. " if off else ""}{words}. {verdict}.'}))
+    return out
+
+
+def _ends(values: Sequence[float], form: str) -> str:
+    low, high = (format(each, form) for each in (min(values), max(values)))
+    return low if low == high else f'{low} to {high}'
 
 
 def stated(terms: Sequence[Mapping[str, Any]], targets: Sequence[str]) -> Reached:
@@ -895,9 +1030,11 @@ class ComponentMap:
             return out
         matrix = np.asarray(given['matrix'])
         matrix = np.array(matrix, dtype=complex if np.iscomplexobj(matrix) else float) + 0.0
-        if matrix.ndim not in (2, 3) or matrix.shape[-2:] != (len(self.targets), len(self.inputs)):
+        across = self.targets if route == 'lab' else self.inputs
+        if matrix.ndim not in (2, 3) or matrix.shape[-2:] != (len(self.targets), len(across)):
             raise ValueError(f'the matrix of {span_said(low, high)} is {matrix.shape}, not '
-                             f'{len(self.targets)} targets by {len(self.inputs)} inputs')
+                             f'{len(self.targets)} targets by {len(across)} '
+                             + ('targets' if route == 'lab' else 'inputs'))
         if not np.isfinite(matrix).all():
             raise ValueError(f'the matrix of {span_said(low, high)} holds a value that is not a '
                              'number')
@@ -908,13 +1045,14 @@ class ComponentMap:
             if array is None:
                 continue
             held = np.array(array, dtype=complex if np.iscomplexobj(array) else float) + 0.0
-            whole = {'lines': (len(matrix),), 'directions': (len(matrix), len(self.inputs))}[name]
+            whole = {'lines': (len(matrix),), 'directions': (len(matrix), len(self.inputs)),
+                     'at_gauges': (len(matrix), len(self.inputs), len(self.inputs))}[name]
             if matrix.ndim != 3 or held.shape[:len(whole)] != whole or not np.isfinite(held).all():
                 raise ValueError(f'the {name} of {span_said(low, high)} do not go with its matrix')
             held.flags.writeable = False
             out[name] = held
-        if route in BY_FRFS and any(name not in out for name in BESIDE):
-            raise ValueError(f'{span_said(low, high)} is by FRFs, and holds no lines of theirs')
+        if any(name not in out for name in _HOLDS.get(route, ())):
+            raise ValueError(f'{span_said(low, high)} is a matrix to a line, and holds no lines of it')
         if 'lines' in out and (np.diff(out['lines']) <= 0.0).any():
             raise ValueError(f'the lines of {span_said(low, high)} do not go up')
         return out
@@ -951,7 +1089,8 @@ class ComponentMap:
         -------
         Applied
             The matrix by `core.drive_prediction.through`, in a stated band the level on the
-            diagonal with no cross terms, and in a zone's band its gauges' highest. A line in no
+            diagonal with no cross terms, in a zone's band its gauges' highest, and by the lab's gauges the
+            lab test's own at the level of this one. A line in no
             band is left out, and said.
         """
         f, s = np.asarray(frequency, dtype=float), np.asarray(density, dtype=complex)
@@ -973,6 +1112,10 @@ class ComponentMap:
                 out[at] = ftl.levels_alone(self._zone_levels(each['matrix'], s[at]))
                 continue
             matrix = each['matrix']
+            if each['route'] == 'lab':
+                factor = lab_factor(each['lines'], each['at_gauges'], f[at], s[at])
+                out[at] = factor[:, None, None] * fm.between_lines(each['lines'], matrix, f[at])
+                continue
             if 'lines' in each:
                 out[at] = through(fm.between_lines(each['lines'], matrix, f[at]), s[at])
                 continue
@@ -1051,7 +1194,8 @@ class ComponentMap:
                 if each['route'] == 'modal':
                     origin = each['conditions'].get('shapes_from')
                     words += f' ({SHAPES_OF.get(origin, SHAPES_OF[""])})'
-                begins = 'carried through ' if each['route'] in BY_FRFS else REACHED
+                begins = ('carried through ' if each['route'] in BY_FRFS else
+                          '' if each['route'] == 'lab' else REACHED)
                 said.append(f'{begins}{words} {span_said(start, end)}')
         return ', '.join(said)
 
@@ -1182,6 +1326,8 @@ class ComponentMap:
                         'structure between them was used there.')}))
             if each['route'] in BY_FRFS:
                 out += self._of_frfs(each, said, place)
+            if each['route'] == 'lab':
+                out += self._of_lab(each, said, place)
             if each['route'] == 'modal':
                 status = (held.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
                 if status != ftl.PASS:
@@ -1241,6 +1387,41 @@ class ComponentMap:
                                       f[at], s[at][:, pick][:, :, pick])
                 out.append({'low': span.low, 'high': span.high, 'route': each['route'],
                             'frfs': each['conditions']['read'], 'share': share, 'why': why})
+        return out
+
+    def _of_lab(self, band: Mapping[str, Any], said: str, place: Mapping[str, Any]
+                ) -> list[SpecifyFinding]:
+        """What the use of the lab's own gauges rests on."""
+        lab = band['conditions']['read']
+        facts = {'lab': lab}
+        stands = (f'the matrix {lab} measured at the component stands in for the field\'s, at the level of '
+                  'each field record')
+        return [
+            SpecifyFinding.of(
+                'lab_gauges_stand_in', **place, facts=facts,
+                effect=f'{stands[0].upper()}{stands[1:]}. {LAB_ALONE}.',
+                details={'sheet': f'{said[0].upper()}{said[1:]}, {stands}. {LAB_ALONE}.'}),
+            SpecifyFinding.of(
+                'lab_gauges_one_matrix', **place, facts=facts,
+                effect=f'{ONE_LAB_MATRIX}.',
+                details={'sheet': f'{said[0].upper()}{said[1:]}: {ONE_LAB_MATRIX[0].lower()}'
+                                  f'{ONE_LAB_MATRIX[1:]}.'})]
+
+    def against_lab(self, frequency: Any, density: Any) -> list[dict[str, Any]]:
+        """How far a field record is from the lab test at the gauges both have, an octave at a time of
+        each band by the lab's gauges (`lab_difference`). As `apply` takes its arguments."""
+        from .map_check import spans
+
+        f, s = np.asarray(frequency, dtype=float), np.asarray(density, dtype=complex)
+        band, out = self.band_of(f), []
+        for k, each in enumerate(self.bands):
+            here = band == k
+            if each['route'] != 'lab' or not here.any():
+                continue
+            pick = [self.inputs.index(name) for name in each['conditions']['gauges']]
+            over = spans(f[here], [each], np.zeros(int(here.sum()), dtype=int))
+            out += lab_difference(each['conditions'], each['lines'], each['at_gauges'][:, pick][:, :, pick],
+                                  f[here], s[here][:, pick][:, :, pick], over)
         return out
 
     # ---- the project's side -------------------------------------------------
@@ -1554,6 +1735,18 @@ def frf_routes(route: str, one: Reached | None, why: str, targets: Sequence[str]
             ('Not known at the component until a run it was not made from checks it: '
              + frf_error(one.conditions)) if given else ''))
     return out
+
+
+def lab_route(one: Reached | None, why: str, targets: Sequence[str],
+              span: tuple[float, float] | None) -> Route:
+    """The lab's gauges taken directly, over the lines of the lab test, or `why` they cannot be."""
+    if one is None or span is None:
+        return Route('lab', False, why or 'name the matrix of a lab test that gauged the component and the '
+                     'reference points', [], '', '')
+    given = [name for name in targets if name not in one.missed]
+    return Route('lab', bool(given), f'{first_few(one.missed)}: {next(iter(one.missed.values()))}'
+                 if one.missed else '', given, f'{span_said(*span)}, the lines of the lab test'
+                 if given else '', f'Not known. {LAB_ALONE}' if given else '')
 
 
 def alone_said(route: str, conditions: Mapping[str, Any]) -> str:

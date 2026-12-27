@@ -20,6 +20,7 @@ import numpy as np
 
 from hertzforge.core import component_map as cm
 from hertzforge.core import frf_map as fm
+from hertzforge.core import map_check as mc
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.brought_in import refuse_waiting
@@ -54,7 +55,7 @@ BANDS = Param('bands', 'Route of each band, one to a line (blank: show them, and
               'what is suggested)', 'string',
               default='', multiline=True, required_when='the map is made',
               reads='a line each, "20-60: rigid", "20-60: direct", "60-500: modal", '
-                    '"60-2000: measured", "60-2000: predicted", "500-2000: nearest", '
+                    '"60-2000: measured", "60-2000: predicted", "60-2000: lab", "500-2000: nearest", '
                     '"500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; '
                     'a route alone is every line, and "suggested" alone every line no other band '
                     'takes. A stated band takes a level with its unit, or a '
@@ -76,7 +77,8 @@ FRFS = Param('frfs', 'FRFs, a lab test\'s from its drives or a model\'s, to the 
              'component', 'enum', default='', options_from='objects:frf|article_model',
              required_when='a band is measured or predicted')
 LAB = Param('lab', 'Lab test\'s matrix, at the gauges and at the component (with no FRFs, a measured band '
-            'is estimated from it)', 'enum', default='', options_from='objects:psd|specification')
+            'is estimated from it)', 'enum', default='', options_from='objects:psd|specification',
+            required_when='a band is by the lab\'s gauges')
 INVERSE = Param('inverse', 'How a band by FRFs holds a weak direction', 'enum', default='', options=(
     Option('', 'As the conditioning asks'), Option('truncated', 'Drop it'),
     Option('tikhonov', 'Hold it down, by a Tikhonov weight')))
@@ -84,8 +86,8 @@ TRUNCATION = Param('truncation', 'Drop a direction under this share of the line\
                    default=fm.TRUNCATION, min=1e-9, max=1.0)
 WEIGHT = Param('weight', 'Tikhonov weight of a band by FRFs, a share of the line\'s largest squared',
                'number', default=fm.WEIGHT, min=1e-15, max=1.0)
-RECORDS = Param('records', 'Field matrices to hold a band by FRFs against, for the share of their motion '
-                'it carries (one to a line)', 'string', default='', multiline=True)
+RECORDS = Param('records', 'Field matrices to hold the lab test and a band by FRFs against (one to a '
+                'line)', 'string', default='', multiline=True)
 BASIS = Param('basis', 'Basis of each stated level, one to a line', 'string', default='',
               multiline=True, required_when='a band is stated')
 KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
@@ -94,6 +96,8 @@ MAP = Param('map', 'Map to the component', 'enum', options_from='objects:compone
 _LINE = re.compile(r'(?:(?P<low>[\d.]+)\s*(?:Hz)?\s*(?:-|to)\s*(?P<high>[\d.]*)\s*(?:Hz)?\s*:\s*)?'
                    r'(?P<route>[a-z]+)(?:\s+(?P<rest>.+))?', re.IGNORECASE)
 _FACTOR = re.compile(r'(?P<factor>[\d.eE+-]+)\s*(?:x|times)\s+(?P<channel>\S.*)')
+#: the routes that hold a matrix to a line, and nothing past their lines
+_BY_LINES = (*cm.BY_FRFS, 'lab')
 #: typed in the place of a route: the package's own split of the lines no other band takes
 SUGGESTED = 'suggested'
 #: how a mapped matrix says that its mapping was compared with nothing
@@ -605,36 +609,71 @@ def _by_frfs(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str], low
                       weight=params['weight'])
 
 
-def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs) -> list[str]:
-    """Hold each band by FRFs to their lines, since a map is not read past them. A band that meets it
-    there and gives a number on any line goes on to where it begins; a stated one does not, since a
-    person said where it holds. What is said of each."""
-    span, said = frfs.span, []
-    if span is None:
-        return said
+class _Held(NamedTuple):
+    """What the lab's gauges give: the lab test `at` the gauges and the points, None with `why`; the
+    interface points as a rigid body, for its motions, with the reference point; and what is said."""
+
+    at: cm.LabAt | None
+    why: str = ''
+    interface: tc.RigidGeometry | None = None
+    point: list[float] | None = None
+    notes: tuple[str, ...] = ()
+
+    @property
+    def span(self) -> tuple[float, float] | None:
+        return None if self.at is None else (float(self.at.lines[0]), float(self.at.lines[-1]))
+
+
+def _lab_gauges(project: Any, params: Mapping[str, Any], channels: Sequence[str],
+                targets: Sequence[str]) -> _Held:
+    """What the lab's gauges have to work with for these gauges and this component."""
+    name = params['lab']
+    if not name:
+        return _Held(None)
+    lab = _lab_at(project, params, channels, targets)
+    if isinstance(lab, str):
+        return _Held(None, lab)
+    s, at = lab.matrix.at(lab.gauges), lab.matrix.at(lab.points)
+    good = np.real(np.einsum('kii->k', s)) > 0.0
+    if good.sum() < 2:
+        return _Held(None, f'{name} has fewer than two lines with a level at the gauges')
+    return _Held(cm.LabAt(lab.matrix.f[good], lab.gauges, s[good], lab.points, at[good], name,
+                          tuple(_runs_behind(project, name))), '', lab.interface, lab.point, lab.notes)
+
+
+def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs, lab: _Held) -> list[str]:
+    """Hold each band by FRFs, or by the lab's gauges, to their lines, since neither is read past them. A
+    band that meets it there and gives a number on any line goes on to where it begins; a stated one
+    does not, since a person said where it holds. What is said of each."""
+    said: list[str] = []
     bands.sort(key=lambda each: each['low'])
     for k, each in enumerate(bands):
-        if each['route'] not in cm.BY_FRFS:
+        held: _Frfs | _Held = lab if each['route'] == 'lab' else frfs
+        span = held.span
+        if each['route'] not in _BY_LINES or span is None:
             continue
-        each['route'] = frfs.route
+        name = held.at.read
+        if each['route'] != 'lab':
+            each['route'] = frfs.route
         for end, other, at in (('low', k - 1, span[0]), ('high', k + 1, span[1])):
             now = each[end]
             past = now < at if end == 'low' else now is None or now > at
             if not past:
                 continue
             if each['high'] is not None and each['high'] <= span[0] or each['low'] >= span[1]:
-                raise Needs(f'{cm.span_said(each["low"], each["high"])}: {frfs.at.read} holds '
-                            f'{cm.span_said(*span)}, and nothing is extrapolated', 'bands', 'frfs')
+                raise Needs(f'{cm.span_said(each["low"], each["high"])}: {name} holds '
+                            f'{cm.span_said(*span)}, and nothing is extrapolated', 'bands',
+                            'lab' if each['route'] == 'lab' else 'frfs')
             beyond = 'under' if end == 'low' else 'over'
             meets = 'high' if end == 'low' else 'low'
             each[end] = at
             if 0 <= other < len(bands) and bands[other][meets] == now \
-                    and bands[other]['route'] not in (*cm.BY_FRFS, 'stated'):
+                    and bands[other]['route'] not in (*_BY_LINES, 'stated'):
                 bands[other][meets] = at
-                said.append(f'{frfs.at.read} holds {cm.span_said(*span)}: {beyond} that the '
+                said.append(f'{name} holds {cm.span_said(*span)}: {beyond} that the '
                             f'{cm.ROUTES[bands[other]["route"]].lower()} band goes on')
             else:
-                said.append(f'{frfs.at.read} holds {cm.span_said(*span)}: what a record has {beyond} '
+                said.append(f'{name} holds {cm.span_said(*span)}: what a record has {beyond} '
                             'that is left out, unless another band takes it')
     return said
 
@@ -719,22 +758,23 @@ class _Record(NamedTuple):
     s: np.ndarray
 
 
-def _records(project: Any, params: Mapping[str, Any], frfs: _Frfs) -> tuple[list[_Record], list[str]]:
-    """(the field matrices named, or the one a modal band is checked with, at the gauges the FRFs reach;
-    what is said of one that cannot be read there)."""
+def _records(project: Any, params: Mapping[str, Any], gauges: Sequence[str], what: str
+             ) -> tuple[list[_Record], list[str]]:
+    """(the field matrices named, or the one a modal band is checked with, at the `gauges` something
+    reads; what is said of one without them, by `what` is then not judged)."""
     from .ops_specify_map_check import _read
 
     names = mimo._named_once(mimo._lines(params['records']))
-    if frfs.at is None:
+    if not gauges:
         return [], []
     out, said = [], []
     for name in names or ([params['check']] if params['check'] else []):
         field = _read(project, name, 'records')
-        missing = [each for each in frfs.at.gauges if each not in field.dofs]
+        missing = [each for each in gauges if each not in field.dofs]
         if missing:
-            said.append(f'{name} does not have {first_few(missing)}, so the share of it is not judged')
+            said.append(f'{name} does not have {first_few(missing)}, so {what} is not judged')
             continue
-        out.append(_Record(name, field.f, field.at(frfs.at.gauges)))
+        out.append(_Record(name, field.f, field.at(gauges)))
     return out, said
 
 
@@ -861,7 +901,8 @@ def _suggestion_table(suggested: Sequence[cm.Proposed]) -> dict:
 def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[dict[str, Any]],
           elastic: cm.Elastic | None, modal: _Modal,
           by_modal: Sequence[cm.Reached | Needs | None],
-          frfs: _Frfs = _Frfs(None)) -> cm.ComponentMap:  # noqa: B008  (it does not change)
+          frfs: _Frfs = _Frfs(None),  # noqa: B008  (neither changes)
+          lab: _Held = _Held(None)) -> cm.ComponentMap:  # noqa: B008
     """The map of these bands, with every target all of them reach; `by_modal` is what
     `_modal_bands` gives of them."""
     if layout.by_nearest is None and any(each['route'] == 'nearest' for each in bands):
@@ -869,7 +910,11 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     whole = {'direct': layout.channels, 'rigid': layout.placed, 'nearest': layout.placed,
              'zone': _sensed(layout.channels),
              'modal': list(modal.shapes.gauges) if modal.shapes else [],
-             **dict.fromkeys(cm.BY_FRFS, list(frfs.at.gauges) if frfs.at else [])}
+             **dict.fromkeys(cm.BY_FRFS, list(frfs.at.gauges) if frfs.at else []),
+             'lab': list(lab.at.gauges) if lab.at else []}
+    if lab.at is None and any(each['route'] == 'lab' for each in bands):
+        raise Needs('a band by the lab\'s gauges cannot be made: ' + (
+            lab.why or 'name the lab test\'s matrix'), 'lab', 'component')
     if frfs.at is None and any(each['route'] in cm.BY_FRFS for each in bands):
         raise Needs('a band by FRFs cannot be made: ' + (
             frfs.why or 'name the FRFs to the gauges and to the component, or the lab test\'s matrix'),
@@ -884,6 +929,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     reached = [cm.stated(each['stated'], layout.targets) if each['route'] == 'stated' else
                each.get('reached') or _by_frfs(params, frfs, layout.targets, each['low'], each['high'])
                if each['route'] in cm.BY_FRFS else
+               cm.by_lab(lab.at, layout.targets, each['low'], each['high'], lab.interface)
+               if each['route'] == 'lab' else
                {'direct': layout.by_direct, 'rigid': layout.by_rigid, 'modal': one,
                 'nearest': layout.by_nearest, 'zone': layout.by_zone}[each['route']]
                for each, one in zip(bands, by_modal, strict=True)]
@@ -895,7 +942,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     read: set[str] = set()
     for each, one in zip(bands, reached, strict=True):
         read |= {term['channel'] for term in each['stated'] if 'channel' in term}
-        if each['route'] in ('rigid', 'modal', *cm.BY_FRFS):
+        if each['route'] in ('rigid', 'modal', *_BY_LINES):
             read |= set(whole[each['route']])
         elif each['route'] != 'stated':
             read |= {whole[each['route']][k] for k in np.flatnonzero(one.matrix[kept].any(axis=0))}
@@ -916,18 +963,24 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
                 'conditions': one.conditions}
         if each['route'] != 'stated':
             of = whole[each['route']]
-            matrix = np.zeros((*one.matrix.shape[:-2], len(kept), len(inputs)), one.matrix.dtype)
-            for column, name in enumerate(of):
-                if name in inputs:
-                    matrix[..., inputs.index(name)] = one.matrix[..., kept, column]
-            band['matrix'] = matrix
+            if each['route'] == 'lab':
+                band['matrix'] = one.matrix[:, kept][:, :, kept]
+            else:
+                matrix = np.zeros((*one.matrix.shape[:-2], len(kept), len(inputs)), one.matrix.dtype)
+                for column, name in enumerate(of):
+                    if name in inputs:
+                        matrix[..., inputs.index(name)] = one.matrix[..., kept, column]
+                band['matrix'] = matrix
             for what, array in one.beside.items():
                 band[what] = array if what == 'lines' else _at_inputs(array, of, inputs)
+                if what == 'at_gauges':         # by them both ways
+                    band[what] = np.swapaxes(_at_inputs(np.swapaxes(band[what], 1, 2), of, inputs), 1, 2)
         held.append(band)
     used = {each['route'] for each in bands}
     checking = 'modal' in used or any('reached' in each for each in bands)
     roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if checking else ()),
-             *((('lab',) if frfs.at.responses else ('frfs',)) if used & set(cm.BY_FRFS) else ()))
+             *(('frfs',) if used & set(cm.BY_FRFS) and not frfs.at.responses else ()),
+             *(('lab',) if 'lab' in used or used & set(cm.BY_FRFS) and frfs.at.responses else ()))
     return cm.ComponentMap(
         'interface' if params['give'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
@@ -937,7 +990,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         + [{'as': 'record', 'name': name, 'sha256': content_hash(project[name])}
            for name in mimo._lines(params['records'])
            if frfs.at is not None and any('reached' in each for each in bands)],
-        reference_point=(layout.point or modal.point or frfs.point)
+        reference_point=(layout.point or modal.point or frfs.point or lab.point)
         if 'rigid' in used or params['give'] == 'interface' else None,
         left_out=left, elastic=elastic, chosen=who,
         made_with={key: value for key, value in params.items() if key not in ('name', 'keep')})
@@ -994,6 +1047,36 @@ def _share_table(shares: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict
     return [v.table(_SHARES, ('Field Record', 'Band', 'Share', 'What It Says'), rows)] if rows else []
 
 
+def _lab_table(differences: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict]:
+    """How far each field record is from the lab test at the gauges both have; none where no band is by
+    the lab's gauges."""
+    def said(value: float | None, form: str) -> str:
+        return '' if value is None else format(value, form)
+
+    rows = [[name, cm.span_said(each['low'], each['high']), said(each['level_db'], '+.2f'),
+             said(each['left_db'], '.2f'), each['left_at'], said(each['coherence'], '.3f'),
+             said(each['phase_deg'], '.1f'),
+             {True: 'Yes', False: 'No: a known difference', None: 'Not known'}[each['matches']]]
+            for name, held in differences.items() for each in held]
+    return [v.table('Each Field Record Against the Lab Test at the Shared Gauges', (
+        'Field Record', 'Band', 'Record Over Lab Test [dB]', 'Left Once Scaled, at Worst [dB]', 'At',
+        'Coherence Error', 'Phase Error [°]', 'Match'), rows)] if rows else []
+
+
+def _lab_shown(lab: _Held, records: Sequence[_Record]) -> list[dict]:
+    """The same for the field matrices named, over all the lines of the lab test, before a map is
+    made."""
+    held = {}
+    for each in records:
+        here = fm.within(lab.at.lines, each.f)
+        if here.sum() > 1:
+            f = each.f[here]
+            held[each.name] = cm.lab_difference(
+                {'gauges': lab.at.gauges, 'read': lab.at.read}, lab.at.lines, lab.at.at_gauges, f,
+                each.s[here], [mc.Span(a, b, 'lab') for a, b in cm.octaves(float(f[0]), float(f[-1]))])
+    return _lab_table(held)
+
+
 def _shares_shown(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str],
                   records: Sequence[_Record]) -> list[dict]:
     """The share of each field matrix named over all the lines of the FRFs, before a map is made."""
@@ -1021,6 +1104,8 @@ def _band_table(made: cm.ComponentMap) -> dict:
         if each['route'] in cm.BY_FRFS:
             rests = '; '.join([*([past] if past else ()), cm.frf_error(each['conditions']),
                                cm.FORCES_ALONE])
+        if each['route'] == 'lab':
+            rests = f'{each["conditions"]["read"]}, at the level of each field record. {cm.LAB_ALONE}'
         if each['route'] in cm.LEVEL_ALONE:
             rests = cm.alone_said(each['route'], each['conditions'])
         if each['why']:
@@ -1072,17 +1157,25 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                               typed or bool(asked) or not bands and bool(params['allowed_db']))
         by_name = [each['route'] for each in bands if each['route'] in cm.BY_FRFS]
         frfs = _frf_layout(project, params, layout.channels, layout.targets, by_name)
+        lab = _lab_gauges(project, params, layout.channels, layout.targets)
         try:
-            held_to, off = _to_the_lines(bands, frfs), []
+            held_to, off = _to_the_lines(bands, frfs, lab), []
         except Needs as error:
             if params['keep']:
                 raise
             held_to, off = [], [error]
-        records, unread = _records(project, params, frfs)
+        records, unread = _records(project, params, frfs.at.gauges if frfs.at else (),
+                                   'the share of it a map by FRFs carries')
         suggested = _suggested(params, layout, modal, elastic, _gaps(
             asked if typed_bands else [{'low': 0.0, 'high': None}], bands),
             _by_share(params, frfs, layout.targets, records))
-        shares = _shares_shown(params, frfs, layout.targets, records)
+        by_lines = {each['route'] for each in bands} & set(_BY_LINES)
+        shares = _shares_shown(params, frfs, layout.targets, records) \
+            if not typed_bands or asked or by_lines - {'lab'} else []
+        if lab.at is not None and (not typed_bands or 'lab' in by_lines):
+            beside, more = _records(project, params, lab.at.gauges, 'how far it is from the lab test')
+            unread += more
+            shares += _lab_shown(lab, beside)
         if asked:
             bands = sorted([*bands, *({
                 'low': each.low, 'high': each.high, 'route': each.route, 'stated': [],
@@ -1094,9 +1187,11 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             modal.shapes, modal.why, [
                 ((each['low'], each['high']), str(one) if isinstance(one, Needs) else one)
                 for each, one in zip(bands, by_modal, strict=True) if one is not None],
-            layout.targets), _frf_rows_shown(params, frfs, layout.targets))
+            layout.targets), [*_frf_rows_shown(params, frfs, layout.targets), cm.lab_route(
+                None if lab.at is None else cm.by_lab(lab.at, layout.targets, *lab.span, lab.interface),
+                lab.why, layout.targets, lab.span)])
         notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ()),
-                 *frfs.notes, *unread, *held_to]
+                 *dict.fromkeys([*frfs.notes, *lab.notes]), *unread, *held_to]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '
@@ -1107,7 +1202,7 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         if unmade and not params['keep']:
             # shown, so that the form says what to change before the map is asked for
             return [table, *shares, v.reading('Not made yet', v.notes([*map(str, unmade), *notes], 'warn'))]
-        made = _made(project, params, layout, bands, elastic, modal, by_modal, frfs)
+        made = _made(project, params, layout, bands, elastic, modal, by_modal, frfs, lab)
         name = text(params['name']).strip() or f'{params["component"]} from {params["region"]}'
     rows = [*v.notes(notes, 'warn')]
     if params['keep']:
@@ -1157,6 +1252,7 @@ class _Mapped(NamedTuple):
     routes: dict[str, Any]
     notes: list[str]
     shares: list[dict[str, Any]]
+    against_lab: list[dict[str, Any]]
     findings: list[SpecifyFinding]
 
 
@@ -1185,7 +1281,7 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
     if out.frequency.size < 2:
         raise Needs(f'{map_name} holds {count_of(out.frequency.size, "line")} of {name}: its bands '
                     f'are {", ".join(cm.span_said(x["low"], x["high"]) for x in held.bands)}', 'map')
-    shares = held.shares(f, density)
+    shares, against_lab = held.shares(f, density), held.against_lab(f, density)
     first, top = float(out.frequency[0]), float(out.frequency[-1])
     here = [each for k, each in enumerate(held.bands) if (out.band == k).any()]
     reached, checked = held.reached(top, first), '; '.join(filter(None, (
@@ -1207,7 +1303,9 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
         made.statistical_dof = np.full(made.num_records, 2.0 * averages)
         notes.append(f'{averages:.4g} averages, inherited from {name}: they stand for the '
                      'measurement\'s scatter and not for the map\'s error'
-                     + (', nor for a stated level' if 'stated' in reached else ''))
+                     + (', nor for a stated level' if 'stated' in reached else '')
+                     + (', nor for the lab test\'s own' if any(
+                         each['route'] == 'lab' for each in here) else ''))
     turned = [cm.quantity_of(each) != 'acceleration' for each in held.targets]
     scale = np.array([1.0 if each else si_factor('g') for each in turned])
     shown = rm.ReferenceMatrix(
@@ -1218,11 +1316,12 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
             'route': each['route'], **({'stated': [cm.term_said(x) for x in each['stated']],
                                         'basis': each['basis']} if each['route'] == 'stated' else {}),
             **({'conditions': each['conditions']} if each['route'] in (
-                'modal', *cm.BY_FRFS, *cm.LEVEL_ALONE)
+                'modal', *_BY_LINES, *cm.LEVEL_ALONE)
                else {}),
             **({'suggested': each['why']} if each['why'] else {}),
             **({'past_the_band_suggested': held.past(each, top)} if held.past(each, top) else {})}
-        for each in here}, notes, shares, cm.share_findings(name, shares))
+        for each in here}, notes, shares, against_lab,
+        [*cm.share_findings(name, shares), *cm.lab_findings(name, against_lab)])
 
 
 def _changed(project: Any, held: cm.ComponentMap, map_name: str) -> list[str]:
@@ -1277,7 +1376,8 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
                           list(dict.fromkeys([*since, *each.notes])), each.name,
                           route_of_each_band=each.routes,
                           **({'left_out_check': each.checked} if each.checked else {}),
-                          **({'share_of_the_field': each.shares} if each.shares else {}))
+                          **({'share_of_the_field': each.shares} if each.shares else {}),
+                          **({'against_the_lab_test': each.against_lab} if each.against_lab else {}))
         if len(names) == 1:
             step.of.clear()                     # all that was read
         reached = list(dict.fromkeys(each.reached for each in mapped if each.reached))
@@ -1301,6 +1401,7 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
                        for each in mapped for note in each.notes)]
     return [v.reading(title, rows), _band_table(held),
             *_share_table({each.name: each.shares for each in mapped}),
+            *_lab_table({each.name: each.against_lab for each in mapped}),
             *mimo._said([*shared, *findings, *rests, *(x for each in mapped for x in each.findings)],
                         notes), *plots]
 
@@ -1312,7 +1413,8 @@ OPERATIONS = all_whole((
                 'each band: a gauge that is there (direct), the gauges and the interface moving as '
                 'one rigid body (rigid), the gauges fitted with the structure\'s mode shapes, a '
                 'model\'s or a test\'s (modal), the FRFs of a lab test from its drives, or its matrix alone (measured), or '
-                'of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or '
+                'of a model (predicted), what a lab test measured at the component, at the '
+                'level of each field record (lab), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or '
                 'factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of '
                 'the whole span with the reason for each band; type "suggested" to use it, alone or '
                 'beside bands of your own, which it never changes. The rigid body '

@@ -960,7 +960,8 @@ is as in `test_series/`.
     component_map/  dsets: held      UTF-8 string, JSON
                            matrix_0  float64 or complex128, one for each band that has one
                            matrix_1  ...
-                           lines_0, directions_0  what a band by FRFs holds beside its matrix
+                           lines_0, directions_0, at_gauges_0
+                                     what a band with a matrix to a line holds beside it
 
 How a component's motions are reached from the gauges of a region:
 `{"format": "hertzforge-component-map/1", "notes", "made_from", "kind",
@@ -976,7 +977,7 @@ it is `points`, channels. `left_out` says why each other target is not given.
 `test` for a test's shapes, `estimate` or `model`), or null where it is not known.
 
 A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
-(`direct`, `rigid`, `modal`, `measured`, `predicted`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with
+(`direct`, `rigid`, `modal`, `measured`, `predicted`, `lab`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with
 `matrix_sha256`, the `conditions` measured when it was made, and `chosen`, who
 chose the route (`{"by": "default"}` for a band the package suggested, whose
 `why` says the reason; `why` is empty or absent otherwise). `made_with`, of a map
@@ -996,7 +997,10 @@ and imaginary parts go along a straight line. Its `conditions` hold what the
 FRFs were `read` from, the `gauges` and `forces`, the `inverse` with its
 `amount`, and the `condition` and `rank` of each octave. With `from` as
 `responses` it was estimated from a run's matrix, no force is named, and there is
-a direction for each gauge. The `conditions` of a modal band say whose shapes it was made with in
+a direction for each gauge. A `lab` band holds a
+lab test's own matrix, lines by targets by targets, (m/s^2)^2/Hz or its like, with
+its `lines` and, in `at_gauges`, the lab test's matrix at the inputs, by which it
+is scaled to a field record. The `conditions` of a modal band say whose shapes it was made with in
 `shapes_from` (`model`, `test`, or empty where nothing says), and how it was
 checked in `left_out_check`. Each of `checks` holds the map against a lab test:
 `{"with", "fitted_on", "allowed_db", "status", "verdict", "rests_on",
