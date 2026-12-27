@@ -5,6 +5,7 @@ Read on every golden run (`schema/golden/runs/`)."""
 from __future__ import annotations
 
 import copy
+import html
 import os
 import re
 import shutil
@@ -207,3 +208,26 @@ def test_the_other_random_reports_say_a_run_was_converted_before(projects, monke
         text = _page(project)[2]
         assert ('hertzforge convert-run FOLDER' in text) is not chosen
         assert ('set the spectra of its recording to the first 4 frames' in text) is not chosen
+
+
+@pytest.mark.parametrize('name', ['random', 'mimo_sine'])
+@pytest.mark.parametrize('issue, mark', [
+    ({'latest': 'B'}, 'Superseded'),
+    ({'state': ['Changed since']}, 'Changed since issue'),
+    ({'inputs_changed': ['Road Survey']}, 'Changed since issue'),
+    (None, 'Not issued')])
+def test_a_report_marks_the_specification_as_its_setup_did(projects, name, issue, mark):
+    """The setup's sentence is a line of the run's notes; the report gives it, marked as plainly."""
+    from hertzforge.io.seeds import SEEDED_FROM, standing_of
+
+    project = copy.deepcopy(projects[name])
+    issue = issue and {'name': 'Truck, "Life"', 'revision': 'A', 'latest': 'A', 'state': [],
+                       'inputs_changed': [], **issue}
+    words = standing_of(project, next(iter(project)), issue)['words']
+    project['Run Record'].manifest['notes'] = f'{words}\nBolts torqued twice.'
+    _report, blocks, text = _page(project)
+    said = words.removeprefix(SEEDED_FROM)
+    assert f'<strong>{mark}.</strong>' in blocks[0]['html']
+    assert f'Set up from: {mark}. {said}' in html.unescape(text)
+    project['Run Record'].manifest['notes'] = 'Bolts torqued twice.'
+    assert 'Set up from' not in _page(project)[2]
