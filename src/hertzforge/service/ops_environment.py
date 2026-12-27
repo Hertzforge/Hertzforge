@@ -30,6 +30,7 @@ from hertzforge.core.derivation import (
     WHOLE_STEP,
     DerivationRecord,
     OpenFinding,
+    being_replayed,
     ends_of_chain,
     event_of,
     is_raised,
@@ -154,6 +155,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
     agent, given = acting.agent(), set(given) - acting.preselected()
     who = acting.person() if agent is None else choice('agent', agent)
     return {name: who if name in given else choice('default') for name in params}
+
+
+def who_chose(params: Resolved, name: str) -> str:
+    """Who chose a param of the operation running: 'person', 'agent' or 'default', as its step
+    says or will say. In a replay it is as the step was recorded."""
+    replayed = being_replayed()
+    if replayed is not None:
+        held = replayed.record.steps[replayed.step]['chosen']
+    else:
+        held = {**chosen_by([name], params.given), **_BY_RULES.get()[1]}
+    return held.get(name, choice('default'))['by']
 
 
 class Step:
@@ -1333,10 +1345,12 @@ for _stage, _ops in {
                    'project.suggest_shock_settings',
                    'project.screen_shocks', 'project.condition_shocks',
                    # marked by hand, on the record itself
-                   'project.set_shock', 'project.detect_shocks'),
-        'reduce': ('project.reduce_shocks',), 'combine': ('project.limit_shocks',),
+                   'project.set_shock', 'project.remove_shock', 'project.detect_shocks'),
+        'reduce': ('project.reduce_shocks',),
+        # a replication takes the place of a limit and what is shaped from it
+        'combine': ('project.limit_shocks', 'project.replicate_shock'),
         'shape': ('project.shape_shock',), 'margin_duration': ('project.margin_shock',),
-        'check_issue': ('project.synthesize_shock_pulse', 'project.replicate_shock')}.items():
+        'check_issue': ('project.synthesize_shock_pulse',)}.items():
     STAGE_OPERATIONS[_stage] = (*(Offered(op, ('shock',)) for op in _ops),
                                 *STAGE_OPERATIONS[_stage])
 
@@ -1568,6 +1582,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     from .ops_specify_flow import opens_on  # it reads this module
     from .ops_specify_names import no_unit, of_event, same_table
     from .ops_specify_redo import accepting, listed_findings, to_run, undoes
+    from .projects import accepted_as_read
 
     name = params['derivation']
     record: DerivationRecord | None = None
@@ -1656,6 +1671,9 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                   v.table('Who chose each value',
                           ('Step', 'Parameter', 'Value', 'Chosen by', 'Name', 'Param', 'Shown'),
                           _choices(record, kind)),
+                  # by its place, since the name it is accepted by is kept in SI
+                  v.table('What is accepted', ('Acceptance', 'As it is read'),
+                          [[str(k), said] for k, said in enumerate(accepted_as_read(record))]),
                   v.table('What each source became', ('Object', 'Of', 'Class', 'Step'),
                           [[made, source['object'], source['class'], str(step or '')]
                            for made, source, step in now]),
@@ -1683,7 +1701,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                              [[each] for each in project if no_unit(project[each])]))
         if life is not None and event is not None:
             views += same_table(of_event(project, of, event['name']))
-    if record is not None and not issued and (kept := kept_values.rows(project, name)):
+    if record is not None and (kept := kept_values.rows(project, name, issued=bool(issued))):
         views.append(v.table(kept_values.TITLE, kept_values.COLUMNS, kept))
     if record is not None and not issued and (bands := tolerance_rows(project, record)):
         views.append(v.table('Tolerance of what would be issued', (

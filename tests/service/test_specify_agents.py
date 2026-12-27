@@ -119,7 +119,8 @@ def test_every_operation_that_changes_a_project_records_who_chose():
                             'project.remove_environment_source',
                             'project.import_files',   # brings in files, and chooses nothing
                             # marks on the record itself, offered at Screen
-                            'project.detect_shocks', 'project.set_shock'}
+                            'project.detect_shocks', 'project.set_shock',
+                            'project.remove_shock'}
     edits = {op for op in SPECIFY if OPS[op].edits and agent_levels.OPERATIONS[op] is not None}
     inside = {op for op in SPECIFY if 'derivation' in {p.name for p in OPS[op].params}}
     assert edits - inside - keeps_it_itself - named_in_the_journal == SERIES - {

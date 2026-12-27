@@ -401,7 +401,7 @@ def specify_operations(interface: Mapping[str, Any]) -> str:
               'shown or above. Never call one marked a person\'s alone.\n\nType every physical '
               'quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare '
               'number of acceleration, velocity, length, force or mass is read in the project\'s '
-              'display unit, not in SI: g, in/s, in, lbf and slinch unless `units.system` has set '
+              'display unit, not in SI: g, in/s, in, lbf and lb unless `units.system` has set '
               'another system, and `project.derivation_status` says which in `units`. Each param '
               'says how it reads a bare number. Every answer ends with *Values as understood*: '
               'read it before you go on.\n\nGive `derivation` on every operation that has it: '

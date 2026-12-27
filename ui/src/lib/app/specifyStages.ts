@@ -225,6 +225,8 @@ export interface Stages {
 	left: { was: string; became: string; what: string; by: string; at: string }[];
 	/** What Undo would take back, as the service names it: a step, or bringing the derivation up to date as the one act it was. Empty where it says nothing of it. */
 	undoes: string;
+	/** What was accepted, as it is read in the units on show, in the order of the derivation's own list. */
+	accepted: string[];
 	/** What the form that issues opens with, by the param, and why. */
 	asks: Record<string, { opens: string; said: string }>;
 	/** The objects of the project that state no unit. */
@@ -447,6 +449,7 @@ export function readStages(views: View[], known: ReadonlySet<string> = new Set()
 		})),
 		opensWith: Object.fromEntries(rowsWith(views, 'Operation', 'Sources').map((r) => [r.Operation, r.Sources.split('\n').filter(Boolean)])),
 		toRun: rowsWith(views, 'Step', 'Operation', 'Not by itself').map((r) => ({ step: r.Step, operation: r.Operation, why: r['Not by itself'] })),
+		accepted: rowsWith(views, 'Acceptance', 'As it is read').map((r) => r['As it is read']),
 		left: rowsWith(views, 'Was step', 'What became of it').map((r) => ({ was: r['Was step'], became: r['What became of it'], what: r.What ?? '', by: r.By ?? '', at: r.At ?? '' })),
 		undoes: rowsWith(views, 'Undo takes back', 'Steps')[0]?.['Undo takes back'] ?? '',
 		asks: Object.fromEntries(rowsWith(views, 'Param', 'Opens with', 'Said').map((r) => [r.Param, { opens: r['Opens with'], said: r.Said }])),
@@ -558,7 +561,7 @@ const GROUPS: [string, RegExp][] = [
 	['Send to a test', /^project\.(issue_to_\w+|write_reference_folder)$/],
 	['Tailor to a model of the structure', /^project\.(tailor_\w+|\w+_article_model|set_model_ledger|new_tailoring_policy)$/],
 	['Test series', /^project\.(\w*series\w*|pretest_exposure)$/],
-	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replicate_shock|replication_reference)$/],
+	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replication_reference)$/],
 	['Swept sine', /^project\.((limit|shape|margin|notch|sweep)_sines?|track_sweep|suggest_test_track)$/],
 	['Time on test', /^project\.(set_test_duration|set_number_of_shocks|damage_test|compress_test|fatigue)$/],
 	['Margin', /^project\.(add_margin|scale_specification|damage_test_margin)$/],

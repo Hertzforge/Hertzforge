@@ -708,6 +708,19 @@ describe('the Specify workspace', () => {
 		expect(runs).toEqual([{ op: 'project.apply_finding_action', params: { data: 'Flight 1 Screened', findings: '2', action: 'mask', derivation: 'Record' } }]);
 	});
 
+	it('draws the screen on show as an action left it, and no other result', async () => {
+		const after = [{ view: 'table', title: 'Findings of Flight 1 Screened', columns: ['State'], rows: [['Chosen: Mask']] }];
+		const { s } = await make(project(...FULL, record('Record')), () => ({ views: after, project: project(...FULL, record('Record')) }));
+		s.result = { title: 'Reduce Data', views: [] };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(s.result?.title).toBe('Reduce Data');
+		await s.refresh();
+		s.result = { title: 'Apply Action', views: [{ view: 'table', title: 'Findings', columns: ['State'], rows: [['A person chooses']] }] as never };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(JSON.stringify(s.result?.views)).not.toContain('A person chooses');
+		expect(s.result?.views).toEqual(after);
+	});
+
 	it('takes no second action on a finding until the list says what the first one left open', async () => {
 		const after = project(...FULL, record('Record'));
 		const { app, s, runs } = await make(project(...FULL, record('Record')), () => ({ views: [], project: after }));
@@ -2302,9 +2315,9 @@ describe('a value kept from an earlier step', () => {
 	const HEAD = ['Operation', 'Param', 'Value', 'Step', 'From', 'Object', 'Label', 'Shown'];
 	const row = (param: string, value: string, object = 'Flight 1', step = '1') => [LIMIT, param, value, step, 'Screen Shocks', object, param, value];
 	const both = (param: string, value: string) => [row(param, value), row(param, value, 'Flight 2')];
-	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')]) {
+	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')], revision: string | null = null) {
 		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Combine', 'In work', '', LIMIT, '']), ...STAGES.slice(1), table(HEAD, ...rows)];
-		const made = await make(project(...FULL, record('Record')), undefined, stages);
+		const made = await make(project(...FULL, record('Record', revision)), undefined, stages);
 		made.app.catalog = { operations: OPS } as never;
 		made.s.openOp(LIMIT);
 		made.s.readKept();
@@ -2316,6 +2329,12 @@ describe('a value kept from an earlier step', () => {
 		const { s } = await kept();
 		expect(s.values).toMatchObject({ q: 25, pyroshock: true, per_octave: 12 });
 		expect(s.notes.q).toEqual({ lead: 'Kept from step 1, Screen Shocks.', text: 'It is run again unless you change it here.' });
+	});
+
+	it('is in its field at an issued revision too, where the service still says one', async () => {
+		const { s } = await kept([row('q', '25')], 'A');
+		expect(s.openRecord).toBeNull();
+		expect(s.values.q).toBe(25);
 	});
 
 	it('is not sent as a person\'s while nobody changes it: left out, or named as untouched where it has no default', async () => {
@@ -2665,10 +2684,50 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openAtSources(ADD.id);
 		expect(s.values).toMatchObject({ source_class: '', origin: '' });
 	});
+	it('opens on the first of several spectra a step made, and then on the next of them', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S3'), specOf('S1 Banded'), record('Spec')));
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification')] }] } as never;
+		const reduce = step('Reduce', [], ['S1', 'S2', 'S3']);
+		s['read'] = { ...s['read'], steps: [reduce], toIssue: [] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S1');
+		s['read'] = { ...s['read'], steps: [reduce, step('project.band', ['S1'], ['S1 Banded'])] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S2');
+	});
+	it('lists the other spectra the derivation holds beside the first, to be banded with it', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S1 Banded'), specOf('Elsewhere'), record('Spec')));
+		const more = { name: 'more', label: 'And these', type: 'string', default: '', multiline: true };
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification'), more] }] } as never;
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		s['read'] = { ...s['read'], steps: [step('Reduce', [], ['S1', 'S2']), step('project.band', ['S1'], ['S1 Banded'])], toIssue: [] };
+		s.openOp('project.band');
+		s.values.density = 'S1';
+		expect(s.choices.more).toMatchObject({ many: true, options: [{ value: 'S2', label: 'S2' }] });
+	});
+	it('offers as a source only what the event can be derived from and does not hold yet', async () => {
+		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history', Mine: 'time_history' };
+		const { app, s } = await make(project(...FULL, record('Record'), ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Other'] } : name === 'Mine' ? { made_in: ['Record'] } : {}) })) as never[])));
+		const source = { ...enumOf('source', 'objects:psd|time_history|specification'), options: ['Made', 'Mine', ...Object.keys(kinds).slice(0, 4)].map((value) => ({ value, label: value })) };
+		app.catalog = { operations: [...app.catalog!.operations.filter((o) => o.id !== 'project.add_environment_source'), { id: 'project.add_environment_source', title: 'Add Source', params: [source] }] } as never;
+		s.openOp('project.add_environment_source');
+		const offered = (kind: string) => {
+			vi.spyOn(s, 'event', 'get').mockReturnValue({ ...s.event!, kind, sources: [{ object: 'Held' }] } as never);
+			return s['canServe'](source as never).options!.map((o) => o.value);
+		};
+		expect(offered('replication')).toEqual(['Run', 'Made']);
+		expect(offered('random')).toEqual(['Run', 'Issued', 'Density', 'Made']);
+		vi.restoreAllMocks();
+	});
 	it('starts on what the open revision made and not on the revision issued before', async () => {
 		const { app, s } = await make(project(...FULL, specOf('Old'), specOf('New'), record('Spec')));
 		Object.assign(s, { read: { ...s['read'], steps: [{ ...s.steps[0], makes: ['New'] }, { ...s.steps[0], makes: ['Old'] }], toIssue: [{ specification: 'New', name: 'Spec', revision: 'B', level: '', duration: '', against: '' }] } });
 		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.x', title: 'X', params: [enumOf('specification', 'objects:specification')] }] } as never;
+		s.openOp('project.x');
+		expect(s.values.specification).toBe('New');
+		// a replication made beside what the revision carried over is the one worked on
+		s['read'] = { ...s['read'], toIssue: [{ ...s['read'].toIssue[0], specification: 'Old' }, { ...s['read'].toIssue[0], specification: 'New' }] };
 		s.openOp('project.x');
 		expect(s.values.specification).toBe('New');
 	});

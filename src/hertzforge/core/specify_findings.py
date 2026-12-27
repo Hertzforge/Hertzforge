@@ -120,6 +120,7 @@ ACTIONS: dict[str, str] = {
     'none_there': 'Leave the cross terms there at none.',
     'accept_approximate': 'Keep the nearest independent drives\' cross terms.',
     'change_levels': 'Change the levels.',
+    'give_class': 'Give the tone its class.',
     'change_setup': 'Change the setup the drives act through.',
     'hold_cap': 'Hold the levels at the cap.',
     'accept_unchecked': 'Accept, by name, that nothing checks it.',
@@ -228,7 +229,7 @@ SEVERITY_OF: dict[str, str] = {
 #: not say what was read, so the record keeps the content of each beside it (`read_together`)
 OF_EVERY_RECORD = frozenset((
     'tolerance_interval_wanted', 'few_records', 'coherence_disagrees', 'tone_phase_assumed',
-    'tone_level_shared', 'tones_undecided', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
+    'tone_level_shared', 'tones_undecided', 'tones_assumed', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
     'levels_out_of_reach', 'low_level_unusable', 'cross_terms_repaired', 'pair_zeroed',
     'cap_held', 'cap_lifted', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
     'motions_poorly_resolved', 'motions_unresolved', 'limits_refused_by_controller',
@@ -321,6 +322,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # tones on a random floor, and a replication reference
     # (`service.ops_specify_tones`)
     'tones_undecided': ('Tones without a class', 'review', ('keep',), True),
+    'tones_assumed': ('Class of a tone assumed from its tests', 'keep', ('give_class',), False),
     'floor_unbalanced': ('Floor and tones do not add up', 'review',
                          ('keep',), True),
     'reference_scaled': ('Reference not at its measured level', 'review',

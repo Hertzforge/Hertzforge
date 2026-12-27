@@ -13,7 +13,7 @@ import numpy as np
 
 from hertzforge.core.band_cover import MEAN_SQUARE, STEPS
 from hertzforge.core.compliance import log_log_area
-from hertzforge.core.derivation import carried_sources, made_from
+from hertzforge.core.derivation import being_replayed, carried_sources, made_from
 from hertzforge.core.environment import content_hash
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import count_of, joined
@@ -26,6 +26,7 @@ from .ops_environment import INSIDE, step_of
 from .ops_project import MORE_RECORDS, RECORDS, chosen_records
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .stated_terms import below_zero
+from .step_facts import TO_ENDS
 from .waterfalls import axes
 from .whole_steps import all_whole
 
@@ -422,6 +423,13 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     params, from_stated = stated_band.filled_in(project, params, names)
     full, ends = combining.filled_band(project, params, names)
     settings = {**limit_settings(params), **terms.settings(), 'band': full}
+    # the profile runs over the band stated, and not from the center of its first band to that of
+    # its last. A step recorded before that was so is done again as it was
+    replayed = being_replayed()
+    to_ends = full is not None and (replayed is None or any(entry.get(
+        TO_ENDS) for entry in replayed.record.steps[replayed.step].get('quality') or ()))
+    if to_ends:
+        settings['to_ends'] = True
     if looking:
         return _derived_looked_at(project, params, chosen, given, settings, dof, [
             *own, *terms.notes, *from_stated,
@@ -473,7 +481,9 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
                     limit, params['band_rule'], len(made.abscissa))]
                 step.quality.append({'record': names[0], 'area_added_db': over,
                                      'limit_area_read': read,
-                                     **({'band_rule': rule} if rule else {})})
+                                     **({'band_rule': rule} if rule else {}),
+                                     **({TO_ENDS: True} if to_ends and limit.fieldset.band_edges is not None
+                                        else {})})
             step.note = joined([*said, count_said])
         elif own:
             count_said = joined([*own, count_said])

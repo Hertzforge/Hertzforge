@@ -68,7 +68,7 @@ reasons, and what waits for a person.
 - Type every physical quantity with its unit: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. It is then what
   it says, whatever the project displays. A unit of another kind is refused.
 - A bare number of acceleration, velocity, length, force or mass is read in the project's display
-  unit, not in SI. That is g, in/s, in, lbf and slinch unless `units.system` has set another system.
+  unit, not in SI. That is g, in/s, in, lbf and lb unless `units.system` has set another system.
   `project.derivation_status` gives the system and these units in `units`.
 - A param left out is its default, in the unit the schema gives beside it as `default_unit`, whatever the
   project displays.

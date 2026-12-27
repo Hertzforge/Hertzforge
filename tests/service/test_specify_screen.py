@@ -166,7 +166,10 @@ def test_masking_a_spike_settles_the_kurtosis_it_made(screened):
         return next(row for row in table['rows'] if row[1] == 'High kurtosis')
 
     assert any('High kurtosis' in said for _s, said, _a, _y in waits(screened, 'screen'))
+    peaks = 'peaks are higher than a Gaussian test'
+    assert peaks in str(run(screened, 'project.suggest_reduction', source='Flight Screened'))
     act(screened, 'spike', 'mask')
+    assert peaks not in str(run(screened, 'project.suggest_reduction', source='Flight Screened'))
     step = screened['Record'].steps[-1]
     assert 'Settled finding' in step['note'] and 'without the masked samples' in step['note']
     held = next(each for each in kept.screen_of(screened['Flight Screened'])['findings']

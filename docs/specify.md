@@ -211,7 +211,8 @@ gets a copy with a mask, its findings and any repair.
 | Apply Action | Does one thing about the findings numbered: mask, repair, high-pass, or leave a channel or record out. To use a record as it is, a person accepts the finding by name, which says who |
 | Propose Shocks in Several | Propose Shocks on several records by one rule, as one step, marking in each every event nothing is said against. A record with none to mark is said with why, and holds up no other |
 | Detect Shocks | Marks the shocks in a time history, in place |
-| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring Up to Date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. The form opens on the first shock as it stands, so that applying it untouched moves nothing, and a shock moved off all it covered is said. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring Up to Date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Unmark Shock | Takes one shock off a record, by its number. A record left with none is not read by Screen Shocks, Reduce Shocks or Shock Limit until it is marked again |
 | Propose Shocks | Finds the transients of a long record by a rule, and proposes each with its start, end, peak and why. Marks the ones a person lists, or every one nothing is said against, on a copy |
 | Suggest Shock Settings | The grid, band, high-pass corner and records to leave out, each with why. Nothing is applied |
 | Screen Shocks | Checks every marked shock for lost samples, clipping, zero shift, velocity, polarity and noise |
@@ -301,7 +302,7 @@ and who took it, and the share of the record left valid.
 | Record not screened, Check not made | Screen it, or accept that it was not |
 | Cannot be screened | It is a spectrum with no time history behind it. A look: read where it came from |
 | Samples missing inside the event | The channel is left out for that event |
-| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name |
+| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name. Accepted, the record is used from the next step on, unless something else rejects it; the same holds for a flat top, a record that ends while ringing and a velocity that does not come back |
 | Flat top at the peak, Velocity that does not come back, Positive and negative spectra apart, No quiet stretch to read noise from | A person leaves the channel out, states what the event did, or accepts it |
 | Event touches samples that are not data, Event longer than a shock, Proposed event not marked | A look: a person lists the events to mark |
 | Event takes up most of its record | A note. A record cut to its shock, as a triggered one is, is marked by the rule all the same |
@@ -333,7 +334,7 @@ Turn what the mask leaves into spectra.
 | Reduce Data | Power spectral densities (PSDs), a cross-spectral matrix, the maximax of a changing level, or shock response spectra |
 | Reduce Shocks | The maximax shock response spectrum of every valid shock, on one grid, with its effective durations |
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
-| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
+| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time. The class of each is picked in a row of its own: sine, narrowband, not a tone or separate sines |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
@@ -379,7 +380,7 @@ Take one limit from several records.
 |---|---|
 | Combine Sources | The limit over the records of one or more sources, as a spectrum of its own, over the band given or the one they share |
 | Field Limit | The limit and an envelope over it, to look at before a specification is derived. Applied in a derivation, it adds the limit itself, so that Shape Profile opens on it. That limit is for one control: of a source that holds several, Field Limit is run once for each, with its records under Records, and each limit is named for its control. A profile shaped over a record as measured says that no statistic is in it. From and To state the band, here and in Derive Specification: past it a record may hold only the roll-off of its filter |
-| Derive Specification | Limit, straight-line envelope and margin in one step |
+| Derive Specification | Limit, straight-line envelope and margin in one step, over the band stated under From and To, also where the records are in octave bands |
 | Shock Limit | The limit over every event and channel, held to a published floor if asked |
 | Sine Limit | One amplitude against frequency over tables, tracked levels and one-tone specifications |
 | Lift Tones | Takes the classed tones off each spectrum, leaving the floor to combine |
@@ -450,6 +451,7 @@ not applied.
 | Average low in damage | Nothing blocks. Combine the records by their damage-weighted sum, add margin, or derive the loud records on their own. It needs a look above 0.5 dB over the band, this project's own |
 | Records disagree on coherence | Nothing blocks. The records of one event are more than 0.3 apart in the coherence of a pair of controls, the largest less the smallest, this project's own size. The finding names the pairs, the lines and how many records. The reference has the coherence of their average. Records of few averages differ by scatter alone, so read it beside their averages; add records, or keep it (Hertzforge Journal 2026-027) |
 | Tone at one level at every control | Nothing blocks. A tone was larger at one control than at another, and is written at one level at all of them, so the others see more than the event gave them. The finding says how much more. A person asked for it in Lift Tones, or the tones were lifted at one control and laid on a floor of several, or it is a narrow band, which has one level over the floor it lies on. For sines, lift them at every control with each its own level |
+| Class of a tone assumed from its tests | Nothing blocks. The width, kurtosis and spread of the tone say one class in every record it is in, and nobody chose it. The finding gives the numbers, and says where they are weak evidence. Give the class in Find Tones, or in Lift Tones if the tone was lifted already, to take it otherwise |
 | Phase of a tone between controls assumed | Nothing blocks. The tone is written in phase at every control, because no record gives its phase between them or the records disagree by more than 20°, this project's own limit. The stress depends on it. Add records that hold every control at once, or keep it |
 | Fewer units than records | Nothing blocks. Records of one unit are not independent, so they can count for less than their number. Add records of other units. Looked for in a reference matrix, where every record's source names its unit |
 | Sum high in damage | Nothing blocks. The damage-weighted sum stands more than 3 dB over the level that does the events' damage at that control, this project's own size: it equals the annex's cap on raising a level. Keep it, or lower the level by hand |
@@ -688,7 +690,7 @@ operations, because the hand-over differs by kind.
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
 | Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
-| The tolerance | Set Tolerance: the alarm and the abort, either way about the level. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them |
+| The tolerance | Set Tolerance: the alarm and the abort, either way about the level. On a floor with its tones they are set on each tone too, about its amplitude, and the result names both. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them. It is set at any band: where the end levels were held flat past the limit, the result and the sheet say that the tolerance there is about a level with no data behind it |
 | Issue and replay | Issue Revision, Replay Derivation |
 | What a revision changed | Compare Revisions: any two issued revisions on one axis, with the controls only one of them has, the number of shocks or sweeps where it changed, and the difference in decibels by band. **Compare** beside an issued revision opens it, and the answer of Issue Revision has it for the revision before. Sine tones are drawn without the table by band, and waveforms are drawn over time without one |
 | Hand over one control | Issue to Random, Issue to Mixed Mode, Issue to Sine, Issue to SRS, Issue to Classical Shock, Issue to TWR |
@@ -863,6 +865,9 @@ the scatter is assumed and the report says so.
 it, and the finding says how far. Averaging into octave bands first, straight lines, or both follow it
 more closely. A band average is lower than the peak inside it, so that is a choice to state.
 
+Octave Bands bands several spectra in one step: name the others under *And these, banded alike*, one to a line.
+Each is banded at the same spacing, over the same records, and is an object of its own.
+
 **The ends of a banded spectrum.** Octave Bands keeps whole bands, so the last band of a spectrum that stops at
 2,000 Hz can reach past it and read low: by 15.6 dB in 1/6 octaves for a flat spectrum. No level is taken from
 such a band. A step leaves out each end band that would read over 0.1 dB low for being partly covered, this
@@ -877,7 +882,14 @@ the first and the last line then stands out to the band asked. It is recorded as
 A tone is read as the peak of a sine and not as a density, whose height depends on the line spacing.
 Find Tones shows three signs of a sine side by side: how wide the line is, the kurtosis of its band
 (about 1.5 for a sine, 3 for a narrow band of random) and how its level spreads. No accepted threshold
-parts the two, so a person gives the class. Lift Tones then takes them off, the floor is combined and
+parts the two. Where all three agree in every record the tone is in, it takes that class as an assumption: the
+finding *Class of a tone assumed from its tests* says it is the software's suggestion and what it rests on, and
+nothing waits. Give the tone another class at any time; what was made from it is then out of date until it is
+done again. Where the signs disagree, a person gives the class. Two cautions, which rest on simulated trials,
+are said with a class: a sine in a record of 10 s or less is weak evidence, since a band of random 0.1 Hz wide
+can pass for one there, and a longer record would firm it up; and under 2.5 times the floor's rms in the 4 Hz
+around the tone, the class is not reliable. The second is left out where the spectrum does not give that ratio:
+its lines are coarser than about 1 Hz, the band runs past what was read, or another tone is in it. Lift Tones then takes them off, the floor is combined and
 shaped as any random spectrum, and Add Tones to Floor lays them back.
 
 What to expect, on synthetic records:

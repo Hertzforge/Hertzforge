@@ -12192,6 +12192,7 @@
           "spectrum",
           "per_octave",
           "records",
+          "more",
           "keep",
           "derivation"
         ],
@@ -13924,6 +13925,12 @@
               ]
             },
             {
+              "id": "project.remove_shock",
+              "kinds": [
+                "shock"
+              ]
+            },
+            {
               "id": "project.detect_shocks",
               "kinds": [
                 "shock"
@@ -14003,6 +14010,12 @@
             },
             {
               "id": "project.limit_shocks",
+              "kinds": [
+                "shock"
+              ]
+            },
+            {
+              "id": "project.replicate_shock",
               "kinds": [
                 "shock"
               ]
@@ -14268,12 +14281,6 @@
           "operations": [
             {
               "id": "project.synthesize_shock_pulse",
-              "kinds": [
-                "shock"
-              ]
-            },
-            {
-              "id": "project.replicate_shock",
               "kinds": [
                 "shock"
               ]
@@ -15746,23 +15753,23 @@
               "name": "moving_mass",
               "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
               "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "response",
@@ -15896,7 +15903,7 @@
             },
             {
               "name": "warning",
-              "label": "Alarm band: \"below, above\" (blank: keep)",
+              "label": "Alarm band, dB below and above, as \"3, 3\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -15904,7 +15911,7 @@
             },
             {
               "name": "abort",
-              "label": "Abort band: \"below, above\" (blank: keep)",
+              "label": "Abort band, dB below and above, as \"6, 6\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -16052,7 +16059,7 @@
             },
             {
               "name": "warning",
-              "label": "Alarm band: \"below, above\" (blank: keep)",
+              "label": "Alarm band, dB below and above, as \"3, 3\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -16060,7 +16067,7 @@
             },
             {
               "name": "abort",
-              "label": "Abort band: \"below, above\" (blank: keep)",
+              "label": "Abort band, dB below and above, as \"6, 6\" (blank: keep)",
               "type": "string",
               "unit": "dB",
               "default": "",
@@ -16545,6 +16552,35 @@
           ]
         },
         {
+          "id": "project.remove_shock",
+          "title": "Unmark Shock",
+          "summary": "One shock window dropped from a time history.",
+          "params": [
+            {
+              "name": "history",
+              "label": "Time history",
+              "type": "enum",
+              "options_from": "objects:time_history"
+            },
+            {
+              "name": "shock",
+              "label": "Shock",
+              "type": "integer",
+              "default": 1,
+              "min": 1,
+              "step": 1
+            },
+            {
+              "name": "record",
+              "label": "Record shown",
+              "type": "integer",
+              "default": 1,
+              "min": 1,
+              "step": 1
+            }
+          ]
+        },
+        {
           "id": "project.set_test_duration",
           "title": "Set Test Duration",
           "summary": "State how long the test runs at these levels, by the time a document asks for each axis or by your own. The levels do not change: to raise them for a shorter test, use Compress Test Time.",
@@ -16803,23 +16839,23 @@
               "name": "moving_mass",
               "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
               "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "force_is",
@@ -22313,23 +22349,23 @@
               "name": "moving_mass",
               "label": "Moving mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "body_mass",
               "label": "Body mass (0: none)",
               "type": "number",
-              "unit": "slinch",
+              "unit": "lb",
               "default": 0.0,
               "default_unit": "kg",
               "min": 0.0,
               "quantity": "mass",
-              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\""
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\""
             },
             {
               "name": "dofs",
@@ -24543,7 +24579,7 @@
         {
           "id": "project.find_tones",
           "title": "Find Tones",
-          "summary": "Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. Give each a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.",
+          "summary": "Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. A tone left without a class is given the one all its tests agree on, as an assumption the step states. Give the others, or any to be taken otherwise, a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.",
           "params": [
             {
               "name": "source",
@@ -24710,9 +24746,9 @@
               "label": "Classes (\"142.3: sine; 310: narrowband\")",
               "type": "string",
               "default": "",
-              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\"",
+              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
-              "required_when": "a tone found has no class yet"
+              "required_when": "the tests of a tone found do not agree"
             },
             {
               "name": "count_repeats",
@@ -24733,7 +24769,7 @@
         {
           "id": "project.lift_tones",
           "title": "Lift Tones",
-          "summary": "Take the tones a person gave a class off each record's spectrum. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.",
+          "summary": "Take the tones off each record's spectrum, each by its class: the one given, or the one all its tests agree on. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.",
           "params": [
             {
               "name": "source",
@@ -24900,9 +24936,9 @@
               "label": "Classes (\"142.3: sine; 310: narrowband\")",
               "type": "string",
               "default": "",
-              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\"",
+              "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
-              "required_when": "a tone found has no class yet"
+              "required_when": "the tests of a tone found do not agree"
             },
             {
               "name": "dof",
@@ -25446,7 +25482,7 @@
         {
           "id": "project.octave_bands",
           "title": "Octave Bands",
-          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked.",
+          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named.",
           "params": [
             {
               "name": "spectrum",
@@ -25491,6 +25527,13 @@
               "label": "Records (blank: all)",
               "type": "string",
               "default": ""
+            },
+            {
+              "name": "more",
+              "label": "And these, banded alike (one to a line; blank: none)",
+              "type": "string",
+              "default": "",
+              "multiline": true
             },
             {
               "name": "keep",

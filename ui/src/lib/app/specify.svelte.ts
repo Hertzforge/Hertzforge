@@ -20,6 +20,14 @@ import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, produ
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
 const ADD_SOURCE = 'project.add_environment_source';
+/** The kinds of object each kind of event can be derived from. */
+const SERVES: Record<string, string[]> = {
+	random: ['time_history', 'psd', 'specification'],
+	random_and_tones: ['time_history', 'psd', 'specification', 'sine_level', 'sine_level_set'],
+	sine: ['time_history', 'sine_level', 'sine_level_set', 'sine_sweep_specification'],
+	shock: ['time_history', 'srs', 'shock_specification', 'transient_specification'],
+	replication: ['time_history', 'transient_specification']
+};
 const START = 'project.start_derivation';
 /** Writes a tone at each of the channels it is given. */
 const LIFT_TONES = 'project.lift_tones';
@@ -34,6 +42,8 @@ const CHOSE: Partial<Record<Chosen['by'], (name: string) => string>> = {
 	AGENT: (name) => `Agent ${name} chose this.`,
 	APPROVED: (name) => `An agent chose this and ${name} approved it.`
 };
+/** Its form opens on the times of a shock that is marked. */
+const MARK_SHOCK = 'project.set_shock';
 /** The choices each person who signs makes anew: no form is filled with what the last one chose. */
 const EACH_TIME: Record<string, string[]> = { 'project.new_tailoring_policy': ['two_people'] };
 /** A value a person stated in an earlier step, which a step runs with unless it is stated again. */
@@ -53,13 +63,14 @@ const SET_TOLERANCE = 'project.set_tolerance';
 /** The bands of a specification, by the field that states each. */
 const BANDS: Record<string, string> = { alarm_db: 'Alarm', abort_db: 'Abort' };
 const SCREEN_DATA = 'project.screen_data';
+const SCREEN_FINDINGS = 'project.screen_findings';
 /** The action that is done by screening again with two other channels, and not by Apply Action. */
 const ANOTHER_PAIR = 'name_another_pair';
 /** The refusal of a margin beside a floor that no document orders. */
 const ORDER_ASKED = /state the order of margin and floor/i;
 /** The title of the reading an answer ends with that says each value back with its unit. */
 const UNDERSTOOD = 'Values as understood';
-const NOTHING: Stages = { stages: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
+const NOTHING: Stages = { stages: [], accepted: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
 const APPLY_ACTION = 'project.apply_finding_action';
 /** The action of a finding that changes nothing: the record is used as it was measured. */
 const LEAVE = 'keep';
@@ -504,7 +515,7 @@ export class SpecifyState {
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
 		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects))))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
@@ -543,9 +554,10 @@ export class SpecifyState {
 	private lastMadeFirst(p: ParamDescriptor): ParamDescriptor {
 		// a revision is listed by its standing
 		if (p.issued || p.type !== 'enum' || !/^(objects|verb):/.test(p.options_from ?? '') || !p.options) return p;
-		const made = this.steps.flatMap((step) => step.makes);
-		const at = (value: ParamValue) => made.lastIndexOf(String(value));
-		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || at(b.value) - at(a.value)) };
+		// several of one step stay in the order it made them
+		const made = this.steps.toReversed().flatMap((step) => step.makes);
+		const at = (value: ParamValue) => (made.includes(String(value)) ? -made.indexOf(String(value)) : -Infinity);
+		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || (at(b.value) === at(a.value) ? 0 : at(b.value) - at(a.value))) };
 	}
 
 	/** A record as it was measured holds no statistic: in a list of limits its name says so. */
@@ -553,6 +565,19 @@ export class SpecifyState {
 		if (p.name !== 'limit' || p.type !== 'enum' || !p.options_from) return p;
 		const bare = new Set([...this.read.became, ...(this.event?.sources ?? []).map(({ object, class: of }) => ({ object, class: of }))].filter((each) => each.class !== 'table').map((each) => each.object));
 		return { ...p, options: p.options?.map((o) => (bare.has(String(o.value)) ? { ...o, label: `${o.label}, one source, no statistic in it` } : o)) };
+	}
+
+	/** What can be a source of this kind of event and is none yet, with what a derivation made after what came in. */
+	private canServe(p: ParamDescriptor): ParamDescriptor {
+		const kinds = this.opId === ADD_SOURCE && p.name === 'source' && SERVES[this.event?.kind ?? ''];
+		if (!kinds || !p.options) return p;
+		const already = new Set(this.event!.sources.map((each) => each.object));
+		const of = (name: string) => this.objects.find((each) => each.name === name) as (ProjectObject & { made_in?: string[] }) | undefined;
+		const made = (name: string) => Number(!!of(name)?.made_in?.length || !!of(name)?.issued?.length);
+		// what this derivation made is no source of it
+		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
+		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
+		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */
@@ -679,6 +704,7 @@ export class SpecifyState {
 			else if (p.name === 'dofs' && dofs.length) out.dofs = { many: true, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (p.name === 'shared' && dofs.length) out.shared = { many: false, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (this.listOf(p).length) out[p.name] = { many: !!p.offers, heading: /shock/.test(p.offers ?? p.picks ?? '') ? 'Records of shocks' : 'Channels', options: this.listOf(p).map((each) => ({ value: each, label: each })) };
+			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Made in this derivation', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
 				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
@@ -686,6 +712,16 @@ export class SpecifyState {
 			} else if ((p.name === 'records' || p.name === 'source_records') && read.length) out[p.name] = { many: true, heading: `Records of ${read[0].name}`, options: read[0].records.map((one) => ({ value: String(one.number), label: one.label })) };
 		}
 		return out;
+	}
+
+	/** What the first object of the form can be read with, alike: what the derivation holds that its own picker takes, but for the one picked and what this operation made. */
+	private alikeWith(): string[] {
+		const first = this.params.find((p) => p.type === 'enum' && /^objects:/.test(p.options_from ?? ''));
+		if (!first) return [];
+		const [own] = this.ofItself();
+		const held = [...(this.event?.sources ?? []).map((each) => each.object), ...this.steps.flatMap((step) => step.makes)].filter((name) => !own.has(name) && name !== this.values[first.name]);
+		const kinds = objectKinds(first);
+		return [...new Set(held)].filter((name) => this.objects.some((o) => o.name === name && kinds.includes(o.kind)));
 	}
 
 	/** The names a text is picked from, of every object the form reads there; none where the project lists none. */
@@ -881,7 +917,7 @@ export class SpecifyState {
 		const kind = this.opId === ADD_EVENT && KIND_NOTES[this.values.kind as LifeEvent['kind']];
 		if (kind) out.kind = { text: kind };
 		for (const [name, each] of Object.entries(this.kept_.values)) {
-			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
+			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : this.opId === MARK_SHOCK ? { lead: 'As it stands.', text: 'Applied as it is, this moves nothing on a record that has shocks marked. For another shock, change its number and its times.' } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
 			else if (this.edited.has(name) && !Object.is(this.values[name], each.value)) {
 				const place = each.differ ? 'of what the sources hold' : `of ${this.saidAs(name, each.value)}, kept from step ${each.step}`;
 				out[name] = { lead: 'Yours.', text: holdsNothing(this.values[name]) && !holdsNothing(this.bare[name]) ? `Blank runs the default, ${this.saidAs(name, this.bare[name])}, in place ${place}.` : `It is run in place ${place}.` };
@@ -918,7 +954,8 @@ export class SpecifyState {
 	readKept(): void {
 		const op = this.op;
 		const reads = this.readsNow;
-		const rows = !op || !this.openRecord || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
+		// what a record keeps after its issue, the service says
+		const rows = !op || !this.record || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
 		const kept: Record<string, Kept> = {};
 		for (const [name, all] of Map.groupBy(rows, (each) => each.param)) {
 			const lines = BY_LINE.has(name) ? [...new Set(all.flatMap((each) => each.value.split('\n')).filter((line) => line.trim()))].join('\n') : null;
@@ -1600,9 +1637,9 @@ export class SpecifyState {
 	private blank(): ParamValues {
 		const out = defaultValues(this.params);
 		const sources = this.event?.sources.map((s) => s.object) ?? [];
-		// what the open derivation would issue comes first: a later step may stand on what an earlier revision issued
+		// what the open derivation would issue comes first, the last made of it before the rest: a later step may stand on what an earlier revision issued
 		const [own, read] = this.ofItself();
-		const made = [...this.toIssue.map((each) => each.specification), ...this.steps.flatMap((s) => s.makes).reverse(), ...read].filter((name) => !own.has(name));
+		const made = [...this.toIssue.map((each) => each.specification).reverse(), ...this.unreadBeside(read), ...this.steps.toReversed().flatMap((s) => s.makes), ...read].filter((name) => !own.has(name));
 		// up to Combine an operation reads the sources; past it, what the last step made, but for one
 		// that reads a record, which is a source at any stage
 		const past = this.stage > this.stages.findIndex((s) => s.name === 'Combine');
@@ -1642,6 +1679,12 @@ export class SpecifyState {
 			for (const step of this.steps) if (step.reads.some((name) => own.has(name))) for (const name of step.makes) own.add(name);
 		}
 		return [own, mine.flatMap((step) => step.reads).reverse()];
+	}
+
+	/** What one step made beside the object this operation read last, and it has not read: three spectra are banded one after another, in their order. */
+	private unreadBeside(read: string[]): string[] {
+		const step = this.steps.findLast((each) => each.makes.includes(read[0]));
+		return (step?.makes ?? []).filter((name) => !read.includes(name));
 	}
 
 	private stageValue(): string | undefined {
@@ -1897,7 +1940,10 @@ export class SpecifyState {
 
 	/** What was accepted in the derivation, by whom and in their words, the last first. */
 	get accepted(): Accepted[] {
-		return acceptances(this.record?.derives?.accepted ?? []);
+		const held = this.record?.derives?.accepted ?? [];
+		// in the units on show, once the stages are read with as many
+		const read = this.read.accepted.length === held.length ? this.read.accepted : [];
+		return acceptances(held.map((each, i) => (read[i] ? { ...each, shown: read[i] } : each)));
 	}
 
 	/** Make the specification sheet of one issued specification alone and open it in Report, where it is exported. */
@@ -2171,11 +2217,15 @@ export class SpecifyState {
 		this.findingError = null;
 		let res: OpResult | null = null;
 		let settled = 0;
+		// a screen on show lists what is settled here as waiting: each record's is drawn as the last action left it
+		const shows = op === APPLY_ACTION && [SCREEN_DATA, SCREEN_FINDINGS, APPLY_ACTION].some((id) => this.result?.title === this.titleOf(id));
+		const left = new Map<string, View[]>();
 		try {
 			for (const params of each) {
 				if (each.length > 1) this.doing = `Recording ${settled + 1} of ${each.length} findings`;
 				res = await this.app.project.knowingly((more) => this.app.analysis.request<OpResult>('op.run', { op, params: { ...params, derivation: record.name }, ...more }));
 				settled++;
+				left.set(String(params.data), res.views);
 			}
 			if (!res) return false;
 			// what an operation was refused for may be what was just settled
@@ -2196,8 +2246,14 @@ export class SpecifyState {
 			if (res?.project) this.app.project.apply(res.project);
 			return false;
 		} finally {
+			const views = [...left.values()].flat().filter((v) => !(v.view === 'reading' && v.title === UNDERSTOOD));
+			if (shows && views.length) this.result = { title: this.titleOf(op), views, units: this.app.units.name ?? undefined };
 			this.ended();
 		}
+	}
+
+	private titleOf(op: string): string {
+		return this.app.catalog?.operations.find((o) => o.id === op)?.title ?? '';
 	}
 
 	/** Ask a value for each field the service can suggest one for. What it gives stands beside the form for a person to take: nothing typed is replaced. */

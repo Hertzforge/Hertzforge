@@ -36,7 +36,7 @@ step, every value, and who chose it. You do the steps. A person decides and issu
 
 Type every physical quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare
 number of acceleration, velocity, length, force or mass is read in the project's display unit, not in
-SI: g, in/s, in, lbf and slinch unless `units.system` has set another system. `units` of
+SI: g, in/s, in, lbf and lb unless `units.system` has set another system. `units` of
 `project.derivation_status` says which. Each param in the list of operations says how it reads a bare
 number. Every preview and answer ends with *Values as understood*: check it before you go on.
 

@@ -4,7 +4,7 @@
 
 Each runs through `op.run` with `{"op":"<id>","params":{...}}`. A param with a default, or that says so, may be left out. A param that takes the name of an object takes the name of one in the open project, of the kind given. Run the operations at the level shown or above. Never call one marked a person's alone.
 
-Type every physical quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare number of acceleration, velocity, length, force or mass is read in the project's display unit, not in SI: g, in/s, in, lbf and slinch unless `units.system` has set another system, and `project.derivation_status` says which in `units`. Each param says how it reads a bare number. Every answer ends with *Values as understood*: read it before you go on.
+Type every physical quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare number of acceleration, velocity, length, force or mass is read in the project's display unit, not in SI: g, in/s, in, lbf and lb unless `units.system` has set another system, and `project.derivation_status` says which in `units`. Each param says how it reads a bare number. Every answer ends with *Values as understood*: read it before you go on.
 
 Give `derivation` on every operation that has it: without it an agent is refused `needs_derivation`.
 
@@ -44,6 +44,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.screen_shocks` (level 1; for shock)
 - `project.condition_shocks` (level 1; for shock)
 - `project.set_shock` (level 1; for shock)
+- `project.remove_shock` (level 1; for shock)
 - `project.detect_shocks` (level 1; for shock)
 - `project.screen_data` (level 1)
 - `project.apply_finding_action` (level 1)
@@ -65,6 +66,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 
 - `project.limit_sines` (level 1; for sine)
 - `project.limit_shocks` (level 1; for shock)
+- `project.replicate_shock` (level 1; for shock)
 - `project.derive_specification` (level 1; for random, random_and_tones, shock)
 - `project.field_limit` (level 1; for random, random_and_tones, shock)
 - `project.combine_sources` (level 1; for random, random_and_tones)
@@ -112,7 +114,6 @@ Give `derivation` on every operation that has it: without it an agent is refused
 ## Stage 7, Check and issue (`check_issue`)
 
 - `project.synthesize_shock_pulse` (level 1; for shock)
-- `project.replicate_shock` (level 1; for shock)
 - `project.plan_specifications` (level 1)
 - `project.compare_revisions` (level 1)
 - `project.set_tolerance` (level 1; for random, random_and_tones)
@@ -315,8 +316,8 @@ Check Feasibility. A specification's peak acceleration, velocity, travel and for
 - `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
 - `force_is` (one of `peak`, `rms`; default `"peak"`): The force limit is.
 - `duration` (number; default `0.0`): Duration (0: the test's own time). Units: a bare number is in s, whatever the project displays.
 - `tones` (the name of an object: `sine_sweep_specification`; default `""`): Tones (blank: those made with it).
@@ -437,8 +438,8 @@ Create Specification. A specification sheet at a channel table's control channel
 - `entry` (one of `levels`, `slopes`; default `"levels"`): Enter.
 - `pairs` (string; default `""`): Cross terms: "channel, channel, coherence, phase" per line.
 - `all_pairs` (string; default `""`): Every pair: "coherence, phase" (blank: keep).
-- `warning` (string; default `""`): Alarm band: "below, above" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
-- `abort` (string; default `""`): Abort band: "below, above" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `warning` (string; default `""`): Alarm band, dB below and above, as "3, 3" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `abort` (string; default `""`): Abort band, dB below and above, as "6, 6" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
 - `symmetric` (one of `keep`, `on`, `off`; default `"keep"`): Bands symmetric.
 - `uniform` (one of `keep`, `on`, `off`; default `"keep"`): Bands uniform.
 - `form` (one of `keep`, `breakpoints`, `lines`; default `"keep"`): Form.
@@ -653,8 +654,8 @@ Predict Drive. The drives a specification asks for through an FRF's regularized 
 - `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
 - `response` (integer; default `0`): Response drawn (0: the first control channel).
 
 ### `project.edit_environment_event`
@@ -699,8 +700,8 @@ Edit Specification. A specification opened as a sheet, on every channel or the o
 - `entry` (one of `levels`, `slopes`; default `"levels"`): Enter.
 - `pairs` (string; default `""`): Cross terms: "channel, channel, coherence, phase" per line.
 - `all_pairs` (string; default `""`): Every pair: "coherence, phase" (blank: keep).
-- `warning` (string; default `""`): Alarm band: "below, above" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
-- `abort` (string; default `""`): Abort band: "below, above" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `warning` (string; default `""`): Alarm band, dB below and above, as "3, 3" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `abort` (string; default `""`): Abort band, dB below and above, as "6, 6" (blank: keep). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
 - `symmetric` (one of `keep`, `on`, `off`; default `"keep"`): Bands symmetric.
 - `uniform` (one of `keep`, `on`, `off`; default `"keep"`): Bands uniform.
 - `form` (one of `keep`, `breakpoints`, `lines`; default `"keep"`): Form.
@@ -778,7 +779,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.find_tones`
 
-Find Tones. Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. Give each a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.
+Find Tones. Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. A tone left without a class is given the one all its tests agree on, as an assumption the step states. Give the others, or any to be taken otherwise, a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.
 
 - `source` (the name of an object: `time_history`; required): Record.
 - `records` (string; default `""`): Records (blank: all).
@@ -795,7 +796,7 @@ Find Tones. Lines that stand over the broadband floor of an event's records, eac
 - `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
-- `classes` (string; default `""`; needed when a tone found has no class yet): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". Suggested by `project.suggest_tone_classes`.
+- `classes` (string; default `""`; needed when the tests of a tone found do not agree): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". A class is one of sine, narrowband, not a tone and separate sines. Suggested by `project.suggest_tone_classes`.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -932,7 +933,7 @@ It only shows what it would make until `keep` is true.
 
 ### `project.lift_tones`
 
-Lift Tones. Take the tones a person gave a class off each record's spectrum. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.
+Lift Tones. Take the tones off each record's spectrum, each by its class: the one given, or the one all its tests agree on. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.
 
 - `source` (the name of an object: `time_history`; required): Record.
 - `records` (string; default `""`): Records (blank: all).
@@ -949,7 +950,7 @@ Lift Tones. Take the tones a person gave a class off each record's spectrum. The
 - `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
-- `classes` (string; default `""`; needed when a tone found has no class yet): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". Suggested by `project.suggest_tone_classes`.
+- `classes` (string; default `""`; needed when the tests of a tone found do not agree): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". A class is one of sine, narrowband, not a tone and separate sines. Suggested by `project.suggest_tone_classes`.
 - `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `level_at` (one of `own`, `one`; default `"own"`): Level at each control.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
@@ -1124,11 +1125,12 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.octave_bands`
 
-Octave Bands. A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked.
+Octave Bands. A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named.
 
 - `spectrum` (the name of an object: `psd` or `specification`; required): Spectrum.
 - `per_octave` (one of `1`, `2`, `3`, `6`, `12`, `24`; default `6`): Spacing.
 - `records` (string; default `""`): Records (blank: all).
+- `more` (string; default `""`): And these, banded alike (one to a line; blank: none).
 - `keep` (boolean; default `false`): Add the banded object (else the preview).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1323,6 +1325,14 @@ Remove Test of Series. Take a test out of a series. Its specification stays.
 
 - `series` (the name of an object: `test_series`; required): Test series.
 - `test` (string; required): Test.
+
+### `project.remove_shock`
+
+Unmark Shock. One shock window dropped from a time history.
+
+- `history` (the name of an object: `time_history`; required): Time history.
+- `shock` (integer; default `1`): Shock.
+- `record` (integer; default `1`): Record shown.
 
 ### `project.replay_derivation`
 
@@ -1673,8 +1683,8 @@ Synthesize Shock Pulse. A pulse of wavelets that meets a shock specification, wi
 - `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
-- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
-- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
+- `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
+- `body_mass` (number; default `0.0`): Body mass (0: none). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
 - `dofs` (string; default `""`): Channels (blank: all).
 - `record` (integer; default `1`): Channel drawn.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.

@@ -18,7 +18,7 @@ import numpy as np
 
 from hertzforge.core.band_cover import BAND_RULE_SAID, BAND_RULES, DIP_DB, MEAN_SQUARE, fits_over
 from hertzforge.core.breakpoints import segment_slopes
-from hertzforge.core.compliance import log_interpolate
+from hertzforge.core.compliance import log_interpolate, specification_rms
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.environment import content_hash
@@ -67,7 +67,7 @@ from hertzforge.core.profile_shape import (
     steep_segments,
 )
 from hertzforge.core.progress import Ticker
-from hertzforge.core.ranges import as_shown, digits, hertz, low_to_high
+from hertzforge.core.ranges import as_shown, assumed_past, digits, hertz, low_to_high
 from hertzforge.core.rms_check import STANDARD_GRAVITY
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import count_of
@@ -79,7 +79,6 @@ from .made_names import after, of_several
 from .op_progress import Passed
 from .ops_environment import INSIDE, _op_title, step_of
 from .ops_project import MORE_RECORDS, RECORDS
-from .ops_sheets import breakpoint_table
 from .ops_specify import (
     ADDERS,
     BAND_RULE,
@@ -104,9 +103,9 @@ from .ops_specify import (
     written_elsewhere,
 )
 from .ops_specify_names import said_of_spellings
-from .protocol import bad_request, core_refusals, of_param, refused
-from .spec_lines import sig
+from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .stated_terms import alone, applied, below_zero, cannot_apply, unequal
+from .step_facts import ENDS_HELD, TO_ENDS
 from .waterfalls import unit_text
 from .whole_steps import all_whole
 
@@ -514,8 +513,12 @@ def _limit_behind(project: Any, inside: str, name: str
             limit = record.aliases.get(limit, limit)
             if limit not in project:
                 return limit, None, f'{limit} is not in the project', rule
-            band = (float(step['params'].get(key) or 0.0) for key in ('low', 'high'))
-            return limit, _limit_of(project, limit, *band)[0], '', rule
+            low, high = (float(step['params'].get(key) or 0.0) for key in ('low', 'high'))
+            try:
+                held = _limit_of(project, limit, low, high, bool(step['params'].get(HOLD.name)))
+            except ProtocolError as why:        # what cannot be compared stops no edit
+                return limit, None, str(why).rstrip('.'), rule
+            return limit, held[0], '', rule
         if step['operation'] == DERIVE and not step.get('by_hand'):
             return *_limit_derived(project, record, step), rule
         wanted |= {each['name'] for each in step['reads']}
@@ -546,6 +549,11 @@ def _limit_derived(project: Any, record: Any, step: Mapping[str, Any]
     settings |= {key: held for key, held in (
         ('weight', _typed(params['weights'], 'Weight')),
         ('adder_db', _typed(params['adders'], 'Uncertainty', 'dB'))) if held}
+    # the band the step was asked for: a profile is not held to lines nobody asked it to cover
+    full, _found = filled_band(project, params, list(reads))
+    settings['band'] = full
+    if any(entry.get(TO_ENDS) for entry in step.get('quality') or ()):
+        settings['to_ends'] = True
     given = [(each, k) for each, held in chosen_sources(project, params) for k in held]
     limit = project.source_limit(given, **settings)
     if lowered:
@@ -711,6 +719,15 @@ def against_limit(project: Any, inside: str, name: str) -> tuple[list[SpecifyFin
     return found, said
 
 
+def tolerance_past_data(project: Any, inside: str, name: str) -> list[str]:
+    """What the alarm and the abort of a specification assume where its level was held flat past
+    the limit the derivation `inside` shaped it over; [] where it was not."""
+    step = _fitted_at(project, inside, name) if inside else None
+    held = next((entry[ENDS_HELD] for entry in (step or {}).get('quality', ())
+                 if entry.get(ENDS_HELD)), None)
+    return [assumed_past(held, project[name].abscissa)] if held else []
+
+
 def under_limit(project: Any, inside: str, name: str) -> list[SpecifyFinding]:
     """The findings of `against_limit` alone."""
     return against_limit(project, inside, name)[0]
@@ -795,10 +812,11 @@ def steep(name: str, spec: Any, steepest: float, edges: Sequence[tuple[float, fl
 
 @contextmanager
 def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
-              decibels: float = 0.0) -> Iterator[None]:
+              decibels: float = 0.0, sines: str = '') -> Iterator[None]:
     """Run an edit in place of `params['specification']` as a step of the derivation its
     `derivation` param names, saying what it did to the levels; with none named, just run it. A
-    step that lowers by `decibels` as a margin is held to `below_zero`."""
+    step that lowers by `decibels` as a margin is held to `below_zero`. `sines` is a sine
+    specification the edit changes with it."""
     from .ops_specify_tailor import keeps_notches  # it reads this module
 
     name = params['specification']
@@ -810,11 +828,21 @@ def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
         return
     before = project[name]
     lowered = below_zero(project, params, [name], decibels)
-    with step_of(project, op_id, params, stage, {'specification': [name]}) as step:
+    with step_of(project, op_id, params, stage,
+                 {'specification': [name], **({'sines': [sines]} if sines else {})}) as step:
         yield
         step.produced.append(name)
+        if sines:
+            from .ops_specify_tones import tones_banded
+
+            step.produced.append(sines)
+            step.of |= {name: [name], sines: [sines]}
+            step.quality.append({'record': name, 'mixed_levels': tones_banded(
+                project, name, {**params, 'sines': sines})})
         step.note = f'{name}: {_change(before, project[name])}.'
         found, stands = against_limit(project, params['derivation'], name)
+        if op_id == 'project.set_tolerance':
+            stands += tolerance_past_data(project, params['derivation'], name)
         step.quality.append({'record': name, 'notes': [step.note, *stands]})
         fitted = _fitted_at(project, params['derivation'], name)
         wanted = STEEPEST_DB if fitted is None else fitted['params'].get('max_slope', STEEPEST_DB)
@@ -1276,12 +1304,14 @@ def kept_at(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None
     return rows[:enough]
 
 
-def _binding(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None
-             ) -> shape_advice.Binding:
-    """What keeps a profile from the overshoot wanted, and what to do about that."""
+def _binding(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None,
+             most_overshoot: float = MOST_OVERSHOOT_DB) -> shape_advice.Binding:
+    """What keeps a profile from the overshoot wanted, and what to do about that; more overshoot is
+    advised up to `most_overshoot`."""
     return shape_advice.binding(limit, params['shape'], params['max_breakpoints'],
                                 params['max_overshoot_db'], _slopes(params['slopes']),
-                                MOST_BREAKPOINTS, progress, band_rule=params['band_rule'])
+                                MOST_BREAKPOINTS, progress, band_rule=params['band_rule'],
+                                most_overshoot=most_overshoot)
 
 
 def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) -> Any:
@@ -1294,7 +1324,8 @@ def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) 
                 raise refused(f'no profile of {count_of(most, "breakpoint")} with these slopes '
                               f'stays within '
                               f'{MOST_OVERSHOOT_DB:g} dB of the limit. '
-                              + _binding(limit, params, progress).words)
+                              # none holds the most a form takes, so more of it is no way out
+                              + _binding(limit, params, progress, most_overshoot=0.0).words)
             return fit
         trade = breakpoint_trade(limit, wanted, most, progress, band_rule=params['band_rule'])
         return trade.chosen or trade.rows[-1].fit
@@ -1427,6 +1458,9 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
         found.append(_over_wanted(limit, fit, strip, name, wanted, most, params['band_rule'],
                                   _binding(limit, params, bar.within)))
     rows = [v.row('Breakpoints', f'{fit.breakpoints} of {most} allowed', None, 'info'),
+            *([v.row('Overall rms', float(specification_rms(spec, 0)),
+                     unit_text(limit.fieldset.dim.removesuffix('**2/frequency')), 'info')]
+              if limit.kind == 'psd' else []),
             v.row('Most over the limit', float(fit.overshoot_db), 'dB',
                   'warn' if over else 'pass'),
             v.row('Area added', float(fit.added_db), 'dB', 'info'),
@@ -1443,9 +1477,6 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     rows.append(v.row('Steepest slope', steepest, 'dB/octave', 'warn' if slopes else 'pass'))
     with core_refusals():
         draft = SpecificationDraft.from_specification(spec)
-    if limit.kind == 'psd':
-        rows.insert(1, v.row('Overall rms', sig(draft.reading(0).rms), unit_text(draft.dims[0]),
-                             'info'))
     said = f'{count_of(fit.breakpoints, "breakpoint")} over {name}, at most {fit.overshoot_db:.2f} dB over it'
     title = after(name, 'Profile')
     how = fitting_said(limit, params['band_rule'],
@@ -1489,11 +1520,19 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     views += [v.table(f'Over by more than {strip.amount_db:g} dB', ('Hz', 'Most over [dB]', 'At [Hz]'),
                       [[f'{low_to_high(low, high):.4g}', f'{most:.2f}', f'{at:.4g}']
                        for low, high, most, at in ranges]),
+              _points_table(spec.abscissa, levels, limit.fieldset.dim),
               *([trade.slopes()] if params['shape'] == 'plateau' else []), trade.table(),
               v.reading('Shaped Profile', rows)]
-    shown = breakpoint_table(title, draft)
-    views.insert(3, v.table(shown['title'], shown['columns'], shown['rows']))
     return views
+
+
+def _points_table(f: np.ndarray, levels: np.ndarray, dim: str) -> dict[str, Any]:
+    """The breakpoints of a profile, what a person writes in a test procedure."""
+    slopes = [f'{0.0 if abs(each) < 5e-3 else each:.2f}' for each in segment_slopes(f, levels)]
+    return v.table('Breakpoints of the profile', ('Frequency [Hz]', f'Level [{unit_text(dim)}]',
+                                   'Slope to the next [dB/octave]'),
+                   [[f'{at:.4g}', f'{level:.4g}', slope]
+                    for at, level, slope in zip(f, levels, [*slopes, ''], strict=True)])
 
 
 def needs_count() -> Exception:
@@ -1597,7 +1636,6 @@ class Trade:
     def __init__(self, limit: FieldLimit, params: Mapping[str, Any], at: _ReadAt, fit: Any = None,
                  progress: Any = None) -> None:
         self.limit, self.at, self.b, self.q = limit, at, at.b, at.q
-        self.chosen = fit is not None
         self.shape, self.wanted = params.get('shape') or '', params['max_overshoot_db']
         self.none: str | None = damage_refusal(limit) or (
             'state a fatigue exponent and a Q to have it' if at.b is None or at.q is None else None)
@@ -1660,17 +1698,18 @@ class Trade:
         return '. '.join(said)
 
     def table(self) -> dict[str, Any]:
-        """A row a count; once a count is chosen, a row for each profile there is to have, at the
-        fewest that give it."""
-        return v.table(f'Breakpoints against what they add, {SHAPED_AS[self.shape]}'
-                       + (', each profile once' if self.chosen else ''),
+        """A row a count, or a range of counts that are given the same profile."""
+        rows: list[tuple[int, int, list[str]]] = []
+        for k, (count, fit) in enumerate(self.rows):
+            costs = [f'{fit.breakpoints}', *self.costs(k)]
+            if rows and rows[-1][2] == costs:
+                rows[-1] = (rows[-1][0], count, costs)
+            else:
+                rows.append((count, count, costs))
+        return v.table(f'Breakpoints against what they add, {SHAPED_AS[self.shape]}',
                        ('Breakpoints allowed', 'Used', *self.columns),
-                       [[f'{count}', f'{fit.breakpoints}', *self.costs(k)]
-                        for k, (count, fit) in enumerate(self.rows)
-                        if not self.chosen or not k or self._told(k) != self._told(k - 1)])
-
-    def _told(self, k: int) -> list[str]:
-        return [f'{self.rows[k][1].breakpoints}', *self.costs(k)]
+                       [[f'{low}' if low == high else f'{low} to {high}', *costs]
+                        for low, high, costs in rows])
 
     def slopes(self) -> dict[str, Any]:
         """The profile held to the slopes given beside straight lines of any slope with the same
