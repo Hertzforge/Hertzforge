@@ -759,12 +759,18 @@ class ArticleModel:
         about = np.arange(-(step // 2), step // 2 + 1)
         weight = np.where(2 * np.abs(about) == step, 0.5, 1.0)
         taken = lines[:, None] * step + about - lo
-        inside = (taken >= 0) & (taken < hi - lo)
-        taken = np.where(inside, taken, 0)
-        covered = np.all(inside & may[taken], axis=1)
+        # at an end of the band, as many lines as there are on both sides
+        first, end = (int(k) for k in self.header['validity']['band'])
+        center = lines * step
+        reach = np.minimum(center - first, end - 1 - center)
+        used = np.abs(about) <= np.maximum(reach, 0)[:, None]
+        weights = np.where(used, weight, 0.0)
+        weights /= weights.sum(axis=1, keepdims=True)
+        taken = np.where(used, taken, 0)
+        covered = (reach >= 0) & np.all(~used | may[np.clip(taken, 0, hi - lo - 1)], axis=1)
 
         def average(values: np.ndarray) -> np.ndarray:
-            return np.tensordot(values[taken[covered]], weight, axes=(1, 0))
+            return np.einsum('lk,lk...->l...', weights[covered], values[taken[covered]])
 
         power = _powers(formed.directions, held.drive)
         floor = float(self.levels[level]['random'].get('direction_floor', 0.0))

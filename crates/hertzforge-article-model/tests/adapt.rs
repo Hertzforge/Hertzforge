@@ -251,13 +251,39 @@ fn a_band_the_model_does_not_cover_is_refused_by_name() {
         assert!(!one.measured[last] && one.coherence.unwrap()[last].is_nan());
         let e = a.whole(&m).unwrap_err();
         assert_eq!(e.name(), "model_incomplete_lines");
-        assert!(e.to_string().contains("100.0 to 900.0 Hz"), "{e}");
-        assert!(!e.to_string().contains("past the ends"), "{e}");
+        let first = 900.0 + df;
+        let words = e.to_string();
+        assert!(
+            words.contains(&format!(": from {first} to 1000 Hz.")),
+            "{e}"
+        );
+        assert!(
+            words.contains("measured from 100 to 900 Hz: give the test"),
+            "{e}"
+        );
     }
-    // The model's own band on wider lines: the ends are what is missing, and are named.
-    let a = m.adapted(WantedLevel::Highest, grid(4.0, 100.0, 900.0));
-    let e = a.unwrap().whole(&m).unwrap_err().to_string();
-    assert!(e.contains("none past the ends of its band"), "{e}");
+    // The model's own band on wider lines: its end lines are the model's own.
+    for df in [4.0, 10.0, 20.0] {
+        let g = grid(df, 100.0, 900.0);
+        let a = m.adapted(WantedLevel::Highest, g).unwrap().whole(&m);
+        let a = a.unwrap_or_else(|e| panic!("{df}: {e}"));
+        let own = m.response(a.level).unwrap().frf;
+        for (line, at) in [(0, 0), (a.covered.len() - 1, own.lines() - 1)] {
+            assert!((a.frf.get(line, 0, 0) - own.get(at, 0, 0)).norm() < 1e-9);
+            assert!(a.measured(line));
+        }
+    }
+    // One line too many at each end: the two are named, and no band is said twice.
+    let e = m
+        .adapted(WantedLevel::Highest, grid(4.0, 96.0, 904.0))
+        .unwrap()
+        .whole(&m)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("on 2 of the test's 203 lines: at 96 Hz and at 904 Hz."),
+        "{e}"
+    );
     // None of it.
     for df in [2.0, 0.5, 4.0, 3000.0] {
         let e = m

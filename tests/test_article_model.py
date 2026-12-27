@@ -796,19 +796,18 @@ def test_a_coarser_grid_averages_the_model_lines(step, level):
     played = np.einsum('ldj,lj,lej->lde', v, p, v.conj())
     for k, f in enumerate(on.frequency):
         away = np.abs(model.frequency - f)
-        near = away <= 4.0 * step
+        # at an end of the band, as many lines as there are on both sides
+        ends = min(f - model.frequency[0], model.frequency[-1] - f)
+        near = away <= min(4.0 * step, ends)
         weight = np.where(np.isclose(away, 4.0 * step), 0.5, 1.0)[near, None, None]
-        assert on.covered[k] == (weight.sum() == step)
-        if on.covered[k]:
-            want = ((weight * (formed.frf @ played)[near]).sum(0)
-                    @ np.linalg.inv((weight * played[near]).sum(0)))
-            assert np.allclose(on.frf[k], want, rtol=1e-9)
-        else:
-            assert np.isnan(on.frf[k]).all() and np.isnan(on.coherence[k]).all()
+        assert on.covered[k]
+        want = ((weight * (formed.frf @ played)[near]).sum(0)
+                @ np.linalg.inv((weight * played[near]).sum(0)))
+        assert np.allclose(on.frf[k], want, rtol=1e-9)
     assert on.covered.sum() >= 5
     if level == 0:
         # plain H1 of the averaged matrices, where every direction was measured
-        k = int(np.flatnonzero(on.covered)[0])
+        k = int(np.flatnonzero(on.covered)[1])
         near = np.abs(model.frequency - on.frequency[k]) <= 4.0 * step
         weight = np.where(np.isclose(np.abs(model.frequency - on.frequency[k]), 4.0 * step),
                           0.5, 1.0)[near, None, None]
@@ -825,7 +824,10 @@ def test_the_models_own_grid_is_read_as_it_is_and_a_finer_one_is_refused():
     on, formed = model.on_grid(2, df * (1 + 1e-12)), model.response(2)
     assert np.array_equal(on.covered, formed.complete & model.usable)
     assert np.array_equal(on.frf[on.covered], formed.frf[on.covered])
-    assert not model.on_grid(2, df * 2).covered.all()
+    coarse = model.on_grid(2, df * 2)
+    assert not coarse.covered.all()
+    assert np.isnan(coarse.frf[~coarse.covered]).all()
+    assert np.isnan(coarse.coherence[~coarse.covered]).all()
     for wanted in (df / 2, df * 1.5, 0.0, -df, float('nan')):
         with pytest.raises(ValueError, match='not a whole multiple'):
             model.on_grid(2, wanted)

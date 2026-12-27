@@ -634,7 +634,10 @@ multiple.
 
 On a coarser grid, each new line at `f'` takes the model's lines within `m df_hz / 2` of `f'`, with
 weight 1, or 1/2 for a line exactly at that distance (there are two of these when `m` is even).
-It is covered only when all of them are in `validity.band` and complete at the level. With
+Near an end of `validity.band` it takes only as many lines as there are in the band on both sides
+alike, and at the end line itself the model's own line there, so a test on the model's own band is
+covered to both ends. It is covered only when its frequency is in `validity.band` and all the lines
+it takes are complete at the level. With
 `p_j` and `v_j` the line's directions and powers, `p_max` the largest power and `a` the level's
 `direction_floor`:
 
