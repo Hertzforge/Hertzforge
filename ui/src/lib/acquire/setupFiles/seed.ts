@@ -357,7 +357,8 @@ export function vetSeed(
 	return {
 		refused: null,
 		changes: all.map((each) => each.line),
-		said: said.map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
+		// how long the test lasts stands above the list (`time`) and is not said in it again
+		said: said.filter((each) => !TIME.test(each.path)).map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
 		unsaid: unsaid.map((each) => each.line),
 		// what the draft had and the seed's own kind of test has no use for is among the changes, taken out
 		lost: held.filter((d) => d.from !== undefined && put.some((p) => of(p)(d))).map((d) => lostWords(d, merged)),

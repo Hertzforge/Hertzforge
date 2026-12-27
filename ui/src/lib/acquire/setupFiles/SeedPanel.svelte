@@ -115,13 +115,13 @@
 			<ul class="heed" data-testid="setup-seed-heed">{#each vetting.heed as line, i (i)}<li><strong>Note:</strong> {line}</li>{/each}</ul>
 		{/if}
 		{@render mapped(seed.answer)}
-		{#if vetting.changes.length}
+		{#if vetting.said.length || vetting.unsaid.length}
 			<p>What changes in the draft:</p>
 			<ul data-testid="setup-seed-changes">
 				{#each vetting.said as each, i (i)}<li><strong>{each.label}</strong>: {@render lines(each.lines)}</li>{/each}
 				{#each vetting.unsaid as line, i (i)}<li><CellText text={line} /></li>{/each}
 			</ul>
-		{:else}
+		{:else if !vetting.changes.length}
 			<p>The draft already holds what it gives.</p>
 		{/if}
 		{#if vetting.lost.length}

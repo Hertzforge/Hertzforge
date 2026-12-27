@@ -29,6 +29,8 @@
 		/** Table cell: the label is for assistive technology only, and findings show as a mark. */
 		compact?: boolean;
 		testid?: string;
+		/** The digits a number that arithmetic left long is written to, where not `shownNumber`'s own; the number held is kept whole. */
+		digits?: number;
 		/** Value to put back when an Off switch is turned on again. */
 		fallback?: number;
 		onchange?: (value: V) => void;
@@ -50,6 +52,7 @@
 		disabled = false,
 		compact = false,
 		testid,
+		digits,
 		fallback,
 		onchange
 	}: Props = $props();
@@ -63,9 +66,9 @@
 	const unitShown = $derived(entry?.unit ?? unit);
 	const scale = $derived(entry?.toWire ?? 1);
 	const held = $derived(typeof value === 'number' && Number.isFinite(value) ? value / scale : null);
-	const text = $derived(draft ?? (held === null ? '' : shownNumber(held)));
+	const text = $derived(draft ?? (held === null ? '' : shownNumber(held, digits)));
 	/** The characters the box has room for: the number held, whole. What is being typed does not move the box. */
-	const chars = $derived(Math.min(12, held === null ? 0 : shownNumber(held).length));
+	const chars = $derived(Math.min(12, held === null ? 0 : shownNumber(held, digits).length));
 	/** The whole number, where the box writes it shorter. */
 	const whole = $derived(draft === null && held !== null && text !== String(held) ? `${label}: ${held}${unitShown ? ` ${unitShown}` : ''}` : undefined);
 	const invalid = $derived(errors.length > 0);

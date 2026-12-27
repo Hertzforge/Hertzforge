@@ -131,7 +131,7 @@
 						</td>
 						<td class="num">
 							{#if b.kind === 'psd'}
-								<NumberField id="bp-{i}-v" label="Row {i + 1} PSD" compact {unit} bind:value={b.psd_g2_hz} errors={at(E, key(i, 'value'))} disabled={locked} testid="bp-{i}-value" />
+								<NumberField id="bp-{i}-v" label="Row {i + 1} PSD" compact digits={4} {unit} bind:value={b.psd_g2_hz} errors={at(E, key(i, 'value'))} disabled={locked} testid="bp-{i}-value" />
 							{:else}
 								<NumberField id="bp-{i}-v" label="Row {i + 1} slope" compact unit="dB/oct" bind:value={b.slope_db_oct} errors={at(E, key(i, 'value'))} disabled={locked} testid="bp-{i}-value" />
 							{/if}

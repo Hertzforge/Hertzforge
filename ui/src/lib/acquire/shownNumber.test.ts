@@ -8,6 +8,8 @@ describe('a number in a setup box', () => {
 		expect(shownNumber(2047.99999992807)).toBe('2048');
 		expect(shownNumber(0.0123456789012)).toBe('0.0123457');
 		expect(shownNumber(1234567.123456789)).toBe('1234567');
+		// a level is read to four digits, its whole part kept
+		expect([shownNumber(0.017260212345, 4), shownNumber(12345.678901, 4), shownNumber(0.0172602, 4)]).toEqual(['0.01726', '12346', '0.0172602']);
 	});
 	it('is written whole where a person typed it', () => {
 		for (const v of [0, -3, 0.00012345, 12345.678, 51200, 123456789012]) expect(shownNumber(v)).toBe(String(v));

@@ -49,8 +49,8 @@ export function noteTyped(v: number, as: number = v): void {
 	}
 }
 
-/** `v` as its box shows it. */
-export function shownNumber(v: number): string {
+/** `v` as its box shows it, one that arithmetic left long to `kept` digits: a level is read to 4, a frequency or a rate to more. */
+export function shownNumber(v: number, kept = KEPT): string {
 	if (!Number.isFinite(v)) return '';
 	const whole = String(v);
 	const own = typed.get(whole);
@@ -60,7 +60,7 @@ export function shownNumber(v: number): string {
 	const near = String(Number(v.toPrecision(10)));
 	if (digitsOf(near) <= TYPED) return near;
 	const before = Math.max(0, Math.floor(Math.log10(Math.abs(v))) + 1);
-	return String(Number(v.toPrecision(Math.max(KEPT, before))));
+	return String(Number(v.toPrecision(Math.max(kept, before))));
 }
 
 /** Whether two rates or frequencies are the same: to a part in a million, closer than any clock holds one. */

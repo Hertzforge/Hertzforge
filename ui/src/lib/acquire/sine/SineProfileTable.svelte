@@ -82,7 +82,7 @@
 						<NumberField id="{testid}-{i}-f" label="Row {i + 1}, frequency" compact step={10} min={0} value={row.freq_hz} onchange={(v) => (row.freq_hz = v ?? NaN)} errors={errs(`${prefix}.${i}.freq_hz`)} disabled={locked} testid="{testid}-{i}-freq_hz" />
 					</td>
 					<td class="num">
-						<NumberField id="{testid}-{i}-v" label="Row {i + 1}, {valueWord.toLowerCase()}" compact step={row.quantity === 'disp_pp_in' ? 0.001 : 0.1} min={0} value={row.value} onchange={(v) => (row.value = v ?? NaN)} errors={errs(`${prefix}.${i}.value`)} disabled={locked} testid="{testid}-{i}-value" />
+						<NumberField id="{testid}-{i}-v" label="Row {i + 1}, {valueWord.toLowerCase()}" compact digits={4} step={row.quantity === 'disp_pp_in' ? 0.001 : 0.1} min={0} value={row.value} onchange={(v) => (row.value = v ?? NaN)} errors={errs(`${prefix}.${i}.value`)} disabled={locked} testid="{testid}-{i}-value" />
 					</td>
 					<td>
 						<select class="field qty" aria-label="Row {i + 1}, quantity" title={choices(row.quantity).find((q) => q.id === row.quantity)?.label} bind:value={row.quantity} disabled={locked} data-testid="{testid}-{i}-quantity">
