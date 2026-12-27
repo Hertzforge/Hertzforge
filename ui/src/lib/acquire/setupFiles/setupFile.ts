@@ -119,6 +119,8 @@ export interface TestSetupObject {
 	title: string;
 	notes: string;
 	origin: SetupOrigin;
+	/** What the reference its configuration gives by SHA-256 is called; left out where it is not known. */
+	reference_name?: string;
 }
 
 export interface SavedSetupEntry {

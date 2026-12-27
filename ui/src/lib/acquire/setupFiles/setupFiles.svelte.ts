@@ -241,7 +241,8 @@ export class SetupFiles {
 			table: this.host.table(),
 			title: this.host.title(),
 			notes: this.saveNotes,
-			origin: this.origin.recorded
+			origin: this.origin.recorded,
+			...(this.host.referenceName?.() ? { reference_name: this.host.referenceName() } : {})
 		};
 		this.busy = 'Saving the setup';
 		try {
@@ -590,6 +591,7 @@ export class SetupFiles {
 		this.pending = null;
 		const was = this.host.key();
 		this.host.fill(p.setup.config, p.setup.table?.rows);
+		if (p.setup.reference_name) this.host.nameReference?.(p.setup.reference_name);
 		this.cameFrom(p.origin);
 		this.note = { tone: 'info', text: `"${p.name}" is in the draft${sameKey(was, this.host.key()) ? ', which already held an identical setup' : ''}.`, filledOver: this.runNow };
 		return true;

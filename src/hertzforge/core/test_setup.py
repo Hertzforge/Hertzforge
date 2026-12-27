@@ -131,6 +131,9 @@ class TestSetup:
         The operator's notes on it.
     origin : mapping, optional
         Where it came from (`origin`); typed when not given.
+    reference_name : str, optional
+        What the reference its configuration gives by SHA-256 is called.
+        Empty when it was not recorded.
     """
 
     #: not a test class, whatever its name says
@@ -138,7 +141,7 @@ class TestSetup:
 
     def __init__(self, module: str, config: Mapping[str, Any], protocol: str = PROTOCOL,
                  table: Mapping[str, Any] | None = None, title: str = '', notes: str = '',
-                 origin: Mapping[str, Any] | None = None) -> None:
+                 origin: Mapping[str, Any] | None = None, reference_name: str = '') -> None:
         if module not in MODULES:
             raise ValueError(f'a setup is for one of {", ".join(MODULES)}, not {module!r}')
         if not isinstance(config, Mapping):
@@ -149,6 +152,7 @@ class TestSetup:
         self.table: dict[str, Any] = copy.deepcopy(dict(table or {}))
         self.title: str = str(title or '')
         self.notes: str = str(notes or '')
+        self.reference_name: str = str(reference_name or '')
         held = dict(origin) if origin is not None else {'kind': 'typed'}
         kind = held.pop('kind', None)
         self.origin: dict[str, Any] = _checked(str(kind), **held)
@@ -207,14 +211,16 @@ class TestSetup:
         """The setup as the analysis service carries it (`project.open_setup`)."""
         return {'module': self.module, 'protocol': self.protocol,
                 'config': copy.deepcopy(self.config), 'table': copy.deepcopy(self.table),
-                'title': self.title, 'notes': self.notes, 'origin': dict(self.origin)}
+                'title': self.title, 'notes': self.notes, 'origin': dict(self.origin),
+                **({'reference_name': self.reference_name} if self.reference_name else {})}
 
     @classmethod
     def from_dict(cls, held: Mapping[str, Any]) -> TestSetup:
         """A setup from what `as_dict` gives (or the shell sends)."""
         return cls(held['module'], held['config'], protocol=held.get('protocol', PROTOCOL),
                    table=held.get('table'), title=held.get('title', ''),
-                   notes=held.get('notes', ''), origin=held.get('origin'))
+                   notes=held.get('notes', ''), origin=held.get('origin'),
+                   reference_name=held.get('reference_name', ''))
 
     def describe(self) -> str:
         """A few words on the setup: its module and where it came from.

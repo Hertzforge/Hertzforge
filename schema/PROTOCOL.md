@@ -1247,7 +1247,9 @@ record's `name`) or `seed` (with the analysis object's name as `object`, its SHA
 (`{"state","words"}`, what the specification it was seeded from is; `project.setups` and
 `project.open_setup` answer what it is now, from the `object` and `checksum` kept beside it),
 `edited` (true when the setup was changed after the seed was taken) and `made_controls` (the
-channels a seed's channel table made controls). `project.setups` lists the saved setups (`name`,
+channels a seed's channel table made controls). A setup may also carry `reference_name`, a string:
+what the stored reference its `config` gives by SHA-256 is called, left out where it is not known
+(TWR writes it). `project.setups` lists the saved setups (`name`,
 `module`, `title`, `protocol`, `origin`, `holds`) and the project's run records (`name`,
 `module`, `title`, `run_uid`, `run_id`, `outcome`, `source`, `has_config`, `holds`), and answers
 empty lists while no project is open. `project.save_setup` adds one under `name`; a name the

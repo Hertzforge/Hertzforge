@@ -698,7 +698,7 @@ export class TwrStore {
 	adoptServed(): boolean {
 		const c = this.served?.config;
 		if (!c || this.locked) return false;
-		this.setup = fromTwrConfig(c, this.setup.facts);
+		this.setup = fromTwrConfig(c, this.setup.facts, this.setup.reference);
 		return true;
 	}
 

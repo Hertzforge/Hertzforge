@@ -21,6 +21,7 @@ import { SineStore } from '../sine/sineStore.svelte';
 import { MixedStore } from '../mixed/mixedStore.svelte';
 import { ShockStore } from '../shock/shockStore.svelte';
 import { SrsStore } from '../srs/srsStore.svelte';
+import { twrReferenceName } from '../twr/twrSetup';
 import { TwrStore } from '../twr/twrStore.svelte';
 import { ExplorerStore } from '../explorer/explorerStore.svelte';
 import { RecorderStore } from '../recorder/recorderStore.svelte';
@@ -192,6 +193,33 @@ describe('the shared setup bar on every test', () => {
 			acq.rows = rows;
 		}
 		expect(onlyChecks(asked)).toEqual([]);
+	});
+
+	it('keeps what a TWR reference is called through save and reopen, and names none for a setup that kept none', async () => {
+		const { app, analysis, bar } = await shell();
+		const files = bar('twr');
+		const text = Array.from({ length: 512 }, (_, i) => `${i / 2048},${Math.sin(i / 5)}`).join('\n');
+		expect(await app.twr.importReference({ text }, { name: 'Truck Ride', units: 'g' })).toBe(true);
+		files.saveName = 'Ride';
+		expect(await files.save()).toBe(true);
+		expect(analysis.setups.get('Ride')!.reference_name).toBe('Truck Ride');
+		expect(JSON.stringify(analysis.setups.get('Ride')!.config)).not.toContain('Truck Ride');
+
+		// a new shell: nothing but the file knows the name
+		app.twr.setup = { ...app.twr.setup, reference: { sha256: '', path: null }, facts: null };
+		expect((await files.openSaved('Ride')) || files.confirm()).toBe(true);
+		expect(app.twr.setup.facts).toBeNull();
+		expect(twrReferenceName(app.twr.setup)).toBe('Truck Ride');
+		// saved again before anything is read, it still has the name; another reference does not take it
+		files.saveName = 'Again';
+		await files.save();
+		expect(analysis.setups.get('Again')!.reference_name).toBe('Truck Ride');
+
+		const old = structuredClone(analysis.setups.get('Ride')!);
+		delete old.reference_name;
+		analysis.setups.set('Old', old);
+		expect((await files.openSaved('Old')) || files.confirm()).toBe(true);
+		expect(twrReferenceName(app.twr.setup)).toBe('');
 	});
 
 	it('opens the setup of each golden run only after naming every difference the draft cannot hold', async () => {
