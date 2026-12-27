@@ -18,8 +18,10 @@ from . import component_configuration as cc
 from . import component_map as cm
 from . import derivation as dv
 from . import expansion_allowance as ea
+from . import single_axis as sa
 from .component import NOT_STATED, STOOD, Component
-from .component_environment import mapped_sources
+from .component_environment import TAKING, axes_of, mapped_sources
+from .component_test import comparisons
 from .data import HARDWARE, SIM, parse_dof
 from .derivation import DerivationRecord
 from .derivation_inputs import read_from
@@ -35,14 +37,16 @@ def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification
     Each has `derivation` ('' for the record itself), `environment` and `event` (the system's),
     `component`, `records` (each field record with its `name`, `sha256`, `label`, which says whether it
     is simulated, and what `stood` in the component's place), `maps` (`_of_map`), and `allowances`
-    (each with its `bands`, `basis` and `by`, who chose it).
+    (each with its `bands`, `basis` and `by`, who chose it). One of a test along one axis has `axis` too
+    (`_axis`).
     """
     names, _through = ea.maps_behind(objects, record)
     allowances = _allowances(record, specification)
     if names:
         span = ea.span_of(objects.get(specification))
         return [{'derivation': '', **_field(objects, record, specification),
-                 'maps': [_of_map(objects, name, span) for name in names], 'allowances': allowances}]
+                 'maps': [_of_map(objects, name, span) for name in names], 'allowances': allowances,
+                 **_axis(objects, record, specification)}]
     out: list[dict[str, Any]] = []
     seen = _seen | {id(record)}
     for read in {(each.derivation, each.made): each
@@ -64,6 +68,31 @@ def _allowances(record: DerivationRecord, specification: str) -> list[dict[str, 
              'basis': str(steps[k]['params'].get('basis') or ''),
              'by': dict(steps[k]['chosen'].get('allowance') or {'by': 'person'})}
             for k in sorted(dv._rests_on(steps, specification)) if steps[k]['operation'] == ea.ADDS]
+
+
+def _axis(objects: Mapping[str, Any], record: DerivationRecord, specification: str) -> dict[str, Any]:
+    """`axis` of a specification for a test along one axis: the `axis`, each way it was `taken` with the
+    `control` that matches it, `cross_axis` (`limited` or `free`), the environments of the other axes of
+    the same component in `beside`, what is `known` of testing one at a time from simulation, for random
+    vibration alone, and the response of the component to the tests where it was `compared`. Empty for
+    any other."""
+    called = record.aliases.get(record.environment, record.environment)
+    rests = getattr(objects.get(called), 'rests_on', None) or {}
+    if 'axis' not in rests:
+        return {}
+    steps, held = record.steps, rests['axis']
+    entries = [entry for k in sorted(dv._rests_on(steps, specification)) if steps[k]['operation'] == TAKING
+               for entry in steps[k].get('quality', ())]
+    taken = {(entry['way'], entry['control_strategy']): None for entry in entries
+             if entry.get('way') and entry.get('control_strategy')}
+    kinds = {found['kind'] for entry in entries for found in entry.get('findings') or ()}
+    return {'axis': {
+        'axis': held['axis'], 'taken': [{'way': way, 'control': control} for way, control in taken],
+        'cross_axis': held.get('cross_axis', '') if 'cross_axis_of_test' in kinds else '',
+        'beside': {axis: name for axis, name in sorted(axes_of(objects, rests['environment']).items())
+                   if axis != held['axis']},
+        'known': sa.STANDING if 'axes_run_apart' in kinds else '',
+        'compared': comparisons(objects, record)}}
 
 
 def _field(objects: Mapping[str, Any], record: DerivationRecord, specification: str) -> dict[str, Any]:

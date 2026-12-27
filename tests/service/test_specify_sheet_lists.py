@@ -15,9 +15,17 @@ from hertzforge.report import sheet_lists, system_lines
 
 from .specify_states import ask, done, state
 from .test_specify_allowance import along, checked, looks
+from .test_specify_component_test import axes, compared
 from .test_specify_mimo import GAUGES
 from .test_specify_modal_map import made
-from .test_specify_single_axis import _flown, flown, still_open  # noqa: F401  (fixtures)
+from .test_specify_single_axis import (  # noqa: F401  (two fixtures)
+    _flown,
+    derivation,
+    flown,
+    single,
+    still_open,
+    taken,
+)
 
 BIAS = 'The error of a map is a bias of one structure'
 UNCHECKED = 'No lab test checked the map at the component'
@@ -68,8 +76,9 @@ def test_the_sentence_of_an_open_look_is_on_the_sheet_and_the_signature_is_under
     assert len(lines) == len(set(lines)) and 'Accepted' not in line_with(lines, BIAS)
     # the one page says how many there are and that they are signed for, and is signed after them
     blocks = told.sheet_report(p, name).blocks
-    assert f'| Assumptions | {len(lines)}, on the page after, which the signature covers |' in \
-        blocks[0]['text']
+    of_axis = listed(p, name, system_lines.OF_AXIS)
+    assert (f'| Assumptions | {len(lines) + len(of_axis) - 1} and 1 known difference, on the page after, '
+            'which the signature covers |') in blocks[0]['text']
     assert [bool(each.get('sign')) for each in blocks] == [False] * (len(blocks) - 1) + [True]
     assert blocks[-1]['new_page'] and BIAS in blocks[-1]['text']
 
@@ -89,10 +98,12 @@ def test_a_sentence_of_several_records_is_one_line_that_counts_them(limited):
     held = [each for each in p[where['derivation']].issued['assumptions']
             if each['kind'] == 'axis_way']
     assert len(held) == 2 and held[0]['sheet'] == held[1]['sheet']
-    line = line_with(listed(p, name), 'is the envelope over the interface points')
+    lines = listed(p, name, system_lines.OF_AXIS)
+    line = line_with(lines, 'is the envelope over the interface points')
     assert line.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
+    assert line_with(listed(p, name), UNCHECKED).endswith('Of 2 records: `Table`, `Run 2`.')
     # two that differ in their numbers are two lines, each with the record it is of
-    turned = [each for each in listed(p, name) if 'the three rotations carry' in each]
+    turned = [each for each in lines if 'the three rotations carry' in each]
     assert [each.rpartition(' Of ')[2] for each in turned] == ['`Table at Box`.', '`Run 2 at Box`.']
 
 
@@ -121,7 +132,7 @@ def test_the_list_is_as_it_was_issued_whatever_is_accepted_or_changed_after(limi
     before = text(p, name)
     checked(p, worst=9.0)
     p['Cruise at Box Derivation'].accept('Anything', 'B. Person', 'Later.')
-    assert listed(p, name) == [each for each in before[-1].splitlines() if each.startswith('- ')]
+    assert len(listed(p, name)) > 1 and text(p, name)[-1] == before[-1]
 
 
 def test_a_known_difference_is_said_in_words_and_comes_first():
@@ -204,16 +215,16 @@ def test_a_specification_that_rests_on_no_map_has_neither_block():
     assert not {'assumptions', 'system_data'} & set(p['Record'].issued)
     said = '\n'.join(text(p, names['spec']))
     assert sheet_lists.HEADING not in said and '| Assumptions |' not in said
-    assert system_lines.HEADING not in said
+    assert system_lines.HEADING not in said and system_lines.OF_AXIS not in said
 
 
 # ---- from system data ---------------------------------------------------------------------------
 
 
-def block_rows(p, name):
-    """The block's lines, by name."""
-    (block,) = [each for each in text(p, name) if f'### {system_lines.HEADING}\n' in each]
-    after = block.split(f'### {system_lines.HEADING}\n')[1].split('\n### ')[0]
+def block_rows(p, name, heading=system_lines.HEADING):
+    """A block's lines, by name."""
+    (block,) = [each for each in text(p, name) if f'### {heading}\n' in each]
+    after = block.split(f'### {heading}\n')[1].split('\n### ')[0]
     return dict(each.strip('| ').split(' | ', 1) for each in after.splitlines()
                 if each.startswith('| ') and not each.startswith(('| Item', '| ---')))
 
@@ -280,3 +291,60 @@ def test_each_band_says_its_route_and_the_ones_no_lab_test_covered_are_named():
     low = said((300.0, 800.0))
     assert low['Routes by band'] == 'Rigid body 300 to 800 Hz' and 'Not checked' not in low
     assert low['Made from'].endswith('(mode shapes, simulated)'), 'no modal band is used there'
+
+
+# ---- one axis at a time -------------------------------------------------------------------------
+
+
+def test_a_single_axis_sheet_names_its_axis_and_way_and_keeps_what_the_test_leaves_out_together(limited):
+    p, name, where = limited
+    record = p[where['derivation']]
+    (look,) = [each for each in still_open(p, 'Z') if each.kind == 'interface_not_rigid'][:1]
+    record.accept(look.finding, 'B. Person', 'The mount is stiff.')
+    issue(p, name, where)
+    assert block_rows(p, name, system_lines.OF_AXIS) == {
+        'Axis': 'Z', 'Taken as': 'Envelope over the interface points',
+        'Control that matches it': 'Control on the maximum of the interface points',
+        'Motion along the other axes': 'Limited to the mapped level, a ceiling the test does not enforce '
+                                       'by itself',
+        'Tests along the other axes': 'None derived beside it'}
+    lines, rest = listed(p, name, system_lines.OF_AXIS), listed(p, name)
+    # the simulated figures are always there, first, once, and said to be simulated
+    assert lines[0].startswith('- **Known difference.** In simulation, ') and '1.6 dB' in lines[0]
+    assert '1.0 dB on a box family and 1.7 dB on a frame family' in lines[0]
+    assert sum('lost about 1.6 dB' in each for each in lines) == 1
+    for words in ('three rotations carry', 'largest coherence between two', 'is not rigid',
+                  'response to the single-axis tests was not computed', 'along the other two axes is limited'):
+        assert any(words in each for each in lines) and not any(words in each for each in rest), words
+    assert 'Accepted by `B. Person`' in line_with(lines, 'The part of the interface\'s motion that is not')
+    whole = text(p, name)[-1]
+    assert whole.index(system_lines.HEADING) < whole.index(system_lines.OF_AXIS) < whole.index(BIAS)
+
+
+def test_a_way_and_a_cross_axis_somebody_chose_and_the_tests_beside_it_are_said(flown):  # noqa: F811
+    single(flown, way='average', cross_axis='free')
+    where = {'derivation': derivation(flown, 'X')}
+    first, second = taken(flown, 'X').values()
+    (limit,) = done(flown, 'combine_sources', source=first, more=second, statistic='envelope', keep=True,
+                    **where)
+    (held,) = system_data.at_issue(flown, flown[where['derivation']], limit)
+    said = dict(system_lines.axis_rows(held['axis']))
+    assert (said['Axis'], said['Taken as']) == ('X', 'Average over the interface points')
+    assert said['Control that matches it'] == 'Control on the average of the interface points'
+    assert said['Motion along the other axes'] == 'Left free, and measured'
+    assert said['Tests along the other axes'] == \
+        'Y in `Box in Life along Y`, Z in `Box in Life along Z`'
+
+
+def test_the_response_to_the_three_tests_is_said_where_it_was_compared(flown):  # noqa: F811
+    names, given = axes(flown, scale=0.1)
+    record = flown[derivation(flown, 'Y')]
+    assert system_data.at_issue(flown, record, names['Y'])[0]['axis']['compared'] == []
+    compared(flown, **given)
+    # it was compared in the derivation of X, and is the other two tests' as well
+    held = system_data.at_issue(flown, record, names['Y'])
+    (one,) = held[0]['axis']['compared']
+    assert one['points'] == ['50Z+'] and 9.0 < one['largest_db'][1] < 10.0
+    line = line_with(system_lines.axis_said(held), 'As predicted from')
+    assert 'the largest of the 3 tests gives at 50Z+ is ' in line and 'that of `Field`, by band' in line
+    assert f'{one["largest_db"][1]:+.1f} dB' in line and 'their damage, as a level' in line

@@ -18,7 +18,7 @@ largest leaves out that every mode is excited in every test, and the damage that
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -283,6 +283,27 @@ def findings(rows: Sequence[Beside], tests: Sequence[Predicted], record: str, fi
 def compared(objects: Mapping[str, Any], record: Any) -> bool:
     """Whether the response to a test this derivation made was predicted beside the field, of the test as
     it is now, in any derivation of the project."""
+    return next(iter(_comparisons(objects, record)), None) is not None
+
+
+def comparisons(objects: Mapping[str, Any], record: Any) -> list[dict[str, Any]]:
+    """What each such comparison found, the last of the same tests with the same field: its `tests` and
+    `field`, what its FRFs are `from`, the `points` compared, and the least and the most of the largest
+    test and of their damage as a level over the field, `largest_db` and `damage_db`, in any band."""
+    last = {(tuple(held['tests']), held['field']): held for step in _comparisons(objects, record)
+            for entry in step.get('quality', ()) if (held := entry.get('component_test')) and held['bands']}
+
+    def ends(held: Mapping[str, Any], key: str) -> list[float]:
+        every = [each[key] for each in held['bands']]
+        return [min(every), max(every)]
+
+    return [{'tests': list(held['tests']), 'field': held['field'], 'from': held['from'],
+             'points': list(dict.fromkeys(each['point'] for each in held['bands'])),
+             'largest_db': ends(held, 'largest_db'), 'damage_db': ends(held, 'damage_db')}
+            for held in last.values()]
+
+
+def _comparisons(objects: Mapping[str, Any], record: Any) -> Iterator[Mapping[str, Any]]:
     from .derivation import DerivationRecord
     from .environment import content_hash
 
@@ -296,9 +317,8 @@ def compared(objects: Mapping[str, Any], record: Any) -> bool:
                     name in made and name in objects and content_hash(objects[name]) == entry['sha256']
                     for entry in step['reads'] if entry['param'] in ('specification', 'more')
                     for name in [held.aliases.get(entry['name'], entry['name'])]):
-                return True
-    return False
+                yield step
 
 
-__all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'beside', 'column_of', 'compared', 'drives_of',
-           'equal_level', 'findings', 'levels_of', 'predict', 'resonances']
+__all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'beside', 'column_of', 'compared',
+           'comparisons', 'drives_of', 'equal_level', 'findings', 'levels_of', 'predict', 'resonances']

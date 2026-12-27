@@ -129,6 +129,11 @@ STANDING = ('In simulation, on two families of 24 simulated structures under ran
             'families, and dropping the rotations lost about 1.0 dB on a box family and 1.7 dB on a '
             'frame family')
 
+#: the findings that say what a test along one axis leaves out and how the axis was taken, which a
+#: specification sheet keeps together
+LEFT_OUT = ('axis_way', 'rotations_left_out', 'axes_run_apart', 'axes_not_together', 'interface_not_rigid',
+            'axis_tests_not_predicted', 'cross_axis_of_test')
+
 #: the published bound on the cross-axis motion of a single-axis random test: the largest share of
 #: the in-axis density under and over the frequency
 CROSS_REFERENCE = 'MIL-STD-810H, Method 514.8, Table 514.8-II'
@@ -663,6 +668,6 @@ def _lower(said: str) -> str:
     return said[:1].lower() + said[1:]
 
 
-__all__ = ['AXES', 'CROSS_REFERENCE', 'DEFAULT_WAY', 'RESPONSE_NEEDS', 'STANDING', 'STUDY', 'WAYS',
+__all__ = ['AXES', 'CROSS_REFERENCE', 'DEFAULT_WAY', 'LEFT_OUT', 'RESPONSE_NEEDS', 'STANDING', 'STUDY', 'WAYS',
            'Cross', 'Interface', 'LeftOut', 'Way', 'cross_axis', 'cross_finding', 'findings',
            'left_out', 'percent']

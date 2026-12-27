@@ -16,6 +16,7 @@ from . import derivation_body as body
 from .markdown import exactly
 
 HEADING = 'From System Data'
+OF_AXIS = 'Left Out by Testing One Axis at a Time'
 NOT_STATED = 'Not stated'
 #: the most names a line has; it counts the rest
 NAMED = 6
@@ -124,6 +125,55 @@ def rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
         *([('Not checked', unchecked)] if unchecked else [])]
 
 
+def axis_rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """The lines of the `axis` of an entry, by name: which it is, how it was taken and the control that
+    matches it, how the motion along the other axes is held, and the tests beside it."""
+    crossed = {'limited': 'Limited to the mapped level, a ceiling the test does not enforce by itself',
+               'free': 'Left free, and measured'}.get(held['cross_axis'])
+    beside = ', '.join(f'{axis} in {exactly(name)}' for axis, name in held['beside'].items())
+    return [
+        ('Axis', held['axis']),
+        ('Taken as', '; '.join(each['way'] for each in held['taken']) or NOT_STATED),
+        ('Control that matches it', _then(f'{each["control"][:1].upper()}{each["control"][1:]}'
+                                          for each in held['taken']) or NOT_STATED),
+        *([('Motion along the other axes', crossed)] if crossed else []),
+        ('Tests along the other axes', beside or 'None derived beside it')]
+
+
+def _over(ends: Sequence[float]) -> str:
+    return ' to '.join(dict.fromkeys(f'{each:+.1f}' for each in ends)) + ' dB'
+
+
+def _compared(each: Mapping[str, Any]) -> str:
+    """The response to the tests beside the one in service, where it was predicted."""
+    several = len(each['tests']) > 1
+    who = f'the largest of the {len(each["tests"])} tests' if several else 'the test'
+    return (f'- As predicted from {body.prose(each["from"])}, the level {who} gives at '
+            f'{few_said(map(body.prose, each["points"]), NAMED)} is {_over(each["largest_db"])} from that of '
+            f'{exactly(each["field"])}, by band, and {"their" if several else "its"} damage, as a level, '
+            f'{_over(each["damage_db"])}.')
+
+
+def axis_said(entries: Sequence[Mapping[str, Any]]) -> list[str]:
+    """What is said of each axis under its heading, before the lines the findings say; none where no
+    entry is of one axis. What is known of testing one axis at a time in simulation is always there."""
+    held = [each['axis'] for each in entries if each.get('axis')]
+    out: list[str] = []
+    for each in held:
+        out += [*_table(axis_rows(each)), *map(_compared, each['compared'])]
+    return out + [f'- **Known difference.** {body.prose(each)}.' for each in known(entries)]
+
+
+def known(entries: Iterable[Mapping[str, Any]]) -> list[str]:
+    """What is known of testing one axis at a time from simulation, once."""
+    return list(dict.fromkeys(said for each in entries if (said := (each.get('axis') or {}).get('known'))))
+
+
+def _table(lines: Iterable[tuple[str, str]]) -> list[str]:
+    return ['| Item | As recorded |', '| --- | --- |',
+            *(f'| {name} | {line.replace("|", "\\|")} |' for name, line in lines), '']
+
+
 def text(entries: Sequence[Mapping[str, Any]]) -> list[str]:
     """The block's lines of text under its heading, a table for each entry; none where there is none."""
     out: list[str] = []
@@ -131,9 +181,8 @@ def text(entries: Sequence[Mapping[str, Any]]) -> list[str]:
         if len(entries) > 1:
             out += [f'Through {exactly(each["derivation"])}:' if each['derivation'] else
                     'Through its own derivation:', '']
-        out += ['| Item | As recorded |', '| --- | --- |', *(
-            f'| {name} | {line.replace("|", "\\|")} |' for name, line in rows(each)), '']
+        out += _table(rows(each))
     return out
 
 
-__all__ = ['HEADING', 'rows', 'text']
+__all__ = ['HEADING', 'OF_AXIS', 'axis_rows', 'axis_said', 'known', 'rows', 'text']

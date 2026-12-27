@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..core import assumptions
+from ..core.single_axis import LEFT_OUT
 from ..core.wording import count_of, few_said, when_said
 from . import derivation_body as body
 from . import shown, system_lines
@@ -84,9 +85,9 @@ def fact(held: Mapping[str, Any]) -> list[tuple[str, str]]:
     out = [(system_lines.HEADING, 'Yes, as the page after says')] if held['system'] else []
     lines: Sequence[Mapping[str, Any]] = held['assumptions']
     if lines:
-        known = sum(each['known_difference'] for each in lines)
-        said = f'{len(lines) - known} and {count_of(known, "known difference")}' if known \
-            else str(len(lines))
+        others = sum(not each['known_difference'] for each in lines)
+        known = len(lines) - others + len(system_lines.known(held['system']))
+        said = f'{others} and {count_of(known, "known difference")}' if known else str(others)
         out.append(('Assumptions', f'{said}, on the page after, which the signature covers'))
     return out
 
@@ -100,9 +101,18 @@ def blocks(held: Mapping[str, Any], title: str) -> list[dict[str, Any]]:
     lines = sorted(held['assumptions'],
                    key=lambda each: (bool(each['added']), not each['known_difference']))
     said_by = Counter(kind for each in lines for kind in each['kinds'])
-    sections = [
-        (system_lines.HEADING, system_lines.text(held['system'])),
-        (HEADING, [_line(each, any(said_by[kind] > 1 for kind in each['kinds'])) for each in lines])]
+    axis = system_lines.axis_said(held['system'])
+    # said once, over the lines of each record that end in it
+    known = [f' {each}.' for each in system_lines.known(held['system'])]
+    of_axis, rest = [], []
+    for each in lines:
+        apart = bool(axis) and not each['added'] and set(each['kinds']) <= set(LEFT_OUT)
+        for words in known if apart else ():
+            each = {**each, 'sheet': each['sheet'].removesuffix(words)}
+        (of_axis if apart else rest).append(
+            _line(each, any(said_by[kind] > 1 for kind in each['kinds'])))
+    sections = [(system_lines.HEADING, system_lines.text(held['system'])),
+                (system_lines.OF_AXIS, axis + of_axis), (HEADING, rest)]
     sections = [each for each in sections if each[1]]
     over = (f'{title}, continued. The signature covers this '
             f'{"page" if held["system"] else "list"}, as it stood when the specification was issued.')

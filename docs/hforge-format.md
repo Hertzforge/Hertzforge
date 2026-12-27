@@ -782,7 +782,10 @@ list, each with `derivation` ("" for this record), the system's `environment`
 and `event`, the `component`, `records` (each field record with `name`,
 `sha256`, `label` and what `stood` in the component's place), `maps` (each with
 its `gauges`, `channels`, `routes`, what it was `made_from`, `modes`, `checks`,
-`basis` and `not_checked`, in Hz and dB) and `allowances`. `supersedes` is `{"specification", "revision",
+`basis` and `not_checked`, in Hz and dB) and `allowances`, and, for a test along
+one axis, `axis` (which it is, each way it was `taken`, `cross_axis`, the
+environments `beside` it, what is `known` from simulation and what its response
+was `compared` with). `supersedes` is `{"specification", "revision",
 "sha256"}` of the record a revision was started from, and, where that
 record was not as issued, also `intact` (false), `found` (its hash as it
 was) and `revised_by`. Each step is `{"stage", "operation",
