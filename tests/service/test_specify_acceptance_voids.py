@@ -87,6 +87,8 @@ VOIDS = {
     'axis_tests_not_predicted': 'record bands',
     'cross_axis_of_test': 'record measured limit bands axis state',
     'expansion_not_allowed_for': 'record measured limit bands allowance',
+    'component_test_apart': ('record channel measured limit bands tests field frfs service_seconds '
+                             'test_seconds exponent'),
     'component_differs': 'record map_with field_with rests_on',
     'component_loads_mount': 'record in_place records mass_kg stand_in_kg',
     'map_level_differs': 'record measured limit bands checked_with field',
@@ -302,6 +304,9 @@ STEPS = {
     ),
     'test_specify_allowance': (
         'test_an_error_nobody_allowed_for_is_said_once_with_its_numbers',
+    ),
+    'test_specify_component_test': (
+        'test_what_the_tests_do_is_known_once_it_is_compared_in_every_axis_they_are_of',
     ),
     'test_specify_configuration': (
         'test_a_band_past_the_lab_tests_own_is_named',

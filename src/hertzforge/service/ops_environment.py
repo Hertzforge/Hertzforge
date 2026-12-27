@@ -1372,6 +1372,8 @@ STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
                                Offered('project.take_axis'))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
+                                    # the component on its own fixture (`ops_specify_component_test`)
+                                    Offered('project.compare_component_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))
 
 # the allowance for the error of the map a component's records came through, of any kind of event

@@ -568,8 +568,8 @@ def findings(held: Interface, bands: Sequence[LeftOut], record: str, axis: str, 
         effect='How the component\'s response to the three tests compares with its response in '
                'service is not known.',
         details={'sheet': ('The component\'s response to the single-axis tests was not computed '
-                           'beside its response in service: the component on its test fixture is '
-                           'neither measured nor modeled here.')}))
+                           'beside its response in service, which takes FRFs of the component on '
+                           'its test fixture, measured or modeled.')}))
     return out
 
 

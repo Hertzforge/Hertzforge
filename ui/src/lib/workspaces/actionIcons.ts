@@ -442,6 +442,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.take_axis': 'field_limit',
 	'project.choose_gauges_and_controls': 'plan_instrumentation',
 	'project.preview_lab_test': 'drive_prediction',
+	'project.compare_component_test': 'drive_prediction',
 	'project.write_reference_folder': 'export',
 	// tailoring to an article model, and the test series
 	'project.import_article_model': 'import',

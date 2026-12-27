@@ -180,6 +180,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.issue_to_twr` (level 1; for shock, replication)
 - `project.choose_gauges_and_controls` (level 0; for random, random_and_tones)
 - `project.preview_lab_test` (level 0; for random, random_and_tones)
+- `project.compare_component_test` (level 1; for random, random_and_tones)
 - `project.write_reference_folder` (level 2; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
@@ -432,6 +433,22 @@ Compare Routes. Take one matrix to the component by every route that can run, a 
 - `lab` (the name of an object: `psd` or `specification`; default `""`): Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it).
 - `bands` (string; default `""`): Bands to compare over (blank: an octave at a time). Units: bands are in Hz.
 - `allowed_db` (number; default `3.0`): Difference two routes may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
+
+### `project.compare_component_test`
+
+Compare Component Test with Field. What a component's test would do at its own response points, before it is run: each specification goes through FRFs of the component on its test fixture, from the motion of the base or from the shakers, and the response is set beside the field level mapped to the point, by band. For single-axis tests run one after another it takes the largest of them and the damage of all of them. It is a prediction, open loop, and as good as the FRFs: measured ones hold for the level they were measured at, and a model's are a model's. It changes nothing.
+
+- `specification` (the name of an object: `specification` or `psd`; required): Specification of the component's test.
+- `more` (string; default `""`): With, one to a line (the tests along the other axes, run one after another).
+- `frfs` (the name of an object: `frf`; required): FRFs of the component on its fixture, from its base or the shakers.
+- `field` (the name of an object: `psd` or `specification`; required): Field level at its response points (Response Limits, or a mapped record).
+- `points` (string; default `""`): Response points (DOFs, one to a line; blank: every one both have).
+- `exponent` (number; default `7.0`): Fatigue exponent, on the rms.
+- `test_seconds` (number; default `0.0`): Time on each test (0: its own). Units: a bare number is in s, whatever the project displays.
+- `service_seconds` (number; default `0.0`): Time in service (0: what the environment records). Units: a bare number is in s, whatever the project displays.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
 ### `project.compare_revisions`
 

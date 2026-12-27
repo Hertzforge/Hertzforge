@@ -254,7 +254,7 @@ WHOLE = {
         'project.reference_from_levels', 'project.derive_table_reference',
         'project.expand_field', 'project.map_to_component', 'project.preview_lab_test',
         'project.check_component_map', 'project.compare_component_routes',
-        'project.response_limits'),
+        'project.response_limits', 'project.compare_component_test'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
     'project.take_axis': 'the motion along an axis is of every channel at the interface: a matrix, a time '
                          'history or tones are read whole',

@@ -693,6 +693,7 @@ operations, because the hand-over differs by kind.
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
 | Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
+| What a component's test does to it | Compare Component Test with Field. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |
 | The tolerance | Set Tolerance: the alarm and the abort, either way about the level. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them |
 | Issue and replay | Issue Revision, Replay Derivation |
 | What a revision changed | Compare Revisions: any two issued revisions on one axis, with the controls only one of them has, the number of shocks or sweeps where it changed, and the difference in decibels by band. **Compare** beside an issued revision opens it, and the answer of Issue Revision has it for the revision before. Sine tones are drawn without the table by band, and waveforms are drawn over time without one |
@@ -1726,7 +1727,7 @@ none has a pass:
 | Rotations | The share of the interface points' power that the three rotations carry: what they do alone, over that and what the translations do alone |
 | Axes run apart | The largest coherence between two of the translations, and how far the motion along its strongest direction is above the largest single-axis level. For equal and fully coherent motion in three axes that is 10 log10(3) = 4.8 dB |
 | Not rigid | The share of the interface's motion no rigid motion holds. Not known where the record is six motions, where the points have no more channels than rigid motions, and in a band a rigid-body map reached |
-| Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed: a project holds no functions of a component on its fixture |
+| Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed here: it takes the component on its fixture, and is done at Check. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |
 
 Each is a note in the step, with a sentence for the specification sheet. In a derivation's findings they read
 *Rotations left out of a single axis*, *Axes run one at a time*, *Motion no fixture gives* and *Response to
@@ -1814,6 +1815,42 @@ The answer shows the ladder of levels: environment limit, shaped profile, after 
 margin. The allowance is before the margin on purpose. On a level that already has a margin it is added all
 the same, and said. With no allowance and an error over what the check allows, the finding *Expansion error not
 allowed for* says so once, and it keeps saying so where the allowance is smaller than the error.
+
+### The Component on Its Own Fixture
+
+A specification at the interface does not say what the component itself will see: that depends on the
+component and on the fixture. Compare Component Test with Field, in Check and Issue, predicts it before the
+test is run. It changes nothing, and it stops nothing.
+
+It takes three things:
+
+| What | Where It Comes From |
+|---|---|
+| The specification, or the three of one derivation | One in the first field, the others one to a line |
+| FRFs of the component on its test fixture, measured or a model's | From the motion of the base along the axes tested, an acceleration per acceleration, or from the shakers, with the controls among the responses |
+| The field level at the component's response points | Response Limits, or the mapped records at those points |
+
+From the motion of a base, the specification goes through the FRFs as it is, with its coherence and phase.
+From shakers, the drives are worked out first as Preview Lab Test does, by the pseudo-inverse. The FRFs are
+named for this comparison and are not made a part of the component, so to use other ones is to run it again.
+
+The table gives each response point by octave band, in decibels over the field: each test, the largest of
+them, and their damage. **Damage** is the level that over the time in service does the damage of all the
+tests, with the exponent you give, by the same rule as Test of Equal Damage. The largest and the damage are
+both shown because the tests run one after another: no response adds up from one axis to the next, but the
+wear does. Three tests that each match the field, each as long as the service, are 0 dB by the largest and
+20/b log10(3) dB by the damage, which is 1.4 dB for an exponent of 7. The time in service is the event's own
+duration and count unless another is typed.
+
+| Finding | What It Says | What Clears It |
+|---|---|---|
+| Component test misses or exceeds the field at a response point | A look: at this point the tests are more than 3 dB over or under the field in the bands named, by the largest or by the damage. The size is this project's own | Another level or way to take the axis, or use it as it is |
+
+Once a test is compared, *Response to the tests not computed* is no longer open on its axis. It is open
+again when the specification changes.
+
+It is a prediction. It is open loop and linear, FRFs measured at a low level hold for that level, and a
+model's FRFs give a model's answer, which the result says.
 
 ## Data Quality and Gaps
 

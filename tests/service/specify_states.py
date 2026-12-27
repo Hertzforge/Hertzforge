@@ -18,7 +18,7 @@ from hertzforge.core import article_model as am
 from hertzforge.core import test_series as ts
 from hertzforge.core.brought_in import mark
 from hertzforge.core.canonical import choice
-from hertzforge.core.data import HARDWARE, Psd
+from hertzforge.core.data import HARDWARE, Frf, Psd
 from hertzforge.core.environment import content_hash
 from hertzforge.core.sine import SineSweepSpecification, SineTone
 from hertzforge.service import projects
@@ -392,6 +392,27 @@ def _at_component() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _on_fixture() -> tuple[Project, dict]:
+    """A component with its three axes taken, its simulated FRFs from the motion of its fixture's base,
+    and a field level at the one response point they have."""
+    project, _names = state('at component')
+    done(project, 'derive_single_axis', environment='Box in Life', keep=True)
+    names = {axis: project[f'Box in Life along {axis}'].event(f'Cruise along {axis}')['sources'][0]['object']
+             for axis in 'XYZ'}
+    f = np.asarray(project[names['X']].abscissa)
+    frfs = Frf(f, np.full((3, f.size), 2.0 + 0j), response_dof=['50Z+'] * 3,
+               reference_dof=['X+', 'Y+', 'Z+'], ordinate_dim='acceleration/acceleration')
+    frfs.source = HARDWARE
+    project.add('On Fixture', frfs)
+    level = Psd(f, np.full((1, f.size), 1.0), response_dof=['50Z+'], ordinate_dim='acceleration**2/frequency')
+    level.interpolation, level.source = 'bin', HARDWARE
+    project.add('Field at Point', level)
+    record = next(name for name, each in project.items() if type(each).__name__ == 'DerivationRecord'
+                  and each.environment == 'Box in Life along X')
+    return project, {**names, 'record': record}
+
+
+@functools.cache
 def _component() -> tuple[Project, dict]:
     project, names = state('random')
     done(project, 'declare_component', name='Box', interface_points='Foot: 0, 0, 0 m')
@@ -399,7 +420,7 @@ def _component() -> tuple[Project, dict]:
 
 
 STATES = {
-    'component': _component, 'at component': _at_component, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'at component': _at_component, 'on fixture': _on_fixture, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -443,6 +464,9 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                            'basis': 'As the last test', 'keep': True, **RECORD}),
     'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
     'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
+    'compare_component_test': ('on fixture', {
+        'specification': '{X}', 'more': '{Y}\n{Z}', 'frfs': 'On Fixture', 'field': 'Field at Point',
+        'derivation': '{record}'}),
     'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),

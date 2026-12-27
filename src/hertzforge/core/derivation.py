@@ -4342,6 +4342,11 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 facts=[last['revision'], record.supersedes['revision'], last['record_sha256']])
     from .expansion_allowance import of_record
 
+    if any(each.kind == 'axis_tests_not_predicted' for each in out):
+        from .component_test import compared
+
+        if compared(objects, record):               # it was not known, and now it is
+            out = [each for each in out if each.kind != 'axis_tests_not_predicted']
     error = of_record(objects, record)
     if error is not None:
         out.append(OpenFinding(

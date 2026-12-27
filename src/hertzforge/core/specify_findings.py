@@ -222,6 +222,7 @@ SEVERITY_OF: dict[str, str] = {
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'axes_not_together': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
+    'component_test_apart': 'look',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -538,6 +539,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'interface_not_rigid': ('Motion no fixture gives', 'keep', (), False),
     'axis_tests_not_predicted': ('Response to the tests not computed', 'keep', (), False),
     'cross_axis_of_test': ('Motion along the other axes', 'keep', (), False),
+    # a component's test through the component on its fixture, beside the field at its points
+    'component_test_apart': ('Component test misses or exceeds the field at a response point', 'keep',
+                             ('change_levels',), False),
     # a spectrum in octave bands, and a level carried past the data
     'end_bands_left_out': ('End bands left out', 'keep', (), False),
     'end_bands_not_known': ('End bands not checked', 'keep', (), False),

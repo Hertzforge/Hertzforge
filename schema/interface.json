@@ -10774,6 +10774,22 @@
         "min_level": 1
       },
       {
+        "id": "project.compare_component_test",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "more",
+          "frfs",
+          "field",
+          "points",
+          "exponent",
+          "test_seconds",
+          "service_seconds",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.derive_for_component",
         "workspace": "specify",
         "params": [
@@ -13945,6 +13961,13 @@
               ]
             },
             {
+              "id": "project.compare_component_test",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
               "id": "project.write_reference_folder",
               "kinds": [
                 "random",
@@ -16333,6 +16356,80 @@
               "default": ""
             }
           ]
+        },
+        {
+          "id": "project.compare_component_test",
+          "title": "Compare Component Test with Field",
+          "summary": "What a component's test would do at its own response points, before it is run: each specification goes through FRFs of the component on its test fixture, from the motion of the base or from the shakers, and the response is set beside the field level mapped to the point, by band. For single-axis tests run one after another it takes the largest of them and the damage of all of them. It is a prediction, open loop, and as good as the FRFs: measured ones hold for the level they were measured at, and a model's are a model's. It changes nothing.",
+          "params": [
+            {
+              "name": "specification",
+              "label": "Specification of the component's test",
+              "type": "enum",
+              "options_from": "objects:specification|psd"
+            },
+            {
+              "name": "more",
+              "label": "With, one to a line (the tests along the other axes, run one after another)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "frfs",
+              "label": "FRFs of the component on its fixture, from its base or the shakers",
+              "type": "enum",
+              "options_from": "objects:frf"
+            },
+            {
+              "name": "field",
+              "label": "Field level at its response points (Response Limits, or a mapped record)",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "points",
+              "label": "Response points (DOFs, one to a line; blank: every one both have)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "exponent",
+              "label": "Fatigue exponent, on the rms",
+              "type": "number",
+              "default": 7.0,
+              "min": 1.0,
+              "max": 50.0,
+              "step": 0.5
+            },
+            {
+              "name": "test_seconds",
+              "label": "Time on each test (0: its own)",
+              "type": "number",
+              "unit": "s",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in s, whatever the project displays"
+            },
+            {
+              "name": "service_seconds",
+              "label": "Time in service (0: what the environment records)",
+              "type": "number",
+              "unit": "s",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in s, whatever the project displays"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
         },
         {
           "id": "project.derive_for_component",

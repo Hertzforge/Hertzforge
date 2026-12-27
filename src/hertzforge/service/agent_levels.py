@@ -437,6 +437,8 @@ OPERATIONS: dict[str, int | None] = {
     # the way an axis is taken is recorded as the agent's, and one a person chose stays
     'project.derive_single_axis': PLAN,
     'project.take_axis': PLAN,
+    # what a component's test would do at its response points, held in the derivation
+    'project.compare_component_test': PLAN,
     # the check is held by the map, and stops nothing
     'project.check_component_map': PLAN,
     'project.plan_specifications': PLAN,
