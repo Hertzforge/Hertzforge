@@ -2907,6 +2907,15 @@ def _full_level_play(objects: Mapping[str, Any],
                  if play.get('level_db') == 0 and play.get('outcome') == 'judged'), '')
 
 
+def _highpass_said(objects: Mapping[str, Any],
+                   object_groups: Sequence[Mapping[str, Any]] | None) -> bool:
+    """Whether the run's record says what the controller's own high-pass did to the waveform."""
+    from ..report.run_readings import highpass_text
+
+    record = _holds_record(objects, object_groups)
+    return record is not None and bool(highpass_text(record))
+
+
 def transient_template(objects: Mapping[str, Any],
                        object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
     """A transient replication report: the target waveform and the measured one.
@@ -2927,6 +2936,7 @@ def transient_template(objects: Mapping[str, Any],
     """
     time = '@basis:TimeHistory'
     replayed = _full_level_play(objects, object_groups)
+    filtered = _highpass_said(objects, object_groups)
     # of a run's own plays the one it was judged on: one under full level is not the target's size
     of_play = {} if replayed is None else {'play': replayed}
     overlay = (f'{replayed.capitalize()}, the last at full level, against the target waveform'
@@ -2958,7 +2968,7 @@ def transient_template(objects: Mapping[str, Any],
             '({{figure:Transient specification}}). A transient test '
             'names the motion itself, sample by sample — where a shock '
             'test names a response spectrum and leaves the waveform to '
-            'the controller.'},
+            'the controller.' + (f'\n\n{_rec("run_highpass")}' if filtered else '')},
         {'kind': 'plot', 'source': '@basis:TransientSpecification',
          'mode': 'curves', 'caption': 'Transient specification'},
         {'kind': 'text', 'text':

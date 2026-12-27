@@ -218,6 +218,10 @@ pub trait TwrEngine: Send {
     fn full_level_vpk(&self) -> Option<f64> {
         None
     }
+    /// What the high-pass did to the reference this run plays, where one is set.
+    fn highpass_effect(&self) -> Option<hertzforge_twr::HighpassEffect> {
+        None
+    }
     /// Hold the law's corrections off, or resume them.
     fn freeze(&mut self, frozen: bool);
     /// The controlled stop: nothing more plays.
@@ -1247,6 +1251,10 @@ impl TwrEngine for ServiceEngine {
 
     fn full_level_vpk(&self) -> Option<f64> {
         self.svc.as_ref()?.predicted_full_level_vpk()
+    }
+
+    fn highpass_effect(&self) -> Option<hertzforge_twr::HighpassEffect> {
+        self.svc.as_ref()?.highpass_effect()
     }
 
     fn freeze(&mut self, frozen: bool) {

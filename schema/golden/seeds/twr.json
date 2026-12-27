@@ -230,7 +230,8 @@
   ],
   "notes": [
    "160 samples of 1Z+ at 2048 Hz, in g",
-   "the drive is identified and corrected from 12 to 990 Hz, where 99.99 % of the waveform's energy is"
+   "the drive is identified and corrected from 12 to 990 Hz, where 99.99 % of the waveform's energy is",
+   "TWR's own drift high-pass, 5 Hz unless the draft has another or none, is applied to this waveform: the setup says under Reference what it changes, and clearing it there plays the waveform without it"
   ],
   "origin": {
    "kind": "seed",

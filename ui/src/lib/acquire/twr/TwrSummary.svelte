@@ -41,6 +41,7 @@
 		<dl data-testid="twr-summary-derived">
 			<div><dt>Record</dt><dd class="num">{dry.grid.record_len} samples at {formatNumber(dry.grid.fs_hz, 6)} Hz, {formatNumber(dry.grid.record_s, 4)} s{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Reference</dt><dd>{dry.reference.name}{dry.reference.resampled ? ', resampled to the record' : ''}</dd></div>
+			{#if dry.highpass}<div><dt>High-pass</dt><dd data-testid="twr-summary-highpass">{dry.highpass.message}</dd></div>{/if}
 			<div><dt>Playback plays</dt><dd class="num">{dry.plays_target}</dd></div>
 			<div><dt>A call's budget</dt><dd class="num">{formatNumber(dry.call_budget_s, 4)} s</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>

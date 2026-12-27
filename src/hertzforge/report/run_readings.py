@@ -406,6 +406,16 @@ def standing_text(record: Any) -> str:
     return '' if said is None else said.removeprefix(SEEDED_FROM).rstrip('.')
 
 
+def highpass_text(record: Any) -> str:
+    """What TWR's own high-pass did to the waveform it was given, as the run's setup says it, with
+    the waveform's peak and rms either side of it; '' for a run whose setup does not say."""
+    found = (record.setup.get('derived') or {}).get('highpass') or {}
+    said = str(found.get('message') or '')
+    if said and found.get('corner_hz') is not None:
+        said += ' The error of each play is against the waveform as filtered.'
+    return said
+
+
 #: the mark of each state a specification may have been in, as the setup's screen has it, by how the
 #: sentence of `io.seeds.standing_of` says it after the name. A name may hold a comma or a quote.
 _STANDING_MARKS = (
@@ -439,6 +449,7 @@ FIELDS = {
     'run_judgment': judgment_text,
     'run_verdict': verdict_text,
     'run_standing': standing_text,
+    'run_highpass': highpass_text,
     'run_alarm_list': alarms_text,
     'run_parts': parts_text,
     'run_pulse_required': required_pulse_text,

@@ -1019,7 +1019,7 @@ FIELDS = {
     **{field: lambda r, f, field=field: _anew(r, field) for field in (
         'run_levels', 'run_interruptions', 'run_alarms', 'run_overloads', 'run_counts', 'run_met',
         'run_pulses', 'run_steering', 'run_operator', 'run_start', 'run_level_times',
-        'run_full_level', 'run_judgment', 'run_verdict', 'run_standing',
+        'run_full_level', 'run_judgment', 'run_verdict', 'run_standing', 'run_highpass',
         'run_parts', 'run_alarm_list', 'run_pulse_required')},
 }
 

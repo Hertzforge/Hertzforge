@@ -824,7 +824,7 @@ operator before the draft takes it.
 | Shock response spectrum | SRS | Target, grid, Q, tolerance and abort bands | |
 | Shock response spectrum | MIMO Shock | Target of each control, grid, Q, tolerance band | Timing and polarity between the controls: timing is free and every polarity positive, as a finding. The abort band, as a finding: MIMO Shock aborts on a margin over the peak of the waveform, which is another number |
 | Waveform | Classical Shock | Shape, peak and duration | |
-| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted. TWR is also given its rate, and the band it identifies and corrects in, from where the waveform's own energy is | A waveform has no tolerance or abort band |
+| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted. TWR is also given its rate, and the band it identifies and corrects in, from where the waveform's own energy is. TWR's own drift high-pass (5 Hz, for the shaker's stroke) stays on unless Specify high-passed the waveform, and TWR says at the setup, at its review and in the run's report what it does to the peak and the rms; clear it to play the waveform without it | A waveform has no tolerance or abort band |
 | Waveform in volts | Playback | Every sample, in volts as they are | The output each drive goes to, the level and the ceiling are the operator's. The drive file is written when the draft takes the seed |
 
 Besides what is said of the timing, the findings a seed carries are *Phase between channels not specified* and *Coherence between channels not

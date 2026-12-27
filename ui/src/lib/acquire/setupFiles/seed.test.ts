@@ -390,7 +390,8 @@ describe('a project object seeds a test setup', () => {
 		const off = [{ path: 'prep.detrend', value: 'none' }, { path: 'prep.highpass_hz', value: null }, { path: 'prep.taper_frac', value: null }];
 
 		const all = vet('twr', twr, off);
-		expect(all.changes).toEqual(['Preparation, mean or trend taken out: mean now, becomes none', 'Preparation, high-pass filter (Hz): 5 now, taken out', 'Preparation, end taper (share of the reference): 0.02 now, taken out']);
+		// the notes say what its derivation did, for the control service to say it beside its own
+		expect(all.changes).toEqual(['Notes: where the setup came from is written in them', 'Preparation, mean or trend taken out: mean now, becomes none', 'Preparation, high-pass filter (Hz): 5 now, taken out', 'Preparation, end taper (share of the reference): 0.02 now, taken out']);
 		expect(all.heed.join(' ')).not.toMatch(/twice/);
 		expect(all.heed).toEqual(['The waveform comes prepared: high-pass filtered at 5 Hz and tapered over 5 % at each end. The drive is corrected only from 20 to 2000 Hz, which cannot be turned off: what the waveform holds outside it is not corrected. The band is under Control.']);
 
@@ -400,6 +401,15 @@ describe('a project object seeds a test setup', () => {
 		expect(vet('mimo_twr', several, [{ path: 'conditioning.remove_mean', value: false }, { path: 'conditioning.fix_ends', value: false }]).heed).toEqual([]);
 		// a waveform nobody prepared is the test's to prepare
 		expect(vet('twr', twr, [], []).heed).toEqual([]);
+	});
+
+	it('writes in the notes at what a waveform was high-passed before TWR had it, in place of an earlier seed\'s line', () => {
+		const answer = (object: string, prepared: string[]) => ({ module: 'twr', sets: [], notes: [], prepared, origin: { kind: 'seed', object, issued: { specification: object, revision: 'A' } } }) as unknown as SeedAnswer;
+		const notes = (a: SeedAnswer, was: string) => markOf(a, { notes: was }).find((s) => s.path === 'notes')?.value;
+		const line = 'The waveform "Road" was high-pass filtered at 10 Hz by its derivation.';
+		expect(notes(answer('Road', ['its mean removed', 'high-pass filtered at 10 Hz']), 'mine')).toBe(`mine\n${line}`);
+		expect(notes(answer('Rail', []), `mine\n${line}`)).toBe('mine');
+		expect(notes(answer('Rail', []), 'mine')).toBeUndefined();
 	});
 
 	it('refuses a seed while the control service is not connected, or for another module', () => {

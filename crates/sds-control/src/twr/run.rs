@@ -1608,8 +1608,29 @@ impl Actor {
         Some(ordinal)
     }
 
+    /// What the high-pass of the run's own preparation did to its reference; `None`
+    /// where one is set and the engine does not say what it did.
+    fn highpass(&self) -> Option<super::reference::HighpassFacts> {
+        let cfg = &self.plan.cfg;
+        let effect = self.engine.highpass_effect();
+        if effect.is_none() && cfg.shape.prep.highpass_hz.is_some() {
+            return None;
+        }
+        let reference = &self.plan.derived["reference"];
+        Some(super::reference::HighpassFacts {
+            effect,
+            units: reference["units"].as_str().unwrap_or_default().to_owned(),
+            besides: super::reference::besides(&cfg.shape),
+            already_hz: super::reference::already_highpassed(
+                &cfg.notes,
+                reference["name"].as_str().unwrap_or_default(),
+            ),
+        })
+    }
+
     /// The pre-run checks, once the identification is done: the least error the run
-    /// can reach against its gate, and the full-level drive against its ceiling.
+    /// can reach against its gate, the full-level drive against its ceiling, and what
+    /// the high-pass did to the waveform.
     fn prerun_checks(&mut self, coverage: Option<f64>) {
         let cfg = &self.plan.cfg;
         let checks = crate::prerun::twr::checks(&crate::prerun::twr::TwrFacts {
@@ -1619,6 +1640,7 @@ impl Actor {
             predicted_vpk: self.engine.full_level_vpk(),
             ceiling_vpk: cfg.drive_vpk_ceiling,
             auto: cfg.mode == TwrRunMode::Auto,
+            highpass: self.highpass(),
         });
         self.shared.add_log_data(
             "feasibility",
