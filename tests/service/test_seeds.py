@@ -506,7 +506,8 @@ def _in_place(made, kept):
             shutil.copyfile(each, partial)
     named = {each.name for each in files}
     for old in kept.iterdir():
-        if old.name not in named and not old.name.endswith('.partial'):
+        # what another worker is writing with is its own
+        if old.name not in named and not old.name.endswith(('.partial', '.lock')):
             old.unlink(missing_ok=True)
 
 

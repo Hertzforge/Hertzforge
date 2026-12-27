@@ -416,3 +416,45 @@ def test_a_partial_file_being_written_stays_when_its_folder_is_spelled_otherwise
             file.write(b'1')
         atomic.clean(tmp_path / 'RUNS' / 'a.bin')
     assert (tmp_path / 'Runs' / 'a.bin').read_bytes() == b'1'
+
+
+def refusing(call, times, of=lambda *_: True):
+    """`call`, refused `times` times as Windows refuses a file that another program has open."""
+    left = [times]
+
+    def asked(*args, **kwargs):
+        if left[0] and of(*args):
+            left[0] -= 1
+            raise PermissionError(13, 'Access is denied', args[0])
+        return call(*args, **kwargs)
+    return asked
+
+
+def test_a_save_waits_for_a_program_that_has_the_file_open(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    project('A').save(path)
+    changed = project('A', 'B')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    monkeypatch.setattr(atomic.os, 'replace', refusing(os.replace, 3))
+    changed.save(path, overwrite=True)
+    assert list(Project.open(path)) == ['A', 'B'] and os.listdir(tmp_path) == ['T.hforge']
+
+
+def test_a_save_over_a_file_that_stays_open_is_refused_and_leaves_it(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    project('A').save(path)
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 0.05)
+    monkeypatch.setattr(atomic.os, 'replace', refusing(os.replace, 10**6))
+    with pytest.raises(PermissionError):
+        project('A', 'B').save(path, overwrite=True)
+    assert list(Project.open(path)) == ['A'] and os.listdir(tmp_path) == ['T.hforge']
+
+
+def test_a_lock_that_another_process_is_removing_is_taken_once_it_is_gone(tmp_path, monkeypatch):
+    lock = str(tmp_path / '.T.hforge.lock')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    monkeypatch.setattr(atomic.os, 'open', refusing(os.open, 3, lambda path, *_: path == lock))
+    file = atomic._taken(lock)
+    assert file is not None and os.path.exists(lock)
+    atomic._let_go(lock, file)
+    assert not os.listdir(tmp_path)

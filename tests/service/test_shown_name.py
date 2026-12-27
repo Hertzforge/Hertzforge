@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from hertzforge import Project
@@ -38,7 +40,9 @@ def test_a_files_name_and_the_names_in_it_are_shown_safely(tmp_path, monkeypatch
 
     source = next(project for name in STATES for project in (state(name)[0],)
                   if 'Flight 1' in project)
-    path = tmp_path / f'Run\n1\u202e\u200b{suffix}'
+    # Windows has no file with a line break in its name; the marks nobody sees it takes
+    between = ' ' if os.name == 'nt' else '\n'
+    path = tmp_path / f'Run{between}1\u202e\u200b{suffix}'
     if suffix == '.unv':
         export_file(source['Flight 1'], str(path))
     else:
