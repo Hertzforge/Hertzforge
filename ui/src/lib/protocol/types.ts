@@ -1244,6 +1244,8 @@ export interface FitStateView {
 	scale_references?: string[];
 	/** A sentence for the drive points negative at most modes, a sensor that looks reversed; empty when none is. */
 	drive_points?: string[];
+	/** Why the peak Find Mode went to is not taken for a mode, or '' when it is one. */
+	find_note?: string;
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */

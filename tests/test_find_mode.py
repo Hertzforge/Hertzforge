@@ -1,0 +1,171 @@
+"""What Find Mode takes for a mode: noise, the tail of a mode outside the band and what a
+fitted mode left behind are not offered as modes, and a loop with no person watching stops
+when the modes are fitted.
+
+The FRFs are simulated: the accelerance of modes with random shapes at 13 responses against
+three drive points, with noise added.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import hertzforge
+from hertzforge.core.data import Frf, MultipleCoherence
+from hertzforge.core.modal_fit import ModalFitSession
+from hertzforge.core.shapes import ShapeSet
+
+RESPONSES = [f'{100 + n}Z+' for n in range(1, 11)] + ['201Z+', '202Z+', '203Z+']
+DRIVES = RESPONSES[-3:]
+LINES = np.arange(50.0, 500.0, 0.25)
+#: 1 % damping; 35 and 560 Hz are outside the lines and leave their tails in them
+APART = (35.0, 90.0, 160.0, 245.0, 330.0, 420.0, 560.0)
+
+
+def _frf(frequencies, seed, noise):
+    """The modes' accelerance, with complex noise of `noise` times its mean size."""
+    rng = np.random.default_rng(seed)
+    count = len(frequencies)
+    truth = ShapeSet(np.array(frequencies), np.full(count, 0.01), RESPONSES,
+                     rng.standard_normal((count, len(RESPONSES))))
+    rows = [dof for dof in RESPONSES for _ in DRIVES]
+    columns = [dof for _ in RESPONSES for dof in DRIVES]
+    h = truth.synthesize_frf(LINES, rows, columns, power=2)
+    h = h + noise * np.abs(h).mean() / np.sqrt(2.0) * (rng.standard_normal(h.shape)
+                                                       + 1j * rng.standard_normal(h.shape))
+    return Frf(LINES, h, response_dof=rows, reference_dof=columns,
+               ordinate_dim='acceleration/force')
+
+
+def _loop(session, within=None, most=20):
+    """The frequencies a loop with no person watching confirms, in its order."""
+    found = []
+    while len(found) < most and session.suggest(within, modes_only=True) is not None:
+        found.append(session.confirm()['frequency'])
+    return found
+
+
+@pytest.mark.parametrize('noise', [0.01, 0.2, 0.5])
+@pytest.mark.parametrize('indicator', ['cmif', 'qmif'])
+def test_the_loop_stops_when_the_modes_are_fitted(noise, indicator):
+    """Five modes in the band, and past them only noise and two tails."""
+    session = ModalFitSession(_frf(APART, 1, noise))
+    session.set_indicator(indicator)
+    assert sorted(_loop(session)) == pytest.approx(APART[1:-1], rel=1e-3)
+
+
+@pytest.mark.parametrize('seed', [7, 10, 20])
+def test_the_loop_stops_with_one_reference(seed):
+    """Noise has more nearly one shape in fewer records: held to a little less, it passed."""
+    frf = _frf(APART, seed, 0.2)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof == DRIVES[0]]
+    session = ModalFitSession(frf, records=records)
+    assert sorted(_loop(session)) == pytest.approx(APART[1:-1], rel=2e-3)
+
+
+def test_fit_modes_keeps_only_the_modes():
+    project = hertzforge.Project('find')
+    project.add('FRF', _frf(APART, 2, 0.2))
+    fit = project[project.fit_modes('FRF')]
+    assert list(fit.frequency) == pytest.approx(APART[1:-1], rel=1e-3)
+
+
+def test_the_loop_stops_with_a_channel_the_coherence_distrusts():
+    """One channel is noise larger than the FRFs, and its coherence says so: judged with every
+    channel alike, its noise hides the modes and none is taken."""
+    frf = _frf(APART, 3, 0.05)
+    rng = np.random.default_rng(3)
+    rows = np.array(frf.ordinate)
+    bad = np.array([dof == RESPONSES[2] for dof in frf.response_dof])
+    level = 300.0 * np.abs(rows).mean()
+    rows[bad] += level * (rng.standard_normal(rows[bad].shape)
+                          + 1j * rng.standard_normal(rows[bad].shape))
+    noisy = Frf(LINES, rows, response_dof=list(frf.response_dof),
+                reference_dof=list(frf.reference_dof), ordinate_dim='acceleration/force')
+    gamma = np.full((len(RESPONSES), len(LINES)), 0.99)
+    gamma[2] = 1e-6
+    trusted = MultipleCoherence(LINES, gamma, response_dof=RESPONSES)
+    session = ModalFitSession(noisy, coherence=trusted)
+    assert sorted(_loop(session)) == pytest.approx(APART[1:-1], rel=1e-3)
+
+
+def test_a_mode_in_a_cluster_is_offered_though_its_shape_is_partly_fitted():
+    """Four modes half a bandwidth apart. The first fitted are blends of their neighbors, so
+    the last one's shape lies partly in theirs, but it holds half of the measurement."""
+    cluster = [200.0 * 1.01 ** k for k in range(4)]
+    session = ModalFitSession(_frf((35.0, *cluster, 560.0), 13, 0.01))
+    assert len(_loop(session, (194.0, 212.0))) == 4
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(cluster, rel=1e-3)
+
+
+def test_a_peak_that_is_no_mode_does_not_hide_the_ones_after_it():
+    """Nine modes a bandwidth apart on the QMIF, zoomed to them: partway through, the most
+    prominent peak is no mode, and the modes left are among the next."""
+    cluster = [200.0 * 1.02 ** k for k in range(9)]
+    session = ModalFitSession(_frf((35.0, *cluster, 560.0), 5, 0.01))
+    session.set_indicator('qmif')
+    assert len(_loop(session, (194.0, 241.0))) == 9
+
+
+@pytest.mark.parametrize('seed', [3, 13, 15])
+def test_a_peak_is_judged_on_the_indicator_it_was_found_on(seed):
+    """A complex mode fitted to a tail draws the in-phase response the QMIF leaves out, so
+    judged on the complex FRFs the tails of the modes outside the band passed for modes."""
+    session = ModalFitSession(_frf(APART, seed, 0.1), complex_modes=True)
+    session.set_indicator('qmif')
+    assert sorted(_loop(session)) == pytest.approx(APART[1:-1], rel=1e-3)
+
+
+@pytest.mark.parametrize('seed', [3, 5, 7])
+def test_what_an_exact_fit_leaves_is_not_a_mode(seed):
+    """No noise and no mode outside the lines: what the three fits leave has the shape and the
+    width of a mode, and is a small share of the measurement."""
+    session = ModalFitSession(_frf((120.0, 260.0, 410.0), seed, 0.0))
+    session.set_indicator('qmif')
+    assert _loop(session) and len(session.modes) == 3
+
+
+def test_find_mode_says_when_nothing_left_looks_like_a_mode():
+    """The person at the screen is still taken to the most prominent peak, and told. What was
+    said goes when the cursor, the indicator or the confirmed modes change."""
+    session = ModalFitSession(_frf(APART, 1, 0.05))
+    assert session.find_note == ''
+    _loop(session)
+    assert len(session.modes) == 5
+    before = dict(session.pending)
+    assert session.suggest((100.0, 300.0), modes_only=True) is None
+    assert session.pending == before and session.find_note == '', 'no suggestion was made'
+
+    def told():
+        frequency, _damping = session.suggest((100.0, 300.0))
+        assert 100.0 <= frequency <= 300.0
+        return session.find_note
+
+    assert told().startswith('No peak left from 100 to 300 Hz looks like a mode')
+    session.fit_pending()
+    assert session.find_note, 'fitting where the cursor is does not move it'
+    session.move_to(200.0)
+    assert session.find_note == ''
+    assert told()
+    session.set_indicator('qmif')
+    assert session.find_note == ''
+    assert told()
+    del session.modes[2]
+    assert session.find_note == ''
+    session.suggest((200.0, 300.0))
+    assert session.pending['frequency'] == pytest.approx(APART[3], rel=1e-3)
+    assert session.find_note == '', 'the mode taken back is a mode'
+
+
+def test_a_suggestion_tries_a_few_peaks_not_every_one(monkeypatch):
+    """Noise leaves hundreds of peaks, and each one tried is a search."""
+    session = ModalFitSession(_frf(APART, 1, 0.2))
+    _loop(session)
+    searched = []
+    search = session.search
+    monkeypatch.setattr(session, 'search', lambda index: searched.append(index) or search(index))
+    session.suggest()
+    assert 1 < len(searched) <= session.FIND_TRIES + 1

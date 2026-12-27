@@ -542,6 +542,10 @@ class ModalFitSession:
         self._cmif = None
         #: the residual's first QMIF singular value, plain and trusted, held as `_cmif` is
         self._qmif: dict[bool, np.ndarray] = {}
+        #: the measurement's first singular value by indicator (`_measured_curve`)
+        self._measured: dict[str, np.ndarray] = {}
+        #: where and why the last suggestion was not taken for a mode (`find_note`)
+        self._doubt: tuple[float, str, Any, str] | None = None
         self.pending: dict[str, Any] = {'frequency': 0.0, 'damping': 0.01,
                         'description': '', 'overridden': False}
         #: the pending mode once Fit Mode has run, before Confirm
@@ -1135,12 +1139,16 @@ class ModalFitSession:
     def suggest(self, within: tuple[float, float] | None = None,
                 modes_only: bool = False) -> tuple[float, float] | None:
         """Move the pending mode to the most prominent residual CMIF peak
-        and return its (frequency, damping).
+        that is a mode, and return its (frequency, damping).
 
-        With `modes_only`, a peak must also hold `NEIGHBOR_FLOOR` of the
-        measurement at its line to be offered, and when none does the
-        pending mode stays and the answer is None: what a loop with no
-        person watching reads as nothing left to fit.
+        A peak is taken for a mode when it holds `NEIGHBOR_FLOOR` of the
+        measurement at its line and a mode fitted there explains
+        `MODE_SHARE` of the residual around it (`_share_explained`). The
+        `FIND_TRIES` most prominent are tried in turn. When none is a
+        mode, the pending mode goes to the most prominent peak all the
+        same and `find_note` says so; with `modes_only` it stays where it
+        was and the answer is None, which a loop with no person watching
+        reads as nothing left to fit.
 
         `within` is the plot's view, as for `searched`; without it the
         whole measured range is searched. Peaks are ranked by
@@ -1152,8 +1160,9 @@ class ModalFitSession:
         cluster.
 
         Lines inside a confirmed mode's half-power width are skipped,
-        unless the residual there has a shape the confirmed modes do not
-        explain (`_another_mode_at`). Subtracting a fitted mode is exact
+        unless the residual there holds more than a fitted mode leaves
+        behind, or has a shape the confirmed modes do not explain
+        (`_another_mode_at`). Subtracting a fitted mode is exact
         only when the mode is alone; in a cluster it leaves a ridge that
         keeps the shape of the mode that left it, while the second mode
         of a repeated pair, at the same frequency, has a shape of its
@@ -1193,28 +1202,93 @@ class ModalFitSession:
                     if inside[i]
                     and s1[i] >= s1[i - 1] and s1[i] >= s1[i + 1]
                     and (free[i] or self._another_mode_at(i))]
-        if modes_only:
-            measured = np.linalg.svd(
-                self._indicated(self.matrix)
-                * (1.0 if self._trust is None else self._trust[None, :, None]),
-                compute_uv=False)[:, 0]
-            interior = [i for i in interior
-                        if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
-            if not interior:
-                return None
+        self._doubt = None
+        found = None
         if interior:
-            rank = prominence(s1, interior,
-                              prominence_window(int(np.count_nonzero(inside))))
-            index = interior[int(np.argmax(rank))]
+            measured = self._measured_curve()
+            rank = prominence(s1, interior, prominence_window(int(np.count_nonzero(inside))))
+            ranked = [interior[k] for k in np.argsort(-rank, kind='stable')]
+            index = ranked[0]
+            holding = [i for i in ranked if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
+            for i in holding[:self.FIND_TRIES]:
+                tried = self.search(i)
+                if self._share_explained(*tried) >= self.MODE_SHARE:
+                    found = tried
+                    break
         else:
             candidates = np.where(free)[0]
             index = int(candidates[np.argmax(s1[candidates])])
-        frequency, damping = self.search(index)
+        if found is None and modes_only:
+            return None
+        frequency, damping = found or self.search(index)
         self.pending = {'frequency': frequency,
                         'damping': damping,
                         'description': self.pending['description'],
                         'overridden': False}
+        if found is None:
+            note = (f'No peak left from {low:g} to {high:g} Hz looks like a mode; '
+                    'the cursor is on the most prominent.')
+            self._doubt = (frequency, self.indicator, self._residual_stamp, note)
         return self.pending['frequency'], self.pending['damping']
+
+    #: the least share of the residual a mode fitted at a peak must explain,
+    #: over its own half-power width, for the peak to be taken for a mode. On
+    #: simulated FRFs with 1 to 50 % noise, of modes of like size down to half
+    #: a bandwidth apart and of complex modes fitted as real ones, a mode
+    #: explained at least 0.5 when it was offered, and most over 0.9. Noise,
+    #: and the tails of modes outside the band, mostly explained less: noise
+    #: has no one shape across the width, and a tail no peak there. A mode a
+    #: third of its neighbor's size and closer than that can fall below, down
+    #: to 0.2, which is why the person at the screen is still shown the peak.
+    #: At 0.3 noise passed on FRFs of 13 responses against one reference, and at
+    #: 0.2 on 75 records. With three records or fewer it can pass here too, since
+    #: noise in so few has nearly one shape.
+    MODE_SHARE = 0.4
+
+    #: how many peaks a suggestion tries, the most prominent first. In the
+    #: same fits a mode still to be fitted was the first or among the next few,
+    #: and noise leaves hundreds of peaks, each a search.
+    FIND_TRIES = 5
+
+    @property
+    def find_note(self) -> str:
+        """Why the last suggestion is not taken for a mode, or '' when it is
+        one, or when the cursor, the indicator or the confirmed modes have
+        changed since."""
+        if self._doubt is None:
+            return ''
+        frequency, indicator, stamp, note = self._doubt
+        self.residual_matrix()          # brings the stamp up to the confirmed modes
+        same = (self.pending['frequency'] == frequency and self.indicator == indicator
+                and self._residual_stamp == stamp)
+        return note if same else ''
+
+    def _measured_curve(self) -> np.ndarray:
+        """The measurement's first singular value under the indicator, each
+        channel weighted as Find Mode weights the residual."""
+        if self.indicator not in self._measured:
+            trust = 1.0 if self._trust is None else self._trust[None, :, None]
+            self._measured[self.indicator] = np.linalg.svd(
+                self._indicated(self.matrix) * trust, compute_uv=False)[:, 0]
+        return self._measured[self.indicator]
+
+    def _share_explained(self, frequency: float, damping: float) -> float:
+        """The share of the residual, as energy under the indicator, that a
+        mode fitted at this pole takes out over its half-power width, and at
+        least two lines either side. Each channel counts at its weight with
+        coherence. Below zero when the mode would add to the residual."""
+        nearest = int(np.argmin(np.abs(self.frequencies - frequency)))
+        reach = max(damping * frequency, 2.0 * self._spacing(nearest))
+        near = np.abs(self.frequencies - frequency) <= reach
+        near[nearest] = True
+        mode = self._fit_mode(frequency, damping, '')
+        term = np.einsum('fc,cjk->fjk', self._basis(mode, self.omega[near]),
+                         self._mode_flat(mode))
+        root = 1.0 if self.weights is None else np.sqrt(self.weights[near])[:, :, None]
+        residual = self.residual_matrix()[near]
+        before = float(np.sum(np.abs(self._indicated(residual) * root) ** 2))
+        after = float(np.sum(np.abs(self._indicated(residual - term) * root) ** 2))
+        return 1.0 - after / before if before > 0.0 else 0.0
 
     #: how much of a residual peak's direction may lie in the confirmed
     #: modes' span before the peak is theirs. The threshold has to sit
@@ -1241,6 +1315,15 @@ class ModalFitSession:
     #: the synthetic pair and 0.39 on the plate's 1142 Hz pair, four
     #: times this floor, as the remainder is four times under it.
     NEIGHBOR_FLOOR = 0.1
+
+    #: how much of the measurement is more than a fitted mode leaves behind.
+    #: The first mode fitted in a cluster is a blend of its neighbors, so a
+    #: neighbor's own shape lies partly in the blend's and the shape test
+    #: turned it away. In simulated clusters such a neighbor mostly held 0.4
+    #: of the measurement or more. Under that, what was let through was mostly
+    #: the blend's own leftover, once its neighbors were fitted: 0.33 beside a mode at 1191 Hz
+    #: that had been fitted 0.9 Hz high.
+    REMAINDER = 0.4
 
     def _claim(self, mode: Mapping[str, Any]) -> float:
         """How far either side of a confirmed mode's frequency is its own,
@@ -1271,8 +1354,9 @@ class ModalFitSession:
         covering the line, not each shape one at a time: the ridge left
         in a worked-over cluster is a blend of the modes taken from it,
         and a blend can sit below any per-mode MAC threshold while
-        lying entirely in their span. Two SVDs of one line, on a Find
-        Mode click — never on the drag path.
+        lying entirely in their span. A peak holding `REMAINDER` of the
+        measurement is another mode whatever its shape. Two SVDs of one
+        line, on a Find Mode click — never on the drag path.
         """
         # A confirmed mode narrower than a line is that line, not a
         # resonance with a width a second mode could share, so nothing more
@@ -1304,6 +1388,8 @@ class ModalFitSession:
                                        compute_uv=False)[0])
         if not s[0] >= self.NEIGHBOR_FLOOR * measured:
             return False
+        if s[0] >= self.REMAINDER * measured:
+            return True
         q, _ = np.linalg.qr(basis * rows)
         return float(np.linalg.norm(q.conj().T @ u[:, 0]) ** 2) \
             < self.RIDGE_FRACTION

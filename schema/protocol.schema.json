@@ -1052,6 +1052,7 @@
         }},
         "scale_references": {"type": "array", "items": {"type": "string"}},
         "drive_points": {"type": "array", "items": {"type": "string"}},
+        "find_note": {"type": "string"},
         "view": {"$ref": "#/$defs/spectrumView"},
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},
         "coherence": {"type": ["string", "null"]},

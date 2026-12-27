@@ -8611,11 +8611,13 @@ class Project(dict):
         suggestion logic makes every choice (a peak already confirmed is
         not offered again unless a different shape is found there, as
         for a repeated pair). On the screen the person stops the loop;
-        here it stops when no peak left in the residual holds a tenth of
-        the measurement at its line (`suggest(modes_only=True)`), since
-        the rest is what fitted modes left behind, or at `limit`, and the
-        plate demonstration's cap is a worked example of choosing it.
-        The first suggestion is always taken.
+        here it stops when no peak left in the residual is taken for a
+        mode (`suggest(modes_only=True)`), since the rest is noise, what
+        fitted modes left behind and the tails of modes outside the band,
+        or at `limit`, and the plate demonstration's cap is a worked
+        example of choosing it. With only a few records noise can look
+        like a mode, so give a `limit` there. The first suggestion is
+        always taken.
 
         On the screen the zoom does the job of `bounds`: what is on the
         plot is what gets searched. A script has no plot, so it gives
