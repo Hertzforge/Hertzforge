@@ -205,7 +205,7 @@
 	}
 
 	.trigger {
-		flex: 1000 1000 170px;
+		flex: 1000 100000 170px;
 		min-width: 36px;
 		max-width: 400px;
 		display: flex;
@@ -467,10 +467,24 @@
 			display: none;
 		}
 
-		.pills .units,
 		.themebtn span,
-		.mock {
+		.mock,
+		/* beside a pill the project's name had room for one letter */
+		.pills .proj {
 			display: none;
+		}
+
+		/* the units stay beside a pill, so the gaps and the person's name give way: the pill names its test */
+		.pills .brand {
+			min-width: 46px;
+		}
+
+		.pills .right {
+			gap: 4px;
+		}
+
+		.pills .who {
+			max-width: 64px;
 		}
 	}
 
