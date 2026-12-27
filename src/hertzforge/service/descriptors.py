@@ -157,6 +157,10 @@ class Param:
     #: another name a request may send it under: a screen that settles a finding sends who and why
     #: by one pair of names, whichever operation settles it
     also: str = ''
+    #: a text that names a file or folder on the service's machine, or several: an agent may name
+    #: them only inside the data folder (`agent_paths`). Every such param says so, and no other is
+    #: held to it for its name. It changes nothing a client is sent
+    path: bool = False
 
     def __post_init__(self) -> None:
         source = self.options_from

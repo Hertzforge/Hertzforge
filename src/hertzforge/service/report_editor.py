@@ -169,7 +169,13 @@ def operate(project: Any, name: str, params: Mapping[str, Any]) -> int | None:
             raise bad_request('report.operate "at" is a block index')
         return insert(report, kind, at, objects)
     if op == 'remove':
-        report.remove([_index(report, params)])
+        at = _index(report, params)
+        if report.blocks[at].get('findings'):
+            from .ops_report import _a_persons_in
+
+            _a_persons_in(project, name, f'removing block {at + 1}, which holds its findings',
+                          'why the findings are to go, and that they remove them with Finding')
+        report.remove([at])
         return None
     if op == 'move':
         source = _index(report, params, 'from')
@@ -333,11 +339,11 @@ def editor(project: Any, name: str, selected: int | None) -> dict[str, Any]:
         selected = None
     out = pane(project, name, selected)
     out['selected'] = selected
-    out['no_issue'] = _no_issue(report)
+    out['no_issue'] = _no_issue(report, project)
     return out
 
 
-def _no_issue(report: Any) -> str | None:
+def _no_issue(report: Any, objects: Mapping[str, Any]) -> str | None:
     """Why the report cannot be issued yet and where that is put right; None when it can be asked
     for. The sections it still owes are read when it is issued, not here: they take the data."""
     from hertzforge.report.features import enabled
@@ -353,4 +359,6 @@ def _no_issue(report: Any) -> str | None:
             return (f'{", ".join(gaps)} {"is" if len(gaps) == 1 else "are"} {NOT_ENTERED}: enter '
                     f'{"it" if len(gaps) == 1 else "them"} with Report Identity in the Report workspace')
         return str(error)
-    return None
+    from hertzforge.report.persons import unsettled
+
+    return '; '.join(unsettled(report, objects)) or None

@@ -12440,479 +12440,1331 @@
     "agent_methods": [
       {
         "name": "article_model.convert",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\",\"folder\",\"out\",\"name\"?,\"serial\"?,\"quantity_units\"?}`",
+        "names": [
+          "path",
+          "folder",
+          "out",
+          "name",
+          "serial",
+          "quantity_units"
+        ]
       },
       {
         "name": "article_model.directions",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"}` or `{\"object\"}`",
+        "names": [
+          "path",
+          "object"
+        ]
       },
       {
         "name": "article_model.exposure",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"}` or `{\"object\"}`",
+        "names": [
+          "path",
+          "object"
+        ]
       },
       {
         "name": "article_model.ledger",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\",\"model\"?}`",
+        "names": [
+          "path",
+          "model"
+        ]
       },
       {
         "name": "article_model.levels",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"` or `\"object\",\"gauge\"?,\"drive\"?}`",
+        "names": []
       },
       {
         "name": "article_model.read",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"}` or `{\"object\"}`",
+        "names": [
+          "path",
+          "object"
+        ]
       },
       {
         "name": "article_model.resonances",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"}` or `{\"object\"}`",
+        "names": [
+          "path",
+          "object"
+        ]
       },
       {
         "name": "article_model.response",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\",\"level\"` or `\"overall_db\"?,\"gauges\"?,\"drives\"?}`",
+        "names": []
       },
       {
         "name": "article_model.simulate",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\",\"out\",\"sample_rate_hz\",\"frame_length\",\"band_hz\",\"levels_db\"?,\"reference_rms\"?,\"controls\"?,\"frames\"?}`",
+        "names": [
+          "path",
+          "out",
+          "sample_rate_hz",
+          "frame_length",
+          "band_hz",
+          "levels_db",
+          "reference_rms",
+          "controls",
+          "frames"
+        ]
       },
       {
         "name": "article_model.timeline",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\",\"ledger\"?}` or `{\"object\"}`",
+        "names": [
+          "path",
+          "ledger",
+          "object"
+        ]
       },
       {
         "name": "article_model.verdict",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\",\"model\"?}`",
+        "names": [
+          "path",
+          "model"
+        ]
       },
       {
         "name": "catalog.list",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "drive.convert",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\"` or `\"objects\",\"selections\",\"rate_hz\"?,\"out\"?,\"fix_ends\"?,\"taper_s\"?}`",
+        "names": []
       },
       {
         "name": "drive.fix_ends",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"folder\",\"taper_s\"?,\"out\"?}`",
+        "names": [
+          "folder",
+          "taper_s",
+          "out"
+        ]
       },
       {
         "name": "drive.inspect",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\"}` or `{\"objects\"}`",
+        "names": [
+          "path",
+          "objects"
+        ]
       },
       {
         "name": "files.choose",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"purpose\",\"name\"?}`",
+        "names": [
+          "purpose",
+          "name"
+        ]
       },
       {
         "name": "fit.complex",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"complex\"}`",
+        "names": [
+          "complex"
+        ]
       },
       {
         "name": "fit.confirm",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"description\"?}`",
+        "names": [
+          "description"
+        ]
       },
       {
         "name": "fit.damping",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"damping\"}`",
+        "names": [
+          "damping"
+        ]
       },
       {
         "name": "fit.delete",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"modes\"}`",
+        "names": [
+          "modes"
+        ]
       },
       {
         "name": "fit.edit",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"mode\",\"damping\"?,\"description\"?}`",
+        "names": [
+          "mode",
+          "damping",
+          "description"
+        ]
       },
       {
         "name": "fit.end",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "fit.find",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"low\"?,\"high\"?}`",
+        "names": [
+          "low",
+          "high"
+        ]
       },
       {
         "name": "fit.fit",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "fit.indicator",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"indicator\"}`",
+        "names": [
+          "indicator"
+        ]
       },
       {
         "name": "fit.move",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"frequency\"}`",
+        "names": [
+          "frequency"
+        ]
       },
       {
         "name": "fit.publish",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\"?}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "fit.refine",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "fit.residual",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"show\"}`",
+        "names": [
+          "show"
+        ]
       },
       {
         "name": "fit.saved_set",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"show\"}`",
+        "names": [
+          "show"
+        ]
       },
       {
         "name": "fit.scale",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"modes\",\"reference\"}`",
+        "names": [
+          "modes",
+          "reference"
+        ]
       },
       {
         "name": "fit.start",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"frf\",\"shapes\"?,\"coherence\"?,\"records\"?}`",
+        "names": [
+          "frf",
+          "shapes",
+          "coherence",
+          "records"
+        ]
       },
       {
         "name": "op.cancel",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "op.run",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"op\",\"params\":{...},\"preview\"?,\"span\"?,\"derivation\"?,\"preselected\"?,\"ask_replace\"?}`",
+        "names": [
+          "op",
+          "params",
+          "preview",
+          "span",
+          "derivation",
+          "preselected",
+          "ask_replace"
+        ]
       },
       {
         "name": "project.actions",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"objects\",\"records\"?,\"part\"?}`",
+        "names": [
+          "objects",
+          "records",
+          "part"
+        ]
       },
       {
         "name": "project.activate",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"geometry\"}`",
+        "names": [
+          "geometry"
+        ]
       },
       {
         "name": "project.averaging",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"averaging\"?}`",
+        "names": [
+          "name",
+          "averaging"
+        ]
       },
       {
         "name": "project.channel_table",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"?}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "project.checksums",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"names\"}`",
+        "names": [
+          "names"
+        ]
       },
       {
         "name": "project.children",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "project.claim",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"session\"}`",
+        "names": [
+          "session"
+        ]
       },
       {
         "name": "project.define_units",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"units\":[{\"side\",\"key\",\"unit\"}]}`",
+        "names": [
+          "name",
+          "units"
+        ]
       },
       {
         "name": "project.delete_parts",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"parts\":{name:[index,...]}}`",
+        "names": [
+          "parts"
+        ]
       },
       {
         "name": "project.derivation_status",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"derivation\",\"suggestions\"?}`; `suggestions` false leaves out the values the forms would suggest, which can take a while",
+        "names": [
+          "derivation",
+          "suggestions"
+        ]
       },
       {
         "name": "project.drag_out",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"project\":true}` or `{\"names\"}`",
+        "names": [
+          "project",
+          "names"
+        ]
       },
       {
         "name": "project.duplicate",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"names\"}`",
+        "names": [
+          "names"
+        ]
       },
       {
         "name": "project.element_values",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"objects\",\"records\"?,\"part\"?,\"prefs\"?}`",
+        "names": [
+          "objects",
+          "records",
+          "part",
+          "prefs"
+        ]
       },
       {
         "name": "project.entity_rows",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"geometry\",\"kind\",\"family\"?,\"groups\"?,\"placement\"?,\"start\",\"count\"}`",
+        "names": [
+          "geometry",
+          "kind",
+          "family",
+          "groups",
+          "placement",
+          "start",
+          "count"
+        ]
       },
       {
         "name": "project.frame_length",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"source\"?,\"more\"?,\"derivation\"?}` (a Reduce Data form's values)",
+        "names": [
+          "source",
+          "more",
+          "derivation",
+          "spectrum",
+          "frame_s",
+          "overlap",
+          "stretch_s",
+          "per_octave",
+          "q",
+          "low_hz",
+          "high_hz"
+        ]
       },
       {
         "name": "project.high_pass_corner",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"data\"}` (an Apply Action form's values)",
+        "names": [
+          "data",
+          "findings",
+          "action",
+          "corner_hz",
+          "order",
+          "longest",
+          "widen",
+          "by",
+          "why",
+          "derivation"
+        ]
       },
       {
         "name": "project.import",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"path\"}` or `{\"upload\"}`, `\"units\"?`, `\"reference_node\"?`, `\"full_scale\"?`, `\"replaces\"?`",
+        "names": [
+          "path",
+          "upload"
+        ]
       },
       {
         "name": "project.join",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"session\"}`",
+        "names": [
+          "session"
+        ]
       },
       {
         "name": "project.journal",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "project.mesh_size",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"geometry\",\"solids\",\"elements\"}` (a Mesh form's values)",
+        "names": [
+          "geometry",
+          "solids",
+          "elements",
+          "size",
+          "sizes",
+          "detect",
+          "apart",
+          "parts_apart",
+          "anyway"
+        ]
       },
       {
         "name": "project.new",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"title\"?}`",
+        "names": [
+          "title"
+        ]
       },
       {
         "name": "project.open",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"path\"}` or `{\"upload\"}`",
+        "names": [
+          "path",
+          "upload"
+        ]
       },
       {
         "name": "project.open_setup",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "project.plant_file",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"params\"}`",
+        "names": [
+          "params"
+        ]
       },
       {
         "name": "project.put_channel_table",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"name\",\"channels\":[row...],\"environments\"?,\"replace\"?}`",
+        "names": [
+          "name",
+          "channels",
+          "environments",
+          "replace"
+        ]
       },
       {
         "name": "project.recover",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"id\",\"action\"}`",
+        "names": [
+          "id",
+          "action"
+        ]
       },
       {
         "name": "project.recovery",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "project.refresh",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"names\"}`",
+        "names": [
+          "names"
+        ]
       },
       {
         "name": "project.remove",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"names\"}`",
+        "names": [
+          "names"
+        ]
       },
       {
         "name": "project.rename",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"to\",\"index\"?,\"group\"?,\"solid\"?,\"mate\"?,\"mode\"?}`",
+        "names": [
+          "name",
+          "to",
+          "index",
+          "group",
+          "solid",
+          "mate",
+          "mode"
+        ]
       },
       {
         "name": "project.rests_on",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"names\"}`",
+        "names": [
+          "names"
+        ]
       },
       {
         "name": "project.retitle",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"title\"}`",
+        "names": [
+          "title"
+        ]
       },
       {
         "name": "project.save",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\"?,\"compress\"?,\"overwrite\"?,\"leave_out\"?}`",
+        "names": [
+          "path",
+          "compress",
+          "overwrite",
+          "leave_out"
+        ]
       },
       {
         "name": "project.save_setup",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"name\",\"setup\",\"replace\"?}`",
+        "names": [
+          "name",
+          "setup",
+          "replace"
+        ]
       },
       {
         "name": "project.seed",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"module\",\"channel\"?,\"record\"?,\"units\"?,\"tones\"?,\"lines\"?,\"table\"?}`",
+        "names": [
+          "name",
+          "module",
+          "channel",
+          "record",
+          "units",
+          "tones",
+          "lines",
+          "table"
+        ]
       },
       {
         "name": "project.seeds",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"module\"}`",
+        "names": [
+          "module"
+        ]
       },
       {
         "name": "project.setups",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "project.show",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"objects\",\"records\"?,\"part\"?,\"prefs\"?,\"span\"?}`",
+        "names": [
+          "objects",
+          "records",
+          "part",
+          "prefs",
+          "span"
+        ]
       },
       {
         "name": "project.station",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"name\"}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "project.suggest_breakpoints",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"limit\",\"shape\"?,\"max_overshoot_db\"?,\"slopes\"?,\"band_rule\"?}` (a Shape Profile form's values)",
+        "names": [
+          "limit",
+          "shape",
+          "max_overshoot_db",
+          "slopes",
+          "band_rule",
+          "low",
+          "high",
+          "hold_ends",
+          "max_breakpoints",
+          "max_slope",
+          "over_db",
+          "damage_b",
+          "damage_q",
+          "dof",
+          "keep",
+          "derivation"
+        ]
       },
       {
         "name": "project.suggest_combination",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Derive Reference Matrix or Reference in Table Coordinates form's values",
+        "names": [
+          "source",
+          "more",
+          "quantity",
+          "weights",
+          "adders",
+          "averages",
+          "low",
+          "high",
+          "combine_events",
+          "events",
+          "combine_by",
+          "exponent",
+          "service_seconds",
+          "test_seconds",
+          "margin_db",
+          "lift_cap",
+          "coherence_confidence",
+          "coherence_floor",
+          "cross_bands",
+          "repair",
+          "count_repeats",
+          "derivation",
+          "geometry",
+          "reference_point",
+          "states",
+          "state_x",
+          "state_y",
+          "state_z",
+          "state_rx",
+          "state_ry",
+          "state_rz",
+          "level_x",
+          "level_y",
+          "level_z",
+          "level_rx",
+          "level_ry",
+          "level_rz",
+          "ceilings",
+          "rotations",
+          "rigid_share",
+          "condition_limit",
+          "accept_motions",
+          "method",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db"
+        ]
       },
       {
         "name": "project.suggest_controls",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Map Field to Control Points form's values, `candidates` among them, the nodes it may choose from",
+        "names": [
+          "source",
+          "more",
+          "shapes",
+          "controls",
+          "count",
+          "candidates",
+          "bands",
+          "rule",
+          "nearest",
+          "factor",
+          "allowed_db",
+          "gauge_error_percent",
+          "regularize",
+          "leave_out",
+          "accept_bands",
+          "zone",
+          "zone_record",
+          "derivation"
+        ]
       },
       {
         "name": "project.suggest_cross_terms",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Reference from Levels form's values",
+        "names": [
+          "source",
+          "quantity",
+          "adders",
+          "low",
+          "high",
+          "cross",
+          "frfs",
+          "measured",
+          "low_level",
+          "low_level_origin",
+          "drive_levels",
+          "unmet",
+          "coherence",
+          "phase_deg",
+          "derivation"
+        ]
       },
       {
         "name": "project.suggest_events",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Derive Reference Matrix, Rebuild Matrix at a Limit or Reference in Table Coordinates form's values, `derivation` among them",
+        "names": [
+          "source",
+          "more",
+          "quantity",
+          "weights",
+          "adders",
+          "averages",
+          "low",
+          "high",
+          "combine_events",
+          "events",
+          "combine_by",
+          "exponent",
+          "service_seconds",
+          "test_seconds",
+          "margin_db",
+          "lift_cap",
+          "coherence_confidence",
+          "coherence_floor",
+          "cross_bands",
+          "repair",
+          "count_repeats",
+          "derivation",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "geometry",
+          "reference_point",
+          "states",
+          "state_x",
+          "state_y",
+          "state_z",
+          "state_rx",
+          "state_ry",
+          "state_rz",
+          "level_x",
+          "level_y",
+          "level_z",
+          "level_rx",
+          "level_ry",
+          "level_rz",
+          "ceilings",
+          "rotations",
+          "rigid_share",
+          "condition_limit",
+          "accept_motions",
+          "method"
+        ]
       },
       {
         "name": "project.suggest_shock_events",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Propose Shocks form's values",
+        "names": [
+          "source",
+          "dofs",
+          "rise_db",
+          "threshold",
+          "floor",
+          "separation",
+          "shortest",
+          "longest",
+          "lead",
+          "tail",
+          "window",
+          "full_scale",
+          "accept",
+          "events",
+          "afresh",
+          "derivation"
+        ]
       },
       {
         "name": "project.suggest_taper",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Find Tones, Lift Tones or Replication Reference form's values",
+        "names": [
+          "source",
+          "records",
+          "trim",
+          "leave_out",
+          "remove_mean",
+          "taper_s",
+          "high_pass",
+          "low_pass",
+          "filter_order",
+          "sample_rate",
+          "at_rest",
+          "scale",
+          "scale_reason",
+          "most_acceleration",
+          "most_velocity",
+          "most_displacement",
+          "derivation"
+        ]
       },
       {
         "name": "project.suggest_tone_band",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Find Tones, Lift Tones or Replication Reference form's values",
+        "names": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "resolution",
+          "rise_db",
+          "band",
+          "leave_out",
+          "match_percent",
+          "statistic",
+          "coverage",
+          "confidence",
+          "sigma_db",
+          "follow",
+          "tracked",
+          "classes",
+          "count_repeats",
+          "derivation",
+          "dof",
+          "level_at"
+        ]
       },
       {
         "name": "project.suggest_tone_classes",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Find Tones, Lift Tones or Replication Reference form's values",
+        "names": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "resolution",
+          "rise_db",
+          "band",
+          "leave_out",
+          "match_percent",
+          "statistic",
+          "coverage",
+          "confidence",
+          "sigma_db",
+          "follow",
+          "tracked",
+          "classes",
+          "count_repeats",
+          "derivation",
+          "dof",
+          "level_at"
+        ]
       },
       {
         "name": "project.suggest_tone_follow",
-        "min_level": 0
+        "min_level": 0,
+        "params": "a Find Tones, Lift Tones or Replication Reference form's values",
+        "names": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "resolution",
+          "rise_db",
+          "band",
+          "leave_out",
+          "match_percent",
+          "statistic",
+          "coverage",
+          "confidence",
+          "sigma_db",
+          "follow",
+          "tracked",
+          "classes",
+          "count_repeats",
+          "derivation",
+          "dof",
+          "level_at"
+        ]
       },
       {
         "name": "project.time_column",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"path\",\"delimiter\"?,\"decimal\"?}` (an Import Delimited Text form's values)",
+        "names": [
+          "path",
+          "delimiter",
+          "decimal",
+          "time_column",
+          "sample_rate",
+          "uneven",
+          "columns",
+          "names",
+          "units"
+        ]
       },
       {
         "name": "project.truncation",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"truncation\"?}`",
+        "names": [
+          "name",
+          "truncation"
+        ]
       },
       {
         "name": "project.units",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "project.upload",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"size\",\"offset\",\"data\",\"upload\"?}`, `data` a u8 array",
+        "names": [
+          "name",
+          "size",
+          "offset",
+          "data",
+          "upload"
+        ]
       },
       {
         "name": "recipe.get",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"id\",\"version\"?}`",
+        "names": [
+          "id",
+          "version"
+        ]
       },
       {
         "name": "recipe.list",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "recipe.report",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"verdict\",\"template\"?,\"narrative\"?}`",
+        "names": [
+          "verdict",
+          "template",
+          "narrative"
+        ]
       },
       {
         "name": "recipe.run",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"id\",\"version\",\"run\"?,\"inputs\"?,\"parameters\"?,\"digest\"?,\"max_checks\"?}`",
+        "names": [
+          "id",
+          "version",
+          "run",
+          "inputs",
+          "parameters",
+          "digest",
+          "max_checks"
+        ]
       },
       {
         "name": "recipe.save",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"recipe\"}`",
+        "names": [
+          "recipe"
+        ]
       },
       {
         "name": "recipe.templates",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "recipe.verify",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"verdict\"}`",
+        "names": [
+          "verdict"
+        ]
       },
       {
         "name": "report.editor",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\",\"selected\"?}`",
+        "names": [
+          "name",
+          "selected"
+        ]
       },
       {
         "name": "report.export",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"name\",\"path\",\"anyway\"?}`",
+        "names": [
+          "name",
+          "path",
+          "anyway"
+        ]
       },
       {
         "name": "report.generate",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"template\"?,\"name\"?,\"specification\"?,\"revision\"?,\"run\"?}`",
+        "names": [
+          "template",
+          "name",
+          "specification",
+          "revision",
+          "run"
+        ]
       },
       {
         "name": "report.issue",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"name\",\"step\",\"path\"?,\"anyway\"?,\"browser\"?}`",
+        "names": [
+          "name",
+          "step",
+          "path",
+          "anyway",
+          "browser"
+        ]
       },
       {
         "name": "report.operate",
-        "min_level": 1
+        "min_level": 1,
+        "params": "`{\"name\",\"op\",...,\"selected\"?}`",
+        "names": [
+          "name",
+          "op",
+          "selected"
+        ]
       },
       {
         "name": "report.print",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"name\",\"anyway\"?,\"browser\"?}`",
+        "names": [
+          "name",
+          "anyway",
+          "browser"
+        ]
       },
       {
         "name": "report.render",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\",\"theme\"?}`",
+        "names": [
+          "name",
+          "theme"
+        ]
       },
       {
         "name": "report.templates",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"module\"?,\"test\"?}`",
+        "names": [
+          "module",
+          "test"
+        ]
       },
       {
         "name": "report.views",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"}`",
+        "names": [
+          "name"
+        ]
       },
       {
         "name": "runlog.accept_event",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"record\",\"index\",\"author\",\"test\"?,\"run\"?,\"axis\"?,\"time\"?}`",
+        "names": [
+          "record",
+          "index",
+          "author",
+          "test",
+          "run",
+          "axis",
+          "time"
+        ]
       },
       {
         "name": "runlog.close",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "runlog.export",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\",\"view\",\"test\"?}`",
+        "names": [
+          "path",
+          "view",
+          "test"
+        ]
       },
       {
         "name": "runlog.form",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"form\",\"axis\"?,\"target\"?}`",
+        "names": [
+          "form",
+          "axis",
+          "target"
+        ]
       },
       {
         "name": "runlog.new",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\",\"title\"?,\"mirror\"?}`",
+        "names": [
+          "path",
+          "title",
+          "mirror"
+        ]
       },
       {
         "name": "runlog.open",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"path\",\"mirror\"?}`",
+        "names": [
+          "path",
+          "mirror"
+        ]
       },
       {
         "name": "runlog.preview",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"form\",\"values\",\"axis\"?,\"target\"?}`",
+        "names": [
+          "form",
+          "values",
+          "axis",
+          "target"
+        ]
       },
       {
         "name": "runlog.reload",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "runlog.run_events",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"record\"}`",
+        "names": [
+          "record"
+        ]
       },
       {
         "name": "runlog.state",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "runlog.write",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"form\",\"values\",\"text\"?,\"time\"?,\"taken\",\"author\",\"axis\"?,\"target\"?}`",
+        "names": [
+          "form",
+          "values",
+          "text",
+          "time",
+          "taken",
+          "author",
+          "axis",
+          "target"
+        ]
       },
       {
         "name": "runs.data_folder",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{}`",
+        "names": []
       },
       {
         "name": "runs.delete",
-        "min_level": null
+        "min_level": null,
+        "params": "`{\"folder\",\"dry_run\"?,\"not_live\"?}`",
+        "names": [
+          "folder",
+          "dry_run",
+          "not_live"
+        ]
       },
       {
         "name": "tables.load",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"path\",\"kind\",\"table_kind\"?,\"x_unit\"?,\"y_unit\"?}`",
+        "names": [
+          "path",
+          "kind",
+          "table_kind",
+          "x_unit",
+          "y_unit"
+        ]
       },
       {
         "name": "tables.save",
-        "min_level": 2
+        "min_level": 2,
+        "params": "`{\"kind\",\"table_kind\"?,\"columns\",\"rows\",\"path\",\"x_unit\"?,\"y_unit\"?}`",
+        "names": [
+          "kind",
+          "table_kind",
+          "columns",
+          "rows",
+          "path",
+          "x_unit",
+          "y_unit"
+        ]
       },
       {
         "name": "units.system",
-        "min_level": 0
+        "min_level": 0,
+        "params": "`{\"name\"?}`",
+        "names": [
+          "name"
+        ]
       }
     ],
     "agent_kept": {

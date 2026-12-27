@@ -375,8 +375,12 @@ def _specify_param(param: Mapping[str, Any]) -> str:
         takes = param['type']
     if param.get('unit') and 'reads' not in param:
         takes += f', in {param["unit"]}'
-    given = 'required' if 'default' not in param else (
+    # a number that may be left out has no default to send, and says so
+    given = ('may be left out' if param.get('blank_ok') else 'required') \
+        if 'default' not in param else (
         f'default {_code(json.dumps(param["default"], ensure_ascii=False))}')
+    if param.get('required_when'):
+        given += f'; needed when {param["required_when"]}'
     line = f'- {_code(param["name"])} ({takes}; {given}): {param["label"]}.'
     if param.get('reads'):
         line += f' Units: {param["reads"]}.'
@@ -392,7 +396,7 @@ def specify_operations(interface: Mapping[str, Any]) -> str:
     levels_of = {op['id']: op['min_level'] for op in analysis['operations']}
     lines = [HEADER, '# Specify Operations by Stage\n\n',
              ('Each runs through `op.run` with `{"op":"<id>","params":{...}}`. A param with a '
-              'default may be left out. A param that takes the name of an object takes the name '
+              'default, or that says so, may be left out. A param that takes the name of an object takes the name '
               'of one in the open project, of the kind given. Run the operations at the level '
               'shown or above. Never call one marked a person\'s alone.\n\nType every physical '
               'quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare '

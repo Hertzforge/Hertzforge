@@ -11,6 +11,7 @@ from hertzforge.core.report import Report
 from hertzforge.service import agent_levels
 from hertzforge.service.protocol import ProtocolError
 
+from .specify_clients import Client
 from .test_hand_edits import run
 from .test_specify_shock import service, shaped
 
@@ -76,3 +77,179 @@ def test_a_report_of_something_else_is_no_derivations(derived):
     report(p, draws('Bench'))
     with pytest.raises(ProtocolError, match='no fact draft waiting'):
         run(p, FINDING, 'helper', report='Report', number='D-1')
+
+
+WRITTEN = {'approval': 'A. Person, material review board', 'status': 'closed', 'fact': 'It rang',
+           'remove': True}
+
+
+def entered(p, *blocks):
+    """A report with the deviation D-1, entered by a person, who names who authorizes it."""
+    report(p, *blocks)
+    run(p, 'project.report_finding', report='Report', kind='deviation', fact='It moved')
+    run(p, 'project.report_identity', source='Report', authorized='A. Person')
+
+
+def register(p):
+    return copy.deepcopy(vars(p['Report']))
+
+
+@pytest.mark.parametrize('part', WRITTEN)
+def test_what_a_finding_comes_to_is_a_persons_to_write(derived, part):
+    entered(derived, draws('Drop A'))
+    given = {'report': 'Report', 'number': 'D-1', part: WRITTEN[part]}
+    held = register(derived)
+    with pytest.raises(ProtocolError, match='Tell the person: ') as refusal:
+        run(derived, 'project.report_finding', 'helper', **given)
+    assert refusal.value.reason == 'person_only' and register(derived) == held
+    # what it may have seen, it may still say
+    run(derived, 'project.report_finding', 'helper', report='Report', number='D-1', cause='Loose')
+    run(derived, 'project.report_finding', **given)
+    assert register(derived) != held
+
+
+def test_the_findings_do_not_go_with_their_section(derived):
+    entered(derived, draws('Drop A'))
+    blocks = derived['Report'].blocks
+    at = next(k for k, block in enumerate(blocks) if block.get('findings'))
+    given = {'name': 'Report', 'op': 'remove', 'at': at}
+    answer = Client(derived, 'helper').ask('report.operate', **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert derived['Report'].blocks[at].get('findings')
+    assert Client(derived).ask('report.operate', **given).ok
+
+
+def test_who_authorizes_a_derivations_report_is_a_persons_to_say(derived):
+    entered(derived, draws('Drop A'))
+    held = register(derived)
+    for authorized in ('B. Person', ''):
+        with pytest.raises(ProtocolError, match="a person's act") as refusal:
+            run(derived, 'project.report_identity', 'helper', source='Report',
+                authorized=authorized)
+        assert refusal.value.reason == 'person_only' and register(derived) == held
+    run(derived, 'project.report_identity', 'helper', source='Report', authorized='A. Person',
+        number='R-1')
+    run(derived, 'project.report_identity', source='Report', authorized='B. Person')
+    assert derived['Report'].identity['authorized'] == ['B. Person']
+
+
+def test_in_another_report_an_agent_writes_them_and_is_named():
+    p = service()
+    entered(p, draws('Drop A'))
+    for part in ('approval', 'status'):
+        run(p, 'project.report_finding', 'helper', report='Report', number='D-1',
+            **{part: WRITTEN[part]})
+    run(p, 'project.report_identity', 'helper', source='Report', authorized='B. Person')
+    assert 'helper' in str(run(p, 'project.report_check', report='Report'))
+
+
+@pytest.mark.parametrize('given', [{'op': 'remove'}, {'op': 'field', 'field': 'source',
+                                                      'value': 'Bench'}])
+def test_an_agent_does_not_take_a_report_off_its_derivation(derived, given):
+    derived.add('Bench', copy.deepcopy(derived['Drop A']))
+    entered(derived, draws('Release shock specification'))
+    at = next(k for k, block in enumerate(derived['Report'].blocks) if block.get('source'))
+    held = register(derived)
+    answer = Client(derived, 'helper').ask('report.operate', name='Report', at=at, **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(derived) == held
+    assert Client(derived).ask('report.operate', name='Report', at=at, **given).ok
+
+
+def test_an_agent_may_rearrange_a_derivations_report(derived):
+    entered(derived, draws('Drop A'), draws('Release shock specification'))
+    at = max(k for k, block in enumerate(derived['Report'].blocks) if block.get('source'))
+    assert Client(derived, 'helper').ask('report.operate', name='Report', op='remove', at=at).ok
+
+
+def test_what_an_agent_settled_before_is_no_persons_once_a_derivation_is_drawn_on(derived):
+    from hertzforge.report import render_html
+    from hertzforge.report.identity import issue_ready
+
+    from .test_report_who import IDENTITY  # which reads this module
+
+    p = derived
+    p.add('Bench', copy.deepcopy(p['Drop A']))
+    entered(p, draws('Bench'))
+    for part in ('approval', 'status'):
+        run(p, 'project.report_finding', 'helper', report='Report', number='D-1',
+            **{part: WRITTEN[part]})
+    run(p, 'project.report_identity', 'helper', source='Report', **IDENTITY, location='Building 1',
+        authorized='B. Person')
+
+    def said():
+        return [each for each in p.report_check('Report') if 'no person has' in each]
+
+    assert not said()
+    p.report_features('Report', enable=('test_requirement', 'report_identity'))
+    p['Report'].blocks.append(draws('Drop A'))
+    held = register(p)
+    lines = said()
+    assert len(lines) == 3 and all('helper' in each for each in lines), lines
+    page = render_html(p['Report'], p)
+    assert not [each for each in lines if each not in page]
+    with pytest.raises(ValueError, match='no person has'):
+        issue_ready(p['Report'], p)
+    assert register(p) == held                          # marked, and nothing taken away
+    # a person settles each by clearing it and entering it
+    run(p, 'project.report_identity', source='Report', authorized='')
+    run(p, 'project.report_identity', source='Report', authorized='B. Person')
+    assert len(said()) == 2
+
+
+def said_in_flash(p, agent, **given):
+    return Client(p, agent).op('report_flash', report='Report', **given)
+
+
+@pytest.fixture
+def flash():
+    """A flash report that draws on no derivation, with a person's opinion and an agent's."""
+    p = service()
+    report(p, draws('Drop A'))
+    p.report_features('Report', enable=('test_requirement', 'report_identity', 'flash_report'))
+    assert said_in_flash(p, None, opinions='EF: sound', condition='No damage').ok
+    assert said_in_flash(p, 'helper', opinions='EF: sound; me: loose').ok
+    return p
+
+
+def opinions(p):
+    return [(each['by'], each['text']) for each in p['Report'].identity['flash']['opinions']]
+
+
+@pytest.mark.parametrize('given', [
+    {'opinions': 'me: loose'}, {'opinions': 'EF: unsound; me: loose'},
+    {'opinions': 'GH: sound'}, {'condition': 'Cracked'}])
+def test_an_agent_does_not_drop_or_alter_what_a_person_entered(flash, given):
+    held = register(flash)
+    answer = said_in_flash(flash, 'helper', **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(flash) == held
+    assert said_in_flash(flash, None, **given).ok
+
+
+def test_an_agent_changes_its_own_entry_and_a_person_any(flash):
+    (_, (mine, _text)) = opinions(flash)
+    assert said_in_flash(flash, 'helper', opinions='EF: sound; me: tight').ok
+    assert opinions(flash) == [('EF', 'sound'), (mine, 'tight')]
+    assert said_in_flash(flash, 'helper', opinions='EF: sound', next_steps='Review').ok
+    assert opinions(flash) == [('EF', 'sound')]
+    assert said_in_flash(flash, 'helper', opinions='EF: sound; me: loose').ok
+    assert said_in_flash(flash, None, opinions='GH: sound').ok
+    assert opinions(flash) == [('GH', 'sound')]
+
+
+@pytest.mark.parametrize('given', [
+    {'fact': 'It did not'}, {'approval': 'B. Person'}, {'status': 'open'}, {'remove': True}])
+def test_nor_what_a_person_wrote_of_a_finding_or_named(given):
+    p = service()
+    entered(p, draws('Drop A'))
+    asked = {'report': 'Report', 'number': 'D-1'}
+    run(p, 'project.report_finding', **asked, fact='It moved', approval='A. Person',
+        status='closed')
+    helper, held = Client(p, 'helper'), register(p)
+    for answer in (helper.op('report_finding', **asked, **given),
+                   helper.op('report_identity', source='Report', authorized='B. Person')):
+        assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert register(p) == held
+    assert helper.op('report_finding', **asked, cause='Loose').ok
+    assert Client(p).op('report_finding', **asked, **given).ok

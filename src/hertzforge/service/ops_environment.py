@@ -193,6 +193,9 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     request sent (`Resolved.given`), and `reads` the objects it reads, by the param
     that names them. They are hashed before the body runs, and an issued derivation is refused
     before it, so a refused step leaves nothing behind."""
+    from . import levels_lowered
+    from .ops_specify_tailor import keeps_notches  # it reads this module
+
     step = Step()
     name = params.get('derivation') or ''
     if not name:
@@ -223,8 +226,12 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                       'replaces_step', {'step': again + 1, 'operation': op_id, 'title': title,
                                         'reads': of})
     aside = None if again is None else MadeAgain(project, name, again, read, held)
+    kept_notches = keeps_notches(project, op_id, [each['name'] for each in read])
+    moved = levels_lowered.watched(project, name, op_id, stage, [each['name'] for each in read])
     with nullcontext() if aside is None else aside.running():
         yield step
+    kept_notches(step.produced)
+    levels_lowered.put(step.quality, moved(step.produced))
     for each in read:
         if each['name'] in step.models:
             each.update({'class': 'model', 'predicted': True})
@@ -439,7 +446,8 @@ def _a_persons_to_change(project: Any, environment: str, event: str) -> None:
         if event in {event_of(record, life), *map(record.event_now, used - {record.event})}:
             raise refused(f'{at_revision(record.specification["name"], record.revision)}, issued from '
                           f'{name}, rests on the event {event}, so changing it or its sources is a '
-                          f'person\'s act; agent "{agent}" may not', 'person_only')
+                          f'person\'s act; agent "{agent}" may not. Tell the person: what you would '
+                          'change and why, and that they edit the event', 'person_only')
 
 
 def edit_event(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -776,12 +784,20 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     hand, and by whom, and stands in for no operation's own; the workspace's operations record
     themselves, so nobody records one of those by hand. With `run` the operation named is run
     now with the parameters given, and what it makes is what the step made."""
+    from . import agent_levels, levels_lowered
+    from .exports import named_in
+    from .ops_specify_tailor import keeps_notches  # they read this module
+
     given, note = _in_si(project, params['operation'].strip(), _json(params['params'], 'params'))
     said = _json(params['chosen'], 'chosen')
     agent = acting.agent()
-    if _records_itself(params['operation'].strip()):
-        raise refused(f'{_op_title(params["operation"].strip())} records itself when it runs: run it, '
-                      'or name the work done by hand otherwise', detail=of_param('operation'))
+    if _records_itself(op_id := params['operation'].strip()):
+        if agent is not None and agent_levels.OPERATIONS.get(op_id) is agent_levels.PERSON_ONLY:
+            raise refused(f'{_op_title(op_id)} is a person\'s alone, and records itself when they '
+                          f'run it. {agent_levels.instead(op_id)}', 'person_only',
+                          of_param('operation'))
+        raise refused(f'{_op_title(op_id)} records itself when it runs: run it, or name the work '
+                      'done by hand otherwise', detail=of_param('operation'))
     if agent is not None:
         for name, by in said.items():
             if by not in ('agent', {'by': 'agent'}, choice('agent', agent)):
@@ -790,13 +806,22 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
         said = {}
     reads: list[Any] = _named(project, params['reads'])
     produced = _named(project, params['produced'])
+    # what it was given to work on is not always what the step says it read
+    kept_notches = keeps_notches(project, params['operation'].strip(), [
+        *reads, *produced, *(named_in(project, given) if params['run'] else ())])
+    moved = levels_lowered.watched(project, params['derivation'], op_id, params['stage'], [
+        *reads, *(named_in(project, given) if params['run'] else ())])
     if params['run']:
         reads, produced = _run_for(project, params, given, reads)
+    kept_notches(produced)
+    was_read = {each if isinstance(each, str) else each['name'] for each in reads}
     with core_refusals():
         try:
             project.append_step(params['derivation'], params['stage'], params['operation'], given,
                                 {**chosen_by(given, given), **said}, reads, produced,
                                 ' '.join(filter(None, (params['note'], note))),
+                                quality=[each for each in moved(produced)
+                                         if each['record'] in was_read],
                                 by_hand=True, recorded_by=chosen_by(['it'], ['it'])['it'])
         except TypeError as error:
             raise bad_request(str(error)) from None

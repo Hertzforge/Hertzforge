@@ -23,10 +23,15 @@ python -m hertzforge.mcp --service analysis --url wss://<station>:8795/ \
    The analysis service listens for agents at the port after the control service's (`8795` beside
    `8794`). `hertzforge client --service analysis --url ... mcp` does the same. The address and
    certificates may come from the environment instead (`docs/client.md`, "The MCP Adapter").
-4. Hand the agent the seat from the station's screen. The analysis service asks the control service
+4. Have the host start a second adapter, for the control service: the same command with
+   `--service control` and the control service's port (`8794`). Every agent needs it, not only one that
+   runs tests: the seat is handed to an agent connected to the control service, and without that
+   connection the hand-off is refused `agent_not_connected`.
+5. Hand the agent the seat from the station's screen. The analysis service asks the control service
    who holds it. An agent that needs only analysis still needs the seat for more than reading.
 
-An agent that also runs tests needs a second adapter, for the control service.
+To raise an agent's level later, take the seat back first, then hand it off again at the new level. The
+project the agent has open is kept.
 
 For a local model, use any host that runs the model and speaks MCP over standard input and output.
 The model has to call tools and follow a page of instructions. `--only` lists fewer tools for a
@@ -49,6 +54,10 @@ rules, how to read findings, how to present a derivation, and worked calls for r
 several shakers. Its list of operations is written from the service's own catalog. A host that
 does not read skills over MCP can have the folder copied into its skills folder, or its `SKILL.md`
 given to the model as instructions.
+
+An answer over MCP gives an array as its type and shape. To read the values of a spectrum, run
+`project.table` through `op.run` with its name as `object`: a row for each frequency, a column for each
+channel, with units. One of more than 200 lines lists the highest line of each of 200 groups.
 
 `project.derivation_status` gives the agent, as data, what the workspace shows: the state of each
 stage, the open findings with what clears each, the values the Suggest buttons offer with their
@@ -84,7 +93,9 @@ reasons, and what waits for a person.
 At every level these are a person's alone:
 
 - accept a finding, and approve what an agent chose;
-- accept or discard a drafted finding or a chronology in a report that draws on a derivation;
+- in a report that draws on a derivation: accept or discard a drafted finding or a chronology, write a
+  finding's fact, approval or status, take a finding out, name who authorizes the report, and take out
+  the last of what the report draws on of the derivation;
 - say what is done about a finding that only a person can settle, such as a spike;
 - issue a specification;
 - sign a tailoring policy or a test series, and bring in a series that is signed;
@@ -98,7 +109,8 @@ At every level these are a person's alone:
 - while a project holds such a series: take a test out of it, remove it, write what it holds to a file without it, or
   tailor for an event that has no specification a person issued outside it;
 - change an event an issued specification rests on, or its sources;
-- remove or replace a derivation record, or anything an issued specification rests on.
+- remove or replace a derivation record, or anything an issued specification rests on;
+- remove, replace or rename a tailoring policy a signature rests on.
 
 An agent may prepare a revision whose levels were taken again (Match Field Response), inside a policy.
 It always takes a person's approval. What was issued cannot be removed piece by piece by anyone.
@@ -132,11 +144,22 @@ name and what is new in it.
   revision while that content is the same.
 - An object changed outside its step is found by its content hash, whoever changed it. Once a
   later step has read it so, the finding stays until a person accepts it.
+- Levels a person lowered by a step of their own, with no notch or limit, an agent may raise. The step
+  leaves a finding that says where, by how much at most and over which step of the person's. Only a
+  person accepts it, and nothing is ready to issue while it is open.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
-  accept the chronology, and write a finding's fact, approval or status. The report and the
+  accept the chronology, write a finding's fact, approval or status, and name who authorizes the
+  report. In a report that draws on a derivation each of these is a person's. The report and the
   journal record who did each: the agent by its client's name and level, or someone at the station, and when. The
   page and `project.report_check` say it in words, and say so when the words were changed later.
-  In a report from before this was kept it reads "Not recorded", never as a person's.
+  In a report from before this was kept it reads "Not recorded", never as a person's. When the report
+  comes to draw on a derivation, an approval, a closing or an authorized name an agent wrote stays as
+  written, is said to be no person's, and keeps the report from being issued until a person clears it
+  and enters it.
+- An opinion an agent enters on a flash report is printed as the agent's, whatever name it types.
+- What a person is on record for writing in a report (an opinion or another part of a flash report, an
+  authorized name, a finding's fact, approval or status, an accepted chronology) an agent may not change
+  or take out, in any report. A list an agent sends has to hold a person's entries as they stand.
 - On an issued report such an act is recorded in the project and the issued report stands as it was. The
   answer says so at once: the page changes, and is exported again, only through an amendment.
 - Taking an event or a source out of a service life is a line in the project's journal, with the

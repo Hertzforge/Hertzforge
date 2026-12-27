@@ -325,7 +325,8 @@ OPERATIONS = all_whole((
                 'them. What a file holds is named for the file. One that cannot be read is named '
                 'with why, and the others come in. Rows missing from a text file are kept as '
                 'missing samples.',
-        params=(Param('paths', 'Files or folders, one to a line', 'string', multiline=True),
+        params=(Param('paths', 'Files or folders, one to a line', 'string', multiline=True,
+                      path=True),
                 Param('full_scale', 'Full scale of a WAV, with its unit', 'string', default='',
                       reads='a number and its unit, such as 50 g, or one for each channel with '
                             'commas between; blank to leave shares of full scale')),

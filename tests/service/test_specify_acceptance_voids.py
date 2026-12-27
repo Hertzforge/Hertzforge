@@ -137,6 +137,7 @@ VOIDS = {
     'margins_stacked': 'record margins',
     'order_not_documents': 'record document_order margin order',
     'terms_not_applied': 'record channel channels by uncertainty_db weight',
+    'agent_raised': 'record measured bands steps',
     'sine_notched': 'record channel channels notches why',
     'sweeps_not_stated': 'record',
     'sine_tolerance_not_stated': 'record not_stated',
@@ -306,6 +307,9 @@ STEPS = {
     'test_specify_mostly_masked': (
         'test_a_shock_window_with_nothing_left_says_so',
         'test_a_sweep_that_is_mostly_masked_says_so',
+    ),
+    'test_specify_notch_kept': (
+        'test_levels_a_person_lowered_and_an_agent_raised_are_a_finding',
     ),
     'test_specify_random': (
         'test_a_deviation_stated_for_many_records_is_noted[15-3.0-said1]',

@@ -540,11 +540,18 @@ def _report_payload(report, objects, unit_system=None, edit=False,
                 'kind': 'text',
                 'html': f'<p class="endmark">'
                         f'{html_escape.escape(end_mark(report))}</p>'})
-    if identity and not_recorded(report):
-        at = next(k for k, block in enumerate(payload['blocks']) if block is first)
-        payload['blocks'].insert(at + 1, unrecorded_block(not_recorded(report)))
+    if identity or registered is not None:
+        from .persons import on_the_page, words
+
+        named, settled = map(words, on_the_page(report, objects))
+        if identity:
+            at = next(k for k, block in enumerate(payload['blocks']) if block is first)
+            payload['blocks'][at + 1:at + 1] = [
+                unrecorded_block(said) for said in (not_recorded(report), named) if said]
     if registered is not None:
         from .findings import draw as draw_findings
+
+        registered.unrecorded = ' '.join(filter(None, (registered.unrecorded, settled)))
 
         draw_findings(registered, payload['blocks'])
     return payload

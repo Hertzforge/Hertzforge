@@ -666,6 +666,7 @@ the difference takes away at a point can be more than the margin adds.
 | Little of the record follows the sweep | A look: check the ends, the rate, the way and the start in Track Sine Sweep |
 | Level over the caps, Extreme response over service | More test time, or a person accepts the excess with a reason |
 | Margin below zero | It blocks, and every operation that adds a margin refuses until a person accepts it for this margin on these values |
+| Levels a person lowered, raised by an agent | It blocks until a person accepts it. It says where, by how much at most, and over which step of the person's |
 | Margins from more than one preset | A person accepts it, or the step is done again |
 | Margin and floor in the other order | Apply the two in the order the margin's document has, which the finding names |
 | Less damage than asked for | Carry the spectrum past its band, read closer natural frequencies, or keep it |

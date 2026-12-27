@@ -10113,13 +10113,16 @@ class Project(dict):
         """
         from .report import findings, flash
         from .report.features import enabled
+        from .report.persons import unsettled
         from .report.skeleton import check
 
         report = self._report(name)
         if flash.FEATURE in enabled(report):
-            return flash.check(report, self, self.object_groups)
-        return [str(owed) for owed in findings.check(
-            report, check(report, self, self.object_groups))]
+            owed = flash.check(report, self, self.object_groups)
+        else:
+            owed = [str(each) for each in findings.check(
+                report, check(report, self, self.object_groups))]
+        return [*owed, *unsettled(report, self)]
 
     def report_flash(self, name: str, *, condition: str | None = None,
                      next_steps: str | None = None,

@@ -30,7 +30,7 @@ from hertzforge.core.data import TimeHistory
 from hertzforge.core.derivation import DerivationRecord, being_replayed, edits_watched, resting
 from hertzforge.core.environment import Environment, content_hash
 
-from . import acting, series_hold, signatures
+from . import acting, levels_lowered, report_hold, series_hold, signatures
 from .descriptors import Resolved
 from .protocol import core_refusals, refused
 
@@ -58,7 +58,8 @@ def _governed(project: Any) -> dict[str, str]:
 
 def _a_persons(name: str, of: str, agent: str) -> Exception:
     return refused(f'{of}, rests on {name}, so changing it is a person\'s act; agent "{agent}" may '
-                   'not: work on a copy', 'person_only')
+                   'not: work on a copy. Tell the person: what you would change and why',
+                   'person_only')
 
 
 def _refusal(project: Any, name: str, owners: Mapping[str, str], agent: str) -> Exception:
@@ -67,7 +68,8 @@ def _refusal(project: Any, name: str, owners: Mapping[str, str], agent: str) -> 
         first = next(iter(owners))
         return refused(f'{name} was made in {first}, which was issued as revision '
                        f'{project[first].revision} and takes no more steps: agent "{agent}" may '
-                       'not change it; start the next revision, or work on a copy', 'person_only')
+                       'not change it; start the next revision, or work on a copy. Tell the '
+                       'person: what you would change and why', 'person_only')
     return refused(f'{name} was made in {" and ".join(open_ones)}, so agent "{agent}" may not '
                    'change it outside that derivation: name the derivation in an operation that '
                    'takes one, or work on a copy', 'needs_derivation')
@@ -132,6 +134,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
             put_back.keep(name)
         was = {name: content_hash(project[name]) for name in governed}
     held, signed = series_hold.before(project), signatures.standing(project)
+    policies, reports = series_hold.policies(project), report_hold.before(project)
     try:
         with edits_watched(watch):
             out = call(project, *args)
@@ -142,8 +145,10 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
         if moved is not None:
             raise _a_persons(moved, governed[moved], agent)
         series_hold.kept(held, project)
+        series_hold.policies_kept(policies, project)
+        report_hold.kept(reports, project)
         gone = signatures.ask(signed, project)
-        _record_by_hand(project, title, params, before, stood)
+        _record_by_hand(project, title, params, before, stood, put_back.objects_then)
         if agent is None:
             _say_a_person_did(project, title, governed, persons, put_back.objects)
     except BaseException:                               # a request that is cancelled too
@@ -154,7 +159,8 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
 
 def _record_by_hand(project: Any, title: str, params: Mapping[str, Any],
                     before: Mapping[str, tuple[str, dict[str, str]]],
-                    stood: Mapping[str, list[dict[str, Any]]]) -> None:
+                    stood: Mapping[str, list[dict[str, Any]]],
+                    were: Callable[[str], Any]) -> None:
     """A step done by hand in each derivation one of whose products a request changed: `before`
     is each product, its content then and the derivations that made it (`made_in`), and `stood`
     the steps each had, so that what a derivation recorded itself is not recorded twice."""
@@ -174,7 +180,7 @@ def _record_by_hand(project: Any, title: str, params: Mapping[str, Any],
                 continue                                # the call recorded it itself
             changed.setdefault((owner, stage), []).append((name, then))
     for (owner, stage), done in changed.items():
-        _record(project, owner, stage, title, params, done)
+        _record(project, owner, stage, title, params, done, were)
 
 
 def _say_a_person_did(project: Any, title: str, governed: Mapping[str, str],
@@ -195,7 +201,7 @@ def _say_a_person_did(project: Any, title: str, governed: Mapping[str, str],
 
 
 def _record(project: Any, owner: str, stage: str, title: str, params: Mapping[str, Any],
-            edits: list[tuple[str, str]]) -> None:
+            edits: list[tuple[str, str]], were: Callable[[str], Any]) -> None:
     from .ops_environment import chosen_by
 
     held = {key: value for key, value in params.items() if key != 'derivation'}
@@ -208,4 +214,5 @@ def _record(project: Any, owner: str, stage: str, title: str, params: Mapping[st
             [{'name': name, 'sha256': was, 'label': getattr(project[name], 'source', None)}
              for name, was in edits],
             names, f'{", ".join(names)}: changed in place, outside this derivation.',
+            quality=levels_lowered.changed_by_hand(project, stage, names, were),
             by_hand=True, recorded_by=chosen_by(['it'], ['it'])['it'])

@@ -267,6 +267,13 @@ def entered_by(report: Any) -> list[str]:
     return [acts.line(each['act'], each) for each in acts.checked(held(report).get('acts'))]
 
 
+def typed_by(report: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
+    """(what was typed on the page, its words, who typed it; None where not recorded)."""
+    page = held(report)
+    done = {(each['act'], each['of']): each for each in acts.checked(page.get('acts'))}
+    return [(what, words, done.get((what, digest(words)))) for what, words, _who in _stated(page)]
+
+
 def not_recorded(report: Any) -> str:
     """The parts typed on the page that nobody is on record for, in one line."""
     page = held(report)
@@ -633,9 +640,13 @@ def page_blocks(report: Any, objects: Mapping[str, Any],
     open, the opinions, what the run log holds (`log_html`, only with a
     run log extract in the project), and what happens next closed by the
     end mark."""
+    from .persons import on_the_page
+    from .persons import words as said_together
+
     entries = fr.register(report)
     said = cf.declared(skeleton.words(report, fr.SECTION))
     page = held(report)
+    named, settled = on_the_page(report, objects)
     lines = headline(report, objects, object_groups)
     if lines:
         head = (''.join(f'<p class="flash-line">{html.escape(line)}</p>'
@@ -655,7 +666,7 @@ def page_blocks(report: Any, objects: Mapping[str, Any],
         said_at = _owed(f'Opinions: {OPINIONS_OWED}')
     missing = list(filter(None, (
         ri.not_recorded(report), fr.not_recorded(entries), not_recorded(report),
-        _opinions_unrecorded(report, objects))))
+        _opinions_unrecorded(report, objects), said_together([*named, *settled]))))
     typed = '; '.join(entered_by(report))
     who = f'<p class="flash-note flash-who">{html.escape(typed)}</p>' if typed else ''
     if not missing and (typed or ri._identity(report).get('named')
