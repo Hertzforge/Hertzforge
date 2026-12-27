@@ -1,22 +1,22 @@
 {
-  "run_uid": "20261225-233957-fd71a289",
+  "run_uid": "20261226-235550-5e0af427",
   "end": {
     "outcome": "completed",
     "message": "The playback schedule finished: 1 play at full level.",
-    "at_s": 6.625,
+    "at_s": 10.125,
     "level_db": 0,
     "play": 8,
     "frames_done": null,
     "trip": null
   },
-  "at_unix": 1798241997.280351,
+  "at_unix": 1798329350.392597,
   "station_frames": 0,
   "summary": {
     "plays": 9,
     "playback_plays": 1,
     "law_calls": 0,
     "level_db": 0.0,
-    "t_s": 6.625
+    "t_s": 10.125
   },
   "outcome": {
     "module": "twr",
@@ -25,7 +25,7 @@
     "protection": null,
     "by": null,
     "message": "The playback schedule finished: 1 play at full level.",
-    "duration_s": 6.625,
+    "duration_s": 10.125,
     "full_level_s": 3.125,
     "all_within": true,
     "judged_on": "the last play at full level, the result the test ended with (results plays); the plays at full level before it in detail earlier_plays",

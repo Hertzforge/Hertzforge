@@ -16,7 +16,7 @@
   },
   "prep": {
    "detrend": "none",
-   "highpass_hz": null,
+   "highpass_hz": 5.0,
    "taper_frac": null
   },
   "pads": {
@@ -25,11 +25,11 @@
   },
   "identification": {
    "drive_vrms": 0.1,
-   "duration_s": 0.5,
-   "nfft": 256,
+   "duration_s": 4.0,
+   "nfft": 2048,
    "band_hz": [
-    20,
-    800
+    12.0,
+    990.0
    ],
    "review": false
   },
@@ -46,6 +46,15 @@
   },
   "limits": {
    "drive_vpk_ceiling": 5
+  },
+  "acquisition": {
+   "fs_hz": null
+  },
+  "correction": {
+   "band_hz": [
+    12.0,
+    990.0
+   ]
   }
  },
  "channels": [
@@ -172,6 +181,36 @@
   "module": "twr",
   "sets": [
    {
+    "path": "acquisition.fs_hz",
+    "value": null
+   },
+   {
+    "path": "identification.band_hz",
+    "value": [
+     12.0,
+     990.0
+    ]
+   },
+   {
+    "path": "identification.duration_s",
+    "value": 4.0
+   },
+   {
+    "path": "identification.nfft",
+    "value": 2048
+   },
+   {
+    "path": "correction.band_hz",
+    "value": [
+     12.0,
+     990.0
+    ]
+   },
+   {
+    "path": "prep.highpass_hz",
+    "value": 5.0
+   },
+   {
     "path": "title",
     "value": "Field Record, not issued"
    },
@@ -194,7 +233,8 @@
    }
   ],
   "notes": [
-   "160 samples of 1Z+ at 2048 Hz, in g"
+   "160 samples of 1Z+ at 2048 Hz, in g",
+   "the drive is identified and corrected from 12 to 990 Hz, where 99.99 % of the waveform's energy is"
   ],
   "origin": {
    "kind": "seed",
@@ -217,6 +257,11 @@
   ],
   "fields": {
    "filled": [
+    "acquisition.fs_hz",
+    "correction.band_hz",
+    "identification.band_hz",
+    "identification.duration_s",
+    "identification.nfft",
     "notes",
     "prep.detrend",
     "prep.highpass_hz",
@@ -227,23 +272,18 @@
     "title"
    ],
    "left": [
-    "acquisition.fs_hz",
     "adaptation.during_playback",
     "article",
     "control.alignment_frames",
     "control.law.id",
     "control.law.params",
-    "correction.band_hz",
     "correction.min_band_energy",
     "correction.ref_floor_db",
     "feasibility.disp_pkpk_in",
     "feasibility.kinematics_hp_hz",
     "feasibility.peak_accel",
     "feasibility.peak_velocity_ips",
-    "identification.band_hz",
-    "identification.duration_s",
     "identification.excitation",
-    "identification.nfft",
     "inverse.tikhonov_floor",
     "metadata.*.key",
     "metadata.*.label",

@@ -54,6 +54,7 @@ mimo_mixed                Specification (cross terms, its     the reference matr
 from __future__ import annotations
 
 import copy
+import math
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -255,6 +256,23 @@ def standing_of(project: Any, name: str, issue: Mapping[str, Any] | None) -> dic
         return {'state': 'issued', 'words': f'{at}, as issued.'}
     return {'state': 'superseded' if issue['latest'] != issue['revision'] else 'changed',
             'words': f'{at}, which {" and ".join(faults)}.'}
+
+
+def origin_now(project: Any, origin: Mapping[str, Any]) -> dict[str, Any]:
+    """A saved setup's `origin` with the `standing` of what it was seeded from as `project` holds
+    it now: one issued then may be superseded, or changed, today. An origin that names no such
+    object, or one the project no longer holds, is as it was saved."""
+    from ..core.environment import content_hash
+
+    out, name = dict(origin), origin.get('object')
+    if not out.get('standing') or not out.get('checksum') or name not in project:
+        return out
+    issue = issue_of(project, name)
+    now = standing_of(project, name, issue)
+    if content_hash(project[name]) != out['checksum'] and now['state'] in ('issued', 'not_issued'):
+        now = {'state': 'changed', 'words': f'{now["words"].rstrip(".").removesuffix(", as issued")}, '
+               'which was changed since this setup took it.'}
+    return {**out, 'standing': now}
 
 
 def called_at_issue(issue: Mapping[str, Any]) -> str:
@@ -749,6 +767,13 @@ LABELS = {
     'full_level_s': ('Time at full level', 's'), 'full_level_pulses': ('Shocks at full level', ''),
     'full_level_duration_s': ('Time at full level', 's'), 'law': ('Control law', ''),
     'per_level': ('Each level before full', ''), 'full_level': ('At full level', '')}
+#: and of a waveform's own band and rate, by the whole path: TWR has two bands
+_TWR_LABELS = {'acquisition.fs_hz': ('Sample rate', 'Hz'),
+               'correction.band_hz': ('Correction band', ''),
+               'identification.band_hz': ('Identification band', ''),
+               'identification.duration_s': ('Identification lasts', 's'),
+               'identification.nfft': ('Identification block', 'samples'),
+               'prep.highpass_hz': ('High-pass filter', 'Hz')}
 #: the unit of a sine row's level, by its quantity on the wire
 _LEVEL_UNITS = {'accel_g': 'g', 'velocity_ips': 'in/s', 'disp_pp_in': 'in peak to peak'}
 
@@ -924,6 +949,12 @@ def shown(part: Mapping[str, Any], project: Any = None) -> list[dict[str, Any]]:
         if keys[:2] == ['channels', 'controls']:
             label = f'{label}, {control(int(keys[2]))}'
         held = each['value']
+        if part['module'] == 'twr' and each['path'] in _TWR_LABELS:
+            label, unit = _TWR_LABELS[each['path']]
+            out.append({'path': each['path'], 'label': label, 'lines': (
+                ['The waveform\'s own'] if held is None and keys[-1] == 'fs_hz' else
+                [f'{held:g} {unit}'] if unit and held is not None else value_said(keys[-1], held))})
+            continue
         if keys == ['reference', 'columns']:
             out.append({'path': each['path'], 'label': 'What feeds each control', 'lines': [
                 f'Column {column["column"]} feeds channel {column["channel"]}' for column in held]})
@@ -1160,6 +1191,87 @@ def _mimo_twr(obj: Any, units: str, sets, imports, look: bool = False,
          f'{units} from the SI the specification is kept in'),
         ('a waveform has no tolerance band and no abort line: the draft\'s gates, limits and '
          'conditioning stay as they are')]
+
+
+#: TWR's own first draft and rules (`twr/config.rs`), which a seed's setup has to stand by: the
+#: rates it runs at, Hz, the identification's seconds and its least and longest block, its drift high-pass, Hz, and
+#: the error a play is judged by, percent
+TWR_RATES, TWR_IDENTIFIES_S, TWR_BLOCKS = (1000.0, 204_800.0), 4.0, (2048, 16384)
+TWR_DRIFT_HZ, TWR_GATE_PCT = 5.0, 10.0
+#: the share of a waveform's energy left out at each end of the band it is corrected in, and the
+#: margin past those ends: this project's own. Both ends together leave an error of 3.2 % at most
+TWR_LEFT_OUT, TWR_PAST = 5e-4, 1.1
+#: the highest frequency corrected, as a share of the rate; the service takes one under half
+TWR_HIGHEST = 0.49
+
+
+def _twr_rate(rate: float) -> float | None:
+    """The rate TWR is to run a waveform at: None for the waveform's own, and the first whole
+    multiple it takes for a slower one, which it resamples upward."""
+    low, high = TWR_RATES
+    if rate > high:
+        raise sc.ConversionRefused(
+            f'it is sampled at {hertz(rate)}, and TWR runs at {hertz(high)} at most. Make the '
+            'reference again at a lower controller\'s sample rate, in Replication Reference')
+    return None if rate >= low else rate * math.ceil(low / rate)
+
+
+def _twr_bands(obj: Any, record: int, rate: float, drifts: bool, sets, findings) -> list[str]:
+    """The band a waveform is identified and corrected in, from where its own energy is, with the
+    identification's block and the rate to go with it: set together, so that no one of them is
+    outside another. `rate` is the waveform's own and `drifts` whether TWR's high-pass is left on."""
+    runs_at = _twr_rate(rate)
+    fs = runs_at or rate
+    x = np.real(np.asarray(obj.ordinate[record], dtype=float))
+    power = np.abs(np.fft.rfft(x - x.mean())) ** 2
+    lines = np.fft.rfftfreq(len(x), 1.0 / rate)
+    total = float(power.sum())
+    if not total > 0.0:
+        raise sc.ConversionRefused('its waveform holds nothing but zeros')
+    held = np.cumsum(power) / total
+    low = float(lines[np.searchsorted(held, TWR_LEFT_OUT)]) / TWR_PAST
+    high = float(lines[min(np.searchsorted(held, 1.0 - TWR_LEFT_OUT), len(lines) - 1)]) * TWR_PAST
+
+    def rounded(value: float, way: Any) -> float:
+        size = 10.0 ** (math.floor(math.log10(value)) - 1)
+        return float(f'{way(value / size) * size:.6g}')
+
+    top = float(f'{math.floor(TWR_HIGHEST * rate * 10.0) / 10.0:.6g}')
+    low = rounded(max(low, float(lines[1])), math.floor)
+    if drifts:
+        low = max(low, TWR_DRIFT_HZ)
+    band = [low, min(rounded(high, math.ceil), top)]
+    if not band[1] > band[0]:
+        raise sc.ConversionRefused(
+            f'its waveform is under the {hertz(TWR_DRIFT_HZ)} high-pass TWR takes drift out with, '
+            'so there is nothing to correct')
+    # enough lines under the lowest frequency to measure it, and blocks enough to average
+    most = min(TWR_BLOCKS[1], 2 ** int(math.log2(TWR_IDENTIFIES_S * fs / 4.0)))
+    block = min(max(TWR_BLOCKS[0], 2 ** math.ceil(math.log2(2.0 * fs / band[0]))), most)
+    for path, value in (('acquisition.fs_hz', runs_at), ('identification.band_hz', band),
+                        ('identification.duration_s', TWR_IDENTIFIES_S),
+                        ('identification.nfft', block), ('correction.band_hz', band)):
+        _put(sets, path, value)
+    if drifts:
+        # one a person typed over the band's low edge would be refused
+        _put(sets, 'prep.highpass_hz', TWR_DRIFT_HZ)
+    inside = (lines >= band[0]) & (lines <= band[1])
+    left = max(0.0, 1.0 - float(power[inside].sum()) / total)
+    error = 100.0 * math.sqrt(left)
+    notes = [(f'the drive is identified and corrected from {band[0]:g} to {band[1]:g} Hz, where '
+              f'{100.0 * (1.0 - left):.4g} % of the waveform\'s energy is')]
+    if runs_at is not None:
+        notes.append(f'it runs at {hertz(runs_at)}, {round(runs_at / rate)} times the waveform\'s '
+                     f'own rate, since TWR runs at {hertz(TWR_RATES[0])} or more')
+    if error > TWR_GATE_PCT:
+        notes.append(_open(findings, 'waveform_outside_band', [str(obj.response_dof[record])], (
+            f'{100.0 * left:.3g} % of the waveform\'s energy is outside {band[0]:g} to '
+            f'{band[1]:g} Hz, the widest band TWR corrects at {hertz(rate)}. That is an error of '
+            f'{error:.3g} % no play can take out, and the draft\'s gate is {TWR_GATE_PCT:g} %. Make '
+            'the reference again with a high-pass at '
+            f'{band[0]:g} Hz and a low-pass under {band[1]:g} Hz, in Replication Reference.'),
+            error_pct=float(f'{error:.3g}'), gate_pct=TWR_GATE_PCT, band_hz=band))
+    return notes
 
 
 def _playback(obj: Any, name: str, imports) -> list[str]:
@@ -1639,6 +1751,12 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
                                        'units': ref['units'], 'name': name}})
             notes = [(f'{count_of(ref["samples"], "sample")} of {ref["channel"]} at '
                       f'{ref["fs_hz"]:g} Hz, in {ref["units"]}'), *read]
+            if look:
+                _twr_rate(ref['fs_hz'])
+            else:
+                ran = _run_stated(project, name)
+                drifts = ran is None or 'high_pass' not in {kind for kind, _ in ran['prepared']}
+                notes += _twr_bands(obj, record, ref['fs_hz'], drifts, sets, findings)
         else:
             tones, own = _tones_to_seed(project, name, tones)
             other = None
@@ -1670,14 +1788,16 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
     # a run's title and document say so too, over what an earlier seed wrote, and the shell knows by
     # it that a seed wrote them
     called = f'{name}, not issued' if issue is None else at_revision(issue['name'], issue['revision'])
+    origin['standing'] = standing_of(project, name, issue)
+    title = called + {'superseded': ', superseded',
+                      'changed': ', changed since'}.get(origin['standing']['state'], '')
     if stated is None:
-        _put(sets, 'title', called)
-    left = _fill_run(module, called, stated, sets, protective) if stated is not None else [
+        _put(sets, 'title', title)
+    left = _fill_run(module, title, stated, sets, protective) if stated is not None else [
         {'label': 'How the test is run', 'lines': [
             ('No derivation made this object as it is now, so it states no levels, times, '
              'number of shocks or sweeps of its own')],
          'why': 'The draft keeps its own schedule, and a title you typed'}]
-    origin['standing'] = standing_of(project, name, issue)
     # the run's record then names the revision the test was run to
     _put(sets, 'specification.document', called)
     if issue is not None:

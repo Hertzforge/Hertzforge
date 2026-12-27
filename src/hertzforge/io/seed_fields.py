@@ -146,15 +146,15 @@ _LISTS = {
     },
     'twr': {
         'filled': """
-            notes prep.detrend prep.highpass_hz prep.taper_frac reference.path reference.sha256
-            specification.document title
+            acquisition.fs_hz correction.band_hz identification.band_hz
+            identification.duration_s identification.nfft notes prep.detrend prep.highpass_hz
+            prep.taper_frac reference.path reference.sha256 specification.document title
         """,
         'left': """
-            acquisition.fs_hz adaptation.during_playback article control.alignment_frames
-            control.law.id control.law.params correction.band_hz correction.min_band_energy
+            adaptation.during_playback article control.alignment_frames
+            control.law.id control.law.params correction.min_band_energy
             correction.ref_floor_db feasibility.disp_pkpk_in feasibility.kinematics_hp_hz
-            feasibility.peak_accel feasibility.peak_velocity_ips identification.band_hz
-            identification.duration_s identification.excitation identification.nfft
+            feasibility.peak_accel feasibility.peak_velocity_ips identification.excitation
             inverse.tikhonov_floor metadata.*.key metadata.*.label metadata.*.value operator
             pads.post pads.pre prep.auto_resample prep.scale
             record.streams run.count run.duration_s run.schedule

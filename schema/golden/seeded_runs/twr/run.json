@@ -1,6 +1,6 @@
 {
   "test": "twr",
-  "run_uid": "20261225-233957-fd71a289",
+  "run_uid": "20261226-235550-5e0af427",
   "run_id": "twr-0001",
   "title": "Field Record, not issued",
   "operator": "Operator",
@@ -37,11 +37,11 @@
     "dirty": null
   },
   "armed": {
-    "unix": 1798241997.144396,
+    "unix": 1798329350.365468,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798241997.279495,
+    "unix": 1798329350.390236,
     "utc_offset_s": -25200,
     "station_frame": 0
   },

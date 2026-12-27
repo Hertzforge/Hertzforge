@@ -201,6 +201,8 @@ VOIDS = {
     'rest_level_not_found': 'record low_by',
     'ends_while_ringing': 'record measured limit bands',
     'under_stated_lowest': 'record measured limit bands lines records',
+    'waveform_outside_band': 'channel error_pct gate_pct band_hz',
+    'level_conditioned': 'record channel measured limit peak_before peak_after rms_before rms_after',
     'ends_not_at_rest': 'record channel channels measured limit shares',
     'levels_at_noise': 'record channel channels measured limit bands',
     'shock_record_too_long': (
@@ -238,6 +240,12 @@ STEPS = {
         'test_a_screen_finds_it[trend--]',
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
+    ),
+    'test_replication_records': (
+        'test_a_reference_says_what_its_filters_did_to_the_peak_and_the_rms',
+    ),
+    'test_seeds_shakers': (
+        'test_a_waveform_with_content_twr_takes_out_says_so_with_the_error_it_leaves',
     ),
     'test_specify_what_the_records_are': (
         'test_levels_written_at_a_dof_the_records_are_not_of_are_a_finding[1X+-True]',

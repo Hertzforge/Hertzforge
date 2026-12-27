@@ -16,7 +16,7 @@
     },
     "prep": {
       "detrend": "none",
-      "highpass_hz": null,
+      "highpass_hz": 5.0,
       "taper_frac": null
     },
     "pads": {
@@ -25,11 +25,11 @@
     },
     "identification": {
       "drive_vrms": 0.1,
-      "duration_s": 0.5,
-      "nfft": 256,
+      "duration_s": 4.0,
+      "nfft": 2048,
       "band_hz": [
-        20,
-        800
+        12.0,
+        990.0
       ],
       "review": false
     },
@@ -46,6 +46,15 @@
     },
     "limits": {
       "drive_vpk_ceiling": 5
+    },
+    "acquisition": {
+      "fs_hz": null
+    },
+    "correction": {
+      "band_hz": [
+        12.0,
+        990.0
+      ]
     }
   },
   "resolved": {
@@ -60,7 +69,7 @@
       "prep": {
         "auto_resample": true,
         "detrend": "none",
-        "highpass_hz": null,
+        "highpass_hz": 5,
         "scale": 1,
         "taper_frac": null
       },
@@ -80,11 +89,11 @@
     "identification": {
       "excitation": "random",
       "drive_vrms": 0.1,
-      "duration_s": 0.5,
-      "nfft": 256,
+      "duration_s": 4,
+      "nfft": 2048,
       "band_hz": [
-        20,
-        800
+        12,
+        990
       ],
       "min_mean_coherence": 0.8,
       "review": false
@@ -96,8 +105,8 @@
       },
       "correction": {
         "band_hz": [
-          20,
-          800
+          12,
+          990
         ],
         "ref_floor_db": 50,
         "min_band_energy": 0.9
@@ -178,24 +187,24 @@
       "actual": false
     },
     "section": {
-      "peak": 0.564894,
-      "rms": 0.145229,
+      "peak": 0.554202,
+      "rms": 0.144958,
       "duration_s": 0.078125
     },
     "kinematics": {
-      "peak_accel": 0.564894,
-      "peak_velocity_ips": 0.318572,
-      "disp_pkpk_in": 0.00253875,
+      "peak_accel": 0.554202,
+      "peak_velocity_ips": 0.293835,
+      "disp_pkpk_in": 0.00195369,
       "kinematics_hp_hz": 5
     },
     "coverage": {
       "band_hz": [
-        20,
-        800
+        12,
+        990
       ],
       "ref_floor_db": 50,
-      "fraction": 0.989891,
-      "error_floor_pct": 10.05
+      "fraction": 0.997519,
+      "error_floor_pct": 4.981
     },
     "feasibility": {
       "verdict": "not_evaluated",
@@ -211,7 +220,7 @@
     },
     "call_budget_s": 1,
     "plays_target": 1,
-    "identification_s": 0.5
+    "identification_s": 4
   },
   "feasibility": {
     "inputs": null,

@@ -240,6 +240,7 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			const s = app.twr;
 			return {
 				...wireHost(module, s, protocol, (c) => fromTwrConfig(c as never, s.setup.facts), (d) => toTwrConfig(d, s.twrLaws.find((l) => l.id === d.law.id) ?? null)),
+				needs: (c) => (Number.isFinite((c.limits as { drive_vpk_ceiling?: number | null } | undefined)?.drive_vpk_ceiling ?? NaN) ? [] : ['The drive ceiling has no usual value and no specification gives one: type it under Limits, in volts peak, before the test runs.']),
 				// a seed's record is read in the control channel's unit, and stored as a pasted reference
 				seedParams: () => ({ units: s.unit }),
 				importSeed: async (imp) => {

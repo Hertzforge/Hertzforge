@@ -342,7 +342,8 @@ const BY_REASON: Record<string, string> = {
 /**
  * The editor's key for a service finding. A field path loses its `config.` head and its brackets
  * (`schedule.levels_db[2]` is `schedule.levels_db.2`); the reference's two fields are the reference
- * the setup chose (`reference`); a band's edges are its band; the law's path is the law panel's
+ * the setup chose (`reference`); a band over the grid is its high edge, and any other finding the
+ * band; the law's path is the law panel's
  * (`control.law.params.beta` is `law.params.beta`). A finding about the channel table's control or
  * drive row is the station's.
  */
@@ -353,7 +354,7 @@ export function twrItemKey(item: Pick<ReportItem, 'field' | 'channel'> & { reaso
 		if (/^reference(\.|$)/.test(path)) return 'reference';
 		if (/^section(\.|$)/.test(path) && !/^section\.(start|len)$/.test(path)) return 'section';
 		const band = /^(identification|correction)\.band_hz(\.\d+)?$/.exec(path);
-		if (band) return `${band[1]}.band_hz`;
+		if (band) return `${band[1]}.band_hz${item.reason === 'band_above_grid' ? '.1' : (band[2] ?? '')}`;
 		if (path.startsWith('control.law')) return path.replace(/^control\.law(\.id)?/, (_, id) => (id ? 'law.id' : 'law')).replace(/^law$/, 'law.id');
 		return path;
 	}

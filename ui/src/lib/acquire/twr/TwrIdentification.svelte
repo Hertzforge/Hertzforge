@@ -45,8 +45,8 @@
 			</select>
 			<p class="help">The estimate is averaged over blocks this long.</p>
 		</div>
-		<NumberField id="ti-lo" label="Band from" unit="Hz" step={1} min={0} value={id.band_hz[0]} onchange={(v) => (id.band_hz[0] = v ?? NaN)} errors={errs('identification.band_hz')} disabled={locked} testid="twr-id-lo" />
-		<NumberField id="ti-hi" label="Band to" unit="Hz" step={100} min={0} value={id.band_hz[1]} onchange={(v) => (id.band_hz[1] = v ?? NaN)} disabled={locked} testid="twr-id-hi" help="Below half the rate." />
+		<NumberField id="ti-lo" label="Band from" unit="Hz" step={1} min={0} value={id.band_hz[0]} onchange={(v) => (id.band_hz[0] = v ?? NaN)} errors={[...errs('identification.band_hz'), ...errs('identification.band_hz.0')]} disabled={locked} testid="twr-id-lo" />
+		<NumberField id="ti-hi" label="Band to" unit="Hz" step={100} min={0} value={id.band_hz[1]} onchange={(v) => (id.band_hz[1] = v ?? NaN)} errors={errs('identification.band_hz.1')} disabled={locked} testid="twr-id-hi" help="Below half the rate." />
 		<NumberField id="ti-coh" label="Mean coherence it must reach" step={0.05} min={0} max={1} bind:value={id.min_mean_coherence} errors={errs('identification.min_mean_coherence')} disabled={locked} testid="twr-id-coh" help="The mean over the band. Under it the run holds, and only a new run releases it. Usual: 0.8." />
 	</div>
 	{#if against?.above_test}
