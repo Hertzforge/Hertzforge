@@ -138,5 +138,7 @@ def test_a_step_by_hand_holds_every_physical_value_in_si(system):
 
     wrong = [(op_id, name) for op_id, name, dimension in params
              if display_units.running_in(system, held, op_id, name)
-             != pytest.approx(2.0 * SYSTEMS[system].transform(dimension)[0], rel=1e-12)]
+             # a mass is typed in pounds in the inch and foot systems, 0.45359237 kg each
+             != pytest.approx(2.0 * (0.45359237 if dimension == 'mass' and 'lbf' in system else
+                                     SYSTEMS[system].transform(dimension)[0]), rel=1e-12)]
     assert wrong == []

@@ -269,11 +269,11 @@ def test_the_system_says_its_stiffness_unit():
     # shaker's stroke ratings in its acceleration, length, velocity, force and mass
     assert inches['result']['quantities'] == {
         'acceleration': {'unit': 'g', 'to_si': pytest.approx(9.80665)},
-        'density': {'unit': 'slinch/in³', 'to_si': pytest.approx(10686895.178201)},
+        'density': {'unit': 'lbf·s²/in⁴', 'to_si': pytest.approx(10686895.178201)},
         'force': {'unit': 'lbf', 'to_si': pytest.approx(4.4482216152605)},
         'force/length': {'unit': 'lbf/in', 'to_si': pytest.approx(LBF_PER_IN)},
         'length': {'unit': 'in', 'to_si': pytest.approx(0.0254)},
-        'mass': {'unit': 'slinch', 'to_si': pytest.approx(175.126835246476)},
+        'mass': {'unit': 'lb', 'to_si': pytest.approx(0.45359237)},
         'pressure': {'unit': 'psi', 'to_si': pytest.approx(6894.757293168)},
         'velocity': {'unit': 'in/s', 'to_si': pytest.approx(0.0254)}}
 

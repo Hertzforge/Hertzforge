@@ -1083,13 +1083,14 @@ _NO_WEIGHT = {'slinch': 'in', 'slug': 'ft'}
 
 @cache
 def as_read(name: str) -> UnitSystem:
-    """The system `name` as a person reads and types it: a mass in pounds, and a density in pounds
-    to a volume, where the coherent unit is one nobody weighs a part in. The system itself stays
-    coherent (a force is its mass times its acceleration), for what is computed and exported."""
+    """The system `name` as a person reads and types it: a mass in pounds, where the coherent unit
+    is one nobody weighs a part in. A density keeps its number, as a material is typed for a
+    model, under the name analysts give its unit, lbf·s²/in⁴. The system itself stays coherent
+    (a force is its mass times its acceleration), for what is computed and exported."""
     system = SYSTEMS[name]
     length = _NO_WEIGHT.get(system.units['mass'])
     return system if length is None else system.with_units(
-        name, mass='lb', density=f'lb/{length}**3')
+        name, mass='lb', density=f'lbf*s**2/{length}**4')
 
 
 def signed(value: float, unit: str = '', places: int = 1, missing: str = 'not read') -> str:
