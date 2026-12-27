@@ -50,6 +50,13 @@ export const STEP_STATE_WORDS: Record<StepMark, string> = {
 	sign: 'Waiting for a Signature'
 };
 
+/** A step's state in words. Of a series that has ended nothing waits for a person, and what was left was not run. */
+export function stepWord(mark: StepMark, state: SeriesState): string {
+	if (state === 'ended' && mark === 'stopped') return 'Stopped';
+	if (state === 'ended' && mark === 'left_out') return 'Not Run';
+	return STEP_STATE_WORDS[mark];
+}
+
 /** How a step is shown: the signing step under way waits for a person, nothing runs. */
 export function stepMark(s: SeriesStep, state: SeriesState): StepMark {
 	return s.step === 'sign' && state === 'waiting_for_signature' && s.state !== 'done' ? 'sign' : s.state;

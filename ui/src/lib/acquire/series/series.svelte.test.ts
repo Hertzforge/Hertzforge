@@ -23,10 +23,11 @@ import SeriesReport from './SeriesReport.svelte';
 import SeriesFound from './SeriesFound.svelte';
 import SeriesRunNote from './SeriesRunNote.svelte';
 import SeriesScreen from './SeriesScreen.svelte';
+import SeriesSteps from './SeriesSteps.svelte';
 import SeriesStopPanel from './SeriesStopPanel.svelte';
 import { curvesView, largestChange } from './seriesCurves';
 import { SeriesStore } from './seriesStore.svelte';
-import { BELONGS, DECLINED, afterRestart, barWords, declineMeans, obj, decisionTitle, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
+import { BELONGS, DECLINED, afterRestart, barWords, declineMeans, obj, decisionTitle, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS, stepWord } from './seriesWords';
 
 const at = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), 'utf-8');
 const golden = <T>(name: string): T => JSON.parse(at(`schema/golden/series/${name}.json`)).result as T;
@@ -244,6 +245,20 @@ describe('words', () => {
 		for (const step of Object.keys(STEP_WORDS) as (keyof typeof STEP_WORDS)[]) for (const c of SERIES_CHOICES) expect(releaseWords(c, 'before_changed', step).does, `${c} ${step}`).toMatch(/\.$/);
 		// A held test is not gone on from by itself.
 		expect(releaseWords('go_on', 'run_held', 'run').does).toContain('First take the held run on, or stop it');
+	});
+
+	it('gives every state a step may be sent in words, in every state of the series, and never by its raw name', async () => {
+		const sent = [...new Set([...at('crates/sds-control/src/series/runner.rs').split('let shown = match p.done {')[1].split('};')[0].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]))];
+		expect(sent.sort()).toEqual(['done', 'left_out', 'pending', 'running', 'stopped']);
+		const base = second();
+		for (const state of Object.keys(STATE_WORDS) as (keyof typeof STATE_WORDS)[]) for (const step of sent) {
+			const steps = base.steps.map((s) => ({ ...s, detail: '', state: step as typeof s.state }));
+			const said = words(render(SeriesSteps, { props: { status: { ...base, state, step: null, steps } } }).body);
+			expect(said, `${state} ${step}`).not.toMatch(/left_out|undefined|\b(pending|running|done|stopped)\b/);
+		}
+		expect(stepWord('stopped', 'ended')).toBe('Stopped');
+		expect(stepWord('left_out', 'ended')).toBe('Not Run');
+		expect(stepWord('left_out', 'running')).toBe('Left Out');
 	});
 
 	it('draws a shape of its own for every state, so none is told by its color', () => {

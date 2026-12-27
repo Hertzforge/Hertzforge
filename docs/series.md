@@ -573,7 +573,8 @@ under Open Test Series.
 **The steps** are in order at the left, those before the tests and then each test's own. Each says its
 state in a word and with a shape of its own (Waiting, Running, Done, Stopped for a Person, Left Out,
 Waiting for a Signature), what it came to, and who or what acts in it: the station, the rules, a person,
-or what is worked out from a measurement.
+or what is worked out from a measurement. Of a series that has ended, the step it ended at says Stopped, and those
+after it Not Run.
 
 **The two signatures** are two forms, each offered only when the service asks for it.
 
