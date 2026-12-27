@@ -395,10 +395,17 @@ pub fn for_run(
         trusted: &frf.trusted,
     };
     let moves = transitions(&cfg.profile, &cfg.test, tick_s);
-    let mut checks = vec![
-        target_jumps(&cfg.profile, &moves, &id),
-        drive_headroom(&cfg.profile, cfg.test.band(), &id, cfg.drive_vpk_ceiling),
-    ];
+    let mut headroom = drive_headroom(&cfg.profile, cfg.test.band(), &id, cfg.drive_vpk_ceiling);
+    // The prediction says nothing of a band's start the burst did not drive, so the check
+    // says so, in the words the setup's own warning has.
+    if let Some((from, words)) = cfg.under_identification() {
+        headroom.severity = Severity::Warning;
+        headroom.message = format!("{words} {}", headroom.message);
+        headroom
+            .values
+            .insert("identified_from_hz".into(), rnd(from, 3));
+    }
+    let mut checks = vec![target_jumps(&cfg.profile, &moves, &id), headroom];
     checks.extend(svc.rungs_under_step().as_ref().and_then(drive_resolution));
     checks
 }
