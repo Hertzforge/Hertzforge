@@ -131,7 +131,11 @@ an answer. Tone classes are taken only where the
 rules decide every tone, and the step says that they did. Where one is undecided it stops at Reduce and
 names the tones. Its preview lists what it would run, and checks the records as Screen will, so it
 names the findings of that stage that will stop it. What a later stage finds is known only when it is
-reached.
+reached. In a component's environment it reads the records as their map took them there. It stops for the
+choice between a test along each axis and a matrix for several shakers, and along one axis it goes on to
+the margin. The findings of the map and of the axis are looks and stay open. A record of time that nobody
+screened stops it, as it does for the system: screen it in the system's derivation before it is mapped.
+Ceilings on a component's response are never taken for the level of the test.
 
 ### Sources
 
@@ -1852,9 +1856,9 @@ named for this comparison and are not made a part of the component, so to use ot
 
 The table gives each response point by octave band, in decibels over the field: each test, the largest of
 them, and their damage. **Damage** is the level that over the time in service does the damage of all the
-tests, with the exponent you give, by the same rule as Test of Equal Damage. The largest and the damage are
-both shown because the tests run one after another: no response adds up from one axis to the next, but the
-wear does. Three tests that each match the field, each as long as the service, are 0 dB by the largest and
+tests, with the exponent you give (there is no default), by the same rule as Test of Equal Damage. The
+largest and the damage are both shown because the tests run one after another: no response adds up from one
+axis to the next, but the wear does. Three tests that each match the field, each as long as the service, are 0 dB by the largest and
 20/b log10(3) dB by the damage, which is 1.4 dB for an exponent of 7. The time in service is the event's own
 duration and count unless another is typed.
 

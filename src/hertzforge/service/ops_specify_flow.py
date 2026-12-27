@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hertzforge.core.derivation import DerivationRecord, OpenFinding, open_findings
-from hertzforge.core.environment import Environment
+from hertzforge.core.environment import ROUTE_MARKS, Environment, how_mapped
 from hertzforge.core.progress import Cancelled
 from hertzforge.core.ranges import hertz
 from hertzforge.core.wording import count_of, joined, unmarked
@@ -77,9 +77,11 @@ PERSONS: dict[tuple[str, str], tuple[str, ...]] = {
     ('shock', 'shape'): ('project.shape_shock',),
     ('shock', 'margin_duration'): ('project.margin_shock',),
 }
+#: the ceilings on a component's own response: a specification by its kind, and never the level of the test
+CEILINGS = 'project.response_limits'
 #: steps that make something to read beside the derivation, and take it no further; and the allowance
 #: for a map's error, which is no margin and leaves a profile a profile
-BESIDE = frozenset({'project.life_damage', 'project.add_expansion_allowance'})
+BESIDE = frozenset({'project.life_damage', 'project.add_expansion_allowance', CEILINGS})
 APPLY = 'project.apply_finding_action'
 #: how the finding of an agent's values begins: a person approves them on issuing
 APPROVAL = 'An agent chose'
@@ -346,6 +348,13 @@ def _one_way(project: Any, names: Sequence[str], op: Operation) -> None:
                     f'Pick which record to replicate: {", ".join(names)}.')
     if op.id == COMBINE:
         several = [each for each in names if len(set(project[each].response_dof)) > 1]
+        if several and how_mapped(project[several[0]]).startswith(ROUTE_MARKS):
+            raise _Asks(f'{several[0]} is a component\'s motion in several directions, and no rule '
+                        'chooses between one shaker and several',
+                        'For one shaker, a test along each axis: Derive Single-Axis Specifications makes '
+                        'an event for each, or Take One Axis takes one here, and Run All Stages goes '
+                        'on from there. For several, a matrix, in Derive Reference Matrix, which '
+                        'takes a fatigue exponent, the service time, the test time and a margin.')
         if several:
             raise _Asks(f'{several[0]} has several channels, and they do not say how many '
                         'shakers the test has',
@@ -377,7 +386,8 @@ def _made(project: Any, name: str, param: Param, op_id: str = '') -> str:
         steps.sort(key=lambda step: before.index(step['operation'])
                    if step['operation'] in before else -1)
     for step in reversed(steps):
-        if op_id in sines and step['operation'] in sines[sines.index(op_id):]:
+        if step['operation'] == CEILINGS \
+                or op_id in sines and step['operation'] in sines[sines.index(op_id):]:
             continue
         for entry in reversed(step['produced']):
             if entry['name'] in project and projects.takes(project, param, entry['name']):
