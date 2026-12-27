@@ -1387,7 +1387,22 @@ class Project(dict):
             del self.projections[pair]
 
     def check_no_issue_parted(self, names: Collection[str]) -> None:
-        """Refuse to remove part of an issue and leave the rest."""
+        """Refuse to remove part of an issue and leave the rest.
+
+        Parameters
+        ----------
+        names : collection of str
+            The objects that would be removed together.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            For part of an issue: the message names what else to remove.
+        """
         for life, held in self.items():
             if not isinstance(held, Environment):
                 continue

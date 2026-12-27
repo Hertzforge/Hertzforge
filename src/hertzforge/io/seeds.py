@@ -463,6 +463,13 @@ def _pass_s(schedule: Mapping[str, Any]) -> float:
     return (hi - lo) / rate['hz_per_s']
 
 
+def _pass_beside(held: float, full: float) -> str:
+    """One pass of a sweep beside the time at full level, a time both are being said once."""
+    one, whole = f'{held:.4g} s', f'{full:g} s'
+    return (f'One pass takes {one}, as long as full level lasts' if one == whole
+            else f'One pass takes {one}, and full level lasts {whole}')
+
+
 def _tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
                       ) -> tuple[list[str], list[dict[str, Any]]]:
     """Have every tone of a Mixed Mode seed play to the end of the test, and fill the time at full
@@ -499,7 +506,7 @@ def _tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
     # it is moving from the first level on, so full level finds it part of the way along; two passes
     # cross the whole band from anywhere in it
     left = [{'label': f'Sweep of {name} at full level',
-             'lines': [f'One pass takes {held:.4g} s, and full level lasts {full:g} s'],
+             'lines': [_pass_beside(held, full)],
              'why': ('It is part of the way along when full level starts, so full level may not see '
                      'all of its band: make the levels before full last whole passes together, or '
                      'full level two passes')}
@@ -1490,7 +1497,7 @@ def _mimo_tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
         notes.append(f'every tone plays to the end of the test, {full:g} s at full level and the '
                      f'levels before it; the specification holds {", ".join(short)}')
     part_way = [{'label': f'Sweep of {name} at full level',
-                 'lines': [f'One pass takes {asked[name]:.4g} s, and full level lasts {full:g} s'],
+                 'lines': [_pass_beside(asked[name], full)],
                  'why': ('The tone sweeps back and forth from the first level on, so full level '
                          'starts part of the way along a pass. To have the whole band at full '
                          'level, make the levels before it last whole passes together, or full '
