@@ -324,6 +324,40 @@ impl WaveletTable {
         f_hi_hz: f64,
         fraction: OctaveFraction,
     ) -> Result<Self, ComponentError> {
+        let half_cycles = default_half_cycles(fraction);
+        Self::swept_over_band(f_lo_hz, f_hi_hz, fraction, half_cycles, |c| c.support_s())
+    }
+
+    /// The table of [`Self::default_over_band`] with wavelets of `half_cycles`, for a
+    /// record too short for the default count.
+    ///
+    /// Each wavelet starts `(half_cycles - 1) / 2` whole cycles after the one above it, half
+    /// a cycle before that one ends. Neighbors in the default table start an odd number of
+    /// half-cycles apart, so at close spacing they are in opposite phase where they
+    /// overlap. The default count is narrow enough in frequency for that not to matter. At
+    /// fewer half-cycles they cancel at each other's bands and the per-band ratio
+    /// iteration never settles; a whole number of cycles apart they add, and it settles.
+    pub fn shortened_over_band(
+        f_lo_hz: f64,
+        f_hi_hz: f64,
+        fraction: OctaveFraction,
+        half_cycles: u32,
+    ) -> Result<Self, ComponentError> {
+        let cycles = f64::from(half_cycles.saturating_sub(1) / 2);
+        Self::swept_over_band(f_lo_hz, f_hi_hz, fraction, half_cycles, |c| {
+            cycles / c.freq_hz
+        })
+    }
+
+    /// One wavelet a band at unity amplitude, the highest first, each starting `after` the
+    /// one above it.
+    fn swept_over_band(
+        f_lo_hz: f64,
+        f_hi_hz: f64,
+        fraction: OctaveFraction,
+        half_cycles: u32,
+        after: impl Fn(&WaveletComponent) -> f64,
+    ) -> Result<Self, ComponentError> {
         let freqs = octave_freqs(f_lo_hz, f_hi_hz, fraction);
         if freqs.is_empty() {
             return Err(ComponentError::Parse(format!(
@@ -336,11 +370,9 @@ impl WaveletTable {
 
         let mut components = Vec::with_capacity(hi_to_lo.len());
         let mut cum_delay = 0.0f64;
-        let half_cycles = default_half_cycles(fraction);
         for &f in &hi_to_lo {
             let c = WaveletComponent::new(f, 1.0, half_cycles, cum_delay)?;
-            // The next (lower-frequency) component starts when this lobe ends.
-            cum_delay += c.support_s();
+            cum_delay += after(&c);
             components.push(c);
         }
         // Return in ascending-frequency table order (delays already assigned).

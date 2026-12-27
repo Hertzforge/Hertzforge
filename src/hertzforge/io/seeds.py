@@ -1403,11 +1403,17 @@ def _mimo_shock(obj: Any, sets, findings, order: list[str] | None = None
               'polarity is positive'),
              (f'the control law is set to "{SPECTRUM_LAW}", the module\'s own for a response '
               'spectrum')]
-    rate, _enough = shock_record.rate_for({'bands_per_octave': 3, **found['target']['bands']})
+    bands = {'bands_per_octave': 3, **found['target']['bands']}
+    rate, _enough = shock_record.rate_for(bands)
     if rate is not None and rate != shock_record.DEFAULT_RATE:
         _put(sets, 'acquisition.fs_hz', rate)
         notes.append(f'the sample rate is set to {rate:g} Hz: at a higher one the module\'s longest '
                      f'record, {shock_record.LONGEST_RECORD} samples, does not hold the pulse')
+    usual = shock_record.usual_half_cycles(float(bands['bands_per_octave']))
+    if rate is not None and (took := shock_record.half_cycles(bands, rate)) < usual:
+        notes.append(f'the target pulses are made of wavelets of {took} half cycles and not the '
+                     f'{usual} usual for this band spacing: with {usual} they would run past the '
+                     'module\'s longest record at this rate')
     for each in (*timing_open(obj), *shock_record.too_long(obj)):
         findings.append(each.as_dict())
         notes.append(each.describe())

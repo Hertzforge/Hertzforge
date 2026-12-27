@@ -5896,7 +5896,11 @@ target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
 figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
 whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
-would hold the run `unreachable_target`; the message says why and what to change).
+would hold the run `unreachable_target`; the message says why and what to change);
+`record_too_long` at `target` (an SRS target with no table of its own, whose wavelets of the half
+cycles usual for the band spacing would run past the record: the run takes the most that fit, down
+to 5, each starting a whole number of cycles after the one above it, and the message says how many.
+Where not even 5 fit it is the error, and the message names what would).
 
 ### Running a MIMO Shock Test
 
