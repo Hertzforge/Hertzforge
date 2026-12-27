@@ -4395,7 +4395,8 @@ line per pulse fired) and `law` (the law's calls that were not used). The log st
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
-name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+name and its role, "Bench agent (controller)"; in a run whose setup names its `operator`, a person in
+control after that name, "A. Person at Shell (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
 control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
 limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a

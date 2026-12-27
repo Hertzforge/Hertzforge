@@ -5,9 +5,9 @@
 {"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"block re-derived from the ADOPTED rate: 64 -> 1 frames (0.244 ms at 4096.000 Hz). The first pass sized the block against the pre-configure rate."}
 {"seq":5,"at_unix":1794240005.25,"frame":null,"kind":"note","text":"control tick 100.000 ms is 410 frames at the adopted 4096.000 Hz (100.0977 ms)"}
 {"seq":6,"at_unix":1794240006.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":7,"at_unix":1794240007.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, a 410 frame tick, shared clock","data":{"action":"arm","by":"Shell (controller)"}}
+{"seq":7,"at_unix":1794240007.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, a 410 frame tick, shared clock","data":{"action":"arm","by":"Operator at Shell (controller)"}}
 {"seq":8,"at_unix":1794240008.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":9,"at_unix":1794240009.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under 5 V","data":{"action":"start","level_db":-20.0,"by":"Shell (controller)"}}
+{"seq":9,"at_unix":1794240009.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under 5 V","data":{"action":"start","level_db":-20.0,"by":"Operator at Shell (controller)"}}
 {"seq":10,"at_unix":1794240010.25,"frame":131072,"kind":"note","text":"identification burst: noise band-limited to 150.0 to 640.0 Hz, 32 s, peak 0.500 V pk (-20 dB under the 5 V drive ceiling)"}
 {"seq":11,"at_unix":1794240011.25,"frame":131072,"kind":"note","text":"sysID align: record 131072 samples, nfft 16384, lag 0 frames, peak 0.762, searched 4096 lags; APPLIED; 31 segments of 8192, 2649 excited bins, bar 0.200, d_rms 1.2774e-1, r_rms 2.5615e-1, d_mean -6.6569e-11, r_mean -1.5883e-7"}
 {"seq":12,"at_unix":1794240012.25,"frame":131072,"kind":"state","text":"sysid to coherence gate","data":{"from":"sysid","to":"coherence_gate","state":"running"}}

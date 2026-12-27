@@ -287,7 +287,7 @@ async fn mimo_sine_hold_resume_and_a_manual_frequency_act_on_a_sweep() {
             ("event", "resumed"),
             ("event", "manual_frequency"),
         ],
-        "Shell (controller)",
+        "A. Operator at Shell (controller)",
     );
 }
 
@@ -313,15 +313,26 @@ async fn mimo_sine_the_proceed_and_the_stop_name_the_seat_holder() {
     let log = record_log(&end).await;
     let proceed = logged(&log, "action", "proceed");
     assert_eq!(
-        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        proceed["text"],
+        "A. Operator at Shell (controller) reviewed the identification and proceeded",
         "{proceed}"
     );
-    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    assert_eq!(
+        proceed["data"]["by"], "A. Operator at Shell (controller)",
+        "{proceed}"
+    );
     let last = logged(&log, "outcome", "operator_stop");
-    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
+    assert_eq!(
+        last["data"]["by"], "A. Operator at Shell (controller)",
+        "{last}"
+    );
     // The mode changes before the arm are logged before the run folder opens,
     // and keep their sender in it.
-    assert_sent_by(&log, &[("action", "mode")], "Shell (controller)");
+    assert_sent_by(
+        &log,
+        &[("action", "mode")],
+        "A. Operator at Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

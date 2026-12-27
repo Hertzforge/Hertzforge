@@ -167,7 +167,7 @@ async fn mimo_mixed_runs_by_hand_through_the_wire_to_a_complete_folder() {
             ("action", "resume"),
             ("action", "part"),
         ],
-        "Shell (controller)",
+        "A. Operator at Shell (controller)",
     );
 }
 
@@ -258,7 +258,7 @@ async fn mimo_mixed_switched_to_manual_reaches_full_level_by_hand_and_completes(
     assert_sent_by(
         &record_log(&end).await,
         &[("action", "mode"), ("action", "level")],
-        "Shell (controller)",
+        "A. Operator at Shell (controller)",
     );
 }
 

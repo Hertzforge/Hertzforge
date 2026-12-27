@@ -455,7 +455,7 @@ impl Service {
             run
         };
         let ctx = self
-            .mimo_sine_arm_context(&run, self.sender(conn).await)
+            .mimo_sine_arm_context(&run, self.operator(conn).await)
             .await?;
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -463,7 +463,7 @@ impl Service {
             let ack = match ack {
                 Some(words) => Some(Signed {
                     words,
-                    by: self.sender(conn).await,
+                    by: self.operator(conn).await,
                 }),
                 None => None,
             };
@@ -494,7 +494,7 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
@@ -519,7 +519,7 @@ impl Service {
             }
         };
         let run = self.controlled_mimo_sine(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let level = run
             .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
@@ -542,7 +542,7 @@ impl Service {
             }
         };
         let run = self.controlled_mimo_sine(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"mode": config::mode_name(mode)}))
@@ -550,7 +550,7 @@ impl Service {
 
     pub(super) async fn mimo_sine_hold(&self, conn: &Conn, on: bool) -> Result<Value, MethodError> {
         let run = self.controlled_mimo_sine(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.ask(|reply| Cmd::Hold { on, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
@@ -607,7 +607,7 @@ impl Service {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let f = run
             .ask(
                 |reply| Cmd::GoTo {
@@ -633,7 +633,7 @@ impl Service {
             let Some(run) = inner.mimo_sine.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));

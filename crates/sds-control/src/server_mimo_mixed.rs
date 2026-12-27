@@ -390,7 +390,7 @@ impl Service {
             laws,
             revision,
             devices,
-            by: self.sender(conn).await,
+            by: self.operator(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -476,7 +476,7 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Proceed { by, reply }, VERB_WAIT)
                     .await?;
                 Ok(state())
@@ -490,7 +490,7 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 let level = run
                     .ask(|reply| Cmd::Level { target, by, reply }, VERB_WAIT)
                     .await?;
@@ -501,7 +501,7 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Mode { mode, by, reply }, VERB_WAIT)
                     .await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
@@ -520,7 +520,7 @@ impl Service {
                 };
                 let by = {
                     let inner = self.inner.lock().await;
-                    inner.session.client_name(conn.id, &conn.peer)
+                    inner.session.operator_name(conn.id, &conn.peer)
                 };
                 run.ask(
                     |reply| Cmd::Override {
@@ -536,7 +536,7 @@ impl Service {
             }
             "mimo_mixed.hold" | "mimo_mixed.resume" => {
                 let on = method == "mimo_mixed.hold";
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Hold { on, by, reply }, VERB_WAIT)
                     .await?;
                 Ok(state())
@@ -550,7 +550,7 @@ impl Service {
                 let on = params.get("on") == Some(&Value::Bool(true));
                 let by = {
                     let inner = self.inner.lock().await;
-                    inner.session.client_name(conn.id, &conn.peer)
+                    inner.session.operator_name(conn.id, &conn.peer)
                 };
                 let i = id.clone();
                 let got = run
@@ -576,7 +576,7 @@ impl Service {
             let Some(run) = inner.mimo_mixed.clone() else {
                 return view::state_json(None);
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if run.view().state.is_live() {
             stop_mimo_mixed(

@@ -804,16 +804,16 @@ async fn mimo_mixed_a_stop_ramps_every_part_down_and_ends_operator_stop() {
     let proceed = logged(&log, "action", "proceed");
     assert_eq!(
         proceed["text"],
-        "Shell (controller) reviewed the identification and proceeded",
+        "A. Operator at Shell (controller) reviewed the identification and proceeded",
         "{proceed}"
     );
     assert_eq!(
-        proceed["data"]["by"], "Shell (controller)",
+        proceed["data"]["by"], "A. Operator at Shell (controller)",
         "{proceed}"
     );
     let last = logged(&log, "outcome", "operator_stop");
     assert_eq!(
-        last["data"]["by"], "Shell (controller)",
+        last["data"]["by"], "A. Operator at Shell (controller)",
         "{last}"
     );
 }

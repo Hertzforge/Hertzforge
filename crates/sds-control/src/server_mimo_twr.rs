@@ -493,7 +493,7 @@ impl Service {
             run
         };
         let ctx = Box::new(
-            self.mimo_twr_arm_context(&run, self.sender(conn).await)
+            self.mimo_twr_arm_context(&run, self.operator(conn).await)
                 .await?,
         );
         if start {
@@ -532,7 +532,7 @@ impl Service {
                 )
             })?;
             let run = self.controlled_mimo_twr(conn).await?;
-            let by = self.sender(conn).await;
+            let by = self.operator(conn).await;
             run.jobs
                 .ask(
                     |reply| Cmd::ResolveUnseenHold { choice, by, reply },
@@ -561,7 +561,7 @@ impl Service {
             answers.push(a);
         }
         let run = self.controlled_mimo_twr(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(
                 |reply| Cmd::ResolveHold { answers, by, reply },
@@ -577,7 +577,7 @@ impl Service {
         if v.state != MtState::Review {
             return Err(trun::wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
@@ -595,7 +595,7 @@ impl Service {
         if run.wire.config.ladder.mode == LadderMode::Auto {
             return Err(trun::wrong_mode(verb, "auto"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Play { repeat, by, reply }, wait_for(&run))
             .await?;
@@ -663,7 +663,7 @@ impl Service {
         if run.wire.config.ladder.mode == LadderMode::Auto {
             return Err(trun::wrong_mode("A rung change", "auto"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let level = run
             .jobs
             .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
@@ -682,7 +682,7 @@ impl Service {
             let Some(run) = inner.mimo_twr.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));
@@ -716,7 +716,7 @@ impl Service {
             if let Some(run) = run {
                 let by = {
                     let inner = self.inner.lock().await;
-                    inner.session.client_name(conn.id, &conn.peer)
+                    inner.session.operator_name(conn.id, &conn.peer)
                 };
                 stop_mimo_twr(&run, Some("operator_stop"), by, true).await;
             }

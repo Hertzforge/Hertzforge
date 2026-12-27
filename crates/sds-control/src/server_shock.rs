@@ -496,7 +496,7 @@ impl Service {
             run
         };
         let ctx = self
-            .shock_arm_context(&run, self.sender(conn).await)
+            .shock_arm_context(&run, self.operator(conn).await)
             .await?;
         if start {
             run.jobs
@@ -506,7 +506,7 @@ impl Service {
             let ack = match ack {
                 Some(words) => Some(Signed {
                     words,
-                    by: self.sender(conn).await,
+                    by: self.operator(conn).await,
                 }),
                 None => None,
             };
@@ -524,7 +524,7 @@ impl Service {
         if v.state != State::Review {
             return Err(srun::wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
@@ -551,7 +551,7 @@ impl Service {
     pub(super) async fn shock_fire(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_shock(conn).await?;
         Self::pre_fire(&run, "A fire")?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Fire { by, reply }, wait_for(&run))
             .await?;
@@ -594,7 +594,7 @@ impl Service {
             ));
         }
         Self::pre_fire(&run, "A train")?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(
                 |reply| Cmd::Train {
@@ -619,7 +619,7 @@ impl Service {
             ));
         }
         Self::pre_fire(&run, "A burst")?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Burst { by, reply }, wait_for(&run))
             .await?;
@@ -653,7 +653,7 @@ impl Service {
         if run.wire.mode == ShockRunMode::Auto {
             return Err(srun::wrong_mode("A level change"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let level = run
             .jobs
             .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
@@ -668,7 +668,7 @@ impl Service {
             let Some(run) = inner.shock.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));
