@@ -262,7 +262,7 @@ const MODULES = {
 	shock: {
 		type: 'shock',
 		folder: /^\d{8}-\d{6}_classical_shock_/,
-		recordSection: 'trains',
+		recordSection: 'record',
 		async setup(a) {
 			await section(a, 'pulse');
 			await fillId(a, 'shock-amplitude', 1);
@@ -394,7 +394,7 @@ const MODULES = {
 	explorer: {
 		type: 'explorer',
 		folder: /^explorer/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'test');
@@ -416,7 +416,7 @@ const MODULES = {
 	recorder: {
 		type: 'recorder',
 		folder: /^recorder/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'trigger');
