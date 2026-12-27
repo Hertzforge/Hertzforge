@@ -3730,6 +3730,7 @@ impl ModelFinder {
             .is_some_and(|(_, db)| reached_rung_db > *db);
         let before = self.levels.last().expect("the survey");
         let coherence = (before.measured.median_coherence(), m.median_coherence());
+        let narrowest = level::narrowest(&held.resonances, &self.levels[0].response.resonances);
         let verdict = judge(
             &Step {
                 first: self.levels.len() == 1,
@@ -3742,6 +3743,7 @@ impl ModelFinder {
                 size: (&said, &found),
                 reading: &reading,
                 resonances: &held.resonances,
+                narrowest: &narrowest,
                 last_way: if rises { &self.last_way } else { &[] },
                 coherence: (&coherence.0, &coherence.1),
                 within: within.as_ref(),
@@ -3749,7 +3751,7 @@ impl ModelFinder {
             &self.cfg.bands,
         );
         for s in &reading.resonance_shifts {
-            let told = !is_unresolved(&held.resonances, s, self.df_hz);
+            let told = !is_unresolved(&narrowest, s, self.df_hz);
             if rises && s.moved == Some(true) && told {
                 let way = if s.shift_percent < 0.0 { -1 } else { 1 };
                 self.last_way.retain(|(mode, _)| *mode != s.mode);

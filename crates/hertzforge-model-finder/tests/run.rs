@@ -257,6 +257,32 @@ fn a_linear_structure_with_a_narrow_resonance_is_not_said_to_move() {
     }
 }
 
+/// A level's burst read the same resonance over two lines wide, by its scatter. What the frame can
+/// tell of it still goes by the survey, and the climb is not held.
+#[test]
+fn a_narrow_resonance_a_level_read_as_wide_does_not_hold_the_climb() {
+    let mut c = Case::new(
+        Recipe {
+            family: Family::Unchanged,
+            target: Target::Service,
+            controls: 2,
+            drives: 2,
+            limit_gauge: false,
+            modes: 4,
+            seed: 19,
+        },
+        Grid::quick(),
+    );
+    c.structure.modes[0].f_hz = 45.0;
+    c.structure.modes[0].zeta = 1.2 * c.grid.df() / (2.0 * 45.0);
+    let mut cfg = c.config();
+    // The step read as 1.04 percent.
+    cfg.bands.smooth_shift = 0.01;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    done(&f);
+}
+
 /// The run of a structure of four resonances with one drive, whose first resonance goes `percent` down in one step of the climb and the others
 /// half of it.
 fn softening(percent: f64, grid: Grid) -> ModelFinder {

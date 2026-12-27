@@ -1359,6 +1359,7 @@ hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_type
 hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises
 hertzforge-model-finder  tests/run.rs  a_resolved_resonance_that_moves_with_level_is_still_told  arm-gate  a resonance wide enough for the frame that moves too far in one step still holds the climb
 hertzforge-model-finder  src/verdict.rs  a_resonance_too_narrow_for_the_frame_is_not_said_to_have_moved  arm-gate  the frame that can tell a movement holds the climb for it, and so does a larger one at any width
+hertzforge-model-finder  tests/run.rs  a_narrow_resonance_a_level_read_as_wide_does_not_hold_the_climb  arm-gate  the climb of an article that did not change ends without a hold, whatever width one level read
 sds-control  src/model_finder/run_tests.rs  a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state  arm-gate  a second release of a Model Finder hold is refused and never answers the next hold
 sds-control             src/mimo/holds.rs                     a_register_that_is_put_aside_is_never_missed_by_a_reader  arm-gate  a start meets the damaged register of holds or the one that replaces it, never none
 sds-control  src/model_finder/run_tests.rs  a_release_left_from_an_earlier_hold_does_not_answer_the_next  arm-gate  a release whose caller gave up waiting never answers a later hold, which nobody has looked at

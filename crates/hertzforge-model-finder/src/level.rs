@@ -635,6 +635,21 @@ pub fn refined(list: &[Resonance], reading: &Reading) -> Vec<Resonance> {
     out
 }
 
+/// `list` with the smaller damping of its own and of the `survey`'s. A level's reading of a narrow
+/// resonance scatters, so it can come out wide enough to judge where the survey's did not.
+pub fn narrowest(list: &[Resonance], survey: &[Resonance]) -> Vec<Resonance> {
+    list.iter()
+        .map(|r| {
+            let first = survey.iter().find(|s| s.mode == r.mode);
+            let damping = first.map_or(r.damping_ratio, |s| s.damping_ratio);
+            Resonance {
+                damping_ratio: r.damping_ratio.min(damping),
+                ..*r
+            }
+        })
+        .collect()
+}
+
 /// `list` as a reading found it afterwards. A resonance the reading could not fit
 /// keeps its last figures.
 pub fn followed(list: &[Resonance], reading: &Reading) -> Vec<Resonance> {

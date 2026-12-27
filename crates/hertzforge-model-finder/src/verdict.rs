@@ -137,6 +137,9 @@ pub struct Step<'a> {
     pub reading: &'a Reading,
     /// The resonances before the step.
     pub resonances: &'a [Resonance],
+    /// The same ones, no wider than the survey read them ([`crate::level::narrowest`]): what this
+    /// frame can tell of them goes by that.
+    pub narrowest: &'a [Resonance],
     /// Which way each resonance last moved, by mode: -1, 0 or 1.
     pub last_way: &'a [(u32, i8)],
     /// Each gauge's median coherence before and after.
@@ -471,7 +474,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
     let most = bands.most_widening;
     let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter).min(most * band);
     let share = |s: &&ResonanceShift| {
-        let shift = match is_unresolved(step.resonances, s, step.df_hz) {
+        let shift = match is_unresolved(step.narrowest, s, step.df_hz) {
             true => 0.0,
             false => s.shift_percent.abs() / 100.0 / shift_bound,
         };
@@ -483,9 +486,8 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         .filter(|s| seen(step, s, &within, bands.as_predicted_db))
         .collect();
     let moving = |s: &&&ResonanceShift| s.moved == Some(true);
-    let told = |s: &ResonanceShift| {
-        s.moved == Some(true) && !is_unresolved(step.resonances, s, step.df_hz)
-    };
+    let told =
+        |s: &ResonanceShift| s.moved == Some(true) && !is_unresolved(step.narrowest, s, step.df_hz);
     // The resonances of the list that the reading says nothing of.
     let unread = step.resonances.iter().filter(|r| {
         let gone = &step.reading.resonances_gone;
@@ -495,7 +497,12 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         .filter_map(|r| unfitted_shift(step, r, shift_bound).map(|s| (r, s)))
         .collect();
     // Under so few lines, or inside what the window can do, that is no movement to tell.
-    let (lost, mut unresolved): (Vec<_>, Vec<_>) = lost.into_iter().partition(|(r, s)| {
+    let as_narrow = |r: &Resonance| {
+        let known = step.narrowest.iter().find(|n| n.mode == r.mode);
+        known.copied().unwrap_or(*r)
+    };
+    let lost = lost.into_iter().map(|(r, s)| (as_narrow(r), s));
+    let (lost, mut unresolved): (Vec<_>, Vec<_>) = lost.partition(|(r, s)| {
         width_lines(r.f_hz, r.damping_ratio, step.df_hz) >= LEAST_WIDTH_LINES
             && is_resolved(r, s * r.f_hz, step.df_hz)
     });
@@ -504,7 +511,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         let shift = s.shift_percent / 100.0;
         let held_for = s.moved == Some(true) && shift.abs() > bands.turn_share * shift_bound;
         let r = step.resonances.iter().find(|r| r.mode == s.mode)?;
-        (held_for && !told(s)).then_some((r, shift))
+        (held_for && !told(s)).then_some((as_narrow(r), shift))
     }));
     let share_of_bound = shifts
         .iter()
@@ -722,6 +729,7 @@ mod tests {
                 size: (&before, &after),
                 reading: &reading(percent),
                 resonances: &mode(),
+                narrowest: &mode(),
                 last_way: &[(1, way)],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
                 within: None,
@@ -773,6 +781,7 @@ mod tests {
             size: (&before, &after),
             reading: &reading(-8.0),
             resonances: &mode(),
+            narrowest: &mode(),
             last_way: &[],
             coherence: (&[0.99], &[0.98]),
             within: None,
@@ -820,6 +829,7 @@ mod tests {
                     size: (&before, &after),
                     reading: &said,
                     resonances: &mode(),
+                    narrowest: &mode(),
                     last_way: &[],
                     coherence: (&[0.99], &[0.98]),
                     within: None,
@@ -870,7 +880,7 @@ mod tests {
             let u = f / at;
             (1.0 - u * u).hypot(2.0 * damping_ratio * u)
         };
-        let with = |df_hz: f64, frame: usize, fitted: Option<f64>| {
+        let as_read = |df_hz: f64, frame: usize, fitted: Option<f64>, in_hand: f64| {
             let lines = (400.0 / df_hz) as usize;
             let errors: Vec<f64> = (1..=lines)
                 .map(|l| l as f64 * df_hz)
@@ -899,6 +909,12 @@ mod tests {
                     resonances: &[Resonance {
                         mode: 1,
                         f_hz,
+                        damping_ratio: in_hand,
+                        error_hz: None,
+                    }],
+                    narrowest: &[Resonance {
+                        mode: 1,
+                        f_hz,
                         damping_ratio,
                         error_hz: None,
                     }],
@@ -909,6 +925,7 @@ mod tests {
                 &VerdictBands::default(),
             )
         };
+        let with = |df_hz, frame, fitted| as_read(df_hz, frame, fitted, damping_ratio);
         let v = with(1.0, 1024, None);
         assert_ne!(v.verdict, Verdict::Abrupt, "{v:?}");
         assert!(v.share_of_bound < 1.0 && !v.half_step, "{v:?}");
@@ -941,6 +958,9 @@ mod tests {
         };
         assert_eq!(of(&with(1.0, 1024, Some(2.5))), (false, true));
         assert_eq!(of(&with(1.0, 1024, Some(3.0))), (true, false));
+        // A level whose scatter read it three lines wide does not make it so.
+        let scattered = as_read(1.0, 1024, Some(2.5), 0.015);
+        assert_eq!(of(&scattered), (false, true));
         assert_eq!(of(&with(0.5, frame, Some(2.5))), (true, false));
     }
 
@@ -970,6 +990,7 @@ mod tests {
                 size: (&before, &after),
                 reading: &reading(-8.0),
                 resonances: &mode(),
+                narrowest: &mode(),
                 last_way: &[],
                 coherence: (&[0.99], &[0.98]),
                 within: Some(&within),
@@ -1007,6 +1028,7 @@ mod tests {
                 size: (&before, &after),
                 reading: &reading(0.0),
                 resonances: &mode(),
+                narrowest: &mode(),
                 last_way: &[],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
                 within: None,
@@ -1051,6 +1073,7 @@ mod tests {
             size: (&before, &after),
             reading: &reading(0.0),
             resonances: &mode(),
+            narrowest: &mode(),
             last_way: &[],
             coherence: (&[0.99, 0.99], &[0.98, 0.98]),
             within: None,
@@ -1127,6 +1150,7 @@ mod tests {
                     size: (&small, &large),
                     reading,
                     resonances: &mode(),
+                    narrowest: &mode(),
                     last_way: &[],
                     coherence: (&[0.99], after),
                     within: None,
