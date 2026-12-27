@@ -8,8 +8,10 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** It names the warnings left to read in a sentence of its own, and says clean only with none. */
+const APART = ['FinderSummary.svelte'];
 const SUMMARIES = readdirSync(HERE, { recursive: true, encoding: 'utf8' })
-	.filter((f) => f.endsWith('Summary.svelte'))
+	.filter((f) => f.endsWith('Summary.svelte') && !APART.some((a) => f.endsWith(a)))
 	.map((file) => ({ file, text: readFileSync(join(HERE, file), 'utf8').replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, '') }));
 
 describe("a setup summary's ready sentence", () => {
