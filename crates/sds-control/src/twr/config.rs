@@ -315,6 +315,7 @@ pub struct PreviewDerived {
     pub ref_floor_db: f64,
     pub coverage: f64,
     pub feasibility: Feasibility,
+    pub highpass: reference::HighpassFacts,
 }
 
 /// The feasibility verdict, its words and the checks behind it.
@@ -368,6 +369,7 @@ impl PreviewDerived {
                 "error_floor_pct": num(sig(self.error_floor_pct(), 4)),
             },
             "feasibility": self.feasibility.to_json(),
+            "highpass": self.highpass.to_json(),
         })
     }
 }
@@ -1477,9 +1479,10 @@ impl WireTwr {
         if !r.errors.is_empty() {
             return (r, None, shaped.map(|(s, _, _)| s));
         }
-        let (Some((stored, _, preview)), Some(facts)) = (shaped, facts) else {
+        let (Some((stored, _, mut preview)), Some(facts)) = (shaped, facts) else {
             return (r, None, None);
         };
+        preview.highpass.already_hz = reference::already_highpassed(&self.notes, &stored.name);
         let section_s = preview.section_s;
         let record_s = preview.grid.record_s();
         let derived = Derived {

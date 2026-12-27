@@ -23,7 +23,7 @@ use crate::codec::Arrays;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::shock::view::{sig, time_axis, time_series};
 use crate::views::{self, Axis, Role, Scale};
-use hertzforge_twr::ReferenceWaveform;
+use hertzforge_twr::{HighpassEffect, ReferenceWaveform};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -724,6 +724,8 @@ pub struct Prepared {
     pub band_hz: (f64, f64),
     pub ref_floor_db: f64,
     pub kinematics_hp_hz: f64,
+    /// What the high-pass did to the reference; `None` where none is set.
+    pub highpass: Option<HighpassEffect>,
     pub units: String,
 }
 
@@ -787,6 +789,133 @@ pub fn feasibility(
     }
 }
 
+/// What TWR's own high-pass does to the waveform it was given, and what is said of
+/// it at the setup, at the review hold, in the run's record and in its report.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HighpassFacts {
+    /// `None` where no high-pass is set.
+    pub effect: Option<HighpassEffect>,
+    pub units: String,
+    /// What the preparation does to the waveform besides, in words.
+    pub besides: Vec<&'static str>,
+    /// Where the waveform's own derivation high-passed it already, Hz.
+    pub already_hz: Option<f64>,
+}
+
+/// The change of a peak or an rms, as a share, that is said as a change at all, and
+/// the one that is a warning at the review hold: this project's own.
+const CHANGED: f64 = 0.005;
+const CHANGED_MUCH: f64 = 0.05;
+
+/// What a preparation does to a waveform besides its high-pass, in words.
+pub fn besides(shape: &super::config::WireShape) -> Vec<&'static str> {
+    let p = &shape.prep;
+    let mut out = Vec::new();
+    match p.detrend.name() {
+        "mean" => out.push("removes its mean"),
+        "linear" => out.push("removes a straight line"),
+        _ => {}
+    }
+    if p.scale != 1.0 {
+        out.push("scales it");
+    }
+    if p.taper_frac.is_some() {
+        out.push("tapers its ends");
+    }
+    out
+}
+
+/// The corner a seeded waveform's derivation high-passed it at, from the line a seed
+/// writes in the setup's notes; `None` where no line is of this waveform.
+pub fn already_highpassed(notes: &str, name: &str) -> Option<f64> {
+    let head = format!("The waveform \"{name}\" was high-pass filtered at ");
+    notes.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(&head)?;
+        let hz = rest.split_once(" Hz")?.0.parse::<f64>().ok()?;
+        (hz.is_finite() && hz > 0.0).then_some(hz)
+    })
+}
+
+impl HighpassFacts {
+    /// The largest change of the peak or the rms, as a share of what it was.
+    fn change(&self) -> f64 {
+        let share = |was: f64, is: f64| {
+            if was > 0.0 {
+                (is - was).abs() / was
+            } else {
+                0.0
+            }
+        };
+        self.effect.map_or(0.0, |e| {
+            share(e.peak_before, e.peak_after).max(share(e.rms_before, e.rms_after))
+        })
+    }
+
+    pub fn is_large(&self) -> bool {
+        self.change() >= CHANGED_MUCH
+    }
+
+    pub fn message(&self) -> String {
+        let already = self.already_hz.map(|hz| {
+            format!(
+                "The waveform was high-pass filtered at {} Hz before it was given to TWR",
+                num(sig(hz, 4))
+            )
+        });
+        let Some(e) = &self.effect else {
+            return match already {
+                Some(said) => format!("{said}. TWR's own high-pass is off and changes nothing."),
+                None => "TWR's high-pass is off, so it changes nothing in the waveform.".into(),
+            };
+        };
+        let u = &self.units;
+        let v = |x: f64| format!("{} {u}", num(sig(x, 3)));
+        let mut said = already.map(|s| format!("{s}. ")).unwrap_or_default();
+        said += &format!(
+            "TWR's high-pass at {} Hz is applied to the waveform before it is played",
+            num(sig(e.corner_hz, 4))
+        );
+        said += &if self.change() < CHANGED {
+            format!(
+                " and changes neither its peak, {}, nor its rms, {}, by as much as {} %.",
+                v(e.peak_before),
+                v(e.rms_before),
+                num(100.0 * CHANGED)
+            )
+        } else {
+            format!(
+                ": its peak goes from {} to {} and its rms from {} to {}.",
+                v(e.peak_before),
+                v(e.peak_after),
+                v(e.rms_before),
+                v(e.rms_after)
+            )
+        };
+        said += " Clearing the drift high-pass, under Reference, plays the waveform as it was \
+                 issued or imported";
+        if !self.besides.is_empty() {
+            said += &format!(", though TWR still {}", self.besides.join(" and "));
+        }
+        said + "."
+    }
+
+    pub fn to_json(&self) -> Value {
+        let pair = |f: fn(&HighpassEffect) -> (f64, f64)| {
+            self.effect.as_ref().map(|e| {
+                let (was, is) = f(e);
+                json!([num(sig(was, 6)), num(sig(is, 6))])
+            })
+        };
+        json!({
+            "corner_hz": self.effect.map(|e| num(e.corner_hz)),
+            "peak": pair(|e| (e.peak_before, e.peak_after)),
+            "rms": pair(|e| (e.rms_before, e.rms_after)),
+            "already_hz": self.already_hz.map(num),
+            "message": self.message(),
+        })
+    }
+}
+
 /// Prepare `stored` as `shape` asks, at `fs_hz`, with the correction band `band`.
 /// The order and every operation are the core's own (resample, detrend,
 /// high-pass, scale, taper, then the section on its padded grid), so what is shown
@@ -808,10 +937,13 @@ pub fn prepare(
     if let Some(linear) = p.detrend.core() {
         r = r.detrend(linear);
     }
+    let mut highpass = None;
     if let Some(hp) = p.highpass_hz {
-        r = r
-            .highpass(hp)
+        let (filtered, effect) = r
+            .highpass_measured(hp)
             .map_err(|e| item("out_of_range", "prep.highpass_hz", e.to_string()))?;
+        r = filtered;
+        highpass = Some(effect);
     }
     if (p.scale - 1.0).abs() > 0.0 {
         r = r
@@ -880,6 +1012,7 @@ pub fn prepare(
         band_hz: band,
         ref_floor_db: shape.correction.ref_floor_db,
         kinematics_hp_hz: f.kinematics_hp_hz,
+        highpass,
         units: stored.units.clone(),
     })
 }
@@ -920,7 +1053,7 @@ pub fn coverage_of(
 
 impl Prepared {
     /// What a preview computes from it.
-    pub fn derived(&self, _shape: &super::config::WireShape) -> super::config::PreviewDerived {
+    pub fn derived(&self, shape: &super::config::WireShape) -> super::config::PreviewDerived {
         let s = &self.section;
         super::config::PreviewDerived {
             grid: super::config::Grid {
@@ -941,6 +1074,12 @@ impl Prepared {
             ref_floor_db: self.ref_floor_db,
             coverage: self.coverage,
             feasibility: self.feasibility.clone(),
+            highpass: HighpassFacts {
+                effect: self.highpass,
+                units: self.units.clone(),
+                besides: besides(shape),
+                already_hz: None,
+            },
         }
     }
 

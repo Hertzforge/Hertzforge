@@ -1,14 +1,16 @@
 //! Time waveform replication's pre-run checks: whether the error can reach the gate
-//! at all, and the full-level drive the identification predicts against its ceiling.
+//! at all, the full-level drive the identification predicts against its ceiling, and
+//! what the module's own high-pass does to the waveform it was given.
 
 use super::random::headroom_check;
 use super::{rnd, words, Check, Severity};
-use serde_json::json;
+use crate::twr::reference::HighpassFacts;
+use serde_json::{json, Value};
 
 /// What the checks read. `coverage` is the share of the reference's energy on the
 /// lines the run corrects; `predicted_vpk` the peak of the full-level drive, where
 /// the identification predicts one.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TwrFacts {
     pub coverage: Option<f64>,
     pub band_hz: (f64, f64),
@@ -17,6 +19,8 @@ pub struct TwrFacts {
     pub ceiling_vpk: f64,
     /// The run steps its levels by itself, and so checks the full level before it plays.
     pub auto: bool,
+    /// The high-pass as the run applies it; `None` where the engine does not say.
+    pub highpass: Option<HighpassFacts>,
 }
 
 pub fn checks(f: &TwrFacts) -> Vec<Check> {
@@ -26,6 +30,9 @@ pub fn checks(f: &TwrFacts) -> Vec<Check> {
     }
     if let Some(predicted) = f.predicted_vpk {
         out.push(headroom(predicted, f.ceiling_vpk, f.auto));
+    }
+    if let Some(facts) = &f.highpass {
+        out.push(highpass(facts));
     }
     if out.is_empty() {
         out.push(super::none_apply("time waveform replication"));
@@ -82,6 +89,25 @@ fn error_floor(coverage: f64, band_hz: (f64, f64), gate_pct: f64) -> Check {
     )
 }
 
+/// The high-pass is not in the error a play is judged by, which is against the
+/// filtered waveform, so what it took out is said here.
+fn highpass(f: &HighpassFacts) -> Check {
+    let mut values = f.to_json();
+    if let Value::Object(m) = &mut values {
+        m.remove("message");
+    }
+    Check::new(
+        "reference_highpass",
+        if f.is_large() {
+            Severity::Warning
+        } else {
+            Severity::Info
+        },
+        f.message(),
+        values,
+    )
+}
+
 /// Random's finding, but a replication's ceiling holds nothing back: what is over it
 /// is never played.
 fn headroom(predicted: f64, ceiling: f64, auto: bool) -> Check {
@@ -115,7 +141,62 @@ mod tests {
             predicted_vpk: Some(8.884),
             ceiling_vpk: 5.0,
             auto: true,
+            highpass: None,
         }
+    }
+
+    #[test]
+    fn what_the_high_pass_changes_is_said_with_its_numbers() {
+        use crate::twr::reference::already_highpassed;
+        use hertzforge_twr::ReferenceWaveform;
+        let sine = |hz: f64| -> Vec<f64> {
+            (0..4096)
+                .map(|i| (std::f64::consts::TAU * hz * i as f64 / 1024.0).sin())
+                .collect()
+        };
+        let stated = |samples: Vec<f64>, corner: f64, already_hz: Option<f64>| {
+            let w = ReferenceWaveform::from_samples("w", 1024.0, samples).unwrap();
+            let (played, effect) = w.highpass_measured(corner).unwrap();
+            assert_eq!(played, w.highpass(corner).unwrap());
+            highpass(&HighpassFacts {
+                effect: Some(effect),
+                units: "g".into(),
+                besides: vec![],
+                already_hz,
+            })
+        };
+        // half of it under the corner
+        let low: Vec<f64> = (sine(1.0).iter().zip(sine(100.0)))
+            .map(|(a, b)| a + b)
+            .collect();
+        let found = stated(low, 5.0, None);
+        assert!(found.is_warning());
+        assert!(found.message.contains("high-pass at 5 Hz"));
+        assert!(found.message.contains("its rms from 1 g to 0.7"));
+        assert!(found.message.contains("Clearing the drift high-pass"));
+        assert!(found.values["peak"][1].as_f64() < found.values["peak"][0].as_f64());
+        // none of it
+        let found = stated(sine(200.0), 5.0, None);
+        assert!(!found.is_warning());
+        assert!(found.message.contains("changes neither its peak"));
+        // filtered by its own derivation, TWR's off
+        let name = "Road, Rev A";
+        let notes =
+            "mine\nThe waveform \"Road, Rev A\" was high-pass filtered at 10 Hz by Specify.";
+        assert_eq!(already_highpassed(notes, name), Some(10.0));
+        assert_eq!(already_highpassed(notes, "Another"), None);
+        let found = highpass(&HighpassFacts {
+            effect: None,
+            units: "g".into(),
+            besides: vec![],
+            already_hz: Some(10.0),
+        });
+        assert!(!found.is_warning());
+        assert!(
+            found.message.contains("filtered at 10 Hz before")
+                && found.message.contains("changes nothing")
+        );
+        assert!(found.values["peak"].is_null());
     }
 
     #[test]

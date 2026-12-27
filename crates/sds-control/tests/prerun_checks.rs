@@ -481,7 +481,8 @@ async fn an_srs_review_hold_reports_the_band_coverage() {
 }
 
 /// Time waveform replication's review hold gives the reference's error floor beside the gate, and
-/// the drive the program is predicted to ask for beside the ceiling.
+/// the drive the program is predicted to ask for beside the ceiling, and says what the module's
+/// own high-pass takes out of a waveform with content under it, as the setup said it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_twr_review_hold_gives_the_error_floor_and_the_predicted_drive() {
     let schema = Schema::load();
@@ -501,7 +502,8 @@ async fn a_twr_review_hold_gives_the_error_floor_and_the_predicted_drive() {
     let mut text = String::new();
     for i in 0..12_800 {
         let t = i as f64 / fs;
-        let v = 0.4 * (-t / 0.3).exp() * (2.0 * std::f64::consts::PI * 150.0 * t).sin();
+        let v = 0.4 * (-t / 0.3).exp() * (2.0 * std::f64::consts::PI * 150.0 * t).sin()
+            + 0.1 * (2.0 * std::f64::consts::PI * 2.0 * t).sin();
         text.push_str(&format!("{v}\n"));
     }
     let sha = c
@@ -515,20 +517,32 @@ async fn a_twr_review_hold_gives_the_error_floor_and_the_predicted_drive() {
         "title": "TWR Review",
         "reference": {"sha256": sha},
         "identification": {"drive_vrms": 0.1, "duration_s": 2, "review": true},
-        "schedule": {"mode": "manual", "levels_db": [-12, 0]},
+        "schedule": {"mode": "manual", "levels_db": [-12, 0], "gate_pct": 40},
         "run": {"schedule": "loop", "count": 1},
         "limits": {"drive_vpk_ceiling": 5}
     });
-    c.ok("twr.configure", json!({ "config": config })).await;
+    let setup = c.ok("twr.configure", json!({ "config": config })).await;
     c.ok("twr.start", json!({})).await;
     let review = module_state(&mut c, "twr", "review").await;
     schema.assert_valid(&review, Some("twrState"));
     let checks = review["feasibility"]["checks"].clone();
     assert_eq!(
         codes(&checks),
-        ["error_floor", "drive_headroom"],
+        ["error_floor", "drive_headroom", "reference_highpass"],
         "{review}"
     );
     assert_eq!(checks[0]["severity"], "info", "{checks}");
+    let said = &checks[2];
+    let at_setup = &setup["derived"]["highpass"];
+    assert_eq!(said["severity"], "warning", "{checks}");
+    assert_eq!(said["message"], at_setup["message"], "{checks}");
+    assert_eq!(said["values"]["corner_hz"], 5, "{checks}");
+    assert_eq!(said["values"]["rms"], at_setup["rms"], "{checks}");
+    // 0.1 at 2 Hz beside the burst: a first-order filter at 5 Hz passes 0.37 of it
+    let rms: Vec<f64> = serde_json::from_value(said["values"]["rms"].clone()).unwrap();
+    let burst2 = 0.08 * 0.15 * (1.0 - (-2.0f64 / 0.3).exp());
+    let expected = |low: f64| (burst2 + low * low / 2.0).sqrt();
+    assert!((rms[0] / expected(0.1) - 1.0).abs() < 0.02, "{rms:?}");
+    assert!((rms[1] / expected(0.0371) - 1.0).abs() < 0.03, "{rms:?}");
     stop_and_read_the_record(&mut c, "twr", &checks).await;
 }

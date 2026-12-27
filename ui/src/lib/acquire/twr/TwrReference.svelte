@@ -31,6 +31,8 @@
 	const warns = (k: string) => W[k] ?? [];
 	const facts = $derived(d.facts && d.facts.sha256 === d.reference.sha256 ? d.facts : null);
 	const prepared = $derived(twr.prepared);
+	/** What the high-pass does to the waveform: from the check of the whole setup, which reads its notes too, else from the preview. */
+	const highpass = $derived((twr.check && twr.checkedKey === twr.key ? twr.check.derived?.highpass : undefined) ?? prepared?.derived.highpass);
 	const refViews = $derived(twr.imported && facts && twr.imported.facts.sha256 === facts.sha256 ? twr.imported.views : []);
 	const previewState = $derived(!d.reference.sha256 ? 'none' : prepared ? 'ok' : twr.previewBusy ? 'busy' : twr.previewError ? 'error' : 'busy');
 
@@ -139,6 +141,7 @@
 				<NumberField id="tr-scale" label="Scale" step={0.1} bind:value={d.prep.scale} errors={errs('prep.scale')} disabled={locked} testid="twr-prep-scale" help="Multiplies the reference, for a unit correction. Usual: 1." />
 				<NumberField id="tr-taper" label="End taper, share of the reference" nullable="No taper" fallback={0.02} step={0.01} min={0} max={0.5} bind:value={d.prep.taper_frac} errors={errs('prep.taper_frac')} disabled={locked} testid="twr-prep-taper" help="A cosine taper at each end. Usual: 0.02." />
 			</div>
+			{#if highpass}<p class="help" role="status" data-testid="twr-prep-hp-said">{highpass.message}</p>{/if}
 		</section>
 
 		<section class="aq-panel" aria-labelledby="tr-rec" data-testid="twr-record">

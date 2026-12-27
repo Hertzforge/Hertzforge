@@ -402,7 +402,7 @@ and three at full level, advancing on a passing pulse, MIL-STD-810 Method 516, a
 |---|---|---|
 | flat | A wire | Every pulse passes, the first included |
 | one mode | 400 Hz, Q 10 | A pass by pulse 3 at the first rung; every full-level pulse passes |
-| station plant | 200 and 550 Hz, Q 2.5; a 6 ms haversine | As one mode |
+| station structure | 200 and 550 Hz, Q 2.5; a 6 ms haversine | As one mode |
 | transport delay | One mode behind 2 ms | As one mode |
 | identification error | A wire; the identified gain scaled +3 dB before inversion | A pass within eight pulses at the first rung. A law that does not correct sits 29% low and cannot pass |
 | measurement noise | One mode, noise 30 dB under the first rung's pulse | A pass by pulse 4; every full-level pulse passes |
@@ -686,7 +686,7 @@ full level with a 10% gate and at most eight correction plays a rung, then one p
 |---|---|---|
 | flat | A wire | Every rung gates on its first play; full level within 5% |
 | one mode | 400 Hz, Q 10 | Every rung gates within its eight; full level within 10% |
-| station plant | 200 and 550 Hz, Q 2.5 | As one mode |
+| station structure | 200 and 550 Hz, Q 2.5 | As one mode |
 | transport delay | One mode behind 2 ms | As one mode |
 | deep queue | A wire behind 41 samples, the station keeping its output 512 frames ahead in 256-frame blocks | As flat, and the run aligned on the lag the identification measured |
 | identification error | A wire; the identified gain scaled +3 dB before inversion | The first rung gated by play 4, every later rung on its first. A law that does not correct sits 29% low and cannot pass |

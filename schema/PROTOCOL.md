@@ -230,7 +230,8 @@ the optional member `reference_name` of a saved setup, in `project.save_setup` a
 `origin`; and `heatmap` among the `outputs` an operation of the catalog may declare. The control
 service's `2.5` added `lines_beyond` to MIMO Random's error map; `low_err_db` and `low_band_hz` to the
 `srs` of a control's row in MIMO Shock's verdict; the check `error_floor` of a TWR hold and the warning
-`error_floor_over_gate` of a TWR setup; and the check `drive_headroom` for Classical Shock, SRS and TWR, with
+`error_floor_over_gate` of a TWR setup; `highpass` in the `derived` of a TWR setup and the check
+`reference_highpass` of its hold, what the module's own high-pass does to the waveform; and the check `drive_headroom` for Classical Shock, SRS and TWR, with
 `level_db` and `abort` for the first two. Each is optional or left out where it says nothing, and
 a client written for an earlier number is unaffected by any of them. One reading did change: since `1.7`
 a bare number typed for a mass, where the inch or the foot system is shown, is read in pounds, where it
@@ -4430,6 +4431,7 @@ identification is done.
 | `tone_products` | Mixed Mode | Every harmonic (`2f`) of a tone that stands still, and every sum, difference and third-order product (`2a - b`) of two that stand still and play together, whose line (line `k` at `k df`) lies inside the floor's band and outside every span left out of its average. Distortion puts energy there that the floor law sees as floor; where it is over the floor's reference the law cannot take it out. Each is taken at an assumed level under the tone it comes from (the weaker of two): 20 dB for a harmonic, sum or difference, 30 dB for a third-order product. A warning when one at that level would put its line past the floor's alarm band (its upper side); otherwise information | `products` (each `hz`, `line_hz`, `of_hz` (the tones; for a third-order product the first is the one doubled), `kind` `harmonic`, `sum`, `difference` or `third_order`, `tone_over_floor_db`: how far the tone stands over the floor's reference on that line, rms against rms, `product_over_floor_db`: the product at its assumed level against the reference, `past_alarm`), `assumed_db` (`second_order`, `third_order`), `alarm_db`, `moving_pairs` (pairs with a sweeping tone, counted, not checked), `line_spacing_hz` |
 | `drive_resolution` | Sine | Each rung of the schedule whose drive, at the identified gain, would be under one step of the drive output somewhere in the band (the lowest drive the rung needs: the target over the identified gain on the lines the controller trusts). The output cannot make it there: a sweep reaching it stops on the abort band and a move down to the rung is refused. A warning when any rung is; reported only then, and never on a station that reports no step (the simulator) | `step`, `levels_db`, `predicted` and `at_hz` (the highest such rung's drive and where), `unit` (`V pk`) |
 | `error_floor` | TWR | The least rms error the run can reach, `100 sqrt(1 - coverage)`, where `coverage` is the share of the reference's energy on the lines it corrects (the correction band, the reference floor and the identification's coherence), against the gate. A warning when it is over the gate: no play can pass | `error_floor_pct`, `gate_pct`, `coverage`, `band_hz` |
+| `reference_highpass` | TWR | What `prep.highpass_hz` does to the reference: its peak and its rms either side of the filter, from the run's own preparation. The error of a play is taken against the filtered waveform, so it does not show this. A warning when either changes by 5 % or more; information otherwise, and where no high-pass is set | `corner_hz` (null where none is set), `peak` and `rms` (each `[before, after]` in the reference's unit, or null), `already_hz` (the corner the setup's notes say the waveform's own derivation filtered it at, or null) |
 | `none_apply` | Classical and SRS shock with no identification to read; TWR when its identification did not pass | No check applies: a pulse run without a closed loop has no identification to check against | `{}` |
 
 These `checks` are not TWR's `derived.feasibility.checks`, which configure returns: that list is the
@@ -8413,6 +8415,8 @@ parameter for a wrong shape (`reference.sha256` that is not 64 lowercase hexadec
 - `feasibility`: the kinematics against the ceilings set (`pass`, `exceeded`, or
   `not_evaluated` when none is), each check named by its ceiling's field (`peak_accel`,
   `peak_velocity_ips`, `disp_pkpk_in`).
+- `highpass` (optional; since `2.5`): what `prep.highpass_hz` does to the reference, as the check
+  `reference_highpass` gives it ("Pre-Run Checks"), with `message`, a sentence for a person.
 - `views`: **Section** (the prepared record on the grid, time), **Spectrum** (`abs(R)` on the
   record grid from 0 to half the rate, with the reference floor across the correction band),
   **Velocity** and **Displacement** (time), each min/max-decimated to 1024 points.

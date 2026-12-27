@@ -19,7 +19,7 @@
 //! (target jumps at profile breaks, drive headroom), [`shock`] (the
 //! identification's coverage of a classical pulse's energy and of an SRS's bands)
 //! [`mixed`] (tone sums and differences on the floor's lines) and [`twr`] (the least
-//! error a replication can reach against its gate, drive headroom).
+//! error a replication can reach against its gate, drive headroom, its own high-pass).
 
 pub mod mixed;
 pub mod random;
@@ -55,7 +55,7 @@ impl Severity {
 pub struct Check {
     /// The check's stable name on the wire (`uncorrected_lines`, `drive_headroom`,
     /// `target_jump`, `pulse_coverage`, `band_coverage`, `tone_products`, `error_floor`,
-    /// `none_apply`).
+    /// `reference_highpass`, `none_apply`).
     pub code: &'static str,
     pub severity: Severity,
     /// What it found, in words for the person at the review screen.

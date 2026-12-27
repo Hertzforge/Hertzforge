@@ -570,6 +570,10 @@ def test_a_waveform_the_specification_prepared_is_not_prepared_again(module, hel
     said = '; '.join(part['prepared'])
     assert all(each in said for each in ('mean removed', 'filtered at 5 Hz', 'tapered over'))
     assert {path: values(part)[path] for path in held} == held
+    # and what TWR's own high-pass does to the other is not left unsaid
+    if module == 'twr':
+        assert any('drift high-pass, 5 Hz' in note for note in plain['notes'])
+        assert not any('drift high-pass' in note for note in part['notes'])
 
 
 def drives(rest=True):

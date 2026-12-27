@@ -357,7 +357,7 @@ def test_frfs_per_volt_are_played_as_they_are_and_take_no_force(measured):
     assert np.allclose(spectrum['series'][2]['y'], np.abs(same.matrix[1:, 2, 0]))
     with pytest.raises(ProtocolError, match='per volt of drive already'):
         frf_run(measured, source='Per volt')
-    with pytest.raises(ProtocolError, match='per unit force, so the plant needs the force'):
+    with pytest.raises(ProtocolError, match='per unit force, so the structure needs the force'):
         frf_run(measured, force_per_volt=0.0)
 
 

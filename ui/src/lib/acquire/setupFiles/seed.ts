@@ -455,10 +455,19 @@ export function namesLeft(answer: SeedAnswer): SeedAnswer {
 	return { ...answer, sets: answer.sets.filter((s) => s.path !== 'specification.document' && !(plain && s.path === 'title')) };
 }
 
+/** The line of a setup's notes the control service reads a waveform's own high-pass from: what TWR's changes is said beside it. */
+const HIGH_PASSED = /^The waveform ".*" was high-pass filtered at \S+ Hz by its derivation\.$/;
+function highpassed(notes: string, answer: SeedAnswer): string {
+	const done = answer.module === 'twr' ? (answer.prepared ?? []).find((each) => each.startsWith('high-pass filtered at ')) : undefined;
+	const own = notes.split('\n').filter((line) => !HIGH_PASSED.test(line.trim()));
+	if (!done) return own.join('\n');
+	return [...own.filter((line, i) => line || i < own.length - 1), `The waveform "${answer.origin.object}" was ${done} by its derivation.`].join('\n');
+}
+
 /** What a seed writes of where it came from, in place of an earlier seed's: what the specification is where it is not issued in the notes, and the title and document of the run. */
 export function markOf(answer: SeedAnswer, config: Config): SeedSet[] {
 	const was = String(config.notes ?? '');
-	const notes = marked(was, answer.origin.standing);
+	const notes = highpassed(marked(was, answer.origin.standing), answer);
 	return [...(notes === was ? [] : [{ path: 'notes', value: notes }]), ...titleOf(answer, config), ...documentOf(answer, config)];
 }
 

@@ -173,7 +173,7 @@ describe('the MIMO Random store', () => {
 
 	it("holds back the simulator's size finding while the table's edits are not yet applied", async () => {
 		const { acq, mimo, answer } = await screen();
-		const size = 'The simulator plays a standard plant of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 input and 1 drive; enable that many rows to run on the simulator.';
+		const size = 'The simulator plays a standard structure of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 input and 1 drive; enable that many rows to run on the simulator.';
 		answer({ ...VALIDATION, errors: [{ reason: 'plant_unknown', field: 'setup.channels', message: size }] });
 		mimo.setup.reference.acceptRepair = true;
 		await mimo.buildReference();

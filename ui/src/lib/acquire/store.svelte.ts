@@ -1044,20 +1044,20 @@ export class AcquireState {
 	 */
 	async usePlant(params: Record<string, unknown>, speed: number | null = this.simSpeed): Promise<PlantFile | null> {
 		if (!this.tableFiles) {
-			this.refusal = toRefusal('Use Plant', new Error('No analysis service is connected, so there is no project to build a plant from.'));
+			this.refusal = toRefusal('Use Structure', new Error('No analysis service is connected, so there is no project to build a structure from.'));
 			return null;
 		}
-		this.busy = 'Use Plant';
+		this.busy = 'Use Structure';
 		this.refusal = null;
 		let file: PlantFile;
 		try {
 			file = await this.tableFiles.request<PlantFile>('project.plant_file', { params }, { timeoutMs: 120_000 });
 		} catch (err) {
-			this.refusal = toRefusal('Use Plant', err);
+			this.refusal = toRefusal('Use Structure', err);
 			this.busy = null;
 			return null;
 		}
-		const res = await this.act<{ selected: StationSelected }>('Use Plant', 'station.select', { kind: 'sim', simulator: { plant: { path: file.path, sha256: file.sha256 }, ...(speed === null ? {} : { speed }) } });
+		const res = await this.act<{ selected: StationSelected }>('Use Structure', 'station.select', { kind: 'sim', simulator: { plant: { path: file.path, sha256: file.sha256 }, ...(speed === null ? {} : { speed }) } });
 		if (!res) return null;
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
 		this.stationDraft = draftOf(res.selected, this.stationDraft);
@@ -1085,7 +1085,7 @@ export class AcquireState {
 	 */
 	async useStation(): Promise<boolean> {
 		const d = this.stationDraft;
-		// a plant from a file is given by Use This Plant alone; selecting the simulator's own models lets it go
+		// a plant from a file is given by Use This Structure alone; selecting the simulator's own models lets it go
 		const { plant: _held, ...models } = d.simulator;
 		let params: Record<string, unknown>;
 		if (d.kind === 'sim') params = { kind: 'sim', simulator: models };

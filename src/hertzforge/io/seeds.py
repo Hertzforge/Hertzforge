@@ -1352,6 +1352,10 @@ def _twr_bands(obj: Any, record: int, rate: float, drifts: bool, sets, findings)
     if runs_at is not None:
         notes.append(f'it runs at {hertz(runs_at)}, {round(runs_at / rate)} times the waveform\'s '
                      f'own rate, since TWR runs at {hertz(TWR_RATES[0])} or more')
+    if drifts:
+        notes.append(f'TWR\'s own drift high-pass, {hertz(TWR_DRIFT_HZ)} unless the draft has '
+                     'another or none, is applied to this waveform: the setup says under Reference '
+                     'what it changes, and clearing it there plays the waveform without it')
     if error > TWR_GATE_PCT:
         notes.append(_open(findings, 'waveform_outside_band', [str(obj.response_dof[record])], (
             f'{100.0 * left:.3g} % of the waveform\'s energy is outside {band[0]:g} to '

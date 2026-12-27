@@ -49,7 +49,7 @@ import type {
 import { TWR_POINTS_QUANTITIES } from '../twr';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
-import { checksLogText, mockChecks, withChecks } from './prerun';
+import { checksLogText, MOCK_HIGHPASS, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -457,7 +457,8 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 				verdict: checks.length === 0 ? 'not_evaluated' : exceeded ? 'exceeded' : 'pass',
 				message: checks.length === 0 ? 'No feasibility ceiling was set, so the kinematics were not checked.' : exceeded ? 'The section at full level is over a kinematic ceiling.' : 'The section at full level is within its kinematic ceilings.',
 				checks
-			}
+			},
+			...(c.prep?.highpass_hz === undefined || c.prep.highpass_hz === 5 ? { highpass: MOCK_HIGHPASS } : {})
 		};
 	}
 
