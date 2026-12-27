@@ -22,10 +22,11 @@
 	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
-	/** Each kept copy is a row over the workspace: a project's older ones show when asked for. */
+	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, show when asked for. */
+	const ROWS = 2;
 	let older = $state(false);
 	const waiting = $derived(p.recovery.filter((r) => !p.putOff?.includes(r.id)));
-	const latest = $derived(latestOfEach(waiting));
+	const latest = $derived(latestOfEach(waiting).slice(0, ROWS));
 	const behind = $derived(waiting.length - latest.length);
 	const copies = $derived(older ? waiting : latest);
 	/** The project opened whose notice of an agent's save was put away. */
