@@ -417,9 +417,10 @@ impl LanXiBackend {
         if self.is_set() {
             for (k, driven) in output.modules().iter().enumerate() {
                 let on: Vec<&LanXiOutput> = output.on_module(k).collect();
-                while let Err(e) = start(k) {
+                let failed = |why: String| not_done(&driven.device, "starting", &on, &why);
+                while let Err(e) = output.send_start(None, || start(k)).map_err(failed)? {
                     if !not_ready(&e) || Instant::now() > until {
-                        return Err(not_done(&driven.device, "starting", &on, &e.to_string()));
+                        return Err(failed(e.to_string()));
                     }
                     std::thread::sleep(FILLING);
                 }
@@ -428,14 +429,15 @@ impl LanXiBackend {
         let failed = |why: String| not_done(master, "starting", &all, &why);
         loop {
             let from = link.shared.ring.complete();
-            output.starting(Some(from));
             let sent = Instant::now();
-            let done = if self.is_set() {
-                at(0).apply()
-            } else {
-                start(0)
-            };
-            match done {
+            let done = output.send_start(Some(from), || {
+                if self.is_set() {
+                    at(0).apply()
+                } else {
+                    start(0)
+                }
+            });
+            match done.map_err(failed)? {
                 Ok(_) => {
                     let took = sent.elapsed();
                     output.started(took).map_err(failed)?;
@@ -452,7 +454,7 @@ impl LanXiBackend {
                     return Ok(from);
                 }
                 Err(e) if not_ready(&e) && Instant::now() < until => {
-                    output.starting(None);
+                    output.not_started();
                     std::thread::sleep(FILLING);
                 }
                 Err(e) => return Err(failed(e.to_string())),
@@ -1093,9 +1095,11 @@ impl Backend for LanXiBackend {
                 o.abort();
             })?),
             // A start that failed may have started it all the same.
-            Some(o) => Some(self.start_output(&o).inspect_err(|_| {
+            Some(o) => Some(self.start_output(&o).map_err(|e| {
                 self.faulted = true;
                 o.abort();
+                // What ended it says more.
+                self.ready().err().unwrap_or(e)
             })?),
             None => None,
         };
