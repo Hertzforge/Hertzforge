@@ -160,6 +160,8 @@
 					<select id="report-run" class="field" bind:value={run} onchange={(e) => r.leave(runs.find((each) => each.name === e.currentTarget.value)?.label ?? e.currentTarget.value)} data-testid="report-run">
 						{#each runs as { name, label } (name)}<option value={name}>{label}</option>{/each}
 					</select>
+					<!-- the box cuts a long run's words before its number, which is what tells two runs apart -->
+					<p class="muted" data-testid="report-run-said">{runs.find((each) => each.name === run)?.label ?? ''}</p>
 				{/if}
 				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template, undefined, several ? run : undefined)} disabled={r.busy !== null || !app.analysis.isOpen || !template}>
 					Generate Report
