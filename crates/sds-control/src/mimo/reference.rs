@@ -1135,7 +1135,9 @@ mod tests {
     }
 
     fn root() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sds-mimo-reference-{}", std::process::id()));
+        let d = crate::temp_folder::removed_after(
+            std::env::temp_dir().join(format!("sds-mimo-reference-{}", std::process::id())),
+        );
         std::fs::create_dir_all(&d).unwrap();
         d
     }

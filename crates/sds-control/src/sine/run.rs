@@ -3037,6 +3037,15 @@ mod tests {
         _thread: std::thread::JoinHandle<()>,
     }
 
+    /// The folder of this process's runs, in the one every process of these tests shares.
+    fn data_root() -> PathBuf {
+        crate::temp_folder::removed_after(
+            std::env::temp_dir()
+                .join("sds-sine-run-tests")
+                .join(std::process::id().to_string()),
+        )
+    }
+
     fn rig(w: WireSine) -> Rig {
         let facts = crate::laws::builtin_sine_facts();
         let table = crate::table::Table::new().table;
@@ -3061,7 +3070,7 @@ mod tests {
             config: Arc::new(w),
             law: facts,
             sim_speed: 0.0,
-            capture_root: Some(std::env::temp_dir().join("sds-sine-run-tests")),
+            capture_root: Some(data_root()),
             timeout_s: 30.0,
             record: RecordOptions {
                 stream_buffer_s: 120.0,
@@ -3083,7 +3092,7 @@ mod tests {
             table: crate::table::Table::new().table,
             station: StationPlan::sim(16384.0),
             scanner: Arc::new(DriverScanner),
-            data_root: std::env::temp_dir().join("sds-sine-run-tests"),
+            data_root: data_root(),
             bind: "ws://127.0.0.1:0/".into(),
             law: Ok(Arc::new(
                 hertzforge_sine::law::servo_blend::ServoBlendFactory::new(

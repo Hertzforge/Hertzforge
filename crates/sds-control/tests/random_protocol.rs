@@ -1243,6 +1243,7 @@ async fn a_silent_connection_is_gone_after_three_heartbeats() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(expected = "the service closed the connection")]
 async fn a_wait_on_a_dropped_connection_says_it_was_dropped() {
+    support::temp_folder::panic_expected();
     let svc = Service::with_options(options(
         no_driver(),
         1.0,
