@@ -138,7 +138,7 @@ ACTIONS: dict[str, str] = {
     'stop_model': 'Stop using the model there.',
     'map_first': 'Map each measured matrix to the control points, then derive the '
                  'reference there.',
-    'map_to_component_first': 'Map each measured matrix with Map to Component, then derive the '
+    'map_to_component_first': 'Map each measured matrix to the component, then derive the '
                               'reference from the mapped ones.',
     # a map to a component (`core.component_map`)
     'map_by_another_route': 'Make the map again with another route in that band.',
