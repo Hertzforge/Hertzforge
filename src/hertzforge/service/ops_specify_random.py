@@ -1299,13 +1299,14 @@ def kept_at(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None
     return rows[:enough]
 
 
-def _binding(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None
-             ) -> shape_advice.Binding:
-    """What keeps a profile from the overshoot wanted, and what to do about that."""
+def _binding(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None,
+             most_overshoot: float = MOST_OVERSHOOT_DB) -> shape_advice.Binding:
+    """What keeps a profile from the overshoot wanted, and what to do about that; more overshoot is
+    advised up to `most_overshoot`."""
     return shape_advice.binding(limit, params['shape'], params['max_breakpoints'],
                                 params['max_overshoot_db'], _slopes(params['slopes']),
                                 MOST_BREAKPOINTS, progress, band_rule=params['band_rule'],
-                                most_overshoot=MOST_OVERSHOOT_DB)
+                                most_overshoot=most_overshoot)
 
 
 def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) -> Any:
@@ -1318,8 +1319,8 @@ def _shaped(limit: FieldLimit, params: Mapping[str, Any], progress: Any = None) 
                 raise refused(f'no profile of {count_of(most, "breakpoint")} with these slopes '
                               f'stays within '
                               f'{MOST_OVERSHOOT_DB:g} dB of the limit. '
-                              + _binding(limit, {**params, 'max_overshoot_db': MOST_OVERSHOOT_DB},
-                                         progress).words)
+                              # none holds the most a form takes, so more of it is no way out
+                              + _binding(limit, params, progress, most_overshoot=0.0).words)
             return fit
         trade = breakpoint_trade(limit, wanted, most, progress, band_rule=params['band_rule'])
         return trade.chosen or trade.rows[-1].fit

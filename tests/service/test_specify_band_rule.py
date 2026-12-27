@@ -58,8 +58,10 @@ def test_shape_profile_keeps_the_reading_it_was_fitted_by(banded, rule):  # noqa
                              band_rule=held)
     # the list ends at the count that holds the overshoot wanted
     rows = trade.rows[:trade.fewest - 1]
-    assert [row[2] for row in rows_of(table(preview, TRADE))] == [
-        f'{row.overshoot_db:.2f}' for row in rows]
+    # a row a count, one for a range of counts that are given the same profile
+    listed = [row[2] for row in rows_of(table(preview, TRADE))
+              for _count in range(int(row[0].split(' to ')[0]), int(row[0].split(' to ')[-1]) + 1)]
+    assert listed == [f'{row.overshoot_db:.2f}' for row in rows]
     spec, _ = make(banded, SHAPE, limit=limit, shape='lines', derivation='Record',
                    max_breakpoints=12, **given)
     step = last(banded)
