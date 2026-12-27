@@ -695,6 +695,39 @@ FORCES_ALONE = ('It holds for the structure and the mounting the FRFs are of, an
                 'forces where theirs were')
 
 
+#: the share of a field's motion at the gauges that a map by FRFs carries: from the higher the map is
+#: suggested, and under the lower it is not. Both are this project's own, from its simulated study, and
+#: neither decides whether a map may be used
+SHARE_HIGH, SHARE_LOW = 0.9, 0.6
+#: what is said wherever a share is given
+SHARE_IS_NOT_PROOF = ('A high share does not show that the map is right: a force it does not know makes '
+                      'motion inside its directions too')
+#: what the study found, each side of its limits
+_UNDER_LOW = ('In simulation a map with a share under 0.6 was more than 3 dB wrong at the interface in '
+              'about nine bands in ten')
+_OVER_HIGH = ('in simulation a map with a share of 0.9 or more beat a gauge used directly by 3 dB or more '
+              'over the whole band, though not in every band')
+
+
+def share_in(held: Mapping[str, Any], lines: np.ndarray, directions: np.ndarray, frequency: np.ndarray,
+             density: np.ndarray) -> tuple[float | None, str]:
+    """(how much of a field's power at the gauges lies in the directions a band's forces make there,
+    over all of `frequency`; None with why it is not judged). `density` is at the band's gauges."""
+    gauges = len(held['gauges'])
+    most = int((np.abs(directions).max(axis=1) > 0.0).sum(axis=1).max())
+    if gauges <= most or gauges < len(held['forces']):
+        need = max(most, len(held['forces'])) if gauges < len(held['forces']) else most
+        return None, (f'not judged: {count_of(gauges, "gauge")} for {need} independent forces, so '
+                      'nothing at the gauges shows what the forces cannot make. It takes more gauges '
+                      'than that')
+    power, whole = fm.inside(lines, directions, frequency, density)
+    width = np.gradient(frequency) if frequency.size > 1 else np.ones(1)
+    total = float((whole * width).sum())
+    if not total > 0.0:
+        return None, 'not judged: the field has no level there'
+    return float(np.clip((power * width).sum() / total, 0.0, 1.0)), ''
+
+
 def stated(terms: Sequence[Mapping[str, Any]], targets: Sequence[str]) -> Reached:
     """Which targets a person's stated levels give: a level those of its quantity, and a factor on
     a gauge's level the translations. No matrix, so its rows are empty."""
@@ -1163,6 +1196,28 @@ class ComponentMap:
                     f'The map from the gauges to the component, {said}, is stretched: {words}.')}))
         return out
 
+    def shares(self, frequency: Any, density: Any) -> list[dict[str, Any]]:
+        """How much of a field record's motion at the gauges each band by FRFs carries, an octave at a
+        time: `low`, `high`, `route`, `frfs`, and `share`, None with `why`. As `apply` takes its
+        arguments."""
+        from .map_check import lines_in, spans
+
+        f, s = np.asarray(frequency, dtype=float), np.asarray(density, dtype=complex)
+        band, out = self.band_of(f), []
+        for k, each in enumerate(self.bands):
+            if each['route'] not in BY_FRFS or not (band == k).any():
+                continue
+            pick = [self.inputs.index(name) for name in each['conditions']['gauges']]
+            here = band == k
+            over = spans(f[here], [each], np.zeros(int(here.sum()), dtype=int))
+            for j, span in enumerate(over):
+                at = np.flatnonzero(here)[lines_in(f[here], span, j + 1 == len(over))]
+                share, why = share_in(each['conditions'], each['lines'], each['directions'][:, pick],
+                                      f[at], s[at][:, pick][:, :, pick])
+                out.append({'low': span.low, 'high': span.high, 'route': each['route'],
+                            'frfs': each['conditions']['read'], 'share': share, 'why': why})
+        return out
+
     # ---- the project's side -------------------------------------------------
 
     def read(self, role: str) -> dict[str, str] | None:
@@ -1282,6 +1337,43 @@ class ComponentMap:
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, ComponentMap) and self.as_dict() == other.as_dict()
+
+
+def share_findings(record: str, shares: Sequence[Mapping[str, Any]]) -> list[SpecifyFinding]:
+    """What the shares of one field record (`ComponentMap.shares`) leave to know, each a look or a note:
+    where the map is incomplete, what a share that is high does not show, and where none is judged."""
+    from .map_check import runs, spans_said
+
+    out = []
+    for route, frfs in dict.fromkeys((each['route'], each['frfs']) for each in shares):
+        mine = [each for each in shares if (each['route'], each['frfs']) == (route, frfs)]
+        facts = {'route': route, 'frfs': frfs}
+        judged = [each for each in mine if each['share'] is not None]
+        for kind, here in (('field_outside_map', [x for x in judged if x['share'] < SHARE_HIGH]),
+                           ('field_share', [x for x in judged if x['share'] >= SHARE_HIGH]),
+                           ('field_share_not_judged', [x for x in mine if x['share'] is None])):
+            if not here:
+                continue
+            at = spans_said(here)
+            place = {'record_name': record, 'bands': tuple(runs(here)), 'facts': facts}
+            if kind == 'field_share_not_judged':
+                why = here[0]['why']
+                out.append(SpecifyFinding.of(
+                    kind, **place, effect=f'How much of the field the map carries is {why}.',
+                    details={'sheet': f'How much of the motion of {record} the map carries, {at}, is '
+                                      f'{why}.'}))
+                continue
+            least = min(each['share'] for each in here)
+            said = (f'{least:.2f} of the motion of {record} at the reference gauges, at the least, is '
+                    'motion the forces of the map can make')
+            more = ('. The rest is not in what is given at the component, so the map is incomplete'
+                    + (f'. {_UNDER_LOW}' if least < SHARE_LOW else '')) if kind == 'field_outside_map' \
+                else ''
+            out.append(SpecifyFinding.of(
+                kind, **place, measured=least, measure='of the field\'s motion, at the least',
+                limit=SHARE_HIGH, effect=f'{said}{more}. {SHARE_IS_NOT_PROOF}.',
+                details={'sheet': f'{at[0].upper()}{at[1:]}, {said}{more}. {SHARE_IS_NOT_PROOF}.'}))
+    return out
 
 
 def _checked(check: Mapping[str, Any]) -> dict[str, Any]:
@@ -1474,13 +1566,28 @@ def rigid_error(conditions: Mapping[str, Any]) -> str:
 
 
 class Proposed(NamedTuple):
-    """One part of a span as `suggest` gives it: the route, what it reaches, and why, in words."""
+    """One part of a span as `suggest` gives it: the route, what it reaches, and why, in words; and
+    `beside`, another route that is as good a choice there by what is known."""
 
     low: float
     high: float | None
     route: str
     why: str
     reached: Reached
+    beside: str = ''
+
+
+class ByShare(NamedTuple):
+    """The route through FRFs as `suggest` weighs it: which `route` it is, its lines from `low` to
+    `high`, the targets it `missed`, what it gives in a band, and the least share of the field records
+    named that it carries there, None with why."""
+
+    route: str
+    low: float
+    high: float
+    missed: Mapping[str, str]
+    reached: Callable[[float, float], Reached]
+    share: Callable[[float, float], tuple[float | None, str]]
 
 
 def octaves(low: float, high: float) -> list[tuple[float, float]]:
@@ -1494,13 +1601,16 @@ def octaves(low: float, high: float) -> list[tuple[float, float]]:
 
 def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direct: Reached,
             by_rigid: Reached | None, no_rigid: str, by_nearest: Reached | None, by_zone: Reached,
-            modal_at: Callable[[float, float], Reached | str], modal_top: float) -> list[Proposed]:
+            modal_at: Callable[[float, float], Reached | str], modal_top: float,
+            by_share: ByShare | None = None) -> list[Proposed]:
     """A span split between the routes, each as far up as the data supports it.
 
     A gauge at every target is taken for all of it. Otherwise the rigid body, up to the share of the
     first elastic mode it is suggested to; then mode shapes, an octave at a time, until a fit does
-    not resolve, a target is lost, or a check does not pass; and above that the nearest gauge as it
-    is, or the zone's level where no gauge can stand for every target. The last has no condition, so
+    not resolve, a target is lost, or a check does not pass; above that the map through FRFs, in each
+    octave where it carries enough of the field; and in what is left the nearest gauge as it
+    is, or the zone's level where no gauge can stand for every target. Where the share is between the
+    two limits, or not known, the last route is taken with the map `beside` it. The last has no condition, so
     no part is left empty while the region has a gauge.
 
     Parameters
@@ -1515,6 +1625,8 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
         What the modal route gives in a band, or in words why it gives nothing.
     modal_top : float
         The last mode of the shapes, 0 without any.
+    by_share : ByShare, optional
+        The route through FRFs, None without any.
     """
     if not by_direct.missed:
         return [Proposed(low, high, 'direct', 'a gauge of the region is at every target', by_direct)]
@@ -1569,8 +1681,49 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
     if at < top and len(last.missed) < len(last.matrix):
         words = ('the nearest gauge as it is' if route == 'nearest' else
                  'the highest level of the region\'s gauges, with no coherence between targets')
-        out.append(Proposed(at, high, route, f'{words}, since {"; ".join(reasons)}', last))
+        for a, b, share, why, both in _weighed(at, high, by_share, last):
+            name = 'the map through FRFs'
+            if share is not None and share >= SHARE_HIGH:
+                out.append(Proposed(a, b, by_share.route, (
+                    f'{name} carries {share:.2f} of the field\'s motion at the gauges, at the least, and '
+                    f'{_OVER_HIGH}. {SHARE_IS_NOT_PROOF}'), by_share.reached(a, b)))
+                continue
+            more = why if share is None else (
+                f'{name} carries {share:.2f} of the field\'s motion at the gauges, at the least'
+                + ('' if both else f', and {_UNDER_LOW[0].lower()}{_UNDER_LOW[1:]}'))
+            if both:
+                more += '. Neither it nor this route is preferred by what is known'
+            out.append(Proposed(a, b, route, f'{words}, since {"; ".join(filter(None, (*reasons, more)))}',
+                                last, by_share.route if both and by_share is not None else ''))
     return out
+
+
+def _weighed(low: float, high: float | None, by_share: ByShare | None, last: Reached
+             ) -> list[tuple[float, float | None, float | None, str, bool]]:
+    """(low, high, the least share, why there is none, whether the map is as good a choice there as the
+    last route by what is known) of each part of what the other routes leave, the octaves that come out
+    alike taken together."""
+    top = math.inf if high is None else high
+    if by_share is None:
+        return [(low, high, None, '', False)]
+    start, end = max(low, by_share.low), min(top, by_share.high)
+    none = 'the FRFs have no line there'
+    if lost := [each for each in by_share.missed if each not in last.missed]:
+        return [(low, high, None, f'the map through FRFs does not reach {first_few(lost)}', False)]
+    if start >= end:
+        return [(low, high, None, none, False)]
+    out: list[tuple[float, float | None, float | None, str, bool]] = []
+    was = None
+    for a, b in octaves(start, end):
+        share, why = by_share.share(a, b)
+        kind = (0 if share is None else 1 if share >= SHARE_HIGH else 2 if share >= SHARE_LOW else 3, why)
+        if kind == was:
+            before = out.pop()
+            a, share = before[0], share if share is None else min(share, before[2])
+        out.append((a, b, share, why, kind[0] in (0, 2)))
+        was = kind
+    return [*([(low, start, None, none, False)] if low < start else ()), *out,
+            *([(end, high, None, none, False)] if end < top else ())]
 
 
 def _not_supported(one: Reached, last: Reached) -> str:

@@ -137,12 +137,13 @@ TAKES: dict[str, dict[str, Taken]] = {
            for key, held in _MODES.items()},
         'allowed_db': Taken(lambda params: _modes_read(params) and bool(params['check']),
                             'no modal band is checked with a matrix'),
+        'records': Taken(lambda params: bool(params['frfs']), 'no FRFs are named'),
         'inverse': Taken(lambda params: bool(params['frfs']), 'no FRFs are named'),
         'truncation': Taken(lambda params: bool(params['frfs'])
-                            and params['inverse'] == 'truncated',
-                            'no direction is dropped by a share typed'),
-        'weight': Taken(lambda params: bool(params['frfs']) and params['inverse'] == 'tikhonov',
-                        'no Tikhonov weight was asked for')},
+                            and params['inverse'] != 'tikhonov',
+                            'no direction is dropped by a share'),
+        'weight': Taken(lambda params: bool(params['frfs']) and params['inverse'] != 'truncated',
+                        'a weak direction is dropped and takes no weight')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),
                                        'no zone level is named')},

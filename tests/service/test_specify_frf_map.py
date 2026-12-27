@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from hertzforge import Project
+from hertzforge.core import component_map as cm
 from hertzforge.core import frf_map as fm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component_map import ComponentMap
@@ -34,6 +35,10 @@ from .test_specify_mimo import (
 
 MADE = {'component': 'Box', 'region': 'Face', 'frfs': 'Lab FRFs', 'keep': True,
         'give': 'interface_points'}
+#: a force location the lab test did not drive
+ELSEWHERE = '13Y+'
+#: a lab test with two drives, both across the bar in the other direction
+TWO = ['9Z+', '34Z+']
 #: a line every 5 Hz
 FINE = np.arange(300.0, 3001.0, 5.0)
 
@@ -65,6 +70,7 @@ def held():
     done(p, 'declare_region', name='Four', channels='\n'.join(GAUGES[:4]))
     dofs = [*GAUGES, *CONTROLS]
     p.add('Lab FRFs', frfs_of(FIELD_F, frf_of(p, FIELD_F, dofs, FORCES), dofs, FORCES))
+    p.add('Two Drives', frfs_of(FIELD_F, frf_of(p, FIELD_F, dofs, TWO), dofs, TWO))
     p.add('Flight', psd_of(FIELD_F, forced(p, FIELD_F, GAUGES, FORCES, drives(6)), GAUGES))
     return p
 
@@ -309,3 +315,145 @@ def test_frfs_of_another_quantity_and_the_other_way_give_the_same_map(held):
         frf.response_dof[k] = GAUGES[0][:-1] + '-'
     two = made(held, 'Moved Map', frfs='Moved')
     np.testing.assert_allclose(one.bands[0]['matrix'], two.bands[0]['matrix'], atol=1e-9)
+
+
+# ---- the share of the field it carries ----------------------------------------------------------
+
+
+def with_one_more(p, name, power, f=FIELD_F, drove=TWO):
+    """A field forced where the lab drove and at one more point, by an independent force of `power`
+    times the others' own."""
+    n = len(drove)
+    drive = np.zeros((len(f), n + 1, n + 1), dtype=complex)
+    drive[:, :n, :n] = drives(n, f)
+    drive[:, n, n] = power * np.real(np.einsum('kii->k', drive[:, :n, :n])) / n
+    at = [*drove, ELSEWHERE]
+    p.add(name, psd_of(f, forced(p, f, GAUGES, at, drive), GAUGES))
+    return forced(p, f, CONTROLS, at, drive)
+
+
+def shares_of(p):
+    """The share of the last matrix mapped, an octave at a time, as the step holds it."""
+    return [each['share'] for each in last(p)['quality'][0]['share_of_the_field']]
+
+
+def test_a_force_the_lab_never_drove_gives_a_share_under_one_and_an_error(held):
+    """Simulated, for a lab test with two drives: with the field forced there the map gives the truth
+    and carries all of it. With a third force, of three times the others' power, it carries 0.76, 0.73
+    and 0.89 of it by octave, and is up to 24 dB off at the component, 1.2 dB in the median."""
+    made(held, frfs='Two Drives')
+    want = with_one_more(held, 'Alike', 0.0)
+    assert off_db(matrix_of(mapped(held, source='Alike'), len(CONTROLS)), want).max() < 1e-6
+    assert shares_of(held) == pytest.approx([1.0] * 3, abs=1e-9)
+    want = with_one_more(held, 'Gust', 3.0)
+    off = off_db(matrix_of(mapped(held, source='Gust'), len(CONTROLS)), want)
+    assert shares_of(held) == pytest.approx([0.76, 0.73, 0.89], abs=0.01)
+    assert off.max() == pytest.approx(24.5, abs=0.5) and np.median(off) == pytest.approx(1.2, abs=0.1)
+    # by hand: the part of the power in the columns of the FRFs to the gauges
+    s = matrix_of(held['Gust'], len(GAUGES))
+    u = np.linalg.svd(frf_of(held, FIELD_F, GAUGES, TWO), full_matrices=False)[0]
+    inside = np.real(np.einsum('kgi,kgh,khi->k', u.conj(), s.conj(), u))
+    whole = np.real(np.einsum('kgg->k', s))
+    for k, (low, high) in enumerate(cm.octaves(300.0, 3000.0)):
+        at = (low <= FIELD_F) & (FIELD_F <= high if k == 2 else FIELD_F < high)
+        width = np.gradient(FIELD_F[at])
+        assert shares_of(held)[k] == pytest.approx(
+            (inside[at] * width).sum() / (whole[at] * width).sum())
+
+
+def test_a_high_share_does_not_show_the_map_is_right(held):
+    """Simulated: six drives make nearly every motion of the bar at its gauges, so the map carries 0.97
+    of a field forced somewhere else, and is 27 dB off at a line."""
+    made(held)
+    want = with_one_more(held, 'Elsewhere', 1e4, drove=FORCES)
+    off = off_db(matrix_of(mapped(held, source='Elsewhere'), len(CONTROLS)), want)
+    assert min(shares_of(held)) > 0.95 and off.max() > 20.0
+    (one,) = [each for each in found(last(held)) if each.kind.startswith('field_')]
+    assert one.kind == 'field_share' and cm.SHARE_IS_NOT_PROOF in one.details['sheet']
+
+
+def test_a_low_share_is_a_look_and_a_high_one_a_note_that_proves_nothing(held):
+    made(held, frfs='Two Drives')
+    for name, power, kinds in (('Small', 1e-4, {'field_share'}), ('Large', 1e4, {'field_outside_map'})):
+        with_one_more(held, name, power)
+        answer = ask(held, 'map_to_component', source=name, map='Measured', **RECORD)
+        of = {each.kind: each for each in found(last(held)) if each.kind.startswith('field_')}
+        assert set(of) == kinds, shares_of(held)
+        (one,) = of.values()
+        assert one.record_name == name and not one.person_only
+        assert 'does not show that the map is right' in one.details['sheet']
+        assert 'does not show that the map is right' in answer.said
+        assert one.measured == pytest.approx(min(shares_of(held)))
+        assert one.severity == ('look' if name == 'Large' else 'note')
+        if name == 'Large':
+            assert 'the map is incomplete' in one.details['sheet'] and 'nine bands in ten' in one.effect
+
+
+def test_with_no_gauge_to_spare_the_share_is_not_judged(held):
+    made(held, region='Four')
+    mapped(held)
+    assert shares_of(held) == [None] * 3
+    (one,) = [each for each in found(last(held)) if each.kind.startswith('field_')]
+    assert one.kind == 'field_share_not_judged' and '4 gauges for 6 independent forces' in one.details['sheet']
+
+
+SPLIT = {'component': 'Box', 'region': 'Face', 'geometry': 'Bar', 'frfs': 'Two Drives',
+         'give': 'interface_points'}
+
+
+@pytest.mark.parametrize('power, routes, beside', [
+    (0.0, ['nearest', 'measured', 'nearest'], False),           # it carries all of the field
+    (1.0, ['nearest', 'measured'], True),                       # between the two limits, then over
+    (1e4, ['nearest'], False),                                  # it carries little
+])
+def test_the_split_suggested_goes_by_the_share(held, power, routes, beside):
+    with_one_more(held, 'Gust', power)
+    given = {**SPLIT, 'records': 'Gust', 'name': 'Split', 'bands': 'suggested'}
+    shown = ask(held, 'make_component_map', **given)
+    whole = made(held, 'Split', **{k: v for k, v in given.items() if k != 'name'})
+    got = [each['route'] for each in whole.bands]
+    assert list(dict.fromkeys(got)) == list(dict.fromkeys(routes))
+    assert whole.bands[0]['low'] == 0.0 and whole.bands[-1]['high'] is None
+    assert ('neither it nor this route is preferred' in shown.said.lower()) is beside
+    assert ('As good a choice here' in shown.said) is beside
+    if power > 1.0:                             # octaves of 0.56, 0.27 and 0.48, taken as one band
+        assert any('carries 0.27 of' in each['why'] for each in whole.bands)
+    held_by = [each for each in whole.made_from if each['as'] == 'record']
+    assert [each['name'] for each in held_by] == ['Gust']
+    # the map is there to be chosen, whatever its share
+    assert made(held, 'Mine', frfs='Two Drives', records='Gust').bands[0]['route'] == 'measured'
+
+
+def test_with_no_field_named_neither_is_preferred_and_the_form_says_what_to_name(held):
+    said = ask(held, 'make_component_map', **{**SPLIT, 'bands': ''}).said
+    assert 'name a field matrix' in said and 'As good a choice here' in said
+    seen = ask(held, 'make_component_map', **{**SPLIT, 'bands': '', 'frfs': 'Lab FRFs', 'records': 'Flight'}).said
+    assert cm.SHARE_IS_NOT_PROOF in seen and 'Most of the motion is carried' in seen
+
+
+def in_an_event(p, *names):
+    """The matrices as field records of one event of an environment."""
+    life = 'Service'
+    done(p, 'new_environment', name=life)
+    done(p, 'add_environment_event', environment=life, event='Cruise', kind='random',
+         duration_s=60.0, occurrences=1)
+    for name in names:
+        done(p, 'add_environment_source', environment=life, event='Cruise', source=name,
+             source_class='field')
+    return life
+
+
+def test_deriving_for_the_component_shows_the_share_of_each_record_before_and_after(held):
+    made(held, frfs='Two Drives')
+    with_one_more(held, 'Gust', 1e4)
+    life = in_an_event(held, 'Flight', 'Gust')
+    given = {'environment': life, 'map': 'Measured', 'name': 'Of the Box'}
+    for keep in (False, True, False):               # before, as it is made, and once it stands
+        said = ask(held, 'derive_for_component', **given, keep=keep)
+        assert said.kind == 'ok', said.said
+        (table,) = [each for each in said.views if each['title'].startswith('Share of the Field')]
+        of = {name: [float(row[2]) for row in table['rows'] if row[0] == name]
+              for name in ('Flight', 'Gust')}
+        assert len(of['Gust']) == 3 and max(of['Gust']) < 0.6, of
+        assert 'Field motion the map does not carry' in said.said
+        assert cm.SHARE_IS_NOT_PROOF in said.said

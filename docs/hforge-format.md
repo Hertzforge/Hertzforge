@@ -967,7 +967,7 @@ How a component's motions are reached from the gauges of a region:
 "reference_point", "inputs", "targets", "left_out", "elastic", "bands",
 "checks", "chosen", "made_with"}`. `made_from` names each object read, with `as`
 (`component`, `region`, `geometry`, `shapes`, `check` for the matrix a modal
-band was checked with, or `frfs`), `name` and `sha256`. `inputs` are the channels read, in
+band was checked with, `frfs`, or `record` for a field matrix its split was suggested by), `name` and `sha256`. `inputs` are the channels read, in
 the order of a matrix's columns, and `targets` what is given, in the order of
 its rows: where `kind` is `interface`, motions of
 `X`, `Y`, `Z`, `RX`, `RY` and `RZ` about `reference_point` (meters), and where

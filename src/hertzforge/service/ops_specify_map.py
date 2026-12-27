@@ -26,7 +26,7 @@ from hertzforge.core.brought_in import refuse_waiting
 from hertzforge.core.canonical import text
 from hertzforge.core.component import Component, place_of
 from hertzforge.core.environment import content_hash, marks_of
-from hertzforge.core.specify_findings import first_few
+from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import Needs, count_of
 from hertzforge.units import si_factor
 
@@ -82,6 +82,8 @@ TRUNCATION = Param('truncation', 'Drop a direction under this share of the line\
                    default=fm.TRUNCATION, min=1e-9, max=1.0)
 WEIGHT = Param('weight', 'Tikhonov weight of a band by FRFs, a share of the line\'s largest squared',
                'number', default=fm.WEIGHT, min=1e-15, max=1.0)
+RECORDS = Param('records', 'Field matrices to hold a band by FRFs against, for the share of their motion '
+                'it carries (one to a line)', 'string', default='', multiline=True)
 BASIS = Param('basis', 'Basis of each stated level, one to a line', 'string', default='',
               multiline=True, required_when='a band is stated')
 KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
@@ -639,6 +641,65 @@ def _sensed(channels: Sequence[str]) -> list[str]:
     return [each for each in channels if not mimo._is_rotation(each)]
 
 
+class _Record(NamedTuple):
+    """A field matrix as the share of it is asked: its lines, and its density at the gauges, SI."""
+
+    name: str
+    f: np.ndarray
+    s: np.ndarray
+
+
+def _records(project: Any, params: Mapping[str, Any], frfs: _Frfs) -> tuple[list[_Record], list[str]]:
+    """(the field matrices named, or the one a modal band is checked with, at the gauges the FRFs reach;
+    what is said of one that cannot be read there)."""
+    from .ops_specify_map_check import _read
+
+    names = mimo._named_once(mimo._lines(params['records']))
+    if frfs.at is None:
+        return [], []
+    out, said = [], []
+    for name in names or ([params['check']] if params['check'] else []):
+        field = _read(project, name, 'records')
+        missing = [each for each in frfs.at.gauges if each not in field.dofs]
+        if missing:
+            said.append(f'{name} does not have {first_few(missing)}, so the share of it is not judged')
+            continue
+        out.append(_Record(name, field.f, field.at(frfs.at.gauges)))
+    return out, said
+
+
+def _share_between(one: cm.Reached, records: Sequence[_Record], low: float, high: float
+                   ) -> list[tuple[str, float | None, str]]:
+    """(field record, the share of it a band by FRFs carries from `low` to `high`, None with why)."""
+    out = []
+    for each in records:
+        here = (each.f >= low) & (each.f <= high) & fm.within(one.beside['lines'], each.f)
+        out.append((each.name, *(cm.share_in(one.conditions, one.beside['lines'], one.beside['directions'],
+                                             each.f[here], each.s[here]) if here.any() else
+                                 (None, 'not judged: it has no line there'))))
+    return out
+
+
+def _by_share(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str],
+              records: Sequence[_Record]) -> cm.ByShare | None:
+    """The route through FRFs as a suggestion weighs it, by the record it carries least of."""
+    if frfs.at is None:
+        return None
+    whole = _by_frfs(params, frfs, targets, *frfs.span)
+
+    def share(low: float, high: float) -> tuple[float | None, str]:
+        if not records:
+            return None, ('how much of the field the map through FRFs carries is not known: name a field '
+                          'matrix')
+        held = _share_between(whole, records, low, high)
+        judged = [each[1] for each in held if each[1] is not None]
+        return (min(judged), '') if judged else (None, ('the share of the field the map through FRFs '
+                                                 f'carries is {held[0][2]}'))
+
+    return cm.ByShare(frfs.route, *frfs.span, whole.missed,
+                      lambda low, high: _by_frfs(params, frfs, targets, low, high), share)
+
+
 # ---- what is suggested --------------------------------------------------------------------------
 
 
@@ -699,14 +760,15 @@ def _gaps(asked: Sequence[Mapping[str, Any]], typed: Sequence[Mapping[str, Any]]
 
 
 def _suggested(params: Mapping[str, Any], layout: _Layout, modal: _Modal,
-               elastic: cm.Elastic | None, spans: Sequence[tuple[float, float | None]]
-               ) -> list[cm.Proposed]:
+               elastic: cm.Elastic | None, spans: Sequence[tuple[float, float | None]],
+               by_share: cm.ByShare | None = None) -> list[cm.Proposed]:
     """The package's own split of each span (`core.component_map.suggest`)."""
     top = 0.0 if modal.shapes is None else float(modal.shapes.modes.max())
     return [each for low, high in spans for each in cm.suggest(
         low, high, elastic=elastic, by_direct=layout.by_direct, by_rigid=layout.by_rigid,
         no_rigid=layout.no_rigid, by_nearest=layout.by_nearest, by_zone=layout.by_zone,
-        modal_at=lambda a, b: _modal_at(params, modal, layout.targets, a, b), modal_top=top)]
+        modal_at=lambda a, b: _modal_at(params, modal, layout.targets, a, b), modal_top=top,
+        by_share=by_share)]
 
 
 def _suggestion_table(suggested: Sequence[cm.Proposed]) -> dict:
@@ -718,6 +780,11 @@ def _suggestion_table(suggested: Sequence[cm.Proposed]) -> dict:
             f'{each.low:.6g}-{"" if each.high is None else format(each.high, ".6g")}: ')
         rows.append([span[0].upper() + span[1:], cm.ROUTES[each.route],
                      each.why[0].upper() + each.why[1:], typed + each.route])
+        if each.beside:
+            top = '' if each.high is None else format(each.high, '.6g')
+            rows.append([rows[-1][0], cm.ROUTES[each.beside], ('As good a choice here as the row above, '
+                         f'which "suggested" takes. {cm.SHARE_IS_NOT_PROOF}'),
+                         f'{each.low:.6g}-{top}: {each.beside}'])
     return v.table('Suggested', ('Band', 'Route', 'Why', 'As Typed'), rows)
 
 
@@ -769,7 +836,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     who = _who_chose(params, ('component', 'region', 'geometry', 'give', 'bands', 'first_mode',
                               'shapes', 'shapes_of', 'rule', 'nearest', 'factor', 'regularize',
                               'check', 'allowed_db', 'frfs', 'inverse', 'truncation', 'weight',
-                              'basis'))
+                              'records', 'basis'))
     held = []
     for each, one in zip(bands, reached, strict=True):
         # one suggested is the package's choice, whoever asked for the suggestion
@@ -794,7 +861,11 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         'interface' if params['give'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
         made_from=[{'as': role, 'name': params[role], 'sha256': content_hash(project[params[role]])}
-                   for role in roles if params[role]],
+                   for role in roles if params[role]]
+        # a field matrix the split was suggested by is part of what the map rests on
+        + [{'as': 'record', 'name': name, 'sha256': content_hash(project[name])}
+           for name in mimo._lines(params['records'])
+           if frfs.at is not None and any('reached' in each for each in bands)],
         reference_point=(layout.point or modal.point or frfs.point)
         if 'rigid' in used or params['give'] == 'interface' else None,
         left_out=left, elastic=elastic, chosen=who,
@@ -831,6 +902,41 @@ def _route_table(layout: _Layout, elastic: cm.Elastic | None, by_modal: Sequence
         rows.append([cm.ROUTES[each.route], runs, ', '.join(each.reaches), each.holds, each.error])
     return v.table('Routes', ('Route', 'Can Run', 'What It Reaches', 'Band It Holds Over',
                               'What Is Known of Its Error'), rows)
+
+
+#: the heading of the shares, which says what they do not show
+_SHARES = 'Share of the Field\'s Motion at the Gauges That the Map Carries'
+
+
+def _share_table(shares: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict]:
+    """The share of each field record, an octave at a time; none where no band is by FRFs."""
+    rows = []
+    for name, held in shares.items():
+        for each in held:
+            share, why = each['share'], each['why']
+            words = why[0].upper() + why[1:] if share is None else (
+                'The map is incomplete. In simulation such a band was mostly wrong' if share < cm.SHARE_LOW
+                else 'The map is incomplete' if share < cm.SHARE_HIGH else
+                'Most of the motion is carried, which does not show that the map is right')
+            rows.append([name, cm.span_said(each['low'], each['high']),
+                         '' if share is None else f'{share:.2f}', words])
+    return [v.table(_SHARES, ('Field Record', 'Band', 'Share', 'What It Says'), rows)] if rows else []
+
+
+def _shares_shown(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str],
+                  records: Sequence[_Record]) -> list[dict]:
+    """The share of each field matrix named over all the lines of the FRFs, before a map is made."""
+    if frfs.at is None or not records:
+        return []
+    one = _by_frfs(params, frfs, targets, *frfs.span)
+    held = {}
+    for each in records:
+        low, high = max(frfs.span[0], each.f[0]), min(frfs.span[1], each.f[-1])
+        held[each.name] = [
+            {'low': a, 'high': b, 'share': share, 'why': why} for a, b in cm.octaves(low, high)
+            for _name, share, why in _share_between(one, [each], a, b)] if low < high else [
+            {'low': low, 'high': low, 'share': None, 'why': 'not judged: it has no line of the FRFs'}]
+    return _share_table(held)
 
 
 def _band_table(made: cm.ComponentMap) -> dict:
@@ -901,8 +1007,11 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             if params['keep']:
                 raise
             held_to, off = [], [error]
+        records, unread = _records(project, params, frfs)
         suggested = _suggested(params, layout, modal, elastic, _gaps(
-            asked if typed_bands else [{'low': 0.0, 'high': None}], bands))
+            asked if typed_bands else [{'low': 0.0, 'high': None}], bands),
+            _by_share(params, frfs, layout.targets, records))
+        shares = _shares_shown(params, frfs, layout.targets, records)
         if asked:
             bands = sorted([*bands, *({
                 'low': each.low, 'high': each.high, 'route': each.route, 'stated': [],
@@ -916,24 +1025,24 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                 for each, one in zip(bands, by_modal, strict=True) if one is not None],
             layout.targets), _frf_rows_shown(params, frfs, layout.targets))
         notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ()),
-                 *frfs.notes, *held_to]
+                 *frfs.notes, *unread, *held_to]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '
                             '"20-60: rigid", or "suggested" for the split suggested', 'bands')
-            return [table, _suggestion_table(suggested),
+            return [table, *shares, _suggestion_table(suggested),
                     *([v.reading('Notes', v.notes(notes, 'warn'))] if notes else ())]
         _with_basis(bands, params['basis'])
         if unmade and not params['keep']:
             # shown, so that the form says what to change before the map is asked for
-            return [table, v.reading('Not made yet', v.notes([*map(str, unmade), *notes], 'warn'))]
+            return [table, *shares, v.reading('Not made yet', v.notes([*map(str, unmade), *notes], 'warn'))]
         made = _made(project, params, layout, bands, elastic, modal, by_modal, frfs)
         name = text(params['name']).strip() or f'{params["component"]} from {params["region"]}'
     rows = [*v.notes(notes, 'warn')]
     if params['keep']:
         name = project.add(name, made)
         rows.insert(0, v.row('Added', name, None, 'info'))
-    return [table, *([_suggestion_table(suggested)] if asked else ()), _band_table(made),
+    return [table, *shares, *([_suggestion_table(suggested)] if asked else ()), _band_table(made),
             v.reading(name, [*rows, *_map_rows(made)])]
 
 
@@ -976,6 +1085,8 @@ class _Mapped(NamedTuple):
     checked: str
     routes: dict[str, Any]
     notes: list[str]
+    shares: list[dict[str, Any]]
+    findings: list[SpecifyFinding]
 
 
 def _refuse_not_a_matrix(project: Any, name: str) -> None:
@@ -998,10 +1109,12 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
         raise Needs(f'{name} does not have {first_few(missing)}, which {map_name} reads', 'source')
     f, matrix = mimo._filled(f, matrix, band_ends.ends_of(project, name).band)
     at = [dofs.index(each) for each in held.inputs]
-    out = held.apply(f, matrix[:, at][:, :, at] * si_factor(mimo.UNITS['acceleration']) ** 2)
+    density = matrix[:, at][:, :, at] * si_factor(mimo.UNITS['acceleration']) ** 2
+    out = held.apply(f, density)
     if out.frequency.size < 2:
         raise Needs(f'{map_name} holds {count_of(out.frequency.size, "line")} of {name}: its bands '
                     f'are {", ".join(cm.span_said(x["low"], x["high"]) for x in held.bands)}', 'map')
+    shares = held.shares(f, density)
     first, top = float(out.frequency[0]), float(out.frequency[-1])
     here = [each for k, each in enumerate(held.bands) if (out.band == k).any()]
     reached, checked = held.reached(top, first), '; '.join(filter(None, (
@@ -1038,7 +1151,7 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
                else {}),
             **({'suggested': each['why']} if each['why'] else {}),
             **({'past_the_band_suggested': held.past(each, top)} if held.past(each, top) else {})}
-        for each in here}, notes)
+        for each in here}, notes, shares, cm.share_findings(name, shares))
 
 
 def _changed(project: Any, held: cm.ComponentMap, map_name: str) -> list[str]:
@@ -1088,10 +1201,12 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
             step.produced.append(added[-1])
             step.of[added[-1]] = [each.name, map_name]
             mimo._quality(step, [*([*shared, *rests] if not k else []),
-                                 *(x for x in findings if x.record_name == each.name)],
+                                 *(x for x in findings if x.record_name == each.name),
+                                 *each.findings],
                           list(dict.fromkeys([*since, *each.notes])), each.name,
                           route_of_each_band=each.routes,
-                          **({'left_out_check': each.checked} if each.checked else {}))
+                          **({'left_out_check': each.checked} if each.checked else {}),
+                          **({'share_of_the_field': each.shares} if each.shares else {}))
         if len(names) == 1:
             step.of.clear()                     # all that was read
         reached = list(dict.fromkeys(each.reached for each in mapped if each.reached))
@@ -1114,7 +1229,9 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
     notes = [*since, *(note if len(mapped) == 1 or each.name in note else f'{each.name}: {note}'
                        for each in mapped for note in each.notes)]
     return [v.reading(title, rows), _band_table(held),
-            *mimo._said([*shared, *findings, *rests], notes), *plots]
+            *_share_table({each.name: each.shares for each in mapped}),
+            *mimo._said([*shared, *findings, *rests, *(x for each in mapped for x in each.findings)],
+                        notes), *plots]
 
 
 OPERATIONS = all_whole((
@@ -1133,11 +1250,11 @@ OPERATIONS = all_whole((
                 'that nobody has checked; both are from studies in simulation. A band past that is '
                 'made all the same, and the map says how far past. A modal band is the matrix Map '
                 'Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of '
-                'the event to check it by leaving each point of gauges out. It is a prediction '
-                'either way.',
+                'the event to check it by leaving each point of gauges out. Name field matrices to '
+                'see how much of their motion a band by FRFs carries. It is a prediction either way.',
         params=(NAME, COMPONENT, REGION, GEOMETRY, TARGET, BANDS, FIRST_MODE, SHAPES, SHAPES_OF, RULE,
                 mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, FRFS, INVERSE, TRUNCATION,
-                WEIGHT, BASIS, KEEP),
+                WEIGHT, RECORDS, BASIS, KEEP),
         outputs=('table', 'reading'), run=make_component_map, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(

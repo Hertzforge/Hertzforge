@@ -11,7 +11,7 @@ changed is mapped again in its place, and what a person did there is left and sa
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from hertzforge.core import component_environment as ce
@@ -38,7 +38,7 @@ from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_environment import _a_persons_to_change, _edited, _events, run_operation
-from .ops_specify_map import APPLY, MAP, _map_one, made_again
+from .ops_specify_map import APPLY, MAP, _map_one, _share_table, made_again
 from .ops_specify_redo import bring_up_to_date, out_of_date
 from .protocol import ProtocolError, core_refusals, of_param, refused
 from .redo import doing_again
@@ -75,6 +75,9 @@ class _Line:
     why: str = ''
     #: the mapped source there is, by name
     product: str = ''
+    #: how much of the record the map carries, and what that and the rest of its mapping leave to know
+    shares: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[Any] = field(default_factory=list)
 
 
 # ---- what there is ------------------------------------------------------------------------------
@@ -191,6 +194,7 @@ def _line(project: Any, held: cm.ComponentMap, system: str, by: str, own: str, e
         if (step.read('source'), step.read('map')) == (
                 (line.matrix, content_hash(project[line.matrix])), (by, held_hash(project, by))):
             line.done = STANDS
+            _as_mapped(step, line)
             return line
         if step.record.frozen:
             line.done, line.why = LEFT, (
@@ -201,7 +205,9 @@ def _line(project: Any, held: cm.ComponentMap, system: str, by: str, own: str, e
         line.done = AGAIN if mine else NEW
         if tried:
             try:
-                line.route = _map_one(project, held, by, line.matrix).reached or _DIRECT
+                one = _map_one(project, held, by, line.matrix)
+                line.route = one.reached or _DIRECT
+                line.shares, line.findings = one.shares, one.findings
             except (ValueError, ProtocolError) as error:
                 line.why = str(error)
     if line.done in (NEW, AGAIN) and not line.why and there:
@@ -475,6 +481,14 @@ def _later(project: Any, own: str) -> list[str]:
     return out
 
 
+def _as_mapped(step: ce.MappedBy, line: _Line) -> None:
+    """What the step that mapped a record that stands holds of it."""
+    held = next((each for each in step.record.steps[step.step]['quality']
+                 if each.get('record') == line.matrix), {})
+    line.shares = list(held.get('share_of_the_field') or ())
+    line.findings = cm.share_findings(line.matrix, line.shares)
+
+
 # ---- how it is shown ----------------------------------------------------------------------------
 
 
@@ -483,6 +497,17 @@ def _table(lines: Sequence[_Line]) -> dict:
                                'Why, or What to Do'),
                    [[each.event, each.record, each.done, each.matrix, each.route, each.why]
                     for each in lines])
+
+
+def _of_records(lines: Sequence[_Line]) -> list[dict]:
+    """How much of each record the map carries, once for a matrix in several events."""
+    return _share_table({each.matrix: each.shares for each in lines if each.shares})
+
+
+def _known(lines: Sequence[_Line]) -> list[Any]:
+    """What the mapping of each record leaves to know, once for a matrix in several events."""
+    return [found for each in {line.matrix: line for line in lines if line.findings}.values()
+            for found in each.findings]
 
 
 def _counts(lines: Sequence[_Line]) -> list[dict]:
@@ -534,8 +559,9 @@ def _shown(project: Any, system: str, by: str, own: str, name: str) -> list[dict
     return [v.reading(own or name, [
         v.row('Brings up to date' if own else 'Would make', own or name, None, 'info'),
         *_heading(project, system, by), *_counts(lines), *_empty(project, system, lines),
-        *v.notes(first, 'warn')]), _table(lines),
-        v.table('Events', ('Event', 'Kind', 'Duration [s]', 'Occurrences'), kinds)]
+        *v.notes(first, 'warn')]), _table(lines), *_of_records(lines),
+        v.table('Events', ('Event', 'Kind', 'Duration [s]', 'Occurrences'), kinds),
+        *mimo._said(_known(lines), [])]
 
 
 def _none(lines: Sequence[_Line], system: str) -> None:
@@ -598,8 +624,8 @@ def derive_for_component(project: Any, params: dict[str, Any]) -> list[dict]:
         *_heading(project, system, by), *_counts(lines), *_empty(project, system, lines),
         *(v.row('Changed', each, None, 'info') for each in done),
         *(v.row('Left', each, None, 'warn') for each in left)])
-    return [rests_on, _table(lines), _events(project, own),
-            *mimo._said(project[by].findings(by), [])]
+    return [rests_on, _table(lines), *_of_records(lines), _events(project, own),
+            *mimo._said([*project[by].findings(by), *_known(lines)], [])]
 
 
 OPERATIONS = all_whole((

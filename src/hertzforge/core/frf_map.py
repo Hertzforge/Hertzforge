@@ -21,6 +21,11 @@ an unwrapped phase follow badly: on a simulated bar that way was 22 dB wrong at 
 was 1.2 dB. The error goes with the square of the spacing over the width of a resonance. Nothing is given past the
 first or the last line.
 
+**The share of a field the map carries** (`inside`) is the part of the gauges' power that lies in the
+directions its forces can make there. A field forced where the map's forces were not has motion outside
+them, which the map drops. The part inside may be made by those other forces too, and is then given to the
+wrong ones: a high share does not show that the map is right.
+
 In the package's convention a cross-spectral density is conj(X_a)·X_b.
 """
 
@@ -112,6 +117,21 @@ def _carried(matrix: np.ndarray, u: np.ndarray, sigma: np.ndarray, held: tuple[s
                    float(truncation if held[0] == 'truncated' else weight), held[1])
 
 
+def inside(lines: np.ndarray, directions: np.ndarray, frequency: np.ndarray, density: np.ndarray
+           ) -> tuple[np.ndarray, np.ndarray]:
+    """(the power of a matrix at the gauges that lies in the directions a map's forces make, all of its
+    power), at each of `frequency`, within `lines`. Between two lines of the map each of the two is
+    asked, and they count by how near they are."""
+    f = np.asarray(frequency, dtype=float)
+    if not within(lines, f).all():
+        raise ValueError('a map is not read past the lines it holds')
+    k, part = _between(lines, f)
+    # the motion itself has the conjugate of the density as this package holds it
+    low, high = (np.real(np.einsum('kgi,kgh,khi->k', np.conj(directions[at]), np.conj(density),
+                                   directions[at])) for at in (k, np.minimum(k + 1, len(lines) - 1)))
+    return low * (1.0 - part) + high * part, np.real(np.einsum('kgg->k', density))
+
+
 # ---- between the lines --------------------------------------------------------------------------
 
 
@@ -126,9 +146,16 @@ def between_lines(lines: np.ndarray, held: np.ndarray, frequency: np.ndarray) ->
     f = np.asarray(frequency, dtype=float)
     if not within(lines, f).all():
         raise ValueError('a map is not read past the lines it holds')
-    k = np.clip(np.searchsorted(lines, f, side='right') - 1, 0, max(len(lines) - 2, 0))
     if len(lines) == 1:
         return np.repeat(held, f.size, axis=0)
-    part = np.clip((f - lines[k]) / (lines[k + 1] - lines[k]), 0.0, 1.0)
+    k, part = _between(lines, f)
     part = part.reshape(-1, *([1] * (held.ndim - 1)))
     return held[k] * (1.0 - part) + held[k + 1] * part
+
+
+def _between(lines: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(the line under each of `f`, how far it is from there to the next, from 0 to 1)."""
+    if len(lines) == 1:
+        return np.zeros(f.size, dtype=int), np.zeros(f.size)
+    k = np.clip(np.searchsorted(lines, f, side='right') - 1, 0, len(lines) - 2)
+    return k, np.clip((f - lines[k]) / (lines[k + 1] - lines[k]), 0.0, 1.0)

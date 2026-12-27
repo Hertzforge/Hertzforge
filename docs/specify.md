@@ -1397,7 +1397,8 @@ says why, so that a matrix is whole at every line.
 **The split suggested** is the rigid body as far up as it is suggested, then mode shapes an octave at a time,
 and above them the nearest gauge as it is, or the zone's level where no gauge can stand for a target. Mode shapes
 stop at the last mode, where a fit does not resolve, where they lose a target, and, with a matrix of the event
-to check them with, where leaving a gauge out does not pass. No part of the span is left empty. `suggested` on a
+to check them with, where leaving a gauge out does not pass. FRFs, where they are named, go on from there by the share of the
+field they carry. No part of the span is left empty. `suggested` on a
 line of its own, beside bands typed, fills only what they leave. A band typed is never changed, and the map
 records which bands were suggested and why. A map split by a check records that check, so it is no longer an
 independent one.
@@ -1449,6 +1450,23 @@ the forces apart. A band short of that is made where a number can be given, and 
   and the imaginary parts each along a straight line, and never past them: a band next to it goes on from there, unless
   it is a stated one, and otherwise those lines are left out and named.
 
+**The share of the field a map by FRFs carries** is how much of a field matrix's motion at the gauges its forces
+can make there, by power, an octave at a time. Name field matrices under **Field matrices to hold a band by FRFs
+against** to see it before the map is made; Map to Component and Derive for a Component give it for every record. It is
+judged only where there are more gauges than independent forces, and the answer says where it is not.
+
+| Share | What Is Said | What Is Suggested |
+|---|---|---|
+| 0.9 or more | Most of the motion is carried | The map |
+| 0.6 to 0.9 | The map is incomplete | The map and the nearest gauge are both shown, and neither is preferred. `suggested` takes the nearest gauge or the zone's level |
+| Under 0.6 | The map is incomplete, and such a map was mostly wrong in simulation | The nearest gauge, or the zone's level. The map can still be typed |
+
+Both limits are this project's own, from its simulated study. There, under a share of 0.6 the map was more
+than 3 dB wrong at the interface in about nine bands in ten. At 0.9 or more it beat a gauge used directly by 3 dB or
+more over the whole band, though not in every band. **A high share does not show that the map is right:** a force the
+map does not know makes motion inside its directions too. On a simulated bar a map from six drives carried 0.97 of a field
+forced somewhere else, and was 27 dB off at a line.
+
 Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes, FRFs or a stated level
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
@@ -1497,6 +1515,9 @@ step of Map to Component, and nothing in this table blocks:
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
 | Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
+| Field motion the map does not carry | A look: the share of a record that is under 0.9, by band | Another route in that band, or use it as it is |
+| Share of the field the map carries | A note: a share of 0.9 or more, and what it does not show | Nothing |
+| Share of the field is not judged | A note: no more gauges than forces | More gauges |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 
 ### A Component's Own Environment
