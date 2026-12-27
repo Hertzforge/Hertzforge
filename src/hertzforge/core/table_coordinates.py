@@ -759,9 +759,11 @@ class TableReference:
             assumptions=[*assumptions, *self.assumptions()], created_unix_secs=created_unix_secs)
         said = {'content_hash': digest, **self.as_dict()}
         path = os.path.join(os.fspath(folder), GEOMETRY_FILE)
+        from ..io.atomic import once_free
+
         with open(path + '.partial', 'w', encoding='utf-8') as f:
             json.dump(said, f, indent=2)
-        os.replace(path + '.partial', path)
+        once_free(os.replace, path + '.partial', path)
         return digest
 
 

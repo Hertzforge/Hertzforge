@@ -111,7 +111,7 @@ class Aside:
         part = f'{self._line()}.part'
         with open(part, 'w', encoding='utf-8') as out:
             json.dump(dict(line), out)
-        os.replace(part, self._line())
+        atomic.once_free(os.replace, part, self._line())
 
     def write(self, project: Any) -> None:
         """Write the copy as the project is now, for whoever works on it (`acting`). What the disk
@@ -178,7 +178,7 @@ def _held() -> list[dict[str, Any]]:
             continue
         ident = name.removesuffix('.json')
         try:
-            with open(os.path.join(_folder(), name), encoding='utf-8') as held:
+            with atomic.once_free(open, os.path.join(_folder(), name), encoding='utf-8') as held:
                 line = json.load(held)
             copy, file = str(line['copy']), str(line['file'])
             when = os.path.getmtime(copy)
