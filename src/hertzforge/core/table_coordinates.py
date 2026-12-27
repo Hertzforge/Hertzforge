@@ -754,6 +754,8 @@ class TableReference:
         enforced. `assumptions` are said in the
         reference's provenance before those of the coordinates. Returns the
         content hash."""
+        from ..io.atomic import once_free
+
         digest = self.reference.write(
             folder, df_hz=df_hz, lines=lines, unit=self.geometry.sensor_unit or 'not declared',
             assumptions=[*assumptions, *self.assumptions()], created_unix_secs=created_unix_secs)
@@ -761,7 +763,7 @@ class TableReference:
         path = os.path.join(os.fspath(folder), GEOMETRY_FILE)
         with open(path + '.partial', 'w', encoding='utf-8') as f:
             json.dump(said, f, indent=2)
-        os.replace(path + '.partial', path)
+        once_free(os.replace, path + '.partial', path)
         return digest
 
 

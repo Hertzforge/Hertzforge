@@ -40,6 +40,7 @@ from collections import OrderedDict
 from typing import Any
 
 from . import classic_netcdf
+from .atomic import once_free
 from .refusals import DamagedFile
 
 #: seconds without a sign of progress that mean a file has no end
@@ -188,10 +189,14 @@ def _answer(worker: _Worker, base: str, job: str, args: tuple, stalled: float) -
 def check(path: str | os.PathLike, netcdf: bool = False) -> None:
     """DamagedFile where reading an HDF5 or netCDF file would end or hang
     the process that reads it. Any other file, and one that is not there,
-    returns at once: what is wrong with it is its reader's to say."""
+    returns at once: what is wrong with it is its reader's to say. One the
+    system refuses is a PermissionError, since its reader may be let in a
+    moment later and would read a file nobody checked."""
     path = os.path.abspath(os.path.expanduser(str(path)))
+    if os.path.isdir(path):                            # which Windows refuses to open as a file
+        return
     try:
-        with open(path, 'rb') as f:
+        with once_free(open, path, 'rb') as f:
             head = f.read(8)
             held = os.fstat(f.fileno())
             # a MATLAB 7.3 file has its own header before the HDF5 one, which
@@ -204,6 +209,8 @@ def check(path: str | os.PathLike, netcdf: bool = False) -> None:
                         return
                     f.seek(at)
                     head = f.read(8)
+    except PermissionError:
+        raise
     except OSError:
         return
     if head[:3] == b'CDF':
@@ -244,7 +251,7 @@ def open_hdf5(path: str | os.PathLike) -> Any:
     import h5py
 
     check(path)
-    return h5py.File(path, 'r')
+    return once_free(h5py.File, path, 'r')
 
 
 def open_netcdf(path: str | os.PathLike) -> Any:

@@ -6,9 +6,11 @@ from __future__ import annotations
 import os
 
 import pytest
+from test_atomic_saves import refusing
 
 from hertzforge import Project
 from hertzforge.core.brought_in import waits
+from hertzforge.io import atomic
 from hertzforge.service import station_saves
 
 from .specify_clients import Client
@@ -157,3 +159,57 @@ def test_a_save_the_station_could_not_record_says_so(data):
     (data / 'station').write_text('a file in the way')
     answer = Client(signed()).ask('project.save', path=str(data / 'a.hforge'))
     assert answer.ok and 'could not record that a person saved it' in answer.said
+
+
+def test_a_record_another_program_has_for_a_moment_is_written_and_read(data, monkeypatch):
+    """Each rename of a record and each read of one, refused as Windows refuses it."""
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    records = str(data / 'station')
+
+    def of_records(path, *_):
+        return str(path).startswith(records)
+
+    with monkeypatch.context() as patch:
+        # the first record, and then one that a folder stands in the way of
+        for k in range(2):
+            patch.setattr(os, 'replace', refusing(os.replace, 2, of_records))
+            patch.setattr(os, 'rename', refusing(os.rename, 2, of_records))
+            path = saved(signed(), data / 'a.hforge')
+            (record,) = (data / 'station' / 'saves').glob('*.json')
+            assert record.is_file() and station_saves.last(str(path)) is not None
+            if not k:
+                record.unlink()
+                record.mkdir()
+    for call in ('lstat', 'stat'):
+        with monkeypatch.context() as patch:
+            patch.setattr(os, call, refusing(getattr(os, call), 1, lambda each, *_: str(each) in (
+                str(path), str(record))))
+            assert stands(opened(path)[0]), call
+    for of in (lambda each, *_: str(each) == str(path), of_records):
+        with monkeypatch.context() as patch:
+            patch.setattr(station_saves, 'open', refusing(open, 2, of), raising=False)
+            assert stands(opened(path)[0])
+
+
+def test_what_cannot_be_read_confirms_nothing(data, monkeypatch):
+    path = saved(signed(), data / 'a.hforge')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 0.0)
+    for name in (str(path), str(data / 'station')):
+        with monkeypatch.context() as patch:
+            patch.setattr(station_saves, 'open', refusing(
+                open, 10**6, lambda each, *_, name=name: str(each).startswith(name)),
+                raising=False)
+            client, answer = opened(path)
+            assert not stands(client) and WAITING in answer.said, name
+
+
+def test_a_record_the_system_does_not_show_is_not_moved_aside(data, monkeypatch):
+    path = saved(signed(), data / 'a.hforge')
+    (record,) = (data / 'station' / 'saves').iterdir()
+    person, _answer = opened(path, agent=None)
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 0.0)
+    monkeypatch.setattr(station_saves, 'once_free', refusing(
+        atomic.once_free, 10**6, lambda call, *_: call is os.lstat))
+    answer = person.ask('project.save', path=str(path))
+    assert answer.ok and 'could not record that a person saved it' in answer.said, answer.said
+    assert [each.name for each in record.parent.iterdir()] == [record.name]
