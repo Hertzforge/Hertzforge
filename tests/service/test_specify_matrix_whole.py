@@ -61,7 +61,7 @@ READS = {
     'tailor_controls', 'tailor_feasibility', 'tailor_response', 'tailor_levels',
     'add_series_test', 'check_series_envelope', 'write_reference_folder', 'preview_lab_test',
     'expand_field', 'map_to_component', 'derive_reference_matrix', 'derive_limit_rebuild', 'reference_from_levels',
-    'response_limits',
+    'response_limits', 'take_axis',
     'derive_table_reference', 'tailor_specification', 'compare_revisions'}
 
 

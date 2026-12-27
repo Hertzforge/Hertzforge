@@ -373,6 +373,14 @@ def _map() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _at_component() -> tuple[Project, dict]:
+    project, names = state('map')
+    done(project, 'derive_for_component', environment='Life', map='Map', keep=True)
+    (source,) = project['Box in Life'].event('Cruise')['sources']
+    return project, {**names, 'mapped': source['object']}
+
+
+@functools.cache
 def _component() -> tuple[Project, dict]:
     project, names = state('random')
     done(project, 'declare_component', name='Box', interface_points='Foot: 0, 0, 0 m')
@@ -380,7 +388,7 @@ def _component() -> tuple[Project, dict]:
 
 
 STATES = {
-    'component': _component, 'map': _map, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'at component': _at_component, 'map': _map, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -420,6 +428,8 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
     'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
     'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
+    'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
+    'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),
     'edit_environment_event': ('random', {'environment': 'Life', 'event': 'Cruise',

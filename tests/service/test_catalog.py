@@ -52,6 +52,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.make_component_map',
          # a component's own environment, after what can be mapped and what cannot
          'project.derive_for_component',
+         # one environment an axis, after what a single axis leaves out
+         'project.derive_single_axis',
          # mission and damage
          'project.life_damage', 'project.damage_test', 'project.compress_test',
          'project.damage_test_margin',

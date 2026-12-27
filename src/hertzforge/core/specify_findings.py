@@ -206,6 +206,9 @@ SEVERITY_OF: dict[str, str] = {
     'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
     'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
     'rests_on_level_alone': 'note', 'routes_disagree': 'look',
+    # one axis of an interface: descriptions, and never a test
+    'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
+    'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -475,6 +478,14 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                              ('add_gauges', 'map_by_another_route'), False),
     'modal_band_not_checked': ('Modal band did not pass a check', 'keep',
                                ('add_gauges', 'map_by_another_route'), False),
+    # one axis of a component's interface (`core.single_axis`), each with its `details['sheet']`:
+    # what is left out is described, and no amount of it is said to be small
+    'axis_way': ('Axis taken one way', 'keep', (), False),
+    'rotations_left_out': ('Rotations left out of a single axis', 'keep', (), False),
+    'axes_run_apart': ('Axes run one at a time', 'keep', (), False),
+    'interface_not_rigid': ('Motion no fixture gives', 'keep', (), False),
+    'axis_tests_not_predicted': ('Response to the tests not computed', 'keep', (), False),
+    'cross_axis_of_test': ('Motion along the other axes', 'keep', (), False),
     # a spectrum in octave bands, and a level carried past the data
     'end_bands_left_out': ('End bands left out', 'keep', (), False),
     'end_bands_not_known': ('End bands not checked', 'keep', (), False),

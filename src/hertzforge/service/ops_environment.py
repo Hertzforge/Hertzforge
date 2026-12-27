@@ -33,6 +33,7 @@ from hertzforge.core.derivation import (
     ends_of_chain,
     event_of,
     is_raised,
+    made_from,
     named_content,
     open_findings,
     raised_as,
@@ -244,7 +245,7 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                 step.quality.append(entry := {'record': of})
             entry.setdefault('findings', []).append(SpecifyFinding.of(
                 'rests_on_mapping', record_name=of,
-                effect=f'It was {how_mapped(project[of]) or "expanded through mode shapes"}, '
+                effect=f'It was {_how_behind(project, name, of)}, '
                        'so it and what is made from it are '
                        'a model\'s prediction, and no check of the mapping at points left out is '
                        'held with it.').as_dict())
@@ -294,6 +295,18 @@ def _opened_with(project: Any, name: str, op_id: str, params: Resolved) -> froze
     if sorted(named) != sorted(_measured(project, name, source.kinds, op_id)):
         return frozenset()
     return frozenset(('source', 'more'))
+
+
+def _how_behind(project: Any, derivation: str, name: str) -> str:
+    """How an object that rests on a mapping was mapped, or what the steps made it from: a limit's
+    own comment says its statistic."""
+    behind = [name]
+    for step in reversed(project[derivation].steps):
+        for k, made in enumerate(step['produced']):
+            if made['name'] in behind:
+                behind += [each for each in made_from(step, k) if each not in behind]
+    return how_mapped(project[name]) or how_mapped(*(
+        project[each] for each in behind if each in project)) or 'expanded through mode shapes'
 
 
 def _made_of(project: Any, step: Step) -> list[Any]:
@@ -574,10 +587,12 @@ def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
     uneven for names Octave Bands, on the first spectrum the limit was taken over, and what a
-    component's records were mapped from names Derive for a Component, on its environment."""
+    component's records were mapped from names Derive for a Component, on its environment, or Derive
+    Single-Axis Specifications on that of one axis."""
     if found.kind == 'mapped_since':
-        return [{'label': _op_title('project.derive_for_component'),
-                 'operation': 'project.derive_for_component', 'stage': 'sources',
+        op, stage = ('project.derive_single_axis', 'combine') if 'Single-Axis' in found.action else (
+            'project.derive_for_component', 'sources')
+        return [{'label': _op_title(op), 'operation': op, 'stage': stage,
                  'params': {'environment': record.aliases.get(record.environment,
                                                               record.environment)}}]
     if found.kind != 'profile_overshoot' or found.step is None:
@@ -1341,11 +1356,14 @@ STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENS
                                 Offered('project.derive_limit_rebuild', _DENSITY),
                                 Offered('project.reference_from_levels', _DENSITY),
                                 # beside the reference: a ceiling at a point, or a level to watch
-                                Offered('project.response_limits', _DENSITY))
+                                Offered('project.response_limits', _DENSITY),
+                                # from the component's records, a test for each of its axes
+                                Offered('project.derive_single_axis', _DENSITY))
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
 STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
-                               Offered('project.map_to_component', _DENSITY))
+                               Offered('project.map_to_component', _DENSITY),
+                               Offered('project.take_axis', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))

@@ -11838,6 +11838,32 @@
         "min_level": 1
       },
       {
+        "id": "project.derive_single_axis",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "axes",
+          "way",
+          "cross_axis",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.take_axis",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "component",
+          "axis",
+          "way",
+          "cross_axis",
+          "map",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.import_article_model",
         "workspace": "specify",
         "params": [
@@ -13302,6 +13328,13 @@
               ]
             },
             {
+              "id": "project.take_axis",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
               "id": "project.add_derivation_step"
             }
           ]
@@ -13382,6 +13415,13 @@
             },
             {
               "id": "project.response_limits",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
+              "id": "project.derive_single_axis",
               "kinds": [
                 "random",
                 "random_and_tones"
@@ -23159,6 +23199,184 @@
               "min": 0.0,
               "step": 0.5,
               "reads": "a bare number is in Hz, whatever the project displays"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
+          "id": "project.derive_single_axis",
+          "title": "Derive Single-Axis Specifications",
+          "summary": "From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.",
+          "params": [
+            {
+              "name": "environment",
+              "label": "Environment of the component (or of one axis, to bring it up to date)",
+              "type": "enum",
+              "options_from": "objects:environment"
+            },
+            {
+              "name": "axes",
+              "label": "Axes of the interface's reference frame (\"X, Y, Z\"; blank: all three, or the one of the environment)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "way",
+              "label": "Way of taking the axis",
+              "type": "enum",
+              "default": "envelope",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points, which move more than the reference point. In the simulated study: under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family, where it and the average came nearer than the envelope."
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope over the interface points (the default, and not a finding)",
+                  "help": "Keeps: the highest point at every frequency. Gives up: that no one point has every peak: the line is over the motion of each of them. In the simulated study: came nearest on the box family, and over-tested by about 6.5 dB on the frame family."
+                },
+                {
+                  "value": "average",
+                  "label": "Average over the interface points",
+                  "help": "Keeps: the mean power of the points, what the rotations add included. Gives up: the points that move more than the average. In the simulated study: came nearer than the envelope on the frame family."
+                },
+                {
+                  "value": "zone",
+                  "label": "Statistical limit over the interface points as one zone",
+                  "help": "Keeps: the scatter from point to point, with that from record to record. Gives up: which point was which, and that the points of one record are not independent of each other. In the simulated study: not tried in the study."
+                },
+                {
+                  "value": "response",
+                  "label": "Matched to the component's response (not available here)",
+                  "help": "Keeps: the response the component had in service. Gives up: the motion of the interface itself. In the simulated study: over-tested by about 11 dB on the frame family, and was not tried on the box family. It is not available here: it needs the component on its test fixture, measured or modeled, from the motion of the base along each axis to the component's response points, and a project holds no such functions for a component."
+                }
+              ]
+            },
+            {
+              "name": "cross_axis",
+              "label": "Motion along the other axes in the test",
+              "type": "enum",
+              "default": "limited",
+              "options": [
+                {
+                  "value": "limited",
+                  "label": "Limited at the mapped level"
+                },
+                {
+                  "value": "free",
+                  "label": "Free"
+                }
+              ]
+            },
+            {
+              "name": "keep",
+              "label": "Make them (else show them)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
+        },
+        {
+          "id": "project.take_axis",
+          "title": "Take One Axis",
+          "summary": "The spectrum of one axis of a component's interface from one matrix of its motion: the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Matrix of the interface",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "axis",
+              "label": "Axis",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "Z",
+                  "label": "Z"
+                }
+              ]
+            },
+            {
+              "name": "way",
+              "label": "Way of taking the axis",
+              "type": "enum",
+              "default": "envelope",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points, which move more than the reference point. In the simulated study: under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family, where it and the average came nearer than the envelope."
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope over the interface points (the default, and not a finding)",
+                  "help": "Keeps: the highest point at every frequency. Gives up: that no one point has every peak: the line is over the motion of each of them. In the simulated study: came nearest on the box family, and over-tested by about 6.5 dB on the frame family."
+                },
+                {
+                  "value": "average",
+                  "label": "Average over the interface points",
+                  "help": "Keeps: the mean power of the points, what the rotations add included. Gives up: the points that move more than the average. In the simulated study: came nearer than the envelope on the frame family."
+                },
+                {
+                  "value": "zone",
+                  "label": "Statistical limit over the interface points as one zone",
+                  "help": "Keeps: the scatter from point to point, with that from record to record. Gives up: which point was which, and that the points of one record are not independent of each other. In the simulated study: not tried in the study."
+                },
+                {
+                  "value": "response",
+                  "label": "Matched to the component's response (not available here)",
+                  "help": "Keeps: the response the component had in service. Gives up: the motion of the interface itself. In the simulated study: over-tested by about 11 dB on the frame family, and was not tried on the box family. It is not available here: it needs the component on its test fixture, measured or modeled, from the motion of the base along each axis to the component's response points, and a project holds no such functions for a component."
+                }
+              ]
+            },
+            {
+              "name": "cross_axis",
+              "label": "Motion along the other axes in the test",
+              "type": "enum",
+              "default": "limited",
+              "options": [
+                {
+                  "value": "limited",
+                  "label": "Limited at the mapped level"
+                },
+                {
+                  "value": "free",
+                  "label": "Free"
+                }
+              ]
+            },
+            {
+              "name": "map",
+              "label": "Map it came through (blank: none)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:component_map"
             },
             {
               "name": "derivation",

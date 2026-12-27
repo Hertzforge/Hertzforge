@@ -120,7 +120,7 @@ NO_UNIT = {
     'weights', 'averages', 'name', 'more', 'event', 'events', 'channels', 'channel', 'records',
     'more_records', 'dofs', 'dof', 'controls', 'test', 'note', 'notes', 'basis', 'title', 'by',
     'new_name', 'location', 'source', 'spectra', 'specification_records', 'frf_records', 'path',
-    'profiles_records', 'pass_conditions', 'control_law', 'axis', 'text', 'sources', 'segments',
+    'profiles_records', 'pass_conditions', 'control_law', 'axis', 'axes', 'text', 'sources', 'segments',
     'shared', 'scale_reason', 'salvage', 'said', 'rows', 'restore', 'reject', 'reason', 'reads',
     'produced', 'params', 'operation', 'match_gauges', 'ledger_path', 'folder', 'findings',
     # an article or a vehicle, by its name; how a test is started, and what judges it, in words

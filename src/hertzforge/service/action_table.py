@@ -228,6 +228,8 @@ WHOLE = {
                                   'picked',
     'project.derive_for_component': 'every field record of the environment is mapped, each matrix '
                                     'whole',
+    'project.derive_single_axis': 'every mapped record of the environment is taken, each matrix '
+                                  'whole',
     'project.state_stood': 'what stood in the component\'s place is the same for every channel of a '
                            'source',
     'project.issue_derivation': 'a specification is issued whole',
@@ -252,7 +254,7 @@ WHOLE = {
         'project.reference_from_levels', 'project.derive_table_reference',
         'project.expand_field', 'project.map_to_component', 'project.preview_lab_test',
         'project.check_component_map', 'project.compare_component_routes',
-        'project.response_limits'),
+        'project.response_limits', 'project.take_axis'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((
