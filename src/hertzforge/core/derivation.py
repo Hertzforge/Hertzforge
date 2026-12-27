@@ -3549,18 +3549,19 @@ def _repaired_since(steps: Sequence[Mapping[str, Any]], k: int, record: str | No
 
 def _drew(steps: Sequence[Mapping[str, Any]], k: int, held: Mapping[str, Any]) -> int | None:
     """The step that can clear what step `k` recorded: itself, but for a slope one that drew the
-    levels, as a tolerance moves none. None where a step before it has the same slope, which says
-    it there."""
+    levels, as a tolerance moves none. None where a step that this one's levels come from has the
+    same slope, which says it there. One of other levels, or with no slope stated, is its own."""
     if held.get('kind') != 'profile_slope':
         return k
 
     def slope(each: Mapping[str, Any]) -> tuple[Any, ...]:
-        return (each.get('kind'), each.get('channel_name'), [
+        return (each.get('kind'), each.get('channel_name'), each.get('measured'), [
             [f'{value:.6g}' for value in (*band, slope)] for band, slope in zip(
                 each.get('bands') or (), (each.get('facts') or {}).get('slopes') or (),
                 strict=False)])
 
-    if any(slope(each) == slope(held) for step in steps[:k] for entry in step.get('quality', ())
+    behind = _rests_on(steps[:k], [entry['name'] for entry in steps[k]['reads']])
+    if any(slope(each) == slope(held) for j in behind for entry in steps[j].get('quality', ())
            for each in entry.get('findings') or ()):
         return None
     if steps[k]['operation'] != SET_TOLERANCE:

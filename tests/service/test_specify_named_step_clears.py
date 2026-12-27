@@ -22,6 +22,24 @@ def revised():
     return project
 
 
+def test_a_slope_is_said_again_only_of_the_levels_it_was_said_of():
+    from hertzforge.core.derivation import _drew
+    slope = {'kind': 'profile_slope', 'channel_name': '1Z+', 'measured': 60.7,
+             'bands': [[579.0, 619.0]], 'facts': {'slopes': [60.7]}}
+
+    def step(reads, makes, *found, operation='project.shape_profile'):
+        return {'operation': operation, 'reads': [{'name': reads, 'sha256': reads}],
+                'produced': [{'name': makes, 'sha256': makes}],
+                'quality': [{'record': reads, 'findings': list(found)}]}
+    drawn, margin = step('Limit', 'Drawn', slope), step('Drawn', 'Margin', slope)
+    assert _drew([drawn, margin], 1, slope) is None
+    # drawn beside it, from the same limit: its own, with or without the slopes stated
+    assert _drew([drawn, step('Limit', 'Beside', slope)], 1, slope) == 1
+    other = {**slope, 'measured': 62.9, 'facts': {}}
+    assert _drew([step('Limit', 'Drawn', {**slope, 'facts': {}}), step('Drawn', 'M', other)],
+                 1, other) == 1
+
+
 def test_a_check_of_what_took_the_place_of_what_it_checked_is_that_step_again():
     project = revised()
     (stale,) = [each for each in stands(project, 'B') if each.kind == 'step_stale']
