@@ -17,6 +17,7 @@
 	import type { ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
 	import { moreIn, moreWords, nestedRows, rowsFor, type ShownRow } from '$lib/project/actionTable';
 	import Glyph from '$lib/project/Glyph.svelte';
+	import { nameSaid } from '$lib/project/runNames';
 	import { solidIcon } from '$lib/project/icons';
 	import UnitsEditor from '$lib/project/UnitsEditor.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
@@ -237,7 +238,7 @@
 						<span class="heads" data-testid="action-head-parts">{#each partIds.slice(0, 3) as id, i (i)}<Glyph name={partIcon(table.parts[0], id)} of="child" parent="geometry" size={16} />{/each}{#if partIds.length > 3}<span class="count">+{partIds.length - 3}</span>{/if}</span>
 					{:else if table.kinds.length}
 						<span class="heads">{#each table.kinds.slice(0, 3) as kind, i (i)}<Glyph name={kind} size={16} />{/each}{#if table.kinds.length > 3}<span class="count">+{table.kinds.length - 3}</span>{/if}</span>
-						<span class="word">{picked.join(', ')}</span>
+						<span class="word">{picked.map(nameSaid).join(', ')}</span>
 					{:else}
 						<span class="word">Project</span>
 					{/if}

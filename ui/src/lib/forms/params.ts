@@ -4,6 +4,7 @@
  */
 
 import { issuedWords, namedIssued, newestIssued } from '$lib/project/issued';
+import { nameSaid } from '$lib/project/runNames';
 import type { ActionRow, FieldWords, ParamDescriptor, ParamOption, ProjectObject } from '$lib/protocol/types';
 
 export type ParamValue = number | string | boolean;
@@ -45,7 +46,7 @@ export function withObjects(params: ParamDescriptor[], objects: ProjectObject[])
 		// where a revision is asked for, the ones in force come first
 		const taken = p.issued ? [...newestIssued(fits.flatMap((o) => (o.issued?.length ? [{ o, issued: newestIssued(o.issued.map((issued) => ({ issued })))[0].issued }] : []))).map(({ o }) => o), ...fits.filter((o) => !o.issued?.length)] : fits;
 		const none = p.default === '' ? [{ value: '', label: blankSaid(p.label) }] : [];
-		const options = [...none, ...taken.map((o) => ({ value: o.name, label: o.issued?.length ? (o.issued.length > 1 ? `${o.name}, issued as ${issuedWords(o)}` : namedIssued(o.name, o.issued[0])) : o.name }))];
+		const options = [...none, ...taken.map((o) => ({ value: o.name, label: o.issued?.length ? (o.issued.length > 1 ? `${nameSaid(o.name)}, issued as ${issuedWords(o)}` : namedIssued(nameSaid(o.name), o.issued[0])) : nameSaid(o.name) }))];
 		const elsewhere = taken.length ? undefined : p.issued_elsewhere?.find((each) => objects.some((o) => (o.verbs ?? []).includes(each.options_from.replace(/^verb:/, ''))));
 		return { ...p, options, ...(elsewhere ? { none_said: elsewhere.says } : {}) };
 	});

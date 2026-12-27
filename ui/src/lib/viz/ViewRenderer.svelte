@@ -5,6 +5,7 @@
 	 */
 	import type { ParamValues } from '$lib/forms/params';
 	import type { ElementColors, ElementMax, Region, Series, SpectrumView, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
+	import { rowsSaid, viewSaid } from '$lib/project/runNames';
 	import { apartLook, type SourceMark } from './apartLook';
 	import BarsPane from './BarsPane.svelte';
 	import CoherenceMapPane from './CoherenceMapPane.svelte';
@@ -89,7 +90,11 @@
 		sourceOf?: (series: Series, view: SpectrumView) => SourceMark | null;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, printed = false, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, uncut = false, fit = false, line = null, online, chosenColors = null, onelementcolor, onelementmax, legend = 'outside', sourceOf }: Props = $props();
+	let { view: given, live = false, layout = 'list', showTitle = true, minHeight = 180, printed = false, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, uncut = false, fit = false, line = null, online, chosenColors = null, onelementcolor, onelementmax, legend = 'outside', sourceOf }: Props = $props();
+
+	// what a run keeps is named in words, wherever a view shows it
+	const view = $derived(viewSaid(given));
+	const restOfRows = $derived(onrows && given.view === 'table' && !given.edit && !given.select ? async (start: number, count: number) => rowsSaid(await onrows(start, count)) : onrows);
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -142,7 +147,7 @@
 {:else if view.view === 'matrix'}
 	<MatrixPane {view} {showTitle} {selected} {picks} {onselect} />
 {:else if view.view === 'table'}
-	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} {onrows} {onrowpick} {whole} {uncut} {fit} />
+	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} onrows={restOfRows} {onrowpick} {whole} {uncut} {fit} />
 {:else if view.view === 'image'}
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}

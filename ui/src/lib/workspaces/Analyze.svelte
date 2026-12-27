@@ -10,6 +10,7 @@
 	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
 	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
+	import { textSaid } from '$lib/project/runNames';
 	import ActionTable from './ActionTable.svelte';
 	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
@@ -239,8 +240,8 @@
 			{@const top = topColumns(readViews)}
 			<section class="selected" data-testid="reading-view" aria-label="The reading">
 				<header>
-					<h3>{a.reading.title}</h3>
-					<p class="meta" data-testid="reading-of">{a.reading.of || (a.shown?.title ?? '')}</p>
+					<h3>{textSaid(a.reading.title)}</h3>
+					<p class="meta" data-testid="reading-of">{textSaid(a.reading.of || (a.shown?.title ?? ''))}</p>
 					{#if twoForms(a.reading.views)}
 						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
 							<div class="aq-seg sm" role="radiogroup" aria-label="Surface or flat">
@@ -269,13 +270,13 @@
 									{@const folded = a.folded.includes(paneKey(v))}
 									<div class="view pane {v.view}" class:sized={paneGrow[paneKey(v)] !== undefined} style:--grow={paneGrow[paneKey(v)]} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 										<header class="phead">
-											<h4>{v.title}</h4>
+											<h4>{textSaid(v.title)}</h4>
 											<button class="btn ghost sm" aria-expanded={!folded} data-testid="fold-{paneKey(v)}" title={folded ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{folded ? 'Show' : 'Hide'}</button>
 										</header>
 										{#if !folded}<div class="pbody">{@render readView(v, i, true)}</div>{/if}
 									</div>
 									{#if divides(v, column.slice(k + 1).map((j) => readViews[j]), (w) => a.folded.includes(paneKey(w)))}
-										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {v.title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(v.title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 									{/if}
 								{/each}
 								{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
@@ -297,7 +298,7 @@
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>
-					<h3>{a.shown?.title ?? 'Selection'}</h3>
+					<h3>{textSaid(a.shown?.title ?? 'Selection')}</h3>
 					{#if a.shown?.note}<p class="meta" data-testid="selection-note">{a.shown.note}</p>{/if}
 					{#if a.matrixRead === 'failed'}<p class="meta" role="status">The matrix could not be read, so its records are drawn.</p>{/if}
 					{#if a.showError}<p class="meta error" role="alert">{a.showError}</p>{/if}
@@ -387,7 +388,7 @@
 							{#if headed && offers}
 								<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
 								<header class="phead">
-									<h4>{v.title}</h4>
+									<h4>{textSaid(v.title)}</h4>
 									{#if folds(v)}
 										<button class="btn ghost sm" aria-expanded={!isFolded(v)} data-testid="fold-{paneKey(v)}" title={isFolded(v) ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{isFolded(v) ? 'Show' : 'Hide'}</button>
 									{/if}
@@ -477,7 +478,7 @@
 									{#each column as i, k (i)}
 										{@render pane(views[i], i)}
 										{#if divides(views[i], column.slice(k + 1).map((j) => views[j]), isFolded)}
-											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {views[i].title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(views[i].title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 										{/if}
 									{/each}
 									{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
