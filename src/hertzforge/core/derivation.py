@@ -1858,7 +1858,7 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     # what was measured and is listed is in the specification, or is no source of it
     'source_added': 'A specification is issued from every source its event lists. Bring the steps '
                     'up to date, or take the source out of the event.',
-    'source_unread': 'A specification is issued from every source its event lists. Do a step again '
+    'source_unread': 'It was not there to be read when the derivation ran. Do a step again '
                      'with it, or take it out of the event.',
     'source_beside': '',
     'mark_outside': 'Nothing can be read of a shock past the end of its record. Mark it where it '
@@ -2562,15 +2562,27 @@ def sources_unread(objects: Mapping[str, Any], record: DerivationRecord,
             if each['object'] not in read and each['object'] in objects]
 
 
+def _came_after(record: DerivationRecord) -> Callable[[str], bool]:
+    """Whether a source was added to the event after a step of the derivation that reads sources ran,
+    also one done again since: no choice of that step's left it out. One the event had by then was
+    there to be read, and leaving it out was somebody's choice."""
+    ran = [step for step in (*record._steps, *(each['step'] for each in record._history
+                                               if 'step' in each))
+           if step['stage'] in _READS_SOURCES and not step.get('by_hand')
+           and step.get('environment', {}).get('sources') and 'listed' in step['environment']]
+    return lambda name: any(name not in step['environment']['listed'] for step in ran)
+
+
 def _listed_and_not_read(objects: Mapping[str, Any], record: DerivationRecord,
                          event: Mapping[str, Any], specification: str,
                          told: Collection[str]) -> list[OpenFinding]:
-    """A finding for each source of an event that a specification does not rest on, but for those
-    `told` already. What was measured holds the issue: a sheet that counts one record and an event
-    that lists two cannot both be read. A table or a prediction beside it is a look, since the
-    sheet says by itself that it was not read, and so is any source of one that rests on none of
-    them, such as one typed or imported: its sheet counts no record."""
+    """A finding for each source added to an event after the derivation ran that a specification does
+    not rest on (`_came_after`), but for those `told` already. What was measured holds the issue: a
+    sheet that counts one record and an event that lists two cannot both be read. A table or a
+    prediction beside it is a look, since the sheet says by itself that it was not read, and so is
+    any source of one that rests on none of them, such as one typed or imported."""
     of, steps, out = _own_data(event), record._steps, []
+    came_after = _came_after(record)
     reads = next((k for k, step in enumerate(steps) if step.get('environment', {}).get('sources')),
                  None)
     again = '' if reads is None else f'Do step {reads + 1} again with it, or '
@@ -2578,13 +2590,13 @@ def _listed_and_not_read(objects: Mapping[str, Any], record: DerivationRecord,
     unread = sources_unread(objects, record, event, specification)
     counts = any(name not in unread for name in of)
     for name in unread:
-        if name in told:
+        if name in told or not came_after(name):
             continue
         must = counts and name in of
         out.append(OpenFinding(
             'sources', _of('source_unread' if must else 'source_beside',
-                           f'{name} is a source of the event and is not in this specification: no '
-                           'step on the way to it read it', name, said_of[name]),
+                           f'{name} was added after the derivation ran and is not in this '
+                           'specification: no step on the way to it read it', name, said_of[name]),
             (again + 'remove it from the event with Remove Source').replace('remove', 'Remove', not again),
             not must, 'blocks' if must else 'look', about=name,
             kind='source_unread' if must else 'source_beside'))

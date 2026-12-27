@@ -41,6 +41,7 @@ from hertzforge.core.derivation import (
     replay,
     since_issue,
     since_said,
+    sources_unread,
     void_acceptances,
     what_stands,
 )
@@ -739,6 +740,21 @@ def _revision_now(life: Environment, revision: Mapping[str, Any], project: Any) 
                       *since_said(since), *origin_since(record, project)]) or 'As issued'
 
 
+def _sources_said(project: Any, life: Environment, event: str, listed: int) -> str:
+    """How many sources an event lists and, where the last revision issued of it read fewer, how
+    many it did, which is what its sheet counts."""
+    of = [(revision, project.get(revision['record'])) for each in life.specifications
+          if each['event'] == event for revision in each['revisions'][-1:]]
+    if not of:
+        return str(listed)
+    revision, record = max(of, key=lambda each: each[0]['at'])
+    if not isinstance(record, DerivationRecord) or record.specification is None:
+        return str(listed)
+    unread = sources_unread(project, record, life.event(event), revision['specification'])
+    return str(listed) if len(unread) in (0, listed) else \
+        f'{listed}, {listed - len(unread)} read by revision {revision["revision"]}'
+
+
 @nothing_changes()
 def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.plan_specifications`: what the environment will issue, a row per event, and
@@ -746,7 +762,7 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['environment']
     life = project[name]
     coming = [[each['event'], each['form'][0].upper() + each['form'][1:],
-               f'{each["total_s"]:g}', str(each['sources']),
+               f'{each["total_s"]:g}', _sources_said(project, life, each['event'], each['sources']),
                ', '.join(f'{spec} revision {revision}' for spec, revision in each['issued']),
                each['status'], each['needs']] for each in life.plan(project)]
     issued = []

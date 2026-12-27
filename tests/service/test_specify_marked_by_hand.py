@@ -20,15 +20,11 @@ RECORDS = 'Flight\nFlight (2)\nShort'
 @pytest.fixture
 def listed(flights):  # noqa: F811
     p = flights
-    list_these(p, *RECORDS.split('\n'))
-    asked.done(p, 'propose_shocks_of_several', records=RECORDS, derivation='Record')
-    return p
-
-
-def list_these(p, *names):
-    for name in names:
+    for name in RECORDS.split('\n'):
         asked.done(p, 'add_environment_source', environment='Life', event='Release', source=name,
                    source_class='field')
+    asked.done(p, 'propose_shocks_of_several', records=RECORDS, derivation='Record')
+    return p
 
 
 def mark(p, stop, shock=1, start=0.0):
@@ -71,19 +67,14 @@ def test_a_step_done_again_says_a_record_marked_by_hand_is(listed):
     assert replay(p, record)['matches']
 
 
-def test_the_report_says_the_record_was_marked_by_hand(flights):  # noqa: F811
-    p = flights
-    list_these(p, 'Short')                  # an issue reads every record its event lists
+def test_the_report_says_the_record_was_marked_by_hand(listed):
+    p = listed
     mark(p, 0.012)
-    limit, _ = made_by(p, 'limit_shocks', source='Drop A', more='Drop B\nShort', low=25.0,
+    asked.done(p, 'bring_up_to_date', derivation='Record')
+    limit, _ = made_by(p, 'limit_shocks', source='Drop A', more='Drop B', low=25.0,
                        high=2000.0, per_octave='12', statistic='envelope', derivation='Record')
     made_by(p, 'shape_shock', limit=limit, tolerance='MIL-STD-810H', dof='1Z+',
             derivation='Record')
-    life = p['Life']
-    for each in open_findings(p, p['Record'], life, life.event('Release')):
-        if each.severity == 'blocks' and each.kind != 'no_check':
-            asked.done(p, 'accept_derivation_finding', derivation='Record', by='A. Person',
-                       finding=each.finding, text='A short synthetic record')
     accept_no_check(p)
     asked.done(p, 'issue_derivation', derivation='Record', by='A. Person', with_open=True)
     said = str(told.derivation_blocks(p))
@@ -286,12 +277,8 @@ def test_undoing_a_correction_takes_back_only_that_one(listed):
     assert p[COPY].shocks == was and not by_hand(p) and not found(p)
 
 
-def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(flights):  # noqa: F811
-    p = flights
-    for name in ('Drop A', 'Drop B'):       # an issue reads every record its event lists
-        asked.done(p, 'remove_environment_source', environment='Life', event='Release', name=name)
-    list_these(p, 'Flight', 'Flight (2)')
-    asked.done(p, 'propose_shocks_of_several', records='Flight\nFlight (2)', derivation='Record')
+def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(listed):
+    p = listed
     correct(p, 3.25)
     limit, _ = limited(p)
     made_by(p, 'shape_shock', limit=limit, tolerance='MIL-STD-810H', dof='1Z+',

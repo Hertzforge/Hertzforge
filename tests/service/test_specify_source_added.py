@@ -108,7 +108,7 @@ def test_a_step_done_again_without_it_still_holds_the_issue():
          statistic='envelope', keep=True, derivation='R')
     assert not of_kind(project, 'source_added')
     (found,) = of_kind(project, 'source_unread')
-    assert 'S3 is a source of the event and is not in this specification' in found.words
+    assert 'S3 was added after the derivation ran and is not in this specification' in found.words
     settle(project)
     assert found.words in issue(project).said
 
@@ -148,14 +148,22 @@ def test_what_was_typed_of_the_others_stands_beside_it(typed, gives):
     assert {key: out[key] for key in gives} == gives
 
 
-def test_a_record_from_before_steps_said_what_was_listed_says_only_that_it_is_unread():
+def test_a_record_from_before_steps_said_what_was_listed_says_nothing_of_it():
     project = derive(lived(noise(1), noise(2)), ['S1', 'S2'])
     for step in project['R']._steps:
         step['environment'].pop('listed')
     assert not of_kind(project, 'source_added', 'source_unread')
     add(project, 'S3', recording(np.random.default_rng(3).standard_normal((1, 12000)), 4096.0))
-    assert not of_kind(project, 'source_added')
-    assert of_kind(project, 'source_unread')
+    assert not of_kind(project, 'source_added', 'source_unread')
+
+
+def test_one_the_event_had_and_nobody_read_holds_nothing_and_the_plan_counts_what_was_read():
+    project = derive(lived(noise(1), noise(2), noise(3)), ['S1', 'S2'])
+    assert not of_kind(project, 'source_added', 'source_unread', 'source_beside')
+    settle(project)
+    assert issue(project).kind == 'ok'
+    row = done(project, 'plan_specifications', environment='Life').views[0]['rows'][0]
+    assert row[3] == '3, 2 read by revision A'
 
 
 def lapsed(project):
