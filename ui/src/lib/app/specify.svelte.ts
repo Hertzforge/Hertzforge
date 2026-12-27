@@ -683,6 +683,7 @@ export class SpecifyState {
 			else if (p.name === 'dofs' && dofs.length) out.dofs = { many: true, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (p.name === 'shared' && dofs.length) out.shared = { many: false, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (this.listOf(p).length) out[p.name] = { many: !!p.offers, heading: /shock/.test(p.offers ?? p.picks ?? '') ? 'Records of shocks' : 'Channels', options: this.listOf(p).map((each) => ({ value: each, label: each })) };
+			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Made in this derivation', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
 				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
@@ -690,6 +691,16 @@ export class SpecifyState {
 			} else if ((p.name === 'records' || p.name === 'source_records') && read.length) out[p.name] = { many: true, heading: `Records of ${read[0].name}`, options: read[0].records.map((one) => ({ value: String(one.number), label: one.label })) };
 		}
 		return out;
+	}
+
+	/** What the first object of the form can be read with, alike: what the derivation holds that its own picker takes, but for the one picked and what this operation made. */
+	private alikeWith(): string[] {
+		const first = this.params.find((p) => p.type === 'enum' && /^objects:/.test(p.options_from ?? ''));
+		if (!first) return [];
+		const [own] = this.ofItself();
+		const held = [...(this.event?.sources ?? []).map((each) => each.object), ...this.steps.flatMap((step) => step.makes)].filter((name) => !own.has(name) && name !== this.values[first.name]);
+		const kinds = objectKinds(first);
+		return [...new Set(held)].filter((name) => this.objects.some((o) => o.name === name && kinds.includes(o.kind)));
 	}
 
 	/** The names a text is picked from, of every object the form reads there; none where the project lists none. */

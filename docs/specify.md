@@ -857,6 +857,9 @@ the scatter is assumed and the report says so.
 it, and the finding says how far. Averaging into octave bands first, straight lines, or both follow it
 more closely. A band average is lower than the peak inside it, so that is a choice to state.
 
+Octave Bands bands several spectra in one step: name the others under *And these, banded alike*, one to a line.
+Each is banded at the same spacing, over the same records, and is an object of its own.
+
 **The ends of a banded spectrum.** Octave Bands keeps whole bands, so the last band of a spectrum that stops at
 2,000 Hz can reach past it and read low: by 15.6 dB in 1/6 octaves for a flat spectrum. No level is taken from
 such a band. A step leaves out each end band that would read over 0.1 dB low for being partly covered, this

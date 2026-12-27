@@ -2618,6 +2618,16 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openOp('project.band');
 		expect(s.values.density).toBe('S2');
 	});
+	it('lists the other spectra the derivation holds beside the first, to be banded with it', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S1 Banded'), specOf('Elsewhere'), record('Spec')));
+		const more = { name: 'more', label: 'And these', type: 'string', default: '', multiline: true };
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification'), more] }] } as never;
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		s['read'] = { ...s['read'], steps: [step('Reduce', [], ['S1', 'S2']), step('project.band', ['S1'], ['S1 Banded'])], toIssue: [] };
+		s.openOp('project.band');
+		s.values.density = 'S1';
+		expect(s.choices.more).toMatchObject({ many: true, options: [{ value: 'S2', label: 'S2' }] });
+	});
 	it('offers as a source only what the event can be derived from and does not hold yet', async () => {
 		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history', Mine: 'time_history' };
 		const { app, s } = await make(project(...FULL, record('Record'), ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Other'] } : name === 'Mine' ? { made_in: ['Record'] } : {}) })) as never[])));

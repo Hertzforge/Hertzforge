@@ -12192,6 +12192,7 @@
           "spectrum",
           "per_octave",
           "records",
+          "more",
           "keep",
           "derivation"
         ],
@@ -24595,7 +24596,7 @@
         {
           "id": "project.octave_bands",
           "title": "Octave Bands",
-          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked.",
+          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named.",
           "params": [
             {
               "name": "spectrum",
@@ -24640,6 +24641,13 @@
               "label": "Records",
               "type": "string",
               "default": ""
+            },
+            {
+              "name": "more",
+              "label": "And these, banded alike (one to a line; blank: none)",
+              "type": "string",
+              "default": "",
+              "multiline": true
             },
             {
               "name": "keep",

@@ -65,6 +65,9 @@ RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 OCTAVE_KEEP = Param('keep', 'Add the banded object (else the preview)', 'boolean',
                     default=False)
 RECORDS = Param('records', 'Records', 'string', default='')
+#: the spectra banded with the first, by the same settings; blank is the first alone
+BANDED_WITH = Param('more', 'And these, banded alike (one to a line; blank: none)', 'string',
+                    default='', multiline=True)
 AT = Param('frequency', 'At', 'number', default=None, unit='Hz', min=0.0, step=1.0)
 TONE_WINDOW = Param('window', 'Window', 'enum', default='averaged', options=(
     Option('averaged', 'As averaged'), Option('hann', 'Hann'), Option('flattop', 'Flat top'),
@@ -639,23 +642,42 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     record picked previewed as steps over the narrowband record it
     integrates, with how many bands the spacing gives; with it, the
     records picked banded and added (`Project.compute_octave`), as a step
-    of the derivation named, if one is."""
-    from .ops_project import _derived
+    of the derivation named, if one is. The spectra in `more` are banded
+    alike, the same records of each, in the same step."""
+    from .ops_project import _derived, more_histories
+    from .projects import kind_of
 
     name = params['spectrum']
     psd = project[name]
     per_octave = int(params['per_octave'])
     records = picked_records(project, name, params['records'])
+    more = more_histories(params)
+    # every one is read before any is added, so a refusal leaves nothing behind
+    picked = {name: records}
+    for each in more:
+        if each in picked:
+            raise refused(f'{each} is named twice', detail=of_param('more'))
+        if each not in project:
+            raise refused(f'the project has no object {each!r}', detail=of_param('more'))
+        if kind_of(project[each]) not in DENSITY.kinds:
+            raise refused(f'{each} is not a spectrum of random vibration', detail=of_param('more'))
+        picked[each] = picked_records(project, each, params['records'])
+        with core_refusals():
+            project[each].to_octave(per_octave)
     spacing = 'full octave' if per_octave == 1 else f'1/{per_octave} octave'
     if params['keep']:
         with step_of(project, 'project.octave_bands', params, 'reduce',
-                     {'spectrum': [name]}) as step:
+                     {'spectrum': [name], **({'more': more} if more else {})}) as step:
             def band() -> str:
-                step.produced.append(project.compute_octave(name, per_octave, records=records))
-                return step.produced[-1]
+                step.produced += [project.compute_octave(each, per_octave, records=of)
+                                  for each, of in picked.items()]
+                return step.produced[0]
 
-            step.note = f'{name} in {spacing} bands.'
-            return _derived(project, band)
+            step.note = f'{", ".join(picked)} in {spacing} bands.'
+            views = _derived(project, band)
+            return [*views, v.reading(f'{len(picked)} spectra banded', [
+                v.row(made, f'from {each}', None, 'info')
+                for made, each in zip(step.produced, picked, strict=True)])] if more else views
     record = records[0] if records else 0
     with core_refusals():
         banded = psd.to_octave(per_octave)
@@ -664,7 +686,8 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Bands', float(len(banded.abscissa)), '', 'info'),
             v.row('Grid', 'ANSI S1.11, base 10', None, 'info'),
             v.row('From', float(banded.bin_edges()[0]), 'Hz', 'info'),
-            v.row('To', float(banded.bin_edges()[-1]), 'Hz', 'info')]
+            v.row('To', float(banded.bin_edges()[-1]), 'Hz', 'info'),
+            *([v.row('Banded alike', ', '.join(more), None, 'info')] if more else [])]
     density = unit_text(str(psd.ordinate_dim[record]))
     lines = [_shaped(psd.record_label(record), 'measured', psd, record),
              v.series(f'{spacing} bands', 'reference', banded.abscissa,
@@ -951,8 +974,8 @@ OPERATIONS = tuple(map(counted_once, (
         id='project.octave_bands', title='Octave Bands', workspace='random',
         summary='A PSD or specification integrated onto proportional octave bands, its '
                 'total power unchanged, previewed as steps over the first record picked; '
-                'Apply adds the banded records picked.',
-        params=(DENSITY, BANDS, RECORDS, OCTAVE_KEEP, INSIDE),
+                'Apply adds the banded records picked, and those of the other spectra named.',
+        params=(DENSITY, BANDS, RECORDS, BANDED_WITH, OCTAVE_KEEP, INSIDE),
         outputs=('spectrum', 'reading', 'waterfall'),
         run=octave_bands, previews=True, previews_in_place=True, commits='keep',
         opens_previewed=True, edits_when=lambda params: params['keep']),

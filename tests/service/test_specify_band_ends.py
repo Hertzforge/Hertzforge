@@ -12,6 +12,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, Psd
+from hertzforge.core.derivation import replay
 from hertzforge.service import band_ends
 from hertzforge.service.protocol import ProtocolError
 
@@ -64,6 +65,39 @@ def banded(per_octave, *, step='', **how):
                       dict.fromkeys(params, person), ['Flat'], [name], 'octave bands',
                       by_hand=True, recorded_by=person)
     return p, name
+
+
+def test_several_spectra_are_banded_alike_in_one_step_or_none_of_them():
+    p = Project('Flat')
+    dofs = ('1X+', '1Y+', '1Z+')
+    twice = flat(dofs)
+    twice.ordinate = 2.0 * twice.ordinate
+    for name, held in (('Flat', flat(dofs)), ('Twice', twice), ('One Line', Psd(
+            [100.0], [[FLAT]], response_dof=['1X+'], ordinate_dim='acceleration**2/frequency'))):
+        p.add(name, held)
+    mimo.started(p, ['Flat', 'Twice'])
+    asked = {'spectrum': 'Flat', 'per_octave': 6, 'keep': True, 'derivation': 'Record'}
+    before = set(p)
+    for more, said_of in (('Twice\nFlat', 'named twice'), ('Twice\nNone', 'no object'),
+                          ('Twice\nOne Line', 'need a spectrum with frequency lines')):
+        with pytest.raises(ProtocolError, match=said_of):
+            mimo.run(p, 'project.octave_bands', more=more, **asked)
+    assert set(p) == before and not p['Record'].steps
+
+    mimo.run(p, 'project.octave_bands', more='Twice', records='1, 3', **asked)
+    (step,) = p['Record'].steps
+    made = [each['name'] for each in step['produced']]
+    assert made == ['Flat 1/6 Octave', 'Twice 1/6 Octave']
+    assert [(each['param'], each['name']) for each in step['reads']] == [
+        ('spectrum', 'Flat'), ('more', 'Twice')]
+    # each as it is banded alone, and a flat spectrum keeps its level in a band it fills
+    alone = p.compute_octave('Twice', 6, records=[0, 2])
+    np.testing.assert_array_equal(p[made[1]].ordinate, p[alone].ordinate)
+    at = np.argmin(np.abs(p[made[0]].abscissa - 200.0))
+    for name, level in zip(made, (FLAT, 2.0 * FLAT), strict=True):
+        assert list(p[name].response_dof) == ['1X+', '1Z+']
+        assert np.real(p[name].ordinate[:, at]) == pytest.approx(level, rel=0.05)
+    assert replay(p, p['Record'])['matches']
 
 
 def low_by(data):
