@@ -8543,7 +8543,8 @@ reference's energy than `correction.min_band_energy`, so the run would end at id
 `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`,
 `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings
 `reference_resampled`, `error_floor_over_gate` (the energy the correction band leaves out is an
-error over `schedule.gate_pct`, so no play can pass), `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
+error over `schedule.gate_pct`, so no play can pass; the message says which end of the band costs
+the most and the energy past each), `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
 never acts).
 
 ### TWR Stored Models

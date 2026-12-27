@@ -1052,6 +1052,51 @@ pub fn coverage_of(
 }
 
 impl Prepared {
+    /// The share of the record's energy under the correction band and over it.
+    pub fn outside_band(&self) -> (f64, f64) {
+        let (mut total, mut under, mut over) = (0.0f64, 0.0f64, 0.0f64);
+        for (k, m) in self.spectrum.iter().enumerate() {
+            let (f, e) = (self.grid.freq(k), m * m);
+            total += e;
+            if f < self.band_hz.0 {
+                under += e;
+            } else if f > self.band_hz.1 {
+                over += e;
+            }
+        }
+        if total > 0.0 {
+            (under / total, over / total)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// Which end of the correction band costs the most, in a sentence; none where neither
+    /// leaves anything out.
+    pub fn costliest_edge(&self) -> Option<String> {
+        let (under, over) = self.outside_band();
+        let (lo, hi) = (num(self.band_hz.0), num(self.band_hz.1));
+        let pct = |x: f64| crate::prerun::words(100.0 * x, 1);
+        // Under half a tenth of a percent both would read 0.0 %.
+        (under.max(over) >= 0.0005).then(|| {
+            if under >= over {
+                format!(
+                    "The lower end costs the most: {} % of the energy is under {lo} Hz and {} % \
+                     over {hi} Hz.",
+                    pct(under),
+                    pct(over)
+                )
+            } else {
+                format!(
+                    "The upper end costs the most: {} % of the energy is over {hi} Hz and {} % \
+                     under {lo} Hz.",
+                    pct(over),
+                    pct(under)
+                )
+            }
+        })
+    }
+
     /// What a preview computes from it.
     pub fn derived(&self, shape: &super::config::WireShape) -> super::config::PreviewDerived {
         let s = &self.section;
