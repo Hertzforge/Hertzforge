@@ -189,7 +189,7 @@
 						<p class="say" data-testid="model-none-found">No resonance was found at any level that was searched.</p>
 					{:else}
 						{#if tracks}
-							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={(of === 'damping' ? fromZero : padded)(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
+							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={(of === 'damping' ? fromZero : padded)(tracks.series.map((t) => t.y))} minHeight={210} wheelNeedsKey scope="article_model" /></div>
 							<p class="sub">Each line is one resonance, {of === 'damping' ? 'its damping as read at each level' : 'its change from the quietest level it was found at'}. The markers are the levels. {of === 'damping' ? '' : wholeWords(parts.resonances.tracks)}</p>
 						{:else}<p class="say">No resonance was found at two levels, so there is nothing to draw against level.</p>{/if}
 						<div class="scroll">
@@ -394,8 +394,9 @@
 		height: 330px;
 	}
 
+	/* as tall as its legend makes it: the plot keeps its least height, and every resonance is named */
 	.plot.track {
-		height: 270px;
+		height: auto;
 	}
 
 	.survey {

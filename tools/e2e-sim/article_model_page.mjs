@@ -17,6 +17,9 @@
 // 2. A level is taken off the plots, and another gauge and drive are drawn.
 // 3. A model with no resonance table says so, and draws no plot for it.
 // 4. A project whose model was altered on disk opens, and its page is the refusal and nothing else.
+// 5. A model a climb made, with a jump at a level that did not find the resonance that moved, and with
+//    sixteen resonances: the page says both in one story, the legend has room for all of them, and on
+//    a screen 1,100 wide the tree and the actions fold and open by the keyboard.
 //
 // Screenshots (1,440 by 1,000, and one of the whole page), light and dark: `<prefix>_<name>_<theme>.png`
 // (prefix `article_model`).
@@ -124,11 +127,13 @@ const HASH = JSON.parse(fs.readFileSync(path.join(model, 'model.json'), 'utf-8')
 // a model stored from a test, with no resonance table, and a project whose model was altered on disk
 const bare = path.join(DATA, 'stored-from-test.hforge');
 const altered = path.join(DATA, 'altered.hforge');
+const climbed = path.join(DATA, 'climbed.hforge');
 execFileSync(PYTHON, ['-c', `
-import sys, h5py
+import copy, sys, h5py
 from hertzforge import Project
 from hertzforge.core.article_model import ArticleModel
-golden, bare, altered = sys.argv[1:]
+from hertzforge.io.article_model import content_hash
+golden, bare, altered, climbed = sys.argv[1:]
 import json, pathlib
 def held(name):
     folder = pathlib.Path(golden) / name
@@ -137,10 +142,27 @@ for name, path in (('article_model_partial', bare), ('article_model', altered)):
     project = Project('Bracket')
     project.add('Example Bracket Model', held(name))
     project.save(path)
+given = held('article_model')
+header = {**copy.deepcopy(given.header), 'format_minor': 1}
+row = header['levels'][0]['resonances'][0]
+many = [{**row, 'mode': k + 1, 'f_hz': 30.0 + 9.0 * k} for k in range(16)]
+header['levels'][0]['resonances'] = many
+# the second level did not find the first
+header['levels'][1]['resonances'] = [{**r, 'f_hz': r['f_hz'] * 0.99} for r in many[1:]]
+header['climb'] = {**copy.deepcopy(held('article_model_climb').header['climb']), 'bursts': [
+    {'asked_db': -6, 'kind': 'ladder', 'outcome': 'completed', 'level': 1,
+     'verdict': {'step': 'abrupt', 'error_db': [1.0]},
+     'reasons': ['Resonance 1 moved 2.22 percent in one step.']}]}
+header['climb']['exposure'] = [e for e in header['climb']['exposure'] if e.get('burst', 0) == 0]
+header['content_hash'] = content_hash(header)
+ArticleModel(header, given.block).read()  # a model the format refuses stops here
+project = Project('Bracket')
+project.add('Example Bracket Model', ArticleModel(header, given.block))
+project.save(climbed)
 with h5py.File(altered, 'r+') as f:
     block = f['objects/0000/block']
     block[100] = block[100] ^ 1
-`, GOLDEN, bare, altered], { cwd: ROOT, env: ENV, stdio: 'inherit' });
+`, GOLDEN, bare, altered, climbed], { cwd: ROOT, env: ENV, stdio: 'inherit' });
 
 // ---- the services -----------------------------------------------------------------------------
 const [analysisPort, shellPort] = [await freePort(), await freePort()];
@@ -249,6 +271,36 @@ try {
 		for (const theme of ['dark', 'light']) {
 			await themed(theme);
 			await shot(page, `${name}_${theme}`);
+		}
+	}
+
+	// ---- 5 ----
+	await pick(climbed);
+	await act('Open');
+	await waitFor('the climbed model', async () => {
+		if (!(await tid(page, 'model-climb').isVisible())) await tid(page, 'object-Example Bracket Model').click();
+		return tid(page, 'model-climb').isVisible();
+	});
+	const jumped = await text(page, 'model-climb');
+	check('a jump is named by its level, by both levels it was asked for and by what it reached', /Level 1, asked -6\.0 dB from the run's ceiling \(-[\d.]+ dB from the highest test\), reached -5\.7 dB: Resonance 1 moved 2\.22 percent in one step\./.test(jumped), jumped.slice(0, 400));
+	check('and says that the level did not find the resonance itself', jumped.includes('Its own peak was not found at this level, so the movement is read from the response around it.'));
+	check('as the table does', /1 1 -5\.7 dB Not found at this level/.test(await text(page, 'model-resonances')) || (await count(page, 'model-mode-missing')) === 1);
+	check('with what it can mean', (await text(page, 'model-not-found')).startsWith('Not found: resonance 1 at level 1. There it moved too far to follow, flattened out or left the band.'));
+	for (const [width, height] of [[1440, 900], [1100, 700]]) {
+		await page.setViewportSize({ width, height });
+		await tid(page, 'model-tracks').scrollIntoViewIfNeeded();
+		await page.waitForTimeout(500);
+		const at = await tid(page, 'model-tracks').evaluate((el) => {
+			const rows = [...el.querySelectorAll('*')].filter((e) => !e.children.length && /^Resonance \d+/.test(e.textContent.trim())).map((e) => e.getBoundingClientRect());
+			return { names: rows.length, bottom: Math.max(...rows.map((r) => r.bottom)), next: el.nextElementSibling.getBoundingClientRect().top, plot: el.querySelector('canvas').getBoundingClientRect().height };
+		});
+		check(`every resonance is named over the words below, at ${width}`, at.names >= 15 && at.bottom <= at.next && at.plot >= 120, JSON.stringify(at));
+		for (const theme of ['dark', 'light']) {
+			await themed(theme);
+			await tid(page, 'model-tracks').scrollIntoViewIfNeeded();
+			await shot(page, `resonances_${width}_${theme}`);
+			await tid(page, 'model-climb').scrollIntoViewIfNeeded();
+			await shot(page, `climb_${width}_${theme}`);
 		}
 	}
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
