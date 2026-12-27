@@ -8680,6 +8680,7 @@
         "params": [
           "environment",
           "source",
+          "more",
           "event",
           "source_class",
           "weight",
@@ -14171,7 +14172,7 @@
         {
           "id": "project.add_environment_source",
           "title": "Add Source",
-          "summary": "Name an object as a source of an event. Whether it is simulated or measured and its content hash are read from it. Origin states that for one that does not say, as an object read from most files does not. The weight and the uncertainty adder are for a combination that reads them. The unit is which article or vehicle it was measured on: records of one unit are not independent, and a reference matrix says so where every record names its unit.",
+          "summary": "Name an object as a source of an event. Whether it is simulated or measured and its content hash are read from it. Origin states that for one that does not say, as an object read from most files does not. The weight and the uncertainty adder are for a combination that reads them. The unit is which article or vehicle it was measured on: records of one unit are not independent, and a reference matrix says so where every record names its unit. Several objects can be named at once: each is a source of its own, and all have the class, the origin and the rest given. Where one is refused, none is added.",
           "params": [
             {
               "name": "environment",
@@ -14184,6 +14185,13 @@
               "label": "Source",
               "type": "enum",
               "options_from": "objects:psd|srs|time_history|sine_level|sine_level_set|specification|shock_specification|transient_specification|sine_sweep_specification"
+            },
+            {
+              "name": "more",
+              "label": "And these, one name a line",
+              "type": "string",
+              "default": "",
+              "multiline": true
             },
             {
               "name": "event",

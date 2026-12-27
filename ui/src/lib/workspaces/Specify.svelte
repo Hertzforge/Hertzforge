@@ -817,6 +817,17 @@
 						{#if s.cheaper?.said}<p class="muted" data-testid="cheaper">{s.cheaper.said}{#if s.couldBeCheaper}{' '}<button class="link" onclick={() => (s.takeCheaper(), void toForm())}>Use the quicker values</button>{/if}</p>{/if}
 						{#if s.nothingToAdd}<p><button class="btn sm" data-testid="import-first" onclick={() => void s.fromRun()}>Import a file</button></p>{/if}
 						<PaneGuard of={s.formParams}><ParamForm required={s.required} choices={s.choices} heads={s.heads} offers={Object.fromEntries((s.offers ?? []).filter((each) => s.changes(each)).map((each) => [each.name, each.shown]))} ontake={(name) => s.take(name)} onedit={(name) => s.edit(name)} params={s.formParams} bind:values={s.values} notes={s.notes} problems={s.problems} refusals={s.refusals} readAs={s.readAs} showAllErrors={s.tried} choosers={s.byHand ? HAND_CHOOSERS : undefined} idPrefix="specify-{s.op.id.replace('.', '-')}" /></PaneGuard>
+						{#if s.addable.length}
+							<fieldset class="reads" data-testid="adding">
+								<legend>Add in the same step: {s.adding.length} of {s.addable.length}</legend>
+								<p class="muted">Each one ticked is a source of its own, with what is stated above.</p>
+								<div class="alladding">
+									{#each s.addable as name, i (i)}
+										<label><input type="checkbox" aria-label="Add {name} as well" checked={s.adding.includes(name)} onchange={() => s.toggleAdding(name)} /> <span class="name">{name}</span></label>
+									{/each}
+								</div>
+							</fieldset>
+						{/if}
 						{#if s.kept}
 							{@const { steps, out } = s.kept}
 							<fieldset class="reads" data-testid="steps-kept">
@@ -1570,6 +1581,13 @@
 		margin: 0;
 		padding: 0;
 		border: 0;
+	}
+	.alladding {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		max-height: 12rem;
+		overflow-y: auto;
 	}
 	.reads legend {
 		padding: 0 0 4px;

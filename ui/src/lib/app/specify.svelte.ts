@@ -473,7 +473,7 @@ export class SpecifyState {
 
 	/** Whether the operation reads one or more of the event's sources, which are ticked instead of typed. */
 	get readsSeveral(): boolean {
-		return !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
+		return this.opId !== ADD_SOURCE && !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
 	}
 
 	/** The form reads matrices of cross terms, every one ticked by the same form. */
@@ -497,7 +497,7 @@ export class SpecifyState {
 
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
-		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
+		const several = this.opId === ADD_SOURCE ? ['more'] : this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
 		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
@@ -706,7 +706,7 @@ export class SpecifyState {
 
 	/** The object picked as a source states no unit, so the form has to. */
 	private get unitWanted(): boolean {
-		return this.opId === ADD_SOURCE && 'data_unit' in this.values && this.read.unitless.includes(String(this.values.source ?? ''));
+		return this.opId === ADD_SOURCE && 'data_unit' in this.values && [String(this.values.source ?? ''), ...this.adding].some((name) => this.read.unitless.includes(name));
 	}
 
 	/** Channels of a source that may be the project's own under another name, by the source. */
@@ -779,7 +779,7 @@ export class SpecifyState {
 		}
 		if (this.opId === START && this.values.revises) blank('by', 'Give the name of who starts the next revision.');
 		if (this.opId === ISSUE && this.willIssue && !this.willIssue.picked && this.willIssue.ends.length > 1) out.specification = 'Pick which one to issue.';
-		if (this.unitWanted) blank('data_unit', 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
+		if (this.unitWanted) blank('data_unit', this.adding.length ? 'One or more of these state no unit: give the unit of their values, or "not stated" if nobody knows it.' : 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
 		if (this.opId === ADD_EVENT) {
 			blank('event', 'Give the event a name.');
 			if (!(Number(withUnit(this.values.duration_s)?.number ?? this.values.duration_s) > 0)) out.duration_s = 'Enter more than 0 s.';
@@ -879,6 +879,7 @@ export class SpecifyState {
 		const held = this.event?.sources.map((each) => each.object) ?? [];
 		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: 'Every object this takes is a source of the event already. Import or make another to add it.' };
 		if (source && this.nothingToAdd) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (this.addable.length) out.source = { ...out.source, text: `${out.source ? `${out.source.text} ` : ''}Others of its kind can be ticked at the foot of this form, to add them in the same step.` };
 		if (this.orderWanted) out.order = { lead: 'Required.', text: 'No document read here gives the order for this margin and this floor.' };
 		return out;
 	}
@@ -1020,6 +1021,25 @@ export class SpecifyState {
 		if (!this.cheaper) return;
 		this.values = { ...this.values, ...this.cheaper.params };
 		for (const name of Object.keys(this.cheaper.params)) this.edit(name);
+	}
+
+	/** What Add Source can add in the same step as the source picked: the others of its kind, which the class and the origin stated can hold for, that are no source yet and that no step made. */
+	get addable(): string[] {
+		const source = this.opId === ADD_SOURCE && this.params.some((p) => p.name === 'more') && this.params.find((p) => p.name === 'source');
+		const [picked, kind] = [String(this.values.source ?? ''), this.kindOf(this.values.source)];
+		if (!source || !kind) return [];
+		const held = this.event?.sources.map((each) => each.object) ?? [];
+		return optionsFor(source).map((o) => String(o.value)).filter((name) => name !== picked && !held.includes(name) && this.kindOf(name) === kind && !this.isMade(name));
+	}
+	/** Of those, the ones ticked. */
+	get adding(): string[] {
+		const ticked = String(this.values.more ?? '').split('\n');
+		return this.addable.filter((name) => ticked.includes(name));
+	}
+	toggleAdding(name: string): void {
+		const on = this.adding.includes(name) ? this.adding.filter((each) => each !== name) : [...this.adding, name];
+		this.values = { ...this.values, more: this.addable.filter((each) => on.includes(each)).join('\n') };
+		this.edit('more');
 	}
 
 	/** Add Source is open and the project has no object it takes. */
@@ -2227,8 +2247,9 @@ export class SpecifyState {
 		this.values = { ...this.values, steps_kept: kept.length === steps.length ? 'all' : kept.length ? numbersSaid(kept.map(Number)) : 'none' };
 	}
 
-	/** The sources ticked, as the operation takes them; nothing for one that reads no list. */
+	/** The sources ticked, as the operation takes them; nothing for one that reads no list. What Add Source adds beside the one picked goes the same way. */
 	private sourcesRead(): ParamValues {
+		if (this.adding.length) return { more: this.adding.join('\n') };
 		if (!this.readsSeveral || !this.picked.length) return {};
 		// events are combined whole: the matrices the app ticked beside them are not asked for as well
 		if (this.combinesEvents && this.pickedByApp) return {};

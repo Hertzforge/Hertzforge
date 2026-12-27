@@ -2594,6 +2594,31 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openAtSources(ADD.id);
 		expect(s.values).toMatchObject({ source_class: '', origin: '' });
 	});
+	it('adds the others ticked beside the source picked in one step, and nothing more where none is', async () => {
+		const more = { name: 'more', label: 'And these', type: 'string', default: '', multiline: true };
+		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd|specification'), more] };
+		const { app, s, runs } = await make(project(...FULL, psd('Run 7'), psd('Run 8'), { ...psd('Table'), kind: 'specification' }));
+		app.catalog = { operations: [...ops.filter((o) => o.id !== ADD.id), ADD] } as never;
+		s.openAtSources(ADD.id);
+		expect(s.addable, 'nothing to go with until one is picked').toEqual([]);
+		expect(s.readsSeveral, "it adds sources, and reads none of the event's").toBe(false);
+		s.values.source = 'Run 7';
+		s.edit('source');
+		expect(s.addable, 'the others of its kind that are no source yet').toEqual(['Other', 'Run 8']);
+		expect(s.formParams.map((p) => p.name)).not.toContain('more');
+		expect(s.notes.source.text).toContain('ticked at the foot of this form');
+		s.toggleAdding('Run 8');
+		s.toggleAdding('Other');
+		expect(s.adding).toEqual(['Other', 'Run 8']);
+		s.toggleAdding('Other');
+		await s.run();
+		expect(runs.at(-1)!.params).toMatchObject({ source: 'Run 7', more: 'Run 8' });
+		s.openAtSources(ADD.id);
+		s.values.source = 'Run 7';
+		s.edit('source');
+		await s.run();
+		expect(runs.at(-1)!.params).not.toHaveProperty('more');
+	});
 	it('starts on what the open revision made and not on the revision issued before', async () => {
 		const { app, s } = await make(project(...FULL, specOf('Old'), specOf('New'), record('Spec')));
 		Object.assign(s, { read: { ...s['read'], steps: [{ ...s.steps[0], makes: ['New'] }, { ...s.steps[0], makes: ['Old'] }], toIssue: [{ specification: 'New', name: 'Spec', revision: 'B', level: '', duration: '', against: '' }] } });
