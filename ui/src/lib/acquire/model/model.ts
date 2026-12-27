@@ -612,7 +612,11 @@ export function rateWords(differences: MimoModelIdentityItem[] | undefined): str
 	return d ? `The model was measured at ${d.model} and this test samples at ${d.test}. The response can read differently for that alone, with nothing touched. Sample at the model's rate to compare like with like.` : null;
 }
 
-/** The level read, of those stored. */
+/** The level a check compares with, where it is not the level read. */
+export function checkedWords(l: ModelStatus['level']): string | null {
+	return l.checked === undefined || l.checked === l.index ? null : `Level ${l.checked}, the model's survey. A louder level is measured with a drive shaped to the article, which reads a narrow resonance otherwise.`;
+}
+
 export function levelWords(m: Pick<ModelStatus, 'level'>): string {
 	const l = m.level;
 	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;

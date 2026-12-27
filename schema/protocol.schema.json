@@ -5735,6 +5735,7 @@
         "level": {
           "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
           "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
+                         "checked": {"description": "The level a check compares with, the model's own reference level.", "type": "integer", "minimum": 0},
                          "overall_db": {"type": ["number", "null"]}, "chosen": {"enum": ["highest", "nearest"]},
                          "asked_db": {"type": ["number", "null"]}}
         },
@@ -5984,6 +5985,7 @@
           "level": {
             "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
             "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
+                           "checked": {"description": "The level a check compares with, the model's own reference level.", "type": "integer", "minimum": 0},
                            "overall_db": {"type": ["number", "null"]}, "chosen": {"enum": ["highest", "nearest"]},
                            "asked_db": {"type": ["number", "null"]}}
           },

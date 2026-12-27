@@ -3629,3 +3629,52 @@ async fn a_model_finder_model_of_the_plain_simulator_reads_current_in_mimo_rando
         assert_eq!(v["holds"], json!([]), "{v}");
     }
 }
+
+/// An article whose resonances fall with level, and that nobody touched, is not read as changed: a
+/// check plays at a low level, and compares with the model's survey and not with the louder level
+/// the run starts from. The same article with one resonance moved still reads Changed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_compares_with_the_survey_and_not_with_the_level_the_run_starts_from() {
+    let b = Bench::new("finder-survey");
+    let falls = |p: NamedPlant| support::finder::softening(p, 0.05);
+    let given = structure_file(&b.dir, "bracket", &falls(StandardPlant::Modal4x4.build()));
+    let moved = structure_file(&b.dir, "moved", &falls(modal_4x4_moved()));
+    let mut c = b.service(&given, rows()).await;
+    finder_started(&mut c).await;
+    let over = |s: &Value| s["state"] == "finished" || s["state"] == "held";
+    let end = finder_until(&mut c, "the end", over).await;
+    assert!(end["model"].is_object(), "{} {}", end["end"], end["hold"]);
+    let of = |k: &str| end["model"][k].as_str().expect(k).to_owned();
+    for (file, mode, is_changed) in [
+        (&given, "compare", false),
+        (&given, "step", false),
+        (&moved, "step", true),
+    ] {
+        let mut load = b.load(&of("content_hash"), mode);
+        load["path"] = json!(of("folder"));
+        load["identity"] = support::finder::config()["identity"].clone();
+        let mut c = b.service(file, rows()).await;
+        c.ok("mimo_random.model.load", load).await;
+        let held = c.ok("mimo_random.status", json!({})).await["model"].clone();
+        let level = held["level"].clone();
+        assert!(level["index"].as_u64() > Some(0), "{level}");
+        assert_eq!(level["checked"], 0, "{level}");
+        c.ok("mimo_random.start", json!({})).await;
+        if mode != "compare" {
+            check(&mut c).await;
+        }
+        let judged = |d: &Value| {
+            d["model"]["checks"]
+                .as_array()
+                .is_some_and(|k| !k.is_empty())
+        };
+        let s = wait(&mut c, "the reading", judged).await;
+        let check = &s["model"]["checks"][0];
+        eprintln!("{mode} {is_changed}: {}", check["reading"]);
+        let verdict = if is_changed { "changed" } else { "current" };
+        assert_eq!(check["verdict"], verdict, "{mode}: {check}");
+        c.ok("mimo_random.abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&c);
+    }
+}

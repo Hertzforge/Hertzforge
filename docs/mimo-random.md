@@ -761,6 +761,10 @@ ceiling or an abort line of the test is cut there, before it could end the run, 
 The time the check drove the article, and the rms and the peak of every drive and gauge, are in the
 run's record and the ledger.
 
+The check compares with the model's survey, its level 0, and not with the louder level the run starts
+from: a louder level is measured with a drive shaped to the article, which reads a narrow resonance
+otherwise than a flat one does. When the two levels differ the card names both.
+
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
 at the worst gauge by itself, whichever is larger. It is compared with two gates, which come from

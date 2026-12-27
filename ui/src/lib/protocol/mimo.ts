@@ -850,7 +850,7 @@ export interface MimoModelStatus {
 	source: DataSource;
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
-	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null };
+	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null; /** The level a check compares with; absent from a service that does not say. */ checked?: number };
 	/** Where this test asks for more than the model was measured at. */
 	outside: {
 		band_hz: { asked: [number, number]; measured: [number, number] } | null;

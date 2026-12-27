@@ -311,6 +311,25 @@ fn noise_alone_is_never_sorted_as_a_change() {
 }
 
 #[test]
+fn a_shift_noise_alone_could_make_is_not_a_move() {
+    // Weakly coherent averages of one article: the fits scatter by more than they say.
+    let mut far = 0.0f64;
+    for coherence in [0.5, 0.35, 0.25] {
+        for seed in 1..=20 {
+            let c = Case::seeded(&MODES, coherence, seed).check("weak coherence");
+            for s in &reading(&c).resonance_shifts {
+                far = far.max(s.shift_percent.abs());
+                assert_eq!(s.moved, Some(false), "{coherence} {seed} {s:?}");
+            }
+        }
+    }
+    assert!(
+        far > 0.1,
+        "no fit scattered: the test sees nothing ({far} %)"
+    );
+}
+
+#[test]
 fn identical_noiseless_responses_read_zero() {
     let mut case = Case::new(&MODES);
     case.stored = response(&MODES);

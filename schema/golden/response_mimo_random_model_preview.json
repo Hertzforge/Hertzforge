@@ -64,7 +64,8 @@
     "of": 1,
     "overall_db": -20.1,
     "chosen": "highest",
-    "asked_db": null
+    "asked_db": null,
+    "checked": 0
    },
    "ledger": {
     "path": "/home/operator/hertzforge/models/bracket.ledger.json",

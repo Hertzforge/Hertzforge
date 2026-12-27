@@ -136,7 +136,8 @@
     "of": 1,
     "overall_db": -20.1,
     "chosen": "nearest",
-    "asked_db": -18.5
+    "asked_db": -18.5,
+    "checked": 0
    },
    "outside": {
     "band_hz": null,

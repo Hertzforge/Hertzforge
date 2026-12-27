@@ -13,7 +13,7 @@
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, checkedWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -284,6 +284,7 @@
 					<dl>
 						<div><dt>Measured on</dt><dd>{loaded.source === 'SIM' ? 'The simulator' : 'Hardware'}</dd></div>
 						<div><dt>Level read</dt><dd>{levelWords(loaded)}</dd></div>
+						{#if checkedWords(loaded.level)}<div><dt>Checked against</dt><dd data-testid="model-checked-against">{checkedWords(loaded.level)}</dd></div>{/if}
 						<div><dt>Mode</dt><dd>{MODE_WORDS[loaded.mode].label}</dd></div>
 						<div><dt>Lines covered</dt><dd class="num">{loaded.lines.known} of {loaded.lines.band} in the test's band</dd></div>
 						<div><dt>Gates</dt><dd class="num">Current under {gateValue(loaded.gates.current_below)}, Changed over {gateValue(loaded.gates.changed_above)}, {loaded.gates.basis === 'repeat' ? "from the model's own repeated survey" : 'the standard ones: the model has no repeated survey'}</dd></div>

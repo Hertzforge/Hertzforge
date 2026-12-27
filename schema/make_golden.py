@@ -1081,7 +1081,8 @@ MODEL_LOADED = {
     'history': MODEL_LEDGER, 'refresh': {'used': None, 'problem': None}, 'not_checked': [],
     'time': MODEL_TIMES, 'burst': MODEL_BURST, 'playing': None,
     'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
-    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5,
+              'checked': 0},
     'outside': {
         'band_hz': None, 'overall_db': {'asked': 0, 'measured': -20.1},
         'gauges': [{'model_channel': 1, 'asked': 2.6, 'highest': 0.28}],
@@ -1258,7 +1259,8 @@ MODEL_PREVIEW = {
              'software': '0.1.54'},
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
-    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None,
+              'checked': 0},
     'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD]},
     'comparison': {
         'run_id': 'm-0003',

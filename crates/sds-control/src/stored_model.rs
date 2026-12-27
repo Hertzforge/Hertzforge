@@ -14,7 +14,7 @@ use crate::mimo::model::{
     CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
 };
 use crate::protocol::{ErrorCode, MethodError};
-use hertzforge_article_model::adapt::{AdaptError, ModuleGrid, WantedLevel};
+use hertzforge_article_model::adapt::{AdaptError, Adapted, ModuleGrid, WantedLevel};
 use hertzforge_article_model::apart::check;
 use hertzforge_article_model::check::{
     gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition, GaugeReading,
@@ -380,7 +380,8 @@ pub struct Loaded {
     levels: usize,
     level_overall_db: Option<f64>,
     source: Source,
-    resonances: Vec<Resonance>,
+    /// The level a check compares with, the model's reference level.
+    checked: Checked,
     /// Where the test goes past what was measured, as data; `null`: nowhere.
     outside: Value,
     /// Gauges by drives over the whole grid, zero where the model has nothing.
@@ -389,7 +390,6 @@ pub struct Loaded {
     pub coherence: Vec<f64>,
     /// What each drive played over the test's band, volts.
     pub drive_vrms: Vec<f64>,
-    averages: f64,
     /// The band's lines the model covers.
     covered: Vec<usize>,
     /// The model's row for each of the test's gauges and drives.
@@ -409,6 +409,26 @@ pub struct Loaded {
     refreshes: Refreshes,
     /// The burst made from it on this test, once it was asked for.
     burst: std::sync::OnceLock<Option<BurstPlan>>,
+}
+
+/// The level of a model that a check compares with, on the test's grid. It is the survey, as the
+/// format says, and not the level a run starts from: a louder level played a drive shaped to the
+/// article, which reads a narrow resonance otherwise than a flat one does, and an article nobody
+/// touched would then read as changed.
+#[derive(Debug, Clone)]
+struct Checked {
+    level: usize,
+    on: OnTest,
+    averages: f64,
+    resonances: Vec<Resonance>,
+}
+
+/// A response of the model on the test's grid, in the order of the test's gauges and drives.
+#[derive(Debug, Clone)]
+struct OnTest {
+    frf: MatrixStack,
+    coherence: Vec<f64>,
+    covered: Vec<usize>,
 }
 
 /// Each frame's worth of independent averages, for Welch frames of `window` that
@@ -675,7 +695,6 @@ impl Loaded {
             on = on.whole(m).map_err(adapt_refused)?;
         }
         let level = on.level;
-        let random = m.random(level).map_err(unreadable)?;
 
         // The model's gauge and drive behind each of the test's, by place.
         let (gauges, drives) = (h.gauges(), h.drives());
@@ -710,25 +729,24 @@ impl Loaded {
             return Err(unusable(said).with_detail(detail));
         }
 
-        let (n, nd) = (from.len(), drive_from.len());
-        let mut frf = MatrixStack::zeros(test.lines, n, nd);
-        let mut coherence = vec![f64::NAN; test.lines * n];
-        let mut covered = Vec::new();
-        for (k, l) in (test.grid.band.0..test.grid.band.1).enumerate() {
-            if !on.covered[k] {
-                continue;
-            }
-            for (i, g) in from.iter().enumerate() {
-                let Some(g) = *g else { continue };
-                for (j, &d) in drive_from.iter().enumerate() {
-                    frf.set(l, i, j, on.frf.get(k, g, d));
-                }
-                if let Some(c) = &on.coherence[g] {
-                    coherence[l * n + i] = c[k];
-                }
-            }
-            covered.push(l);
-        }
+        let checked = h.surveys.reference_level;
+        let checked_on = m
+            .adapted(WantedLevel::Number(checked), test.grid)
+            .map_err(adapt_refused)?;
+        let survey = m.random(checked).map_err(unreadable)?;
+        let checked = Checked {
+            level: checked,
+            on: on_test(&checked_on, &test, &from, &drive_from),
+            averages: survey.frames as f64 * frame_worth(survey.window, survey.overlap),
+            resonances: (h.levels[checked].resonances.iter().flatten())
+                .map(Into::into)
+                .collect(),
+        };
+        let OnTest {
+            frf,
+            coherence,
+            covered,
+        } = on_test(&on, &test, &from, &drive_from);
         let (f_lo, f_hi) = test.band_hz();
         let g = &h.grid;
         let drive = m.drive_matrix(level).map_err(unreadable)?;
@@ -792,12 +810,11 @@ impl Loaded {
             levels: h.levels.len(),
             level_overall_db: lv.reached.overall_db,
             source: h.provenance.source,
-            resonances: lv.resonances.iter().flatten().map(Into::into).collect(),
+            checked,
             outside: outside_json(m, &asked),
             frf,
             coherence,
             drive_vrms,
-            averages: random.frames as f64 * frame_worth(random.window, random.overlap),
             covered,
             gauge_rows,
             drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
@@ -958,10 +975,11 @@ impl Loaded {
         self.judge_by(
             m,
             &Against {
-                frf: &self.frf,
-                coherence: &self.coherence,
-                averages: self.averages,
-                resonances: &self.resonances,
+                frf: &self.checked.on.frf,
+                coherence: &self.checked.on.coherence,
+                covered: &self.checked.on.covered,
+                averages: self.checked.averages,
+                resonances: &self.checked.resonances,
                 setup: self.standing.state,
                 turned: &self.turned,
             },
@@ -976,6 +994,7 @@ impl Loaded {
             &Against {
                 frf: &before.frf,
                 coherence: &before.coherence,
+                covered: &self.covered,
                 averages: self.averages_of(before.frames),
                 resonances: &[],
                 setup: SetupState::Same,
@@ -1010,7 +1029,7 @@ impl Loaded {
             on.all(|v| v.re.is_finite() && v.im.is_finite())
         };
         let known = |l: &usize| *l > 0 && finite(&m.frf, *l) && finite(to.frf, *l);
-        let lines: Vec<usize> = self.covered.iter().copied().filter(known).collect();
+        let lines: Vec<usize> = to.covered.iter().copied().filter(known).collect();
         let band = self.band_lines();
         if 2 * lines.len() < band {
             return Err(format!(
@@ -1264,6 +1283,7 @@ impl Loaded {
             "design": d.design,
             "unit": d.unit,
             "level": {"index": self.level, "of": self.levels, "overall_db": self.level_overall_db,
+                      "checked": self.checked.level,
                       "chosen": if self.request.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.request.level_db},
             "outside": self.outside,
@@ -1286,11 +1306,40 @@ impl Loaded {
 struct Against<'a> {
     frf: &'a MatrixStack,
     coherence: &'a [f64],
+    /// The band's lines it is known on.
+    covered: &'a [usize],
     averages: f64,
     resonances: &'a [Resonance],
     setup: SetupState,
     /// The channels it was measured through with the other sign ([`Loaded::turned`]).
     turned: &'a [(u32, String)],
+}
+
+/// `on`, read for the test: `from` and `drive_from` give the model's gauge and drive behind each of
+/// the test's.
+fn on_test(on: &Adapted, test: &Test, from: &[Option<usize>], drive_from: &[usize]) -> OnTest {
+    let n = from.len();
+    let mut out = OnTest {
+        frf: MatrixStack::zeros(test.lines, n, drive_from.len()),
+        coherence: vec![f64::NAN; test.lines * n],
+        covered: Vec::new(),
+    };
+    for (k, l) in (test.grid.band.0..test.grid.band.1).enumerate() {
+        if !on.covered[k] {
+            continue;
+        }
+        for (i, g) in from.iter().enumerate() {
+            let Some(g) = *g else { continue };
+            for (j, &d) in drive_from.iter().enumerate() {
+                out.frf.set(l, i, j, on.frf.get(k, g, d));
+            }
+            if let Some(c) = &on.coherence[g] {
+                out.coherence[l * n + i] = c[k];
+            }
+        }
+        out.covered.push(l);
+    }
+    out
 }
 
 /// Where a test goes past what the model was measured at; `null`: nowhere.
@@ -2119,7 +2168,7 @@ impl Previewed {
             "band_hz": [m.valid_band_hz().0, m.valid_band_hz().1],
             "df_hz": h.grid.df_hz,
             "levels": levels,
-            "level": {"index": level, "of": h.levels.len(),
+            "level": {"index": level, "of": h.levels.len(), "checked": h.surveys.reference_level,
                       "overall_db": h.levels[level].reached.overall_db,
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.level_db},

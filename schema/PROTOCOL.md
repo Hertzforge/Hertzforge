@@ -4632,7 +4632,7 @@ each change of it:
 |---|---|
 | `path`, `content_hash`, `ledger`, `source`, `design`, `unit` | The model: its folder, its hash, the ledger beside it, and what it says of itself |
 | `history` | What that ledger said when the model was loaded, and once a run is armed when it was, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
-| `level` | The level read: `{"index","of","overall_db","chosen","asked_db"}`, `chosen` `highest` or `nearest` |
+| `level` | The level read: `{"index","of","overall_db","chosen","asked_db","checked"}`, `chosen` `highest` or `nearest`. `index` counts from 0, as the model's own list does. `checked` is the level a check compares with: the model's reference level, which for a model a climb made is its survey |
 | `outside` | Where this test asks for more than was measured, `{"band_hz","overall_db","gauges","message"}`, or null |
 | `lines` | `{"known","band"}`: the test's lines the model knows, and all of them |
 | `gates` | `{"current_below","changed_above","basis"}`, `basis` `repeat` (from the model's own repeated survey) or `floor` |

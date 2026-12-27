@@ -86,7 +86,8 @@ const DELAY_STRENGTH: f64 = 0.8;
 const DELAY_SIGMAS: f64 = 4.0;
 
 /// A resonance has moved when the shift is at least this fraction of its frequency, this many
-/// half-power bandwidths and this many standard errors of the fit.
+/// half-power bandwidths and this many standard errors of the fit, and a gauge changed beside it by
+/// more than noise alone would read.
 const MOVED_FRACTION: f64 = 0.001;
 const MOVED_BANDWIDTHS: f64 = 0.05;
 const MOVED_SIGMAS: f64 = 4.0;
@@ -1577,15 +1578,32 @@ fn sort_change(
 /// The gauges whose own change is over the gate on the lines within a bandwidth or so of a
 /// resonance, before or after.
 fn gauges_changed_near(pair: &Pair<'_>, shift: &Shift) -> Vec<usize> {
+    gauges_near(pair, shift, |value, noise| {
+        over(value, noise, &pair.input.gates)
+    })
+}
+
+/// The gauges whose change on those lines, and what noise alone reads there, are as `is`.
+fn gauges_near(pair: &Pair<'_>, shift: &Shift, is: impl Fn(f64, f64) -> bool) -> Vec<usize> {
     let reach = |f: f64, z: f64| f * (2.0 * z).max(MOVED_FRACTION);
     let low = (shift.f_before_hz - reach(shift.f_before_hz, shift.damping_before))
         .min(shift.f_after_hz - reach(shift.f_after_hz, shift.damping_after));
     let high = (shift.f_before_hz + reach(shift.f_before_hz, shift.damping_before))
         .max(shift.f_after_hz + reach(shift.f_after_hz, shift.damping_after));
-    gauges_over(pair, |f| f >= low && f <= high)
+    gauges_where(pair, |f| f >= low && f <= high, is)
 }
 
 fn gauges_over(pair: &Pair<'_>, within: impl Fn(f64) -> bool) -> Vec<usize> {
+    gauges_where(pair, within, |value, noise| {
+        over(value, noise, &pair.input.gates)
+    })
+}
+
+fn gauges_where(
+    pair: &Pair<'_>,
+    within: impl Fn(f64) -> bool,
+    is: impl Fn(f64, f64) -> bool,
+) -> Vec<usize> {
     let lines: Vec<usize> = pair
         .lines
         .iter()
@@ -1599,7 +1617,7 @@ fn gauges_over(pair: &Pair<'_>, within: impl Fn(f64) -> bool) -> Vec<usize> {
             .collect();
         let value = median_of(c.iter().map(|c| c.ratio));
         let noise = median_of(c.iter().map(|c| c.noise));
-        over(value, noise, &pair.input.gates)
+        is(value, noise)
     };
     pair.used.iter().copied().filter(|g| changed(g)).collect()
 }
@@ -1711,7 +1729,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         let shift = after.f_hz - before.f_hz;
         let error = before.error.hypot(after.error) * before.f_hz;
         let bandwidth = 2.0 * r.damping_ratio * before.f_hz;
-        out.shifts.push(Shift {
+        let mut shift_read = Shift {
             mode: r.mode,
             f_before_hz: before.f_hz,
             f_after_hz: after.f_hz,
@@ -1722,7 +1740,14 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
             moved: shift.abs() >= MOVED_FRACTION * before.f_hz
                 && shift.abs() >= MOVED_BANDWIDTHS * bandwidth
                 && shift.abs() >= MOVED_SIGMAS * error,
-        });
+        };
+        // The fit's own error does not know how far the averages scatter: a shift that no gauge
+        // shows over its noise is one that noise alone could make.
+        shift_read.moved &= !gauges_near(pair, &shift_read, |value, noise| {
+            value >= NOISE_MARGIN * noise
+        })
+        .is_empty();
+        out.shifts.push(shift_read);
     }
     // One the table does not name, or a model with no table: the same search the other way.
     let named: Vec<&Pole> = found.iter().map(|(_, before, _)| before).collect();
