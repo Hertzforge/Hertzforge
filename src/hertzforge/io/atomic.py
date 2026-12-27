@@ -33,6 +33,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from typing import Any
 
 #: up to what size a file is told apart by its content as well as its size and
 #: time: the size a project's arrays are mapped from rather than read, past
@@ -46,6 +47,11 @@ OTHER_HOST_S = 24 * 3600.0
 
 #: how long a save waits for another program's check and rename of the same file
 LOCK_WAIT_S = 30.0
+
+#: how long a step waits for a file that another program has open. Windows neither replaces nor
+#: opens such a file, and a virus scanner, an indexer or another window reading it is soon done.
+#: Other systems do both at any time, so a refusal there is one of rights, and is told at once
+OPEN_WAIT_S = 2.0 if os.name == 'nt' else 0.0
 
 #: the longest file name, in bytes, a partial file's name repeats whole
 _NAME_BYTES = 180
@@ -239,15 +245,40 @@ def _locked(file: int) -> bool:
     return True
 
 
+def _once_free(call: Callable[..., Any], *args: Any) -> Any:
+    """`call(*args)`, asked again for up to `OPEN_WAIT_S` while the system refuses it."""
+    until = time.monotonic() + OPEN_WAIT_S
+    while True:
+        try:
+            return call(*args)
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+        time.sleep(0.01)
+
+
+def _opened(lock: str) -> int:
+    """The lock file at `lock` open, made where there is none, and open only to read where it is
+    another user's. One that another process is removing is there and refused at one moment and gone
+    at the next, so a refusal is asked about again, once at least and for up to `OPEN_WAIT_S`. What
+    is refused still, as in a folder not to write in, is a PermissionError."""
+    until, again = time.monotonic() + OPEN_WAIT_S, False
+    while True:
+        try:
+            return os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
+        except PermissionError:
+            with contextlib.suppress(PermissionError, FileNotFoundError):
+                return os.open(lock, os.O_RDONLY)
+            if again and time.monotonic() >= until:
+                raise
+        again = True
+        time.sleep(0.01)
+
+
 def _taken(lock: str) -> int | None:
     """The lock file at `lock` opened and held by this process; None while another holds it. One
     that was removed while it was being taken is no lock any more, and is left."""
-    try:
-        file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
-    except PermissionError:                            # another user's, or one about to go
-        if not os.path.exists(lock):
-            raise
-        file = os.open(lock, os.O_RDONLY)
+    file = _opened(lock)
     try:
         if _locked(file) and os.path.samestat(os.fstat(file), os.stat(lock)):
             return file
@@ -459,7 +490,7 @@ def replacing(path: str | os.PathLike,
             with only_here(path):
                 if before is not None:
                     before(partial)
-                os.replace(partial, path)
+                _once_free(os.replace, partial, path)
             _folder_flushed(folder)
         finally:
             with contextlib.suppress(FileNotFoundError):

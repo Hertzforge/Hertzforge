@@ -53,7 +53,9 @@ def _copied(value: Any) -> Any:
 
 
 def _fields(obj: Any) -> dict[str, Any]:
-    return {key: _copied(value) for key, value in getattr(obj, '__dict__', {}).items()}
+    # taken in one go first: the reader thread keeps what it read ahead on a shape set
+    # (`projects.read_ahead`) while a step begins, and a dict that grows cannot be looped over
+    return {key: _copied(value) for key, value in dict(getattr(obj, '__dict__', {})).items()}
 
 
 class AsItWas:

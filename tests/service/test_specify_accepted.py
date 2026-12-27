@@ -150,7 +150,7 @@ def test_a_life_said_in_other_units_is_the_same_change(monkeypatch):
 SOURCE = Path(hertzforge.__file__).parent
 CALLS = [(path.relative_to(SOURCE).as_posix(), node) for part in ('core', 'service', 'io')
          for path in sorted((SOURCE / part).glob('*.py'))
-         if 'inding' in (text := path.read_text()) for node in ast.walk(ast.parse(text))
+         if 'inding' in (text := path.read_text(encoding='utf-8')) for node in ast.walk(ast.parse(text))
          if isinstance(node, ast.Call)]
 #: what words a value: none of it goes into a key
 WORDING = {'digits', 'hertz', 'lasting', 'count_of', 'agreeing', 'low_to_high', 'describe',
