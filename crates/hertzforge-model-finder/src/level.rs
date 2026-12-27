@@ -4,7 +4,7 @@ use crate::player::merge;
 use crate::watch::averages;
 use hertzforge_article_model::check::{
     check, read_poles, scaled, unit_scales, Check, CheckError, CheckInput, Gates, GaugeCondition,
-    PoleReading, Resonance, Uncertainty, TOLD_ERRORS,
+    Resonance, Uncertainty, TOLD_ERRORS,
 };
 use hertzforge_article_model::header::{ChannelRow, Reading};
 use hertzforge_article_model::ledger::SetupState;
@@ -453,28 +453,28 @@ pub fn read(
             list.extend(p.map(|p| p.f_hz));
         }
     }
-    let named =
-        |(k, ((r, p), without)): (usize, ((&Resonance, &Option<PoleReading>), &Vec<f64>))| {
-            // Too fragile to say how good it is.
-            let p = p.filter(|_| without.len() > 1)?;
-            let n = without.len() as f64;
-            let mean = without.iter().sum::<f64>() / n;
-            let squares = without.iter().map(|f| (f - mean).powi(2)).sum::<f64>();
-            let scatter = p.fit_error_hz.max((squares * (n - 1.0) / n).sqrt());
-            let narrower = p.damping_ratio.min(r.damping_ratio);
-            // The figure is of a change between two readings: each has the share of it that makes the
-            // smallest change two such readings can tell no less.
-            let window = (resolution_hz(p.f_hz, narrower, df_hz) / (TOLD_ERRORS * SQRT_2))
-                .max(by_window(k).unwrap_or(p.damping_ratio * p.f_hz));
-            Some(ResonanceReading {
-                mode: r.mode,
-                f_hz: p.f_hz,
-                damping_ratio: p.damping_ratio.max(1e-5),
-                error_hz: three_digits(scatter.hypot(window)),
-            })
-        };
-    let list = survey.resonances.iter().zip(&whole).zip(&without);
-    Ok(list.enumerate().filter_map(named).collect())
+    let named = |(k, r): (usize, &Resonance)| {
+        let without = &without[k];
+        // Too fragile to say how good it is.
+        let p = whole[k].filter(|_| without.len() > 1)?;
+        let n = without.len() as f64;
+        let mean = without.iter().sum::<f64>() / n;
+        let squares = without.iter().map(|f| (f - mean).powi(2)).sum::<f64>();
+        let scatter = p.fit_error_hz.max((squares * (n - 1.0) / n).sqrt());
+        let narrower = p.damping_ratio.min(r.damping_ratio);
+        // The figure is of a change between two readings: each has the share of it that makes the
+        // smallest change two such readings can tell no less.
+        let window = (resolution_hz(p.f_hz, narrower, df_hz) / (TOLD_ERRORS * SQRT_2))
+            .max(by_window(k).unwrap_or(p.damping_ratio * p.f_hz));
+        Some(ResonanceReading {
+            mode: r.mode,
+            f_hz: p.f_hz,
+            damping_ratio: p.damping_ratio.max(1e-5),
+            error_hz: three_digits(scatter.hypot(window)),
+        })
+    };
+    let list = survey.resonances.iter().enumerate();
+    Ok(list.filter_map(named).collect())
 }
 
 /// What [`coarser`] adds to the error the window makes, over that error: its weights are half a
