@@ -55,7 +55,7 @@ from typing import Any
 
 from .apart import open_hdf5
 from .atomic import replacing
-from .refusals import DamagedFile, fault, reading, words
+from .refusals import DamagedFile, UncheckedFile, fault, reading, words
 
 #: the two kinds of table, by the name a request gives
 KINDS = ('channels', 'breakpoints')
@@ -1202,6 +1202,8 @@ def _hforge_holding(path: str, name: str, kind: str) -> list[str]:
 
     try:
         f = open_hdf5(path)
+    except UncheckedFile as error:
+        raise TableFileError(str(error)) from None
     except (OSError, DamagedFile):
         raise TableFileError(f'{name} is not a readable .hforge file') from None
     with f:

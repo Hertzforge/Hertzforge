@@ -166,6 +166,7 @@ _DOCUMENT_FORMATS = {
 }
 
 
+@apart.one_try()
 def known_format(path: str | os.PathLike) -> str | None:
     """The name of a file's format when Hertzforge knows it, or
     None.
@@ -393,11 +394,16 @@ def import_file(path: str | os.PathLike, format: str | None = None,
                 return identify_runs(path, load_with(imp))
         raise ValueError(f"No importer named {format!r}; "
                          f"available: {[i.name for i in _IMPORTERS]}")
-    # before the sniffers, some of which open the file to look
-    apart.check(path)
-    for imp in _IMPORTERS:
-        if not _left_to_delimited(imp, kwargs) and _takes(imp, path):
-            return identify_runs(path, load_with(imp))
+    with apart.one_try():
+        # before the sniffers, some of which open the file to look
+        apart.check(path)
+        for imp in _IMPORTERS:
+            if not _left_to_delimited(imp, kwargs) and _takes(imp, path):
+                return identify_runs(path, load_with(imp))
+        # a sniffer whose check did not finish says no, which is not that
+        # the file is of another kind
+        if (lost := apart.unfinished(path)) is not None:
+            raise lost
     # a refusal that says what the file *is* saves a round trip: a
     # container whose contents decide the reader, and whose name does
     # not, is the case that brought this up (Brandon, 2026-09-20)
