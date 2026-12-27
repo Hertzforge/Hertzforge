@@ -145,7 +145,8 @@ def generate(project: Any, params: Mapping[str, Any]) -> str:
     the project's objects (`Project.generate_report`); its name. `specification`
     names the one a Specification report is of, every issued one when it is not given, or a
     Specification sheet, the only issued one when it is not. `revision` is the letter of the
-    revision of it wanted. A Specification report or sheet given no name is called what it is."""
+    revision of it wanted. A Specification report or sheet given no name is called what it is, and the report of a
+    `run` is called by that run."""
     template = params.get('template', 'modal')
     if template not in TEMPLATES:
         raise bad_request(f'report.generate "template" is one of {", ".join(TEMPLATES)}')
@@ -163,6 +164,10 @@ def generate(project: Any, params: Mapping[str, Any]) -> str:
         raise bad_request('report.generate "run" is the name of a run record, for the "run" template')
     if template == 'run':
         template = run_template(project, run)
+        if run is not None and name.strip() == 'Report':
+            # several runs' reports are told apart by the run each is of
+            name = 'Report of ' + next((each['name'] for each in project.object_groups
+                                        if run in each['members']), run)
     with core_refusals():
         return project.generate_report(template, name=name.strip(),
                                        specification=specification or None,

@@ -1,3 +1,4 @@
+import { refusedFields } from '$lib/forms/told';
 import { describe, expect, it, vi } from 'vitest';
 import { AppState } from './state.svelte';
 import { readConfig } from './config';
@@ -422,6 +423,13 @@ describe('a refusal that names its field', () => {
 		await s.run();
 		expect(runs).toHaveLength(sent + 1);
 		expect(s.refusals).toEqual({});
+	});
+
+	it('does not say that two fields left blank do not go together', () => {
+		const at = [{ name: 'b', label: 'Exponent', type: 'number' }, { name: 'q', label: 'Q', type: 'number' }] as never;
+		const said = refusedFields({ params: ['b', 'q'] }, at, 'Give the exponent and Q.', { b: null, q: null });
+		expect(said.b).toBe('Give the exponent and Q.');
+		expect(said.q).toBe('This is blank too. The reason it is needed is under Exponent.');
 	});
 
 	it('points the other fields named to the first, and leaves out what the form does not show', async () => {

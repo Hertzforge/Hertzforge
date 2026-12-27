@@ -25,8 +25,10 @@ from hertzforge import Project
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
 from hertzforge.core.run_record import RunRecord
+from hertzforge.core.run_reports import RUN_REPORTS
+from hertzforge.core.sine import LINEAR, LOG
 from hertzforge.io import run_convert, run_folder
-from hertzforge.report import render_html
+from hertzforge.report import _scalogram_candidates, render_html
 from hertzforge.report import run_records as rec
 from hertzforge.report import runs as rr
 
@@ -785,3 +787,27 @@ def test_a_run_record_on_screen_names_its_clock_and_says_its_levels_and_hold(pro
     assert re.match(r'[\d.]+ s, from ', shown['At full level'])
     assert 's at full level' not in shown['Against its tolerances']
     assert 'control_psd' not in shown['Against its tolerances']
+
+
+def test_the_energy_in_time_is_read_from_a_pulse_at_the_highest_level(projects):
+    """The scalogram of an SRS run read the first row of its history, the pulse fired lowest."""
+    from hertzforge.report.run_shock import highest_fired
+
+    project = projects['srs']
+    record = next(obj for obj in project.values() if type(obj).__name__ == 'RunRecord')
+    block = next(each for each in RUN_REPORTS['srs'](project, project.object_groups).blocks
+                 if each.get('mode') == 'scalogram')
+    assert block['pulse'] in highest_fired(record)[1]
+    source = project[block['source']]
+    assert source.block[_scalogram_candidates(block, source)[0]] == f'pulse {block["pulse"]}'
+
+
+def test_a_logarithmic_sweep_is_drawn_on_a_log_frequency_axis(projects):
+    project = copy.deepcopy(projects['sine'])
+    spec = next(obj for obj in project.values() if type(obj).__name__ == 'SineSweepSpecification')
+    for kind, wanted in ((LOG, True), (LINEAR, False)):
+        for tone in spec.tones:
+            tone.segment_type = np.full_like(tone.segment_type, kind)
+        drawn = [each for each in RUN_REPORTS['sine'](project, project.object_groups).blocks
+                 if each.get('names_curves') == 'Tracked level']
+        assert drawn and all(bool(each.get('log_frequency')) is wanted for each in drawn)

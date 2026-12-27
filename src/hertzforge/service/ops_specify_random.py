@@ -959,7 +959,9 @@ def combine_sources(project: Any, params: Resolved) -> list[dict]:
     if params['statistic'] in STATISTIC_PRESETS:
         plain, own = one_alone(Resolved({**params, 'statistic': 'tolerance'}, params.given),
                                sum(len(held) for _name, held in chosen))
-        params = plain if own else params
+        if own:
+            own.append(f'{params["statistic"]}, which this form opens at, was not used.')
+            params = plain
     settings, params, notes = _asked(params)
     notes += own
     names = [name for name, _records in chosen]

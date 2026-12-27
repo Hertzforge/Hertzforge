@@ -182,7 +182,7 @@ def random_run(objects: Objects, groups: Groups = None) -> Report:
 def sine_run(objects: Objects, groups: Groups = None) -> Report:
     """A recorded Sine run: the tracked level against the sweep's requirement, and the controller's
     verdict on it. A dwell's or a series' level is against time and has no figure here."""
-    from .sine import SineLevelSet, SineSweepSpecification
+    from .sine import LOG, SineLevelSet, SineSweepSpecification
 
     record = _holds_record(objects, groups)
     own = {member for group in groups or () if any(
@@ -206,6 +206,8 @@ def sine_run(objects: Objects, groups: Groups = None) -> Report:
     if levels and spec:
         tones = objects[levels].tone_names
         several = len(tones) > 1
+        logarithmic = {tone.name for tone in objects[spec].tones
+                       if len(tone.segment_type) and all(tone.segment_type == LOG)}
         blocks.append(_text(
             '## Level Against Requirement\n\nThe level the controller tracked against the '
             'amplitude required, with its limits around it ({{figure:'
@@ -215,6 +217,7 @@ def sine_run(objects: Objects, groups: Groups = None) -> Report:
             'of the controller settling on the tone, which it does not judge.'))
         blocks += [{'kind': 'plot', 'source': levels, 'tone': tone, 'mode': 'curves',
                     'specification': spec, 'limit_lines': True, 'names_curves': 'Tracked level',
+                    **({'log_frequency': True} if tone in logarithmic else {}),
                     'caption': f'{tone}: tracked level against the requirement' if several
                     else 'Tracked level against the requirement'} for tone in tones]
     else:
@@ -322,9 +325,19 @@ def srs_run(objects: Objects, groups: Groups = None) -> Report:
                       'frequency at once: where in frequency the energy sat, and when. The lowest rows lean on the ends of the record for the span the '
                       'caption gives.'),
                 {'kind': 'plot', 'source': history, 'mode': 'scalogram', 'select': 'dim:acceleration',
+                 **({'pulse': pulse} if (pulse := _drawn_pulse(record, objects[history])) else {}),
                  'caption': 'Shock scalogram'}]
     blocks.append(_text(f'## Conclusions\n\n{verdict_sentence(record)}'))
     return prune_unbound(Report('SRS Shock Test Report', blocks), objects, groups)
+
+
+def _drawn_pulse(record: Any, history: Any) -> int | None:
+    """The pulse the energy in time is read from: the last kept of the highest level fired."""
+    from ..report.run_shock import highest_fired
+
+    _level, numbers = highest_fired(record) or (0.0, ())
+    kept = set(getattr(history, 'block', None) or ())
+    return next((n for n in reversed(numbers) if f'pulse {n}' in kept), None)
 
 
 #: the report of a recorded run, for the templates that read a recording with no run too

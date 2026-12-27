@@ -14,10 +14,11 @@ export interface Column {
 type Told = ParamDescriptor & { required_when?: string; columns?: Column[]; picks?: string };
 
 /** The fields a refusal names, by the code names in its detail (`param`, or `params` for several), each with the words to stand under it: the sentence at the first, and the rest pointed to it. A field the form does not show is left out. */
-export function refusedFields(detail: Record<string, unknown> | undefined, params: ParamDescriptor[], words: string): Record<string, string> {
+export function refusedFields(detail: Record<string, unknown> | undefined, params: ParamDescriptor[], words: string, values: Record<string, unknown> = {}): Record<string, string> {
 	const named = [detail?.param, ...(Array.isArray(detail?.params) ? detail.params : [])];
 	const shown = params.filter((p) => named.includes(p.name)).sort((a, b) => named.indexOf(a.name) - named.indexOf(b.name));
-	return Object.fromEntries(shown.map((p, k) => [p.name, k ? `This and ${plainLabel(shown[0])} do not go together. The reason is under ${plainLabel(shown[0])}.` : words]));
+	const blank = (p: ParamDescriptor) => p.name in values && (values[p.name] === '' || values[p.name] === null || Number.isNaN(values[p.name]));
+	return Object.fromEntries(shown.map((p, k) => [p.name, k && blank(p) && blank(shown[0]) ? `This is blank too. The reason it is needed is under ${plainLabel(shown[0])}.` : k ? `This and ${plainLabel(shown[0])} do not go together. The reason is under ${plainLabel(shown[0])}.` : words]));
 }
 
 /** A refusal that names no field and says what "was asked for": it is at the field that holds that value, where only one does. */

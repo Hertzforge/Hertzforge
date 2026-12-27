@@ -865,7 +865,7 @@ export class SpecifyState {
 
 	/** The fields a refusal is of: those it names, or else the one that holds what it says was asked for. */
 	private refusedWhere(words: string): Record<string, string> {
-		const named = refusedFields(this.refusedOf.detail, this.formParams, words);
+		const named = refusedFields(this.refusedOf.detail, this.formParams, words, this.refusedOf.values);
 		return Object.keys(named).length ? named : refusedAsked(words, this.formParams, this.refusedOf.values);
 	}
 
@@ -880,7 +880,9 @@ export class SpecifyState {
 	get refusedAt(): string | null {
 		if (!this.runError || !Object.keys(this.refusedWhere(this.runError)).length) return null;
 		const names = Object.keys(this.refusals);
-		return putRight(this.formParams.filter((p) => names.includes(p.name))) ?? '';
+		const at = this.formParams.filter((p) => names.includes(p.name));
+		// one refusal at several fields is put right at any of them
+		return at.length > 1 ? `Nothing was run. Put one of these right: ${at.map(plainLabel).join('; ')}.` : (putRight(at) ?? '');
 	}
 
 	/** What the service refused was of the form as it was, and a value has been changed since. */

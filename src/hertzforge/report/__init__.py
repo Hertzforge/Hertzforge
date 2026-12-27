@@ -1856,10 +1856,13 @@ def _scalogram_candidates(block, source):
     select = block.get('select', '')
     wanted_dim = select[4:] if select.startswith('dim:') else None
     dims = list(np.atleast_1d(source.ordinate_dim))
+    # a shock run's history holds every pulse; its report names the one read
+    pulse, blocks = block.get('pulse'), getattr(source, 'block', None)
     return [i for i in range(len(source.response_dof))
-            if wanted_dim is None
-            or base_quantity(str(dims[min(i, len(dims) - 1)]))
-            == wanted_dim]
+            if (wanted_dim is None
+                or base_quantity(str(dims[min(i, len(dims) - 1)]))
+                == wanted_dim)
+            and (pulse is None or blocks is None or blocks[i] == f'pulse {pulse}')]
 
 
 def scalogram_channel_options(block: Mapping[str, Any], objects: Mapping[str, Any],
