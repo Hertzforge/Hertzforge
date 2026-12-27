@@ -13,6 +13,7 @@ from hertzforge import Project
 from hertzforge.core.test_setup import TestSetup, origin
 from hertzforge.io import run_convert, seeds
 
+from .specify_clients import Client
 from .test_seeds import RUNS, SOURCES, _project
 from .test_specify_issue import issued_from
 
@@ -140,16 +141,14 @@ def test_a_saved_setup_says_what_its_specification_is_when_it_is_opened_again(mo
 
 
 def test_the_origin_of_a_setup_on_a_screen_is_answered_as_it_is_now():
-    from hertzforge.service import projects
-
     project, name = issued_from('random')
-    state = type('Open', (), {'project': project})()
+    person = Client(project)
     taken = seeds.seed(project, name, 'random')['origin']
-    assert projects.setups(state, {'origin': taken})['origin'] == taken
+    assert person.ask('project.setups', origin=taken).result['origin'] == taken
     project[name].ordinate[0] *= 1.5
-    now = projects.setups(state, {'origin': taken})
+    now = person.ask('project.setups', origin=taken).result
     assert now['origin']['standing']['state'] == 'changed' and not now['setups']
-    assert 'origin' not in projects.setups(state, {})
+    assert 'origin' not in person.ask('project.setups').result
     (offer,) = [each for each in seeds.offers(project, 'random') if each['name'] == name]
     assert offer['issued']['label'].endswith('changed since issue')
 

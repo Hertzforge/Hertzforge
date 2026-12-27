@@ -1031,7 +1031,7 @@ class Connection:
                  'project.duplicate': (projects.duplicate, ('names',)),
                  'project.refresh': (projects.refresh, ('names',))}
         if method == 'project.setups':
-            _only(params, (), method)
+            _only(params, ('origin',), method)
             return await call(projects.setups, self.project, params)
         if method == 'project.save_setup':
             _only(params, ('name', 'setup', 'replace'), method)

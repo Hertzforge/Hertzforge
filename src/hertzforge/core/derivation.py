@@ -1855,9 +1855,9 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     'agent_chose': 'What an agent chose is approved, by the person who issues it, and not '
                    'accepted.',
     'input_changed': '', 'link_changed': '', 'life_changed': '',
-    # what was measured and is listed is in the specification, or is no source of it
-    'source_added': 'A specification is issued from every source its event lists. Bring the steps '
-                    'up to date, or take the source out of the event.',
+    # what was added since is read, or is no source of the specification
+    'source_added': 'The step ran before it was there. Bring the steps up to date, which reads it, '
+                    'or take the source out of the event.',
     'source_unread': 'It was not there to be read when the derivation ran. Do a step again '
                      'with it, or take it out of the event.',
     'source_beside': '',
