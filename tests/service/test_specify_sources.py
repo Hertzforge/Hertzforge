@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hertzforge.core import environment
 from hertzforge.core.data import Psd
 from hertzforge.core.derivation import open_findings
 from hertzforge.project import Project
@@ -157,7 +158,10 @@ def listed(project):
     return project['Life'].event('E')['sources']
 
 
-def test_several_objects_added_at_once_are_as_added_singly():
+def test_several_objects_added_at_once_are_as_added_singly(monkeypatch):
+    # a source keeps when it was added, to the second, and the two ways are compared whole
+    monkeypatch.setattr(environment, 'now', lambda: '2030-06-07T08:09:10+00:00')
+
     def three():
         return life(silent(1.0), silent(2.0), flat(3.0))
 
