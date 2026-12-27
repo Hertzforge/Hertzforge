@@ -6,15 +6,26 @@
 	import { onDestroy, untrack } from 'svelte';
 	import Icon from '$lib/shell/Icon.svelte';
 	import type { NoticesHost } from './actions';
+	import { RefusalAge } from './refusalAge';
+	import { acquireTable } from './store.svelte';
 	import { recordProblem } from './words';
 
 	interface Props {
 		acq: NoticesHost;
+		/** The setup and the channel table as they stand: a refusal of another is taken down. */
+		stamp?: string;
 	}
-	let { acq }: Props = $props();
+	let { acq, stamp = '' }: Props = $props();
 
 	const r = $derived(acq.refusal);
 	const n = $derived(acq.note);
+	const age = new RefusalAge();
+	$effect(() => {
+		if (age.old(r, stamp)) untrack(() => acq.dismissRefusal());
+	});
+	const station = acquireTable();
+	/** The note of a table that waits to be applied leads to its review, where the page shows it. */
+	const review = $derived(n?.tone === 'warn' && !!station?.restored && station.reviewShown > 0 && !station.reviewing);
 	const lost = $derived(!acq.connected && acq.run !== null && acq.isLive);
 	const problem = $derived(recordProblem(acq.run?.record, acq.run?.state === 'finished'));
 	/** The problem text the operator dismissed; a new problem shows again. */
@@ -74,6 +85,7 @@
 {#if n}
 	<div class="aq-notice {n.tone}" role="status" data-testid="note">
 		<div class="grow">{n.text}</div>
+		{#if review && station}<button class="btn sm" data-testid="note-review" onclick={() => station.openReview()}>Review and Apply</button>{/if}
 		<button class="btn ghost icon sm" onclick={() => acq.dismissNote()} aria-label="Dismiss"><Icon name="close" size={14} /></button>
 	</div>
 {/if}

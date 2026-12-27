@@ -17,6 +17,7 @@
 	import ChannelTable from '$lib/acquire/ChannelTable.svelte';
 	import ControlEditor from '$lib/acquire/ControlEditor.svelte';
 	import RunView from '$lib/acquire/RunView.svelte';
+	import { toFirstError } from '$lib/acquire/firstError';
 	import Notices from '$lib/acquire/Notices.svelte';
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
@@ -137,6 +138,12 @@
 		acq.tab = id;
 	}
 
+	/** To a section and, where it has errors, to the first of them. */
+	function openAt(id: AcquireTab) {
+		select(id);
+		if (tabs.find((t) => t.id === id)?.errors) void toFirstError(body);
+	}
+
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	/** Stop and Abort stay in reach: in the header whenever a live run's Run card is out of view. */
@@ -175,8 +182,8 @@
 		{abortKeys}
 		bind:heading
 	/>
-	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
-	<div class="notices" class:clear={!running}><div class="float"><Notices {acq} /></div></div>
+	<!-- Notices take a row of their own, so one never covers a tab, a run's verb or a protective box. -->
+	<div class="notices"><Notices {acq} stamp={`${acq.tableRevision ?? ''}${acq.restored ? 'r' : ''}#${acq.setupKey}`} /></div>
 
 	{#if !running}
 	<div class="tabrow">
@@ -191,7 +198,7 @@
 				aria-controls="aq-panel-{t.id}"
 				tabindex={acq.tab === t.id ? 0 : -1}
 				class:on={acq.tab === t.id}
-				onclick={() => select(t.id)}
+				onclick={() => (acq.tab === t.id ? openAt(t.id) : select(t.id))}
 			>
 				{t.label}
 				{#if t.errors > 0}
@@ -244,7 +251,7 @@
 				{/if}
 			</div>
 			<div class="side">
-				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => select(id as AcquireTab)} />
+				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => openAt(id as AcquireTab)} />
 			</div>
 		</div>
 	</div>
@@ -461,50 +468,25 @@
 		outline: none;
 	}
 
+	/* A long refusal scrolls within its row: the run keeps the height its verbs and boxes need. */
 	.notices {
-		position: relative;
-		height: 0;
-		z-index: 40;
-	}
-
-	.notices.clear {
-		height: auto;
-	}
-
-	.notices.clear .float {
-		position: static;
-		margin: 0 auto;
-		transform: none;
-	}
-
-	.notices.clear .float:not(:empty) > :global(:first-child) {
-		margin-top: var(--sp-2);
-	}
-
-	.float {
-		position: absolute;
-		top: var(--sp-2);
-		left: 50%;
-		transform: translateX(-50%);
-		width: min(640px, calc(100% - 32px));
+		flex: none;
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-2);
-		pointer-events: none;
+		box-sizing: border-box;
+		width: min(860px, calc(100% - 32px));
+		max-height: 30vh;
+		margin: 0 auto;
+		overflow-y: auto;
 	}
 
-	.float > :global(*) {
-		pointer-events: auto;
-		box-shadow: var(--shadow-pop);
+	.notices:not(:empty) > :global(:first-child) {
+		margin-top: var(--sp-2);
 	}
 
-	/* The tinted notices are translucent: lay them on the page colour so a plot never shows through. */
-	.float > :global(.aq-notice.warn) {
-		background: linear-gradient(var(--amber-weak), var(--amber-weak)), var(--bg-2);
-	}
-
-	.float > :global(.aq-notice.pass) {
-		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-2);
+	.notices > :global(*) {
+		flex: none;
 	}
 
 	/* The run fills what the header leaves: the plots on their page, the controls beside them. */
