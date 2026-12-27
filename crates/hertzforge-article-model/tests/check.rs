@@ -4,6 +4,7 @@
 //! Each test prints what it read; `cargo test -- --nocapture` shows it.
 
 use hertzforge_article_model::check::*;
+use hertzforge_article_model::header::{ChannelRow, Role};
 use num_complex::Complex64;
 use std::f64::consts::PI;
 
@@ -168,6 +169,7 @@ fn table(modes: &[Mode]) -> Vec<Resonance> {
             mode,
             f_hz: m.f,
             damping_ratio: m.z,
+            error_hz: None,
         })
         .collect()
 }
@@ -417,6 +419,79 @@ fn one_resonance_moved_two_percent_reads_changed_at_its_band() {
     let s = &r.resonance_shifts[3];
     assert!((s.shift_percent + 2.0).abs() < 0.1);
     assert!((s.shift_bandwidths + 2.0 / 2.4).abs() < 0.05);
+}
+
+fn row(channel: u32) -> ChannelRow {
+    ChannelRow {
+        channel,
+        label: format!("Channel {channel}"),
+        node: None,
+        direction: None,
+        role: Role::Control,
+        quantity: None,
+        units: "g".into(),
+        polarity: None,
+        sensor: None,
+        sensitivity: None,
+    }
+}
+
+/// The fourth resonance, which every gauge sees faintly: a hundredth of what the others make.
+fn faint(by: f64) -> Case {
+    let with = |by: f64| {
+        let mut modes = MODES.to_vec();
+        modes[3].gauges = modes[3].gauges.map(|g| 0.01 * g);
+        modes[3].f *= 1.0 + by;
+        modes
+    };
+    let mut case = Case::seeded(&with(by), 0.998, 1);
+    case.stored = noisy(&response(&with(0.0)), 0.998, AVERAGES, 1001);
+    case
+}
+
+/// The gates judge how much of the response changed, and a mode every gauge sees faintly makes
+/// little of it. That it moved is a change of the article all the same.
+#[test]
+fn a_faint_resonance_that_moved_is_never_current() {
+    let case = faint(-0.02);
+    let c = case.check("faint, 2 %");
+    let r = reading(&c);
+    assert!(r.worst_third_octave.value < c.gates.current_below, "{r:?}");
+    assert_eq!(r.resonance_shifts[3].moved, Some(true));
+    assert_eq!(c.verdict, Verdict::Drifted);
+    assert_eq!(modes_moved(&c), [4]);
+    assert_eq!(c.alarms, Alarms::default());
+    // The reading alone does not hold the errors the model states, so it may be either.
+    assert_eq!(c.gates.judge(r), Verdict::Current);
+    assert!(c.gates.gives(r, Verdict::Drifted) && c.gates.gives(r, Verdict::Current));
+    assert!(!c.gates.gives(r, Verdict::Changed));
+    // What decided is the resonance, by its number and its shift.
+    let rows: Vec<ChannelRow> = (1..=(G + D) as u32).map(row).collect();
+    let (gauges, drives) = rows.split_at(G);
+    let (gauges, drives): (Vec<_>, Vec<_>) = (gauges.iter().collect(), drives.iter().collect());
+    let d = c.judgment(&gauges, &drives).unwrap().decided().unwrap();
+    assert_eq!(d.by, DecidedBy::ResonanceMoved);
+    let at = d.resonance.unwrap();
+    assert_eq!(at.mode, 4);
+    assert!((at.shift_percent + 2.0).abs() < 0.1, "{at:?}");
+    // Nothing moved, nothing read.
+    let c = faint(0.0).check("faint, unchanged");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert!(!c.gates.gives(reading(&c), Verdict::Drifted));
+}
+
+/// A shift inside what the model says its own readings can tell is none.
+#[test]
+fn a_shift_under_the_models_own_error_leaves_the_verdict() {
+    let shift_hz = 0.02 * MODES[3].f;
+    let limit = |error_hz: f64| {
+        let mut case = faint(-0.02);
+        case.resonances[3].error_hz = Some(error_hz);
+        case.check("faint, 2 %, with a stated error").verdict
+    };
+    let told = shift_hz / (TOLD_ERRORS * 2f64.sqrt());
+    assert_eq!(limit(0.8 * told), Verdict::Drifted);
+    assert_eq!(limit(1.2 * told), Verdict::Current);
 }
 
 /// A shift past the lines first fitted is followed, and is not one resonance lost and one new.

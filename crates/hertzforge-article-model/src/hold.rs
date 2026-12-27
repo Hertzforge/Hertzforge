@@ -115,6 +115,8 @@ pub struct Reading {
     pub one_gauge: String,
     /// The gauges judged on too few lines, by name, when there are any.
     pub gauges_short: Option<String>,
+    /// The resonance that moved, in words, when the bands alone would have read current.
+    pub moved: Option<String>,
     /// A response read far over the model's prediction and ended the burst, in words.
     pub over_prediction: Option<String>,
     /// A limit of the test that a response reached and that ended the burst, in words.
@@ -556,7 +558,7 @@ impl<B> Hold<B> {
                 let words = "The model was checked, and the run ended before it took the model.";
                 return Decision::Write(Outcome {
                     kind: CheckKind::BeforeTest,
-                    message: and_both(with(words, &r.gauges_short, &reasons), &both),
+                    message: and_both(with(words, &r, &reasons), &both),
                     action: Action {
                         note: both,
                         ..action(ActionKind::Recorded)
@@ -567,7 +569,7 @@ impl<B> Hold<B> {
             (Some(mode), Some(burst)) => {
                 let (kind, message, why) = goes_on(r.verdict, mode, r.as_the_model);
                 self.state = State::Taking;
-                let mut message = and_both(with(message, &r.gauges_short, &reasons), &both);
+                let mut message = and_both(with(message, &r, &reasons), &both);
                 // The answer to an earlier burst of this run is written now that the model is
                 // used, and closes the hold that burst left.
                 let by_person = self.answered.take();
@@ -673,7 +675,7 @@ impl<B> Hold<B> {
                 _ => resonance(),
             });
         }
-        let mut message = with(message, &r.gauges_short, &reasons);
+        let mut message = with(message, &r, &reasons);
         let mut note = in_words(&reasons);
         // With a refresh, the words of both readings say it.
         if let Some(v) = r.would_read.filter(|_| !not_judged && both.is_none()) {
@@ -792,13 +794,13 @@ impl<B> Hold<B> {
                 });
                 let words = "The burst after the run could not be judged, so it is played once \
                              more.";
-                let message = with(words, &r.gauges_short, &found);
+                let message = with(words, &r, &found);
                 return Decision::Repeat(outcome(ActionKind::BurstRepeated, message, note));
             }
             let words =
                 "The check after the run could not be judged. Look at the setup before the \
                          next run.";
-            let message = with(words, &r.gauges_short, &found);
+            let message = with(words, &r, &found);
             self.because = Some((found, message.clone()));
             return Decision::Write(outcome(ActionKind::StoppedForPerson, message, note));
         }
@@ -827,7 +829,7 @@ impl<B> Hold<B> {
                 "The run is complete, and the check after it found a change. The model is not \
                  renewed, and the next run that would use it holds until a person acknowledges \
                  this with a reason.",
-                &r.gauges_short,
+                &r,
                 &found,
             );
             let note = format!("{}; {since}", in_words(&found));
@@ -849,7 +851,7 @@ impl<B> Hold<B> {
         } else {
             (ActionKind::Recorded, "Checked after the run and recorded.")
         };
-        let words = with(words, &r.gauges_short, &found);
+        let words = with(words, &r, &found);
         let message = match &r.both {
             Some(_) => format!("{words} Here, {since}."),
             None => format!(
@@ -979,10 +981,14 @@ impl<B> Hold<B> {
     }
 }
 
-/// The message with the gauges that could not be judged and the reasons.
-fn with(message: &str, short: &Option<String>, reasons: &[HoldReason]) -> String {
+/// The message with the resonance that moved, the gauges that could not be judged and the
+/// reasons.
+fn with(message: &str, r: &Reading, reasons: &[HoldReason]) -> String {
     let mut out = message.to_owned();
-    if let Some(names) = short {
+    if let Some(moved) = &r.moved {
+        out.push_str(&format!(" {moved}."));
+    }
+    if let Some(names) = &r.gauges_short {
         out.push_str(&format!(" Too few lines could be judged at {names}."));
     }
     if !reasons.is_empty() {
@@ -1138,6 +1144,7 @@ mod tests {
             alarms,
             one_gauge: "channel 2 (Arm)".into(),
             gauges_short: None,
+            moved: None,
             over_prediction: None,
             limit_reached: None,
             not_judged: None,

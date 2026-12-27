@@ -645,6 +645,7 @@ mod tests {
             mode: 1,
             f_hz: 200.0,
             damping_ratio: 0.01,
+            error_hz: None,
         }]
     }
 
@@ -898,6 +899,7 @@ mod tests {
                         mode: 1,
                         f_hz,
                         damping_ratio,
+                        error_hz: None,
                     }],
                     last_way: &[],
                     coherence: (&[0.99], &[0.98]),

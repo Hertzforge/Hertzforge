@@ -282,7 +282,9 @@ fn closing_state(c: &Climb, s: &Surveys) -> Check {
     let current = s.gates.judge(reading) == Verdict::Current;
     let agrees = match state {
         ClimbClosing::Unchanged => current,
-        ClimbClosing::NotBack | ClimbClosing::Different => !current,
+        ClimbClosing::NotBack | ClimbClosing::Different => {
+            !current || s.gates.gives(reading, Verdict::Drifted)
+        }
         ClimbClosing::NotJudged => true,
     };
     need(agrees, || {

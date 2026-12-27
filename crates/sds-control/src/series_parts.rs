@@ -40,7 +40,7 @@ pub fn report(folder: &Path) -> Result<ModelReport, String> {
         source: h.provenance.source,
         design: h.identity.design.name.clone(),
         unit: h.identity.unit.as_ref().map(|u| u.serial.clone()),
-        closing: (h.surveys.closing_reading.as_ref()).map(|r| h.surveys.gates.judge(r)),
+        closing: h.closing_verdict(),
         highest_db: Some(h.validity.highest.overall_db),
     })
 }
@@ -53,11 +53,9 @@ pub fn closing_words(folder: &Path) -> Option<String> {
         Err(e) => return Some(format!("The model cannot be read: {e}")),
     };
     let h = model.header();
-    let read = match &h.surveys.closing_reading {
-        Some(r) => match h.surveys.gates.judge(r) {
-            Verdict::Current => return None,
-            v => format!("read {}", words(v)),
-        },
+    let read = match h.closing_verdict() {
+        Some(Verdict::Current) => return None,
+        Some(v) => format!("read {}", words(v)),
         None if h.provenance.made_by == MadeBy::ModelFinder => "was not made".into(),
         None => return None,
     };

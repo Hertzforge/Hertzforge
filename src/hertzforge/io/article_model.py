@@ -1189,9 +1189,10 @@ def _check_climb(model: ArticleModel) -> None:
     if state is not None:
         surveys = model.header['surveys']
         _need('closing_reading' in surveys, 'climb.closing_state: there is no closing survey')
-        current = _judged(surveys['closing_reading'], surveys['gates']) == 'current'
+        read, gates = surveys['closing_reading'], surveys['gates']
         _need(state not in ('unchanged', 'not_back', 'different')
-              or (state == 'unchanged') == current,
+              or (_judged(read, gates) == 'current' if state == 'unchanged' else
+                  _judged(read, gates) != 'current' or _gives(read, gates, 'drifted')),
               f'climb.closing_state is "{state}", which surveys.closing_reading and the gates do '
               f'not give')
 
@@ -1662,6 +1663,15 @@ def _judged(reading: Mapping[str, Any], gates: Mapping[str, Any]) -> str:
             and 'gauges_not_judged' not in reading else 'drifted')
 
 
+def _gives(reading: Mapping[str, Any], gates: Mapping[str, Any], verdict: str) -> bool:
+    """Whether a verdict is one the reading and the gates give. A resonance that moved makes a
+    reading under the gates drifted when the shift is over what the model says it can tell, which
+    the reading does not hold: so it may be either."""
+    found = _judged(reading, gates)
+    return verdict == found or (found == 'current' and verdict == 'drifted' and any(
+        shift.get('moved') for shift in reading['resonance_shifts']))
+
+
 def _check_judged(entry: Mapping[str, Any]) -> None:
     """The verdict is the one the reading and the gates give, and a setup is
     the same only with the unit known."""
@@ -1675,7 +1685,7 @@ def _check_judged(entry: Mapping[str, Any]) -> None:
         return
     reading = entry['reading']
     found = _judged(reading, gates)
-    _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, '
+    _need(_gives(reading, gates, verdict), f'the entry\'s verdict is "{verdict}", and its reading, '
                             f'{_worst_value(reading)} in the worst third octave of the whole or of one gauge, gives "{found}"')
     came_or_went = {'resonance_appeared', 'resonance_gone'}
     _need(verdict == 'changed' or not came_or_went & {x['pattern'] for x in entry['sorting']},

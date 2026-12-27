@@ -2452,6 +2452,13 @@ impl ModelFinder {
             // The second survey's frames say how far the first one's carry: they are as many,
             // at the same drive.
             self.levels[0].read = self.own_reading(survey, &self.levels[0].found, &p.parts, late);
+            // A closing survey is held against these, each as finely as it was read.
+            let survey = &mut self.levels[0];
+            for r in &mut survey.response.resonances {
+                r.error_hz = (survey.read.iter())
+                    .find(|x| x.mode == r.mode)
+                    .map(|x| x.error_hz);
+            }
             self.note_narrow();
             self.opening.push(record);
             // What the averaging of two short surveys alone reads is no change.

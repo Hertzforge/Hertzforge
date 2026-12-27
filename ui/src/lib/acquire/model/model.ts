@@ -306,7 +306,7 @@ export type Mark = 'pass' | 'warn' | 'fail' | 'unknown' | 'compared';
 /** Each verdict by its own word and its own shape; color only follows. */
 export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark; next: string }> = {
 	current: { word: 'Current', mark: 'pass', next: "The response is the model's." },
-	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, or a gauge could not be judged. The run keeps the setup's schedule." },
+	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, a resonance moved, or a gauge could not be judged. The run keeps the setup's schedule." },
 	changed: { word: 'Changed', mark: 'fail', next: 'Over the upper gate, or a resonance came or went. The run holds.' },
 	not_judged_setup: { word: 'Not Judged (Setup)', mark: 'unknown', next: 'The input or the setup is at fault, so nothing is said of the article. Correct it and check again.' },
 	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell. Compare, or the run\'s own identification, are the ways on.' },
@@ -344,8 +344,12 @@ export function levelsWords(p: Pick<MimoModelPreview, 'levels' | 'level'>): stri
 	return p.levels.length === 1 ? levelWords(p) : `${db.join(', ')} dB. ${levelWords(p)}`;
 }
 
+/** The resonance that moved and decided the verdict, by its number and its shift. */
+const movedWords = (r: NonNullable<ModelDecided['resonance']>): string => `resonance ${r.mode} moved ${signed(r.shift_percent, 2)}%, from ${hz(r.f_before_hz)} to ${hz(r.f_after_hz)} Hz`;
+
 /** What a verdict was decided on besides its number, for the end of a clause. */
 function besides(d: ModelDecided): string {
+	if (d.by === 'resonance_moved') return `, and ${d.resonance ? movedWords(d.resonance) : 'a resonance moved'}, so it does not read Current`;
 	if (d.by === 'resonance') return ', and a resonance came or went, which reads Changed at any difference';
 	return d.by === 'gauge_not_judged' ? ', and a gauge could not be judged, so it does not read Current' : '';
 }
@@ -796,6 +800,7 @@ export function deciding(c: MimoModelCheck): (ModelDecided & { of: string }) | n
 /** That number for a line with no room for more than what decided. */
 export function shortWords(d: ModelDecided): string {
 	const at = `${change(d.value)}${d.channel === null ? '' : ` on channel ${d.channel}`}`;
+	if (d.by === 'resonance_moved') return `${at}, ${d.resonance ? `resonance ${d.resonance.mode} moved ${signed(d.resonance.shift_percent, 2)}%` : 'a resonance moved'}`;
 	return d.by === 'resonance' ? `A resonance came or went, ${at}` : d.by === 'gauge_not_judged' ? `${at}, a gauge not judged` : at;
 }
 

@@ -331,7 +331,8 @@ const TOGETHER = 'all gauges together';
 
 /** The number a check's verdict was made on (`saw.decided`), with whose it is and what else decided. */
 export function madeOn(on: Obj): string {
-	const besides = on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
+	const moved = obj(on.resonance);
+	const besides = on.by === 'resonance_moved' ? `. ${typeof moved.mode === 'number' ? `Resonance ${moved.mode} moved ${Number(moved.shift_percent).toFixed(2)}%` : 'A resonance moved'}, so it does not read Current` : on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
 	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}`;
 }
 

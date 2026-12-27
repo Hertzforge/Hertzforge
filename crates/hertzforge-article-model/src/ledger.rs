@@ -649,7 +649,7 @@ impl Entry {
             return Ok(());
         };
         let found = self.gates.judge(reading);
-        need(self.verdict == found, || {
+        need(self.gates.gives(reading, self.verdict), || {
             format!(
                 "{at}: the verdict is {:?} and the reading, {} in its worst third octave{}, gives \
                  {found:?}",

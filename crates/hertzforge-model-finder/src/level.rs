@@ -611,6 +611,7 @@ pub fn peaks(h: &InHand, band: (usize, usize), df_hz: f64) -> Vec<Resonance> {
             mode: out.len() as u32 + 1,
             f_hz,
             damping_ratio: ((half(-1) + half(1)) * df_hz / (2.0 * f_hz)).clamp(1e-4, 0.2),
+            error_hz: None,
         });
     }
     out
@@ -627,6 +628,7 @@ pub fn refined(list: &[Resonance], reading: &Reading) -> Vec<Resonance> {
                 mode: out.len() as u32 + 1,
                 f_hz: fit.f_before_hz,
                 damping_ratio: fit.damping_before.unwrap_or(r.damping_ratio).max(1e-5),
+                error_hz: None,
             });
         }
     }
@@ -643,6 +645,7 @@ pub fn followed(list: &[Resonance], reading: &Reading) -> Vec<Resonance> {
                 mode: r.mode,
                 f_hz: s.f_after_hz,
                 damping_ratio: s.damping_after.unwrap_or(r.damping_ratio).max(1e-5),
+                error_hz: None,
             })
         })
         .collect()

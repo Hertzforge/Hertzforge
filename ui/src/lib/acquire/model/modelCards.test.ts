@@ -146,6 +146,14 @@ describe('Compare on a changed article', () => {
 		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.0%/);
 	});
 
+	it('names the resonance that moved, and by how much, where that kept the verdict from Current', () => {
+		const c = split('drifted', 0.02, 0.03, 'resonance_moved');
+		c.decided!.resonance = { mode: 4, f_before_hz: 412.5, f_after_hz: 404.25, shift_percent: -2 };
+		expect(differsWords(c)).toMatch(/by 3\.0%.* and resonance 4 moved -2\.00%, from 412\.5 to 404\.3 Hz, so it does not read Current\./);
+		const run = copy({ checks: [c], mode: 'step', mode_in_force: 'step' });
+		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Drifted.*3\.0%.*resonance 4 moved -2\.00%/);
+	});
+
 	it('names no check burst in Compare, which plays none', () => {
 		const said = (mode: 'compare' | 'step') => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [{ ...split('drifted', 0.02, 0.03), verdict: 'not_judged_burst' }], mode, mode_in_force: mode }) }).model } }).body);
 		expect(said('compare')).toMatch(/Not Judged(?! \(Burst\))/);

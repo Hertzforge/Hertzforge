@@ -5887,11 +5887,17 @@
       "description": "The number a verdict was decided on: the larger of the worst third-octave band of the whole and the worst gauge's. Null when nothing was read.",
       "type": ["object", "null"], "required": ["by", "value", "center_hz", "channel"], "additionalProperties": false,
       "properties": {
-        "by": {"description": "value: the gates judged it. resonance: one came or went, which reads changed at any value. gauge_not_judged: a value under the lower gate reads drifted.",
-               "enum": ["value", "resonance", "gauge_not_judged"]},
+        "by": {"description": "value: the gates judged it. resonance: one came or went, which reads changed at any value. gauge_not_judged: a value under the lower gate reads drifted. resonance_moved: one moved, so such a value reads drifted too.",
+               "enum": ["value", "resonance", "gauge_not_judged", "resonance_moved"]},
         "value": {"type": "number", "minimum": 0},
         "center_hz": {"type": "number", "exclusiveMinimum": 0},
-        "channel": {"description": "The gauge the value is of; null when it is the whole's.", "type": ["integer", "null"], "minimum": 0}
+        "channel": {"description": "The gauge the value is of; null when it is the whole's.", "type": ["integer", "null"], "minimum": 0},
+        "resonance": {
+          "description": "The resonance that moved the most, by resonance_moved.",
+          "type": ["object", "null"], "required": ["mode", "f_before_hz", "f_after_hz", "shift_percent"], "additionalProperties": false,
+          "properties": {"mode": {"type": "integer", "minimum": 1}, "f_before_hz": {"type": "number", "exclusiveMinimum": 0},
+                         "f_after_hz": {"type": "number", "exclusiveMinimum": 0}, "shift_percent": {"type": "number"}}
+        }
       }
     },
     "mimoModelLedgerEntry": {

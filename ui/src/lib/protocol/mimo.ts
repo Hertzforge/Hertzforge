@@ -582,12 +582,14 @@ export interface MimoModelLedgerEntry {
 /** The number a verdict was decided on, the one to show beside it: the larger of the worst
  * third-octave band of the whole (`channel` null) and the worst gauge's. By `resonance`, one came or
  * went, which reads changed at any value; by `gauge_not_judged`, a value under the lower gate reads
- * drifted. Null when nothing was read. */
+ * drifted; by `resonance_moved`, one moved (`resonance`), so such a value reads drifted too. Null when nothing was read. */
 export interface ModelDecided {
-	by: 'value' | 'resonance' | 'gauge_not_judged';
+	by: 'value' | 'resonance' | 'gauge_not_judged' | 'resonance_moved';
 	value: number;
 	center_hz: number;
 	channel: number | null;
+	/** The resonance that moved the most, when that decided. */
+	resonance?: { mode: number; f_before_hz: number; f_after_hz: number; shift_percent: number } | null;
 }
 
 /** A hold no person has answered: why that check held, the run it held and the folder that run had

@@ -182,6 +182,8 @@ pub struct Resonance {
     pub mode: u32,
     pub f_hz: f64,
     pub damping_ratio: f64,
+    /// One standard error of `f_hz` as the model states it; none when it states none.
+    pub error_hz: Option<f64>,
 }
 
 impl From<&crate::header::Resonance> for Resonance {
@@ -190,6 +192,7 @@ impl From<&crate::header::Resonance> for Resonance {
             mode: r.mode,
             f_hz: r.f_hz,
             damping_ratio: r.damping_ratio,
+            error_hz: r.f_error_hz,
         }
     }
 }
@@ -291,10 +294,48 @@ impl Gates {
         }
     }
 
+    /// The verdict a check gives a reading: [`Gates::judge`]'s, and at least `Drifted` when a
+    /// resonance of the table `stored` moved. The gates judge how much of the response
+    /// changed, which is little where every gauge sees the mode faintly.
+    pub fn judge_against(&self, reading: &Reading, stored: &[Resonance]) -> Verdict {
+        match self.judge(reading) {
+            Verdict::Current if moved(reading, stored).next().is_some() => Verdict::Drifted,
+            verdict => verdict,
+        }
+    }
+
+    /// Whether `verdict` is one this reading gives. A reading does not hold the errors its
+    /// model states, so a resonance in it that moved may have made it `Drifted` or not.
+    pub fn gives(&self, reading: &Reading, verdict: Verdict) -> bool {
+        let found = self.judge(reading);
+        verdict == found
+            || (found == Verdict::Current
+                && verdict == Verdict::Drifted
+                && reading.resonance_shifts.iter().any(has_moved))
+    }
+
     /// Whether the worst band of the whole or of one gauge is over the upper gate.
     fn is_over(&self, reading: &Reading) -> bool {
         worst_value(reading) > self.changed_above
     }
+}
+
+fn has_moved(s: &ResonanceShift) -> bool {
+    s.moved == Some(true)
+}
+
+/// The shifts that moved by what two readings as fine as the model's own can tell
+/// ([`TOLD_ERRORS`]). A model that states no error leaves it to the fit's.
+fn moved<'a>(
+    reading: &'a Reading,
+    stored: &'a [Resonance],
+) -> impl Iterator<Item = &'a ResonanceShift> {
+    reading.resonance_shifts.iter().filter(|s| {
+        let held = stored.iter().find(|r| r.mode == s.mode);
+        let error = held.and_then(|r| r.error_hz).unwrap_or(0.0);
+        let told = TOLD_ERRORS * std::f64::consts::SQRT_2 * error;
+        has_moved(s) && (s.f_after_hz - s.f_before_hz).abs() >= told
+    })
 }
 
 /// The larger of the whole's worst band and the worst gauge's.
@@ -314,6 +355,17 @@ pub struct Decided {
     pub center_hz: f64,
     /// The gauge the value is of; none when it is the whole's.
     pub channel: Option<u32>,
+    /// The resonance that moved the most of those that did, when that is what decided.
+    pub resonance: Option<Moved>,
+}
+
+/// A resonance that moved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Moved {
+    pub mode: u32,
+    pub f_before_hz: f64,
+    pub f_after_hz: f64,
+    pub shift_percent: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -325,6 +377,8 @@ pub enum DecidedBy {
     Resonance,
     /// A gauge was not judged, so a value under the lower gate reads `Drifted`.
     GaugeNotJudged,
+    /// A resonance moved, so a value under the lower gate reads `Drifted`.
+    ResonanceMoved,
 }
 
 /// What a person looks at before a run goes on, whatever the setup and the verdict: a check that
@@ -362,14 +416,26 @@ impl Judgment {
             DecidedBy::Resonance
         } else if value < self.gates.current_below && unjudged {
             DecidedBy::GaugeNotJudged
+        } else if self.verdict == Verdict::Drifted && value < self.gates.current_below {
+            DecidedBy::ResonanceMoved
         } else {
             DecidedBy::Value
         };
+        let moved = r.resonance_shifts.iter().filter(|s| has_moved(s));
+        let most = moved.max_by(|a, b| a.shift_percent.abs().total_cmp(&b.shift_percent.abs()));
         Some(Decided {
             by,
             value,
             center_hz,
             channel: gauge.map(|g| g.channel),
+            resonance: most
+                .filter(|_| by == DecidedBy::ResonanceMoved)
+                .map(|s| Moved {
+                    mode: s.mode,
+                    f_before_hz: s.f_before_hz,
+                    f_after_hz: s.f_after_hz,
+                    shift_percent: s.shift_percent,
+                }),
         })
     }
 
@@ -780,7 +846,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let mut judged_reading = reading.clone();
     let numbered = name_gauges(&mut judged_reading, &own, |g| Ok::<_, Infallible>(g as u32));
     let Ok(()) = numbered;
-    let judged = input.gates.judge(&judged_reading);
+    let judged = input.gates.judge_against(&judged_reading, input.resonances);
     let came_or_went = came_or_went(&judged_reading);
     // The whole reads over the lower gate, noise alone could have made it, and no gauge says more.
     let in_noise = worst.value >= input.gates.current_below

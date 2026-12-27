@@ -1109,6 +1109,15 @@ impl Header {
         found.any(|t| t.iter().any(|r| r.f_error_hz.is_some()))
     }
 
+    /// How the closing survey reads against the opening one; none when there is none.
+    pub fn closing_verdict(&self) -> Option<crate::ledger::Verdict> {
+        let s = &self.surveys;
+        let table = self.levels.get(s.reference_level)?.resonances.iter();
+        let stored: Vec<_> = table.flatten().map(crate::check::Resonance::from).collect();
+        let reading = s.closing_reading.as_ref()?;
+        Some(s.gates.judge_against(reading, &stored))
+    }
+
     /// The gauges: the rows that are not drives, in the order of the rows.
     pub fn gauges(&self) -> Vec<&ChannelRow> {
         self.rows(|r| r != Role::Drive)

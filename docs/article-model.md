@@ -776,7 +776,7 @@ these does not hold:
   every `burst` its exposure names is there;
 - an `f_error_hz` is in a model of minor version 1 or later, and is 0 or more;
 - a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
-  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either;
+  `surveys.gates`, `not_back` or `different` when it is not or a resonance in it `moved`, and `not_judged` with either;
 - a `typed_ceiling` was typed at least once, `ceiling_share` is not above the first `share`, and
   `highest_share` is not above every one of them (a thousandth or two is allowed for rounding).
 
@@ -987,8 +987,8 @@ gauge is a monitor in most tests' channel tables. A gauge that is a `control` in
 
 | `verdict` | Meaning |
 |---|---|
-| `current` | The whole and every gauge by itself read below the lower gate, and every gauge was judged |
-| `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged |
+| `current` | The whole and every gauge by itself read below the lower gate, every gauge was judged, and no resonance moved |
+| `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged, or it is below them and a resonance `moved` by at least 4 times the root sum square of the model's `f_error_hz` for it, counted twice, once for the model and once for the check. Without an `f_error_hz`, `moved` alone decides |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
 | `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |

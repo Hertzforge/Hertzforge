@@ -1121,7 +1121,7 @@ impl Loaded {
     fn reads_as_the_model(&self, j: &Judgment) -> bool {
         j.reading.clone().is_some_and(|mut r| {
             r.gauges_not_judged = None;
-            self.gates.judge(&r) == Verdict::Current
+            self.gates.judge_against(&r, &self.checked.resonances) == Verdict::Current
         })
     }
 
@@ -1153,6 +1153,12 @@ impl Loaded {
             alarms: j.alarms(),
             one_gauge: self.named(r, |g| g.is_change),
             gauges_short: (!short.is_empty()).then_some(short),
+            moved: j.decided().and_then(|d| d.resonance).map(|m| {
+                format!(
+                    "Resonance {} moved from {:.1} to {:.1} Hz ({:+.2} percent)",
+                    m.mode, m.f_before_hz, m.f_after_hz, m.shift_percent
+                )
+            }),
             over_prediction,
             limit_reached,
             not_judged: failed.or_else(|| self.faults(j)),

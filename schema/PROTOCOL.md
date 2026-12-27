@@ -4651,11 +4651,13 @@ each change of it:
 | `refresh`, `not_checked`, `time`, `burst`, `playing` | As in "Random Stored Models" above. `burst` has besides `drives`, each drive's `{"channel","rms","peak"}`; `drive_v` is the loudest of them, and `seconds` is this station's own once the run is armed |
 
 `decided` is the number a verdict was decided on, and the one to show beside it:
-`{"by","value","center_hz","channel"}`, or null when nothing was read. `value` is the larger of the
+`{"by","value","center_hz","channel","resonance"}`, or null when nothing was read. `value` is the larger of the
 reading's worst third-octave band and its worst gauge's, at `center_hz`; `channel` is that gauge, or
 null when the value is of all the gauges together. `by` is `value` when the gates decided,
 `resonance` when one came or went, which reads `changed` at any value, and `gauge_not_judged` when a
-gauge could not be judged, so that a value under the lower gate reads `drifted`. The members of
+gauge could not be judged, so that a value under the lower gate reads `drifted`. By `resonance_moved`
+a resonance moved, so that such a value reads `drifted` too; `resonance` is then the one that moved
+the most, `{"mode","f_before_hz","f_after_hz","shift_percent"}`, and null otherwise. The members of
 `ledger`, `against_before` and `against_refresh` have it too.
 
 | `verdict` | What the run does |

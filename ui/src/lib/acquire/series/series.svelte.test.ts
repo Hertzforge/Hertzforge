@@ -746,6 +746,8 @@ describe('what a step found', () => {
 		const less = { ...reading, worst_gauge: { channel: 2, center_hz: 400, value: 0.01 } };
 		const all = found({ ...saw, entry: { ...entry, reading: less }, shown: { gauges }, decided: { by: 'resonance', value: 0.0201, center_hz: 500, channel: null, gauge: null } });
 		expect(words(part(all, 'found-decided'))).toContain('2.0%, all gauges together, in the band at 500 Hz. A resonance came or went');
+		const moved = found({ ...saw, entry: { ...entry, reading: less }, shown: { gauges }, decided: { by: 'resonance_moved', value: 0.0201, center_hz: 500, channel: null, gauge: null, resonance: { mode: 4, f_before_hz: 412.5, f_after_hz: 404.25, shift_percent: -2 } } });
+		expect(words(part(moved, 'found-decided'))).toContain('Resonance 4 moved -2.00%, so it does not read Current');
 		expect(words(part(all, 'found-other'))).toContain('1.0%, 2X+ by itself, the most of any one gauge, in the band at 400 Hz');
 	});
 
