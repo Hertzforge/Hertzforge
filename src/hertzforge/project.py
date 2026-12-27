@@ -9770,7 +9770,7 @@ class Project(dict):
                      'softening_above': softening_above}
             other = [key for key, value in given.items() if value is not None]
             if other:
-                raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
+                raise ValueError(f'a structure from FRFs takes no {" or ".join(other)}: '
                                  'it plays the FRFs as they are')
             return frf_plant(
                 held, self[table_name], force_per_volt=force_per_volt, records=records,
@@ -9779,8 +9779,8 @@ class Project(dict):
         given = {'records': records, 'block_frames': block_frames}
         other = [key for key, value in given.items() if value is not None]
         if other:
-            raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
-                             'that is a setting of a plant from FRFs')
+            raise ValueError(f'a structure from modes takes no {" or ".join(other)}: '
+                             'that is a setting of a structure from FRFs')
         if softening is not None and specification is None:
             raise ValueError('the softening is set by how far each mode moves at a '
                              "specification's full level; give the specification")
