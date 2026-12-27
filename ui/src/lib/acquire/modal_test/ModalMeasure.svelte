@@ -505,7 +505,7 @@
 	.points {
 		display: flex;
 		flex-direction: column;
-		min-height: 104px;
+		min-height: 136px;
 		flex: 1 1 auto;
 	}
 
@@ -517,6 +517,13 @@
 
 	.points .head h2 {
 		margin: 0;
+	}
+
+	/* every key also stands on its own button: in a short window the points have the room */
+	@media (max-height: 820px) {
+		.keys {
+			display: none;
+		}
 	}
 
 	.nav {
@@ -691,12 +698,14 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		grid-auto-rows: minmax(150px, 1fr);
 		gap: var(--sp-2);
-		flex: 1;
-		min-height: 0;
+		flex: 1 0 auto;
+		/* its rows at their least: in a short window the column scrolls, and no plot lies over what is below it */
+		height: calc(3 * 150px + 2 * var(--sp-2));
 	}
 
 	.plots.impact {
 		grid-auto-rows: minmax(170px, 1fr);
+		height: calc(2 * 170px + var(--sp-2));
 	}
 
 	/* Shaker mode draws seven plots: the coherence takes the third row whole. */
@@ -748,7 +757,14 @@
 		text-align: center;
 	}
 
+	/* in reach whatever has to scroll above it */
 	.pick {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		flex: none;
+		padding-block: 2px;
+		background: var(--bg-0);
 		display: flex;
 		align-items: center;
 		gap: var(--sp-3);

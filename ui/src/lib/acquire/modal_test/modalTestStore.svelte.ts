@@ -303,6 +303,13 @@ export class ModalTestStore {
 		return out;
 	}
 
+	/** What the DOFs lack before a test, or null: the service refuses a test with no reference or no response. */
+	get missing(): string | null {
+		const ch = modalRows(this.rows);
+		const lacks = [...(ch.references.length ? [] : ['a reference']), ...(ch.responses.length ? [] : ['a response'])];
+		return lacks.length ? `make a channel ${lacks.join(' and another ')} on DOFs.` : null;
+	}
+
 	get setupErrorCount(): number {
 		return Object.values(this.counts).reduce((n, c) => n + c.errors, 0);
 	}

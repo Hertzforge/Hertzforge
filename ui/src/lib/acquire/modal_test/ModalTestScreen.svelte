@@ -88,6 +88,7 @@
 	screen={fixed}
 	name="Modal Test"
 	testid="modal-test-screen"
+	missing={modal.missing}
 	ids="modal-test"
 	{sections}
 	{setup}
