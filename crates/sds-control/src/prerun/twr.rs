@@ -175,8 +175,12 @@ mod tests {
         assert!(found.message.contains("its rms from 1 g to 0.7"));
         assert!(found.message.contains("Clearing the drift high-pass"));
         assert!(found.values["peak"][1].as_f64() < found.values["peak"][0].as_f64());
-        // none of it
-        let found = stated(sine(200.0), 5.0, None);
+        // none of it, easing in and out as an issued waveform does (one that starts at once
+        // gains peak from the filter's own start)
+        let eased = (sine(200.0).iter().enumerate())
+            .map(|(i, v)| v * (std::f64::consts::PI * i as f64 / 4096.0).sin().powi(2))
+            .collect();
+        let found = stated(eased, 5.0, None);
         assert!(!found.is_warning());
         assert!(found.message.contains("changes neither its peak"));
         // filtered by its own derivation, TWR's off

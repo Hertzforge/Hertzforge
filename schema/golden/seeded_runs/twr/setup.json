@@ -211,6 +211,13 @@
       "message": "No kinematic ceiling is set, so the section was not checked against one.",
       "checks": []
     },
+    "highpass": {
+      "corner_hz": null,
+      "peak": null,
+      "rms": null,
+      "already_hz": null,
+      "message": "TWR's high-pass is off, so it changes nothing in the waveform."
+    },
     "reference": {
       "sha256": "3e81c080c5749e6586af45ccf47d746b373002fbf651289b3f184bde658a1463",
       "name": "Field Record",
