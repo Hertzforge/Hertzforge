@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.4` and the analysis service `1.6`. `1.1` added sequences,
+The control service sends `2.5` and the analysis service `1.7`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -223,6 +223,18 @@ Classical Shock, a refusal alone before, and `schedule_before_end` of MIMO Sine.
 identification `trusted_frac` is null where no line of the band was judged. It also titles a view of
 MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Shock's
 `identification.nfft` is 8192 where it is not given, which was 2048.
+The analysis service's `1.7` added the optional param `more` to `project.octave_bands`, which bands
+several spectra in one step, and to `project.add_environment_source`, which adds several objects in one;
+the optional member `reference_name` of a saved setup, in `project.save_setup` and
+`project.open_setup`; `edited`, and the `object` and `checksum` it was seeded from, in a saved setup's
+`origin`; and `heatmap` among the `outputs` an operation of the catalog may declare. The control
+service's `2.5` added `lines_beyond` to MIMO Random's error map; `low_err_db` and `low_band_hz` to the
+`srs` of a control's row in MIMO Shock's verdict; the check `error_floor` of a TWR hold and the warning
+`error_floor_over_gate` of a TWR setup; and the check `drive_headroom` for Classical Shock, SRS and TWR, with
+`level_db` and `abort` for the first two. Each is optional or left out where it says nothing, and
+a client written for an earlier number is unaffected by any of them. One reading did change: since `1.7`
+a bare number typed for a mass, where the inch or the foot system is shown, is read in pounds, where it
+was read in slinches or slugs. A mass sent with its unit is read as before.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
