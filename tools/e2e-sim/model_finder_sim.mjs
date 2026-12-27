@@ -608,9 +608,7 @@ try {
 	light = await openScreen(contexts.light, url('light'), true);
 	await ready(light);
 	await tid(light, 'proceed-to-run').click();
-	// the same setup as the last run's, so the service still holds it: a new run from it
-	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
-	await tid(light, 'act-reset').click();
+	// the same setup as the last run's, so the service still holds it: Proceed to Run opens a new run from it
 	await until(light, 'a new run', async (p) => (await state(p)) === 'configured', 30_000);
 	await light.close();
 	// The simulator needs none typed, so the screen asks for none before the climb.
@@ -650,9 +648,7 @@ try {
 	dark = await openScreen(contexts.dark, url('dark'), false);
 	await ready(light);
 	await tid(light, 'proceed-to-run').click();
-	// the same setup as the last run's, so the service still holds it: a new run from it
-	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
-	await tid(light, 'act-reset').click();
+	// the same setup as the last run's, so the service still holds it: Proceed to Run opens a new run from it
 	await until(light, 'Start offered', async (p) => (await state(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
 	await tid(light, 'act-start').click();
 	await until(light, 'the hold', async (p) => (await state(p)) === 'held', 180_000);

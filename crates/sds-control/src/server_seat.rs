@@ -303,12 +303,21 @@ impl Service {
         if class == Class::Prepare && !flags.person_approved {
             let fields = self.protected_changes(method, params).await;
             if !fields.is_empty() {
+                // With nothing of a person's to compare with, every protected setting counts.
+                let first =
+                    seat_protected::of(method).is_some() && self.baseline_of(method).is_none();
+                let remedy = if first {
+                    " A person makes the first setup of this module at this station, and an agent \
+                     client may then change what is not protected."
+                } else {
+                    ""
+                };
                 return Err(seat::refuse(
                     "protected_setting",
                     format!(
                         "An agent client may not change {} (abort limits, drive ceilings, \
                          clipping and the protections that stop a run stay as a person set \
-                         them).",
+                         them).{remedy}",
                         fields.join(", ")
                     ),
                     json!({"method": method, "fields": fields}),
