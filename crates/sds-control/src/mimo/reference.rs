@@ -449,6 +449,15 @@ fn band_lines(g: &HermitianStack) -> (usize, usize) {
     hertzforge_reference::band_of(g).unwrap_or((0, 0))
 }
 
+/// The length unit a rigid-body reference's rotations are per, as its record gives the
+/// sensors' positions ("sensor 1X+ at (0, 0, 0) m, direction ..."); "length" where it says none.
+fn length_unit(out: &Outcome) -> &str {
+    let said = out.accepted.iter().flat_map(|r| &r.provenance.assumptions);
+    said.filter(|a| a.starts_with("sensor "))
+        .find_map(|a| a.split_once(") ")?.1.split_once(", direction"))
+        .map_or("length", |(unit, _)| unit)
+}
+
 fn views_of(
     out: &Outcome,
     ratios: Option<&Vec<f64>>,
@@ -474,25 +483,40 @@ fn views_of(
     // Every PSD on one plot, each a density drawn flat across its bins: thinned to the
     // preview's columns, a column spans its lines' bins and holds their highest and
     // lowest value, as the run's own plots do.
-    let unit2 = format!("{}²/Hz", out.unit);
-    let series = (0..g.n())
-        .map(|i| {
-            let curve = Curve {
-                name: out.labels[i].clone(),
-                role: Role::Measured,
-                y: (lo..hi).map(|k| g.diagonal(k)[i]).collect(),
-            };
-            decimated_series(&f, &curve, PREVIEW_POINTS, true, true, None)
-        })
+    // The rotations of a rigid-body reference are per unit of length, so they have an axis
+    // of their own.
+    let turns: Vec<bool> = (out.labels.iter())
+        .map(|l| hertzforge_reference::rigid::DOF_LABELS[3..].contains(&l.trim()))
         .collect();
-    views.push(views::spectrum(
-        arrays,
-        "Every PSD",
-        &freq,
-        &Axis::new("PSD", Some(&unit2), Scale::Log),
-        series,
-        Some("mimo-reference"),
-    ));
+    let apart = turns.contains(&true) && turns.contains(&false);
+    for (turn, which) in [(false, ", translations"), (true, ", rotations")] {
+        let series: Vec<_> = (0..g.n())
+            .filter(|i| turns[*i] == turn)
+            .map(|i| {
+                let curve = Curve {
+                    name: out.labels[i].clone(),
+                    role: Role::Measured,
+                    y: (lo..hi).map(|k| g.diagonal(k)[i]).collect(),
+                };
+                decimated_series(&f, &curve, PREVIEW_POINTS, true, true, None)
+            })
+            .collect();
+        if series.is_empty() {
+            continue;
+        }
+        let unit = match turn {
+            true => format!("({}/{})²/Hz", out.unit, length_unit(out)),
+            false => format!("{}²/Hz", out.unit),
+        };
+        views.push(views::spectrum(
+            arrays,
+            &format!("Every PSD{}", if apart { which } else { "" }),
+            &freq,
+            &Axis::new("PSD", Some(&unit), Scale::Log),
+            series,
+            Some("mimo-reference"),
+        ));
+    }
 
     // The smallest eigenvalue per line, of the matrix as entered.
     if let Some(ratios) = ratios {
@@ -1134,6 +1158,28 @@ mod tests {
                     "a thinned column holds its lowest line too"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn rotations_are_drawn_on_an_axis_of_their_own_unit() {
+        let six = ["X", "Y", "Z", "RX", "RY", "RZ"].map(|l| flat(l, 0.01));
+        let p = params(json!({"grid": {"fs_hz": 2048, "n_pts": 256}, "tables": six}));
+        let (v, _) = build_breakpoints(&p, &root()).unwrap();
+        for (at, title, unit, names) in [
+            (0, "Every PSD, translations", "g²/Hz", ["X", "Y", "Z"]),
+            (
+                1,
+                "Every PSD, rotations",
+                "(g/length)²/Hz",
+                ["RX", "RY", "RZ"],
+            ),
+        ] {
+            let view = &v["views"][at];
+            assert_eq!(view["title"], title);
+            assert_eq!(view["y"]["unit"], unit, "{view}");
+            let drawn = view["series"].as_array().unwrap().iter();
+            assert!(drawn.map(|s| s["name"].as_str().unwrap()).eq(names));
         }
     }
 
