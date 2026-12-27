@@ -125,9 +125,10 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
                      for each in _open_there(objects, uses[0].record, made)
                      if each.kind not in ('no_check', 'check_time')}
             if called in below:
-                # that a step there is out of date is told of what was mapped from it
+                # that a step there is out of date is told of what was mapped from it, and an adder
+                # or a weight goes with each source to the event here, which asks for it itself
                 found = {name: each for name, each in found.items()
-                         if each.kind not in (*STALE, 'source_changed')}
+                         if each.kind not in (*STALE, 'source_changed', 'terms_unspent')}
             blocks = [each for each in found.values() if each.severity == 'blocks']
             steps = tuple(dict.fromkeys(use.step for use in uses))
             stage = record._steps[steps[0]]['stage']
@@ -149,7 +150,8 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
                 said=f'{called}: {each.said or each.finding}', cleared_at='',
                 accepts=each.accepts or bool(each.issued_as), issued_as='',
                 action=(f'Look at it: revision {each.issued_as} of {called} was issued with it open'
-                        if each.issued_as else f'{each.action} (in {called})'))
+                        if each.issued_as else
+                        f'In {called}, {each.action[:1].lower()}{each.action[1:]}'))
                 for each in found.values() if each.finding not in already]
         return out, covered
 
