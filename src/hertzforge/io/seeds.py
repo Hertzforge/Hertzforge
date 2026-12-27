@@ -1208,7 +1208,7 @@ def _random(obj: Any, channel: str | None, sets, protective, findings) -> list[s
     if profile['abort_db'] is not None:
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
-    return [*profile['notes'], *_dwells(profile['test']), *_unheld(profile, findings)]
+    return [*profile['notes'], *_unheld(profile, findings)]
 
 
 def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str]:
@@ -1226,7 +1226,7 @@ def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
     _test(profile['test'], sets)
-    return [*profile['notes'], *_unheld(profile, findings)]
+    return [*profile['notes'], *_dwells(profile['test']), *_unheld(profile, findings)]
 
 
 def _dwells(test: Mapping[str, Any]) -> list[str]:
