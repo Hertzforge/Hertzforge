@@ -382,7 +382,8 @@ def test_a_climb_with_an_abrupt_change_says_so_and_who_let_it_go_on(validate):
         header['climb']['notes'] = ['Continued after a hold: looked at it (by A Person)']
 
     said = article_models.summary(climbed(jumped))['climb']
-    assert said['abrupt'] == [{'asked_db': pytest.approx(-6 + 20 * np.log10(0.75)), 'level': 1,
+    assert said['abrupt'] == [{'asked_db': pytest.approx(-6 + 20 * np.log10(0.75)),
+                               'from_ceiling_db': -6.0, 'level': 1,
                                'reasons': ['The resonance at 96 Hz is gone.']}]
     assert 'Do not rely on the model' in said['abrupt_words']
     assert said['notes'] == ['Continued after a hold: looked at it (by A Person)']

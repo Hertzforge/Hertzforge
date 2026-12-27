@@ -566,7 +566,7 @@
      "label": "Abrupt",
      "message": "The response changed by more than a smooth change with level explains.",
      "reasons": [
-      "Resonance 1 moved -4.96 percent in one step."
+      "Resonance 1 at 143.0 Hz moved -4.96 percent in one step, seen most at gauge 1."
      ],
      "error_rms_db": [
       0.75,
@@ -634,7 +634,7 @@
    "what": "abrupt",
    "message": "The last step was abrupt. The drives are at zero until a person releases the run.",
    "reasons": [
-    "Resonance 1 moved -4.96 percent in one step."
+    "Resonance 1 at 143.0 Hz moved -4.96 percent in one step, seen most at gauge 1."
    ],
    "part": "climb",
    "since_unix": 1700000130.0,

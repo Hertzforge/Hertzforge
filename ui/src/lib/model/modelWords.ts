@@ -64,6 +64,17 @@ export function wholeWords(tracks: ArticleModelResonances['tracks']): string {
 	return said.length ? `From the first level to the last: ${said.join(', ')}.` : '';
 }
 
+/** What it can mean that a level did not show a resonance, for the end of a sentence. The run's end and the model's page both say it. */
+export const notFoundWhy = (one: boolean): string => `${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`;
+
+/** The resonances some level did not show, and what that can mean; null when every level searched shows them all. */
+export function notFoundWords(tracks: Pick<ArticleModelResonances['tracks'][number], 'mode' | 'missing'>[]): string | null {
+	const lost = tracks.filter((t) => t.missing.length);
+	if (!lost.length) return null;
+	const at = (levels: number[]) => `${levels.length === 1 ? 'level' : 'levels'} ${[...levels].sort((a, b) => a - b).join(', ')}`;
+	return `Not found: ${lost.map((t) => `resonance ${t.mode} at ${at(t.missing)}`).join('; ')}. There ${notFoundWhy(lost.length === 1)}. A movement read from the response around a resonance is still given with the jump it made, under How the Climb Went.`;
+}
+
 /** What a level of the climb was asked for, against both of the levels it can be said from: the run counts from its ceiling, the model from the highest test. */
 export const askedWords = (b: { asked_db: number; from_ceiling_db?: number }): string =>
 	b.from_ceiling_db === undefined ? `asked ${dbWords(b.asked_db)}` : `asked ${b.from_ceiling_db === 0 ? '0 dB' : dbWords(b.from_ceiling_db)} from the run's ceiling (${dbWords(b.asked_db)} from the highest test)`;

@@ -19,6 +19,15 @@ pub enum Verdict {
     NotJudged,
 }
 
+/// Where a change of a resonance is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seen {
+    /// The resonance before the step.
+    pub f_hz: f64,
+    /// The control gauge that departs most from its prediction around it.
+    pub gauge: usize,
+}
+
 /// Why a step is abrupt, not judged or smooth.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
@@ -41,16 +50,22 @@ pub enum Reason {
     ShiftOverBound {
         mode: u32,
         percent: f64,
+        seen: Seen,
+        /// Its peak was found after the step. Else the shift is read from the response
+        /// around it, and the level's own list does not have the resonance.
+        found: bool,
     },
     /// A resonance's peak changed more than a step may change it.
     PeakOverBound {
         mode: u32,
         db: f64,
+        seen: Seen,
     },
     /// A resonance turned back from the way the last step moved it.
     TurnedBack {
         mode: u32,
         percent: f64,
+        seen: Seen,
     },
     /// The averages at this gauge scatter by this much, dB, more than the bands may be
     /// widened for.
@@ -260,6 +275,27 @@ fn scatter_at(step: &Step<'_>, f_hz: f64) -> f64 {
     row.iter().copied().fold(0.0, f64::max)
 }
 
+/// The control that departs most from its prediction within a step's reach of a resonance.
+fn seen_at(step: &Step<'_>, f_hz: f64, bound: f64) -> Seen {
+    let reach = (f_hz * bound).max(step.df_hz);
+    let near = (0..step.band.1 - step.band.0)
+        .filter(|l| ((step.band.0 + l) as f64 * step.df_hz - f_hz).abs() <= reach);
+    let mut sum = vec![0.0; step.controls];
+    for l in near {
+        let row = &step.error_db[l * step.controls..(l + 1) * step.controls];
+        for (of, e) in sum.iter_mut().zip(row).filter(|(_, e)| e.is_finite()) {
+            *of += e * e;
+        }
+    }
+    let gauge = (0..step.controls)
+        .rev()
+        .max_by(|&a, &b| sum[a].total_cmp(&sum[b]));
+    Seen {
+        f_hz,
+        gauge: gauge.unwrap_or(0),
+    }
+}
+
 /// How far a listed resonance moved, as a fraction of its frequency, where the averages were too
 /// few to fit it: the shift of a resonance of its damping that explains best what the prediction
 /// missed around it. `None` unless a shift over `bound` explains it far better than any within.
@@ -401,14 +437,14 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         let gone = &step.reading.resonances_gone;
         during.is_none() && moved(r.mode).is_none() && gone.iter().all(|g| g.mode != Some(r.mode))
     });
-    let lost: Vec<(u32, f64)> = unread
-        .filter_map(|r| unfitted_shift(step, r, shift_bound).map(|s| (r.mode, s)))
+    let lost: Vec<(u32, f64, f64)> = unread
+        .filter_map(|r| unfitted_shift(step, r, shift_bound).map(|s| (r.mode, r.f_hz, s)))
         .collect();
     let share_of_bound = shifts
         .iter()
         .filter(counted)
         .map(share)
-        .chain(lost.iter().map(|(_, s)| s.abs() / shift_bound))
+        .chain(lost.iter().map(|(_, _, s)| s.abs() / shift_bound))
         .fold(0.0, f64::max);
 
     // A resonance that went most of the way a step may take it is a change, however
@@ -443,10 +479,12 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
                 f_hz: r.f_hz,
             });
         }
-        for (mode, shift) in lost {
+        for (mode, f_hz, shift) in lost {
             reasons.push(Reason::ShiftOverBound {
                 mode,
                 percent: 100.0 * shift,
+                seen: seen_at(step, f_hz, shift_bound),
+                found: false,
             });
         }
         for s in shifts.iter().filter(counted) {
@@ -455,6 +493,8 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
                 reasons.push(Reason::ShiftOverBound {
                     mode: s.mode,
                     percent,
+                    seen: seen_at(step, s.f_before_hz, shift_bound),
+                    found: true,
                 });
             }
             let way = step.last_way.iter().find(|(m, _)| *m == s.mode);
@@ -463,13 +503,18 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
                 reasons.push(Reason::TurnedBack {
                     mode: s.mode,
                     percent,
+                    seen: seen_at(step, s.f_before_hz, shift_bound),
                 });
             }
         }
         for s in shifts {
             let bound_db = within(peak_bound, scatter_at(step, s.f_after_hz));
             if let Some(db) = s.peak_change_db.filter(|db| db.abs() > bound_db) {
-                reasons.push(Reason::PeakOverBound { mode: s.mode, db });
+                reasons.push(Reason::PeakOverBound {
+                    mode: s.mode,
+                    db,
+                    seen: seen_at(step, s.f_before_hz, shift_bound),
+                });
             }
             let mode = s.mode;
             if s.moved == Some(true) {
@@ -718,6 +763,20 @@ mod tests {
             assert_eq!(v.verdict, Verdict::Abrupt, "{v:?}");
             assert!((moved(&v).unwrap() - percent).abs() < 0.2, "{v:?}");
             assert!((v.share_of_bound - 1.5).abs() < 0.1, "{v:?}");
+            // The level has no such peak in its own list, and the words say how it is known.
+            let words = v.reasons[0].words(&[7]);
+            assert!(
+                words.starts_with("Resonance 1 at 200.0 Hz moved "),
+                "{words}"
+            );
+            assert!(
+                words.contains("in one step, seen most at gauge 7. "),
+                "{words}"
+            );
+            assert!(
+                words.ends_with(hertzforge_article_model::header::NO_PEAK),
+                "{words}"
+            );
         }
         // Inside the bound, in too much scatter to tell, and where the reading has spoken.
         assert_eq!(moved(&with(-1.5, 0.5, false)), None);
@@ -806,11 +865,49 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_seen_at_the_gauge_that_departs_most_around_it() {
+        // The first gauge is far out elsewhere; around the resonance the second is.
+        let errors: Vec<f64> = (0..LINES)
+            .flat_map(|l| {
+                let near = (l + 1).abs_diff(200) < 10;
+                if near {
+                    [1.0, -4.0]
+                } else {
+                    [6.0, 0.1]
+                }
+            })
+            .collect();
+        let (before, after) = sizes(&errors);
+        let step = Step {
+            first: false,
+            band: (1, LINES + 1),
+            df_hz: 1.0,
+            controls: 2,
+            error_db: &errors,
+            scatter_db: &vec![0.0; 2 * LINES],
+            size: (&before, &after),
+            reading: &reading(0.0),
+            resonances: &mode(),
+            last_way: &[],
+            coherence: (&[0.99, 0.99], &[0.98, 0.98]),
+            within: None,
+        };
+        let seen = seen_at(&step, 200.0, 0.02);
+        assert_eq!((seen.f_hz, seen.gauge), (200.0, 1));
+        assert_eq!(seen_at(&step, 100.0, 0.02).gauge, 0);
+    }
+
+    #[test]
     fn everything_else_is_abrupt() {
         let v = given(false, -2.5, 9.0, 0.5, 0.5, -1);
         assert!(
-            matches!(v.reasons[..], [Reason::ShiftOverBound { .. }]),
+            matches!(v.reasons[..], [Reason::ShiftOverBound { found: true, .. }]),
             "{v:?}"
+        );
+        // One the level did find says no more than where it moved.
+        assert_eq!(
+            v.reasons[0].words(&[3, 9]),
+            "Resonance 1 at 200.0 Hz moved -2.50 percent in one step, seen most at gauge 3."
         );
         let v = given(false, 1.0, 9.0, 0.5, 0.5, -1);
         assert!(

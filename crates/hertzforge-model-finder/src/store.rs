@@ -132,14 +132,36 @@ impl Reason {
             Reason::ResonanceGone { f_hz, .. } => {
                 format!("The resonance at {f_hz:.2} Hz is gone.")
             }
-            Reason::ShiftOverBound { mode, percent } => {
-                format!("Resonance {mode} moved {percent:.2} percent in one step.")
+            Reason::ShiftOverBound {
+                mode,
+                percent,
+                seen,
+                found,
+            } => {
+                let read = if *found { "" } else { NO_PEAK };
+                let said = format!(
+                    "Resonance {mode} at {:.1} Hz moved {percent:.2} percent in one step, seen \
+                     most at gauge {}. {read}",
+                    seen.f_hz,
+                    name(&seen.gauge)
+                );
+                said.trim_end().to_owned()
             }
-            Reason::PeakOverBound { mode, db } => {
-                format!("The peak of resonance {mode} changed by {db:.1} dB in one step.")
-            }
-            Reason::TurnedBack { mode, percent } => format!(
-                "Resonance {mode} turned back: it moved {percent:.2} percent, against its last step."
+            Reason::PeakOverBound { mode, db, seen } => format!(
+                "The peak of resonance {mode} at {:.1} Hz changed by {db:.1} dB in one step, seen \
+                 most at gauge {}.",
+                seen.f_hz,
+                name(&seen.gauge)
+            ),
+            Reason::TurnedBack {
+                mode,
+                percent,
+                seen,
+            } => format!(
+                "Resonance {mode} at {:.1} Hz turned back: it moved {percent:.2} percent, against \
+                 its last step, seen most at gauge {}.",
+                seen.f_hz,
+                name(&seen.gauge)
             ),
             Reason::TooMuchScatter { gauge, db } => format!(
                 "The step is not judged: the averages at gauge {} scatter by {db:.1} dB.",
@@ -166,7 +188,11 @@ impl Reason {
                 "The peak of resonance {mode} changed by {db:.1} dB; one step may change it by \
                  {bound_db:.1} dB."
             ),
-            Reason::ChangedDuring { gauge, f_hz, frames } => format!(
+            Reason::ChangedDuring {
+                gauge,
+                f_hz,
+                frames,
+            } => format!(
                 "The article changed during the burst, after about {} of its {}: seen most at \
                  gauge {} near {f_hz:.0} Hz.",
                 frames.0,

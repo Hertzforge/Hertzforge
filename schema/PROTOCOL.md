@@ -2327,7 +2327,7 @@ header has them, and for a random level `directions`: over every line, how many 
 hashes do not match is refused. `ignored` lists the members of a later minor version that this
 service does not know, empty otherwise, and a client says so. `climb` is there for a model a climb
 made: `ended` and `ended_words`; `abrupt`, the bursts whose response jumped, each with its
-`asked_db` (against the level reference, as a level's), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
+`asked_db` (against the level reference, as a level's), `from_ceiling_db` (the same against the run's ceiling, as the run named it), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
 for using the model; `left_out`, a sentence for each burst or survey the end of the run broke off, which the model has no reading of; `notes`, which say who released a hold and how the closing survey came out; `typed_words`, the ceiling a person typed for the article and the highest level played, null when nobody typed one; and `means`, what the levels do not certify.
 
 `article_model.response` forms the frequency response at `level`, or at the level that reached the

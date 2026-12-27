@@ -8,6 +8,7 @@ import copy
 import dataclasses
 import json
 import re
+from pathlib import Path
 
 import pytest
 from test_article_model_project import GOLDEN, held
@@ -129,6 +130,28 @@ def test_a_climb_with_an_abrupt_change_is_told_and_the_level_a_resonance_left():
     table = section._resonances(reading.resonance_tracks(changed))
     assert table['rows'][-1][1:4] == ['1', '-5.7', 'Not found at this level']
     assert section._climb(model) == [], 'a model no climb made has nothing to say'
+
+
+def test_a_resonance_a_level_did_not_find_is_not_said_to_have_moved_without_a_word_of_it():
+    moved = 'Resonance 1 moved 2.22 percent in one step.'
+
+    def reasons(resonances):
+        model = held().read()
+        header = copy.deepcopy(model.header)
+        header['levels'][1]['resonances'] = resonances
+        header['climb'] = {'ceiling_share': 0.5, 'bursts': [
+            {'asked_db': -6, 'level': 1, 'outcome': 'completed',
+             'verdict': {'step': 'abrupt', 'error_db': [9.0]}, 'reasons': [moved]}],
+            'exposure': [], 'ended': 'completed'}
+        (row,) = reading.climb(dataclasses.replace(model, header=header))['abrupt']
+        assert (row['asked_db'], row['from_ceiling_db']) == (pytest.approx(-12.02, abs=0.01), -6)
+        return row['reasons']
+
+    kept = held().read().header['levels'][1]['resonances']
+    assert reasons([]) == [f'{moved} {reading.NO_PEAK}']
+    assert reasons(kept) == [moved], 'a level that found it says no more'
+    rust = (Path(__file__).parents[1] / 'crates/hertzforge-article-model/src/header.rs').read_text()
+    assert reading.NO_PEAK in re.sub(r'\\\n\s*', '', rust), 'the control service says the same'
 
 
 def test_the_typed_ceiling_and_what_the_levels_do_not_certify_are_told():

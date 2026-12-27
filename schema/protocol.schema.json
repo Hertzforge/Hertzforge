@@ -1815,6 +1815,7 @@
             "abrupt": {"description": "The bursts whose response jumped from the level before.", "type": "array", "items": {
               "type": "object", "required": ["asked_db", "level", "reasons"], "additionalProperties": false,
               "properties": {"asked_db": {"type": "number"}, "level": {"type": ["integer", "null"], "minimum": 0},
+                             "from_ceiling_db": {"description": "The same as the run names its levels, dB from the run's ceiling.", "type": "number"},
                              "reasons": {"type": "array", "items": {"type": "string"}}}}},
             "abrupt_words": {"type": ["string", "null"]},
             "left_out": {"description": "A sentence for each burst or survey the end of the run broke off. The model has no reading of it.", "type": "array", "items": {"type": "string"}},

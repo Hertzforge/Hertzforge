@@ -7624,7 +7624,8 @@ _MF_SMOOTH = {'what': 'level_dependent', 'label': 'Level Dependent and Smooth',
               'half_step': False}
 _MF_ABRUPT = {**_MF_SMOOTH, 'what': 'abrupt', 'label': 'Abrupt',
               'message': 'The response changed by more than a smooth change with level explains.',
-              'reasons': ['Resonance 1 moved -4.96 percent in one step.'], 'share_of_bound': 1.75}
+              'reasons': [('Resonance 1 at 143.0 Hz moved -4.96 percent in one step, seen most '
+                             'at gauge 1.')], 'share_of_bound': 1.75}
 
 
 def _mf_coming(*rungs: tuple[float, str]) -> list[dict]:

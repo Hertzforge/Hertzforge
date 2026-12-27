@@ -1115,7 +1115,10 @@ From the top:
   at which level, why the run held, who let it go on and the reason. After an abrupt step the model is
   not to be relied on near or above that level until you know what changed. Under it is how the closing
   survey read when the model was stored, and then each survey a person took with Survey Again since, with
-  when and by whom. The model itself does not change with those: they come from the log of its run. After
+  when and by whom. A level's line gives what it was asked for, from the run's ceiling and from the highest
+  test, and what it reached. A resonance that moved and whose own peak was not found at that level is
+  said to be so: the movement was read from the response around it. The model itself does not change with
+  those: they come from the log of its run. After
   another survey, press Show the Model on the run's page to bring it here. When a stop broke off a burst or
   a survey, **Not Finished, Left Out** names it, who stopped it and how long it was driven: the model has no reading of it, and Time
   Driven counts it as left out.
@@ -1132,7 +1135,8 @@ From the top:
   is not stated as a change, here or in the report. **Smallest
   Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
   be the reading and not the article. A model whose maker gave no errors says Not stated there. A
-  resonance that was not found at a level has no value there and is listed as not found. A model
+  resonance that was not found at a level has no value there and is listed as not found, and a line under
+  the table says which, where, and what that can mean. A model
   stored from a test may have no resonance table, and the page says so.
 - **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
   found, and what was done about it.

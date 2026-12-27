@@ -17,7 +17,7 @@
 	import type { ArticleModelStore } from './articleModelStore.svelte';
 	import ModelDirections from './ModelDirections.svelte';
 	import ModelLedger from './ModelLedger.svelte';
-	import { changeWords, curveLook, DAMPING_AS_READ, dbWords, fromZero, levelKind, padded, testWords, timeWords, trackLook, trackView, wholeWords, type TrackOf } from './modelWords';
+	import { askedWords, changeWords, curveLook, DAMPING_AS_READ, dbWords, fromZero, levelKind, notFoundWords, padded, testWords, timeWords, trackLook, trackView, wholeWords, type TrackOf } from './modelWords';
 
 	interface Props {
 		store: ArticleModelStore;
@@ -76,6 +76,8 @@
 	});
 	const SURVEYS = { opening: 'Opening survey, repeated', burst: 'Burst cut or not kept', closing: 'Closing survey' } as const;
 	const climb = $derived(summary?.climb);
+	/** What the level reached, after what it was asked for: three figures of one level, each by its name. */
+	const reachedAt = (level: number | null) => { const db = parts?.exposure.rows.find((r) => r.what === 'level' && r.level === level)?.reached_db; return typeof db === 'number' ? `, reached ${dbWords(db)}` : ''; };
 	const missingAt = (levels: number[]) => parts?.resonances.levels.filter((l) => levels.includes(l.level)) ?? [];
 </script>
 
@@ -132,7 +134,7 @@
 				{#if climb.left_out.length}<div class="survey" data-testid="model-left-out"><FinderMark mark="warn" word="Not Finished, Left Out" />{#each climb.left_out as words, i (i)}<p class="say">{words.replace(/^Not finished, left out: ([a-z])/, (_, c) => c.toUpperCase())}</p>{/each}<p class="sub">The model has no reading of it.</p></div>{/if}
 				{#if climb.abrupt.length || climb.notes.length}
 					<ul class="said">
-						{#each climb.abrupt as b, i (i)}<li>{b.level === null ? 'A burst no level holds' : `Level ${b.level}`}, asked {dbWords(b.asked_db)}: {b.reasons.length ? b.reasons.join(' ') : 'the step was abrupt.'}</li>{/each}
+						{#each climb.abrupt as b, i (i)}<li>{b.level === null ? 'A burst no level holds' : `Level ${b.level}`}, {askedWords(b)}{reachedAt(b.level)}: {b.reasons.length ? b.reasons.join(' ') : 'the step was abrupt.'}</li>{/each}
 						{#each climb.notes as note, i (i)}<li>{note}</li>{/each}
 					</ul>
 				{/if}
@@ -204,6 +206,7 @@
 								</tbody>
 							</table>
 						</div>
+						{#if notFoundWords(parts.resonances.tracks)}<p class="sub" data-testid="model-not-found">{notFoundWords(parts.resonances.tracks)}</p>{/if}
 						<p class="sub">{DAMPING_AS_READ}</p>
 						{#if unread.length}<p class="sub">No resonance table was made at {levelList(unread)}.</p>{/if}
 						{#if empty.length}<p class="sub">No resonance was found at {levelList(empty)}.</p>{/if}
@@ -228,7 +231,7 @@
 					<h4>Time Driven</h4>
 					<div class="scroll">
 						<table class="mt" data-testid="model-exposure">
-							<thead><tr><th>Level</th><th>Asked</th><th>Reached</th><th>Drives (V rms)</th><th class="r">Time</th></tr></thead>
+							<thead><tr><th>Level</th><th title="From the highest test">Asked</th><th title="From the highest test">Reached</th><th>Drives (V rms)</th><th class="r">Time</th></tr></thead>
 							<tbody>
 								{#each parts.exposure.rows as r, i (i)}
 									<tr><td>{r.what === 'level' ? `${r.level}, ${levelKind(r.kind ?? '')}` : `${SURVEYS[r.what]}${r.left_out ? ', not finished, left out' : ''}`}</td><td>{typeof r.asked_db === 'number' ? dbWords(r.asked_db) : ''}</td><td>{r.what === 'level' ? dbWords(r.reached_db) : ''}</td><td>{r.drive_rms_v?.map((v) => Number(v.toPrecision(3))).join(', ') ?? ''}</td><td class="r">{timeWords(r.time_at_level_s, r.lower_bound)}</td></tr>
