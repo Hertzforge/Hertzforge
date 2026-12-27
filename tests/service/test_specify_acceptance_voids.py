@@ -64,7 +64,7 @@ VOIDS = {
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
-    'routes_disagree': 'record bands routes',
+    'routes_disagree': 'record channel measured limit bands routes',
     'time_order': 'record error',
     'missing': 'record channel measured times',
     'flat': 'record channel measured limit times',

@@ -1471,7 +1471,7 @@ step of Map to Component, and nothing in this table blocks:
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
-| Level taken with no map of the structure | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
+| Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 
 ## Data Quality and Gaps
