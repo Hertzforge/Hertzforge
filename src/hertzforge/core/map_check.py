@@ -326,11 +326,11 @@ def departure(gauges: tc.RigidGeometry, points: tc.RigidGeometry, at_gauges: np.
 
 
 class Tried(NamedTuple):
-    """What one route gives of a source: its `name`, what it `rests_on`, the targets it reaches, and
+    """What one route gives of a source: its `name`, the things it `rests_on`, the targets it reaches, and
     the density there, not a number at a line it gives nothing on."""
 
     name: str
-    rests_on: str
+    rests_on: tuple[str, ...]
     targets: list[str]
     density: np.ndarray
 
@@ -362,5 +362,5 @@ def between(frequency: np.ndarray, tried: Sequence[Tried], over: Sequence[tuple[
                         'worst_db': float(rms[worst]), 'worst_target': names[worst],
                         'mean_db': float(report.mean_db[judged][worst]),
                         'agree': bool(rms[worst] <= allowed_db),
-                        'apart': one.rests_on != two.rests_on})
+                        'apart': not set(one.rests_on) & set(two.rests_on)})
     return out

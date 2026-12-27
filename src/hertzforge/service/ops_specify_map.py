@@ -441,6 +441,44 @@ def _runs_behind(project: Any, name: str) -> list[str]:
                            if type(project[each]).__name__ in kinds)})
 
 
+def _run_matrices(project: Any, gauges: Sequence[str]) -> list[str]:
+    """The matrices of the project with every one of these gauges that nothing marks a prediction or a
+    reference."""
+    from hertzforge.core.data import Psd, Specification
+
+    return [name for name in project.ordered_names()
+            if isinstance(project[name], (Psd, Specification))
+            and set(gauges) <= {str(each) for each in project[name].response_dof}
+            and not marks_of(project[name])['predicted'] and not mimo._is_reference(project[name])]
+
+
+def _two_runs(project: Any, params: Mapping[str, Any], layout: _Layout) -> list[str]:
+    """Where the project holds two runs of a lab test, each at the gauges and at the component: which to
+    make a map from, which to check it on, and why."""
+    runs: list[tuple[float, str]] = []
+    behind: set[str] = set()
+    for name in _run_matrices(project, _sensed(layout.channels)):
+        own = set(_runs_behind(project, name))
+        try:
+            lab = _lab_at(project, {**params, 'lab': name}, layout.channels, layout.targets)
+        except (Needs, ValueError):
+            continue
+        if isinstance(lab, str) or own & behind:
+            continue
+        behind |= own
+        runs.append((fm.independent_directions(lab.matrix.at([*lab.gauges, *lab.points])), name))
+    if len(runs) < 2:
+        return []
+    (most, first), (least, second) = max(runs), min(runs)
+    if first == second or most <= 0.0:
+        return []
+    return [(f'{first} and {second} each have the gauges and the component, as a run of a lab test does. '
+            f'Make a measured map from {first} and check it on {second}: the motion of {first} has about '
+            f'{most:.2g} independent directions against {least:.2g}, as drives that are not correlated '
+            'give, and a map learns only the directions its run excites. A check on the run a map was '
+            'made from says little')]
+
+
 def _frf_rows(outs: Sequence[tuple[str, str]], filled: np.ndarray, wanted: Sequence[str]
               ) -> tuple[str, dict[str, tuple[int, float]]]:
     """(the quantity read, {each DOF wanted with an FRF from every force: its row and its sign}). A
@@ -765,6 +803,8 @@ def _records(project: Any, params: Mapping[str, Any], gauges: Sequence[str], wha
     from .ops_specify_map_check import _read
 
     names = mimo._named_once(mimo._lines(params['records']))
+    if gone := [each for each in names if each not in project]:
+        raise Needs(f'the project has no object {gone[0]!r}', 'records')
     if not gauges:
         return [], []
     out, said = [], []
@@ -1170,6 +1210,7 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             asked if typed_bands else [{'low': 0.0, 'high': None}], bands),
             _by_share(params, frfs, layout.targets, records))
         by_lines = {each['route'] for each in bands} & set(_BY_LINES)
+        two_runs = _two_runs(project, params, layout) if not typed_bands or by_lines - {'lab'} else []
         shares = _shares_shown(params, frfs, layout.targets, records) \
             if not typed_bands or asked or by_lines - {'lab'} else []
         if lab.at is not None and (not typed_bands or 'lab' in by_lines):
@@ -1191,7 +1232,8 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                 None if lab.at is None else cm.by_lab(lab.at, layout.targets, *lab.span, lab.interface),
                 lab.why, layout.targets, lab.span)])
         notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ()),
-                 *dict.fromkeys([*frfs.notes, *lab.notes]), *unread, *held_to]
+                 *dict.fromkeys([*frfs.notes, *lab.notes]), *unread, *held_to,
+                 *two_runs]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '

@@ -3,6 +3,8 @@ and where they do not, and that it makes nothing. Every matrix here is simulated
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -10,8 +12,10 @@ from hertzforge.core.specify_findings import SpecifyFinding
 
 from .specify_clients import Client
 from .specify_states import RECORD, ask, done, state
+from .test_specify_frf_map import a_run
+from .test_specify_frf_map import held as ran  # noqa: F401  (a fixture)
 from .test_specify_map_check import bar  # noqa: F401  (a fixture)
-from .test_specify_mimo import CONTROLS, FIELD_F, matrix_of
+from .test_specify_mimo import CONTROLS, FIELD_F, FORCES, matrix_of
 
 COMPARE = 'compare_component_routes'
 BAR = {'source': 'Field', 'component': 'Box', 'region': 'Face', 'geometry': 'Bar',
@@ -115,3 +119,49 @@ def test_with_one_route_there_is_nothing_to_compare_and_it_says_why(bar):  # noq
     bar['Bar'].length_unit = None
     said = ask(bar, COMPARE, **{**BAR, 'shapes': ''})
     assert said.kind == 'refused' and 'unit' in said.said
+
+
+LAB = {'source': 'Flight', 'component': 'Box', 'region': 'Face', 'geometry': 'Bar',
+       'give': 'interface_points'}
+
+
+def pairs(p, **given):
+    answer = Client(p).op(COMPARE, **{**LAB, **given})
+    assert answer.ok, answer.said
+    (table,) = [each for each in answer.result['views']
+                if each.get('title') == 'Difference in Level Between Routes']
+    return {row[1] for row in table['rows']}, answer.said
+
+
+def test_the_routes_by_a_lab_test_are_compared_with_the_others(ran):  # noqa: F811
+    a_run(ran, drove=FORCES)
+    named, _said = pairs(ran, frfs='Lab FRFs', lab='Lab Run')
+    for one in ('Rigid body and Measured map, Lab FRFs', 'Rigid body and Lab\'s gauges, Lab Run',
+                'Measured map, Lab FRFs and Lab\'s gauges, Lab Run'):
+        assert one in named, one
+    assert any('Measured map, Lab Run' in each for each in pairs(ran, lab='Lab Run')[0])
+
+
+def test_two_routes_from_one_lab_test_are_no_evidence_and_one_from_a_model_is(ran):  # noqa: F811
+    """The lab test's FRFs and its own matrix, and then the FRFs of a model with the same bar: all give
+    the truth here, and only the last pair says something."""
+    a_run(ran, drove=FORCES)
+    ran.add('Flown', ran['Lab Run'])
+    given = {'source': 'Flown', 'geometry': '', 'allowed_db': 30.0}
+    named, said = pairs(ran, frfs='Lab FRFs', lab='Lab Run', **given)
+    assert named == {'Measured map, Lab FRFs and Lab\'s gauges, Lab Run'}
+    assert 'rest on the same thing, so that says little' in said and 'evidence' not in said
+    ran['Lab FRFs'].synthesized = True
+    named, said = pairs(ran, frfs='Lab FRFs', lab='Lab Run', **given)
+    assert named == {'Model\'s FRFs, Lab FRFs and Lab\'s gauges, Lab Run'}
+    assert 'They rest on different things, so that is evidence' in said
+
+
+def test_test_shapes_and_frfs_of_one_lab_test_say_little_of_each_other(ran):  # noqa: F811
+    test = copy.deepcopy(ran['Bar Modes'])
+    test.comment = ['expanded to model DOFs'] * test.num_shapes
+    ran.add('Test Shapes', test)
+    given = {'frfs': 'Lab FRFs', 'shapes': 'Test Shapes', 'geometry': '', 'allowed_db': 30.0}
+    named, said = pairs(ran, **given)
+    assert named == {'Modal, Test Shapes and Measured map, Lab FRFs'}
+    assert 'rest on the same thing' in said and 'evidence' not in said

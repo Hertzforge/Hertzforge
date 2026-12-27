@@ -10988,6 +10988,8 @@
           "rule",
           "nearest",
           "factor",
+          "frfs",
+          "lab",
           "bands",
           "allowed_db"
         ],
@@ -17212,7 +17214,7 @@
             },
             {
               "name": "fitted_on",
-              "label": "Run the map's test shapes were fitted to (blank: not recorded)",
+              "label": "Run the map was fitted on (blank: as the map says itself)",
               "type": "enum",
               "default": "",
               "options_from": "objects:psd|specification"
@@ -17247,7 +17249,7 @@
         {
           "id": "project.compare_component_routes",
           "title": "Compare Routes",
-          "summary": "Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is and each set of mode shapes named, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.",
+          "summary": "Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is, each set of mode shapes named, a lab test's or a model's FRFs and the lab's own gauges, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.",
           "params": [
             {
               "name": "source",
@@ -17346,6 +17348,22 @@
                 "rule",
                 "factor"
               ]
+            },
+            {
+              "name": "frfs",
+              "label": "FRFs, a lab test's from its drives or a model's, to the gauges and the component",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:frf|article_model",
+              "required_when": "a band is measured or predicted"
+            },
+            {
+              "name": "lab",
+              "label": "Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification",
+              "required_when": "a band is by the lab's gauges"
             },
             {
               "name": "bands",

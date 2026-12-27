@@ -323,7 +323,7 @@ Check Map Against the Lab Test. Apply a map to a lab test's own matrix and compa
 
 - `map` (the name of an object: `component_map`; required): Map to the component.
 - `against` (the name of an object: `psd` or `specification`; required): Lab test's matrix, at the gauges and at the component.
-- `fitted_on` (the name of an object: `psd` or `specification`; default `""`): Run the map's test shapes were fitted to (blank: not recorded).
+- `fitted_on` (the name of an object: `psd` or `specification`; default `""`): Run the map was fitted on (blank: as the map says itself).
 - `records` (string; default `""`): Field records of the event, to compare its level with (one to a line).
 - `shapes` (the name of an object: `shape_set`; default `""`): Mode shapes for the rigid body's reach (blank: the map's own).
 - `allowed_db` (number; default `3.0`): Error a check point may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
@@ -400,7 +400,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.compare_component_routes`
 
-Compare Routes. Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is and each set of mode shapes named, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.
+Compare Routes. Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is, each set of mode shapes named, a lab test's or a model's FRFs and the lab's own gauges, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.
 
 - `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
 - `component` (the name of an object: `component`; required): Component.
@@ -411,6 +411,8 @@ Compare Routes. Take one matrix to the component by every route that can run, a 
 - `rule` (one of `nearest`, `factor`; default `"nearest"`): Which modes a modal band takes.
 - `nearest` (integer; default `0`): Modes, nearest first (0: as Make Map to Component suggests).
 - `factor` (number; default `0.0`): Factor (0: as Make Map to Component suggests).
+- `frfs` (the name of an object: `frf` or `article_model`; default `""`): FRFs, a lab test's from its drives or a model's, to the gauges and the component.
+- `lab` (the name of an object: `psd` or `specification`; default `""`): Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it).
 - `bands` (string; default `""`): Bands to compare over (blank: an octave at a time). Units: bands are in Hz.
 - `allowed_db` (number; default `3.0`): Difference two routes may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
 

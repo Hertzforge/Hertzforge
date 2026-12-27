@@ -193,13 +193,13 @@ def test_the_inverse_is_chosen_by_the_conditioning_and_can_be_typed():
     assert picked == {'sound': 'truncated', 'comes and goes': 'tikhonov', 'never': 'truncated'}
     # the weak direction is of two forces together, so scaling each of them leaves it weak
     v = np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2.0)
-    plant = np.einsum('ia,ka,ja->kij', u, sigma['comes and goes'], v)
+    frf_at = np.einsum('ia,ka,ja->kij', u, sigma['comes and goes'], v)
     at = np.repeat(v[None, 1:], 40, axis=0)
     # what the target gives for a unit of the weak direction, by hand: 1/sigma, nothing, or
     # sigma/(sigma^2 + w)
     for inverse, want in (('truncated', np.where(weak >= 0.01, 1.0 / weak, 0.0)),
                           ('tikhonov', weak / (weak ** 2 + fm.WEIGHT)), ('', None)):
-        got = fm.transmissibility(plant.astype(complex), at.astype(complex), inverse=inverse)
+        got = fm.transmissibility(frf_at.astype(complex), at.astype(complex), inverse=inverse)
         if want is None:
             assert got.inverse == 'tikhonov' and 'from 1 to 2' in got.why
             continue

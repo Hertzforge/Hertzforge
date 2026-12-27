@@ -13,7 +13,7 @@ from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.environment import how_mapped, marks_of
 
-from .specify_states import ask, done
+from .specify_states import RECORD, ask, done
 from .test_specify_frf_map import (
     MADE,
     TWO,
@@ -218,9 +218,13 @@ def test_it_is_saved_and_read_back_whole_and_an_agent_may_make_it(lab, tmp_path)
     np.testing.assert_array_equal(again.bands[0]['at_gauges'], whole.bands[0]['at_gauges'])
     lab.rename('Lab Run', 'Shaker Run')
     assert lab['By Lab'].read('lab')['name'] == 'Shaker Run' and not lab['By Lab'].changed_since(lab)
-    said = ask(lab, 'make_component_map', 'helper', **{**MADE, **LAB, 'lab': 'Shaker Run', 'name': 'Theirs'})
-    assert said.kind == 'ok', said.said
-    assert lab['Theirs'].bands[0]['chosen']['by'] != 'person'
+    for bands in ('lab', 'measured'):
+        said = ask(lab, 'make_component_map', 'helper', **{
+            **MADE, 'frfs': '', 'lab': 'Shaker Run', 'bands': bands, 'name': f'Theirs {bands}'})
+        assert said.kind == 'ok', said.said
+        assert lab[f'Theirs {bands}'].bands[0]['chosen']['by'] != 'person'
+        assert ask(lab, 'map_to_component', 'helper', source='Flight', map=f'Theirs {bands}',
+                   **RECORD).kind == 'ok'
 
 
 def test_the_form_says_what_it_needs(lab):

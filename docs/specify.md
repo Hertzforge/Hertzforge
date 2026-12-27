@@ -1492,10 +1492,12 @@ reached is a prediction and not a measurement: its mark names the route of each 
 reference made from it. A small misfit at the gauges does not show that the interface is right.
 
 **Comparing routes.** Where nothing was measured at the component, Compare Routes takes one matrix through every
-route that can run: a gauge that is there, the rigid body, the nearest gauge as it is, and each set of mode
-shapes named. It gives the difference in level between each two by band, as an rms over the lines at each target
+route that can run: a gauge that is there, the rigid body, the nearest gauge as it is, each set of mode
+shapes named, FRFs or a lab test's responses, and the lab's gauges. It gives the difference in level between each two by band, as an rms over the lines at each target
 both reach, and names the largest. Two routes that rest on different things, such as a rigid body and a model's
-shapes, and agree within the difference allowed are evidence for both. Two that read the same gauges are not. Two
+shapes, and agree within the difference allowed are evidence for both. Two that read the same gauges are not, nor are two that
+come from a lab test, such as a measured map and a test's shapes: the lab tests named are taken to be one, with one unit and one
+mounting. A model's FRFs and the shapes they were computed from are one thing too. Two
 that disagree get a look that names them and the band: at least one is off there, and the comparison does not say
 which. The difference allowed is 3 dB by default, this project's own. It makes no map and changes nothing.
 
@@ -1511,9 +1513,14 @@ What the check rests on is said beside it:
 | The Map | What a Good Check Shows |
 |---|---|
 | Rigid, or a model's shapes | The check points are points the map never saw |
-| A test's shapes, fitted to one run and checked on another | Evidence. Name the first under **Run the map's test shapes were fitted to** |
-| A test's shapes, or a leave-one-out check, from the run it is checked with | Little: it is a check on the map's own data. Fitting on part of a run and checking on the rest needs its time history, and is not built |
+| A test's shapes, fitted to one run and checked on another | Evidence. Name the first under **Run the map was fitted on**; a map made from a run says so itself |
+| Measured, or the lab's gauges, made from one run and checked on another | Noise, conditioning and linearity. With the same force locations in both it does not show that the map holds for forces the lab test never applied |
+| Any of these, or a leave-one-out check, from the run it is checked with | Little: it is a check on the map's own data. Fitting on part of a run and checking on the rest needs its time history, and is not built |
 | A matrix that was used to choose the map's routes | Not independent: it is marked *chosen on this check* |
+
+Where the project holds two runs with the gauges and the component, Make Map to Component suggests making a measured map
+from the one whose motion has the more independent directions, as drives that are not correlated give, and checking it on the
+other: a map learns only the directions its run excites. A map checked on its own run is told of any other run there is.
 
 Name the field records of the event to see the lab test's level against each at the reference gauges. A lab
 test more than 6 dB from the field (this project's own number) is said to be another condition.

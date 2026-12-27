@@ -82,6 +82,16 @@ def _kept(sigma: np.ndarray, truncation: float) -> np.ndarray:
     return (sigma > 0.0) & (sigma >= truncation * sigma[:, :1])
 
 
+def independent_directions(density: np.ndarray) -> float:
+    """About how many independent motions a matrix (lines, channels, channels) has, the median over its
+    lines: the square of the sum of its eigenvalues over the sum of their squares. One where all of it
+    moves together, and n for n of equal power that are not correlated."""
+    s = np.asarray(density)
+    power, squared = np.real(np.einsum('kii->k', s)) ** 2, (np.abs(s) ** 2).sum(axis=(1, 2))
+    good = squared > 0.0
+    return float(np.median(power[good] / squared[good])) if good.any() else 0.0
+
+
 def transmissibility(at_gauges: np.ndarray, at_targets: np.ndarray, *, inverse: str = '',
                      truncation: float = TRUNCATION, weight: float = WEIGHT) -> Carried:
     """T = H_t pinv(H_k) at every line.

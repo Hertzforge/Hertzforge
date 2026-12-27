@@ -53,7 +53,7 @@ CHECK_MAP, COMPARE = 'project.check_component_map', 'project.compare_component_r
 
 LAB = Param('against', 'Lab test\'s matrix, at the gauges and at the component', 'enum',
             options_from='objects:psd|specification')
-FITTED_ON = Param('fitted_on', 'Run the map\'s test shapes were fitted to (blank: not recorded)',
+FITTED_ON = Param('fitted_on', 'Run the map was fitted on (blank: as the map says itself)',
                   'enum', default='', options_from='objects:psd|specification')
 FIELD_RECORDS = Param('records', 'Field records of the event, to compare its level with (one to a '
                       'line)', 'string', default='', multiline=True)
@@ -75,6 +75,9 @@ APART = replace(ALLOWED, label='Difference two routes may have (this project\'s 
 #: what one run can and cannot do for a map made from it
 _ONE_RUN = ('Fitting on one part of a run and checking on the rest needs its time history, and is '
             'not built: name a second run')
+#: what a second run of the one set-up shows, and does not
+_SAME_FORCES = ('Where both runs have the same force locations, that checks noise, conditioning and '
+                'linearity, and not whether the map holds for forces the lab test never applied')
 
 
 class _Matrix(NamedTuple):
@@ -151,34 +154,87 @@ def _same(one: Mapping[str, str] | None, two: Mapping[str, str] | None) -> bool:
     return bool(one and two and (one['name'] == two['name'] or one['sha256'] == two['sha256']))
 
 
-def _rests_on(held: cm.ComponentMap, lab: Mapping[str, str], fitted: Mapping[str, str] | None
-              ) -> tuple[bool, bool, str]:
-    """(checked on its own data, chosen on this check, what the check rests on in words)."""
+def _runs_of(project: Any, held: cm.ComponentMap) -> set[str]:
+    """The runs a map says its bands by FRFs, by responses and by the lab's gauges are from, and those
+    behind its test shapes."""
+    runs = {run for each in held.bands for run in each['conditions'].get('runs', ())}
+    shapes = held.read('shapes')
+    if shapes and shapes['name'] in project and any(
+            each['route'] == 'modal' and each['conditions'].get('shapes_from') != 'model'
+            for each in held.bands):
+        runs |= set(maps._runs_behind(project, shapes['name'])) - {shapes['name']}
+    return runs
+
+
+def _made_from(project: Any, held: cm.ComponentMap) -> dict[str, str] | None:
+    """The run a map by FRFs or by the lab's gauges was made from, as it says itself; None where it is
+    by neither, or is by FRFs whose run nothing recorded."""
+    for each in held.bands:
+        on = each['conditions']
+        if each['route'] not in maps._BY_LINES or on['read'] not in project:
+            continue
+        if each['route'] == 'lab' or on.get('from') == 'responses' or len(on['runs']) > 1:
+            return _object(project, on['read'])
+    return None
+
+
+def _rests_on(project: Any, held: cm.ComponentMap, lab: Mapping[str, str],
+              fitted: Mapping[str, str] | None) -> tuple[bool, bool, str]:
+    """(checked on its own data, chosen on this check, what the check rests on in words). `fitted` is the
+    run named as the one it was fitted on, or the one the map says it was made from."""
     modal = [each['conditions'] for each in held.bands if each['route'] == 'modal']
+    by_lines = [each for each in held.bands if each['route'] in maps._BY_LINES]
     test = [each for each in modal if each.get('shapes_from') != 'model']
-    chosen = _same(held.read('check'), lab)
-    left_out = chosen and any((each.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
-                              != ftl.UNCHECKED for each in modal)
-    own = left_out or bool(modal) and _same(fitted, lab)
+    of_lab = [each['conditions']['read'] for each in by_lines if each['route'] != 'predicted']
+    chosen = _same(held.read('check'), lab) or any(
+        role['as'] == 'record' and _same(role, lab) for role in held.made_from)
+    left_out = _same(held.read('check'), lab) and any(
+        (each.get('left_out_check') or {}).get('status', ftl.UNCHECKED) != ftl.UNCHECKED
+        for each in modal)
+    of_run = bool(_runs_of(project, held) & set(maps._runs_behind(project, lab['name'])))
+    on_it = bool(modal or by_lines) and _same(fitted, lab)
+    own = left_out or on_it or of_run
     said = []
-    if modal and _same(fitted, lab):
-        said.append(f'The map was fitted on {lab["name"]} and checked on it too, so it was checked '
-                    f'on its own data and that says little. {_ONE_RUN}')
+    if on_it or of_run:
+        said.append(f'The map was {"made from" if by_lines else "fitted on"} {lab["name"]}, or the run it is '
+                    f'of, and checked on it too, so it was checked on its own data and that says little. '
+                    f'{_ONE_RUN}')
     elif left_out:
         said.append(f'The map was checked on its own data: {lab["name"]} is also the matrix its '
                     f'modal bands were checked with by leaving gauges out. {_ONE_RUN}')
-    elif modal and fitted:
-        said.append(f'The map\'s shapes were fitted on {fitted["name"]}, and the map was checked on '
-                    f'{lab["name"]}')
+    elif fitted and (of_lab or not by_lines and modal):
+        what = 'map was made from' if of_lab else 'map\'s shapes were fitted on'
+        said.append(f'The {what} {fitted["name"]}, and the map was checked on {lab["name"]}. '
+                    f'{_SAME_FORCES}')
+    elif of_lab:
+        said.append(f'Which run {of_lab[0]} was measured in is not recorded. If it was {lab["name"]}, '
+                    f'this check says little: name the run it was. {_ONE_RUN}')
     elif test:
         said.append(f'Which run the map\'s shapes were fitted to is not recorded. If it was '
                     f'{lab["name"]}, this check says little: name the run it was. {_ONE_RUN}')
     else:
         said.append('The check points are points the map never saw')
+    if own and (others := _other_runs(project, held, lab['name'])):
+        said.append(f'{first_few(others)} also has the gauges and the component: check the map with that')
     if chosen:
         said.append('Chosen on this check: the same matrix was used to choose the map\'s routes, so '
                     'the check is not independent')
     return own, chosen, '. '.join(said)
+
+
+def _other_runs(project: Any, held: cm.ComponentMap, lab: str) -> list[str]:
+    """The other matrices of the project that could check a map: measured, at its gauges and at the
+    component, and of no run that is behind the map or behind `lab`."""
+    behind, out = _runs_of(project, held) | set(maps._runs_behind(project, lab)), []
+    for name in maps._run_matrices(project, held.inputs):
+        if behind & set(maps._runs_behind(project, name)):
+            continue
+        try:
+            if _measured(project, held, _read(project, name, 'against'))[0]:
+                out.append(name)
+        except (Needs, ValueError):
+            continue
+    return out
 
 
 # ---- the rigid body's reach ---------------------------------------------------------------------
@@ -349,7 +405,8 @@ def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             if points else []
         status, words = mc.verdict(bands, params['allowed_db'])
         lab_of, fitted = _object(project, lab_name), _object(project, params['fitted_on'])
-        own, chosen, rests = _rests_on(held, lab_of, fitted)
+        fitted = fitted or _made_from(project, held)
+        own, chosen, rests = _rests_on(project, held, lab_of, fitted)
         levels, said = _levels(project, params, held, lab)
         rigid, more = _rigid_reach(project, held, lab, params['shapes'])
     notes = [*lab.notes, *given.notes, *notes, *said, *more]
@@ -371,7 +428,7 @@ def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                  v.row('Worst check point', f'{worst["worst_point"]}: {worst["worst_db"]:.2f} dB, '
                        f'{cm.span_said(worst["low"], worst["high"])}', None, 'info')]
     rows += [v.row('Checked with', lab_name, None, 'info'),
-             *([v.row('Fitted on', params['fitted_on'], None, 'info')] if fitted else ()),
+             *([v.row('Fitted on', fitted['name'], None, 'info')] if fitted else ()),
              v.row('Held by', f'{map_name}, as check {len(project[map_name].checks)} of it', None,
                    'info')]
     findings = [each for each in project[map_name].findings(
@@ -402,8 +459,8 @@ def _one_gauge_each(matrix: np.ndarray) -> bool:
 
 
 def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
-                 over: Sequence[tuple[float, float]]) -> tuple[list[tuple[str, str, cm.ComponentMap]],
-                                                               list[str]]:
+                 over: Sequence[tuple[float, float]]
+                 ) -> tuple[list[tuple[str, tuple[str, ...], cm.ComponentMap]], list[str]]:
     """(each route that can run as a map of its own, by its name and what it rests on; why the
     others cannot)."""
     named = mimo._named_once(mimo._lines(params['shapes']))
@@ -412,15 +469,15 @@ def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
         raise Needs(f'{first_few(strange)} is not a set of mode shapes of the project', 'shapes')
     every = {'name': '', 'first_mode': None, 'shapes': '', 'shapes_of': '', 'check': '',
              'allowed_db': 0.0, 'basis': '', 'keep': False, 'regularize': 0.0,
-             'frfs': '', 'lab': '', 'inverse': '', 'truncation': fm.TRUNCATION, 'weight': fm.WEIGHT,
+             'inverse': '', 'truncation': fm.TRUNCATION, 'weight': fm.WEIGHT,
              'records': '',
              'rule': params['rule'], 'nearest': params['nearest'], 'factor': params['factor'],
-             **{key: params[key] for key in ('component', 'region', 'geometry', 'give')}}
+             **{key: params[key] for key in ('component', 'region', 'geometry', 'give',
+                                              'frfs', 'lab')}}
     layout = maps._layout(project, every)
     maps_made, why = [], list(layout.notes)
     lines = [{'low': 0.0, 'high': None, 'stated': []}]
-    for route, rests in (('direct', 'the gauges at the targets'), ('rigid', 'a rigid body'),
-                         ('nearest', 'the gauges at the targets')):
+    for route, rests in (('direct', _GAUGES), ('rigid', ('a rigid body',)), ('nearest', _GAUGES)):
         one = {'direct': layout.by_direct, 'rigid': layout.by_rigid,
                'nearest': layout.by_nearest}[route]
         if one is None or len(one.missed) == len(layout.targets):
@@ -431,7 +488,7 @@ def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
         held = maps._made(project, every, layout, bands, None, maps._Modal(None), [None])
         if _one_gauge_each(held.bands[0]['matrix']):
             # a rigid body fitted to one location is that gauge, at that gauge
-            rests = 'the gauges at the targets'
+            rests = _GAUGES
         maps_made.append((cm.ROUTES[route], rests, held))
     for name in named:
         given = {**every, 'shapes': name}
@@ -446,12 +503,43 @@ def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
             bands.append({'low': low, 'high': high, 'route': 'modal', 'stated': []})
             reached.append(one)
         if bands:
-            maps_made.append((f'Modal, {name}', f'the shapes {name}', maps._made(
-                project, given, layout, bands, None, modal, reached)))
+            held = maps._made(project, given, layout, bands, None, modal, reached)
+            of_test = held.bands[0]['conditions'].get('shapes_from') != 'model'
+            maps_made.append((f'Modal, {name}', _rests_for(project, name, of_test), held))
+    frfs = maps._frf_layout(project, every, layout.channels, layout.targets)
+    lab = maps._lab_gauges(project, every, layout.channels, layout.targets)
+    for route, one in ((frfs.route, frfs), ('lab', lab)):
+        if one.at is None:
+            why += [f'{cm.ROUTES[route]} not tried: {one.why}'] if one.why else []
+            continue
+        bands = [{**lines[0], 'route': route}]
+        maps._to_the_lines(bands, frfs, lab)
+        made = cm.by_lab(lab.at, layout.targets, *lab.span, lab.interface) if route == 'lab' else \
+            maps._by_frfs(every, frfs, layout.targets, *frfs.span)
+        if len(made.missed) == len(layout.targets):
+            why.append(f'{cm.ROUTES[route]} not tried: {next(iter(made.missed.values()))}')
+            continue
+        why += one.notes
+        maps_made.append((f'{cm.ROUTES[route]}, {one.at.read}',
+                          _rests_for(project, one.at.read, route != 'predicted'), maps._made(
+                              project, every, layout, bands, None, maps._Modal(None), [None], frfs, lab)))
     return maps_made, why
 
 
-def _tried(f: np.ndarray, dofs: Sequence[str], s: np.ndarray, name: str, rests: str,
+#: what a route that reads the gauges as they are rests on
+_GAUGES = ('the gauges at the targets',)
+
+
+def _rests_for(project: Any, name: str, of_test: bool) -> tuple[str, ...]:
+    """What a route by this object rests on: a lab test, and all that are named in one comparison are
+    taken to be one, since they share a unit and a mounting; or a model, by what it was computed from."""
+    kinds = ('ShapeSet', 'Frf', 'ArticleModel')
+    return ('a lab test',) if of_test else (name, *(
+        each for each in project.names_behind(name) if type(project[each]).__name__ in kinds))
+
+
+def _tried(f: np.ndarray, dofs: Sequence[str], s: np.ndarray, name: str,
+           rests: tuple[str, ...],
            made: cm.ComponentMap) -> mc.Tried:
     """What a route gives of the source, on every line of it."""
     at = [list(dofs).index(each) for each in made.inputs]
@@ -514,7 +602,7 @@ def compare_component_routes(project: Any, params: dict[str, Any]) -> list[dict]
         made, why = _every_route(project, params, field.f, over)
         if len(made) < 2:
             raise Needs('fewer than two routes can run here, so there is nothing to compare: '
-                        + '; '.join(why), 'geometry', 'shapes', 'region')
+                        + '; '.join(why), 'geometry', 'shapes', 'frfs', 'region')
         tried = [_tried(field.f, field.dofs, field.s, *each) for each in made]
         pairs = mc.between(field.f, tried, over, allowed)
     if not pairs:
@@ -576,11 +664,11 @@ OPERATIONS = all_whole((
     Operation(
         id=COMPARE, title='Compare Routes', workspace='specify',
         summary='Take one matrix to the component by every route that can run, a gauge that is there, '
-                'a rigid body, the nearest gauge as it is and each set of mode shapes named, and '
-                'show by band how far apart their levels are. Two routes that rest on different '
+                'a rigid body, the nearest gauge as it is, each set of mode shapes named, a lab test\'s or a '
+                'model\'s FRFs and the lab\'s own gauges, and show by band how far apart their levels are. Two routes that rest on different '
                 'things and agree are evidence for both; two that disagree say that one is off. It '
                 'makes no map and changes nothing.',
         params=(mimo.FIELD, COMPONENT, REGION, GEOMETRY, TARGET, ROUTE_SHAPES, RULE, MODES, WITHIN,
-                SPANS, APART),
+                maps.FRFS, maps.LAB, SPANS, APART),
         outputs=('reading', 'table', 'spectrum'), run=compare_component_routes),
 ))
