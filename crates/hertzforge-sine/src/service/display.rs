@@ -52,6 +52,8 @@ const N_FIXED: usize = 12;
 
 /// One tick's numbers, borrowed from the step's own buffers.
 pub(crate) struct DisplayRow<'a> {
+    /// The drive is on its way to zero: the tick is of the shutdown ramp, not of the test.
+    pub ramp: bool,
     /// Station time of the tick, seconds since engage, holds included.
     pub t_s: f64,
     /// The frequency the tick's amplitudes were measured at, Hz.
@@ -103,6 +105,8 @@ pub(crate) struct DisplayLog {
     hist: Vec<f32>,
     head: usize,
     len: usize,
+    /// Station time of the first tick of the shutdown ramp.
+    pub(crate) ramp_from_s: Option<f64>,
 }
 
 impl DisplayLog {
@@ -148,6 +152,7 @@ impl DisplayLog {
             hist: vec![f32::NAN; DISPLAY_HISTORY_POINTS * width],
             head: 0,
             len: 0,
+            ramp_from_s: None,
         }
     }
 
@@ -195,8 +200,11 @@ impl DisplayLog {
             }
         }
 
-        // Against frequency: the latest tick at each point.
-        if r.freq_hz.is_finite() && r.freq_hz > 0.0 {
+        // Against frequency: the latest tick of the test at each point.
+        if r.ramp && self.ramp_from_s.is_none() {
+            self.ramp_from_s = Some(r.t_s);
+        }
+        if !r.ramp && r.freq_hz.is_finite() && r.freq_hz > 0.0 {
             let k = self.bin(r.freq_hz);
             if let (Some(last), false) = (self.last_bin, self.jumped) {
                 let gap = k.abs_diff(last);
@@ -420,6 +428,9 @@ pub struct SineDisplay {
     pub history_t_s: Vec<f64>,
     /// The time history.
     pub history: SineCurves,
+    /// Station time the shutdown ramp began, if it has: the history from there is the
+    /// ramp's, and the curves on the grid keep the test's last tick at each point.
+    pub ramp_from_s: Option<f64>,
     /// The identification on its own grid (`|H|`, coherence, the trust mask);
     /// `None` until identification has run.
     pub identification: Option<FrfDisplay>,
@@ -430,7 +441,12 @@ mod tests {
     use super::*;
 
     fn write(log: &mut DisplayLog, t: f64, f: f64, v: f64) {
+        write_row(log, t, f, v, false);
+    }
+
+    fn write_row(log: &mut DisplayLog, t: f64, f: f64, v: f64, ramp: bool) {
         log.write(&DisplayRow {
+            ramp,
             t_s: t,
             freq_hz: f,
             level_db: 0.0,
@@ -456,6 +472,24 @@ mod tests {
             limit_slots: vec![],
             cola: false,
         }
+    }
+
+    /// The ramp's ticks go to the history and leave the curves on the grid as the test
+    /// left them.
+    #[test]
+    fn the_shutdown_ramp_stays_out_of_the_curves_on_the_grid() {
+        let mut log = DisplayLog::new(1, 0, (100.0, 800.0), 0.01);
+        write(&mut log, 0.00, 100.0, 1.0);
+        write(&mut log, 0.01, 200.0, 1.0);
+        let before = log.snapshot(&slots());
+        write_row(&mut log, 0.02, 200.0, 1e-5, true);
+        write_row(&mut log, 0.03, 150.0, 1e-6, true);
+        let after = log.snapshot(&slots());
+        let numbers =
+            |c: &SineCurves| -> Vec<u32> { c.measured.iter().map(|v| v.to_bits()).collect() };
+        assert_eq!(numbers(&before.2), numbers(&after.2));
+        assert_eq!(log.ramp_from_s, Some(0.02));
+        assert!(after.3.len() >= before.3.len());
     }
 
     #[test]

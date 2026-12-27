@@ -1695,7 +1695,16 @@ impl Actor {
     }
 
     fn figures_of(&self, d: &SineDisplay, against_time: bool) -> Figures {
-        let v = |x: &[f32]| x.iter().map(|y| f64::from(*y)).collect::<Vec<f64>>();
+        // Against time the curves end where the shutdown ramp begins: the ramp is not the test.
+        let at_level = d.ramp_from_s.map_or(d.history_t_s.len(), |from| {
+            d.history_t_s.partition_point(|t| *t < from)
+        });
+        let v = |x: &[f32]| {
+            x.iter()
+                .take(at_level)
+                .map(|y| f64::from(*y))
+                .collect::<Vec<f64>>()
+        };
         let limit_of = |index: u32, x: &[f64]| -> Option<Vec<f64>> {
             let l = self
                 .plan
@@ -1716,7 +1725,7 @@ impl Actor {
         };
         let mut f = if against_time {
             let c = &d.history;
-            let x = d.history_t_s.clone();
+            let x = d.history_t_s[..at_level].to_vec();
             Figures {
                 against_time: true,
                 visited: vec![true; x.len()],
@@ -3497,6 +3506,7 @@ mod tests {
             sweep,
             history_t_s: vec![],
             history: SineCurves::default(),
+            ramp_from_s: None,
             identification: None,
         };
         let asked = std::cell::RefCell::new(Vec::new());
