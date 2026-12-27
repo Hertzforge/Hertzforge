@@ -307,13 +307,13 @@ def _planned(project: Any, below: str, axes: Sequence[str], params: Any) -> list
                 if name not in read:
                     read[name] = _readable(project, component, source)
                 lines.append(_line(project, own, event['name'], source, read[name], axis, values,
-                                   mine.pop(name, None), passed,
+                                   mine.pop((name, ce.is_history(project.get(name))), None), passed,
                                    mine_event['name'] if mine_event else ''))
             lines += [dc._Line(event['name'], record, LEFT, product=source['object'],
                                why=f'It is no source of {event["name"]} any more, and '
                                    f'{source["object"]} stays: take it out with Remove Source if it '
                                    'is not to count')
-                      for record, source in mine.items()]
+                      for (record, _sort), source in mine.items()]
         out.append(_Axis(axis, own, values, chosen, lines, said))
     return out
 

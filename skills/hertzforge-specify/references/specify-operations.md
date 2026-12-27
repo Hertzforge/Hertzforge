@@ -553,7 +553,7 @@ Declare Region. Name a set of channels on the system, such as the gauges on the 
 
 ### `project.derive_for_component`
 
-Derive for a Component. A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A record with no matrix yet, or without a gauge the map reads, is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.
+Derive for a Component. A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A shock, a sine or a replication is mapped as a time history, random as a matrix, and random with tones as both. A record with nothing the map can read is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.
 
 - `environment` (the name of an object: `environment`; required): Environment of the system (or a component's, to bring it up to date).
 - `map` (the name of an object: `component_map`; default `""`): Map to the component (blank: the one a component's environment rests on).

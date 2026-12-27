@@ -34,7 +34,7 @@ conj(T) S T^T, the same map.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -403,6 +403,71 @@ def findings(name: str, mapped: Mapped, rate: float) -> list[SpecifyFinding]:
             f'The motion of the component against time was mapped {over.said}, and the record is good to '
             f'{hertz(asked)}. {why}. The shock response, the replication or the tones made from it hold no '
             'motion above that.')})]
+
+
+#: the kinds of finding what a waveform through a map rests on is told by
+OF_WAVEFORMS = ('history_stops_below_band', 'map_level_not_the_shocks', 'map_on_pyroshock',
+                'lines_outside_mapped_band')
+#: the routes whose matrix is of a structure at the level it was measured or modeled at
+OF_A_LEVEL = ('modal', *cm.BY_FRFS)
+
+
+def on_a_shock(held: cm.ComponentMap, name: str, over: Reach) -> list[SpecifyFinding]:
+    """That a shock went through a map made at another level, by the bands it went through; none
+    where every one is direct or a rigid body."""
+    pieces = [each for each in over.pieces if held.bands[each.band]['route'] in OF_A_LEVEL]
+    if not pieces:
+        return []
+    of = list(dict.fromkeys(_basis(held.bands[each.band]) for each in pieces))
+    spans = ', '.join(cm.span_said(each.low, each.high) for each in pieces)
+    what = (f'the map is of {" and of ".join(of)}. At the level of a shock joints slip and close, '
+            'so the frequencies and the damping may be others')
+    return [SpecifyFinding.of(
+        'map_level_not_the_shocks', record_name=name, facts={'of': of},
+        bands=tuple((each.low, each.high) for each in pieces),
+        effect=f'{what[0].upper()}{what[1:]}, and the mapped shock is off where they are.',
+        details={'sheet': (
+            f'The shock was taken to the component, {spans}, by a map that was not made at its level: '
+            f'{what}.')})]
+
+
+def _basis(band: Mapping[str, Any]) -> str:
+    """What a band rests on, in words: a run, a test or a model."""
+    held = band['conditions']
+    if band['route'] == 'modal':
+        return {'model': 'a model', 'test': 'a modal test'}.get(held.get('shapes_from'), 'mode shapes')
+    if band['route'] == 'predicted':
+        return f'a model, {held["read"]}'
+    return f'a lab run, {held["read"]}'
+
+
+def on_a_pyroshock(name: str) -> SpecifyFinding:
+    """That a record marked a pyroshock came to the component through a map."""
+    what = ('Near its source a pyroshock is a stress wave in the structure at frequencies far above its '
+            'first modes, and a map between points of a structure in vibration says little of it')
+    return SpecifyFinding.of(
+        'map_on_pyroshock', record_name=name,
+        effect=f'{what}. Measure at the component, or take the mapped shock as an estimate.',
+        details={'sheet': (
+            f'The shock is a pyroshock and was taken to the component by a map. {what}.')})
+
+
+def outside(name: str, held: tuple[float, float], low: float, high: float) -> SpecifyFinding | None:
+    """That a spectrum from `low` to `high` Hz has lines past those its mapped history holds; None
+    where it has none."""
+    bands = tuple((a, b) for a, b in ((low, min(held[0], high)), (max(held[1], low), high))
+                  if b > a * (1.0 + 1e-6))
+    if not bands:
+        return None
+    said = ' and '.join(hertz(a, b) for a, b in bands)
+    return SpecifyFinding.of(
+        'lines_outside_mapped_band', record_name=name, bands=bands,
+        facts={'mapped': list(held)},
+        effect=f'The history holds motion from {hertz(*held)} alone. A line outside that, {said}, is what '
+               'the motion inside it does there, and not the level of the event.',
+        details={'sheet': (
+            f'The spectrum has lines at {said}, outside the {hertz(*held)} that was mapped to the '
+            'component. The level there is not that of the event.')})
 
 
 def said(mapped: Mapped, rate: float) -> list[str]:

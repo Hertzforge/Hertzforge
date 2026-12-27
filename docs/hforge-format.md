@@ -734,7 +734,7 @@ A component's environment, made from a system's and a map, says so in
 duration, occurrences and location, and each source that came through the
 map has `mapped`, `{"record", "sha256", "matrix", "map", "reached",
 "taken"}`: the system's source it is of and the content that had, the
-matrix the map read, the map, the route that reached each band, and the
+matrix or time history the map read, the map, the route that reached each band, and the
 `weight`, `uncertainty_db` and `unit` the system's event gave the record
 when it was taken. All three are absent from any other environment.
 

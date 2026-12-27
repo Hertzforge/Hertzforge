@@ -1553,9 +1553,20 @@ Name histories in place of matrices, all of one kind in a step:
 The answer holds a check of the arithmetic: the spectrum of the mapped history beside the record's own matrix through
 the same map, by octave, in dB. It does not say that the map is right.
 
+A mapped history is read by the operations any history is: the Shock, Sine and Generate stages. A spectrum they
+make can have lines outside the band that was mapped, as a shock response at 10 Hz of a history mapped from
+150 Hz. *Lines outside the mapped band* names them on the step, and the level there is not that of the event.
+Two looks are of shocks. *Map made at another level than the shock* is raised for a shock through a band whose map
+is of a model or of a run, since joints slip and close at a shock's level. A direct or rigid band raises none.
+*Pyroshock taken through a map* is raised where Screen Data was told that the record is a pyroshock, or where a
+Shock step reads it with **Pyroshock** set.
+
 | Finding | What It Says | What Clears It |
 |---|---|---|
 | Mapped history stops below the band asked | A look: the highest line mapped, and which route is above it | Another route in that band, or use it as it is |
+| Lines outside the mapped band | A note: the lines of a spectrum of a mapped history that are outside the band it holds | Nothing |
+| Map made at another level than the shock | A look: which bands went through a map of a run or a model | Another route in that band, or use it as it is |
+| Pyroshock taken through a map | A look: near its source a pyroshock is a stress wave, far above the first modes | More gauges, at the component, or use it as it is |
 | Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
@@ -1584,14 +1595,17 @@ Without Make It it shows a table of what it would do and changes nothing. With i
 
 - The component's environment says what it rests on, and holds the component and the map by content.
 - Its events have the names, kinds, durations and counts of the system's, each linked to its original.
-- Each field record that has a matrix with the map's gauges is mapped, by one step of Map to Component in a
+- Each field record is mapped as its event's kind needs it: its matrix for random; its time history for a shock,
+  a sine or a replication, or its matrix where it has no history; and both for random with tones, whose floor
+  is a density and whose tones are read against time.
+- Each record that has these with the map's gauges is mapped, by one step of Map to Component in a
   derivation of its event, and is a source of that event. It carries the weight, the adder and the unit the
   system's event gives the record, and says which route reached it.
 - What cannot be mapped is listed with what to do, and the rest go ahead:
 
 | Listed | What to Do |
 |---|---|
-| A time history with no matrix yet | Compute its cross spectra at Reduce, in a derivation of the system's event |
+| A time history of a random event, with no matrix yet | Compute its cross spectra at Reduce, in a derivation of the system's event |
 | A matrix without a gauge the map reads | Compute it with every gauge of the region, or make a map from the gauges it has |
 | A lab test, a model's result or a table | Nothing: only field records are mapped. A lab test checks a map |
 

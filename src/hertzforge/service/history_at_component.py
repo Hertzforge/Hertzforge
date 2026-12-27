@@ -18,6 +18,7 @@ from hertzforge.core.wording import Needs
 
 from . import ops_specify_mimo as mimo
 from . import views as v
+from .mapped_waveforms import is_pyroshock
 from .ops_generate import TIME
 from .ops_sine_shock import _trace
 from .screened_samples import by_dof
@@ -84,8 +85,9 @@ def _routes(held: cm.ComponentMap, over: mh.Reach) -> dict[str, Any]:
     return out
 
 
-def history_at_component(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> AtComponent:
-    """One time history through the map."""
+def history_at_component(project: Any, held: cm.ComponentMap, map_name: str, name: str, kind: str = ''
+                         ) -> AtComponent:
+    """One time history through the map, for an event of a `kind`."""
     from hertzforge.core.data import TimeHistory
 
     history, notes = at_inputs(project, name, held.inputs, map_name)
@@ -123,8 +125,10 @@ def history_at_component(project: Any, held: cm.ComponentMap, map_name: str, nam
             notes.append('its spectrum is within '
                          f'{max(abs(worst["worst_db"]), 0.01):.2g} dB of the record\'s matrix through '
                          'the same map, by octave, which checks the arithmetic and not the map')
+    shock = [*(mh.on_a_shock(held, name, over) if kind == 'shock' or history.shocks else []),
+             *([mh.on_a_pyroshock(name)] if reached and is_pyroshock(project, name) else [])]
     return AtComponent(name, made, over.low, over.high, reached, checked, _routes(held, over), arithmetic,
-                       shares, notes, [*mh.findings(name, mapped, rate),
+                       shares, notes, [*mh.findings(name, mapped, rate), *shock,
                                        *cm.share_findings(name, shares)])
 
 

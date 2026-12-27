@@ -64,6 +64,7 @@ from . import acting, display_units, kept_values, op_progress, replay_words, typ
 from . import views as v
 from .by_rules import _BY_RULES, _FOUND
 from .descriptors import REQUIRED, Operation, Option, Param, Resolved
+from .mapped_waveforms import of_a_mapped
 from .parsing import parse_id_runs
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .redo import MadeAgain, asks_first, step_done_again
@@ -249,6 +250,8 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                        'so it and what is made from it are '
                        'a model\'s prediction, and no check of the mapping at points left out is '
                        'held with it.').as_dict())
+    for of, found in of_a_mapped(project, params, [each['name'] for each in read], step.produced):
+        step.quality.append({'record': of, 'findings': [found.as_dict()]})
     # said only where there is one, so a step without reads as it did in the journal
     said = {key: plain(value) for key, value in (('quality', step.quality),
                                                  ('presets', step.presets)) if value}

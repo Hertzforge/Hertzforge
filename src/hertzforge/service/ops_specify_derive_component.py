@@ -30,13 +30,15 @@ from hertzforge.core.environment import (
     marks_of,
 )
 from hertzforge.core.event_lineage import _makers
-from hertzforge.core.specify_findings import first_few
+from hertzforge.core.map_history import OF_WAVEFORMS, held_by
+from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import count_of
 
 from . import acting
 from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Param
+from .history_at_component import history_at_component
 from .ops_environment import _a_persons_to_change, _edited, _events, run_operation
 from .ops_specify_map import APPLY, MAP, _lab_table, _map_one, _share_table, made_again
 from .ops_specify_redo import bring_up_to_date, out_of_date
@@ -64,8 +66,8 @@ _DIRECT = 'the gauges\' own values: every band is direct'
 
 @dataclass
 class _Line:
-    """One source of one event of the system: what is done with it, from which matrix, by which
-    route, and why or what to do."""
+    """One source of one event of the system: what is done with it, from which `matrix` or time
+    history of it, by which route, and why or what to do."""
 
     event: str
     record: str
@@ -151,36 +153,49 @@ def _planned(project: Any, system: str, by: str, own: str, tried: bool = True) -
         mine = ce.mapped_sources(project, own, there) if there else {}
         passed = ce.left_out(project, own, there['name']) if there else set()
         for source in event['sources']:
-            out.append(_line(project, held, system, by, own, event['name'], source,
-                             mine.pop(source['object'], None), passed,
-                             there['name'] if there else '', tried))
+            record = source['object']
+            came = ce.came_to(project, system, event, record, held.inputs) \
+                if source['class'] == 'field' and record in project else []
+            for each in came or [('', [])]:
+                sort = bool(each[0]) and ce.is_history(project[each[0]])
+                out.append(_line(project, held, by, own, event['name'], source, each,
+                                 _taken_out(mine, record, sort, bool(came)), passed,
+                                 there['name'] if there else '', tried, event['kind']))
         out += [_Line(event['name'], record, LEFT, product=source['object'],
                       why=f'It is no source of {event["name"]} any more, and {source["object"]} '
                           'stays: take it out with Remove Source if it is not to count')
-                for record, source in mine.items()]
+                for (record, _sort), source in mine.items()]
     return out
 
 
-def _line(project: Any, held: cm.ComponentMap, system: str, by: str, own: str, event: str,
-          source: Mapping[str, Any], mine: Mapping[str, Any] | None, passed: set[str],
-          there: str, tried: bool) -> _Line:
+def _taken_out(mine: dict[tuple[str, bool], dict[str, Any]], record: str, sort: bool, came: bool
+               ) -> dict[str, Any] | None:
+    """The product there is of a record, as a history or as a matrix, taken from those left; of
+    either sort where the record came to nothing that could be mapped again."""
+    return mine.pop((record, sort), None) or (None if came else mine.pop((record, not sort), None))
+
+
+def _line(project: Any, held: cm.ComponentMap, by: str, own: str, event: str,
+          source: Mapping[str, Any], came: tuple[str, list[str]], mine: Mapping[str, Any] | None,
+          passed: set[str], there: str, tried: bool, kind: str) -> _Line:
     record = source['object']
     if source['class'] != 'field':
         kind = {'lab': 'A lab test checks a map', 'model': 'A model\'s result is no record',
                 'table': 'A table holds no cross spectra'}[source['class']]
         return _Line(event, record, CANNOT, why=f'{kind}, and is not a field record')
     line = _Line(event, record, CANNOT, product=mine['object'] if mine else '')
-    names = ce.matrices_of(project, system, event, record) if record in project else []
-    if not names:
+    line.matrix, missing = came
+    if not line.matrix:
         line.why = _what_to_do(project, event, source)
         if mine:
             line.done, line.why = LEFT, f'{line.why}. {mine["object"]} stays as it was mapped'
         return line
-    line.matrix, missing = ce.with_gauges(project, names, held.inputs)
+    against_time = ce.is_history(project[line.matrix])
     if missing:
-        line.why = (f'{line.matrix} does not have {first_few(missing)}, which {by} reads: compute '
-                    'the matrix with every gauge of the region, or make a map from the gauges it '
-                    'has')
+        line.why = (f'{line.matrix} does not have {first_few(missing)}, which {by} reads: '
+                    + ('name a record with every gauge of the region' if against_time else
+                       'compute the matrix with every gauge of the region')
+                    + ', or make a map from the gauges it has')
     elif mine is None and line.matrix in passed:
         line.done, line.why = LEFT, ('It was mapped, and somebody took it out: name it a source '
                                      'again to use it')
@@ -206,10 +221,14 @@ def _line(project: Any, held: cm.ComponentMap, system: str, by: str, own: str, e
         line.done = AGAIN if mine else NEW
         if tried:
             try:
-                one = _map_one(project, held, by, line.matrix)
-                line.route = one.reached or _DIRECT
-                line.shares, line.against_lab, line.findings = (one.shares, one.against_lab,
-                                                                one.findings)
+                if against_time:
+                    history = history_at_component(project, held, by, line.matrix, kind)
+                    line.route, line.shares, line.findings = (
+                        history.reached or _DIRECT, history.shares, history.findings)
+                else:
+                    one = _map_one(project, held, by, line.matrix)
+                    line.route, line.shares, line.against_lab, line.findings = (
+                        one.reached or _DIRECT, one.shares, one.against_lab, one.findings)
             except (ValueError, ProtocolError) as error:
                 line.why = str(error)
     if line.done in (NEW, AGAIN) and not line.why and there:
@@ -420,6 +439,10 @@ def _of(said: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _ends(project: Any, made: str) -> tuple[float, float]:
+    """The highest and the lowest line of what was mapped."""
+    if ce.is_history(project[made]):
+        low, high = held_by(project[made]) or (0.0, float(project[made].sample_rate) / 2.0)
+        return high, low
     f = project[made].abscissa
     return float(f[-1]), float(f[0])
 
@@ -489,7 +512,9 @@ def _as_mapped(step: ce.MappedBy, line: _Line) -> None:
                  if each.get('record') == line.matrix), {})
     line.shares = list(held.get('share_of_the_field') or ())
     line.against_lab = list(held.get('against_the_lab_test') or ())
-    line.findings = [*cm.share_findings(line.matrix, line.shares),
+    line.findings = [*(SpecifyFinding.from_dict(each) for each in held.get('findings', ())
+                       if each['kind'] in OF_WAVEFORMS),
+                     *cm.share_findings(line.matrix, line.shares),
                      *cm.lab_findings(line.matrix, line.against_lab)]
 
 
@@ -497,7 +522,7 @@ def _as_mapped(step: ce.MappedBy, line: _Line) -> None:
 
 
 def _table(lines: Sequence[_Line]) -> dict:
-    return v.table('Records', ('Event', 'Record', 'What Is Done', 'Matrix', 'Route',
+    return v.table('Records', ('Event', 'Record', 'What Is Done', 'Read From', 'Route',
                                'Why, or What to Do'),
                    [[each.event, each.record, each.done, each.matrix, each.route, each.why]
                     for each in lines])
@@ -640,8 +665,9 @@ OPERATIONS = all_whole((
         summary='A component\'s own environment, made from the system\'s and a map to the component: '
                 'the same events, each linked to its original, with each field record taken to the '
                 'component. Map first, then derive: each record is mapped and the statistics are '
-                'taken at the component. A record with no matrix yet, or without a gauge the map '
-                'reads, is listed with what to do, and the rest go ahead. Run again, it brings that '
+                'taken at the component. A shock, a sine or a replication is mapped as a time history, '
+                'random as a matrix, and random with tones as both. A record with nothing the map '
+                'can read is listed with what to do, and the rest go ahead. Run again, it brings that '
                 'environment up to date: new records are added, those that rest on something '
                 'changed are mapped again, and what a person did there is left and said.',
         params=(SYSTEM, BY_MAP, NAME, KEEP), outputs=('reading', 'table'),

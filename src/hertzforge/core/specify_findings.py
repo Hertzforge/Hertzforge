@@ -210,7 +210,8 @@ SEVERITY_OF: dict[str, str] = {
     'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
     'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
     # a map applied to a waveform
-    'history_stops_below_band': 'look',
+    'history_stops_below_band': 'look', 'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
+    'lines_outside_mapped_band': 'note',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
@@ -501,6 +502,10 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # a map applied to a time history (`core.map_history`), with its `details['sheet']`
     'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
                                  ('map_by_another_route',), False),
+    'map_level_not_the_shocks': ('Map made at another level than the shock', 'keep',
+                                 ('map_by_another_route',), False),
+    'map_on_pyroshock': ('Pyroshock taken through a map', 'keep', ('add_gauges',), False),
+    'lines_outside_mapped_band': ('Lines outside the mapped band', 'keep', (), False),
     # one axis of a component's interface (`core.single_axis`), each with its `details['sheet']`:
     # what is left out is described, and no amount of it is said to be small
     'axis_way': ('Axis taken one way', 'keep', (), False),

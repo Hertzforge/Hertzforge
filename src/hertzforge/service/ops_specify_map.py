@@ -1383,6 +1383,15 @@ def _changed(project: Any, held: cm.ComponentMap, map_name: str) -> list[str]:
             or content_hash(project[each['name']]) != each['sha256']]
 
 
+def _kind_of(project: Any, params: Mapping[str, Any]) -> str:
+    """The kind of the event a step is of; '' where it is of none."""
+    record = project.get(params.get('derivation') or '')
+    life = None if record is None else project.get(record.aliases.get(
+        record.environment, record.environment))
+    return next((each['kind'] for each in getattr(life, 'events', ())
+                 if each['name'] == record.event), '')
+
+
 def histories_to_component(project: Any, params: dict[str, Any], names: Sequence[str],
                            held: cm.ComponentMap, map_name: str) -> list[dict]:
     """Time histories through the map (`core.map_history`), each with its marks, its unit and the
@@ -1390,7 +1399,8 @@ def histories_to_component(project: Any, params: dict[str, Any], names: Sequence
     with step_of(project, APPLY, params, 'reduce',
                  {'source': names[:1], 'more': names[1:], 'map': [map_name]}) as step:
         with core_refusals():
-            mapped = [history_at_component(project, held, map_name, name) for name in names]
+            kind = _kind_of(project, params)
+            mapped = [history_at_component(project, held, map_name, name, kind) for name in names]
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since, added = _changed(project, held, map_name), []
         rests = held.findings(map_name, min(each.low for each in mapped),
