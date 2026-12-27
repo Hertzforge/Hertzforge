@@ -8,13 +8,15 @@ import copy
 import pytest
 from issue_checks import accept_no_check
 
-from hertzforge.core import assumptions
+from hertzforge.core import assumptions, system_data
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.report import derivation as told
-from hertzforge.report import sheet_lists
+from hertzforge.report import sheet_lists, system_lines
 
 from .specify_states import ask, done, state
 from .test_specify_allowance import along, checked, looks
+from .test_specify_mimo import GAUGES
+from .test_specify_modal_map import made
 from .test_specify_single_axis import _flown, flown, still_open  # noqa: F401  (fixtures)
 
 BIAS = 'The error of a map is a bias of one structure'
@@ -132,7 +134,7 @@ def test_a_known_difference_is_said_in_words_and_comes_first():
     once = assumptions.once(lines)
     assert [(each['sheet'], each['records'], each['open']) for each in once] == [
         ('One thing.', ['R'], 1), ('The bay was empty.', ['R', 'S'], 1)]
-    held = {'assumptions': once}
+    held = {'system': [], 'assumptions': once}
     (block,) = sheet_lists.blocks(held, 'Sheet')
     first, second = [each for each in block['text'].splitlines() if each.startswith('- ')]
     assert first.startswith('- **Known difference.** The bay was empty. Of 2 records: `R`, `S`.')
@@ -197,8 +199,84 @@ def test_an_issued_list_is_closed_and_the_next_revision_carries_the_line():
     assert DerivationRecord.from_json(p['Record'].to_json()).sheet_lines == p['Record'].sheet_lines
 
 
-def test_a_specification_that_rests_on_no_map_has_no_list():
+def test_a_specification_that_rests_on_no_map_has_neither_block():
     p, names = state('issued')
-    assert 'assumptions' not in p['Record'].issued
+    assert not {'assumptions', 'system_data'} & set(p['Record'].issued)
     said = '\n'.join(text(p, names['spec']))
     assert sheet_lists.HEADING not in said and '| Assumptions |' not in said
+    assert system_lines.HEADING not in said
+
+
+# ---- from system data ---------------------------------------------------------------------------
+
+
+def block_rows(p, name):
+    """The block's lines, by name."""
+    (block,) = [each for each in text(p, name) if f'### {system_lines.HEADING}\n' in each]
+    after = block.split(f'### {system_lines.HEADING}\n')[1].split('\n### ')[0]
+    return dict(each.strip('| ').split(' | ', 1) for each in after.splitlines()
+                if each.startswith('| ') and not each.startswith(('| Item', '| ---')))
+
+
+def test_a_sheet_that_rests_on_a_map_says_what_the_data_of_the_system_was(limited):
+    p, name, where = limited
+    issue(p, name, where)
+    assert block_rows(p, name) == {
+        'System and environment': '`Life`, event `Cruise`', 'Component': '`Box`',
+        'Field records': '2, none simulated', 'Reference gauges': '1, 2, 3; 9 channels',
+        'Routes by band': 'Rigid body 20 to 200 Hz', 'Made from': '`Face` (region), `Fixture` (geometry)',
+        'Checked': 'Against `Bench` at 1 point: 2.0 dB median by band, 5.0 dB worst (4Z+)',
+        'In the component\'s place': 'Not stated (field records); not stated (`Bench`, the lab test '
+                                     'that checks it)',
+        'Expansion allowance': 'None was added'}
+    whole = text(p, name)[-1]
+    assert whole.index(f'### {system_lines.HEADING}') < whole.index(f'### {sheet_lists.HEADING}')
+    assert f'| {system_lines.HEADING} | Yes, as the page after says |' in text(p, name)[0]
+
+
+def test_what_is_stated_simulated_and_allowed_is_said_with_how_many_and_by_whom(limited):
+    p, name, where = limited
+    p['Life'].event('Cruise')['sources'][1]['label'] = 'SIM'
+    p['Box'].state_stood('Life', 'Cruise', 'Run 2', 'same_design', by='person')
+    record = p[where['derivation']]
+    (raised,) = done(p, 'add_expansion_allowance', specification=name, allowance='20-100: 2\n100-200: 3',
+                     basis='As the check | by judgement', keep=True, agent='helper', **where)
+    held = system_data.at_issue(p, record, raised)
+    said = dict(system_lines.rows(held[0]))
+    assert said['Field records'] == '2, 1 simulated'
+    assert said['In the component\'s place'].startswith(
+        'Another unit of the same design in 1, not stated in 1 (field records)')
+    assert said['Expansion allowance'] == \
+        '2 dB 20 to 100 Hz, 3 dB 100 to 200 Hz, by an agent (`helper`): As the check | by judgement'
+    # the profile it was put on was not raised, and is said not to be
+    assert dict(system_lines.rows(system_data.at_issue(p, record, name)[0]))['Expansion allowance'] == \
+        'None was added'
+    assert 'the check \\| by' in '\n'.join(system_lines.text(held))
+
+
+def test_each_band_says_its_route_and_the_ones_no_lab_test_covered_are_named():
+    p, _names = state('field')
+    done(p, 'declare_component', name='Box', geometry='Bar', interface_points='6\n23')
+    done(p, 'declare_region', name='Face', channels='\n'.join(GAUGES))
+    name = made(p, geometry='Bar', first_mode=2000.0, basis='As the last test',
+                bands='300-900: rigid\n900-1800: modal\n1800-3000: stated 0.01 g^2/Hz')
+
+    def said(span):
+        return dict(system_lines.rows({
+            'derivation': '', 'environment': 'Life', 'event': 'Cruise', 'component': '', 'records': [],
+            'maps': [system_data._of_map(p, name, span)], 'allowances': []}))
+    whole = said((300.0, 3000.0))
+    assert whole['Routes by band'] == ('Rigid body 300 to 900 Hz; modal, model shapes, 900 to 1800 Hz; '
+                                       'stated level or factor 1800 to 3000 Hz')
+    count = len(p[name].bands[1]['conditions']['modes_hz'])
+    assert whole['Made from'].endswith(f'`Bar Modes` (mode shapes, simulated), {count} modes')
+    assert whole['Checked'] == 'Not against a lab test at the component'
+    assert whole['Not checked'] == whole['Routes by band'].replace(', model shapes,', '')
+    assert whole['Component'] == whole['Field records'] == 'Not stated'
+    checked(p, name, low=300.0, high=1200.0)
+    assert said((300.0, 3000.0))['Not checked'] == \
+        'Modal 1200 to 1800 Hz; stated level or factor 1800 to 3000 Hz'
+    # only what the specification covers is said, and nothing is left unchecked there
+    low = said((300.0, 800.0))
+    assert low['Routes by band'] == 'Rigid body 300 to 800 Hz' and 'Not checked' not in low
+    assert low['Made from'].endswith('(mode shapes, simulated)'), 'no modal band is used there'

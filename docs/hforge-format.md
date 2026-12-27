@@ -776,7 +776,13 @@ one it is of, "" for this record), `records` and `accepted` (null, or `by`,
 `at` and `text`), and `added` (`by` and `at`) for a line somebody added. Those
 lines are in the record as `sheet_lines`, only where there are any, each
 `{"text", "known_difference", "by", "at"}` with `carried_from` for one of an
-earlier revision; one taken back is in `history` as its `line`. `supersedes` is `{"specification", "revision",
+earlier revision; one taken back is in `history` as its `line`. `issued` has
+`system_data` only for a specification that rests on a map to a component: a
+list, each with `derivation` ("" for this record), the system's `environment`
+and `event`, the `component`, `records` (each field record with `name`,
+`sha256`, `label` and what `stood` in the component's place), `maps` (each with
+its `gauges`, `channels`, `routes`, what it was `made_from`, `modes`, `checks`,
+`basis` and `not_checked`, in Hz and dB) and `allowances`. `supersedes` is `{"specification", "revision",
 "sha256"}` of the record a revision was started from, and, where that
 record was not as issued, also `intact` (false), `found` (its hash as it
 was) and `revised_by`. Each step is `{"stage", "operation",

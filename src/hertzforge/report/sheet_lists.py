@@ -1,5 +1,6 @@
-"""What a specification sheet lists after its one page, for a specification that has any of it: the
-assumptions it rests on and the differences that are known, as they stood when it was issued.
+"""What a specification sheet lists after its one page, for a specification that has any of it: how a
+component's came from data of the system (`system_lines`), the assumptions it rests on and the
+differences that are known, as they stood when it was issued.
 
 A sheet with nothing to list stays one printed page. One that has a list carries it on the page
 after, and the lines to sign are under the list, since the signature covers it."""
@@ -13,9 +14,9 @@ from typing import Any
 from ..core import assumptions
 from ..core.wording import count_of, few_said, when_said
 from . import derivation_body as body
-from . import shown
+from . import shown, system_lines
 from .markdown import exactly
-from .recorded import ASSUMPTIONS
+from .recorded import ASSUMPTIONS, SYSTEM_DATA
 
 HEADING = 'Assumptions and Known Differences'
 #: the most records a line names; it counts the rest
@@ -23,8 +24,10 @@ NAMED = 2
 
 
 def of(issued: Mapping[str, Any]) -> dict[str, Any]:
-    """What the lists are made from, of a record's `issued`: `assumptions`, each sentence once."""
-    return {'assumptions': assumptions.once(issued.get(ASSUMPTIONS) or ())}
+    """What the lists are made from, of a record's `issued`: `system`, what it came from the system
+    by, and `assumptions`, each sentence once."""
+    return {'system': list(issued.get(SYSTEM_DATA) or ()),
+            'assumptions': assumptions.once(issued.get(ASSUMPTIONS) or ())}
 
 
 def _sentence(text: str) -> str:
@@ -76,33 +79,38 @@ def _line(each: Mapping[str, Any], alike: bool) -> str:
 
 
 def fact(held: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """The entry of the one page that says there is a list after it and that the signature covers
-    it; none where there is none."""
+    """The entries of the one page that say what is after it and that the signature covers it; none
+    where there is nothing."""
+    out = [(system_lines.HEADING, 'Yes, as the page after says')] if held['system'] else []
     lines: Sequence[Mapping[str, Any]] = held['assumptions']
-    if not lines:
-        return []
-    known = sum(each['known_difference'] for each in lines)
-    said = f'{len(lines) - known} and {count_of(known, "known difference")}' if known \
-        else str(len(lines))
-    return [('Assumptions', f'{said}, on the page after, which the signature covers')]
+    if lines:
+        known = sum(each['known_difference'] for each in lines)
+        said = f'{len(lines) - known} and {count_of(known, "known difference")}' if known \
+            else str(len(lines))
+        out.append(('Assumptions', f'{said}, on the page after, which the signature covers'))
+    return out
 
 
 def blocks(held: Mapping[str, Any], title: str) -> list[dict[str, Any]]:
     """The lists as a report's blocks, on a page after the sheet's own; none where there are none.
     `title` is the sheet's, which the page names again since it may be handed on alone."""
-    lines = held['assumptions']
-    if not lines:
+    if not held['system'] and not held['assumptions']:
         return []
     # what is known to differ is read first, and what somebody added after what was found
-    lines = sorted(lines, key=lambda each: (bool(each['added']), not each['known_difference']))
+    lines = sorted(held['assumptions'],
+                   key=lambda each: (bool(each['added']), not each['known_difference']))
     said_by = Counter(kind for each in lines for kind in each['kinds'])
-    over = (f'{title}, continued. The signature covers this list, as it stood when the '
-            'specification was issued.')
-    text = '\n'.join([
-        f'### {HEADING}', '', over, '',
-        *(_line(each, any(said_by[kind] > 1 for kind in each['kinds'])) for each in lines)])
+    sections = [
+        (system_lines.HEADING, system_lines.text(held['system'])),
+        (HEADING, [_line(each, any(said_by[kind] > 1 for kind in each['kinds'])) for each in lines])]
+    sections = [each for each in sections if each[1]]
+    over = (f'{title}, continued. The signature covers this '
+            f'{"page" if held["system"] else "list"}, as it stood when the specification was issued.')
+    said = []
+    for k, (heading, each) in enumerate(sections):
+        said += [f'### {heading}', '', *([] if k else [over, '']), *each, *([''] if each[-1] else [])]
     return [{'kind': 'text', 'new_page': True, 'tables': True, 'exact': True,
-             'text': shown.readings(text)}]
+             'text': shown.readings('\n'.join(said).rstrip('\n'))}]
 
 
 __all__ = ['HEADING', 'blocks', 'fact', 'of']

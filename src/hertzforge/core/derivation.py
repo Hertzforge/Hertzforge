@@ -1471,7 +1471,8 @@ class DerivationRecord:
               tailoring: Mapping[str, Any] | None = None,
               chain: Iterable[Mapping[str, Any]] | None = None,
               at_station: str = '',
-              assumptions: Iterable[Mapping[str, Any]] | None = None) -> str:
+              assumptions: Iterable[Mapping[str, Any]] | None = None,
+              system_data: Iterable[Mapping[str, Any]] | None = None) -> str:
         """Freeze the record as an issued revision.
 
         Parameters
@@ -1512,6 +1513,10 @@ class DerivationRecord:
             Each sentence the specification sheet lists under Assumptions and
             Known Differences (`core.assumptions.at_issue`), kept as
             `issued['assumptions']`; absent where there is none.
+        system_data : iterable of mapping, optional
+            What a component's specification came from the system by
+            (`core.system_data.at_issue`), kept as `issued['system_data']`;
+            absent where it rests on no map.
 
         Returns
         -------
@@ -1543,7 +1548,8 @@ class DerivationRecord:
                        **({} if earlier is None else {'earlier': plain(earlier)}),
                        **({} if tailoring is None else {'tailoring': plain(tailoring)}),
                        **({'chain': plain(list(chain))} if chain else {}),
-                       **({'assumptions': plain(list(assumptions))} if assumptions else {})}
+                       **({'assumptions': plain(list(assumptions))} if assumptions else {}),
+                       **({'system_data': plain(list(system_data))} if system_data else {})}
         self._seal = self.sha256
         return revision
 

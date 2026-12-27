@@ -12911,7 +12911,7 @@ class Project(dict):
             The revision issued. The record keeps every finding that was open
             or accepted (`issued['findings']`, `core.derivation.findings_at_issue`).
         """
-        from .core import assumptions
+        from .core import assumptions, system_data
         from .core.brought_in import refuse_waiting
         from .core.derivation import (
             findings_at_issue,
@@ -13014,6 +13014,7 @@ class Project(dict):
         kept = {'findings': findings_at_issue(self, record, held, event, specification,
                                               by if approve_agent else '', standing),
                 'assumptions': assumptions.at_issue(self, record, specification, standing),
+                'system_data': system_data.at_issue(self, record, specification),
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,

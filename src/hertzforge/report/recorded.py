@@ -21,5 +21,8 @@ CHAIN = 'chain'
 #: of a record's `issued`: each sentence the sheet lists under Assumptions and Known Differences,
 #: as a finding says it (`core.assumptions.at_issue`); absent where none had one
 ASSUMPTIONS = 'assumptions'
+#: of a record's `issued`: what a component's specification came from the system by
+#: (`core.system_data.at_issue`); absent for one that rests on no map
+SYSTEM_DATA = 'system_data'
 #: of a step's quality entry: each event combined, with its `seconds` of service and its `share`
 EVENTS_COUNTED = 'events_counted'
