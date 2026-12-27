@@ -1105,14 +1105,14 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.make_component_map`
 
-Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type "suggested" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. It is a prediction either way.
+Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the FRFs of a lab test from its drives (measured) or of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type "suggested" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. It is a prediction either way.
 
 - `name` (string; default `""`): Name (blank: the component and the region).
 - `component` (the name of an object: `component`; required): Component.
 - `region` (the name of an object: `region`; required): Region of the gauges.
 - `geometry` (the name of an object: `geometry`; default `""`): Geometry the gauges are on.
 - `give` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
-- `bands` (string; default `""`): Route of each band, one to a line (blank: show them, and "suggested": use what is suggested). Units: a line each, "20-60: rigid", "20-60: direct", "60-500: modal", "500-2000: nearest", "500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line, and "suggested" alone every line no other band takes. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
+- `bands` (string; default `""`): Route of each band, one to a line (blank: show them, and "suggested": use what is suggested). Units: a line each, "20-60: rigid", "20-60: direct", "60-500: modal", "60-2000: measured", "60-2000: predicted", "500-2000: nearest", "500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line, and "suggested" alone every line no other band takes. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
 - `first_mode` (number; required): First elastic mode (blank: not known). Units: a bare number is in Hz, whatever the project displays.
 - `shapes` (the name of an object: `shape_set`; default `""`): Mode shapes, a model's or a test's (read for the first mode too).
 - `shapes_of` (one of `''`, `model`, `test`; default `""`): The shapes are.
@@ -1122,6 +1122,10 @@ Make Map to Component. How a component's motions are reached from the gauges of 
 - `regularize` (number; default `0.0`): Tikhonov weight for an unresolved modal band (0: refuse it).
 - `check` (the name of an object: `psd` or `specification`; default `""`): Matrix of the event to check a modal band with (blank: not checked).
 - `allowed_db` (number; default `0.0`): Error a modal band may have in that check. Units: a bare number is in dB; or type it, "3 dB".
+- `frfs` (the name of an object: `frf` or `article_model`; default `""`): FRFs, a lab test's from its drives or a model's, to the gauges and the component.
+- `inverse` (one of `''`, `truncated`, `tikhonov`; default `""`): How a band by FRFs holds a weak direction.
+- `truncation` (number; default `0.01`): Drop a direction under this share of the line's largest.
+- `weight` (number; default `0.0001`): Tikhonov weight of a band by FRFs, a share of the line's largest squared.
 - `basis` (string; default `""`): Basis of each stated level, one to a line.
 - `keep` (boolean; default `false`): Make it (else show it).
 
@@ -1131,7 +1135,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.map_to_component`
 
-Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
+Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
 
 - `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).

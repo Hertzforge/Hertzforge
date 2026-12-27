@@ -12,6 +12,10 @@ is true of a structure at 30 Hz is not at 800 Hz, and each band is reached by on
   at the targets (`core.field_to_lab.band_map`, the same matrix `expand` uses). The shapes are a
   model's or a test's, and the band says which. The interface's motions are the rigid body that fits
   the interface points the modes reach.
+- **measured**: the FRFs of a system-level lab test, from its drives to the gauges and to the
+  component, give the transmissibility from the one to the other, a matrix at each line
+  (`core.frf_map`).
+- **predicted**: the same of a model's FRFs.
 - **nearest**: each target takes the nearest gauge that senses its direction, as it is.
 - **zone**: each target takes the highest level of the region's gauges in its direction, with no
   coherence between targets, as `core.field_to_lab.splice_zone_level` does above a model's limit.
@@ -24,7 +28,8 @@ A map holds the targets every band of it reaches, so a matrix it gives is whole 
 others are in `left_out`, each with why.
 
 **Units.** A matrix is targets by inputs, in SI: the inputs are accelerations, a translation is in
-m/s^2 and a rotation in rad/s^2.
+m/s^2 and a rotation in rad/s^2. A band by FRFs holds a matrix at each line of theirs, and the lines.
+A record on other lines is read between them, and never past them.
 
 **How far a route holds is said and never refused.** `Elastic` gives the share of the first elastic
 mode the rigid route is suggested up to. The shares are from simulated studies of two families of
@@ -47,12 +52,13 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from . import field_to_lab as ftl
+from . import frf_map as fm
 from . import table_coordinates as tc
 from .canonical import digest, plain, text
 from .component import _known, _read
 from .data import HARDWARE
-from .drive_prediction import through
-from .environment import PREDICTED, content_hash
+from .drive_prediction import TRUNCATION, through
+from .environment import PREDICTED, REACHED, content_hash
 from .ranges import hertz
 from .shapes import mac_matrix
 from .specify_findings import SpecifyFinding, first_few
@@ -62,13 +68,17 @@ MAP_FORMAT = 'hertzforge-component-map/1'
 
 #: the routes there are, as they are held and as they are said
 ROUTES = {'direct': 'Direct', 'rigid': 'Rigid body', 'modal': 'Modal',
+          'measured': 'Measured map', 'predicted': 'Model\'s FRFs',
           'nearest': 'Nearest gauge', 'zone': 'Zone\'s level', 'stated': 'Stated level or factor'}
 #: what the targets of a map can be
 TARGETS = {'interface': 'the interface\'s motions about the reference point',
            'points': 'points on the component'}
+#: the routes that carry a motion through FRFs, a matrix to a line
+BY_FRFS = ('measured', 'predicted')
 #: how a product says which route reached a band; a direct one is the gauge itself
 REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'nearest': 'the nearest gauge',
-                 'zone': 'the zone\'s level', 'stated': 'a stated level'}
+                 'zone': 'the zone\'s level', 'stated': 'a stated level',
+                 'measured': 'a measured map', 'predicted': 'a model\'s FRFs'}
 #: the routes that take a level from gauges elsewhere, with no model of the way between
 LEVEL_ALONE = ('nearest', 'zone')
 #: the least cosine between a gauge's direction and a target's for the gauge to stand for it; this
@@ -102,9 +112,15 @@ _WITHIN = 1e-6
 _MEMBERS = ('format', 'notes', 'made_from', 'kind', 'reference_point', 'inputs', 'targets',
             'left_out', 'elastic', 'bands', 'checks', 'chosen', 'made_with')
 #: the params of a map or of a check of it that name objects of the project
-_NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'against', 'fitted_on', 'records')
+_NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'against', 'fitted_on', 'records',
+           'frfs')
 _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'stated', 'basis',
-         'why', 'chosen')
+         'why', 'chosen', 'beside')
+#: what a band by FRFs holds beside its matrix, an array each: the `lines` it is given at, and the
+#: `directions` its forces can move the gauges in (`frf_map.Carried`)
+BESIDE = ('lines', 'directions')
+#: how the name of each array of a map begins, the number of its band after it
+ARRAYS = tuple(f'{each}_' for each in ('matrix', *BESIDE))
 
 
 class Elastic(NamedTuple):
@@ -139,11 +155,13 @@ class Elastic(NamedTuple):
 
 class Reached(NamedTuple):
     """What a route gives of the targets: `matrix`, targets by inputs with a row of zeros for one
-    it does not reach, `missed`, why for each of those, and the `conditions` measured."""
+    it does not reach, `missed`, why for each of those, and the `conditions` measured. By FRFs
+    the matrix is one to a line, and `beside` holds the arrays of `BESIDE`."""
 
     matrix: np.ndarray
     missed: dict[str, str]
     conditions: dict[str, Any]
+    beside: Mapping[str, np.ndarray] = {}
 
 
 class Applied(NamedTuple):
@@ -553,6 +571,130 @@ def check_said(conditions: Mapping[str, Any]) -> str:
     return said + (f', {first_few(held["not_judged"])} not judged' if held['not_judged'] else '')
 
 
+@dataclass(frozen=True, eq=False)
+class FrfsAt:
+    """FRFs from one set of forces to the gauges and to the points asked for: the `lines`, each by its
+    labels, and its values, (lines, DOFs, forces), all of one quantity; the `forces` by name; what
+    they were `read` from; and the runs they are known to have been estimated from."""
+
+    lines: np.ndarray
+    gauges: tuple[str, ...]
+    at_gauges: np.ndarray
+    points: tuple[str, ...]
+    at_points: np.ndarray
+    forces: tuple[str, ...]
+    read: str
+    runs: tuple[str, ...] = ()
+
+
+def by_frfs(held: FrfsAt, targets: Sequence[str], low: float, high: float, *,
+            interface: tc.RigidGeometry | None = None, inverse: str = '',
+            truncation: float = TRUNCATION, weight: float = fm.WEIGHT) -> Reached:
+    """The route through FRFs in one band: at each line the motion of the points that goes with a
+    motion of the gauges, for the forces the FRFs are from (`core.frf_map.transmissibility`), and for
+    the interface's motions the rigid body fitted to those points.
+
+    Parameters
+    ----------
+    held : FrfsAt
+        The FRFs; `points` in the order of `interface` where that is given.
+    targets : sequence of str
+        Labels of `held.points`, or motions of `MOTIONS` with `interface`.
+    low, high : float
+        The band, in Hz, within the lines of the FRFs.
+    interface : table_coordinates.RigidGeometry, optional
+        The interface points the FRFs have, about the component's reference point.
+    inverse, truncation, weight
+        As `frf_map.transmissibility` takes them.
+    """
+    # with the line on either side, so that the band is read whole between them
+    first = max(int(np.searchsorted(held.lines, low, side='right')) - 1, 0)
+    last = min(int(np.searchsorted(held.lines, high, side='left')), len(held.lines) - 1)
+    at = slice(first, last + 1)
+    made = fm.transmissibility(held.at_gauges[at], held.at_points[at], inverse=inverse,
+                               truncation=truncation, weight=weight)
+    return _by_lines(made, held.lines[at], held.gauges, held.points, targets, interface, {
+        'read': held.read, 'gauges': list(held.gauges), 'forces': list(held.forces),
+        'runs': list(held.runs)})
+
+
+def _by_lines(made: fm.Carried, lines: np.ndarray, gauges: Sequence[str], points: Sequence[str],
+              targets: Sequence[str], interface: tc.RigidGeometry | None,
+              said: Mapping[str, Any]) -> Reached:
+    """A map that is a matrix to a line, at the targets asked for, with what is known of it."""
+    if interface is None:
+        rows, missed = np.zeros((len(targets), len(points))), {}
+        for k, target in enumerate(targets):
+            if target in points:
+                rows[k, list(points).index(target)] = 1.0
+            else:
+                missed[target] = 'there is no FRF to it'
+    else:
+        fitted = rigid(interface, targets)
+        rows = fitted.matrix
+        missed = dict.fromkeys(fitted.missed, needs_gauges(
+            interface, 'point', 'the interface points there are FRFs to'))
+    octave_of = octaves(max(float(lines[0]), 1e-9), float(lines[-1])) if len(lines) > 1 else [
+        (float(lines[0]), float(lines[0]))]
+    by_octave = []
+    for low, high in octave_of:
+        here = (lines >= low) & (lines <= high)
+        if here.any():
+            worst = float(made.condition[here].max())
+            by_octave.append({'low': low, 'high': high,
+                              'condition': worst if math.isfinite(worst) else None,
+                              'rank': [int(made.rank[here].min()), int(made.rank[here].max())]})
+    conditions = {**said, 'line_count': len(lines), 'inverse': made.inverse, 'amount': made.amount,
+                  'inverse_why': made.why, 'by_octave': by_octave}
+    conditions['stretched'] = _short_of(conditions)
+    return Reached(rows @ made.matrix, missed, conditions,
+                   {'lines': np.asarray(lines, dtype=float), 'directions': made.directions})
+
+
+def rank_of(held: Mapping[str, Any]) -> tuple[int, int]:
+    """The fewest and the most directions a band by FRFs keeps at a line."""
+    return (min(each['rank'][0] for each in held['by_octave']),
+            max(each['rank'][1] for each in held['by_octave']))
+
+
+def _short_of(held: Mapping[str, Any]) -> list[str]:
+    """What a band by FRFs is stretched by, each in words; none of it stops the band."""
+    gauges, forces = len(held['gauges']), len(held['forces'])
+    out = []
+    if gauges < forces:
+        out.append(f'{count_of(gauges, "gauge")} for {count_of(forces, "force")}: more than one set '
+                   'of forces gives the gauges the same motion, and the smallest is taken')
+    least = rank_of(held)[0]
+    if least < min(gauges, forces):
+        weak = [each for each in held['by_octave'] if each['rank'][0] < min(gauges, forces)]
+        worst = [each['condition'] for each in weak]
+        size = 'no finite value' if None in worst else f'{max(worst):.3g}'
+        out.append(f'the gauges tell only {least} of {count_of(min(gauges, forces), "direction")} apart '
+                   'at a line of ' + first_few([span_said(each['low'], each['high'])
+                                                for each in weak], 'bands')
+                   + f', where the condition reaches {size}: what the forces do in the others is '
+                   + ('left out' if held['inverse'] == 'truncated' else 'held down'))
+    return out
+
+
+def frf_error(held: Mapping[str, Any]) -> str:
+    """What is known of the error of a band by FRFs, by what it was made under."""
+    low, high = rank_of(held)
+    rank = f'{low}' if low == high else f'{low} to {high}'
+    worst = [each['condition'] for each in held['by_octave']]
+    size = 'of no finite value' if None in worst else f'up to {max(worst):.3g}'
+    amount = f'{held["amount"]:g} of the largest singular value' + (
+        ' squared' if held['inverse'] == 'tikhonov' else '')
+    return (f'{count_of(len(held["forces"]), "force")} seen by {count_of(len(held["gauges"]), "gauge")}, '
+            f'a rank of {rank} used at a condition {size}; {fm.INVERSES[held["inverse"]]} at {amount}, '
+            f'{"as chosen" if held["inverse_why"] == "chosen" else "since " + held["inverse_why"]}')
+
+
+#: what a map by FRFs holds for, said wherever one is used
+FORCES_ALONE = ('It holds for the structure and the mounting the FRFs are of, and for motion made by '
+                'forces where theirs were')
+
+
 def stated(terms: Sequence[Mapping[str, Any]], targets: Sequence[str]) -> Reached:
     """Which targets a person's stated levels give: a level those of its quantity, and a factor on
     a gauge's level the translations. No matrix, so its rows are empty."""
@@ -711,13 +853,28 @@ class ComponentMap:
                              'number')
         matrix.flags.writeable = False
         out['matrix'] = matrix
+        for name in BESIDE:
+            array = given.get(name)
+            if array is None:
+                continue
+            held = np.array(array, dtype=complex if np.iscomplexobj(array) else float) + 0.0
+            whole = {'lines': (len(matrix),), 'directions': (len(matrix), len(self.inputs))}[name]
+            if matrix.ndim != 3 or held.shape[:len(whole)] != whole or not np.isfinite(held).all():
+                raise ValueError(f'the {name} of {span_said(low, high)} do not go with its matrix')
+            held.flags.writeable = False
+            out[name] = held
+        if route in BY_FRFS and any(name not in out for name in BESIDE):
+            raise ValueError(f'{span_said(low, high)} is by FRFs, and holds no lines of theirs')
+        if 'lines' in out and (np.diff(out['lines']) <= 0.0).any():
+            raise ValueError(f'the lines of {span_said(low, high)} do not go up')
         return out
 
     # ---- what it gives ------------------------------------------------------
 
     def band_of(self, frequency: Any) -> np.ndarray:
         """The band each line is in, -1 for none. A line two bands meet at is the upper one's, and
-        the last line of a band with none above it is that band's."""
+        the last line of a band with none above it is that band's. A line past those a band by
+        FRFs holds is in none."""
         f = np.asarray(frequency, dtype=float)
         out = np.full(f.shape, -1)
         for k, each in enumerate(self.bands):
@@ -725,6 +882,9 @@ class ComponentMap:
             out[(f >= each['low']) & (f < top)] = k
         for k, each in enumerate(self.bands):
             out[(out < 0) & (f == (np.inf if each['high'] is None else each['high']))] = k
+        for k, each in enumerate(self.bands):
+            if 'lines' in each:
+                out[(out == k) & ~fm.within(each['lines'], f)] = -1
         return out
 
     def apply(self, frequency: Any, density: Any) -> Applied:
@@ -763,6 +923,9 @@ class ComponentMap:
                 out[at] = ftl.levels_alone(self._zone_levels(each['matrix'], s[at]))
                 continue
             matrix = each['matrix']
+            if 'lines' in each:
+                out[at] = through(fm.between_lines(each['lines'], matrix, f[at]), s[at])
+                continue
             if matrix.ndim == 3 and len(matrix) != at.size:
                 raise ValueError(f'the map holds {count_of(len(matrix), "line")} in '
                                  f'{span_said(each["low"], each["high"])} and the matrix has '
@@ -793,14 +956,20 @@ class ComponentMap:
         """What is said of the lines in no band: each run of them, and how many."""
         gone = np.flatnonzero(band < 0)
         runs = np.split(gone, np.flatnonzero(np.diff(gone) > 1) + 1) if gone.size else []
-        return [f'{hertz(f[run[0]], f[run[-1]]) if run.size > 1 else hertz(f[run[0]])} is in no '
-                f'band of the map: {count_of(run.size, "line")} left out' for run in runs]
+        past = np.zeros(f.size, dtype=bool)
+        for each in self.bands:
+            if 'lines' in each:
+                top = np.inf if each['high'] is None else each['high']
+                past |= (f >= each['low']) & (f <= top) & ~fm.within(each['lines'], f)
+        return [f'{hertz(f[run[0]], f[run[-1]]) if run.size > 1 else hertz(f[run[0]])} is ' + (
+            'past the lines the map holds, and nothing is extrapolated' if past[run].all() else
+            'in no band of the map') + f': {count_of(run.size, "line")} left out' for run in runs]
 
     def past(self, band: Mapping[str, Any], top: float | None = None) -> str:
         """How far a rigid band goes over what is suggested, in words, for a source that ends at
-        `top` Hz, and what a modal one is stretched by; '' for one that is not, and for another
+        `top` Hz, and what a modal one or one by FRFs is stretched by; '' for one that is not, and for another
         route."""
-        if band['route'] == 'modal':
+        if band['route'] in ('modal', *BY_FRFS):
             return '; '.join(band['conditions'].get('stretched') or ())
         if band['route'] != 'rigid':
             return ''
@@ -832,7 +1001,8 @@ class ComponentMap:
                 if each['route'] == 'modal':
                     origin = each['conditions'].get('shapes_from')
                     words += f' ({SHAPES_OF.get(origin, SHAPES_OF[""])})'
-                said.append(f'reached by {words} {span_said(start, end)}')
+                begins = 'carried through ' if each['route'] in BY_FRFS else REACHED
+                said.append(f'{begins}{words} {span_said(start, end)}')
         return ', '.join(said)
 
     def checked(self, top: float | None = None, low: float | None = None) -> str:
@@ -960,6 +1130,8 @@ class ComponentMap:
                     details={'sheet': (
                         f'The component\'s levels, {said}, are taken as {what}: no map of the '
                         'structure between them was used there.')}))
+            if each['route'] in BY_FRFS:
+                out += self._of_frfs(each, said, place)
             if each['route'] == 'modal':
                 status = (held.get('left_out_check') or {}).get('status', ftl.UNCHECKED)
                 if status != ftl.PASS:
@@ -969,6 +1141,26 @@ class ComponentMap:
                         details={'sheet': (
                             f'The component\'s motion, {said}, is from mode shapes: '
                             f'{check_said(held)}.')}))
+        return out
+
+    def _of_frfs(self, band: Mapping[str, Any], said: str, place: Mapping[str, Any]
+                 ) -> list[SpecifyFinding]:
+        """What the use of a band by FRFs rests on, and what it is stretched by."""
+        held = band['conditions']
+        what = (f'is carried through {REACHED_WORDS[band["route"]]}, {held["read"]}, from '
+                f'{count_of(len(held["forces"]), "force")}'
+                + (', and is a model\'s prediction' if band['route'] == 'predicted' else ''))
+        out = [SpecifyFinding.of(
+            'rests_on_frf_map', **place, facts={'route': band['route'], 'frfs': held['read']},
+            effect=f'The motion {what}. {FORCES_ALONE}.',
+            details={'sheet': f'The component\'s motion, {said}, {what}. {FORCES_ALONE}.'})]
+        if held['stretched']:
+            words = '; '.join(held['stretched'])
+            out.append(SpecifyFinding.of(
+                'frf_map_stretched', **place, facts={'route': band['route'], 'frfs': held['read']},
+                effect=f'{words[0].upper()}{words[1:]}.',
+                details={'sheet': (
+                    f'The map from the gauges to the component, {said}, is stretched: {words}.')}))
         return out
 
     # ---- the project's side -------------------------------------------------
@@ -983,6 +1175,12 @@ class ComponentMap:
         for each in self.made_from:
             if each['name'] == old:
                 each['name'] = new
+        for each in self.bands:
+            held = each['conditions']
+            if held.get('read') == old:
+                held['read'] = new
+            if old in held.get('runs', ()):
+                held['runs'] = [new if name == old else name for name in held['runs']]
         for asked in (self.made_with, *(check.get('made_with') or {} for check in self.checks)):
             for key in _NAMING:
                 if key in asked:
@@ -994,14 +1192,18 @@ class ComponentMap:
                     each['name'] = new
 
     def arrays(self) -> dict[str, np.ndarray]:
-        """The matrices, each under the name its band gives it in `as_dict`."""
-        return {f'matrix_{k}': each['matrix'] for k, each in enumerate(self.bands)
-                if each['matrix'] is not None}
+        """The matrices and what is beside them, each under the name its band gives it in
+        `as_dict`."""
+        return {f'{name}_{k}': each[name] for k, each in enumerate(self.bands)
+                for name in ('matrix', *BESIDE) if each.get(name) is not None}
 
     def as_dict(self) -> dict[str, Any]:
         """What it says as a file holds it, a matrix by its name in `arrays` and its SHA-256."""
-        bands = [{**each, 'matrix': None if each['matrix'] is None else f'matrix_{k}',
-                  'matrix_sha256': '' if each['matrix'] is None else _array_digest(each['matrix'])}
+        bands = [{**{key: value for key, value in each.items() if key not in BESIDE},
+                  'matrix': None if each['matrix'] is None else f'matrix_{k}',
+                  'matrix_sha256': '' if each['matrix'] is None else _array_digest(each['matrix']),
+                  **({'beside': {name: {'array': f'{name}_{k}', 'sha256': _array_digest(each[name])}
+                                 for name in BESIDE if name in each}} if 'lines' in each else {})}
                  for k, each in enumerate(self.bands)]
         return copy.deepcopy({
             'format': MAP_FORMAT, 'notes': self.notes, 'made_from': self.made_from,
@@ -1025,6 +1227,7 @@ class ComponentMap:
                 'targets': [TEXT], 'made_with?': {'*': ANY}, 'left_out': {'*': TEXT}, 'elastic': Maybe({'hz': ABOVE_ZERO, 'source': TEXT}),
                 'bands': [{'low': NUMBER, 'high': Maybe(NUMBER), 'route': TEXT,
                            'matrix': Maybe(TEXT), 'matrix_sha256': TEXT, 'basis': TEXT, 'why?': TEXT,
+                           'beside?': {'*': {'array': TEXT, 'sha256': TEXT}},
                            'chosen': {'by': TEXT}}]},
                 _MEMBERS, 'the map')
             elastic = held['elastic']
@@ -1039,7 +1242,15 @@ class ComponentMap:
                         np.asarray(arrays[name])) != each['matrix_sha256']):
                     raise ValueError(f'the matrix of {span_said(each["low"], each["high"])} is not '
                                      'the one the map says it holds')
-                bands.append({**each, 'matrix': None if name is None else arrays[name]})
+                beside = each.get('beside') or {}
+                _known(beside, BESIDE, 'what a band of the map holds')
+                for what, one in beside.items():
+                    if one['array'] not in arrays or _array_digest(
+                            np.asarray(arrays[one['array']])) != one['sha256']:
+                        raise ValueError(f'the {what} of {span_said(each["low"], each["high"])} are '
+                                         'not those the map says it holds')
+                bands.append({**each, 'matrix': None if name is None else arrays[name],
+                              **{what: arrays[one['array']] for what, one in beside.items()}})
             out = cls(held['kind'], held['inputs'], held['targets'], bands,
                       made_from=held['made_from'], reference_point=held['reference_point'],
                       left_out=held['left_out'],
@@ -1127,10 +1338,11 @@ class Route(NamedTuple):
 
 def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None, no_rigid: str,
            elastic: Elastic | None, by_modal: Sequence[Route] = (),
+           by_frf: Sequence[Route] = (),
            alone: Mapping[str, Reached | None] | None = None) -> list[Route]:
     """Every route for these gauges and targets, in the order it is worth looking at them. One that
     is stretched is listed with what is known of its error; `no_rigid` says why `by_rigid` is
-    None, `by_modal` is what `modal_routes` gives, and `alone` what each route of `LEVEL_ALONE`
+    None, `by_modal` is what `modal_routes` gives, `by_frf` what `frf_routes` does, and `alone` what each route of `LEVEL_ALONE`
     does."""
     here = [each for each in targets if each not in by_direct.missed]
     out = [Route('direct', bool(here), '' if here else 'no gauge of the region is at a target', here,
@@ -1144,7 +1356,7 @@ def routes(targets: Sequence[str], by_direct: Reached, by_rigid: Reached | None,
                  f'Up to {hertz(elastic.holds_to)}, {elastic.share:.2f} of the first elastic mode')
         out.append(Route('rigid', bool(given), why, given, holds if given else '',
                          rigid_error(by_rigid.conditions) if given else ''))
-    out += by_modal
+    out += [*by_modal, *by_frf]
     for route, one in (alone or {}).items():
         given = [] if one is None else [each for each in targets if each not in one.missed]
         out.append(Route(route, bool(given), no_rigid if one is None else
@@ -1202,6 +1414,29 @@ def modal_error(held: Mapping[str, Any]) -> str:
             '' if share is None else
             f', and {100.0 * share:.3g} percent of their mean square is not of a rigid body'))
     return '; '.join([*said, check_said(held)])
+
+
+def frf_routes(route: str, one: Reached | None, why: str, targets: Sequence[str],
+               span: tuple[float, float] | None = None) -> list[Route]:
+    """The two routes through FRFs: what `one` gives over the whole of the FRFs' `span` for the
+    `route` they are of, or `why` there is none, and what the other needs."""
+    needs = {'measured': 'name the FRFs of a system-level lab test, from its drives to the gauges and '
+                         'to the component',
+             'predicted': 'name the FRFs of a model, from its forces to the gauges and to the component'}
+    out = []
+    for each in BY_FRFS:
+        if each != route or one is None or span is None:
+            out.append(Route(each, False, why if each == route and why else needs[each], [], '', ''))
+            continue
+        given = [name for name in targets if name not in one.missed]
+        lost = f'{first_few(one.missed)}: {next(iter(one.missed.values()))}' if one.missed else ''
+        out.append(Route(
+            each, bool(given), '; '.join(filter(None, (lost, *one.conditions['stretched']))), given,
+            f'{span_said(*span)}, the lines of the FRFs, for motion made by forces where theirs were'
+            if given else '',
+            ('Not known at the component until a run it was not made from checks it: '
+             + frf_error(one.conditions)) if given else ''))
+    return out
 
 
 def alone_said(route: str, conditions: Mapping[str, Any]) -> str:

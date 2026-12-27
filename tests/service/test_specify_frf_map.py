@@ -1,0 +1,311 @@
+"""The routes of a map to a component that go through FRFs: what they recover of a motion that is known,
+what they say of themselves, and what they do between and past the lines they hold. Every matrix and
+every FRF here is simulated."""
+
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+import pytest
+
+from hertzforge import Project
+from hertzforge.core import frf_map as fm
+from hertzforge.core import table_coordinates as tc
+from hertzforge.core.component_map import ComponentMap
+from hertzforge.core.data import HARDWARE, SIM, Frf
+from hertzforge.core.drive_prediction import through
+from hertzforge.core.environment import PREDICTED, how_mapped, marks_of
+
+from .specify_states import RECORD, ask, done, state
+from .test_specify_mimo import (
+    CONTROLS,
+    FIELD_F,
+    FORCES,
+    GAUGES,
+    G,
+    density,
+    found,
+    frfs_of,
+    last,
+    matrix_of,
+    psd_of,
+)
+
+MADE = {'component': 'Box', 'region': 'Face', 'frfs': 'Lab FRFs', 'keep': True,
+        'give': 'interface_points'}
+#: a line every 5 Hz
+FINE = np.arange(300.0, 3001.0, 5.0)
+
+
+def frf_of(p, f, dofs, forces):
+    """The simulated FRFs of the bar, in g/N, lines x DOFs x forces."""
+    values = p['Bar Modes'].synthesize_frf(
+        f, [each for each in dofs for _ in forces], [each for _ in dofs for each in forces], power=2)
+    return np.asarray(values).T.reshape(len(f), len(dofs), len(forces)) / G
+
+
+def forced(p, f, dofs, forces, drive):
+    """The matrix at `dofs` under a matrix of forces, in g."""
+    return through(frf_of(p, f, dofs, forces), drive)
+
+
+def drives(n, f=FIELD_F, seed=3):
+    """Forces that are partly coherent and out of phase, in newtons."""
+    return density(n, seed, looks=n + 6, lines=len(f)) * 100.0
+
+
+@pytest.fixture
+def held():
+    """A bar with a component on nodes 6 and 23, FRFs from the lab's six drives to the gauges and the
+    component, and a field matrix made of forces at the same six points."""
+    p, _names = state('field')
+    done(p, 'declare_component', name='Box', geometry='Bar', interface_points='6\n23')
+    done(p, 'declare_region', name='Face', channels='\n'.join(GAUGES))
+    done(p, 'declare_region', name='Four', channels='\n'.join(GAUGES[:4]))
+    dofs = [*GAUGES, *CONTROLS]
+    p.add('Lab FRFs', frfs_of(FIELD_F, frf_of(p, FIELD_F, dofs, FORCES), dofs, FORCES))
+    p.add('Flight', psd_of(FIELD_F, forced(p, FIELD_F, GAUGES, FORCES, drives(6)), GAUGES))
+    return p
+
+
+def made(p, name='Measured', bands='measured', **given):
+    (added,) = done(p, 'make_component_map', **{**MADE, 'name': name, 'bands': bands, **given})
+    return p[added]
+
+
+def mapped(p, name='Measured', source='Flight'):
+    (added,) = done(p, 'map_to_component', source=source, map=name, **RECORD)
+    return p[added]
+
+
+def off_db(got, want):
+    a, b = (np.real(np.einsum('kii->ki', each)) for each in (got, want))
+    return np.abs(10.0 * np.log10(a / b))
+
+
+def test_a_field_forced_where_the_lab_drove_is_recovered_whole(held):
+    """Levels, coherence and phase, whatever the forces were: they are coherent and out of phase, so a
+    conjugate taken wrong would show."""
+    band = made(held).bands[0]
+    want = forced(held, FIELD_F, CONTROLS, FORCES, drives(6))
+    got = matrix_of(mapped(held), len(CONTROLS))
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-9 * np.abs(want).max())
+    assert np.abs(np.imag(want)).max() > 0.01 * np.abs(want).max(), 'or a conjugate would not show'
+    said = band['conditions']
+    assert said['forces'] == FORCES and said['gauges'] == GAUGES and said['read'] == 'Lab FRFs'
+    assert said['inverse'] == 'truncated' and said['stretched'] == []
+    at = np.linalg.cond(frf_of(held, FIELD_F, GAUGES, FORCES)
+                        / np.sqrt(np.mean(np.sum(np.abs(frf_of(held, FIELD_F, GAUGES, FORCES)) ** 2,
+                                                 axis=1), axis=0)))
+    assert max(each['condition'] for each in said['by_octave']) == pytest.approx(at.max())
+    assert {tuple(each['rank']) for each in said['by_octave']} == {(6, 6)}
+
+
+def test_the_interfaces_motions_are_the_rigid_body_of_its_points(held):
+    points = made(held)
+    motions = made(held, 'Motions', give='interface', geometry='Bar')
+    assert motions.targets and motions.targets == [each for each in tc.MOTIONS
+                                                  if each in motions.targets]
+    xyz = np.asarray(held['Bar'].node_xyz)[[list(held['Bar'].node_id).index(n) for n in (6, 23)]]
+    arm = xyz - np.asarray(motions.reference_point)
+    unit = np.eye(3)
+    body = np.array([[*unit['XYZ'.index(d[-2])], *(np.cross(unit[k], arm[('6', '23').index(d[:-2])])[
+        'XYZ'.index(d[-2])] for k in range(3))] for d in points.targets])
+    at = [tc.MOTIONS.index(each) for each in motions.targets]
+    np.testing.assert_allclose(motions.bands[0]['matrix'],
+                               np.linalg.pinv(body)[at] @ points.bands[0]['matrix'], atol=1e-9)
+
+
+@pytest.mark.parametrize('label, typed, route, words, note', [
+    (HARDWARE, 'measured', 'measured', 'carried through a measured map', ''),
+    (HARDWARE, 'predicted', 'measured', 'carried through a measured map', 'says itself'),
+    (SIM, 'measured', 'measured', 'carried through a measured map', 'does not say'),
+    (SIM, 'predicted', 'predicted', 'carried through a model\'s FRFs', 'does not say'),
+    (PREDICTED, 'measured', 'predicted', 'carried through a model\'s FRFs', 'says itself'),
+])
+def test_the_mark_says_whose_frfs_and_a_models_are_never_called_measured(
+        held, label, typed, route, words, note):
+    frf = held['Lab FRFs']
+    frf.source = SIM if label == PREDICTED else label
+    if label == PREDICTED:
+        frf.comment = [f'{PREDICTED}: of the bar'] * frf.num_records
+    said = ask(held, 'make_component_map', **{**MADE, 'name': 'Map', 'bands': typed}).said
+    assert (note in said) if note else 'does not say' not in said
+    assert held['Map'].bands[0]['route'] == route
+    product = mapped(held, 'Map')
+    assert how_mapped(product) == f'{words} 300 to 3000 Hz' and marks_of(product)['predicted']
+    assert 'a prediction and not a measurement' in last(held)['note']
+    (rests,) = [each for each in found(last(held)) if each.kind == 'rests_on_frf_map']
+    assert words in rests.details['sheet'] and '6 forces' in rests.details['sheet']
+    assert ('a model\'s prediction' in rests.details['sheet']) is (route == 'predicted')
+
+
+def test_the_routes_are_said_before_a_map_is_made(held):
+    asked = {**MADE, 'keep': False}
+    none = ask(held, 'make_component_map', **{**asked, 'frfs': ''}).said
+    assert 'name the FRFs of a system-level lab test' in none and 'name the FRFs of a model' in none
+    said = ask(held, 'make_component_map', **asked).said
+    assert '6 forces seen by 24 gauges, a rank of 6 used at a condition up to' in said
+    few = ask(held, 'make_component_map', **{**asked, 'region': 'Four'}).said
+    assert '4 gauges for 6 forces' in few
+
+
+def test_with_fewer_gauges_than_forces_the_map_is_made_and_says_what_it_is_stretched_by(held):
+    made(held, region='Four')
+    want = forced(held, FIELD_F, CONTROLS, FORCES, drives(6))
+    off = off_db(matrix_of(mapped(held), len(CONTROLS)), want)
+    assert np.isfinite(off).all() and np.median(off) > 1.0, 'in dB: it is not the truth'
+    (stretched,) = [each for each in found(last(held)) if each.kind == 'frf_map_stretched']
+    assert '4 gauges for 6 forces' in stretched.details['sheet'] and stretched.severity == 'look'
+
+
+def test_a_force_no_gauge_tells_from_another_is_dropped_and_said(held):
+    """Two of the drives at one place: the gauges see one direction of the two, and the field, forced
+    by both, is still recovered."""
+    forces = [*FORCES, '40Z+']
+    dofs = [*GAUGES, *CONTROLS]
+    h = frf_of(held, FIELD_F, dofs, FORCES)
+    held.add('Twice', frfs_of(FIELD_F, np.concatenate([h, 3.0 * h[:, :, :1]], axis=2), dofs, forces))
+    band = made(held, frfs='Twice').bands[0]
+    assert {tuple(each['rank']) for each in band['conditions']['by_octave']} == {(6, 6)}
+    assert band['conditions']['inverse'] == 'truncated'
+    assert 'tell only 6 of 7 directions apart' in band['conditions']['stretched'][0]
+    want = forced(held, FIELD_F, CONTROLS, FORCES, drives(6))
+    assert off_db(matrix_of(mapped(held), len(CONTROLS)), want).max() < 1e-6
+
+
+def test_the_inverse_is_chosen_by_the_conditioning_and_can_be_typed():
+    """A direction that is under the limit at some lines and not at others takes the weight, which
+    changes smoothly; one that is under it at all of them is dropped."""
+    lines = np.linspace(0.0, 1.0, 40)
+    weak = np.where(lines < 0.5, 0.02, 0.005)
+    u, _r = np.linalg.qr(np.random.default_rng(1).normal(size=(5, 2)))
+    sigma = {name: np.stack([np.ones(40), each], axis=1) for name, each in (
+        ('sound', np.full(40, 0.5)), ('comes and goes', weak), ('never', np.full(40, 0.005)))}
+    picked = {name: fm.chosen_inverse(each)[0] for name, each in sigma.items()}
+    assert picked == {'sound': 'truncated', 'comes and goes': 'tikhonov', 'never': 'truncated'}
+    # the weak direction is of two forces together, so scaling each of them leaves it weak
+    v = np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2.0)
+    plant = np.einsum('ia,ka,ja->kij', u, sigma['comes and goes'], v)
+    at = np.repeat(v[None, 1:], 40, axis=0)
+    # what the target gives for a unit of the weak direction, by hand: 1/sigma, nothing, or
+    # sigma/(sigma^2 + w)
+    for inverse, want in (('truncated', np.where(weak >= 0.01, 1.0 / weak, 0.0)),
+                          ('tikhonov', weak / (weak ** 2 + fm.WEIGHT)), ('', None)):
+        got = fm.transmissibility(plant.astype(complex), at.astype(complex), inverse=inverse)
+        if want is None:
+            assert got.inverse == 'tikhonov' and 'from 1 to 2' in got.why
+            continue
+        np.testing.assert_allclose(got.matrix[:, 0] @ u[:, 1], want, rtol=1e-9, atol=1e-9)
+        assert got.inverse == inverse
+
+
+def test_a_unit_of_a_force_does_not_decide_what_is_dropped(held):
+    """One drive in volts and the others in newtons: its column is a thousand times as large."""
+    dofs = [*GAUGES, *CONTROLS]
+    h = frf_of(held, FIELD_F, dofs, FORCES) * np.array([1000.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    held.add('Mixed', frfs_of(FIELD_F, h, dofs, FORCES))
+    one, two = made(held), made(held, 'Mixed Map', frfs='Mixed')
+    np.testing.assert_allclose(one.bands[0]['matrix'], two.bands[0]['matrix'], atol=1e-9)
+
+
+def test_between_the_lines_a_record_is_given_what_a_map_on_its_own_lines_gives(held):
+    """The map on lines 20 Hz apart, applied halfway between them, against the truth there. Two pairs
+    of the bar's resonances are inside the band."""
+    at = FIELD_F[:-1] + 10.0
+    drive = drives(6, at)
+    held.add('Between', psd_of(at, forced(held, at, GAUGES, FORCES, drive), GAUGES))
+    made(held)
+    got = matrix_of(mapped(held, source='Between'), len(CONTROLS))
+    want = forced(held, at, CONTROLS, FORCES, drive)
+    modes = held['Bar Modes'].frequency
+    assert ((modes > at[0]) & (modes < at[-1])).sum() == 4
+    assert off_db(got, want).max() < 0.02, 'in dB, each point at each line'
+
+
+def test_a_peak_of_the_map_itself_is_followed_across_its_lines(held):
+    """One force and one gauge: the map peaks where that gauge stands still, and turns by half a cycle
+    there. On lines 5 Hz apart, read halfway between them, against the map worked out there."""
+    at = FINE[:-1] + 2.5
+
+    def worked_out(f):
+        h = frf_of(held, f, ['1Z+', '6Z+'], ['9Z+'])
+        return fm.transmissibility(h[:, :1], h[:, 1:]).matrix[:, 0, 0]
+
+    want = worked_out(at)
+    got = fm.between_lines(FINE, worked_out(FINE), at)
+    assert np.abs(want).max() > 10.0 * np.abs(want).min(), 'there is a peak to go across'
+    assert np.abs(20.0 * np.log10(np.abs(got / want))).max() < 0.25, 'in dB'
+
+
+def test_nothing_is_given_past_the_lines_and_the_band_that_meets_it_takes_them(held):
+    f = FIELD_F[(FIELD_F >= 600.0) & (FIELD_F <= 2000.0)]
+    dofs = [*GAUGES, *CONTROLS]
+    held.add('Short', frfs_of(f, frf_of(held, f, dofs, FORCES), dofs, FORCES))
+    alone = made(held, 'Alone', frfs='Short')
+    assert [(each['low'], each['high']) for each in alone.bands] == [(600.0, 2000.0)]
+    product = mapped(held, 'Alone')
+    assert (product.abscissa[0], product.abscissa[-1]) == (600.0, 2000.0)
+    notes = str(last(held)['quality'])
+    assert 'is in no band of the map' in notes
+    both = made(held, 'Both', frfs='Short', geometry='Bar',
+                bands='0-500: rigid\n500-2400: measured\n2400-: nearest')
+    assert [(each['low'], each['high'], each['route']) for each in both.bands] == [
+        (0.0, 600.0, 'rigid'), (600.0, 2000.0, 'measured'), (2000.0, None, 'nearest')]
+    assert mapped(held, 'Both').abscissa.size == FIELD_F.size
+    # a person said where a stated level holds, so it does not go on
+    stated = made(held, 'Stated', frfs='Short', basis='As the last test',
+                  bands='500-2400: measured\n2400-: stated 0.01 g^2/Hz')
+    assert [(each['low'], each['high']) for each in stated.bands] == [(600.0, 2000.0), (2400.0, None)]
+    said = ask(held, 'make_component_map', **{**MADE, 'name': 'Off', 'frfs': 'Short',
+                                              'bands': '2200-2600: measured'})
+    assert said.kind != 'ok' and 'nothing is extrapolated' in said.said
+
+
+def test_the_map_itself_is_not_read_past_its_lines(held):
+    """A map whose band says more than its lines hold, as one built by hand may."""
+    whole = made(held)
+    band = {**whole.bands[0], 'low': 0.0, 'high': None}
+    keep = whole.bands[0]['lines'] <= 1000.0
+    for name in ('matrix', 'lines', 'directions'):
+        band[name] = band[name][keep]
+    wide = ComponentMap('points', whole.inputs, whole.targets, [band])
+    s = np.repeat(np.eye(len(GAUGES))[None], FIELD_F.size, axis=0)
+    out = wide.apply(FIELD_F, s)
+    assert out.frequency[-1] == 1000.0
+    assert 'past the lines the map holds, and nothing is extrapolated' in out.notes[0]
+
+
+def test_it_is_saved_and_read_back_whole_and_follows_a_rename(held, tmp_path):
+    whole = made(held)
+    assert ComponentMap.from_dict(whole.as_dict(), whole.arrays()) == whole
+    held.save(tmp_path / 'bar.hforge')
+    again = Project.open(tmp_path / 'bar.hforge')['Measured']
+    assert again == whole and again.sha256 == whole.sha256
+    for name in ('matrix', 'lines', 'directions'):
+        np.testing.assert_array_equal(again.bands[0][name], whole.bands[0][name])
+    # an array that is not the one it says it holds is refused
+    odd = {**whole.arrays(), 'lines_0': whole.bands[0]['lines'] + 1.0}
+    with pytest.raises(ValueError, match='lines of 300 to 3000 Hz'):
+        ComponentMap.from_dict(whole.as_dict(), odd)
+    held.rename('Lab FRFs', 'Shaker FRFs')
+    now = held['Measured']
+    assert now.read('frfs')['name'] == now.bands[0]['conditions']['read'] == 'Shaker FRFs'
+    assert 'Shaker FRFs' in now.bands[0]['conditions']['runs']
+    assert now.made_with['frfs'] == 'Shaker FRFs' and not now.changed_since(held)
+
+
+def test_frfs_of_another_quantity_and_the_other_way_give_the_same_map(held):
+    """Displacement per force, and one gauge read against its positive direction."""
+    one = made(held)
+    held.add('Moved', copy.deepcopy(held['Lab FRFs']))
+    frf: Frf = held['Moved']
+    frf.ordinate = frf.ordinate / -(2.0 * np.pi * FIELD_F) ** 2
+    frf.ordinate_dim = ['length/force'] * frf.num_records
+    turned = [k for k, each in enumerate(frf.response_dof) if each == GAUGES[0]]
+    frf.ordinate[turned] *= -1.0
+    for k in turned:
+        frf.response_dof[k] = GAUGES[0][:-1] + '-'
+    two = made(held, 'Moved Map', frfs='Moved')
+    np.testing.assert_allclose(one.bands[0]['matrix'], two.bands[0]['matrix'], atol=1e-9)

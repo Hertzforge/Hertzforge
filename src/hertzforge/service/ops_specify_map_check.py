@@ -18,6 +18,7 @@ import numpy as np
 
 from hertzforge.core import component_map as cm
 from hertzforge.core import field_to_lab as ftl
+from hertzforge.core import frf_map as fm
 from hertzforge.core import map_check as mc
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component import Component
@@ -411,6 +412,7 @@ def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
         raise Needs(f'{first_few(strange)} is not a set of mode shapes of the project', 'shapes')
     every = {'name': '', 'first_mode': None, 'shapes': '', 'shapes_of': '', 'check': '',
              'allowed_db': 0.0, 'basis': '', 'keep': False, 'regularize': 0.0,
+             'frfs': '', 'inverse': '', 'truncation': fm.TRUNCATION, 'weight': fm.WEIGHT,
              'rule': params['rule'], 'nearest': params['nearest'], 'factor': params['factor'],
              **{key: params[key] for key in ('component', 'region', 'geometry', 'give')}}
     layout = maps._layout(project, every)

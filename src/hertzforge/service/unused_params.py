@@ -136,7 +136,13 @@ TAKES: dict[str, dict[str, Taken]] = {
                       and when(params), f'no band is modal, or {held.said}')
            for key, held in _MODES.items()},
         'allowed_db': Taken(lambda params: _modes_read(params) and bool(params['check']),
-                            'no modal band is checked with a matrix')},
+                            'no modal band is checked with a matrix'),
+        'inverse': Taken(lambda params: bool(params['frfs']), 'no FRFs are named'),
+        'truncation': Taken(lambda params: bool(params['frfs'])
+                            and params['inverse'] == 'truncated',
+                            'no direction is dropped by a share typed'),
+        'weight': Taken(lambda params: bool(params['frfs']) and params['inverse'] == 'tikhonov',
+                        'no Tikhonov weight was asked for')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),
                                        'no zone level is named')},

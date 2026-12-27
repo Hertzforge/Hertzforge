@@ -206,6 +206,7 @@ SEVERITY_OF: dict[str, str] = {
     'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
     'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
     'rests_on_level_alone': 'note', 'routes_disagree': 'look',
+    'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
@@ -478,6 +479,10 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                              ('add_gauges', 'map_by_another_route'), False),
     'modal_band_not_checked': ('Modal band did not pass a check', 'keep',
                                ('add_gauges', 'map_by_another_route'), False),
+    'rests_on_frf_map': ('Rests on a map through FRFs', 'keep',
+                         ('check_with_another_run', 'map_by_another_route'), False),
+    'frf_map_stretched': ('Map through FRFs is stretched', 'keep',
+                          ('add_gauges', 'map_by_another_route'), False),
     # one axis of a component's interface (`core.single_axis`), each with its `details['sheet']`:
     # what is left out is described, and no amount of it is said to be small
     'axis_way': ('Axis taken one way', 'keep', (), False),

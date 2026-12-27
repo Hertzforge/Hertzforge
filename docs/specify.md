@@ -1381,6 +1381,8 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 | Direct | `20-60: direct` | The target is one of the gauges. Its own rows, with nothing to check |
 | Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
 | Modal | `60-500: modal` | The gauges are fitted with the structure's mode shapes, and the fit is read at the component. The shapes are a model's or a test's, and the modes of a band follow the rule chosen |
+| Measured map | `60-2000: measured` | The FRFs of a system-level lab test, from its drives to the gauges and to the component, give the motion at the component that goes with the motion at the gauges, a matrix at each line |
+| Model's FRFs | `60-2000: predicted` | The same calculation on a model's FRFs, those of an article model among them. It is a model's prediction, and is marked so |
 | Nearest gauge | `500-2000: nearest` | Each target takes the nearest gauge that senses its direction, as it is. The map names the gauge and how far away it is |
 | Zone's level | `500-2000: zone` | Each target takes the highest level of the region's gauges in its direction, with no coherence between targets. A rotation takes its level from the rigid body fitted to the gauges |
 | Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
@@ -1431,7 +1433,23 @@ geometries. A set with no rigid-body modes gives a poor result on a structure th
 Generate Rigid Body Modes, Project onto Basis DOFs and Merge into One add them. The mark says whose shapes
 were used, by what the set says of itself; where it does not say, choose it on the form.
 
-Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes or a stated level
+**A band by FRFs** takes the FRFs from one set of forces to the gauges and to the component. At each line the
+motion at the component is the FRFs to it times an inverse of the FRFs to the gauges, so whatever forces made
+the field, at those locations, the levels and the cross terms come out right. Motion made by a force somewhere else does
+not. It takes at least as many gauges as forces, FRFs from every force to each point, and gauges that tell
+the forces apart. A band short of that is made where a number can be given, and says what it is stretched by.
+
+- *Whose FRFs.* The mark says *carried through a measured map* or *carried through a model's FRFs*, by what the
+  FRFs say of themselves and not by what was typed. Where they do not say, the band is as it was typed.
+- *A direction the gauges hardly see* is dropped, or held down by a Tikhonov weight. Left to the package, a
+  direction under 0.01 of the line's largest is dropped where the same number go at every line. Where that number changes from line to
+  line, each is held down by a weight of 0.0001 of the line's largest squared, since dropping would make the map jump. Both numbers
+  are this project's own. The map holds which was done and why, with the condition and the rank by band.
+- *Lines.* The map holds a matrix at each line of the FRFs. A record on other lines is read between them, the real
+  and the imaginary parts each along a straight line, and never past them: a band next to it goes on from there, unless
+  it is a stated one, and otherwise those lines are left out and named.
+
+Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes, FRFs or a stated level
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
 
@@ -1477,6 +1495,8 @@ step of Map to Component, and nothing in this table blocks:
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
+| Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
+| Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 
 ### A Component's Own Environment

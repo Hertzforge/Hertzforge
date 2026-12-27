@@ -13,7 +13,7 @@ from typing import Any
 
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core.data import Psd
-from hertzforge.core.environment import REACHED, how_mapped
+from hertzforge.core.environment import ROUTE_MARKS, how_mapped
 from hertzforge.core.ranges import hertz
 from hertzforge.core.specify_findings import first_few
 from hertzforge.units import si_factor
@@ -63,7 +63,7 @@ def _whose(project: Any, names: Sequence[str]) -> str:
     if not how:
         return 'the records at the point'
     return 'the system\'s records, ' + '; '.join(
-        said if said.startswith(REACHED) else 'mapped through mode shapes' for said in how)
+        said if said.startswith(ROUTE_MARKS) else 'mapped through mode shapes' for said in how)
 
 
 def response_limits(project: Any, params: dict[str, Any]) -> list[dict]:

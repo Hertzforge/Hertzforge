@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from hertzforge.core import component_map as cm
+from hertzforge.core import frf_map as fm
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.brought_in import refuse_waiting
@@ -53,7 +54,8 @@ BANDS = Param('bands', 'Route of each band, one to a line (blank: show them, and
               'what is suggested)', 'string',
               default='', multiline=True, required_when='the map is made',
               reads='a line each, "20-60: rigid", "20-60: direct", "60-500: modal", '
-                    '"500-2000: nearest", "500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; '
+                    '"60-2000: measured", "60-2000: predicted", "500-2000: nearest", '
+                    '"500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; '
                     'a route alone is every line, and "suggested" alone every line no other band '
                     'takes. A stated band takes a level with its unit, or a '
                     'factor on a gauge\'s density, "stated 2 x 12Z+", and "and" before a level for '
@@ -70,6 +72,16 @@ CHECK = Param('check', 'Matrix of the event to check a modal band with (blank: n
               default='', options_from='objects:psd|specification')
 ALLOWED = replace(mimo.ALLOWED, label='Error a modal band may have in that check', default=0.0,
                   required_when='a matrix to check a modal band with is named')
+FRFS = Param('frfs', 'FRFs, a lab test\'s from its drives or a model\'s, to the gauges and the '
+             'component', 'enum', default='', options_from='objects:frf|article_model',
+             required_when='a band is measured or predicted')
+INVERSE = Param('inverse', 'How a band by FRFs holds a weak direction', 'enum', default='', options=(
+    Option('', 'As the conditioning asks'), Option('truncated', 'Drop it'),
+    Option('tikhonov', 'Hold it down, by a Tikhonov weight')))
+TRUNCATION = Param('truncation', 'Drop a direction under this share of the line\'s largest', 'number',
+                   default=fm.TRUNCATION, min=1e-9, max=1.0)
+WEIGHT = Param('weight', 'Tikhonov weight of a band by FRFs, a share of the line\'s largest squared',
+               'number', default=fm.WEIGHT, min=1e-15, max=1.0)
 BASIS = Param('basis', 'Basis of each stated level, one to a line', 'string', default='',
               multiline=True, required_when='a band is stated')
 KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
@@ -226,6 +238,20 @@ def _points_of(held: Component, target: str) -> tuple[list[dict[str, Any]], list
     return nodes, [left] if typed else []
 
 
+def _interface_nodes(project: Any, held: Component
+                     ) -> tuple[list[dict[str, Any]], list[str], str]:
+    """(the interface points at a node, what is said of the others, why the interface's motions cannot
+    be read from points at nodes)."""
+    if not any('node' in each for each in held.interface):
+        return [], [], ('the component has no interface point at a node, and what is read there is '
+                        'named by node: declare the interface by node')
+    nodes, left = _points_of(held, 'interface_points')
+    if not _in_meters(project, [*(held.interface if held.reference is None else ()), *nodes]):
+        return [], [], ('the geometry of the interface points has no declared length unit; declare '
+                        'it first')
+    return nodes, left, ''
+
+
 def _rigid_points(project: Any, nodes: Sequence[Mapping[str, Any]], at: Sequence[float],
                   having: Sequence[str] | None = None) -> tc.RigidGeometry:
     """The component's points at nodes as sensors on a rigid body about `at`, in three directions
@@ -236,6 +262,23 @@ def _rigid_points(project: Any, nodes: Sequence[Mapping[str, Any]], at: Sequence
                         if having is None or dof in having])]
     return tc.RigidGeometry(tuple(sensor for each in one for sensor in each.sensors),
                             one[0].reference_point, one[0].sensor_unit, one[0].length_unit)
+
+
+class _Frfs(NamedTuple):
+    """What the route through FRFs reads: them `at` the gauges and the points, None with `why`;
+    which `route` of `cm.BY_FRFS` they are; the interface points as a rigid body, for its motions,
+    with the reference point; and what is said."""
+
+    at: cm.FrfsAt | None
+    why: str = ''
+    route: str = 'measured'
+    interface: tc.RigidGeometry | None = None
+    point: list[float] | None = None
+    notes: tuple[str, ...] = ()
+
+    @property
+    def span(self) -> tuple[float, float] | None:
+        return None if self.at is None else (float(self.at.lines[0]), float(self.at.lines[-1]))
 
 
 def _in_set(shapes: Any, dofs: Sequence[str]) -> list[str]:
@@ -290,14 +333,9 @@ def _modal_layout(project: Any, params: Mapping[str, Any], channels: Sequence[st
     interface = point = None
     wanted = list(targets)
     if params['give'] == 'interface':
-        nodes, left = _points_of(held, 'interface_points') if any(
-            'node' in each for each in held.interface) else ([], [])
-        if not nodes:
-            return _Modal(None, 'the component has no interface point at a node, and the shapes are '
-                                'of nodes: declare the interface by node')
-        if not _in_meters(project, [*(held.interface if held.reference is None else ()), *nodes]):
-            return _Modal(None, 'the geometry of the interface points has no declared length unit; '
-                                'declare it first')
+        nodes, left, why = _interface_nodes(project, held)
+        if why:
+            return _Modal(None, why)
         notes += left
         wanted = [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ']
     points = _in_set(shapes, wanted)
@@ -369,6 +407,164 @@ def _modal_bands(params: Mapping[str, Any], modal: _Modal, targets: Sequence[str
         except Needs as error:
             out.append(error)
     return out
+
+
+def _whose_frfs(project: Any, name: str) -> str:
+    """Whether FRFs are a 'model''s or a 'test''s, by what they and what they were made from say; ''
+    where nothing does. A run that was simulated says nothing: a simulated lab test's label is that
+    too."""
+    from hertzforge.core.article_model import ArticleModel
+    from hertzforge.core.data import HARDWARE
+
+    held, behind = project[name], [project[each] for each in project.names_behind(name)]
+    kinds = {type(each).__name__ for each in behind}
+    if isinstance(held, ArticleModel) or marks_of(held)['predicted'] \
+            or getattr(held, 'synthesized', False):
+        return 'model'
+    if getattr(held, 'source', None) == HARDWARE:
+        return 'test'
+    return 'model' if 'ShapeSet' in kinds and 'TimeHistory' not in kinds else ''
+
+
+def _runs_behind(project: Any, name: str) -> list[str]:
+    """The records an object was estimated from, and itself."""
+    kinds = ('TimeHistory', 'Psd', 'Specification', 'Frf')
+    return sorted({name, *(each for each in project.names_behind(name)
+                           if type(project[each]).__name__ in kinds)})
+
+
+def _frf_rows(outs: Sequence[tuple[str, str]], filled: np.ndarray, wanted: Sequence[str]
+              ) -> tuple[str, dict[str, tuple[int, float]]]:
+    """(the quantity read, {each DOF wanted with an FRF from every force: its row and its sign}). A
+    transmissibility is a ratio, so any one quantity of motion gives it; the one the most of the
+    DOFs have is read, an acceleration first."""
+    motions = ('acceleration', 'velocity', 'length')
+    best: tuple[str, dict[str, tuple[int, float]]] = ('', {})
+    for quantity in motions:
+        rows = {dof: k for k, (dof, held) in enumerate(outs) if held == quantity and filled[k].all()}
+        turned = {f'{dof[:-1]}{"-" if dof[-1] == "+" else "+"}': k for dof, k in rows.items()
+                  if dof[-1:] in '+-'}
+        here = {dof: (rows[dof], 1.0) if dof in rows else (turned[dof], -1.0) for dof in wanted
+                if dof in rows or dof in turned}
+        if len(here) > len(best[1]):
+            best = quantity, here
+    return best
+
+
+def _frf_layout(project: Any, params: Mapping[str, Any], channels: Sequence[str],
+                targets: Sequence[str], typed: Sequence[str] = ()) -> _Frfs:
+    """What the route through FRFs has to work with; `typed` is which of its two names the bands
+    give it, which says whose FRFs are that do not say so themselves."""
+    from hertzforge.core.article_model import ArticleModel
+    from hertzforge.core.matrix_checks import frf_matrix
+
+    name = params['frfs']
+    if not name:
+        return _Frfs(None)
+    own, notes = _whose_frfs(project, name), []
+    # what nothing says is a test's is not called measured, unless it was typed so
+    route = {'model': 'predicted', 'test': 'measured'}.get(own) or next(iter(typed), 'predicted')
+    if not own:
+        notes.append(f'{name} does not say whether it is a lab test\'s or a model\'s: it is held as '
+                     + ('measured, as typed' if route == 'measured' else 'a model\'s; type '
+                        '"measured" where it is a lab test\'s'))
+    elif any(each != route for each in typed):
+        notes.append(f'{name} says itself that it is a {own}\'s, so the band is held as {route}')
+    held = project[name]
+    try:
+        frf = held.frf() if isinstance(held, ArticleModel) else held
+    except ValueError as error:
+        return _Frfs(None, str(error), route, notes=tuple(notes))
+    interface = point = None
+    wanted = list(targets)
+    if params['give'] == 'interface':
+        nodes, said, why = _interface_nodes(project, project[params['component']])
+        if why:
+            return _Frfs(None, why, route, notes=tuple(notes))
+        notes += said
+        wanted = [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ']
+    outs, into, matrix, filled = frf_matrix(frf)
+    sensed = _sensed(channels)
+    quantity, rows = _frf_rows(outs, filled, sensed)
+    gauges = [each for each in sensed if each in rows]
+    if not gauges:
+        return _Frfs(None, f'{name} has no FRF from every force to a gauge of {params["region"]}',
+                     route, notes=tuple(notes))
+    if lost := [each for each in channels if each not in gauges]:
+        notes.append(f'the map through FRFs is made without {first_few(lost)}, to which {name} has '
+                     'no FRF from every force')
+    _same, there = _frf_rows([each if each[1] == quantity else ('', '') for each in outs], filled,
+                             wanted)
+    points = [each for each in wanted if each in there]
+    if gone := [each for each in wanted if each not in there]:
+        notes.append(f'{first_few(gone)}: {name} has no FRF there. ' + (
+            'Take the model\'s FRFs at those nodes too' if route == 'predicted' else
+            'Gauge those points in the lab test'))
+    if not points:
+        return _Frfs(None, f'{name} has no FRF to a point asked for', route, notes=tuple(notes))
+    if params['give'] == 'interface':
+        point = [float(each) for each in project[params['component']].reference_point(project)]
+        interface = _rigid_points(project, nodes, point, points)
+        points = [each.label for each in interface.sensors]
+    at_gauges, at_points = (matrix[:, [of[each][0] for each in names]]
+                            * np.array([of[each][1] for each in names])[None, :, None]
+                            for of, names in ((rows, gauges), (there, points)))
+    f = np.asarray(frf.abscissa, dtype=float)
+    good = (f > 0.0) & np.isfinite(at_gauges).all(axis=(1, 2)) & np.isfinite(at_points).all(
+        axis=(1, 2)) & (np.abs(at_gauges).max(axis=(1, 2)) > 0.0)
+    if good.sum() < 2:
+        return _Frfs(None, f'{name} has fewer than two lines with every FRF in them', route,
+                     notes=tuple(notes))
+    whole = np.flatnonzero(good)
+    if holes := int(whole[-1] - whole[0] + 1 - whole.size):
+        notes.append(f'{count_of(holes, "line")} of {name} inside its span hold no FRFs, and the map '
+                     'is read across them')
+    return _Frfs(cm.FrfsAt(f[good], tuple(gauges), at_gauges[good], tuple(points), at_points[good],
+                           tuple(dof for dof, _quantity in into), name,
+                           tuple(_runs_behind(project, name))),
+                 '', route, interface, point, tuple(notes))
+
+
+def _by_frfs(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str], low: float, high: float
+             ) -> cm.Reached:
+    """The route through FRFs in one band."""
+    return cm.by_frfs(frfs.at, targets, low, high, interface=frfs.interface,
+                      inverse=params['inverse'], truncation=params['truncation'],
+                      weight=params['weight'])
+
+
+def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs) -> list[str]:
+    """Hold each band by FRFs to their lines, since a map is not read past them. A band that meets it
+    there and gives a number on any line goes on to where it begins; a stated one does not, since a
+    person said where it holds. What is said of each."""
+    span, said = frfs.span, []
+    if span is None:
+        return said
+    bands.sort(key=lambda each: each['low'])
+    for k, each in enumerate(bands):
+        if each['route'] not in cm.BY_FRFS:
+            continue
+        each['route'] = frfs.route
+        for end, other, at in (('low', k - 1, span[0]), ('high', k + 1, span[1])):
+            now = each[end]
+            past = now < at if end == 'low' else now is None or now > at
+            if not past:
+                continue
+            if each['high'] is not None and each['high'] <= span[0] or each['low'] >= span[1]:
+                raise Needs(f'{cm.span_said(each["low"], each["high"])}: {frfs.at.read} holds '
+                            f'{cm.span_said(*span)}, and nothing is extrapolated', 'bands', 'frfs')
+            beyond = 'under' if end == 'low' else 'over'
+            meets = 'high' if end == 'low' else 'low'
+            each[end] = at
+            if 0 <= other < len(bands) and bands[other][meets] == now \
+                    and bands[other]['route'] not in (*cm.BY_FRFS, 'stated'):
+                bands[other][meets] = at
+                said.append(f'{frfs.at.read} holds {cm.span_said(*span)}: {beyond} that the '
+                            f'{cm.ROUTES[bands[other]["route"]].lower()} band goes on')
+            else:
+                said.append(f'{frfs.at.read} holds {cm.span_said(*span)}: what a record has {beyond} '
+                            'that is left out, unless another band takes it')
+    return said
 
 
 def _why_not_placed(project: Any, held: Component, params: Mapping[str, Any],
@@ -527,14 +723,19 @@ def _suggestion_table(suggested: Sequence[cm.Proposed]) -> dict:
 
 def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[dict[str, Any]],
           elastic: cm.Elastic | None, modal: _Modal,
-          by_modal: Sequence[cm.Reached | Needs | None]) -> cm.ComponentMap:
+          by_modal: Sequence[cm.Reached | Needs | None],
+          frfs: _Frfs = _Frfs(None)) -> cm.ComponentMap:  # noqa: B008  (it does not change)
     """The map of these bands, with every target all of them reach; `by_modal` is what
     `_modal_bands` gives of them."""
     if layout.by_nearest is None and any(each['route'] == 'nearest' for each in bands):
         raise Needs(f'the nearest gauge needs where the gauges are: {layout.no_rigid}', 'geometry')
     whole = {'direct': layout.channels, 'rigid': layout.placed, 'nearest': layout.placed,
              'zone': _sensed(layout.channels),
-             'modal': list(modal.shapes.gauges) if modal.shapes else []}
+             'modal': list(modal.shapes.gauges) if modal.shapes else [],
+             **dict.fromkeys(cm.BY_FRFS, list(frfs.at.gauges) if frfs.at else [])}
+    if frfs.at is None and any(each['route'] in cm.BY_FRFS for each in bands):
+        raise Needs('a band by FRFs cannot be made: ' + (
+            frfs.why or 'name the FRFs to the gauges and to the component'), 'frfs', 'component')
     if layout.by_rigid is None and any(each['route'] == 'rigid' for each in bands):
         raise Needs(f'a rigid band needs where the gauges are: {layout.no_rigid}', 'geometry')
     if modal.shapes is None and any(each['route'] == 'modal' for each in bands):
@@ -543,6 +744,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         if isinstance(one, Needs):
             raise one
     reached = [cm.stated(each['stated'], layout.targets) if each['route'] == 'stated' else
+               each.get('reached') or _by_frfs(params, frfs, layout.targets, each['low'], each['high'])
+               if each['route'] in cm.BY_FRFS else
                {'direct': layout.by_direct, 'rigid': layout.by_rigid, 'modal': one,
                 'nearest': layout.by_nearest, 'zone': layout.by_zone}[each['route']]
                for each, one in zip(bands, by_modal, strict=True)]
@@ -554,7 +757,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     read: set[str] = set()
     for each, one in zip(bands, reached, strict=True):
         read |= {term['channel'] for term in each['stated'] if 'channel' in term}
-        if each['route'] in ('rigid', 'modal'):
+        if each['route'] in ('rigid', 'modal', *cm.BY_FRFS):
             read |= set(whole[each['route']])
         elif each['route'] != 'stated':
             read |= {whole[each['route']][k] for k in np.flatnonzero(one.matrix[kept].any(axis=0))}
@@ -565,7 +768,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     inputs = [each for each in layout.channels if each in read]
     who = _who_chose(params, ('component', 'region', 'geometry', 'give', 'bands', 'first_mode',
                               'shapes', 'shapes_of', 'rule', 'nearest', 'factor', 'regularize',
-                              'check', 'allowed_db', 'basis'))
+                              'check', 'allowed_db', 'frfs', 'inverse', 'truncation', 'weight',
+                              'basis'))
     held = []
     for each, one in zip(bands, reached, strict=True):
         # one suggested is the package's choice, whoever asked for the suggestion
@@ -574,34 +778,53 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
                 'conditions': one.conditions}
         if each['route'] != 'stated':
             of = whole[each['route']]
-            matrix = np.zeros((len(kept), len(inputs)))
+            matrix = np.zeros((*one.matrix.shape[:-2], len(kept), len(inputs)), one.matrix.dtype)
             for column, name in enumerate(of):
                 if name in inputs:
-                    matrix[:, inputs.index(name)] = one.matrix[kept, column]
+                    matrix[..., inputs.index(name)] = one.matrix[..., kept, column]
             band['matrix'] = matrix
+            for what, array in one.beside.items():
+                band[what] = array if what == 'lines' else _at_inputs(array, of, inputs)
         held.append(band)
     used = {each['route'] for each in bands}
     checking = 'modal' in used or any('reached' in each for each in bands)
-    roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if checking else ()))
+    roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if checking else ()),
+             *(('frfs',) if used & set(cm.BY_FRFS) else ()))
     return cm.ComponentMap(
         'interface' if params['give'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
         made_from=[{'as': role, 'name': params[role], 'sha256': content_hash(project[params[role]])}
                    for role in roles if params[role]],
-        reference_point=(layout.point or modal.point)
+        reference_point=(layout.point or modal.point or frfs.point)
         if 'rigid' in used or params['give'] == 'interface' else None,
         left_out=left, elastic=elastic, chosen=who,
         made_with={key: value for key, value in params.items() if key not in ('name', 'keep')})
 
 
+def _at_inputs(array: np.ndarray, of: Sequence[str], inputs: Sequence[str]) -> np.ndarray:
+    """What a band holds of the gauges `of`, lines by them, at the map's inputs, zero at one it does
+    not read."""
+    out = np.zeros((len(array), len(inputs), *array.shape[2:]), array.dtype)
+    out[:, [inputs.index(each) for each in of]] = array
+    return out
+
+
 # ---- how it is shown ----------------------------------------------------------------------------
 
 
-def _route_table(layout: _Layout, elastic: cm.Elastic | None, by_modal: Sequence[cm.Route]) -> dict:
+def _frf_rows_shown(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str]
+                    ) -> list[cm.Route]:
+    """The two routes through FRFs, over all the lines of those named."""
+    one = None if frfs.at is None else _by_frfs(params, frfs, targets, *frfs.span)
+    return cm.frf_routes(frfs.route, one, frfs.why, targets, frfs.span)
+
+
+def _route_table(layout: _Layout, elastic: cm.Elastic | None, by_modal: Sequence[cm.Route],
+                 by_frf: Sequence[cm.Route] = ()) -> dict:
     """The routes there are for these gauges, before one is chosen."""
     rows = []
     for each in cm.routes(layout.targets, layout.by_direct, layout.by_rigid, layout.no_rigid,
-                          elastic, by_modal, {'nearest': layout.by_nearest,
+                          elastic, by_modal, by_frf, {'nearest': layout.by_nearest,
                                               'zone': layout.by_zone}):
         runs = ('Yes' if not each.why else f'In part: {each.why}') if each.runs else \
             f'No: {each.why}'
@@ -618,11 +841,15 @@ def _band_table(made: cm.ComponentMap) -> dict:
                          'direct': 'The gauge itself'}.get(each['route'], each['basis'])
         if each['route'] == 'modal':
             rests = '; '.join([*([past] if past else ()), cm.modal_error(each['conditions'])])
+        if each['route'] in cm.BY_FRFS:
+            rests = '; '.join([*([past] if past else ()), cm.frf_error(each['conditions']),
+                               cm.FORCES_ALONE])
         if each['route'] in cm.LEVEL_ALONE:
             rests = cm.alone_said(each['route'], each['conditions'])
         if each['why']:
             rests = f'{rests}. Suggested: {each["why"]}'
-        rests = rests[0].upper() + rests[1:] if past or each['route'] == 'modal' else rests
+        rests = rests[0].upper() + rests[1:] if past or each['route'] in (
+            'modal', *cm.BY_FRFS) else rests
         span = cm.span_said(each['low'], each['high'])
         rows.append([span[0].upper() + span[1:], cm.ROUTES[each['route']],
                      ' and '.join(map(cm.term_said, each['stated'])), rests])
@@ -641,7 +868,7 @@ def _map_rows(made: cm.ComponentMap) -> list[dict]:
         v.row('First elastic mode', 'Not known' if made.elastic is None else
               made.elastic.describe(), None, 'info' if made.elastic else 'warn'),
         *(v.row(f'Left out: {target}', why, None, 'warn') for target, why in made.left_out.items()),
-        *(v.row('Stretched' if each['route'] == 'modal' else
+        *(v.row('Stretched' if each['route'] in ('modal', *cm.BY_FRFS) else
                 'Past the band suggested' if made.elastic else 'Not judged',
                 f'{cm.span_said(each["low"], each["high"])}: {said}', None, 'warn')
           for each in made.bands if (said := made.past(each)))]
@@ -666,6 +893,14 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         # asked for
         modal = _modal_layout(project, params, layout.channels, layout.targets,
                               typed or bool(asked) or not bands and bool(params['allowed_db']))
+        by_name = [each['route'] for each in bands if each['route'] in cm.BY_FRFS]
+        frfs = _frf_layout(project, params, layout.channels, layout.targets, by_name)
+        try:
+            held_to, off = _to_the_lines(bands, frfs), []
+        except Needs as error:
+            if params['keep']:
+                raise
+            held_to, off = [], [error]
         suggested = _suggested(params, layout, modal, elastic, _gaps(
             asked if typed_bands else [{'low': 0.0, 'high': None}], bands))
         if asked:
@@ -674,13 +909,14 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                 'why': each.why, 'reached': each.reached} for each in suggested)],
                 key=lambda each: each['low'])
         by_modal = _modal_bands(params, modal, layout.targets, bands)
-        unmade = [one for one in by_modal if isinstance(one, Needs)]
+        unmade = [*off, *(one for one in by_modal if isinstance(one, Needs))]
         table = _route_table(layout, elastic, cm.modal_routes(
             modal.shapes, modal.why, [
                 ((each['low'], each['high']), str(one) if isinstance(one, Needs) else one)
                 for each, one in zip(bands, by_modal, strict=True) if one is not None],
-            layout.targets))
-        notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ())]
+            layout.targets), _frf_rows_shown(params, frfs, layout.targets))
+        notes = [*notes, *layout.notes, *(modal.notes if typed or asked or not bands else ()),
+                 *frfs.notes, *held_to]
         if not bands:
             if params['keep']:
                 raise Needs('say which route reaches each band, such as "rigid" for every line or '
@@ -691,7 +927,7 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         if unmade and not params['keep']:
             # shown, so that the form says what to change before the map is asked for
             return [table, v.reading('Not made yet', v.notes([*map(str, unmade), *notes], 'warn'))]
-        made = _made(project, params, layout, bands, elastic, modal, by_modal)
+        made = _made(project, params, layout, bands, elastic, modal, by_modal, frfs)
         name = text(params['name']).strip() or f'{params["component"]} from {params["region"]}'
     rows = [*v.notes(notes, 'warn')]
     if params['keep']:
@@ -797,7 +1033,8 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
         cm.span_said(each['low'], each['high']): {
             'route': each['route'], **({'stated': [cm.term_said(x) for x in each['stated']],
                                         'basis': each['basis']} if each['route'] == 'stated' else {}),
-            **({'conditions': each['conditions']} if each['route'] in ('modal', *cm.LEVEL_ALONE)
+            **({'conditions': each['conditions']} if each['route'] in (
+                'modal', *cm.BY_FRFS, *cm.LEVEL_ALONE)
                else {}),
             **({'suggested': each['why']} if each['why'] else {}),
             **({'past_the_band_suggested': held.past(each, top)} if held.past(each, top) else {})}
@@ -886,8 +1123,8 @@ OPERATIONS = all_whole((
         summary='How a component\'s motions are reached from the gauges of a region, a route for '
                 'each band: a gauge that is there (direct), the gauges and the interface moving as '
                 'one rigid body (rigid), the gauges fitted with the structure\'s mode shapes, a '
-                'model\'s or a test\'s (modal), the nearest gauge as it is (nearest), the highest '
-                'level of the gauges with no coherence between targets (zone), or a level or '
+                'model\'s or a test\'s (modal), the FRFs of a lab test from its drives (measured) or '
+                'of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or '
                 'factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of '
                 'the whole span with the reason for each band; type "suggested" to use it, alone or '
                 'beside bands of your own, which it never changes. The rigid body '
@@ -899,14 +1136,15 @@ OPERATIONS = all_whole((
                 'the event to check it by leaving each point of gauges out. It is a prediction '
                 'either way.',
         params=(NAME, COMPONENT, REGION, GEOMETRY, TARGET, BANDS, FIRST_MODE, SHAPES, SHAPES_OF, RULE,
-                mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, BASIS, KEEP),
+                mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, FRFS, INVERSE, TRUNCATION,
+                WEIGHT, BASIS, KEEP),
         outputs=('table', 'reading'), run=make_component_map, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(
         id=APPLY, title='Map to Component', workspace='specify',
         summary='Measured matrices taken from the gauges to the component by a map made before, one '
                 'for each matrix named. Do this before the reference is derived. What a rigid body, '
-                'mode shapes or a stated level reached is a prediction and is marked so, with the route of each '
+                'mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each '
                 'band; what a gauge at the target gave is that gauge\'s own.',
         params=(mimo.FIELD, mimo.MAPPED_WITH, MAP, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=map_to_component, previews=True,

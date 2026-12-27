@@ -1972,7 +1972,8 @@ def load_region(group: h5py.Group) -> Region:
 
 def save_component_map(made: ComponentMap, group: h5py.Group) -> None:
     """Write a `ComponentMap` into `group`: what it says as one JSON text, and
-    each band's matrix as a numeric dataset under the name the text gives it."""
+    each band's matrix, with what it holds beside it, as a numeric dataset
+    under the name the text gives it."""
     save_plain(made, group)
     for name, matrix in made.arrays().items():
         _write_array(group, name, matrix)
@@ -1980,10 +1981,10 @@ def save_component_map(made: ComponentMap, group: h5py.Group) -> None:
 
 def load_component_map(group: h5py.Group) -> ComponentMap:
     """Read a `ComponentMap` written by `save_component_map`."""
-    from ..core.component_map import ComponentMap
+    from ..core.component_map import ARRAYS, ComponentMap
 
     held = _json_in(group, 'held')
-    arrays = {name: _read_array(group[name]) for name in group if name.startswith('matrix_')}
+    arrays = {name: _read_array(group[name]) for name in group if name.startswith(ARRAYS)}
     return _with_brought(ComponentMap.from_dict(held, arrays), group)
 
 

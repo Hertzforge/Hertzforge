@@ -64,6 +64,8 @@ VOIDS = {
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
+    'rests_on_frf_map': 'record bands route frfs',
+    'frf_map_stretched': 'record bands route frfs',
     'axis_way': 'record bands axis way points',
     'rotations_left_out': 'record measured bands by_band',
     'axes_run_apart': 'record measured bands by_band',
@@ -252,6 +254,9 @@ STEPS = {
         'test_a_screen_finds_it[trend--]',
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
+    ),
+    'test_specify_frf_map': (
+        'test_with_fewer_gauges_than_forces_the_map_is_made_and_says_what_it_is_stretched_by',
     ),
     'test_specify_map_check': (
         'test_what_a_check_found_goes_with_the_map_and_stops_nothing',

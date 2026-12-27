@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import copy
 import os
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -42,9 +41,11 @@ from hertzforge.core.environment import (
     INHERITED,
     PREDICTED,
     REACHED,
+    ROUTE_MARKS,
     content_hash,
     how_mapped,
     marks_of,
+    routes_said,
     stated_label,
 )
 from hertzforge.core.event_lineage import current_matrices, events_of, field_events_of
@@ -1102,7 +1103,7 @@ def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMa
 def _mapping_said(obj: Any) -> str:
     """How an object was mapped: through mode shapes, or by the routes of a map to a component."""
     how = how_mapped(obj)
-    return how if how.startswith(REACHED) else 'mapped through mode shapes'
+    return how if how.startswith(ROUTE_MARKS) else 'mapped through mode shapes'
 
 
 def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
@@ -2448,7 +2449,7 @@ def _no_check_of_a_rigid_map(project: Any, names: Sequence[str], rigid: Mapping[
     body, so no misfit there says anything of the structure. Where nothing else was fitted it is no
     check, and where something was, the words say which band they are silent on."""
     said = [each.partition(f'{REACHED}{REACHED_WORDS["rigid"]} ')[2] for name in names
-            for each in re.split(f', (?={REACHED})', how_mapped(project[name]))
+            for each in routes_said(how_mapped(project[name]))
             if each.startswith(f'{REACHED}{REACHED_WORDS["rigid"]}')]
     if not said or rigid['times_limit'] is None:
         return dict(rigid)

@@ -85,6 +85,10 @@ EXPANDED = 'expanded through '
 #: (`core.component_map`): the route that reached the band
 REACHED = 'reached by '
 
+#: how each route's words begin: most were reached by something, a map of FRFs carries the motion
+#: through it, and a lab test's own gauges stand in for the field's
+ROUTE_MARKS = (REACHED, 'carried through ', 'lab gauges standing in')
+
 #: what `Environment.source_states` says of a source
 UNCHANGED, CHANGED, MISSING = 'unchanged', 'changed', 'missing'
 
@@ -228,7 +232,7 @@ def _mapped_heads(obj: Any) -> list[str]:
     said = [str(each).removeprefix(f'{PREDICTED}: ')
             for each in ([comment] if isinstance(comment, str) else comment)
             if str(each).startswith(f'{PREDICTED}: ')]
-    return [each.partition(': ')[0] for each in said if each.startswith((EXPANDED, REACHED))]
+    return [each.partition(': ')[0] for each in said if each.startswith((EXPANDED, *ROUTE_MARKS))]
 
 
 def how_mapped(*objects: Any) -> str:
@@ -238,9 +242,14 @@ def how_mapped(*objects: Any) -> str:
     said: list[str] = []
     for obj in objects:
         for head in _mapped_heads(obj):
-            for each in re.split(f', (?={REACHED})', head):
-                said.append(each if each.startswith(REACHED) else f'{EXPANDED}mode shapes')
+            for each in routes_said(head):
+                said.append(each if each.startswith(ROUTE_MARKS) else f'{EXPANDED}mode shapes')
     return ', '.join(dict.fromkeys(said))
+
+
+def routes_said(how: str) -> list[str]:
+    """The words of each route in what `how_mapped` or a mark says, one to a band."""
+    return re.split(f', (?={"|".join(ROUTE_MARKS)})', how)
 
 
 def _chosen(by: Any, values: Iterable[str]) -> dict[str, dict[str, Any]]:

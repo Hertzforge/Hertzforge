@@ -50,7 +50,8 @@ IDLE = {
         'coherence': 0.5, 'phase_deg': 30.0}),
     'make_component_map': ({'bands': 'rigid'}, {
         'basis': 'Judged', 'shapes_of': 'test', 'rule': 'factor', 'nearest': 4, 'factor': 2.0,
-        'regularize': 0.01, 'check': 'Table', 'allowed_db': 3.0}),
+        'regularize': 0.01, 'check': 'Table', 'allowed_db': 3.0, 'inverse': 'truncated',
+        'truncation': 0.02, 'weight': 0.01}),
     'expand_field': ({}, {'factor': 2.0, 'zone_record': 2}),
     'choose_gauges_and_controls': ({}, {'factor': 2.0}),
     'preview_lab_test': ({'method': 'pseudo_inverse'}, {'weight': 0.5, 'iterations': 7}),
