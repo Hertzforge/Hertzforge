@@ -58,9 +58,10 @@ def at_words(when: float) -> str:
 
 
 def write_copy(project: Any, path: str) -> None:
-    """The project written to `path` with nothing of it changed."""
-    with project.journal_as(None):                     # it is no act of whoever works on it
-        project.save_copy(path)
+    """The project written to `path` with nothing of it changed, and no line of its journal."""
+    # not inside `journal_as`, which is the project's and not this thread's: an operation on another
+    # thread would write no line either, and be taken for one that changed nothing
+    project.save_copy(path)
 
 
 def _lock_of(ident: str) -> str:

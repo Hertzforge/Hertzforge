@@ -9,7 +9,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from websockets.asyncio.client import connect
@@ -177,6 +179,32 @@ def test_a_recovery_copy_is_no_line_of_the_projects_script(tmp_path):
     before = list(project.journal)
     write_copy(project, str(tmp_path / 'a.recovery.hforge'))
     assert project.journal == before and project.file is None
+
+
+def test_a_step_taken_while_the_copy_is_written_keeps_its_line(tmp_path, monkeypatch):
+    """The copy is held inside its write while another thread runs a verb. The service decides by
+    the journal whether an operation changed the project, so a line lost is work not kept."""
+    project = Project('Held')
+    project.new_environment('Life')
+    before = list(project.journal)
+    writing, go_on = threading.Event(), threading.Event()
+    write = Project._write
+
+    def held(self, *args, **kwargs):
+        writing.set()
+        assert go_on.wait(30)
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Project, '_write', held)
+    with ThreadPoolExecutor(1) as pool:
+        copy = pool.submit(recovery.write_copy, project, str(tmp_path / 'a.recovery.hforge'))
+        try:
+            assert writing.wait(30)
+            project.new_environment('Cruise')
+        finally:
+            go_on.set()
+        copy.result()
+    assert project.journal == [*before, "project.new_environment('Cruise')"]
 
 
 def test_a_restored_copy_is_not_saved_over_what_another_window_saved(places, tmp_path):
