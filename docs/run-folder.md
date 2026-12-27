@@ -60,8 +60,8 @@ hexadecimal digits),
 `run_id` (the service's own id, which repeats after a restart), `title`,
 `operator`, `article`, `notes`, `specification` (`document`, `clause`, when
 given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
-`sim` for a simulated run (the plant's `model`, its `parameters` and its
-`seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
+`sim` for a simulated run (the structure's `model`, its `parameters` and its
+`seed`; for a structure given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
 `serial`, and on a LAN-XI station `firmware`, `clock`, for several LAN-XI modules `sync` (the `mode`, the `master`'s address, the `domain` and the `switch` they were told to keep time by), and on a hardware station `calibration`: its status, the record it ran under and
 the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A or LAN-XI module,
@@ -594,7 +594,7 @@ times, its law calls' times and build fields normalized;
 
 ## What a MIMO Shock Run Saves
 
-From arm: `run.json` (with the simulator's plant by name in `sim.plant`),
+From arm: `run.json` (with the simulator's structure by name in `sim.plant`),
 `table.json`, `setup.json` (the configuration as accepted; resolved, the
 control channels with their units and each control's reference peak and rms
 at full level, the drives with their ceilings and aborts, the limit channels,
@@ -657,7 +657,7 @@ writes it.
 
 The golden folder is written by `cargo test -p sds-control --test
 mimo_shock_golden_run` from a short SRS run on the simulator's linear 4 by 4
-plant on records of 64 samples, with fixed seeds, its wall times, build fields
+structure on records of 64 samples, with fixed seeds, its wall times, build fields
 and each law call's measured duration normalized, and each shot of its streams
 cut to its first 80 frames (`cut_from_frames`, on the stream and on each shot);
 `scripts/make_golden_runs.sh` rewrites it.
@@ -907,7 +907,7 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`) |
 | `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
-| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
+| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the structure's gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
 | `results/control_psd` | Each control channel's spectrum as that loop measured it (`values`), the loop's own composite of them (`loop_composite`), and the control estimate (`composite`), the composite averaged over loops that the control law and the envelope act on (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |
@@ -961,7 +961,7 @@ guards; a law file is named by its SHA-256, its bytes are not copied) and
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), the identification's burst included |
 | `streams/drives` | The drive as the device accepted it, in volts, and the reference output's when there is one (`kind` `drives`) |
 | `results/reference` | The profile and its alarm and abort bands at 0 dB, peak, on the run's band: its breakpoints and points between them (`kind` `envelope`) |
-| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the band the gate judges, the response taken the lag it measured later: the H1 estimate (cross spectrum over drive autospectrum), whose magnitude is the plant gain the feedforward starts from (`kind` `frf`) |
+| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the band the gate judges, the response taken the lag it measured later: the H1 estimate (cross spectrum over drive autospectrum), whose magnitude is the structure's gain the feedforward starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
 | `results/channel_levels` | Each input's tracked level, peak, and phase against the drive, with the tone's frequency, the scheduled level, the direction (+1 rising, -1 falling, 0 standing), the pass (the one-way sweep, counted from 0, which changes when the sweep turns or the level changes), and the control point's target, measured value and drive, as the run went (`kind` `sine_levels`, about twenty points a second, records of 64) |
 | `results/control_trace` | Every call of the control law: time from engage, frequency, target, measured, the drive in force, the law's output, the drive the core took, the prediction, why the core held, a miss, a cap, the call's time and the law's declared values (`kind` `sine_control`, records of 64 calls) |
@@ -1136,7 +1136,7 @@ channels of the table, so the reference, the coherence and the controlled spectr
 as arrays, and the conversion says so.
 
 The golden folder is written by `cargo test -p sds-control --test
-mimo_random_golden_run` from a short run on the simulator's 4 by 4 plant, with fixed
+mimo_random_golden_run` from a short run on the simulator's 4 by 4 structure, with fixed
 seeds, its wall times, build fields and each loop's measured durations normalized, and
 its streams cut to their first 128 frames (`cut_from_frames`);
 `scripts/make_golden_runs.sh` rewrites it.
