@@ -106,6 +106,7 @@ TAKES: dict[str, dict[str, Taken]] = {
                               'no filter was asked for')},
     'project.derive_reference_matrix': {'events': _ONE_EVENT},
     'project.derive_limit_rebuild': _LIMIT,
+    'project.response_limits': _LIMIT,
     'project.derive_table_reference': {
         **_OF_THE_LEVELS, 'events': _ONE_EVENT,
         **dict.fromkeys(('exponent', 'service_seconds', 'test_seconds', 'margin_db', 'lift_cap'),

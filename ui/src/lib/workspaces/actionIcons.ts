@@ -430,6 +430,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	// specify, several shakers (ops_specify_mimo)
 	'project.derive_reference_matrix': 'specification',
 	'project.derive_limit_rebuild': 'field_limit',
+	'project.response_limits': 'field_limit',
 	'project.reference_from_levels': 'specification',
 	'project.derive_table_reference': 'coordinate_systems',
 	'project.expand_field': 'expand',

@@ -507,6 +507,7 @@ OPERATIONS: dict[str, int | None] = {
     # specify, several shakers (ops_specify_mimo): the look-only ones at the lowest level
     'project.derive_reference_matrix': PLAN,
     'project.derive_limit_rebuild': PLAN,
+    'project.response_limits': PLAN,
     'project.reference_from_levels': PLAN,
     'project.derive_table_reference': PLAN,
     'project.expand_field': PLAN,

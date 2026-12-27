@@ -390,6 +390,7 @@ Take one limit from several records.
 | Life Damage and Response | The fatigue damage and extreme response of each event and of the whole life |
 | Derive Reference Matrix | A reference for several shakers by a published outline |
 | Rebuild Matrix at a Limit (This Project's Own Proposal) | A statistical limit of the levels with the averaged coherence and phase put back |
+| Response Limits | A ceiling at a point whose response a test must not pass, or a level it is only watched against, from the records at that point. No test module reads them. See [A Component's Own Environment](#a-components-own-environment) |
 | Reference from Levels | A matrix where only levels are known, with no cross terms, those of independent drives, those of the least drive power that gives the levels, those of the buzz test, or one coherence and phase entered |
 
 A limit is over records of one quantity at one point and direction. **Combine Sources** reads the
@@ -1521,9 +1522,15 @@ environment has:
 |---|---|
 | The interface's motions | Reference in Table Coordinates, each motion specified, limited or free. A map that gives the interface's motions is taken as it is, rotations with them, about the map's own reference point: leave the geometry and the reference point blank. Three motions or one can be given, and the others are free. A map that gives interface points goes through the rigid fit, which says how much of their motion is rigid |
 | Points on the component, as controls | Derive Reference Matrix, or Rebuild Matrix at a Limit, on the records at the response points |
+| Points whose response is held or watched | Response Limits. A ceiling and a watched level are the same limit of the records, held differently |
 
 Derive Reference Matrix reads translations alone. Given an interface's motions it says so, and that
 Reference in Table Coordinates takes the rotations.
+
+Response Limits makes an object of its own, with an autospectrum for each point, and its step is part of the
+derivation that is issued. It says whose data the levels are of. No test module holds a ceiling yet, so it
+is reported after the run: name the object as the profile of a limit channel in the report's test
+requirement.
 
 What is open on a record in the system's derivation shows in the component's as it does in any derivation
 that reads another's product.

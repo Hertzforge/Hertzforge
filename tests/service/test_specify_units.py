@@ -129,8 +129,8 @@ NO_UNIT = {
     'candidates', 'before', 'accept_motions', 'why',
     # whose acceptance it is, by name
     'accepted_by',
-    # an object, by its name
-    'specification'}
+    # an object or a line of them, and channels, by their names
+    'specification', 'shapes', 'limited', 'watched'}
 #: what a label writes where its text holds its own units
 WRITTEN = re.compile(r'\b(Hz|dB|s|seconds|degrees|octaves?|samples)\b|coherence')
 

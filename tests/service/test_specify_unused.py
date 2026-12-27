@@ -40,6 +40,8 @@ IDLE = {
     'derive_reference_matrix': ({'more': ''}, {'events': 'Cruise'}),
     'derive_limit_rebuild': ({'statistic': 'envelope'},
                              {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8}),
+    'response_limits': ({'statistic': 'envelope'},
+                        {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8}),
     'derive_table_reference': ({}, {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8,
                                     'events': 'Cruise'}),
     'reference_from_levels': ({'cross': 'none'}, {

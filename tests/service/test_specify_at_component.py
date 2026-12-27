@@ -1,5 +1,5 @@
 """What a specification is written at, once the records are at the component: the motions of its
-interface in table coordinates, and the controls on it.
+interface in table coordinates, the controls on it, and the points whose response is held or watched.
 Every matrix here is simulated."""
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import pytest
 from hertzforge import Psd
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core.data import HARDWARE, SIM
+from hertzforge.core.environment import how_mapped
+from hertzforge.core.limit_prediction import _record_at
 from hertzforge.core.modal_response import modal_response_density
 from hertzforge.core.transform import matrix_at
 
@@ -236,6 +238,43 @@ def test_the_limit_at_the_component_is_the_one_its_true_motions_give(flown):
         apart = 10.0 * np.log10(got / want.autospectra[lines])
         # the levels of the rebuild at each point, line by line
         assert np.sqrt(np.mean(apart ** 2)) < 0.5 and np.abs(apart).max() < 3.0
+
+
+def test_a_ceiling_and_a_watched_level_are_the_limit_of_the_records_at_the_point(flown):
+    p, truth = copy.deepcopy(flown)
+    name, sources = of_event(p, 'Climb')
+    whole = limit_at(p, 'Climb')
+    asked = {'source': sources[0], 'more': '\n'.join(sources[1:]), 'limited': '6Y+',
+             'watched': '23Z+', 'derivation': name}
+    answer = ask(p, 'response_limits', **asked)
+    assert answer.kind == 'ok', answer.said
+    step = p[name].steps[-1]
+    made = p[step['produced'][0]['name']]
+    assert list(made.response_dof) == ['6Y+', '23Z+'] and made.source == SIM
+    for k, dof in enumerate(('6Y', '23Z')):
+        np.testing.assert_allclose(np.real(made.ordinate[k]), np.real(at(whole, dof)), rtol=1e-9)
+    want = true_limit(truth, 'Climb', statistic='tolerance', coverage=0.95, confidence=0.5)
+    k = RESPONSES.index('6Y+')
+    assert np.abs(10 * np.log10(np.real(made.ordinate[0]) / G ** 2 / want.autospectra[
+        np.isin(FIELD_F, made.abscissa), k])).max() < 3.0
+    # marked as the system's data through the map, and as nothing a test module holds
+    assert how_mapped(made).startswith('reached by')
+    said = next(each['response_limits'] for each in step['quality'] if 'response_limits' in each)
+    assert (said['6Y+']['held'], said['23Z+']['held']) == ('Ceiling', 'Watched')
+    assert "the system's records, reached by" in said['6Y+']['whose']
+    assert 'reported after the run' in answer.said and 'reported after the run' in step['note']
+    # and a limit channel of the report's test requirement finds its level there by the point
+    assert [_record_at(made, dof, 'acceleration') for dof in ('6Y+', '23Z+')] == [0, 1]
+
+
+def test_response_limits_refuse_only_what_has_no_number(flown):
+    p, _truth = copy.deepcopy(flown)
+    name, sources = of_event(p, 'Climb')
+    for given, words in (({}, 'name the points'), ({'limited': '9Z+'}, 'do not have 9Z+'),
+                         ({'limited': '6Y+', 'watched': '6Y+'}, 'named twice')):
+        said = ask(p, 'response_limits', source=sources[0], more='\n'.join(sources[1:]),
+                   derivation=name, **given)
+        assert said.kind == 'refused' and words in said.said
 
 
 @pytest.mark.parametrize('operation, given', [

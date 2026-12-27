@@ -474,6 +474,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                          'service_seconds': 600.0, 'test_seconds': 60.0,
                                          'margin_db': 3.0, **RECORD}),
     'derive_limit_rebuild': ('mimo', {'source': 'Run 1', 'more': 'Run 2', **RECORD}),
+    'response_limits': ('mimo', {'source': 'Run 1', 'more': 'Run 2', 'limited': '3Z+', **RECORD}),
     'reference_from_levels': ('mimo', {'source': 'Levels', 'cross': 'independent_drives',
                                        'frfs': 'Lab FRFs', **RECORD}),
     'derive_table_reference': ('table', {

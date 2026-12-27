@@ -192,6 +192,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'notch_sine': 'Notch Sine', 'sweep_sine': 'Set Sweep',
     # specify, several shakers (ops_specify_mimo)
     'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
+    'response_limits': 'Response Limits',
     'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
     'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Gauges',
     'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',

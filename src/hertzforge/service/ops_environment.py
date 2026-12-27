@@ -1339,7 +1339,9 @@ for _stage, _ops in {
 # several shakers (ops_specify_mimo): a matrix is of the sources, not of the kind of event
 STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENSITY),
                                 Offered('project.derive_limit_rebuild', _DENSITY),
-                                Offered('project.reference_from_levels', _DENSITY))
+                                Offered('project.reference_from_levels', _DENSITY),
+                                # beside the reference: a ceiling at a point, or a level to watch
+                                Offered('project.response_limits', _DENSITY))
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
 STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),

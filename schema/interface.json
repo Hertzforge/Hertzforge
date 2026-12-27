@@ -11414,6 +11414,28 @@
         "min_level": null
       },
       {
+        "id": "project.response_limits",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "combine_events",
+          "limited",
+          "watched",
+          "quantity",
+          "adders",
+          "low",
+          "high",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.compare_revisions",
         "workspace": "specify",
         "params": [
@@ -13353,6 +13375,13 @@
             },
             {
               "id": "project.reference_from_levels",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
+              "id": "project.response_limits",
               "kinds": [
                 "random",
                 "random_and_tones"
@@ -20261,6 +20290,177 @@
               "default": ""
             }
           ]
+        },
+        {
+          "id": "project.response_limits",
+          "title": "Response Limits",
+          "summary": "A ceiling at a point whose response a test must not pass, or a level a point is only watched against, from the records at that point by the limit statistics a reference has. For a component they are the system's records as its map took them there, and say so. No test module reads these levels: a ceiling is not held in the test, and is reported after the run, as a watched level is. Name this object as the profile of a limit channel in the report's test requirement.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Cross-spectral matrix",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd",
+              "required_when": "no events are combined"
+            },
+            {
+              "name": "more",
+              "label": "With",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "combine_events",
+              "label": "Combine these events of the environment (one to a line; blank: only the matrices named)",
+              "type": "string",
+              "default": "",
+              "suggest": "project.suggest_events",
+              "multiline": true
+            },
+            {
+              "name": "limited",
+              "label": "Points with a ceiling (DOFs, one to a line)",
+              "type": "string",
+              "default": "",
+              "required_when": "no point is watched",
+              "multiline": true
+            },
+            {
+              "name": "watched",
+              "label": "Points only watched (DOFs, one to a line)",
+              "type": "string",
+              "default": "",
+              "required_when": "no point has a ceiling",
+              "multiline": true
+            },
+            {
+              "name": "quantity",
+              "label": "Quantity",
+              "type": "enum",
+              "default": "acceleration",
+              "options": [
+                {
+                  "value": "acceleration",
+                  "label": "Acceleration"
+                },
+                {
+                  "value": "velocity",
+                  "label": "Velocity"
+                },
+                {
+                  "value": "displacement",
+                  "label": "Displacement"
+                },
+                {
+                  "value": "force",
+                  "label": "Force"
+                }
+              ]
+            },
+            {
+              "name": "adders",
+              "label": "Uncertainty, one per matrix [dB] (blank: the event's)",
+              "type": "string",
+              "default": "",
+              "reads": "a bare number is in dB; or type it, \"3 dB, 2 dB\""
+            },
+            {
+              "name": "low",
+              "label": "From (0: the lowest stated at Screen, else the first line)",
+              "type": "number",
+              "unit": "Hz",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays"
+            },
+            {
+              "name": "high",
+              "label": "To (0: the last line)",
+              "type": "number",
+              "unit": "Hz",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays"
+            },
+            {
+              "name": "statistic",
+              "label": "Limit",
+              "type": "enum",
+              "default": "tolerance",
+              "options": [
+                {
+                  "value": "tolerance",
+                  "label": "Tolerance limit"
+                },
+                {
+                  "value": "distribution_free",
+                  "label": "Distribution-free"
+                },
+                {
+                  "value": "mean_k",
+                  "label": "Mean plus k sigma"
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope"
+                }
+              ]
+            },
+            {
+              "name": "coverage",
+              "label": "Coverage",
+              "type": "number",
+              "default": 0.95,
+              "min": 0.5,
+              "max": 0.999,
+              "step": 0.01,
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+            },
+            {
+              "name": "confidence",
+              "label": "Confidence",
+              "type": "number",
+              "default": 0.5,
+              "min": 0.5,
+              "max": 0.999,
+              "step": 0.05,
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95"
+            },
+            {
+              "name": "k",
+              "label": "k",
+              "type": "number",
+              "default": 2.0,
+              "min": 0.0,
+              "max": 20.0,
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
+            },
+            {
+              "name": "sigma_db",
+              "label": "Std. dev. stated (0: from the records)",
+              "type": "number",
+              "unit": "dB",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "required_when": "a tolerance limit rests on one record"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
         },
         {
           "id": "project.compare_revisions",

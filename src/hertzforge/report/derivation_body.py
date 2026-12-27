@@ -59,6 +59,8 @@ _WORDS = {
     'at_rest': ('Ends at rest', ''), 'bands_judged': ('Bands judged', 'Hz'),
     'durations': ('Durations of the shocks', ''), 'mean': ('On average', ''), 'most': ('At most', ''),
     'overshoot_db': ('Over the limit', 'dB'), 'limit_channels': ('Limit channels', ''),
+    'response_limits': ('Response limits and watched points', ''), 'held': ('Held as', ''),
+    'whose': ('Whose data', ''),
     'annex_e': ('Annex E', ''), 'rms': ('Rms', ''),
     'dropped_level_db': ('Level of the frames left out over that of the others', 'dB'),
     'earlier_db': ('Compressed before by', 'dB'), 'decibels': ('Size', 'dB'),

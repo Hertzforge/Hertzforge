@@ -81,6 +81,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.derive_reference_matrix` (level 1; for random, random_and_tones)
 - `project.derive_limit_rebuild` (level 1; for random, random_and_tones)
 - `project.reference_from_levels` (level 1; for random, random_and_tones)
+- `project.response_limits` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 5, Shape (`shape`)
@@ -1476,6 +1477,28 @@ Replication Reference. One field record as the waveform a replication test follo
 - `most_acceleration` (number; default `0.0`): Station's acceleration (0, not judged). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `most_velocity` (number; default `0.0`): Station's velocity (0, not judged). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `most_displacement` (number; default `0.0`): Station's displacement, one way (0, not judged). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.response_limits`
+
+Response Limits. A ceiling at a point whose response a test must not pass, or a level a point is only watched against, from the records at that point by the limit statistics a reference has. For a component they are the system's records as its map took them there, and say so. No test module reads these levels: a ceiling is not held in the test, and is reported after the run, as a watched level is. Name this object as the profile of a limit channel in the report's test requirement.
+
+- `source` (the name of an object: `psd`; default `""`): Cross-spectral matrix.
+- `more` (string; default `""`): With.
+- `combine_events` (string; default `""`): Combine these events of the environment (one to a line; blank: only the matrices named). Suggested by `project.suggest_events`.
+- `limited` (string; default `""`): Points with a ceiling (DOFs, one to a line).
+- `watched` (string; default `""`): Points only watched (DOFs, one to a line).
+- `quantity` (one of `acceleration`, `velocity`, `displacement`, `force`; default `"acceleration"`): Quantity.
+- `adders` (string; default `""`): Uncertainty, one per matrix [dB] (blank: the event's). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the first line). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the last line). Units: a bare number is in Hz, whatever the project displays.
+- `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
+- `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
+- `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
+- `k` (number; default `2.0`): k.
+- `sigma_db` (number; default `0.0`): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
