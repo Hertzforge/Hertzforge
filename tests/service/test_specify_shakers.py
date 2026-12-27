@@ -703,7 +703,8 @@ def test_what_needs_a_look_there_is_listed_with_where_it_is_from():
     p, _made, _reference = descent_on_cruise()
     p.add('Other', history(noise(seconds=5)))
     p['Other'].source = None                # of Cruise alone, and its origin not stated
-    run(p, 'project.add_environment_source', event='Cruise', source='Other', source_class='field')
+    # a prediction beside the records: a record added after the steps ran would hold the issue
+    run(p, 'project.add_environment_source', event='Cruise', source='Other', source_class='model')
     accept_all(p, 'Record')
     looks = [each for each in open_in(p, 'Record') if each.severity == 'look']
     here = {each.finding for each in open_in(p, 'Of Descent')}
@@ -1070,7 +1071,7 @@ def test_reference_from_levels_opens_on_what_the_derivation_made():
 def test_a_replication_event_says_what_makes_its_reference():
     p = life({'Flight': history(noise(seconds=4))}, kind='replication')
     ((*_event, needs),) = rows_of(run(p, 'project.plan_specifications', environment='Life'),
-                                  'Life will issue')
+                                  'What Life issues')
     assert 'Replication Reference, at Check and issue, makes it' in needs
 
 

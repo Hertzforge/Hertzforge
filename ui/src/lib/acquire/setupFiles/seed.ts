@@ -47,6 +47,8 @@ export interface SeedOffer {
 	refused?: string;
 	/** The revision of an issued specification it is, by the name given at issue; the object may be called something else. */
 	issued?: { specification: string; revision: string; at: string; superseded_by: string | null; label: string };
+	/** The run that brought it, by its id: it is that run's own copy of what it ran to. */
+	of_run?: string;
 }
 
 export interface SeedSet {
@@ -675,5 +677,5 @@ export function offerLine(o: SeedOffer, anyIssued = false): { usable: boolean; t
 		return { usable: false, text: `${o.holds}. Cannot be used: ${o.refused.slice(again.length)}` };
 	}
 	const text = `${o.holds}; fills ${o.fills}${o.tones ? `, with the tones of "${o.tones}"` : ''}`;
-	return { usable: true, text: o.issued ? `${text}. Issued: ${o.issued.label}` : anyIssued ? `${text}. Not issued` : text };
+	return { usable: true, text: o.issued ? `${text}. Issued: ${o.issued.label}` : o.of_run ? `${text}. The copy run ${o.of_run} kept of what it ran to` : anyIssued ? `${text}. Not issued` : text };
 }

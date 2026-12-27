@@ -335,3 +335,41 @@ def test_a_record_with_every_shock_unmarked_is_not_ticked_to_be_read(listed):
     assert 'Short' in before
     asked.done(p, 'remove_shock', history='Short', shock=1)
     assert ticked() == [name for name in before if name != 'Short']
+
+
+def test_every_shock_marked_one_at_a_time_is_kept_where_an_issue_rests_on_the_record(
+        listed, monkeypatch):
+    p = listed
+    monkeypatch.setattr(marked_sources, 'resting', lambda _p: {'Short': 'Drop, revision A'})
+    spans = [(0.0, 0.004), (0.005, 0.008), (0.009, 0.012)]
+    for start, stop in spans:
+        mark(p, stop, shock=len(p['Short'].shocks or ()) + 1, start=start)
+    (step,) = by_hand(p)
+    assert '3 shocks' in step['note']
+    for _press in range(2):
+        asked.request(p, 'bring_up_to_date', derivation='Record')
+        assert [round(each.start, 6) for each in p['Short'].shocks] == [0.0, 0.005, 0.009]
+        assert '3 shocks' in by_hand(p)[0]['note']
+    life = p['Life']
+    assert not {'source_changed', 'input_changed', 'step_stale'} & {
+        each.kind for each in open_findings(p, p['Record'], life, life.event('Release'))}
+
+
+def test_a_mark_past_the_end_of_its_record_is_a_finding_that_names_it(listed):
+    p = listed
+    mark(p, 0.012)
+    short = p['Short']
+    keep = int(np.searchsorted(short.abscissa, 0.008))
+    p['Short'] = type(short)(short.abscissa[:keep], short.ordinate[:, :keep], short.response_dof)
+    life = p['Life']
+
+    def outside():
+        return [each for each in open_findings(p, p['Record'], life, life.event('Release'))
+                if each.kind == 'mark_outside']
+
+    (each,) = outside()
+    assert '0 to 0.012 s' in each.words and 'Short' in each.words
+    assert each.severity == 'blocks' and not each.accepts
+    assert asked.request(p, 'bring_up_to_date', derivation='Record').kind == 'refused'
+    mark(p, 0.006)
+    assert not outside()

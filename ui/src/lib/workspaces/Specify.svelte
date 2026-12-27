@@ -343,8 +343,8 @@
 		await s.run(preview);
 		await tick();
 		homing = s.stopped || s.runError ? '' : afterRun({ stage: s.stage, open: !!s.event, preview });
-		// asked whether to go on: the answer is one press away, by keys as well, and Apply does not ask the same again
-		const asked = s.asksVoid || s.replacing ? foot?.parentElement?.querySelector<HTMLElement>('[data-testid="specify-error"] button') : null;
+		// asked whether to go on: each answer is a press away by keys, and a second Enter on Apply leaves it as it is
+		const asked = s.asksVoid || s.replacing ? foot?.parentElement?.querySelector<HTMLElement>('[data-testid="specify-error"] .acts .ghost') : null;
 		if (asked) return asked.focus({ preventScroll: true });
 		const wrong = (s.stopped || s.refusedAt) && (form?.querySelector<HTMLElement>('.param.invalid :is(input, select, textarea, button)') ?? form?.querySelector<HTMLElement>('[aria-invalid="true"], [data-testid="issue-knowing"]'));
 		// what is named under the form stands clear of those words
@@ -537,6 +537,7 @@
 			<div class="acts">
 				{#each each.offers as answer, i (i)}<button class="btn sm" data-testid="finding-answer" disabled={s.settling} onclick={() => void openAccept(each, '', answer)}>{answer.label}</button>{/each}
 				{#each each.opens as named, i (i)}<button class="btn sm" data-testid="finding-opens" onclick={() => (s.openNamed(named), void toForm())}>Open {named.label}</button>{/each}
+				{#if s.lacksSource(each)}<button class="btn sm" data-testid="finding-import" disabled={!app.analysis.isOpen} onclick={() => void app.project.fileAct('import')}>Import a File</button>{/if}
 				{#each s.actionsFor(each) as act (act.value)}<button class="btn sm" disabled={s.settling} title={act.value === 'keep' ? LEAVES : undefined} onclick={() => void openAccept(each, act.value)}>{act.label}</button>{/each}
 				{#if step && !asksNothing(each) && !s.derivationOf(each) && !each.actions.length && (stale || each.steps.length < 2)}<button class="btn sm" onclick={() => (s.doAgain(each), void toForm(field?.name))}>Do Step {step.number} Again{field ? `, at "${field.label}"` : ''}</button>{/if}
 				{#if bringsUp(each) && s.toRun.length}<button class="btn sm" data-testid="finding-bring-up" disabled={s.settling || !!s.byHandFirst.length} onclick={() => void press(s.bringUpToDate())}>Bring Everything Up to Date: Runs {s.runsAgain.replace('step', 'Step')} Again</button>{/if}

@@ -181,7 +181,28 @@ def step_done_again(project: Any, record: DerivationRecord, op_id: str, stage: s
         if in_place and _current(steps, k) and not _states_anew(step, reads):
             continue                    # a second edit in place goes on from the first
         return k
-    return _of_what_left(project, record, op_id, stage, params)
+    stale = _stale_on(project, record, this, params, wanted)
+    return stale if stale is not None else _of_what_left(project, record, op_id, stage, params)
+
+
+def _stale_on(project: Any, record: DerivationRecord, this: Mapping[str, Any],
+              params: Mapping[str, Any], wanted: tuple) -> int | None:
+    """The stale check that a run is of: the last of the same operation whose data, by what each is
+    called now that it was made again or replaced, is what this run reads. One that made something is
+    told by that, and a later run of its work stands for it."""
+    steps, key = record.steps, _same_work([*record.steps, this])
+    for k, rests in reversed(list(enumerate(what_stands(project, record)))):
+        step, now = steps[k], {each.name: each.now[0] for each in rests
+                              if each.now is not None and each.now[0] != each.name}
+        if not now or step['produced'] or step.get('by_hand') or step['operation'] != this['operation'] \
+                or acting.agent() is not None and not _agent_s(step):
+            continue
+        reads = [{**entry, 'name': now.get(entry['name'], entry['name'])} for entry in step['reads']]
+        held = {name: '\n'.join(now.get(each, each) for each in value.split('\n'))
+                if isinstance(value, str) else value for name, value in step['params'].items()}
+        if key({**step, 'reads': reads}) == wanted and _same_thing(this['operation'], held, params):
+            return k
+    return None
 
 
 def _of_what_left(project: Any, record: DerivationRecord, op_id: str, stage: str,

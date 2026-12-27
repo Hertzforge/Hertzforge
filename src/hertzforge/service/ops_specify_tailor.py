@@ -562,7 +562,8 @@ def _attached(project: Any, params: Mapping[str, Any], op_id: str, any_level: bo
     made = {entry['name'] for step in steps[_first_attach(steps):]
             for entry in step['produced']}
     if params['specification'] != base and params['specification'] not in made:
-        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}',
+        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}. '
+                      f'Pick {base}, or open the derivation that made the other',
                       detail=of_param('specification'))
     waiting = _waiting(record, tl.model_findings(model, params['article_model'], project[base],
                                                  level))
@@ -1035,7 +1036,8 @@ def attach_article_model(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['derivation'] and not project[params['derivation']].frozen:
         base = _base(project, params['derivation'])
         if spec != base:
-            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}',
+            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}. '
+                          f'Pick {base}, or open the derivation that made the other',
                           detail=of_param('specification'))
     with _step(project, ATTACH, params, {'article_model': [name], 'specification': [spec]}) as step, \
             core_refusals():
@@ -1987,7 +1989,10 @@ def new_test_series(project: Any, params: Resolved) -> list[dict]:
         _who_chose(series, 'project.new_test_series', params)
         added = project.add(project._unique(
             params['name'].strip() or after(name, 'Test Series')), series)
-    return _series_views(project, added)
+    held = [test['name'] for test in project[added].tests]
+    return [*_series_views(project, added), v.reading('What Was Put In', v.notes(
+        [f'{count_of(len(held), "test")}, one for each specification issued from {name}: ' +
+         ', '.join(held)]))]
 
 
 def add_series_test(project: Any, params: Resolved) -> list[dict]:
@@ -1995,12 +2000,19 @@ def add_series_test(project: Any, params: Resolved) -> list[dict]:
     name = params['series']
     said = _said_of_test(params)
     _measured(project, params)
+    before = list(project[name].tests)
     with core_refusals():
         added = project[name].add(project, params['specification'], params['name'],
                                   params['article_model'], _level(params), params['module'],
                                   **said)
     _who_chose(project[name], 'project.add_series_test', params, added)
-    return _series_views(project, name)
+    of = project[name].test(added)['specification']['name']
+    twice = [test['name'] for test in before if test['specification']['name'] == of]
+    note = f'{added} was put in' + (
+        f', and {of} was in the series already, as {", ".join(twice)}: it is run once more. '
+        'Remove one if it is to run once' if twice else '')
+    said = v.notes([note], 'warn' if twice else 'info')
+    return [*_series_views(project, name), v.reading('What Was Put In', said)]
 
 
 def _to_clear(typed: str, change: Mapping[str, Any]) -> list[str]:

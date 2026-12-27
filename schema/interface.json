@@ -13087,8 +13087,10 @@
       {
         "name": "project.setups",
         "min_level": 0,
-        "params": "`{}`",
-        "names": []
+        "params": "`{\"origin\"?}`",
+        "names": [
+          "origin"
+        ]
       },
       {
         "name": "project.show",

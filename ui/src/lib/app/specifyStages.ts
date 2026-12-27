@@ -221,6 +221,8 @@ export interface Stages {
 	opensWith: Record<string, string[]>;
 	/** The steps Bring Up to Date runs again, in order, and why one cannot be run without a person; none where nothing is stale. */
 	toRun: { step: string; operation: string; why: string }[];
+	/** What a step read that is called something else now, made again or replaced since. */
+	readsNow: { step: string; on: string; now: string }[];
 	/** The steps that are no longer in it: which it was, what became of it, and by whom. */
 	left: { was: string; became: string; what: string; by: string; at: string }[];
 	/** What Undo would take back, as the service names it: a step, or bringing the derivation up to date as the one act it was. Empty where it says nothing of it. */
@@ -452,6 +454,7 @@ export function readStages(views: View[], known: ReadonlySet<string> = new Set()
 		})),
 		opensWith: Object.fromEntries(rowsWith(views, 'Operation', 'Sources').map((r) => [r.Operation, r.Sources.split('\n').filter(Boolean)])),
 		toRun: rowsWith(views, 'Step', 'Operation', 'Not by itself').map((r) => ({ step: r.Step, operation: r.Operation, why: r['Not by itself'] })),
+		readsNow: rowsWith(views, 'Step', 'It read', 'Now').map((r) => ({ step: r.Step, on: r['It read'], now: r.Now })),
 		accepted: rowsWith(views, 'Acceptance', 'As it is read').map((r) => r['As it is read']),
 		left: rowsWith(views, 'Was step', 'What became of it').map((r) => ({ was: r['Was step'], became: r['What became of it'], what: r.What ?? '', by: r.By ?? '', at: r.At ?? '' })),
 		undoes: rowsWith(views, 'Undo takes back', 'Steps')[0]?.['Undo takes back'] ?? '',

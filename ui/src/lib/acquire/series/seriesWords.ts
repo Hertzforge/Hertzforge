@@ -355,7 +355,8 @@ export const shortHashes = (words: string): string => words.replace(/(?:sha256:)
 /** A recipe's verdict on a run, sealed by the service that judged it, or why there is none. */
 export function verdictWords(v: unknown): { name: string; mark: Mark; word: string; why: string } {
 	const o = obj(v);
-	const name = str(obj(o.recipe).id);
+	const id = str(obj(o.recipe).id);
+	const name = id === 'run.pass_conditions' ? 'Pass Conditions' : id;
 	const why = str(o.not_judged) || list(o.reasons).map(str).join('; ');
 	if (o.verdict === 'pass') return { name, mark: 'pass', word: 'Met', why };
 	if (o.verdict === 'fail') return { name, mark: 'fail', word: 'Not Met', why };

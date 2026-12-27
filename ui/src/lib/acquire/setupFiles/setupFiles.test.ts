@@ -330,6 +330,23 @@ function barOver(host: SetupHost, analysis = new FakeAnalysis()) {
 }
 
 describe('the setup bar on its own', () => {
+	it('says how the specification of an open seeded setup stands once another revision is issued', async () => {
+		const origin = { kind: 'seed' as const, object: 'Ascent Revision A', checksum: 'ab', standing: { state: 'issued' as const, words: 'Setup seeded from "Ascent", revision A, as issued.' } };
+		const later = { state: 'superseded', words: 'Setup seeded from "Ascent", revision A, which is superseded by revision B.' };
+		const kept: unknown[] = [];
+		const { files, analysis } = barOver(stub({ keepOrigin: (o: unknown) => void kept.push(o) }));
+		files.origin.set(origin, files.host.key());
+		const asked: unknown[] = [];
+		analysis.request = (async (method: string, params: unknown) => (asked.push([method, params]), { setups: [], runs: [], origin: { ...origin, standing: later } })) as never;
+		await files.restand();
+		expect(asked).toEqual([['project.setups', { origin }]]);
+		expect(files.origin.origin.standing).toEqual(later);
+		expect(files.origin.edited).toBe(false);
+		expect(files.originWords).toBe(later.words);
+		await files.restand();
+		expect(kept).toHaveLength(1);
+	});
+
 	it('shows the service words while the opened setup is as opened, and none once edited', async () => {
 		let words = ['The profile needs at least two breakpoints.'];
 		const host = stub({ findings: () => words });

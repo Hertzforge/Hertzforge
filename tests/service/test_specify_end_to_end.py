@@ -230,7 +230,7 @@ def finish(walk, specification, source, *, seed, form, sheet=()):
     row = next(row for row in plan[f'Issued from {walk.life}'] if row['Derivation'] == walk.record)
     assert (row['Specification'], row['Revision'], row['Issued by'], row['Now']) == (
         specification, 'A', PERSON, 'As issued')
-    planned = next(each for each in plan[f'{walk.life} will issue']
+    planned = next(each for each in plan[f'What {walk.life} issues']
                    if each['Event'] == row['Event'])
     assert planned['Specified as'] == form and 'revision A' in planned['Status']
     with pytest.raises(ServiceError, match='revision A'):

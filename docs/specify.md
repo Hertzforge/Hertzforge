@@ -54,6 +54,9 @@ decided about the data.
 **Several stale steps** are one finding with one action, **Bring Up to Date**, which runs each of them again in
 order, once, with its own recorded values, and takes a changed source as it is now. A source taken out of the
 event is left out of every step that read it, with what was stated for it, and the answer names it and the steps.
+A source added to the event after a step that reads its sources ran makes that step and what follows stale too, a finding
+names it, and nothing is issued until it is read or taken out of the event. A source the event had when the
+step ran, and that was not ticked, holds nothing: the plan of the environment says how many of them the revision read.
 Where that cannot be done by a rule, nothing is run and the finding says what to do: remove a step that read only
 that source, or was recorded by hand on it; where the event has no source left, add one. Its preview says
 how many steps that is, and which. If one step cannot be run, nothing is

@@ -166,7 +166,7 @@ def status(project: Any, name: str, suggestions: bool = True) -> dict[str, Any]:
         'issued': None if not record.frozen else {
             'revision': record.revision, 'by': record.issued['by'], 'inputs_changed': changed,
             'superseded_by': next((each['superseded_by'] for life in project.values()
-                                   if isinstance(life, Environment) for each in life.issues()
+                                   if isinstance(life, Environment) for each in life.issues(project)
                                    if each['derivation'] == name), None)},
         'can_be_issued': reading['rows'][0]['value'], 'stages': rows, 'findings': findings,
         'superseded': [{'id': digits, 'stage': _STAGE[stage], 'finding': finding,

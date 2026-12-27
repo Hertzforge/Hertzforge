@@ -122,6 +122,11 @@
 		files.stopReading();
 	}
 
+	// a revision issued, or a specification changed, while this setup is open is said without opening it again
+	$effect(() => {
+		if (app.project.summary && files.projectOpen && origin.origin.object) untrack(() => void files.restand());
+	});
+
 	// in one column this bar stands under the whole setup, where nobody would look for what was just asked for
 	const toBar = () => bar?.scrollIntoView({ block: 'start' });
 	// opened from an issued specification: its seed is read as soon as the draft can take one

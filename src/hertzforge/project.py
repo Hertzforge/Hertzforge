@@ -124,8 +124,18 @@ def type_rank(obj: Any) -> int:
 def describe(obj: Any) -> str:
     """A few words on what an object holds: its size, not its name.
 
-    A count of zero is left out of the text.
+    A count of zero is left out of the text. An object whose size cannot be
+    read has none said, so one of an odd shape never costs the summary of all
+    the others.
     """
+    try:
+        return _size_of(obj)
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+        return ''
+
+
+def _size_of(obj: Any) -> str:
+    """What `describe` says of an object."""
     if isinstance(obj, Geometry):
         counts = [(obj.num_nodes, 'node'),
                   (len(obj.elem_conn), 'element')]
@@ -146,10 +156,11 @@ def describe(obj: Any) -> str:
                 f'{len(obj.response_dof)} channel'
                 f'{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, SineSweepSpecification):
-        lo = min(tone.frequency.min() for tone in obj.tones)
-        hi = max(tone.frequency.max() for tone in obj.tones)
+        at = [value for tone in obj.tones if len(tone.frequency)
+              for value in (tone.frequency.min(), tone.frequency.max())]
+        span = f'{min(at):.4g}-{max(at):.4g} Hz, ' if at else ''
         return (f'{len(obj.tones)} tone{"s" * (len(obj.tones) != 1)}, '
-                f'{lo:.4g}-{hi:.4g} Hz, {len(obj.response_dof)} control '
+                f'{span}{len(obj.response_dof)} control '
                 f'channel{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, TimeComparison):
         counts = [(len(obj.pairs), 'pair'), (len(obj.abscissa), 'sample')]

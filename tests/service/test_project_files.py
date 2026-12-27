@@ -207,6 +207,21 @@ def test_an_object_opened_alone_is_named_for_its_file(tmp_path):
     assert list(opened.project) == ['Mount']
 
 
+def test_what_two_runs_hold_alike_is_not_said_to_be_brought_in_twice():
+    from hertzforge.core.run_record import RunRecord
+
+    project = hz.Project('Runs', {
+        'inputs': history(), 'Run 1': RunRecord({'run_uid': 'a', 'run_id': 'Run 1'}, {}, {}),
+        'inputs (2)': history(), 'Run 2': RunRecord({'run_uid': 'b', 'run_id': 'Run 2'}, {}, {}),
+        'Typed': history()})
+    project.object_groups = [{'title': '', 'role': '', 'members': each} for each in (
+        ['inputs', 'Run 1'], ['inputs (2)', 'Run 2'])]
+    assert projects.again_notes(project, ['inputs (2)', 'Run 2']) == []
+    # a file beside them that is the same data still is
+    (said,) = projects.again_notes(project, ['Typed'])
+    assert 'holds exactly what' in said
+
+
 def test_an_import_says_when_the_file_came_in_before(tmp_path):
     state, _ = imported(tmp_path)
     assert projects.again_notes(state.project, ['Run 7']) == []

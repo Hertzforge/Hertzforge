@@ -599,6 +599,28 @@ export class SetupFiles {
 		this.origin.set(origin, this.host.key());
 	}
 
+	/**
+	 * Ask how the specification the draft was seeded from stands in the project now (`project.setups`):
+	 * a later revision may have been issued, or it was changed, since the seed was taken. The draft's
+	 * notes are marked with it, so a setup applied before is to be applied again before its next run.
+	 */
+	async restand(): Promise<void> {
+		const asked = this.origin.origin;
+		if (!this.projectOpen || !asked.standing || !asked.object) return;
+		let now: SetupOrigin | undefined;
+		try {
+			now = (await this.analysis.request<{ origin?: SetupOrigin }>('project.setups', { origin: asked })).origin;
+		} catch {
+			return; // what was said stands until the service answers
+		}
+		// another setup may have come into the draft while it answered
+		if (!now?.standing || this.origin.origin !== asked || (now.standing.state === asked.standing.state && now.standing.words === asked.standing.words)) return;
+		const edited = this.origin.edited;
+		const origin = { ...asked, standing: now.standing };
+		this.host.keepOrigin(origin);
+		this.origin.set(origin, edited ? this.origin.openedKey : this.host.key());
+	}
+
 	private take(p: Pending): boolean {
 		this.pending = null;
 		const was = this.host.key();

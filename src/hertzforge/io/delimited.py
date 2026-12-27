@@ -1257,8 +1257,8 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
                     if np.isfinite(printed) else None
                 if whole is not None:
                     notes.append(Routine(
-                        f'{clock} steps at {rate:.12g} samples per second as printed, which is '
-                        f'{whole:g} to within the rounding of its times: read as that'))
+                        f'{clock} steps at {whole:g} samples per second to within the rounding '
+                        'of its times: read as that'))
                     rate = whole
             if stated_rate is None and not unit:
                 notes.append(f'{clock} names no unit: read as '

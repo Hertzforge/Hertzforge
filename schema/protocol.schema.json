@@ -1377,6 +1377,7 @@
     "projectSetupsResult": {
       "type": "object", "required": ["setups", "runs"],
       "properties": {
+        "origin": {"$ref": "#/$defs/testSetupOrigin"},
         "setups": {"type": "array", "items": {
           "type": "object", "required": ["name", "module", "title", "protocol", "origin", "holds"],
           "properties": {
@@ -1464,6 +1465,7 @@
                        "fills": {"type": "string"}, "holds": {"type": "string"},
                        "channels": {"type": "array", "items": {"type": "string"}},
                        "tones": {"type": "string"}, "refused": {"type": "string"},
+                       "of_run": {"type": "string"},
                        "issued": {"type": "object", "additionalProperties": false,
                          "required": ["specification", "revision", "at", "superseded_by", "label"],
                          "properties": {"specification": {"type": "string"}, "revision": {"type": "string"},
