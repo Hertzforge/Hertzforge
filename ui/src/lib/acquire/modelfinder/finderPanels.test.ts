@@ -7,6 +7,9 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderClosingVerdict, FinderPart, FinderRelease, FinderRun, FinderState } from '$lib/protocol/modelFinder';
 import FinderAhead from './FinderAhead.svelte';
+import FinderArticle from './FinderArticle.svelte';
+import FinderLevels from './FinderLevels.svelte';
+import { defaultFinderSetup } from './finderSetup';
 import FinderBefore from './FinderBefore.svelte';
 import { CLOSING_WORDS, closingTitle, endWords, lostWords, overLimitWords, repeatWords, setAsideWords, verdictMark } from './finderWords';
 import FinderEndCard from './FinderEndCard.svelte';
@@ -452,4 +455,26 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Bracket, part B-1, revision B');
 		expect(words(html)).toContain('Serial 0007');
 	});
+});
+
+describe('what a person reads by a name', () => {
+	const input = (html: string, id: string) => html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
+
+	it('is the article field the message is about, outlined, and no other', () => {
+		const setup = defaultFinderSetup();
+		const form = (fieldErrors: Record<string, string[]>) => render(FinderArticle, { props: { finder: { setup, fieldErrors, fieldWarnings: {}, channels: { drives: [] }, locked: false } as never } }).body;
+		const blank = form({ 'identity.design.name': ['Name the design.'] });
+		expect(input(blank, 'mf-id-design')).toMatch(/aria-invalid="true"/);
+		expect(input(blank, 'mf-id-design')).toContain('aria-describedby="mf-identity-said"');
+		// the serial number, blank too, is not what the message asks for
+		expect(input(blank, 'mf-id-serial')).not.toMatch(/aria-invalid|class="[^"]*\bask\b/);
+		// with nothing wrong, it is what a person is asked to look at
+		expect(input(form({}), 'mf-id-serial')).toMatch(/class="[^"]*\bask\b/);
+		// a field in the part that starts closed opens it
+		const inside = form({ 'identity.fixture.name': ['Name the fixture.'] });
+		expect(input(inside, 'mf-id-fixture')).toMatch(/aria-invalid="true"/);
+		expect(inside).toMatch(/<details[^>]* open/);
+		expect(blank).not.toMatch(/<details[^>]* open/);
+	});
+
 });

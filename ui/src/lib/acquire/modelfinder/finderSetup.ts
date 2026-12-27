@@ -11,7 +11,7 @@
 import type { MimoBreakpoint, MimoBuildBreakpointsParams, MimoLawChoice, MimoReference } from '$lib/protocol/mimo';
 import type { FinderConfig, FinderPlan } from '$lib/protocol/modelFinder';
 import type { ChannelRow, ReportItem } from '$lib/protocol/types';
-import { defaultModelDraft, identityParams, type IdentityDraft } from '../model/model';
+import { defaultModelDraft, identityParams, type IdentityDraft, type IdentityKey } from '../model/model';
 import { breakpointsWire, canonical, defaultDrive, rowName, shakerRecord, type DriveSettings } from '../mimo/mimoSetup';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type RecordDraft } from '../setup';
 
@@ -317,6 +317,24 @@ export function localErrors(d: FinderDraft, rows: ChannelRow[]): FieldErrors {
 	if (!id.fixture.trim() && (id.fixture_part.trim() || id.fixture_serial.trim())) add('identity.fixture.name', 'Name the fixture its part or serial number belongs to.');
 	return out;
 }
+
+/** Each line of the identity form by where the wire keeps it. */
+const IDENTITY_AT: Record<string, IdentityKey> = {
+	'design.name': 'design',
+	'design.part_number': 'part_number',
+	'design.revision': 'revision',
+	'unit.serial': 'serial',
+	'fixture.name': 'fixture',
+	'fixture.part_number': 'fixture_part',
+	'fixture.serial': 'fixture_serial',
+	'mounting.fasteners': 'fasteners',
+	'mounting.torque': 'torque',
+	'mounting.orientation': 'orientation',
+	'mounting.notes': 'notes'
+};
+
+/** The lines of the identity form the errors are about. */
+export const identityWrong = (errors: FieldErrors): IdentityKey[] => Object.entries(errors).flatMap(([at, said]) => (said.length && at.startsWith('identity.') ? (IDENTITY_AT[at.slice('identity.'.length)] ?? []) : []));
 
 /** What the setup allows and a person may not mean, each on its field. `plan` is the service's, null until it has made one. */
 export function localWarnings(d: FinderDraft, rows: ChannelRow[], plan: FinderPlan | null): FieldErrors {

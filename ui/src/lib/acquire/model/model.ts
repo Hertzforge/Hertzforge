@@ -72,6 +72,9 @@ export interface IdentityDraft {
 	gains: Record<string, string>;
 }
 
+/** A line of the identity form. */
+export type IdentityKey = Exclude<keyof IdentityDraft, 'gains'>;
+
 export interface ModelDraft {
 	/** Where the run's FRF comes from. */
 	source: 'identify' | 'model';
