@@ -849,13 +849,23 @@ def _the_time_changed():
         yield project, 'R'
 
 
+def _a_mapped_record_changed():
+    project, _names = state('map')
+    done(project, 'derive_for_component', environment='Life', map='Map', keep=True)
+    name = next(each for each in project if project[each].__class__ is project['Record'].__class__
+                and each != 'Record')
+    for _again in range(2):
+        project['Table'].ordinate = project['Table'].ordinate * 2.0
+        yield project, name
+
+
 #: for each kind of the derivation's own that a person can accept, a project where it is open and
 #: the same one after what it was worded from changed, when it must be open again
 CHANGES = {
     'source_missing': _a_source_gone, 'source_changed': _a_source_changed,
     'kept_source_read': _a_source_kept_and_read, 'origin_not_stated': _no_origin,
     'input_changed': _a_source_changed, 'link_changed': _a_link_changed,
-    'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
+    'mapped_since': _a_mapped_record_changed, 'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
     'input_taken_out': _an_input_taken_out, 'terms_unspent': _terms_no_step_applied,
     'revision_since': _a_revision_since, 'product_missing': _a_product_gone,
     'no_test_time': _not_stated('random', lambda: Specification(

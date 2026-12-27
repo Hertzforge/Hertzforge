@@ -1786,8 +1786,8 @@ def _name_of(group: h5py.Group) -> str:
 
 def save_environment(environment: Environment, group: h5py.Group) -> None:
     """Write an `Environment` into `group`: its title as an attribute, its
-    notes, and its events and issued specifications as JSON, each one
-    UTF-8 string dataset."""
+    notes, its events and issued specifications as JSON, each one
+    UTF-8 string dataset, and what a component's environment rests on."""
     import h5py
 
     from ..core.canonical import canonical
@@ -1798,6 +1798,9 @@ def save_environment(environment: Environment, group: h5py.Group) -> None:
     group.create_dataset('notes', data=held['notes'], dtype=text)
     for name in ('events', 'specifications'):
         group.create_dataset(name, data=canonical(held[name]).decode('utf-8'), dtype=text)
+    if 'rests_on' in held:
+        group.create_dataset('rests_on', data=canonical(held['rests_on']).decode('utf-8'),
+                             dtype=text)
     _save_brought(environment, group)
 
 
@@ -1809,7 +1812,8 @@ def load_environment(group: h5py.Group) -> Environment:
     return _with_brought(Environment.from_dict({
         'title': title.decode('utf-8') if isinstance(title, bytes) else str(title),
         'notes': _text_in(group, 'notes'),
-        **{name: _json_in(group, name) for name in ('events', 'specifications')}}), group)
+        **{name: _json_in(group, name) for name in ('events', 'specifications', 'rests_on')
+           if name != 'rests_on' or name in group}}), group)
 
 
 def save_derivation(record: DerivationRecord, group: h5py.Group) -> None:

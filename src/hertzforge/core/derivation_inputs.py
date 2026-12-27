@@ -112,6 +112,11 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
         out: list[OpenFinding] = []
         covered: set[str] = set()
         already = {each.finding for each in told}
+        from ..service.stale_together import STALE
+
+        rested = dv._own_and_below(objects, record)[1:]
+        below = {called for called, each in objects.items() if isinstance(each, DerivationRecord)
+                 and each.aliases.get(each.environment, each.environment) in rested}
         for called, uses in read.items():
             if id(uses[0].record) in _ASKED.get()[:-1]:
                 continue
@@ -119,6 +124,10 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
             found = {each.finding: each for made in dict.fromkeys(use.made for use in uses)
                      for each in _open_there(objects, uses[0].record, made)
                      if each.kind not in ('no_check', 'check_time')}
+            if called in below:
+                # that a step there is out of date is told of what was mapped from it
+                found = {name: each for name, each in found.items()
+                         if each.kind not in (*STALE, 'source_changed')}
             blocks = [each for each in found.values() if each.severity == 'blocks']
             steps = tuple(dict.fromkeys(use.step for use in uses))
             stage = record._steps[steps[0]]['stage']

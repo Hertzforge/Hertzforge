@@ -126,6 +126,12 @@ def _event(project: Any, name: str) -> tuple[Any, dict[str, Any] | None]:
     return life, next((each for each in life.events if each['name'] == record.event), None)
 
 
+def _reads(source: Mapping[str, Any], classes: Collection[str] = MEASURED) -> bool:
+    """Whether a form that reads sources of these classes opens on this one. A field record taken to
+    a component is a model's prediction by its class, and is what its event has."""
+    return source['class'] in classes or classes is MEASURED and 'mapped' in source
+
+
 def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
               held: Sequence[tuple[str, dict[str, Any], int]] | None = None,
               classes: Collection[str] = MEASURED) -> list[str]:
@@ -137,7 +143,7 @@ def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
 
     of: dict[str, list[tuple[str, int]]] = {}
     for made, source, step in env.became(project, name) if held is None else held:
-        if source['class'] in classes and made in project \
+        if _reads(source, classes) and made in project \
                 and projects.kind_of(project[made]) in kinds:
             of.setdefault(source['object'], []).append((made, step))
     if op_id == SCREEN:
@@ -557,7 +563,7 @@ def run_all_stages(project: Any, params: dict[str, Any]) -> list[dict]:
                       'in the project')
     kind = event['kind']
     left = _to_run(project, name, kind)
-    unread = [source['object'] for source in event['sources'] if source['class'] not in MEASURED]
+    unread = [source['object'] for source in event['sources'] if not _reads(source)]
     halt, rows = _blocked(project, name, left), []
     if not params['keep']:
         if halt is None:

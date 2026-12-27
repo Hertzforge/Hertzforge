@@ -10760,6 +10760,17 @@
         "min_level": 1
       },
       {
+        "id": "project.derive_for_component",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "map",
+          "name",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.run_all_stages",
         "workspace": "specify",
         "params": [
@@ -13145,6 +13156,9 @@
             },
             {
               "id": "project.check_component_map"
+            },
+            {
+              "id": "project.derive_for_component"
             },
             {
               "id": "project.create_specification",
@@ -16153,6 +16167,41 @@
               "default": ""
             }
           ]
+        },
+        {
+          "id": "project.derive_for_component",
+          "title": "Derive for a Component",
+          "summary": "A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A record with no matrix yet, or without a gauge the map reads, is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.",
+          "params": [
+            {
+              "name": "environment",
+              "label": "Environment of the system (or a component's, to bring it up to date)",
+              "type": "enum",
+              "options_from": "objects:environment"
+            },
+            {
+              "name": "map",
+              "label": "Map to the component (blank: the one a component's environment rests on)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:component_map",
+              "required_when": "the environment is a system's"
+            },
+            {
+              "name": "name",
+              "label": "Name (blank: the component and the environment)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "keep",
+              "label": "Make it (else show it)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
         },
         {
           "id": "project.open_findings",

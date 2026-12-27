@@ -1,0 +1,278 @@
+"""What a component's environment takes from the system's it rests on: the matrix each field record
+came to there, told by what it was made from and never by a name, and what of all that is behind a
+mapped source is not as it was when it was mapped."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any, NamedTuple
+
+from .derivation import DerivationRecord, made_from, stale_in
+from .environment import (
+    Environment,
+    content_hash,
+    event_hash,
+    holds_data,
+    how_mapped,
+    rests_on_expansion,
+)
+from .event_lineage import _makers, _records
+
+#: the operation that takes a matrix to the component
+MAPPING = 'project.map_to_component'
+
+
+def is_matrix(obj: Any) -> bool:
+    """Whether an object is a spectral density matrix: densities with cross terms."""
+    return type(obj).__name__ in ('Psd', 'Specification') and obj.reference_dof is not None \
+        and any(a != b for a, b in zip(obj.response_dof, obj.reference_dof, strict=True))
+
+
+def _made_of(objects: Mapping[str, Any], environment: str, name: str) -> set[str]:
+    """The objects that `name` came from and no step made, by the names they have now."""
+    out: set[str] = set()
+    seen: set[str] = set()
+    provenance = getattr(objects, 'provenance', {})
+
+    def follow(each: str, record: DerivationRecord, k: int, j: int) -> None:
+        step = record.steps[k]
+        roles = {read['name'] for read in step['reads'] if read.get('role')}
+        for read in made_from(step, j):
+            now = record.aliases.get(read, read)
+            if now != each:
+                if read not in roles and (now not in objects or holds_data(objects[now])):
+                    behind(now)
+                continue
+            # changed in place: what it was is an earlier step's, or the source itself
+            before = next(((i, at) for i in reversed(range(k))
+                           for at, made in enumerate(record.steps[i]['produced'])
+                           if made['name'] == read), None)
+            if before is None:
+                out.add(each)
+            else:
+                follow(each, record, *before)
+
+    def behind(each: str) -> None:
+        if each in seen:
+            return
+        seen.add(each)
+        made = _makers(objects, environment, each)
+        came = (provenance.get(each) or {}).get('source')
+        if made:
+            follow(each, *made[-1][1:])
+        elif came in objects and holds_data(objects[came]):
+            behind(came)
+        else:
+            out.add(each)
+
+    behind(name)
+    return out
+
+
+def matrices_of(objects: Mapping[str, Any], environment: str, event: str, source: str
+                ) -> list[str]:
+    """The matrices a source of an event came to, in the order made.
+
+    Parameters
+    ----------
+    objects : mapping
+        The project.
+    environment, event, source : str
+        The source, by the environment and the event that list it.
+
+    Returns
+    -------
+    list of str
+        The source itself where it is a matrix, then every matrix made from it alone at Screen or
+        Reduce of a derivation of the event, or outside one, that is as it was made. What was
+        mapped or expanded to other points is not among them, nor what a later stage made.
+    """
+    made: dict[str, tuple[int, int]] = {}
+    for at, (_called, record) in enumerate(_records(objects, environment)):
+        if record.event != event:
+            continue
+        for k, step in enumerate(record.steps):
+            if step['stage'] in ('screen', 'reduce'):
+                made.update({record.aliases.get(each['name'], each['name']): (at, k)
+                             for each in step['produced']})
+    out = []
+    for name, obj in objects.items():
+        if not is_matrix(obj) or rests_on_expansion(obj):
+            continue
+        steps = _makers(objects, environment, name)
+        if name != source and (name not in made if steps else name not in getattr(
+                objects, 'provenance', {})):
+            continue
+        # what the steps read has names a source is listed by, and a source no step made is itself
+        if name == source or _made_of(objects, environment, name) == {source}:
+            out.append(name)
+    return sorted(out, key=lambda name: (-1, -1) if name == source else made.get(name, (-1, 0)))
+
+
+def with_gauges(objects: Mapping[str, Any], names: Iterable[str], gauges: Iterable[str]
+                ) -> tuple[str, list[str]]:
+    """(the last of these matrices that has every one of these gauges, []), or the last of all and
+    the gauges it does not have; ('', []) where there is no matrix."""
+    wanted, names = list(gauges), list(names)
+    if not names:
+        return '', []
+    lacking = {}
+    for name in names:
+        held = {dof for k, dof in enumerate(objects[name].response_dof)
+                if objects[name].known_dim(k) == 'acceleration**2/frequency'}
+        lacking[name] = [each for each in wanted if each not in held]
+    last = next((name for name in reversed(names) if not lacking[name]), names[-1])
+    return last, lacking[last]
+
+
+class MappedBy(NamedTuple):
+    """The step that made a mapped source as it is: the derivation's name, the derivation and the
+    step, from 0."""
+
+    derivation: str
+    record: DerivationRecord
+    step: int
+
+    def read(self, param: str) -> tuple[str, str]:
+        """(name now, content then) of what the step read as `param`: the `source` or the `map`."""
+        entry = next(each for each in self.record.steps[self.step]['reads']
+                     if each.get('param') == param)
+        return self.record.aliases.get(entry['name'], entry['name']), entry['sha256']
+
+
+def mapped_by(objects: Mapping[str, Any], environment: str, name: str) -> MappedBy | None:
+    """The mapping step that made a source of a component's environment as it is now, one not issued
+    before one that is; None for a source no such step left as it is."""
+    held = [MappedBy(called, record, k) for called, record, k, _j
+            in _makers(objects, environment, name) if record.steps[k]['operation'] == MAPPING]
+    return next((each for each in reversed(held) if not each.record.frozen),
+                held[-1] if held else None)
+
+
+#: what a mapped source takes of what the system's event says of its record
+TAKEN = ('weight', 'uncertainty_db', 'unit')
+
+
+def mapped_sources(objects: Mapping[str, Any], environment: str, event: Mapping[str, Any]
+                   ) -> dict[str, dict[str, Any]]:
+    """{the system's record: the source of a component's event it was mapped to}. One a person took
+    out and named again, which is how its weight is changed, is known by the step that made it."""
+    out = {source['mapped']['record']: source for source in event['sources']
+           if 'mapped' in source}
+    system = objects.get((objects[environment].rests_on or {}).get('environment'))
+    original = (event.get('original') or {}).get('event')
+    theirs = next((each for each in getattr(system, 'events', ()) if each['name'] == original),
+                  None)
+    for source in event['sources']:
+        by = None if 'mapped' in source or theirs is None else \
+            mapped_by(objects, environment, source['object'])
+        if by is None:
+            continue
+        matrix, one = by.read('source')[0], by.read('map')[0]
+        for each in theirs['sources']:
+            record = each['object']
+            if record not in out and record in objects and one in objects and matrix in matrices_of(
+                    objects, objects[environment].rests_on['environment'], original, record):
+                out[record] = {**source, 'mapped': {
+                    'record': record, 'sha256': content_hash(objects[record]), 'matrix': matrix,
+                    'map': one, 'reached': how_mapped(objects[source['object']]),
+                    'taken': {key: each.get(key, '') for key in TAKEN}}}
+    return out
+
+
+def left_out(objects: Mapping[str, Any], environment: str, event: str) -> set[str]:
+    """The matrices an event of a component's environment was mapped from whose mapped product it
+    does not list: somebody took that source out."""
+    life = objects.get(environment)
+    if not isinstance(life, Environment):
+        return set()
+    listed = {source['object'] for source in life.event(event)['sources']}
+    return {record.aliases.get(read['name'], read['name'])
+            for _called, record in _records(objects, environment) if record.event == event
+            for step in record.steps if step['operation'] == MAPPING
+            and not any(record.aliases.get(made['name'], made['name']) in listed
+                        for made in step['produced'])
+            for read in step['reads'] if read.get('param') == 'source'}
+
+
+def since_mapped(objects: Mapping[str, Any], environment: Environment, event: Mapping[str, Any]
+                 ) -> list[tuple[str, str]]:
+    """(what is said, the content it is said of) of each thing behind an event of a component's
+    environment that is not as it was when its records were mapped: the system's event, its
+    records and their matrices, the map and what that was made from."""
+    rests = environment.rests_on
+    called = next((name for name, each in objects.items() if each is environment), '')
+    if rests is None or 'original' not in event:
+        return []
+    system, original = objects.get(rests['environment']), event['original']
+    if not isinstance(system, Environment):
+        return [(f'{rests["environment"]} is not in the project', '')]
+    out: list[tuple[str, str]] = []
+    theirs = next((each for each in system.events if each['name'] == original['event']), None)
+    if theirs is None:
+        return [(f'{rests["environment"]} has no event {original["event"]} now', '')]
+    if event_hash(theirs) != original['sha256']:
+        out.append((f'the event {original["event"]} of {rests["environment"]} changed',
+                    event_hash(theirs)))
+    listed = {source['object']: source for source in theirs['sources']}
+    mapped = [*mapped_sources(objects, called, event).values()]
+    maps = {source['mapped']['map'] for source in mapped} | {rests['map']['name']}
+    for name in sorted(maps):
+        if name not in objects:
+            out.append((f'{name} is not in the project', ''))
+            continue
+        for each in objects[name].changed_since(objects):
+            out.append((f'{each}, which {name} was made from or checked with, '
+                        + ('changed' if each in objects else 'is not in the project'),
+                        content_hash(objects[each]) if each in objects else ''))
+    stale_maps: set[str] = set()
+    for source in mapped:
+        said = source['mapped']
+        record = said['record']
+        if record not in objects:
+            out.append((f'{record} is not in the project', ''))
+        elif content_hash(objects[record]) != said['sha256']:
+            out.append((f'{record} changed', content_hash(objects[record])))
+        if record not in listed:
+            out.append((f'{record} is no source of {original["event"]} now', ''))
+        elif {key: listed[record].get(key) or type(value)() for key, value in said['taken'].items()
+              } != said['taken']:
+            out.append((f'what {original["event"]} says of {record} changed',
+                        str([listed[record].get(key) for key in said['taken']])))
+        by = mapped_by(objects, called, source['object'])
+        if by is None:
+            continue                            # changed since by somebody, which is told of it
+        (matrix, was), (one, held) = by.read('source'), by.read('map')
+        if one in objects and content_hash(objects[one]) != held:
+            stale_maps.add(one)
+        now, _missing = _now(objects, rests, original['event'], record, one)
+        if matrix not in objects:
+            out.append((f'{matrix} is not in the project', ''))
+        elif content_hash(objects[matrix]) != was:
+            out.append((f'{matrix} changed', content_hash(objects[matrix])))
+        elif now and now != matrix:
+            out.append((f'{record} came to {now} since', content_hash(objects[now])))
+        elif stale_in(objects, matrix):
+            out.append((f'{matrix} is out of date itself', was))
+    out += [(f'{each} changed', content_hash(objects[each])) for each in sorted(stale_maps)]
+    known = {source['mapped']['record'] for source in mapped}
+    passed = left_out(objects, called, event['name'])
+    for record, source in listed.items():
+        if source['class'] == 'field' and record not in known and record in objects:
+            now, missing = _now(objects, rests, original['event'], record, rests['map']['name'])
+            if now and not missing and now not in passed:
+                out.append((f'{record} can be mapped and is not', content_hash(objects[now])))
+    return list(dict.fromkeys(out))
+
+
+def _now(objects: Mapping[str, Any], rests: Mapping[str, Any], event: str, record: str,
+         component_map: str) -> tuple[str, list[str]]:
+    """`with_gauges` of what a record of the system's event came to, for a map."""
+    if component_map not in objects:
+        return '', []
+    return with_gauges(objects, matrices_of(objects, rests['environment'], event, record),
+                       objects[component_map].inputs)
+
+
+__all__ = ['MAPPING', 'TAKEN', 'MappedBy', 'is_matrix', 'left_out', 'mapped_by', 'mapped_sources',
+           'matrices_of', 'since_mapped', 'with_gauges']

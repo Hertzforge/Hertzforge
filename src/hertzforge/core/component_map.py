@@ -52,7 +52,7 @@ from .canonical import digest, plain, text
 from .component import _known, _read
 from .data import HARDWARE
 from .drive_prediction import through
-from .environment import PREDICTED
+from .environment import PREDICTED, content_hash
 from .ranges import hertz
 from .shapes import mac_matrix
 from .specify_findings import SpecifyFinding, first_few
@@ -100,7 +100,9 @@ LEVEL_UNITS = {'g^2/Hz': ('acceleration', 9.80665 ** 2), '(m/s^2)^2/Hz': ('accel
 #: how much of a target may be outside what the gauges resolve and count as rounding
 _WITHIN = 1e-6
 _MEMBERS = ('format', 'notes', 'made_from', 'kind', 'reference_point', 'inputs', 'targets',
-            'left_out', 'elastic', 'bands', 'checks', 'chosen')
+            'left_out', 'elastic', 'bands', 'checks', 'chosen', 'made_with')
+#: the params of a map or of a check of it that name objects of the project
+_NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'against', 'fitted_on', 'records')
 _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'stated', 'basis',
          'why', 'chosen')
 
@@ -630,6 +632,9 @@ class ComponentMap:
         `{name of a value: who chose it}` (`core.canonical.choice`).
     notes : str, optional
         Free text.
+    made_with : mapping, optional
+        The params it was made with, from which it is made again when what it was made from
+        changes; empty where nothing says.
     """
 
     def __init__(self, kind: str, inputs: Iterable[str], targets: Iterable[str],
@@ -637,7 +642,8 @@ class ComponentMap:
                  made_from: Iterable[Mapping[str, str]] = (),
                  reference_point: Sequence[float] | None = None,
                  left_out: Mapping[str, str] | None = None, elastic: Elastic | None = None,
-                 chosen: Mapping[str, Any] | None = None, notes: str = '') -> None:
+                 chosen: Mapping[str, Any] | None = None, notes: str = '',
+                 made_with: Mapping[str, Any] | None = None) -> None:
         if kind not in TARGETS:
             raise ValueError(f'the targets are one of {", ".join(TARGETS)}, not {kind!r}')
         self.kind = kind
@@ -661,6 +667,7 @@ class ComponentMap:
         _apart(self.bands)
         self.chosen: dict[str, Any] = plain(chosen or {})
         self.notes: str = text(notes or '')
+        self.made_with: dict[str, Any] = plain(made_with or {})
         #: each check of it against a measurement (`core.map_check`), in the order they were made
         self.checks: list[dict[str, Any]] = []
         #: how it came by import (`core.brought_in`), not part of what it says
@@ -839,6 +846,14 @@ class ComponentMap:
                 said.append(f'{span_said(start, end)} {check_said(each["conditions"])}')
         return '; '.join(said)
 
+    def changed_since(self, objects: Mapping[str, Any]) -> list[str]:
+        """The objects it was made from, or a check of it was made with, that are not in the
+        project as they were, each once."""
+        held = [*self.made_from, *(each for check in self.checks
+                                   for each in (check['with'], check['fitted_on']) if each)]
+        return list(dict.fromkeys(each['name'] for each in held if each['name'] not in objects
+                                  or content_hash(objects[each['name']]) != each['sha256']))
+
     def add_check(self, check: Mapping[str, Any]) -> None:
         """Hold a check of the map against a measurement (`project.check_component_map`). It is part
         of what the map says, so its hash changes."""
@@ -968,6 +983,11 @@ class ComponentMap:
         for each in self.made_from:
             if each['name'] == old:
                 each['name'] = new
+        for asked in (self.made_with, *(check.get('made_with') or {} for check in self.checks)):
+            for key in _NAMING:
+                if key in asked:
+                    asked[key] = '\n'.join(new if each == old else each
+                                           for each in asked[key].split('\n'))
         for check in self.checks:
             for each in (check['with'], check['fitted_on'] or {}):
                 if each.get('name') == old:
@@ -989,19 +1009,20 @@ class ComponentMap:
             'targets': self.targets, 'left_out': self.left_out,
             'elastic': None if self.elastic is None else {
                 'hz': self.elastic.hz, 'source': self.elastic.source},
-            'bands': bands, 'checks': self.checks, 'chosen': self.chosen})
+            'bands': bands, 'checks': self.checks, 'chosen': self.chosen,
+            **({'made_with': self.made_with} if self.made_with else {})})
 
     @classmethod
     def from_dict(cls, held: Mapping[str, Any], arrays: Mapping[str, Any]) -> ComponentMap:
         """The map a file holds, with its matrices; ValueError, in words, for one this version
         cannot hold, and for a matrix that is not the one it says it holds."""
         from ..io.refusals import form_words
-        from ..io.strict_json import ABOVE_ZERO, NUMBER, TEXT, Maybe
+        from ..io.strict_json import ABOVE_ZERO, ANY, NUMBER, TEXT, Maybe
         try:
             _read(held, MAP_FORMAT, {
                 'notes': TEXT, 'made_from': [{'as': TEXT, 'name': TEXT, 'sha256': TEXT}],
                 'kind': TEXT, 'reference_point': Maybe([NUMBER]), 'inputs': [TEXT],
-                'targets': [TEXT], 'left_out': {'*': TEXT}, 'elastic': Maybe({'hz': ABOVE_ZERO, 'source': TEXT}),
+                'targets': [TEXT], 'made_with?': {'*': ANY}, 'left_out': {'*': TEXT}, 'elastic': Maybe({'hz': ABOVE_ZERO, 'source': TEXT}),
                 'bands': [{'low': NUMBER, 'high': Maybe(NUMBER), 'route': TEXT,
                            'matrix': Maybe(TEXT), 'matrix_sha256': TEXT, 'basis': TEXT, 'why?': TEXT,
                            'chosen': {'by': TEXT}}]},
@@ -1024,7 +1045,8 @@ class ComponentMap:
                       left_out=held['left_out'],
                       elastic=None if elastic is None else Elastic(float(elastic['hz']),
                                                                    elastic['source']),
-                      chosen=held['chosen'], notes=held['notes'])
+                      chosen=held['chosen'], notes=held['notes'],
+                      made_with=held.get('made_with'))
             out.checks = [_checked(each) for each in held['checks']]
         except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as error:
             raise ValueError(form_words(error, 'the map')) from None
@@ -1058,11 +1080,11 @@ def _checked(check: Mapping[str, Any]) -> dict[str, Any]:
     of = {'name': TEXT, 'sha256': TEXT}
     form = {'with': of, 'fitted_on': Maybe(of), 'allowed_db': NUMBER, 'status': TEXT,
             'verdict': TEXT, 'rests_on': TEXT, 'own_data': FLAG, 'chosen_on_it': FLAG,
-            'points': [TEXT], 'levels': [ANY], 'rigid': [ANY], 'chosen': {'by': TEXT},
+            'made_with?': {'*': ANY}, 'points': [TEXT], 'levels': [ANY], 'rigid': [ANY], 'chosen': {'by': TEXT},
             'bands': [{'low': NUMBER, 'high': NUMBER, 'route': TEXT, 'holds': Maybe(FLAG),
                        'worst_db': Maybe(NUMBER), 'worst_point': Maybe(TEXT)}]}
     held = plain(dict(check))
-    _known(held, form, 'a check of the map')
+    _known(held, [key.rstrip('?') for key in form], 'a check of the map')
     of_form(held, form)
     return held
 

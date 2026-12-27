@@ -228,7 +228,9 @@ def test_only_the_known_requests_run_an_operation():
                if re.search(r'\bop\.run\(|\brun_operation\(', path.read_text(encoding='utf-8'))}
     assert callers <= {
         'server.py', 'ops_environment.py',
+        'ops_specify_derive_component.py',  # one mapping step a record, at its own level
         'ops_specify_flow.py',      # the stages' operations, at the level it has itself
+        'ops_specify_map.py',       # a map and its checks, made again as they were made
         'ops_specify_redo.py',      # the steps of a record, run again for a person
         'ops_specify_tailor.py',    # its own steps, one after another
         'ops_specify_tones.py',     # the text of a journal line

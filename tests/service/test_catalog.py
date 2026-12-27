@@ -50,6 +50,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.combine_sources', 'project.shape_profile',
          # a map to a component, after the routes there are
          'project.make_component_map',
+         # a component's own environment, after what can be mapped and what cannot
+         'project.derive_for_component',
          # mission and damage
          'project.life_damage', 'project.damage_test', 'project.compress_test',
          'project.damage_test_margin',

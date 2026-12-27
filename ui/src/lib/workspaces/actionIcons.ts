@@ -434,6 +434,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.derive_table_reference': 'coordinate_systems',
 	'project.expand_field': 'expand',
 	'project.map_to_component': 'expand',
+	'project.derive_for_component': 'expand',
 	'project.choose_gauges_and_controls': 'plan_instrumentation',
 	'project.preview_lab_test': 'drive_prediction',
 	'project.write_reference_folder': 'export',

@@ -40,6 +40,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.make_component_map` (level 1)
 - `project.compare_component_routes` (level 0)
 - `project.check_component_map` (level 1)
+- `project.derive_for_component` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
 ## Stage 2, Screen (`screen`)
@@ -544,6 +545,19 @@ Declare Region. Name a set of channels on the system, such as the gauges on the 
 - `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; default `""`): Pick channels from (blank: type them).
 - `channels` (string; required): Channels, one to a line.
 - `notes` (string; default `""`): Notes.
+
+### `project.derive_for_component`
+
+Derive for a Component. A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A record with no matrix yet, or without a gauge the map reads, is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.
+
+- `environment` (the name of an object: `environment`; required): Environment of the system (or a component's, to bring it up to date).
+- `map` (the name of an object: `component_map`; default `""`): Map to the component (blank: the one a component's environment rests on).
+- `name` (string; default `""`): Name (blank: the component and the environment).
+- `keep` (boolean; default `false`): Make it (else show it).
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
 ### `project.derive_limit_rebuild`
 

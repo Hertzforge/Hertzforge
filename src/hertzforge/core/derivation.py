@@ -1837,6 +1837,8 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     'input_blocked': 'It is open in the derivation this one reads, and is settled there.',
     'product_missing': '', 'no_test_time': '', 'no_floor': '', 'no_shock_count': '',
     'no_check': '', 'check_time': '',
+    # behind a component's environment (`core.component_environment.since_mapped`)
+    'mapped_since': '',
     'unit_not_stated': 'A level in no known unit cannot be run.',
     # several of these as one (`service.stale_together`), of which one or more cannot be accepted
     'steps_stale': 'At least one of these steps used what was replaced. Only doing it again makes '
@@ -3687,6 +3689,22 @@ _SOURCE_PARAMS = ('source', 'more', 'data', 'records')
 _CHECK_AS_READ = ('project.reduce_shocks', 'project.limit_shocks')
 
 
+def _own_and_below(objects: Mapping[str, Any], record: DerivationRecord) -> tuple[str, ...]:
+    """The environment of a derivation and the system's it rests on, where it is a component's, by
+    the names they have now."""
+    own = record.aliases.get(record.environment, record.environment)
+    below = getattr(objects.get(own), 'rests_on', None)
+    return (own, below['environment']) if below else (own,)
+
+
+def _listed_below(objects: Mapping[str, Any], record: DerivationRecord, environment: Any
+                  ) -> list[Mapping[str, Any]]:
+    """Every source an event of a derivation's environment lists, or one of the system's."""
+    lives = [environment, *(objects.get(each) for each in _own_and_below(objects, record)[1:])]
+    return [source for life in lives for event in getattr(life, 'events', ())
+            for source in event['sources']]
+
+
 def _first_reads(objects: Mapping[str, Any], record: DerivationRecord, specification: str,
                  seen: set[tuple[int, str]]) -> list[tuple[DerivationRecord, int, str]]:
     """(record, step, name) where each object a specification rests on, and no step made, is
@@ -3698,8 +3716,8 @@ def _first_reads(objects: Mapping[str, Any], record: DerivationRecord, specifica
     makers: dict[str, tuple[DerivationRecord, str]] = {}
     for each in objects.values():
         if isinstance(each, DerivationRecord) and each is not record \
-                and each.aliases.get(each.environment, each.environment) \
-                == record.aliases.get(record.environment, record.environment):
+                and each.aliases.get(each.environment, each.environment) in _own_and_below(
+                    objects, record):
             for step in each._steps:
                 for made in step['produced']:
                     makers.setdefault(made['sha256'], (each, made['name']))
@@ -3760,8 +3778,7 @@ def _inputs_silent(objects: Mapping[str, Any], record: DerivationRecord, environ
     """What a step read beside the sources, a frequency response say, that does not say whether it
     was measured or simulated: the sheet says of it that simulated data is not ruled out. A
     source is asked its own at Sources, and to be listed first where it is not."""
-    told = {source['object'] for event in getattr(environment, 'events', ())
-            for source in event['sources']}
+    told = {source['object'] for source in _listed_below(objects, record, environment)}
     steps, silent = record._steps, {}
     makers = _makers(steps)
     for k in sorted(_rests_on(steps, specification, True)):
@@ -3792,8 +3809,8 @@ def _sources_unseen(objects: Mapping[str, Any], record: DerivationRecord, enviro
     from .screen_record import screen_of
 
     screened = _looked_at(objects)
-    classes = {source['object']: source['class'] for event in getattr(environment, 'events', ())
-               for source in event['sources']}
+    classes = {source['object']: source['class']
+               for source in _listed_below(objects, record, environment)}
     listed = set(classes)
     provenance = getattr(objects, 'provenance', {})
     out: list[OpenFinding] = []
@@ -4171,10 +4188,23 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
             f'{_in_words(value)} of {of}' for of, value in waiting),
             'Look at each, and approve them to issue', False, kind='agent_chose',
             facts=['event', waiting])
+    if getattr(environment, 'rests_on', None) is not None and event is not None:
+        from .component_environment import since_mapped
+
+        since = since_mapped(objects, environment, event)
+        if since:
+            out.append(OpenFinding(
+                'reduce', _of('mapped_since', 'What the records are mapped from is not as it was: '
+                              + '; '.join(said for said, _content_of_it in since), since),
+                'Bring everything up to date with Derive for a Component', True, 'look',
+                effect='What was mapped before is used as it was mapped.', kind='mapped_since'))
     if record is None:
         return out
     steps = record.steps
     rests = _rests_on(steps, specification)
+    # what a component's environment mapped: what changed behind it is told once, above
+    mapping = set() if getattr(environment, 'rests_on', None) is None else {
+        k for k, step in enumerate(steps) if step['operation'] == 'project.map_to_component'}
 
     def left(stale: Collection[int]) -> list[int]:
         """Those of these steps that no later run stands in for. One the specification rests on
@@ -4193,6 +4223,9 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         hashes.pop(name, None)                      # told by `_stale_steps`
     for name in (*gone, *kept):
         hashes.pop(name, None)                      # told of the source itself
+    for k in mapping:
+        for entry in steps[k]['reads']:
+            hashes.pop(entry['name'], None)         # told by `since_mapped`
     for k in left(record.invalidated(hashes)):
         say(steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
                                 f'{_content(hashes.values())})'), 'Do the step again', True, k,
@@ -4205,6 +4238,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         return f'step{"s" * (len(waits) != 1)} {", ".join(str(k + 1) for k in waits)}'
 
     for (name, sha256), touched in _links_changed(objects, steps).items():
+        touched = [k for k in touched if k not in mapping]
         waits = left(record.invalidated({}, touched))
         if waits:
             say(steps[waits[0]]['stage'],
@@ -4220,7 +4254,9 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         now_hash = event_hash(event)
         used = {k: step['environment'] for k, step in enumerate(steps) if 'environment' in step}
         changes = [(('event', event['name']), f'The event {event["name"]}', now_hash,
-                    [k for k, each in used.items() if each['event'] != now_hash])]
+                    # a mapping uses nothing the event says of itself
+                    [k for k, each in used.items() if each['event'] != now_hash
+                     and k not in mapping])]
         changes += [(('source', name), f'What the event says of {name}', listed.get(name),
                      [k for k, each in used.items()
                       if name in each['sources'] and each['sources'][name] not in (

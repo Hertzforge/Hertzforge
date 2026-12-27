@@ -12517,8 +12517,8 @@ class Project(dict):
 
     def edit_event(self, environment: Any, event: str, **change: Any) -> str:
         """Change an event of an environment (`Environment.edit_event`), with
-        every derivation of that environment and every component that names
-        the event following a new name (`DerivationRecord.rename_event`).
+        every derivation of that environment, every component that names
+        the event and every environment that rests on it following a new name (`DerivationRecord.rename_event`).
 
         Parameters
         ----------
@@ -12542,6 +12542,8 @@ class Project(dict):
                 record.rename_event(event, called)
             elif isinstance(record, Component):
                 record.rename_event(name, event, called)
+            elif isinstance(record, Environment):
+                record.event_renamed_below(name, event, called)
         return called
 
     def add_source(self, environment: Any, event: str, source: Any, source_class: str,

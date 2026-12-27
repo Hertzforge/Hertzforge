@@ -149,6 +149,7 @@ Set up what is known: the service life, its events and the objects each event re
 | Make Map to Component | Says how a component's motions are reached from the gauges of a region, a route for each band. It shows first what each route can do for these gauges. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Compare Routes | Takes one matrix to the component by every route that can run, and shows by band how far apart their levels are. It makes nothing. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Check Map Against the Lab Test | Applies a map to a lab test's own matrix and compares what it gives with what the lab measured at the component. The map holds the check, and a map that misses can still be used. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Derive for a Component | Makes a component's own environment from the system's and a map, with every record that can be mapped taken there, or brings the one there is up to date. It shows first what can be mapped. See [A Component's Own Environment](#a-components-own-environment) |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
 | Import Files | Several files at once, or a folder of them, each object named for its file. The project keeps its own name. A file brought in before is said, by its checksum, and so is one that holds the same samples as an object of the project |
@@ -1370,7 +1371,8 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
    with the reason for each part. With no band typed it shows only that.
 3. Type `suggested` to use the whole split, or a route for each band, one to a line, and make the map.
    `rigid` alone is every line.
-4. Map to Component takes each measured matrix through the map.
+4. Map to Component takes each measured matrix through the map. Derive for a Component does it for every
+   record of an environment at once: see [A Component's Own Environment](#a-components-own-environment).
 
 | Route | Typed As | What It Is |
 |---|---|---|
@@ -1474,6 +1476,46 @@ step of Map to Component, and nothing in this table blocks:
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
+
+### A Component's Own Environment
+
+Derive for a Component, in Sources, takes the environment of a system and a map to a component, and makes
+the component's own environment in the same project. **Map first, then derive:** each record is mapped, and
+the statistics are taken at the component. A limit taken at the gauges first and then carried through a map
+is another number, since an envelope has no phase between its gauges.
+
+Without Make It it shows a table of what it would do and changes nothing. With it:
+
+- The component's environment says what it rests on, and holds the component and the map by content.
+- Its events have the names, kinds, durations and counts of the system's, each linked to its original.
+- Each field record that has a matrix with the map's gauges is mapped, by one step of Map to Component in a
+  derivation of its event, and is a source of that event. It carries the weight, the adder and the unit the
+  system's event gives the record, and says which route reached it.
+- What cannot be mapped is listed with what to do, and the rest go ahead:
+
+| Listed | What to Do |
+|---|---|
+| A time history with no matrix yet | Compute its cross spectra at Reduce, in a derivation of the system's event |
+| A matrix without a gauge the map reads | Compute it with every gauge of the region, or make a map from the gauges it has |
+| A lab test, a model's result or a table | Nothing: only field records are mapped. A lab test checks a map |
+
+An event with nothing to map is made with no source. Only an environment with no record that can be mapped is
+refused. The class of a mapped source is a model's prediction, since the map is one, unless every band is
+direct.
+
+**When something behind it changes.** A record measured again, a new record, another map, or a changed
+event, region or component shows as one finding in the component's derivation, *What the records are
+mapped from is not as it was*. It is a look, it can be accepted, and what was mapped before can still be
+used. Its link opens Derive for a Component, which brings everything up to date:
+
+- New events and records are added, and what rests on something changed is mapped again in its place.
+- The later steps of the component's derivations are run again with the values they had.
+- What a person did there stays, and is said: an event or a weight changed there, a source taken out, a
+  product changed by hand, and what an issued revision was made from.
+
+An agent may run it. It does not bring later steps up to date for an agent, since that is a person's.
+What is open on a record in the system's derivation shows in the component's as it does in any derivation
+that reads another's product.
 
 ## Data Quality and Gaps
 

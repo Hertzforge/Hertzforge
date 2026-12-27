@@ -419,6 +419,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
         'give': 'interface_points'}),
     'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
     'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
+    'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),
     'edit_environment_event': ('random', {'environment': 'Life', 'event': 'Cruise',

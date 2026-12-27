@@ -34,7 +34,7 @@ from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .made_names import after
-from .ops_environment import INSIDE, _who_chose, step_of
+from .ops_environment import INSIDE, _who_chose, run_operation, step_of
 from .ops_specify_component import COMPONENT, _in_meters
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .whole_steps import all_whole
@@ -590,7 +590,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
                    for role in roles if params[role]],
         reference_point=(layout.point or modal.point)
         if 'rigid' in used or params['give'] == 'interface' else None,
-        left_out=left, elastic=elastic, chosen=who)
+        left_out=left, elastic=elastic, chosen=who,
+        made_with={key: value for key, value in params.items() if key not in ('name', 'keep')})
 
 
 # ---- how it is shown ----------------------------------------------------------------------------
@@ -698,6 +699,32 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.insert(0, v.row('Added', name, None, 'info'))
     return [table, *([_suggestion_table(suggested)] if asked else ()), _band_table(made),
             v.reading(name, [*rows, *_map_rows(made)])]
+
+
+def made_again(project: Any, name: str) -> None:
+    """Make a map again from what it was made from as that is now, with the values it was made with
+    and who chose them, in its place and under its name; then each check of it, against the same
+    lab test. ValueError, in words, for a map that does not say what it was made with."""
+    from .ops_specify_map_check import CHECK_MAP
+    from .redo import in_place_of
+
+    held: cm.ComponentMap = project[name]
+    if not held.made_with:
+        raise ValueError(f'{name} does not say what it was made with: make it again with Make Map '
+                         'to Component')
+    with in_place_of(project, [name]):
+        run_operation(project, MAKE, {**held.made_with, 'name': name, 'keep': True})
+    made: cm.ComponentMap = project[name]
+    made.chosen, made.notes = dict(held.chosen), held.notes
+    for band in made.bands:
+        was = next((each for each in held.bands if all(
+            each[key] == band[key] for key in ('low', 'high', 'route'))), None)
+        if was is not None:
+            band['chosen'] = dict(was['chosen'])
+    for check in held.checks:
+        if check.get('made_with'):
+            run_operation(project, CHECK_MAP, {**check['made_with'], 'map': name})
+            made.checks[-1]['chosen'] = dict(check['chosen'])
 
 
 # ---- applying it --------------------------------------------------------------------------------

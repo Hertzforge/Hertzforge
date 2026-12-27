@@ -573,7 +573,13 @@ def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding
              ) -> list[dict[str, Any]]:
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
-    uneven for names Octave Bands, on the first spectrum the limit was taken over."""
+    uneven for names Octave Bands, on the first spectrum the limit was taken over, and what a
+    component's records were mapped from names Derive for a Component, on its environment."""
+    if found.kind == 'mapped_since':
+        return [{'label': _op_title('project.derive_for_component'),
+                 'operation': 'project.derive_for_component', 'stage': 'sources',
+                 'params': {'environment': record.aliases.get(record.environment,
+                                                              record.environment)}}]
     if found.kind != 'profile_overshoot' or found.step is None:
         return []
     limits = [entry['record'] for entry in record.steps[found.step].get('quality', ())
@@ -1206,6 +1212,8 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                 Offered('project.make_component_map'),
                 Offered('project.compare_component_routes'),
                 Offered('project.check_component_map'),
+                # the component's own environment (`ops_specify_derive_component`)
+                Offered('project.derive_for_component'),
                 Offered('project.create_specification', _DENSITY)),
     'screen': (_BY_HAND,),
     'reduce': (_BY_HAND,),

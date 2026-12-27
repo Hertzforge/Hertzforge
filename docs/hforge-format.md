@@ -699,6 +699,7 @@ typed in, and nothing is armed by opening it.
                   dsets (each one UTF-8 string):
                     events           JSON, a list (below)
                     specifications   JSON, a list (below)
+                    rests_on         JSON, in a component's environment alone (below)
                     notes            plain text
 
 A service life: the events an article sees and what was issued from
@@ -725,6 +726,17 @@ revision `{"revision", "specification", "sha256", "record",
 record by name in the project and by hash. `record_sha256` is the
 record's own `sha256` when it was issued, so a record changed and hashed
 again no longer agrees with its environment.
+
+A component's environment, made from a system's and a map, says so in
+`rests_on`: `{"environment", "component": {"name", "sha256"}, "map":
+{"name", "sha256"}}`. Each of its events then has `original`, `{"event",
+"sha256"}`, the system's event by name and by the hash of its kind,
+duration, occurrences and location, and each source that came through the
+map has `mapped`, `{"record", "sha256", "matrix", "map", "reached",
+"taken"}`: the system's source it is of and the content that had, the
+matrix the map read, the map, the route that reached each band, and the
+`weight`, `uncertainty_db` and `unit` the system's event gave the record
+when it was taken. All three are absent from any other environment.
 
 An object's SHA-256, here and in `derivation/`, is that of everything
 saving it writes, in a fixed order, its name left out: the digest a test
@@ -943,7 +955,7 @@ is as in `test_series/`.
 How a component's motions are reached from the gauges of a region:
 `{"format": "hertzforge-component-map/1", "notes", "made_from", "kind",
 "reference_point", "inputs", "targets", "left_out", "elastic", "bands",
-"checks", "chosen"}`. `made_from` names each object read, with `as`
+"checks", "chosen", "made_with"}`. `made_from` names each object read, with `as`
 (`component`, `region`, `geometry`, `shapes`, or `check` for the matrix a modal
 band was checked with), `name` and `sha256`. `inputs` are the channels read, in
 the order of a matrix's columns, and `targets` what is given, in the order of
@@ -957,7 +969,9 @@ A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
 (`direct`, `rigid`, `modal`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with
 `matrix_sha256`, the `conditions` measured when it was made, and `chosen`, who
 chose the route (`{"by": "default"}` for a band the package suggested, whose
-`why` says the reason; `why` is empty or absent otherwise). A matrix is targets by inputs, or lines by targets by inputs,
+`why` says the reason; `why` is empty or absent otherwise). `made_with`, of a map
+and of each check, holds the params it was made with, from which it is made again
+when what it was made from changes; it is absent where nothing says. A matrix is targets by inputs, or lines by targets by inputs,
 in SI: accelerations in, m/s^2 or rad/s^2 out. Its hash is of the text of its
 shape followed by its values, little-endian in row order. In a `zone` band a
 row of an acceleration is not zero at each input whose highest density is the
@@ -967,7 +981,7 @@ of an input `channel`, and `basis` is why, in the person's words. The `condition
 `shapes_from` (`model`, `test`, or empty where nothing says), and how it was
 checked in `left_out_check`. Each of `checks` holds the map against a lab test:
 `{"with", "fitted_on", "allowed_db", "status", "verdict", "rests_on",
-"own_data", "chosen_on_it", "points", "bands", "levels", "rigid", "chosen"}`.
+"own_data", "chosen_on_it", "points", "bands", "levels", "rigid", "chosen", "made_with"}`.
 `with` and `fitted_on` (null where it was not said) are a `name` and `sha256`,
 `status` is `passed`, `failed`, `in part` or `not judged`, `points` are the
 targets compared, and a band has its `low`, `high` and `route`, whether it

@@ -226,6 +226,8 @@ WHOLE = {
                                       'picked',
     'project.make_component_map': 'the lowest elastic mode of the shapes is read, whichever is '
                                   'picked',
+    'project.derive_for_component': 'every field record of the environment is mapped, each matrix '
+                                    'whole',
     'project.state_stood': 'what stood in the component\'s place is the same for every channel of a '
                            'source',
     'project.issue_derivation': 'a specification is issued whole',

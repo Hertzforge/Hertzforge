@@ -356,7 +356,8 @@ def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     check = {'with': lab_of, 'fitted_on': fitted, 'allowed_db': params['allowed_db'],
              'status': status, 'verdict': words, 'rests_on': rests, 'own_data': own,
              'chosen_on_it': chosen, 'points': points, 'bands': bands, 'levels': levels,
-             'rigid': rigid, 'chosen': who}
+             'rigid': rigid, 'chosen': who,
+             'made_with': {key: value for key, value in params.items() if key != 'map'}}
     _edited(project, map_name, 'add_check', check)
     worst = mc.worst_of(bands)
     rows = [v.row('Verdict', words, None, 'pass' if status == 'passed' else 'warn'),
