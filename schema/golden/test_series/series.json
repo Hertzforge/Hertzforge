@@ -21,7 +21,7 @@
    },
    "derivation": {
     "name": "Cruise Derivation",
-    "sha256": "7a5e1c447d1be70b2f594aa625481659a005937e0e7b538aa332e6c20afe46cf"
+    "sha256": "4f312f7967a77e52ff18ed19d38be7fe898ebf26b17f366c05d8052ae7cd46ab"
    },
    "controls": [
     "101Z+"
@@ -49,7 +49,7 @@
    "start_mode": "hold at each level",
    "setup": {
     "object": "Cruise Level",
-    "sha256": "0f0eb34cdc1ec2caa8e2b9c7b3d586c1c84c13877d39a5771b8bbe236d762923",
+    "sha256": "392860d716cf6ee7922ca92bb886fd4c0a2b8362be8980d1b9a277fb973abdc7",
     "content": {
      "module": "random",
      "sets": [
@@ -87,7 +87,7 @@
       "fills": "the profile",
       "issued": {
        "revision": "A",
-       "record_sha256": "7a5e1c447d1be70b2f594aa625481659a005937e0e7b538aa332e6c20afe46cf"
+       "record_sha256": "4f312f7967a77e52ff18ed19d38be7fe898ebf26b17f366c05d8052ae7cd46ab"
       }
      }
     }
@@ -131,7 +131,7 @@
    {
     "test": "Cruise Level",
     "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
-    "derivation": "7a5e1c447d1be70b2f594aa625481659a005937e0e7b538aa332e6c20afe46cf"
+    "derivation": "4f312f7967a77e52ff18ed19d38be7fe898ebf26b17f366c05d8052ae7cd46ab"
    }
   ]
  },
@@ -142,7 +142,7 @@
    "at": "2026-01-05T09:00:00+00:00",
    "text": "Agreed",
    "policy": "284888a6e1d3b777f4a32229e2f7d457884bd39cd872ff96e78dbfdb70ed0182",
-   "envelope": "e4d97740a5724644c4937cbaee156af07847a2a3c656fafb779f57bc468a9faf",
+   "envelope": "913d3be776eaba8876f93256950cc2b60d2e7c3b7d6210d0453f129c712f50c1",
    "terms": {
     "on_drifted": "step",
     "on_compared": "person",
@@ -151,9 +151,9 @@
    "tests": [
     {
      "name": "Cruise Level",
-     "said": "ac3e0547f9dce10a54630f561a69cd3b20a9335e6b5d5254d1b8a07ce7f723bb",
+     "said": "a3a55deca83223e180d2a1a7ef1be1838558fd7b49803047b405e23b1b6a4c05",
      "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
-     "derivation": "7a5e1c447d1be70b2f594aa625481659a005937e0e7b538aa332e6c20afe46cf"
+     "derivation": "4f312f7967a77e52ff18ed19d38be7fe898ebf26b17f366c05d8052ae7cd46ab"
     }
    ]
   },
@@ -163,7 +163,7 @@
    "at": "2026-01-05T09:00:00+00:00",
    "text": "Agreed. Both signatures are by the same person",
    "policy": "284888a6e1d3b777f4a32229e2f7d457884bd39cd872ff96e78dbfdb70ed0182",
-   "envelope": "e4d97740a5724644c4937cbaee156af07847a2a3c656fafb779f57bc468a9faf",
+   "envelope": "913d3be776eaba8876f93256950cc2b60d2e7c3b7d6210d0453f129c712f50c1",
    "terms": {
     "on_drifted": "step",
     "on_compared": "person",
@@ -172,15 +172,15 @@
    "tests": [
     {
      "name": "Cruise Level",
-     "said": "ac3e0547f9dce10a54630f561a69cd3b20a9335e6b5d5254d1b8a07ce7f723bb",
+     "said": "a3a55deca83223e180d2a1a7ef1be1838558fd7b49803047b405e23b1b6a4c05",
      "specification": "341360111bfbfcea7a122b9bb210859e95971d1b98675dcf06daeb3c6d94b9c5",
-     "derivation": "7a5e1c447d1be70b2f594aa625481659a005937e0e7b538aa332e6c20afe46cf",
+     "derivation": "4f312f7967a77e52ff18ed19d38be7fe898ebf26b17f366c05d8052ae7cd46ab",
      "controls": [
       "101Z+"
      ],
      "article_model": null,
      "level": null,
-     "setup": "0f0eb34cdc1ec2caa8e2b9c7b3d586c1c84c13877d39a5771b8bbe236d762923"
+     "setup": "392860d716cf6ee7922ca92bb886fd4c0a2b8362be8980d1b9a277fb973abdc7"
     }
    ]
   }
