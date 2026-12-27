@@ -225,6 +225,16 @@ _LONG = '''@page { @bottom-right { content: "Page " counter(page) " of " counter
 '''
 
 
+def number_css(report: Any) -> str:
+    """The page number of a run's report on each printed page (its first block asks, `numbered`): one
+    of several pages, passed on, is not whole without it. Empty for a report that numbers its own."""
+    if standing_words(report) or not any(
+            block.get('numbered') for block in getattr(report, 'blocks', ())):
+        return ''
+    return ('\n@page { @bottom-right { content: "Page " counter(page) " of " counter(pages); '
+            'font-size: 8pt; color: #1f2328; } }\n')
+
+
 def margin_css(report: Any) -> str:
     """The stylesheet that puts the report's marking and `standing_words` in the margins of every
     printed page, in place of the strips the page draws them in on a screen. Empty for a report
