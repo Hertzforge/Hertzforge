@@ -94,6 +94,12 @@
 		if (await acq.useStation()) leaving = false;
 	}
 
+	/** The choice taken from the question on the way out: it is used, and the person goes on where they were going. */
+	async function useAndLeave() {
+		await use();
+		if (!acq.stationDirty && !acq.experimentalAsk) tests.fromConfigure();
+	}
+
 	async function confirmExperimental() {
 		if (await acq.confirmExperimental()) leaving = false;
 	}
@@ -123,6 +129,7 @@
 			<span id="leave-words">The station chosen here is not in use yet.</span>
 			<button class="btn ghost sm" data-testid="configure-stay" onclick={() => (leaving = false)}>Stay</button>
 			<button class="btn sm" data-testid="configure-leave-confirm" onclick={back}>Put Back and Leave</button>
+			<button class="btn primary sm" data-testid="configure-use-leave" disabled={!!useWhy || !acq.draftComplete || acq.busy !== null} title={useWhy ?? undefined} onclick={useAndLeave}>Use This Station</button>
 		</div>
 	{/if}
 
