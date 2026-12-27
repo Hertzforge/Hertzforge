@@ -248,7 +248,10 @@
 		flex: 1 1 calc(100% - 32px);
 	}
 
+	/* in a low window the button stays in reach while the warnings above it scroll */
 	.hold .btn {
+		position: sticky;
+		bottom: var(--sp-2);
 		margin-left: auto;
 	}
 
