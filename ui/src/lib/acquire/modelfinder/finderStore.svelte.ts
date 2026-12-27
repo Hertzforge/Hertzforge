@@ -40,7 +40,7 @@ import { modelName } from '../model/model';
 import { recentModels } from '../model/storedModel.svelte';
 import { recheckOnChange } from '../recheck.svelte';
 import { regresses } from '../runOrder';
-import { errorCount, type FieldErrors } from '../setup';
+import { errorCount, type FieldErrors, sameKey } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fitLines, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
@@ -288,7 +288,7 @@ export class ModelFinderStore {
 		const s = this.now;
 		if (!s) return 'none';
 		if (!this.held || this.held.runId !== s.run_id) return 'unread';
-		return this.held.key === this.key ? 'applied' : 'changed';
+		return sameKey(this.held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	private get verbContext(): FinderVerbContext {

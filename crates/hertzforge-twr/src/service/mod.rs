@@ -2307,6 +2307,15 @@ impl<P: ReferencePlayer> TwrService<P> {
         })
     }
 
+    /// The peak of the full-level drive the identification predicts, volts, at the
+    /// review hold: the number [`Service::proceed`] checks against the ceiling in
+    /// AUTO. Read only. `None` without a plant.
+    pub fn predicted_full_level_vpk(&self) -> Option<f64> {
+        let plant = self.closed.as_ref()?.plant.as_ref()?;
+        let full = plant.full_level_drive(&self.prepared.target_full).ok()?;
+        Some(peak_abs(&full))
+    }
+
     /// The peak of the drive in force at the present level, volts: what the
     /// next play would play before the clip. `None` before there is a drive.
     pub fn drive_in_force_vpk(&self) -> Option<f64> {

@@ -24,7 +24,7 @@ A run goes through these steps in order:
    them blocks the run until the operator arms past it in their own words.
 2. **Identification.** Random's broadband identification: a noise burst under full level that
    measures how the control channels answer across the band, how well (the coherence), and the
-   delay between the drive and the response. It gives the floor law its plant and each tone its
+   delay between the drive and the response. It gives the floor law its system and each tone its
    feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
    before anything plays at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on

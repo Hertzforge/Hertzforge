@@ -333,7 +333,7 @@ Present only where they mean something:
             sine_cycles (when set), sine_target_db, sine_refine,
             sine_chosen (when set)   the sine extraction setting
             source                   'SIM' for values from a simulated
-                                     plant, 'HARDWARE' for values measured
+                                     structure, 'HARDWARE' for values measured
                                      on real hardware; absent when not
                                      known. A Rattlesnake run sets it from
                                      its hardware, and what a project
@@ -660,6 +660,9 @@ attribute of its own, so a file written before it reads the same.
                             known; {} when not recorded
                    origin   JSON: where it came from (below)
                    notes    the operator's notes, plain text
+                   reference_name  optional: what the reference `config`
+                            gives by SHA-256 is called, plain text;
+                            left out when not known
 
 One test module's setup, saved so it can be opened again. `module` is
 the test it is for, by the name a run's manifest gives its test:

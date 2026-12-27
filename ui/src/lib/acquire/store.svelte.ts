@@ -624,7 +624,7 @@ export class AcquireState {
 		if (!run || run.state === 'unconfigured') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== run.run_id) return 'unread';
-		return held.key === this.setupKey ? 'applied' : 'changed';
+		return sameKey(held.key, this.setupKey) ? 'applied' : 'changed';
 	}
 
 	get isLive(): boolean {

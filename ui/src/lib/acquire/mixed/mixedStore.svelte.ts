@@ -42,7 +42,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost, sameKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 import type { AcquireState } from '../store.svelte';
@@ -374,7 +374,7 @@ export class MixedStore {
 		if (!s || s.state === 'unconfigured') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return sameKey(held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	get pending(): string | null {

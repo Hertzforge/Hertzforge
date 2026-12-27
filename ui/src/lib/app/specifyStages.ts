@@ -6,7 +6,7 @@ import type { OperationDescriptor, ParamDescriptor, SourceClass, ProjectObject, 
 
 export interface Stage {
 	name: string;
-	/** In the service's words: Not started, In work, Done, Needs a person or Inputs changed since issue. */
+	/** In the service's words: Not started, Not needed, In work, Done, Needs a person or Inputs changed since issue. */
 	state: string;
 	summary: string;
 	/** The ids of the operations offered at it, in order. */

@@ -52,10 +52,10 @@
 		const f = simulation.flags;
 		if (f.plant?.source === name) {
 			return f.plant.modes
-				? { what: 'plant', part: true, title: `${f.plant.modes.length} of its modes are the plant a simulation runs on` }
-				: { what: 'plant', part: false, title: 'The plant a simulation runs on, every mode' };
+				? { what: 'plant', part: true, title: `${f.plant.modes.length} of its modes are the structure a simulation runs on` }
+				: { what: 'plant', part: false, title: 'The structure a simulation runs on, every mode' };
 		}
-		if (f.table === name) return { what: 'table', part: false, title: 'The channel table a simulation runs on: the plant is driven at its Drive rows, or at its force references when it has none' };
+		if (f.table === name) return { what: 'table', part: false, title: 'The channel table a simulation runs on: the structure is driven at its Drive rows, or at its force references when it has none' };
 		if (f.specification === name) return { what: 'specification', part: false, title: 'The specification a simulation controls to' };
 		return null;
 	}
@@ -831,7 +831,7 @@
 							<span class="num">{mode.frequency.toPrecision(5)} Hz</span>
 							<span class="num dim">{(mode.damping * 100).toFixed(2)} %</span>
 							{#if naming(o.name, 'mode', mode.index)}{@render subField(`mode ${mode.index}`, mode.description)}{:else if mode.description}<span class="dim desc" title={mode.description}>{mode.description}</span>{/if}
-							{#if simulation.flags.plant?.source === o.name && simulation.flags.plant.modes?.includes(mode.index - 1)}<span class="sim" data-testid="flag-mode-{mode.index}" title="A mode of the plant a simulation runs on"><Icon name="simulate" size={12} /></span>{/if}
+							{#if simulation.flags.plant?.source === o.name && simulation.flags.plant.modes?.includes(mode.index - 1)}<span class="sim" data-testid="flag-mode-{mode.index}" title="A mode of the structure a simulation runs on"><Icon name="simulate" size={12} /></span>{/if}
 						</div>
 					{/each}
 					{#if kids.residual}

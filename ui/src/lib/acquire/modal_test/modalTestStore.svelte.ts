@@ -38,7 +38,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
 import { askAgainUnanswered } from '../recheck.svelte';
-import { errorCount, type FieldErrors } from '../setup';
+import { errorCount, type FieldErrors, sameKey } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import type { RowEdit } from '../table';
 import { toRefusal, type Refusal } from '../words';
@@ -312,7 +312,7 @@ export class ModalTestStore {
 		if (!s || s.state === 'none') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return sameKey(held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	get pending(): string | null {

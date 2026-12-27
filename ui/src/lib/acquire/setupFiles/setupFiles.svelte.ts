@@ -10,6 +10,7 @@
  * in its own words. Nothing here applies, arms or starts anything.
  */
 
+import { sameKey } from '../setup';
 import { BEFORE_SEED } from '../tableHome';
 import { PROTOCOL, type ChannelRow, type ProjectSummary } from '$lib/protocol/types';
 import { canonical, carried, MODULE_TITLES, vetSetup, type SetupListing, type SetupModule, type SetupOrigin, type TestSetupObject, type Vetting } from './setupFile';
@@ -35,6 +36,8 @@ export interface Note {
 	text: string;
 	/** Of a draft just filled: the run the test had then, '' for none. That nothing is applied is said until it has another. */
 	filledOver?: string;
+	/** What is said after it while the project has not been saved. */
+	unsaved?: string;
 }
 
 /** What is said of a draft just filled, until it is applied. */
@@ -144,6 +147,8 @@ export class SetupFiles {
 	/** The note as it is true now: a setup applied since the draft was filled is not said to be unapplied. */
 	get said(): Note | null {
 		const note = this.note;
+		if (note?.unsaved && this.project.summary?.modified) return { ...note, text: `${note.text} ${note.unsaved}` };
+		if (note?.filledOver !== undefined && this.host.store && (this.host.store as { setupStatus?: string }).setupStatus === 'applied') return { ...note, text: `${note.text} It is identical to the setup the control service holds.` };
 		return note?.filledOver === undefined || (this.runNow && this.runNow !== note.filledOver) ? note : { ...note, text: `${note.text} ${NOT_APPLIED}` };
 	}
 
@@ -236,7 +241,8 @@ export class SetupFiles {
 			table: this.host.table(),
 			title: this.host.title(),
 			notes: this.saveNotes,
-			origin: this.origin.recorded
+			origin: this.origin.recorded,
+			...(this.host.referenceName?.() ? { reference_name: this.host.referenceName() } : {})
 		};
 		this.busy = 'Saving the setup';
 		try {
@@ -244,7 +250,7 @@ export class SetupFiles {
 			this.project.apply(res.project);
 			this.cameFrom({ kind: 'setup', name: res.name, ...carried(setup.origin) });
 			this.replacing = null;
-			this.note = { tone: 'pass', text: `Saved as "${res.name}" in the project. Save the project to keep it.` };
+			this.note = { tone: 'pass', text: `Saved as "${res.name}" in the project.`, unsaved: 'Save the project to keep it.' };
 			await this.refresh();
 			return true;
 		} catch (err) {
@@ -587,9 +593,11 @@ export class SetupFiles {
 
 	private take(p: Pending): boolean {
 		this.pending = null;
+		const was = this.host.key();
 		this.host.fill(p.setup.config, p.setup.table?.rows);
+		if (p.setup.reference_name) this.host.nameReference?.(p.setup.reference_name);
 		this.cameFrom(p.origin);
-		this.note = { tone: 'info', text: `"${p.name}" is in the draft.`, filledOver: this.runNow };
+		this.note = { tone: 'info', text: `"${p.name}" is in the draft${sameKey(was, this.host.key()) ? ', which already held an identical setup' : ''}.`, filledOver: this.runNow };
 		return true;
 	}
 }

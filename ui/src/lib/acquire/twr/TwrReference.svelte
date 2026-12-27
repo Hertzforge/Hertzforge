@@ -107,7 +107,7 @@
 						<div class="wide"><dt>SHA-256</dt><dd class="mono sub">{shortHash(facts.sha256)}</dd></div>
 					</dl>
 				{:else if d.reference.sha256}
-					<p class="aq-small aq-muted">The stored reference <span class="mono">{shortHash(d.reference.sha256)}</span>{d.reference.path ? `, from ${d.reference.path}` : ''}.</p>
+					<p class="aq-small aq-muted">{#if d.reference.name}"{d.reference.name}", the{:else}The{/if} stored reference <span class="mono">{shortHash(d.reference.sha256)}</span>{d.reference.path ? `, from ${d.reference.path}` : ''}.</p>
 				{:else}
 					<p class="aq-small aq-muted">None yet. Read one above.</p>
 				{/if}

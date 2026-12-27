@@ -247,7 +247,8 @@ export type TwrItemReason =
 	| 'clip_above_ceiling'
 	| 'highpass_above_band'
 	| 'identification_too_short'
-	| 'reference_resampled';
+	| 'reference_resampled'
+	| 'error_floor_over_gate';
 
 export type TwrReportItem = Omit<ReportItem, 'reason'> & { reason: TwrItemReason };
 

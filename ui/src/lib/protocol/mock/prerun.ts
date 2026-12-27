@@ -138,10 +138,10 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 		case 'twr':
 			return [
 				{
-					code: 'none_apply',
+					code: 'error_floor',
 					severity: 'info',
-					message: 'No pre-run check applies to time waveform replication.',
-					values: {}
+					message: "The run corrects 99.9 % of the reference's energy, so the error can go down to 3.2 %, under the gate of 10.0 %.",
+					values: { error_floor_pct: 3.16, gate_pct: 10, coverage: 0.999, band_hz: [20, 2000] }
 				}
 			];
 	}

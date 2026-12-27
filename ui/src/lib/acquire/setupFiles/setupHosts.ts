@@ -16,7 +16,7 @@ import { fromSineConfig, toSineConfig } from '../sine/sineSetup';
 import { fromMixedConfig, toMixedConfig } from '../mixed/mixedSetup';
 import { fromShockConfig, toShockConfig } from '../shock/shockSetup';
 import { fromSrsConfig, toSrsConfig } from '../srs/srsSetup';
-import { fromTwrConfig, toTwrConfig } from '../twr/twrSetup';
+import { fromTwrConfig, toTwrConfig, twrReferenceName } from '../twr/twrSetup';
 import { fromExplorerConfig, toExplorerConfig } from '../explorer/explorerSetup';
 import { fromRecorderConfig, toRecorderConfig } from '../recorder/recorderSetup';
 import { fromPlaybackConfig, toPlaybackConfig } from '../playback/playbackSetup';
@@ -50,6 +50,9 @@ export interface SetupHost {
 	roundTrip(config: Config): Config | null;
 	/** The draft takes `config`. Nothing is sent, applied or armed. */
 	fill(config: Config, /** The channel table it was made with, where that is known: a reference in it is for that table's controls. */ rows?: ChannelRow[]): void;
+	/** What the draft's stored reference is called, '' when not known; and the draft told it by a saved setup. */
+	referenceName?(): string;
+	nameReference?(name: string): void;
 	/** The service's refusals of the draft as it stands, in its words. */
 	findings(): string[];
 	/** The service is checking the draft. */
@@ -246,6 +249,9 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			const s = app.twr;
 			return {
 				...wireHost(module, s, protocol, (c) => fromTwrConfig(c as never, s.setup.facts), (d) => toTwrConfig(d, s.twrLaws.find((l) => l.id === d.law.id) ?? null)),
+				needs: (c) => (Number.isFinite((c.limits as { drive_vpk_ceiling?: number | null } | undefined)?.drive_vpk_ceiling ?? NaN) ? [] : ['The drive ceiling has no usual value and no specification gives one: type it under Limits, in volts peak, before the test runs.']),
+				referenceName: () => twrReferenceName(s.setup),
+				nameReference: (name) => void (s.setup.reference.name = name),
 				// a seed's record is read in the control channel's unit, and stored as a pasted reference
 				seedParams: () => ({ units: s.unit }),
 				importSeed: async (imp) => {

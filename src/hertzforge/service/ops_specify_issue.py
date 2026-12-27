@@ -197,7 +197,8 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
              each.words, ', '.join(str(k + 1) for k in each.steps), why_not,
              json.dumps(offers) if (offers := offers_of(name, each, held_as_one)
                                    + removals(project, name, record, all_open, each)) else '',
-             json.dumps(opens) if (opens := opens_of(name, record, each)
+             json.dumps(opens) if (opens := opens_of(
+                 name, record, each, '' if event is None else event['kind'])
                                   + adds_source(project, record, each)) else '',
              json.dumps(field) if (field := field_of(record, each)) else '']
             for each in found

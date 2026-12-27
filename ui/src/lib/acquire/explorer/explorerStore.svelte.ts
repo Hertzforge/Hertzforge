@@ -36,7 +36,7 @@ import {
 } from '$lib/protocol/explorer';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, type FieldErrors } from '../setup';
+import { errorCount, type FieldErrors, sameKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -258,7 +258,7 @@ export class ExplorerStore {
 		if (!s || s.state === 'unconfigured') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return sameKey(held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	/** Why Apply and Start wait, in words, or null. */

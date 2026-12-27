@@ -385,7 +385,7 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
     """What pressing Issue makes, a row for each specification the derivation ends in: the
     specification, the name and revision it gets, its overall level, how long it runs, and what
     it changes against the revision in force. None of an issued record."""
-    from hertzforge.core.data import Specification
+    from hertzforge.core.data import Specification, TransientSpecification
     from hertzforge.core.derivation import (
         ends_of_chain,
         next_revision,
@@ -416,10 +416,15 @@ def to_issue(project: Any, record: DerivationRecord, life: Environment | None) -
                     level = (f'{level} for the floor, '
                              f'{_overall(spec, project[sines[0]])} with its tones')
         lasts = time_on_test(record, own)
+        # a waveform is played as long as it is
+        waveform = isinstance(spec, TransientSpecification)
+        if lasts is None and waveform:
+            lasts = float(spec.abscissa[-1] - spec.abscissa[0])
         change = change_between(project, in_place, record, own) if isinstance(
             in_place, DerivationRecord) else change_since(project, record, own)
         rows.append([end.name, name, revision, level,
-                     'Not stated' if lasts is None else lasting(lasts),
+                     'Not stated' if lasts is None else
+                     lasting(lasts) + ', the length of the waveform' * waveform,
                      '' if change is None else f'Against revision {change["before"]}: '
                                                f'{change["words"]}'])
     return rows
