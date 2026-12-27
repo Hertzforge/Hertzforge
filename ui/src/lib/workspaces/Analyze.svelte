@@ -56,11 +56,12 @@
 
 	// the action column's width, dragged by its edge and remembered; put away, it waits in the frame's header
 	const TABLE_KEY = 'hertzforge.actionTable';
+	const TABLE_WIDTH = 320;
 	function remembered(): { width: number; away: boolean } {
 		try {
-			return { width: 320, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
+			return { width: TABLE_WIDTH, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
 		} catch {
-			return { width: 320, away: false };
+			return { width: TABLE_WIDTH, away: false };
 		}
 	}
 	// the project tree, put away by its close button as the action table is, and remembered
@@ -92,7 +93,8 @@
 	function dragEdge(e: PointerEvent) {
 		e.preventDefault();
 		const start = e.clientX;
-		const from = tableWidth;
+		// from where it is drawn: a narrow window draws the default width narrower
+		const from = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? tableWidth;
 		const move = (m: PointerEvent) => {
 			tableWidth = Math.min(900, Math.max(160, from + m.clientX - start));
 		};
@@ -194,7 +196,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? 0 : tableWidth}px; --tree-width: {treeAway ? 0 : 316}px">
+<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeAway ? '0px' : 'min(316px, 25vw)'}">
 	<aside class="side" class:away={treeAway} aria-label="The project">
 		<ProjectPanel {app} onaway={() => keepTree(true)} />
 		{#if !app.catalog}
@@ -625,9 +627,16 @@
 		align-items: flex-start;
 		max-width: 460px;
 		margin: 8vh 0 0 4vw;
+		min-width: 0;
+	}
+
+	.frame svg {
+		display: block;
+		max-width: 100%;
 	}
 
 	.frame {
+		max-width: 100%;
 		margin-bottom: var(--sp-4);
 		padding: var(--sp-3);
 		background: var(--bg-1);
@@ -680,8 +689,8 @@
 	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a
 	   narrow pane instead of losing its end */
 	.selected header .meta {
-		flex: 1;
-		min-width: 0;
+		flex: 1 1 180px;
+		min-width: min(180px, 100%);
 		white-space: normal;
 	}
 
@@ -1025,6 +1034,15 @@
 
 	.selected .view.spectrum {
 		height: 340px;
+	}
+
+	/* on a narrow frame the tools and the legend take more rows: the pane grows by them, or its legend
+	   ran over the title of the plot under it */
+	@container (max-width: 620px) {
+		.selected .svviews.several:not(.panes) .view.spectrum {
+			height: auto;
+			min-height: 340px;
+		}
 	}
 
 	.selected .view.matrix {

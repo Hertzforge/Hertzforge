@@ -2252,6 +2252,9 @@
 	.live .legend {
 		gap: 0 var(--sp-3);
 		max-height: 42px;
+		/* a row of it where several plots share a pane: the plot under the pointer keeps its height */
+		flex: 0 1 auto;
+		min-height: 18px;
 		padding: 2px var(--sp-2) 3px;
 		font-size: var(--text-2xs);
 	}

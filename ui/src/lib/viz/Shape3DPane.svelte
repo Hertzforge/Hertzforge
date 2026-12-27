@@ -337,6 +337,9 @@
 
 	let canvasHost: HTMLDivElement;
 	let triad: SVGSVGElement;
+	/** The tools over the drawing: on a narrow pane they take more than a row, and the drawing starts under them. */
+	let toolsHeight = $state(0);
+	const ONE_ROW = 60;
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
 	let axesSvg: SVGSVGElement;
 
@@ -2110,6 +2113,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	class="shape3d"
+	style:--tools={toolsHeight > ONE_ROW ? `${toolsHeight + 8}px` : '0px'}
 	data-testid="view-shape3d"
 	tabindex="0"
 	role="group"
@@ -2178,7 +2182,7 @@
 		<div class="failure" role="alert">{failure}</div>
 	{/if}
 
-	<div class="top">
+	<div class="top" bind:clientHeight={toolsHeight}>
 		<div class="toolbar" role="toolbar" aria-label="Mode shape display">
 			{#if moves}
 			<button
@@ -2400,7 +2404,7 @@
 
 	.canvas {
 		position: absolute;
-		inset: 0;
+		inset: var(--tools) 0 0;
 	}
 
 	.canvas :global(canvas) {
@@ -2540,6 +2544,8 @@
 		bottom: var(--sp-2);
 		left: var(--sp-3);
 		align-items: flex-end;
+		/* the key and the axes stay side by side however narrow the pane */
+		flex-wrap: nowrap;
 	}
 
 	.toolbar {
@@ -2683,7 +2689,8 @@
 	}
 
 	.legend {
-		width: 200px;
+		flex: 0 1 200px;
+		min-width: 0;
 		padding-bottom: 2px;
 	}
 

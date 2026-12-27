@@ -223,6 +223,9 @@
 	/** The view cube: a click on a face looks straight at it, from the top a map of level over abscissa and record. */
 	let orientation: ReturnType<typeof triadScene> | null = null;
 	let triad: SVGSVGElement;
+	/** The tools over the drawing: on a narrow pane they take more than a row, and the drawing starts under them. */
+	let toolsHeight = $state(0);
+	const ONE_ROW = 60;
 	let geometry: BufferGeometry;
 	let curves: LineSegments | Mesh;
 	const marks = new Map<MarkKind, Mesh>();
@@ -1076,6 +1079,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	class="waterfall"
+	style:--tools={toolsHeight > ONE_ROW ? `${toolsHeight + 8}px` : '0px'}
 	data-testid="view-waterfall"
 	tabindex="0"
 	role="group"
@@ -1143,7 +1147,7 @@
 		<div class="failure" role="alert">{failure}</div>
 	{/if}
 
-	<div class="top">
+	<div class="top" bind:clientHeight={toolsHeight}>
 		<div class="toolbar" bind:this={toolbar} role="toolbar" aria-label="Waterfall display">
 			{#if view.quantities && onparams}
 				<div class="aq-seg sm" role="radiogroup" aria-label="Quantity">
@@ -1273,7 +1277,7 @@
 	.canvas,
 	.overlay {
 		position: absolute;
-		inset: 0;
+		inset: var(--tools) 0 0;
 	}
 
 	.canvas :global(canvas) {
@@ -1379,6 +1383,8 @@
 		bottom: var(--sp-2);
 		left: var(--sp-3);
 		align-items: flex-end;
+		/* the key and the axes stay side by side however narrow the pane */
+		flex-wrap: nowrap;
 	}
 
 	.toolbar {
@@ -1405,7 +1411,8 @@
 	}
 
 	.legend {
-		width: 200px;
+		flex: 0 1 200px;
+		min-width: 0;
 		padding-bottom: 2px;
 	}
 
@@ -1475,7 +1482,7 @@
 
 	.marker {
 		position: absolute;
-		top: -4px;
+		top: calc(var(--tools) - 4px);
 		left: -4px;
 		width: 8px;
 		height: 8px;
@@ -1486,7 +1493,7 @@
 
 	.readout {
 		position: absolute;
-		top: 0;
+		top: var(--tools);
 		left: 0;
 		display: flex;
 		flex-direction: column;

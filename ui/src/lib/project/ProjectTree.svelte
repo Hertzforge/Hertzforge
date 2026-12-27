@@ -1097,7 +1097,8 @@
 		text-align: right;
 		/* a count cut short is another count: it takes a second line, and is never cut */
 		white-space: normal;
-		flex: 0 1 auto;
+		/* it gives way before the name does */
+		flex: 0 999 auto;
 		max-width: 50%;
 	}
 
