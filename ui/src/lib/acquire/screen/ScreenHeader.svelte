@@ -133,7 +133,7 @@
 		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} held={startHold(acq) !== null} caution={acq.outcomeCaution} /></span>
 		<dl class="nums">
 			{#if !acq.clockHidden}
-				<div class="opt2">
+				<div>
 					<dt>Elapsed</dt>
 					<dd class="num" data-testid="run-elapsed" title={wallOnly ? 'Wall clock since the run started; station time once the run reports it' : undefined}>{clock(elapsed)}</dd>
 				</div>
@@ -153,7 +153,7 @@
 			{#if nums}
 				{@render nums()}
 			{:else}
-				<div class="opt">
+				<div>
 					<dt>At Level</dt>
 					<dd class="num" data-testid="run-at-level">{clock(atLevel)}{#if remaining !== null}<span class="to">, {clock(remaining)} left</span>{/if}</dd>
 				</div>
@@ -337,16 +337,15 @@
 		height: 24px;
 	}
 
-	/* One line: a number that does not fit drops whole to a second line, which is not shown. */
+	/* A number that does not fit goes whole to a second line: every one of them is needed to run the test. */
 	.nums {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 var(--sp-4);
-		height: 20px;
+		min-height: 20px;
 		margin: 0;
 		min-width: 0;
-		overflow: hidden;
 	}
 
 	/* A test type's own numbers come from its screen, so the rules reach them globally. */
@@ -357,16 +356,15 @@
 		gap: 6px;
 	}
 
-	/* A narrow window keeps the level and drops the clocks, the time at level first. */
-	@container (max-width: 1100px) {
-		.opt {
-			display: none !important;
+	/* A narrow window gives the state and its numbers a line of their own, so the buttons keep their places. */
+	@container (max-width: 1240px) {
+		.state {
+			order: 1;
+			flex-basis: 100%;
 		}
-	}
 
-	@container (max-width: 960px) {
-		.opt2 {
-			display: none !important;
+		.seat {
+			margin-left: auto;
 		}
 	}
 
