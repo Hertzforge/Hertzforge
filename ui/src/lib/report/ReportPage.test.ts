@@ -20,5 +20,7 @@ describe('a figure of a report', () => {
 it('writes the title once where the first block begins with it, as a sheet handed on alone does', () => {
 	const sheet = (html: string) => render(ReportPage, { props: { page: { title: 'Specification Sheet: A & B', marking: '', blocks: [{ kind: 'text', block: 0, label: '', caption: '', html }] } as unknown as ReportPageData } }).body;
 	expect(sheet('<h2>Specification Sheet: <code style="font: inherit">A &amp; B</code></h2>')).not.toContain('<h1');
+	// as the service draws it: inside the block's own boxes, a level down
+	expect(sheet('<div id="part-1"><div class="tight"><h3>Specification Sheet: <code>A &amp; B</code></h3></div></div>')).not.toContain('<h1');
 	expect(sheet('<h2>Another Heading</h2>')).toContain('<h1');
 });
