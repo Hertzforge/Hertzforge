@@ -2080,6 +2080,19 @@ SHA-256, and draws its plots with fewer lines, every high and low kept. Keep the
 said once, with a count of the channels it is of. A report is named for what it holds, as in "Derivation of
 Flight Limit Profile, Revision B".
 
+For a specification that rests on a map to a component, *From the System to the Component* comes after the
+sources and before the steps. It has:
+
+- the routes, with what each could give for these gauges, and the map band by band with what it rests on;
+- the check against a lab test by band, and a plot for each check point: the lab test solid with circles, the
+  map dashed with squares;
+- the share of each field record's motion that a map by FRFs carries, where one was used;
+- the allowance for the map's error, with its basis and who added it, or that none was added;
+- each field record with its SHA-256, and what was made of it on the way to the component and its axis.
+
+The routes are worked out again when the report is made. Where the map, or what it was made from, has changed since
+the issue, the section says so and does not show the one there now.
+
 A figure is found by the name and the content the record holds, so an object that has changed since is
 refused and none is drawn in its place.
 
@@ -2099,6 +2112,22 @@ have one, how coherent they are and what filled them. The derivation report has 
 pair for up to 12 pairs, and beyond that it draws the six most coherent and maps the coherence of them all.
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.
+
+What a specification rests on may need more than the one page. The sheet then has a page after it, the lines to
+sign move under that, and the signature covers all of it. Nothing on it has to be cleared before the issue. It
+has up to three parts, kept as they stood at the issue:
+
+- *From System Data*, for a specification that rests on a map: the system's environment, the field records and how
+  many are simulated, the gauges, the route in each band, what the map was made from, the lab test it was checked
+  against and by how much it missed, what stood in the component's place, the allowance for the map's error and
+  the bands nothing checked. What the project does not hold is said to be not stated.
+- *Left Out by Testing One Axis at a Time*, for a single-axis specification: its axis and how it was taken, the
+  control that goes with that, the cross-axis motion as limited or free, the rotations and the axes run apart, and
+  the response compared with the three tests, where it was. For random vibration it has the figures simulated for
+  this, as a known difference.
+- *Assumptions and Known Differences*: the sentence of each look or note, open or accepted, that has one for
+  the sheet, in this derivation or in one it rests on. One that several records share is said once, with how many. An accepted
+  one says who accepted it, when and why. Lines a person or an agent added come last, marked as added.
 
 Where nobody chose a tolerance or a setting, the entry says it is this project's own default, which nobody
 chose. A specification without limits of its own is drawn between the usual limits of its kind, and the entry says so.
