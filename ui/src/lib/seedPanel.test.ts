@@ -13,6 +13,7 @@ import MmixPrediction from '$lib/acquire/mimomixed/MmixPrediction.svelte';
 import MtwrStartWaits from '$lib/acquire/mimotwr/MtwrStartWaits.svelte';
 import RunVerbs from '$lib/acquire/RunVerbs.svelte';
 import { runActions } from '$lib/acquire/actions';
+import MimoFeasibility from '$lib/acquire/mimo/MimoFeasibility.svelte';
 import MimoRandomScreen from '$lib/acquire/mimo/MimoRandomScreen.svelte';
 import MimoReferencePreview from '$lib/acquire/mimo/MimoReferencePreview.svelte';
 import SeedPanel from '$lib/acquire/setupFiles/SeedPanel.svelte';
@@ -103,6 +104,31 @@ describe('the seed panel', () => {
 		}
 	});
 
+	it('never stands its buttons over a protective number box: they come after the boxes and stay there', () => {
+		const given = { ...answer, protective: [{ path: 'limits.abort', words: 'Abort above', value: 6 }] };
+		const html = seed({ answer: given });
+		const bar = html.indexOf('data-testid="setup-seed-to-typed"');
+		const box = html.indexOf('data-testid="setup-seed-typed"');
+		const take = html.indexOf('data-testid="setup-seed-take"');
+		// what sticks to the foot of the view stands before the boxes, so it is never drawn over one
+		expect(bar).toBeGreaterThan(-1);
+		expect(bar).toBeLessThan(box);
+		expect(take).toBeGreaterThan(box);
+		expect(html.slice(box, take), 'nothing long between a box and the button that waits for it').not.toContain('<details');
+		expect(html.slice(0, take).split('class="actions').pop()).toMatch(/^ still/);
+		expect(rule(read('setupFiles/SeedPanel.svelte').split('<style>')[1], '.actions.still')).toContain('position: static');
+		// with nothing to type the buttons stay in view
+		expect(seed()).not.toMatch(/setup-seed-to-typed|class="actions still/);
+	});
+
+	it('has the width of the screen on every test, over the section and never in the column beside it', () => {
+		const screens = ['mimo/MimoRandom', 'mimomixed/MimoMixed', 'mimoshock/MimoShock', 'mimosine/MimoSine', 'mimotwr/MimoTwr', 'twr/Twr', 'explorer/Explorer', 'playback/Playback', 'recorder/Recorder', 'modal_test/ModalTest', 'modelfinder/ModelFinder', 'mixed/Mixed', 'sine/Sine', 'shock/Shock', 'srs/Srs'];
+		for (const each of screens) expect(read(`${each}Screen.svelte`), each).toMatch(/\{#snippet files\(\)\}\s*<SetupFileBar [^>]*\/>\s*\{\/snippet\}[\s\S]*\n\t\{files\}\n/);
+		const screen = read('RandomScreen.svelte');
+		expect(screen.indexOf('<SetupFileBar')).toBeGreaterThan(-1);
+		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="withsum">'));
+	});
+
 	it('gives a number box the room its number takes, so no digit is cut', () => {
 		const box = (value: number) => render(NumberField, { props: { id: 'n', label: 'Peak', value, unit: 'g pk', compact: true } }).body;
 		expect(box(3.00021)).toContain('--chars: 7');
@@ -116,12 +142,10 @@ describe('the seed panel', () => {
 		for (const file of ['RandomScreen.svelte', 'pulse/PulseScreen.svelte']) expect(rule(read(file).split('<style>')[1], '.body'), file).toMatch(/padding: [^;]* var\(--sp-6\);[\s\S]*--foot: var\(--sp-6\);/);
 	});
 
-	it('stands, beside a setup, in a column as tall as what is in view, and first in a narrow window', () => {
+	it('leaves the column beside a setup as tall as what is in view', () => {
 		const style = read('pulse/PulseScreen.svelte').split('<style>')[1];
 		expect(rule(style, '.side')).toContain('max-height: calc(var(--room)');
 		expect(style).not.toMatch(/100vh/);
-		const narrow = style.split('@media (max-width: 1100px)')[1];
-		expect(narrow).toMatch(/\.side:has\(:global\(\.pending\)\) \{\s*order: -1;/);
 	});
 });
 
@@ -151,6 +175,16 @@ describe('what holds the Start of a MIMO TWR run', () => {
 	it('is listed beside the setup and on the Run card', () => {
 		expect(read('mimotwr/MtwrSummary.svelte')).toContain('<MtwrStartWaits waits={mt.startNeeds} />');
 		expect(read('mimotwr/MtwrRunView.svelte')).toContain('<MtwrStartWaits waits={mt.startWaits} />');
+	});
+});
+
+describe("MIMO Random's drives, each against its ceiling", () => {
+	it('gives the drives predicted only while the setup they were predicted for stands', () => {
+		const feasibility = [{ channel: 5, ceiling_vrms: 5, predicted_vrms: null, verdict: 'not_evaluated', message: 'After system identification.' }];
+		const page = (setupStatus: string) => words(render(MimoFeasibility, { props: { mimo: { check: { feasibility }, checkedKey: 'a', key: 'a', setupStatus, status: { prediction: { drive_rms_v: [1.47] } }, channels: { drives: [{ index: 5, description: 'Shaker 1' }] } } as never } }).body);
+		expect(page('applied')).toContain('1.47 V rms');
+		expect(page('changed')).toContain('Shaker 1');
+		expect(page('changed')).not.toContain('1.47 V rms');
 	});
 });
 

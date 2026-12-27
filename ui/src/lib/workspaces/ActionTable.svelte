@@ -213,6 +213,7 @@
 				{:else if a.runError}<p class="error" role="alert" data-testid="run-error">{a.refusedAt ?? a.runError}</p>
 				{:else if a.waiting}<p class="muted" data-testid="form-waiting">{a.waiting}</p>{/if}
 				{#if !liveForm || a.op.commits}
+				{#if a.op.previews && !a.previewButton && !liveForm}<p class="muted" data-testid="form-previews">The preview is drawn as the form changes. Nothing is made until Apply.</p>{/if}
 				{@render progress()}
 				<div class="runrow">
 					{#if a.previewButton && !liveForm}

@@ -64,7 +64,7 @@
 
 	<dl class="nums">
 		<div><dt>Parts time</dt><dd class="num" data-testid="mixed-parts-s">{status?.parts_s === null || status?.parts_s === undefined ? 'Not yet' : clock(status.parts_s)}</dd></div>
-		<div><dt>At this level</dt><dd class="num">{clock(status?.at_level_s)}{#if status?.remaining_at_level_s !== null && status?.remaining_at_level_s !== undefined}<span class="sub">, {clock(status.remaining_at_level_s)} left</span>{/if}</dd></div>
+		<div><dt>At this level</dt><dd class="num">{clock(status?.at_level_s)}{#if !shown.ended && status?.remaining_at_level_s !== null && status?.remaining_at_level_s !== undefined}<span class="sub">, {clock(status.remaining_at_level_s)} left</span>{/if}</dd></div>
 		{#if shown.ended}
 			<div><dt>Composite</dt><dd class="num" data-testid="mixed-total">The run has ended</dd></div>
 			<div><dt>Summed drive</dt><dd class="num" data-testid="mixed-drive">The run has ended</dd></div>

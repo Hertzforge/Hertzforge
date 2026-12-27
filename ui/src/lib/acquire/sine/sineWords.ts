@@ -130,6 +130,13 @@ export function limitingWords(channels: number[]): string {
 }
 
 /** The level card's status line for a Sine run. */
+/**
+ * How far the level a frame gives may stand from the one commanded and the tone still be on it. The
+ * frame's level is the measured one, which moves about the commanded one all through a steady sweep.
+ */
+const ON_LEVEL_DB = 1;
+export const onLevel = (level: number, commanded: number): boolean => Math.abs(level - commanded) <= ON_LEVEL_DB;
+
 export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, config?: SineConfig | null): LevelStatus {
 	const state = s?.state ?? 'unconfigured';
 	const f = live && s && live.run_id === s.run_id ? live : null;
@@ -167,8 +174,10 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	if (s?.notch ?? f?.notch) return { mark: 'control', text: limitingWords(limitChannelsOf(config)), tone: 'warn' };
 	const level = f?.level_db ?? s?.level_db ?? null;
 	const commanded = s?.level_db ?? f?.commanded_db ?? null;
-	if (f && level !== null && commanded !== null && Math.abs(level - commanded) > 0.05) return { mark: 'ramp', text: `Ramping to ${db(commanded)} at ${hz(freq)}`, tone: 'info' };
-	const atLevel = phase === 'full_level' ? `at full level, ${db(level)}` : `at ${db(level)}`;
+	if (f && level !== null && commanded !== null && !onLevel(level, commanded)) return { mark: 'ramp', text: `Ramping to ${db(commanded)} at ${hz(freq)}`, tone: 'info' };
+	// on its level it is named by the level asked for, as the header names it: the error beside it says how near
+	const named = commanded ?? level;
+	const atLevel = phase === 'full_level' ? `at full level, ${db(named)}` : `at ${db(named)}`;
 	const test = s?.test ?? f?.test ?? null;
 	if (test === 'sweep') {
 		const dir = s?.direction ?? f?.direction;

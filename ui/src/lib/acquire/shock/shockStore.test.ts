@@ -55,6 +55,16 @@ describe('the classical shock store', () => {
 		expect(shock.actions.apply.enabled).toBe(true);
 	});
 
+	it("keeps none of an earlier run's rows once another run starts", async () => {
+		const { shock } = await screen();
+		ready(shock);
+		expect(await shock.apply()).toBe(true);
+		const row = { index: 40 } as never;
+		shock.pulses = [row];
+		await shock.loadPulses('another-run');
+		expect(shock.pulses.map((p) => p.index)).not.toContain(40);
+	});
+
 	it("draws the pulse from the service's preview, and warns of shoulders that leave the quiet window", async () => {
 		const { shock } = await screen();
 		ready(shock);

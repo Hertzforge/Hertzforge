@@ -1,9 +1,11 @@
 <script lang="ts">
 	/**
 	 * A seed read and waiting for the operator: what it is, what changes, and what to know before it
-	 * is taken. What changes is open and short; what stays as it is, is folded under one line. Its
-	 * buttons stay at the foot of what is in view, however long it is: it has no scroll of its own,
-	 * so they stand on the edge of whatever scrolls round it.
+	 * is taken. What changes is open and short; what stays as it is, is folded under one line. It has
+	 * no scroll of its own, so its buttons stand on the edge of whatever scrolls round it, however
+	 * long it is. Where it gives protective numbers to type, the buttons come after their boxes and
+	 * stay there, and a way to the boxes stands at the foot until they are in view: nothing is ever
+	 * drawn over a box that takes an abort or a limit.
 	 */
 	import { counted } from '$lib/viz/format';
 	import CellText from '$lib/viz/CellText.svelte';
@@ -38,6 +40,14 @@
 	const kept = $derived(vetting ? vetting.added.length + vetting.left.length + vetting.never.length : 0);
 	/** The table's lines before the rest are folded: a row for each channel is a long read. */
 	const FIRST = 8;
+
+	let panel = $state<HTMLElement | null>(null);
+	/** To the first protective number not typed yet, or to the button once all are. */
+	function toTyped() {
+		const at = panel?.querySelector<HTMLElement>('[data-testid="setup-seed-typed"][aria-invalid="true"]') ?? panel?.querySelector<HTMLElement>('[data-testid="setup-seed-take"]');
+		at?.scrollIntoView({ block: 'center' });
+		at?.focus({ preventScroll: true });
+	}
 </script>
 
 {#snippet mapped(a: SeedAnswer)}
@@ -75,6 +85,14 @@
 	{/if}
 {/snippet}
 
+{#snippet answers(seed: PendingSeed, still: boolean)}
+	<div class="actions{still ? ' still' : ''}">
+		<button class="btn primary" data-testid="setup-seed-take" aria-disabled={untyped.length > 0 || busy} title={untyped.length ? 'Type each protective number first' : 'Put the seed into the draft'} onclick={ontake}>Take Into the Draft</button>
+		<button class="btn" data-testid="setup-seed-cancel" onclick={oncancel}>Cancel</button>
+		{#if untyped.length}<span class="aq-small">{typeFirst(seed.answer.protective, untyped)}</span>{/if}
+	</div>
+{/snippet}
+
 {#if table}
 	{@const stopped = !!table.answer.stopped?.length}
 	{@const stop = stoppedParts(table.answer)}
@@ -109,7 +127,7 @@
 {/if}
 
 {#if seed && vetting}
-	<div class="msg pending" role="alert" tabindex="-1" data-testid="setup-seed-pending">
+	<div class="msg pending" role="alert" tabindex="-1" bind:this={panel} data-testid="setup-seed-pending">
 		<p data-testid="setup-seed-state"><strong>Check before seeding from "{seed.name}".</strong> {held ? 'Its channel table is on the station; the draft has not changed. Cancel, or leaving this screen, puts the former table back.' : 'Nothing has changed yet.'}</p>
 		{#if standing}<p data-testid="setup-seed-standing">{#if mark}<strong class="mark">{mark}</strong> {/if}{standing}</p>{/if}
 		{#each vetting.time as line, i (i)}<p data-testid="setup-seed-time"><strong>{line}</strong></p>{/each}
@@ -147,6 +165,11 @@
 			{:else if own.why}<p>{own.why}</p>{/if}
 		{/if}
 		{#if seed.answer.protective.length}
+			<!-- it stands before the boxes: what sticks to the foot of the view is only ever drawn over what comes before it -->
+			<div class="actions">
+				<button class="btn" data-testid="setup-seed-to-typed" onclick={toTyped}>Go to the {seed.answer.protective.length === 1 ? 'Protective Number' : `${seed.answer.protective.length} Protective Numbers`}</button>
+				<button class="btn" onclick={oncancel}>Cancel</button>
+			</div>
 			<p>It gives protective numbers. Type each one as it is given to take it:</p>
 			{#each seed.answer.protective as n (n.path)}
 				{@const help = typedHelp(n.value)}
@@ -156,6 +179,7 @@
 					<span class="aq-small">{untyped.includes(n.path) ? 'Not typed yet' : 'Typed'}{help && untyped.includes(n.path) ? `. ${help}` : ''}</span>
 				</label>
 			{/each}
+			{@render answers(seed, true)}
 		{/if}
 		<details class="kept" data-testid="setup-seed-kept">
 			<summary>What stays as the draft has it ({counted(kept, 'setting')})</summary>
@@ -175,11 +199,7 @@
 				{/each}
 			</details>
 		{/if}
-		<div class="actions">
-			<button class="btn primary" data-testid="setup-seed-take" aria-disabled={untyped.length > 0 || busy} title={untyped.length ? 'Type each protective number first' : 'Put the seed into the draft'} onclick={ontake}>Take Into the Draft</button>
-			<button class="btn" data-testid="setup-seed-cancel" onclick={oncancel}>Cancel</button>
-			{#if untyped.length}<span class="aq-small">{typeFirst(seed.answer.protective, untyped)}</span>{/if}
-		</div>
+		{#if !seed.answer.protective.length}{@render answers(seed, false)}{/if}
 	</div>
 {/if}
 
@@ -244,6 +264,10 @@
 		padding: 8px;
 		background: var(--bg-1);
 		border-top: 1px solid var(--line-3);
+	}
+	/* after boxes to type in, they stay in their place */
+	.actions.still {
+		position: static;
 	}
 	.typed {
 		display: flex;

@@ -142,7 +142,7 @@
 						<PreRunChecks feasibility={run?.feasibility} />
 					</div>
 					{#if !compact}
-						<button class="btn primary" disabled={!acq.actions.proceed.enabled} title={acq.actions.proceed.reason ?? undefined} onclick={() => acq.proceed()} data-testid="review-proceed">Proceed</button>
+						<div class="go"><button class="btn primary" disabled={!acq.actions.proceed.enabled} title={acq.actions.proceed.reason ?? undefined} onclick={() => acq.proceed()} data-testid="review-proceed">Proceed</button></div>
 					{/if}
 				</div>
 			{/if}
@@ -306,11 +306,15 @@
 		flex: 1 1 calc(100% - 32px);
 	}
 
-	/* in a low window the button stays in reach while the warnings above it scroll */
-	.hold .btn {
+	/* in a low window the button stays in reach, on a row of its own, while the warnings above it scroll */
+	.hold .go {
 		position: sticky;
-		bottom: var(--sp-2);
-		margin-left: auto;
+		bottom: 0;
+		display: flex;
+		flex: 1 0 100%;
+		justify-content: flex-end;
+		padding: var(--sp-2) 0;
+		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-1);
 	}
 
 	.end.pass {

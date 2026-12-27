@@ -478,15 +478,16 @@ export class ShockStore {
 
 	/** The run's pulse rows from the start, after a new run or a reconnection. */
 	async loadPulses(runId: string | null): Promise<void> {
+		// Another run's rows never stay: a pulse row is keyed by its index within its own run.
+		if (runId !== this.pulsesRun) {
+			this.pulses = [];
+			this.log = [];
+		}
 		this.pulsesRun = runId;
 		this.overlay = [];
 		this.overlayViews = {};
 		this.lastViews = [];
-		if (!runId) {
-			this.pulses = [];
-			this.log = [];
-			return;
-		}
+		if (!runId) return;
 		try {
 			const [res, log] = await Promise.all([this.control.request<ShockPulsesResult>('shock.pulses', { since: 0 }), this.control.request<ShockLogResult>('shock.log', { since: 0 })]);
 			if (this.pulsesRun !== runId) return;

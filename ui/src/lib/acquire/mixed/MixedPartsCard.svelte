@@ -19,6 +19,8 @@
 
 	const parts = $derived(mixed.parts);
 	const held = $derived(!!mixed.now?.held);
+	/** The run is over: a part that had not settled will not, and is not in band either. */
+	const ended = $derived(!!mixed.now?.end);
 	const ctx = $derived({ rows: parts, config: mixed.runConfig, parts_s: mixed.now?.parts_s ?? null });
 </script>
 
@@ -72,7 +74,7 @@
 								{:else if p.limiting}
 									<span class="mark warn" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><rect x="1.5" y="5" width="9" height="2" fill="currentColor" /></svg></span>Limiting
 								{:else if p.on && !p.settled}
-									<span class="mark" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 1.6" /></svg></span>Settling
+									<span class="mark" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 1.6" /></svg></span>{ended ? 'Not settled' : 'Settling'}
 								{:else if p.on}
 									<span class="mark ok" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="4.5" fill="currentColor" /></svg></span>In band
 								{:else}

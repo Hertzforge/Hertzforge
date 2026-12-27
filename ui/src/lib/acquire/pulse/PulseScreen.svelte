@@ -197,9 +197,7 @@
 					<Findings items={general} testid="setup-findings" />
 					{@render setup(section)}
 				</div>
-				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
-				     two grid items the summary wrapped under the section, half a screen down (HMI
-				     review, 2026-12-12). -->
+				<!-- One column, whatever the summary snippet renders: two grid items wrapped under the section. -->
 				<div class="side">{@render summary(open)}</div>
 			</div>
 		</div>
@@ -491,10 +489,6 @@
 			/* in one column its scroll is the section's, on whose edge a seed's buttons stand */
 			overflow: visible;
 			--foot: var(--sp-6);
-		}
-		/* a seed waiting for an answer comes first, or it would stand under the whole setup */
-		.side:has(:global(.pending)) {
-			order: -1;
 		}
 	}
 

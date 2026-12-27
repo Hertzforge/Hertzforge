@@ -46,10 +46,13 @@
 	{:else}<RunRecord host={finder} kept="The setup, the channel table, the log, every burst's results and the model are still kept." />{/if}
 {/snippet}
 
+{#snippet files()}
+	<SetupFileBar {app} module="model_finder" />
+{/snippet}
+
 {#snippet summary(open: (id: string) => void)}
 	<!-- One column beside the section: the frame's grid has a single cell for the summary. -->
 	<div class="side">
-		<SetupFileBar {app} module="model_finder" />
 		<FinderSummary {finder} onopen={open} onconfigure={() => tests.toConfigure()} />
 	</div>
 {/snippet}
@@ -67,6 +70,7 @@
 	sections={FINDER_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

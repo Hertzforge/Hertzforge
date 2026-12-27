@@ -423,10 +423,30 @@
 		.brand {
 			min-width: 60px;
 		}
+
+		/* the search is its mark here, and its room is an open project's name, which had room for one letter */
+		.brand.named {
+			min-width: 160px;
+		}
+
+		.ph {
+			display: none;
+		}
+
+		.trigger {
+			flex-basis: 36px;
+			justify-content: center;
+			padding: 0;
+		}
+
+		.who {
+			max-width: 64px;
+		}
 	}
 
 	@media (max-width: 1020px) {
 		.brand,
+		.brand.named,
 		.pills .brand {
 			min-width: 24px;
 		}

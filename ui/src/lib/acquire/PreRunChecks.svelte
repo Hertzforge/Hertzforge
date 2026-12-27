@@ -5,7 +5,7 @@
 	 * only verb. Draws nothing while there are no checks.
 	 */
 	import type { FeasibilityVerdict } from '$lib/protocol/types';
-	import { checksHeading, checksOf, ordered } from './prerunChecks';
+	import { checksHeading, checksOf, inShort, ordered } from './prerunChecks';
 
 	let { feasibility }: { feasibility: FeasibilityVerdict | null | undefined } = $props();
 
@@ -18,9 +18,10 @@
 		<p class="title">{checksHeading(checks)}</p>
 		<ul>
 			{#each shown as c, i (i)}
+				{@const said = inShort(c.message)}
 				<li class={c.severity} data-code={c.code} data-severity={c.severity}>
 					<span class="sev">{c.severity === 'warning' ? 'Warning' : 'Info'}</span>
-					<span class="text">{c.message}</span>
+					<div class="text">{said.first}{#if said.rest}<details><summary>The rest</summary>{said.rest}</details>{/if}</div>
 				</li>
 			{/each}
 		</ul>
@@ -47,10 +48,16 @@
 		gap: 4px;
 	}
 
+	/* the word over the sentence, which has the card's whole width: beside it a long one ran to a column of 17 lines */
 	li {
 		display: flex;
-		gap: 6px;
-		align-items: baseline;
+		flex-direction: column;
+		gap: 2px;
+		align-items: flex-start;
+	}
+
+	summary {
+		cursor: pointer;
 	}
 
 	.sev {

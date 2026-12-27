@@ -117,7 +117,7 @@
 			<div><dt>Line spacing</dt><dd class="num">{formatNumber(res.df_hz, 4)} Hz</dd></div>
 			<div>
 				<dt>Smallest eigenvalue</dt>
-				<dd class="num" data-testid="reference-min-eig">{eig(psd?.min_eigenvalue_ratio)}<span class="aq-muted"> of the line's largest</span></dd>
+				<dd class="num" data-testid="reference-min-eig">{eig(psd?.min_eigenvalue_ratio)}<span class="aq-muted">{" of the line's largest"}</span></dd>
 			</div>
 			<div><dt>Carried</dt><dd>{res.reference ? (res.reference.kind === 'inline' ? 'In the setup' : 'As a reference folder') : '-'}</dd></div>
 		</dl>

@@ -510,7 +510,7 @@ export class MimoMixedStore {
 			levels_db: s.levels_db,
 			level_db: s.level_db,
 			at_level_s: s.at_level_s,
-			remaining_at_level_s: s.remaining_at_level_s,
+			remaining_at_level_s: s.end ? null : s.remaining_at_level_s,
 			end: s.end ? ({ outcome: s.end.outcome, message: s.end.message, at_s: s.end.at_s, level_db: s.end.level_db, trip: null } as unknown as RunHead['end']) : null,
 			record: s.record ?? null
 		};
