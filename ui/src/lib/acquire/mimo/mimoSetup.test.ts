@@ -434,6 +434,12 @@ describe('the setup summary', () => {
 		expect(s.find((x) => x.section === 'reference')?.state).toBe('Breakpoint tables: 2 by 2 on 491 lines');
 	});
 
+	it('does not call a reference complete while wrong channels keep it from being built', () => {
+		const x = inputs();
+		const wrong = { ...x, counts: { ...x.counts, channels: { errors: 12, warnings: 0 } } };
+		expect(summarize(wrong).find((s) => s.section === 'reference')?.missing).toEqual(['It is built once the channels are right.']);
+	});
+
 	it('says how a run identifies and what aborts it, on their own sections', () => {
 		const x = inputs();
 		const state = (id: string, more: object = {}) => summarize({ ...x, ...more }).find((s) => s.section === id)!.state;

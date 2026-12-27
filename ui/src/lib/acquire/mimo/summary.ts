@@ -89,6 +89,8 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		else if (r && !r.ok && r.psd.violations > 0 && r.psd.repair && !r.psd.repair_accepted) missing.push('Accept the repair, or change the pairs that cannot hold.');
 		if (method === 'rigid' && !x.space.response) missing.push('Give the sensor geometry; the fit sets the six degrees of freedom.');
 		if (r?.ok && r.labels.length && r.labels.length !== x.labels.length) missing.push(`The reference has ${counted(r.labels.length, 'row')} and the test controls ${x.labels.length}; they must match.`);
+		// it is built on the channels: with those wrong it waits, and is not complete
+		if (!r && !x.refBusy && method !== 'import' && method !== 'field' && method !== 'opened' && x.counts.channels.errors > 0) missing.push('It is built once the channels are right.');
 		const n = x.counts.reference.errors;
 		if (n > 0 && !missing.length) missing.push(fixWords(n));
 		out.push({ section: 'reference', title: 'Reference', state, missing, errors: n, warnings: x.counts.reference.warnings });
