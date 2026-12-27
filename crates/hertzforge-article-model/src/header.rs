@@ -949,6 +949,34 @@ pub struct ClimbBurst {
     pub reasons: Option<Vec<String>>,
 }
 
+/// Said after a movement of a resonance that the level itself has no reading of, so the sentence
+/// and the level's own list of resonances are read as one thing.
+/// `core.article_model_reading.NO_PEAK` has the same words.
+pub const NO_PEAK: &str = "Its own peak was not found at this level, so the movement is read from \
+                           the response around it.";
+
+impl ClimbBurst {
+    /// Its reasons, [`NO_PEAK`] after each movement of a resonance that its level did not find.
+    /// A model stored before the run said so itself left that out.
+    pub fn reasons_said(&self, levels: &[Level]) -> Vec<String> {
+        let found = self.level.and_then(|l| levels.get(l)?.resonances.as_ref());
+        let mode = |reason: &str| -> Option<u32> {
+            let rest = reason.strip_prefix("Resonance ")?;
+            let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+            rest.contains(" moved ").then(|| digits.parse().ok())?
+        };
+        let said = |reason: &String| match (found, mode(reason)) {
+            (Some(found), Some(mode))
+                if !found.iter().any(|r| r.mode == mode) && !reason.contains(NO_PEAK) =>
+            {
+                format!("{reason} {NO_PEAK}")
+            }
+            _ => reason.clone(),
+        };
+        self.reasons.iter().flatten().map(said).collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClimbBurstKind {

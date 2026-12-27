@@ -733,7 +733,10 @@ shows the last verdict the model had on its own unit and setup.
 **On the screen.** The choice is on the Identification tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
 stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
-levels and its last verdict, and compares it with the setup the control service holds. Say what is
+levels and its last verdict, and compares it with the setup the control service holds. When the
+response jumped at a level of the climb that made it, or the closing survey did not read unchanged, the
+card says so in the words of the model's own page. A level is named by its number in the model, from 0,
+the same everywhere. Say what is
 on the station now, compare again, and load. Loading applies the setup first when it has changed.
 Start at Level can be chosen once a preview or a load has found the same unit on an untouched
 setup. The card is the one Random, Mixed Mode and TWR have ([random.md](random.md), "On the Screen").

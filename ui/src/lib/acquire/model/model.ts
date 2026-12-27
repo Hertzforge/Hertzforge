@@ -27,6 +27,7 @@ import type {
 	MimoModelVerdict,
 	ModelDecided,
 	ModelBurst,
+	ModelClimb,
 	MimoModelHoldReason,
 	MimoModelPattern,
 	ModelClosedHold,
@@ -611,6 +612,17 @@ export function rateWords(differences: MimoModelIdentityItem[] | undefined): str
 	const d = differences?.find((x) => x.part === 'station' && x.name === 'sample_rate');
 	return d ? `The model was measured at ${d.model} and this test samples at ${d.test}. The response can read differently for that alone, with nothing touched. Sample at the model's rate to compare like with like.` : null;
 }
+
+/** What an abrupt step means for whoever uses the model, as `core.article_model_reading.ABRUPT` says it on the model's own page. */
+export const ABRUPT_WORDS = 'The response jumped between levels here. Do not rely on the model between this level and the one below it, or above it, until what changed is known.';
+export const jumpedTitle = (n: number): string => (n === 1 ? 'The Response Jumped at One Level' : `The Response Jumped at ${n} Levels`);
+/** How a closing survey read when the model was stored, as `core.article_model_reading.CLOSING` says it. */
+export const CLOSING_SAID: Record<NonNullable<ModelClimb['closing']>['state'], { word: string; mark: Mark | 'returning'; message: string }> = {
+	unchanged: { word: 'Unchanged by This Run', mark: 'pass', message: 'The closing survey matched the opening one.' },
+	not_back: { word: 'Not Back Within the Time Allowed', mark: 'returning', message: 'No closing survey matched the opening one within the time or the exposure allowed. That does not say whether the article will come back.' },
+	different: { word: 'Different at the End of the Run', mark: 'warn', message: 'The closing surveys did not match the opening one and did not see it coming back. A low-level survey later will show whether it recovers.' },
+	not_judged: { word: 'Not Judged', mark: 'unknown', message: 'The closing survey could not be compared with the opening one.' }
+};
 
 /** The level a check compares with, where it is not the level read. */
 export function checkedWords(l: ModelStatus['level']): string | null {

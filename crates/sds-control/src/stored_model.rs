@@ -382,6 +382,8 @@ pub struct Loaded {
     source: Source,
     /// The level a check compares with, the model's reference level.
     checked: Checked,
+    /// What the climb that made it met ([`climb_json`]).
+    climb: Value,
     /// Where the test goes past what was measured, as data; `null`: nowhere.
     outside: Value,
     /// Gauges by drives over the whole grid, zero where the model has nothing.
@@ -811,6 +813,7 @@ impl Loaded {
             level_overall_db: lv.reached.overall_db,
             source: h.provenance.source,
             checked,
+            climb: climb_json(h),
             outside: outside_json(m, &asked),
             frf,
             coherence,
@@ -1282,6 +1285,7 @@ impl Loaded {
             "source": self.source,
             "design": d.design,
             "unit": d.unit,
+            "climb": self.climb,
             "level": {"index": self.level, "of": self.levels, "overall_db": self.level_overall_db,
                       "checked": self.checked.level,
                       "chosen": if self.request.level_db.is_some() { "nearest" } else { "highest" },
@@ -1340,6 +1344,32 @@ fn on_test(on: &Adapted, test: &Test, from: &[Option<usize>], drive_from: &[usiz
         out.covered.push(l);
     }
     out
+}
+
+/// What the climb that made a model met and whoever uses it has to know, as the model's own page
+/// says it: the levels where the response jumped, and how the closing survey read. `null` for a
+/// model no climb made.
+fn climb_json(h: &Header) -> Value {
+    let Some(climb) = &h.climb else {
+        return Value::Null;
+    };
+    let below = 20.0 * climb.ceiling_share.log10();
+    let jumped = |b: &&ClimbBurst| {
+        b.verdict
+            .as_ref()
+            .is_some_and(|v| v.step == ClimbStep::Abrupt)
+    };
+    let abrupt: Vec<Value> = (climb.bursts.iter().filter(jumped))
+        .map(|b| {
+            json!({"level": b.level, "asked_db": b.asked_db + below, "from_ceiling_db": b.asked_db,
+                   "reasons": b.reasons_said(&h.levels)})
+        })
+        .collect();
+    let gates = h.surveys.gates;
+    let changed =
+        (h.surveys.closing_reading.as_ref()).is_some_and(|r| gates.judge(r) == Verdict::Changed);
+    let closing = (climb.closing_state).map(|state| json!({"state": state, "changed": changed}));
+    json!({"abrupt": abrupt, "closing": closing})
 }
 
 /// Where a test goes past what the model was measured at; `null`: nowhere.
@@ -2168,6 +2198,7 @@ impl Previewed {
             "band_hz": [m.valid_band_hz().0, m.valid_band_hz().1],
             "df_hz": h.grid.df_hz,
             "levels": levels,
+            "climb": climb_json(h),
             "level": {"index": level, "of": h.levels.len(), "checked": h.surveys.reference_level,
                       "overall_db": h.levels[level].reached.overall_db,
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },

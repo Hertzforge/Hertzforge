@@ -10,6 +10,7 @@
 	import { tick } from 'svelte';
 	import type { MimoModelIdentityItem, MimoModelLedger, MimoModelMode } from '$lib/protocol/mimo';
 	import ModelBurst from './ModelBurst.svelte';
+	import ModelClimb from './ModelClimb.svelte';
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
@@ -154,6 +155,7 @@
 					{#if ledger?.not_recorded}
 						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(ledger.not_recorded)}</span></p>
 					{/if}
+					<ModelClimb climb={p.climb} testid="model-preview-climb" />
 					<ModelHolds holds={openHolds({ history: p.ledger })} testid="model-preview-open-hold" />
 				</section>
 			{/if}
@@ -304,6 +306,8 @@
 						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
 					{/if}
 					{#if loaded.mode !== 'compare'}<ModelHolds holds={openHolds(loaded)} testid="model-loaded-open-hold" />{/if}
+					<!-- the preview above says it of the same model -->
+					{#if p?.content_hash !== loaded.content_hash}<ModelClimb climb={loaded.climb} testid="model-loaded-climb" />{/if}
 					{@render differences(loaded.identity)}
 					{#if loaded.outside?.band_hz}
 						<p class="aq-notice warn aq-small" data-testid="model-outside"><span>This test's band goes past the model's: {formatNumber(loaded.outside.band_hz.asked[0])} to {formatNumber(loaded.outside.band_hz.asked[1])} Hz asked, {formatNumber(loaded.outside.band_hz.measured[0])} to {formatNumber(loaded.outside.band_hz.measured[1])} Hz measured.</span></p>

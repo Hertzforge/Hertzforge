@@ -638,6 +638,12 @@ export interface MimoModelModeAnswer {
 	refusal: { reason: string | null; message: string } | null;
 }
 
+/** The levels where the response jumped in the climb that made a model, and how its closing survey read. */
+export interface ModelClimb {
+	abrupt: { level: number | null; asked_db: number; from_ceiling_db: number; reasons: string[] }[];
+	closing: { state: 'unchanged' | 'not_back' | 'different' | 'not_judged'; /** Over the upper gate by its size. */ changed: boolean } | null;
+}
+
 /** What a stored model is, and what a load of it would answer now. */
 export interface MimoModelPreview {
 	path: string;
@@ -651,6 +657,7 @@ export interface MimoModelPreview {
 	df_hz: number;
 	levels: { overall_db: number | null; seconds: number }[];
 	level: MimoModelStatus['level'];
+	climb?: ModelClimb | null;
 	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; /** The channel table is not the one the run was configured on any more. */ table_changed?: true; lines: MimoModelStatus['lines'] | null } | null;
@@ -851,6 +858,8 @@ export interface MimoModelStatus {
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
 	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null; /** The level a check compares with; absent from a service that does not say. */ checked?: number };
+	/** What the climb that made it met; null for a model no climb made. */
+	climb?: ModelClimb | null;
 	/** Where this test asks for more than the model was measured at. */
 	outside: {
 		band_hz: { asked: [number, number]; measured: [number, number] } | null;

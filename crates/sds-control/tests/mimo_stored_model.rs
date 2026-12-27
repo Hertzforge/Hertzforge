@@ -3645,6 +3645,8 @@ async fn a_check_compares_with_the_survey_and_not_with_the_level_the_run_starts_
     let end = finder_until(&mut c, "the end", over).await;
     assert!(end["model"].is_object(), "{} {}", end["end"], end["hold"]);
     let of = |k: &str| end["model"][k].as_str().expect(k).to_owned();
+    let header = std::fs::read(Path::new(&of("folder")).join("model.json")).unwrap();
+    let header: Value = serde_json::from_slice(&header).unwrap();
     for (file, mode, is_changed) in [
         (&given, "compare", false),
         (&given, "step", false),
@@ -3656,6 +3658,9 @@ async fn a_check_compares_with_the_survey_and_not_with_the_level_the_run_starts_
         let mut c = b.service(file, rows()).await;
         c.ok("mimo_random.model.load", load).await;
         let held = c.ok("mimo_random.status", json!({})).await["model"].clone();
+        let closing = &held["climb"]["closing"]["state"];
+        assert_eq!(closing, &header["climb"]["closing_state"], "{held}");
+        assert!(closing.is_string(), "{held}");
         let level = held["level"].clone();
         assert!(level["index"].as_u64() > Some(0), "{level}");
         assert_eq!(level["checked"], 0, "{level}");

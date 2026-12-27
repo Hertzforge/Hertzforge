@@ -64,6 +64,10 @@ export function wholeWords(tracks: ArticleModelResonances['tracks']): string {
 	return said.length ? `From the first level to the last: ${said.join(', ')}.` : '';
 }
 
+/** What a level of the climb was asked for, against both of the levels it can be said from: the run counts from its ceiling, the model from the highest test. */
+export const askedWords = (b: { asked_db: number; from_ceiling_db?: number }): string =>
+	b.from_ceiling_db === undefined ? `asked ${dbWords(b.asked_db)}` : `asked ${b.from_ceiling_db === 0 ? '0 dB' : dbWords(b.from_ceiling_db)} from the run's ceiling (${dbWords(b.asked_db)} from the highest test)`;
+
 export type TrackOf = 'frequency' | 'damping';
 
 /** Said where damping is listed level by level: a model has no error for it, so no difference is called a change. */

@@ -5711,6 +5711,21 @@
         "message": {"type": "string", "minLength": 1}
       }
     },
+    "modelClimb": {
+      "description": "What the climb that made the model met: the levels where the response jumped, and how the closing survey read when the model was stored. Null for a model no climb made.",
+      "type": ["object", "null"], "required": ["abrupt", "closing"], "additionalProperties": false,
+      "properties": {
+        "abrupt": {"type": "array", "items": {
+          "type": "object", "required": ["level", "asked_db", "from_ceiling_db", "reasons"], "additionalProperties": false,
+          "properties": {"level": {"description": "The level of the model it left; null when it left none.", "type": ["integer", "null"], "minimum": 0},
+                         "asked_db": {"description": "Against the model's own reference.", "type": "number"},
+                         "from_ceiling_db": {"description": "The same, from the run's ceiling.", "type": "number"},
+                         "reasons": {"type": "array", "items": {"type": "string"}}}}},
+        "closing": {"type": ["object", "null"], "required": ["state", "changed"], "additionalProperties": false,
+          "properties": {"state": {"enum": ["unchanged", "not_back", "different", "not_judged"]},
+                         "changed": {"description": "Whether it was over the upper gate by its size.", "type": "boolean"}}}
+      }
+    },
     "mimoModel": {
       "type": "object",
       "required": ["path", "content_hash", "ledger", "history", "refresh", "not_checked", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
@@ -5732,6 +5747,7 @@
         "source": {"$ref": "#/$defs/source"},
         "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
         "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},
+        "climb": {"$ref": "#/$defs/modelClimb"},
         "level": {
           "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
           "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
@@ -5982,6 +5998,7 @@
           "levels": {"type": "array", "minItems": 1, "items": {
             "type": "object", "required": ["overall_db", "seconds"], "additionalProperties": false,
             "properties": {"overall_db": {"type": ["number", "null"]}, "seconds": {"type": "number", "minimum": 0}}}},
+          "climb": {"$ref": "#/$defs/modelClimb"},
           "level": {
             "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
             "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},

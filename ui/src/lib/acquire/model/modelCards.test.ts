@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { ABRUPT_WORDS, CLOSING_SAID, answerOf, bannerWords, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -439,5 +439,43 @@ describe('the time at full level on MIMO Random', () => {
 		expect(at({})).toMatch(/at this level, runs until stopped/);
 		expect(at({ remaining_at_level_s: 25 })).not.toMatch(/until stopped/);
 		expect(at({ phase: 'engaged' })).not.toMatch(/until stopped/);
+	});
+});
+
+describe('what the climb that made a model met', () => {
+	const climb = { abrupt: [{ level: 2, asked_db: -8.5, from_ceiling_db: -6, reasons: ['Resonance 1 at 26.3 Hz moved 2.22 percent in one step, seen most at gauge 7.'] }], closing: { state: 'not_judged' as const, changed: false } };
+	const card = (preview: Partial<MimoModelPreview>, loaded: Partial<ModelStatus> | null = null) => {
+		const acq = screen({ model: loaded ? copy(loaded) : undefined });
+		acq.model.draft.source = 'model';
+		acq.model.previewed = { key: '', preview: { ...PREVIEW, ...preview } };
+		return render(ModelSource, { props: { model: acq.model } }).body;
+	};
+
+	it('is said on the card before the model is loaded, as its own page says it', () => {
+		const said = text(card({ climb }));
+		expect(said).toContain('The Response Jumped at One Level');
+		expect(said).toContain("Level 2, asked -6.0 dB from the run's ceiling (-8.5 dB from the highest test): Resonance 1 at 26.3 Hz moved 2.22 percent in one step, seen most at gauge 7.");
+		expect(said).toContain('The closing survey, when the model was stored Not Judged The closing survey could not be compared with the opening one.');
+	});
+
+	it('is said of a loaded model that no preview on the card stands for', () => {
+		expect(card({ climb }, { climb })).not.toContain('model-loaded-climb');
+		expect(card({ content_hash: 'sha256:other', climb: null }, { climb })).toContain('model-loaded-climb-jumped');
+	});
+
+	it('is not said of a clean climb, or of a model no climb made', () => {
+		for (const none of [null, undefined, { abrupt: [], closing: { state: 'unchanged' as const, changed: false } }]) expect(card({ climb: none })).not.toContain('model-preview-climb');
+	});
+
+	it("is in the words of the model's own page, held against them", () => {
+		const python = readFileSync(resolve(process.cwd(), '../src/hertzforge/core/article_model_reading.py'), 'utf-8').replace(/'\s*\n\s*'/g, '');
+		expect(python).toContain(ABRUPT_WORDS);
+		for (const said of Object.values(CLOSING_SAID)) for (const words of [said.word, said.message]) expect(python).toContain(words);
+	});
+
+	it('names the level a check compares with, where it is not the level read', () => {
+		const at = (checked?: number) => card({}, { level: { ...MODEL.level, index: 3, of: 4, checked } });
+		expect(text(at(0))).toMatch(/Checked against Level 0, the model's survey\./);
+		for (const same of [3, undefined]) expect(at(same)).not.toContain('model-checked-against');
 	});
 });

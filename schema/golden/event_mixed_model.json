@@ -223,6 +223,7 @@
     "asked_db": -18.5,
     "checked": 0
    },
+   "climb": null,
    "outside": {
     "band_hz": null,
     "overall_db": {

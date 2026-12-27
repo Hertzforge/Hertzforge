@@ -67,6 +67,7 @@
     "asked_db": null,
     "checked": 0
    },
+   "climb": null,
    "ledger": {
     "path": "/home/operator/hertzforge/models/bracket.ledger.json",
     "checks": 3,
