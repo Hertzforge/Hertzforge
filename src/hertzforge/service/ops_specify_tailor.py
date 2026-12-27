@@ -2408,7 +2408,7 @@ OPERATIONS = all_whole((
                     Option('minimum_drive', 'Least drive that gives the levels'),
                     Option('none', 'None: zero coherence'))),
                 CONTROL_SET, POLICY, NAME, INSIDE),
-        outputs=('reading', 'spectrum'), run=tailor_reference, previews=True),
+        outputs=('reading', 'spectrum', 'heatmap'), run=tailor_reference, previews=True),
     Operation(
         id=LEVELS, title='Match Field Response', workspace='specify',
         summary='Run the derivation again with its field data taken to the control through the '

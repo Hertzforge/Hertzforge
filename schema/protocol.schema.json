@@ -734,7 +734,7 @@
         "cheaper": {"type": "object", "required": ["said", "params"], "properties": {"said": {"type": "string"}, "params": {"type": "object"}}},
         "summary": {"type": "string"},
         "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
-        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "table", "image", "bars"]}}
+        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "heatmap", "table", "image", "bars"]}}
       }
     },
     "projectObject": {
