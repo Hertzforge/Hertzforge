@@ -409,12 +409,13 @@ gauge, the one of greatest strength: a gauge turned round can otherwise cancel t
   each by itself: it reads at or over the lower gate and less than 1.5 times what noise makes. The
   gates judge the bands that are left, `worst_third_octave` is the worst of those, and
   `bands_not_judged` names the others. A change in a band set aside cannot be seen. So the check as a
-  whole is `not_judged_burst`, unless a band that was judged shows a change or a resonance came or
-  went, when a band set aside holds a resonance of the stored table (on its lines, or within the
-  resonance's half-power bandwidth of them), for all gauges together or for a gauge that answers at it
-  with at least a tenth of what the most answering gauge does; when more than one band in five is set
-  aside for all gauges together; and when any is and the model has no resonance table, since then it
-  cannot be said that the band holds none.
+  whole is `not_judged_burst`, unless it reads `changed` (a band that was judged is over the upper
+  gate, or a resonance came or went; a smaller change in a band that was judged does not count), when
+  a band set aside holds a resonance of the stored table (between its edges, or within the resonance's
+  half-power bandwidth of them; a band that took in others has the edges of them all), for all gauges
+  together or for a gauge that answers at it with at least a tenth of what the most answering gauge
+  does; when more than one band in five is set aside for all gauges together; and when any is and the
+  model has no resonance table, since then it cannot be said that the band holds none.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -1002,7 +1003,7 @@ gauge is a monitor in most tests' channel tables. A gauge that is a `control` in
 | `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged, or it is below them and a resonance `moved` by at least 4 times the root sum square of the model's `f_error_hz` for it, counted twice, once for the model and once for the check. Without an `f_error_hz`, `moved` alone decides |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or bands that noise alone could make were set aside where a change could hide in them (The reading, above) and no band that was judged shows a change |
+| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or bands that noise alone could make were set aside where a change could hide in them (The reading, above) and the check does not read `changed` |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A

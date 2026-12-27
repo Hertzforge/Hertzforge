@@ -229,8 +229,8 @@ of the model it left) and `measured_db`; to a check's `decided` the value `reson
 and `resonance`, the one that moved, which keeps a verdict from Current; and to a check's `reading`
 and `decided`, `bands_not_judged`, the bands that noise alone could make read as they do. The gates
 judge the other bands, so `worst_third_octave` and `worst_band_noise` are of those, and a check with
-such bands is `not_judged_burst` only where a resonance is in one or too many are
-(`docs/article-model.md`).
+such bands is `not_judged_burst` where a resonance is in one, too many are or the model names no
+resonances, unless it reads `changed` (`docs/article-model.md`).
 The analysis service's `1.7` adds `from_ceiling_db` to each abrupt level of the `climb` of
 `article_model.read`.
 

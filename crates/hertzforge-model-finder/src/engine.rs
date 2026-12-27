@@ -2494,7 +2494,10 @@ impl ModelFinder {
                 }
                 return Ok(());
             }
+            let last = self.closings.last().map(|(_, c)| c.verdict);
             let coming_back = match wait {
+                // It is not said of a survey that was not judged.
+                _ if last == Some(CheckVerdict::NotJudgedBurst) => false,
                 Wait::OutOfExposure => true,
                 Wait::OutOfTime => self.came_nearer(&again)?,
                 _ => false,
@@ -3011,10 +3014,16 @@ impl ModelFinder {
 
     /// Whether to take the closing survey again. How fast an article comes back is not
     /// known, and one that softened far reads the same for a while before it moves, so one
-    /// that does not match is given all the time allowed.
+    /// that does not match is given all the time allowed. So is one that was not judged for
+    /// bands set aside, when the bands that are left do not match: it is taken again, and it
+    /// stays not judged if it is the last.
     fn wait_for_article(&self) -> Wait {
         let away = |(_, c): &(SurveyRecord, Check)| {
+            let aside = |r: &Reading| r.bands_not_judged.is_some();
             matches!(c.verdict, CheckVerdict::Drifted | CheckVerdict::Changed)
+                || (c.verdict == CheckVerdict::NotJudgedBurst
+                    && c.reading.as_ref().is_some_and(aside)
+                    && c.shows_a_change())
         };
         if !self.closings.last().is_some_and(away) {
             return Wait::Over;

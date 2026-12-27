@@ -155,6 +155,8 @@ ended it, and all of it in a sentence. A model stored after a stop has that sent
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
 does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
+A survey that noise left Not Judged is
+taken again too when a band that was judged does not match; if it is the last, the run ends Not Judged.
 A run whose article does not match can thus take five minutes longer. The first one enters at 12 dB and
 6 dB under the survey's level, and that time counts in the 300 seconds.
 When the next level up would pass a response limit it stays where it is: `closing.stage_db` is then -12 or -6 in

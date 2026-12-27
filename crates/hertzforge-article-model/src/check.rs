@@ -602,6 +602,14 @@ pub struct Check {
 }
 
 impl Check {
+    /// Whether a band that was judged, of all gauges together or of one by itself, is over the
+    /// lower gate, whatever the verdict: a check that was not judged may still show a change.
+    pub fn shows_a_change(&self) -> bool {
+        let whole = self.reading.as_ref().zip(self.worst_band_noise);
+        whole.is_some_and(|(r, n)| over(r.worst_third_octave.value, n, &self.gates))
+            || self.gauges.iter().any(|g| g.is_change)
+    }
+
     /// Names in the reading the bands that single gauges could not be judged in, for one whose
     /// reading is kept without a [`Check::judgment`]. `channels` are the input's gauges.
     pub fn name_bands(&mut self, channels: &[u32]) {
@@ -948,18 +956,21 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let Ok(()) = numbered;
     let judged = input.gates.judge_against(&judged_reading, input.resonances);
     let came_or_went = came_or_went(&judged_reading);
-    // What was set aside may hide a change, so without one in the bands that are left it is not
-    // said that there is none: where a resonance would show it, or where too much of the range is
-    // gone. A model that names no resonances cannot say that a band holds none.
+    // What was set aside may hide a change: where a resonance would show it, or where too much of
+    // the range is gone. A model that names no resonances cannot say that a band holds none. A
+    // small change in the bands that are left says nothing of the hidden one, so only a reading of
+    // changed stands. With no band left, the worst of all is in the reading and is not judged.
+    let is_over = |value: f64| value > input.gates.changed_above;
+    let gauge = judged_reading.worst_gauge.as_ref();
+    let reads_changed = came_or_went
+        || (is_change && is_over(worst.value))
+        || gauge.is_some_and(|g| is_over(g.value));
     let mut hidden = set_aside
         .iter()
         .chain(own.iter().flat_map(|g| &g.set_aside));
     let too_many = set_aside.len() as f64 > MOST_SET_ASIDE * bands.len() as f64;
     let no_table = input.resonances.is_empty() && !set_aside.is_empty();
-    let in_noise = (too_many || no_table || hidden.any(|b| !b.modes.is_empty()))
-        && !is_change
-        && changed.is_empty()
-        && !came_or_went;
+    let in_noise = (too_many || no_table || hidden.any(|b| !b.modes.is_empty())) && !reads_changed;
     if !in_noise {
         let not_judged = own.iter().filter(|g| !g.is_judged());
         sorting.extend(not_judged.map(|g| gauge_fault(Pattern::GaugeNotJudged, g.gauge)));
@@ -1354,7 +1365,7 @@ impl<'a> Pair<'a> {
                     center_hz: band.center_hz,
                     value,
                     noise,
-                    modes: self.seen_in(&lines[band.lines.clone()], gauge),
+                    modes: self.seen_in(&band, gauge),
                 });
                 continue;
             }
@@ -1383,8 +1394,7 @@ impl<'a> Pair<'a> {
                 left.push(band.clone());
                 continue;
             }
-            let lines = &self.lines[band.lines.clone()];
-            let near = self.modes_near(lines).map(|r| r.mode);
+            let near = self.modes_near(band).map(|r| r.mode);
             aside.push(SetAside {
                 center_hz: band.center_hz,
                 value,
@@ -1397,19 +1407,17 @@ impl<'a> Pair<'a> {
         (worst, noise, aside)
     }
 
-    /// The stored resonances on these lines, or within a half-power bandwidth of them.
-    fn modes_near<'l>(&'l self, lines: &'l [usize]) -> impl Iterator<Item = &'l Resonance> {
-        let freqs = self.input.freqs_hz;
-        let ends = lines.first().zip(lines.last());
-        let ends = ends.map(|(&a, &b)| (freqs[a], freqs[b]));
+    /// The stored resonances in this band, or within a half-power bandwidth of its edges.
+    fn modes_near(&self, band: &Band) -> impl Iterator<Item = &Resonance> {
+        let (low, high) = band.edges_hz;
         self.input.resonances.iter().filter(move |r| {
             let reach = 2.0 * r.damping_ratio * r.f_hz;
-            ends.is_some_and(|(low, high)| r.f_hz >= low - reach && r.f_hz <= high + reach)
+            r.f_hz >= low - reach && r.f_hz <= high + reach
         })
     }
 
     /// Those of them that a gauge sees.
-    fn seen_in(&self, lines: &[usize], gauge: usize) -> Vec<u32> {
+    fn seen_in(&self, band: &Band, gauge: usize) -> Vec<u32> {
         let freqs = self.input.freqs_hz;
         let sees = |r: &&Resonance| {
             let half = r.damping_ratio * r.f_hz;
@@ -1429,7 +1437,7 @@ impl<'a> Pair<'a> {
             let most = self.used.iter().map(|&g| size(g)).fold(0.0, f64::max);
             size(gauge) >= SEES * SEES * most
         };
-        let near = self.modes_near(lines).filter(sees);
+        let near = self.modes_near(band).filter(sees);
         near.map(|r| r.mode).collect()
     }
 
@@ -1598,18 +1606,22 @@ fn chi_square_limit(degrees: f64) -> f64 {
     (1.0 - v + SIGNIFICANCE_Z * v.sqrt()).powi(3)
 }
 
-/// A third-octave band: its nominal center and its places in the list of compared lines.
+/// A third-octave band: its nominal center, its edges and its places in the list of compared
+/// lines.
 #[derive(Clone)]
 struct Band {
     center_hz: f64,
+    edges_hz: (f64, f64),
     lines: std::ops::Range<usize>,
 }
 
 /// The base-ten third-octave bands over the compared lines: exact centers `10^(k/10)`, edges
 /// `10^((k -+ 1/2)/10)`. A band short of lines joins the next one up, and the last the one below,
-/// so every line is in a band and no band's median rests on one or two.
+/// so every line is in a band and no band's median rests on one or two. A band's lower edge is the
+/// upper one of the band below, so every frequency between the lines is in a band too.
 fn third_octaves(freqs: &[f64], lines: &[usize]) -> Vec<Band> {
     let number = |f: f64| (10.0 * f.log10() + 0.5 + 1e-9).floor() as i32;
+    let edge = |k: i32| 10f64.powf((f64::from(k) - 0.5) / 10.0);
     let mut bands: Vec<Band> = Vec::new();
     let mut start = 0;
     for at in 0..lines.len() {
@@ -1619,8 +1631,11 @@ fn third_octaves(freqs: &[f64], lines: &[usize]) -> Vec<Band> {
             continue;
         }
         if at + 1 - start >= MIN_BAND_LINES || (at + 1 == lines.len() && bands.is_empty()) {
+            let below = bands.last().map(|b| b.edges_hz.1);
+            let low = below.unwrap_or_else(|| edge(number(freqs[lines[start]])));
             bands.push(Band {
                 center_hz: nominal_center(k),
+                edges_hz: (low, edge(k + 1)),
                 lines: start..at + 1,
             });
             start = at + 1;
@@ -1628,6 +1643,7 @@ fn third_octaves(freqs: &[f64], lines: &[usize]) -> Vec<Band> {
     }
     if let Some(last) = bands.last_mut() {
         last.lines.end = lines.len();
+        last.edges_hz.1 = edge(number(freqs[lines[lines.len() - 1]]) + 1);
     }
     bands
 }

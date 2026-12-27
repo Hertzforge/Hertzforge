@@ -968,12 +968,24 @@ fn a_poor_burst_is_not_judged() {
 
 /// `case` with the lines of `hz` measured at a coherence of 0.8, where noise alone reads over the
 /// lower gate, at the gauges `at`.
-fn loud(mut case: Case, now: &[Mode], hz: std::ops::RangeInclusive<f64>, at: &[usize]) -> Case {
-    let poor = noisy(&response(now), 0.8, AVERAGES, 77);
+fn loud(case: Case, now: &[Mode], hz: std::ops::RangeInclusive<f64>, at: &[usize]) -> Case {
+    louder(case, now, hz, at, 0.8, 77)
+}
+
+/// The same at another coherence, with noise of its own.
+fn louder(
+    mut case: Case,
+    now: &[Mode],
+    hz: std::ops::RangeInclusive<f64>,
+    at: &[usize],
+    coherence: f64,
+    seed: u64,
+) -> Case {
+    let poor = noisy(&response(now), coherence, AVERAGES, seed);
     for (line, f) in case.freqs.iter().enumerate() {
         for &g in at.iter().filter(|_| hz.contains(f)) {
             let row = line * G + g;
-            case.coherence[row] = 0.8;
+            case.coherence[row] = coherence;
             let row = row * D..(row + 1) * D;
             case.measured[row.clone()].copy_from_slice(&poor[row]);
         }
@@ -1077,6 +1089,84 @@ fn more_than_one_noisy_band_in_five_leaves_the_check_not_judged() {
     );
     assert!(aside(&many).iter().all(|(_, modes)| modes.is_empty()));
     assert_eq!(many.verdict, Verdict::NotJudgedBurst);
+}
+
+/// Resonance 1 moved in the noise and resonance 4 where the check can judge: the drift there says
+/// nothing of the one that cannot be seen.
+#[test]
+fn a_noisy_band_that_holds_a_resonance_is_not_judged_whatever_drifted_elsewhere() {
+    let noise_at_80 = |by: f64, seed: u64| {
+        let now = moved(|k| match k {
+            0 => 0.01,
+            3 => by,
+            _ => 0.0,
+        });
+        let case = Case::seeded(&now, COHERENCE, 1 + seed);
+        louder(case, &now, 71.0..=89.0, &ALL, 0.8, 700 + seed).check("noise at 80 Hz")
+    };
+    let mut hidden = 0;
+    for seed in 0..30 {
+        let c = noise_at_80(0.003, seed);
+        assert!(aside(&c).contains(&(80.0, vec![1])), "{seed}");
+        // One gauge by itself may read the move over its noise and over the upper gate.
+        let own = c.gauges.iter().filter_map(|g| g.worst.as_ref());
+        if own.map(|w| w.value).any(|v| v > c.gates.changed_above) {
+            assert_eq!(c.verdict, Verdict::Changed, "{seed}");
+        } else {
+            assert_eq!(c.verdict, Verdict::NotJudgedBurst, "{seed}");
+            hidden += 1;
+        }
+        assert_eq!(noise_at_80(0.02, seed).verdict, Verdict::Changed, "{seed}");
+    }
+    assert!(hidden >= 25, "the noise hid the move in {hidden} of 30");
+}
+
+#[test]
+fn more_than_one_noisy_band_in_five_is_not_judged_whatever_drifted_elsewhere() {
+    let mostly_noise = |by: f64, seed: u64| {
+        let now = moved(|k| if k == 3 { by } else { 0.0 });
+        let case = Case::seeded(&now, COHERENCE, 1 + seed);
+        louder(case, &now, 20.0..=500.0, &ALL, 0.6, 700 + seed)
+    };
+    for seed in 0..30 {
+        let mut case = mostly_noise(0.003, seed);
+        // With the table, and with only the resonances above the noise in it.
+        assert_eq!(case.check("a drift").verdict, Verdict::NotJudgedBurst);
+        case.resonances.retain(|r| r.f_hz > 600.0);
+        let c = case.check("a drift, and no resonance in the noise");
+        assert!(aside(&c).iter().all(|(_, modes)| modes.is_empty()));
+        assert_eq!(c.verdict, Verdict::NotJudgedBurst, "{seed}");
+        let c = mostly_noise(0.02, seed).check("a change");
+        assert_eq!(c.verdict, Verdict::Changed, "{seed}");
+    }
+    // In noise from end to end no band is judged, and what the worst reads is not a change.
+    let c = louder(Case::new(&MODES), &MODES, 20.0..=2000.0, &ALL, 0.6, 700).check("all noise");
+    assert!(reading(&c).worst_third_octave.value > c.gates.changed_above);
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+}
+
+/// Lines 4 Hz apart end one band at 444 Hz and begin the next at 448, and the edge between them is
+/// at 446.7.
+#[test]
+fn a_resonance_between_the_lines_of_two_noisy_bands_is_in_one_of_them() {
+    let mut now = MODES;
+    (now[2].f, now[2].z) = (446.0, 0.002);
+    let mut case = Case::new(&now);
+    case.stored = noisy(&response(&now), COHERENCE, AVERAGES, 1001);
+    case.resonances = table(&now);
+    let mut case = loud(case, &now, 356.0..=560.0, &ALL);
+    let keep = |per_line: usize| move |at: &usize| (20 + at / per_line).is_multiple_of(4);
+    let thin = |h: &[Complex64]| -> Vec<Complex64> {
+        (0..h.len()).filter(keep(G * D)).map(|at| h[at]).collect()
+    };
+    (case.stored, case.measured) = (thin(&case.stored), thin(&case.measured));
+    let rows = (0..case.coherence.len()).filter(keep(G));
+    case.coherence = rows.map(|at| case.coherence[at]).collect();
+    case.freqs.retain(|f| f % 4.0 == 0.0);
+    let c = case.check("a resonance between the lines");
+    // Its half-power bandwidth reaches over the edge.
+    assert_eq!(aside(&c), [(400.0, vec![3]), (500.0, vec![3])]);
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
 }
 
 /// A change where the check can judge reads as it does with no noise elsewhere, and one where it

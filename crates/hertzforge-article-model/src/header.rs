@@ -736,7 +736,7 @@ pub struct BandNotJudged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauges: Option<Vec<u32>>,
     /// The model's resonances in it that its gauges see: with one, the check as a whole is not
-    /// judged unless another band shows a change.
+    /// judged unless it reads `Changed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Vec<u32>>,
 }
@@ -1194,12 +1194,18 @@ impl Header {
         found.any(|t| t.iter().any(|r| r.f_error_hz.is_some()))
     }
 
-    /// How the closing survey reads against the opening one; none when there is none.
+    /// How the closing survey reads against the opening one; none when there is none. The gates
+    /// judge the bands that are left, so where the climb says that the survey was not judged and
+    /// bands were set aside, their verdict does not stand.
     pub fn closing_verdict(&self) -> Option<crate::ledger::Verdict> {
         let s = &self.surveys;
         let table = self.levels.get(s.reference_level)?.resonances.iter();
         let stored: Vec<_> = table.flatten().map(crate::check::Resonance::from).collect();
         let reading = s.closing_reading.as_ref()?;
+        let state = self.climb.as_ref().and_then(|c| c.closing_state);
+        if state == Some(ClimbClosing::NotJudged) && reading.bands_not_judged.is_some() {
+            return Some(crate::ledger::Verdict::NotJudgedBurst);
+        }
         Some(s.gates.judge_against(reading, &stored))
     }
 
