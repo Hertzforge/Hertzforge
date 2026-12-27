@@ -288,6 +288,15 @@ export class SpecifyState {
 	private justAdded = false;
 	/** The class and the origin a person stated of the source last added, which the next one opens on. */
 	private carried: ParamValues = {};
+	/** The kind of object that source was: a table of levels is not what a recording was. */
+	private carriedFrom = '';
+	/** What was stated of the last source, where the one picked is of the same kind. */
+	private get carriedOn(): ParamValues {
+		return this.opId === ADD_SOURCE && this.kindOf(this.values.source) === this.carriedFrom ? this.carried : {};
+	}
+	private kindOf(name: unknown): string {
+		return this.objects.find((o) => o.name === name)?.kind ?? '';
+	}
 	/** The values kept from earlier steps for the form on show, by param, and the form they are of. */
 	private kept_ = $state.raw<{ of: string; values: Record<string, Kept> }>({ of: '', values: {} });
 	/** What the fields kept hold where nothing is kept. */
@@ -490,7 +499,7 @@ export class SpecifyState {
 
 	/** Whether the operation reads one or more of the event's sources, which are ticked instead of typed. */
 	get readsSeveral(): boolean {
-		return !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
+		return this.opId !== ADD_SOURCE && !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
 	}
 
 	/** The form reads matrices of cross terms, every one ticked by the same form. */
@@ -514,7 +523,7 @@ export class SpecifyState {
 
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
-		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
+		const several = this.opId === ADD_SOURCE ? ['more'] : this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
 		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects))))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
@@ -754,7 +763,7 @@ export class SpecifyState {
 
 	/** The object picked as a source states no unit, so the form has to. */
 	private get unitWanted(): boolean {
-		return this.opId === ADD_SOURCE && 'data_unit' in this.values && this.read.unitless.includes(String(this.values.source ?? ''));
+		return this.opId === ADD_SOURCE && 'data_unit' in this.values && [String(this.values.source ?? ''), ...this.adding].some((name) => this.read.unitless.includes(name));
 	}
 
 	/** Channels of a source that may be the project's own under another name, by the source. */
@@ -827,7 +836,7 @@ export class SpecifyState {
 		}
 		if (this.opId === START && this.values.revises) blank('by', 'Give the name of who starts the next revision.');
 		if (this.opId === ISSUE && this.willIssue && !this.willIssue.picked && this.willIssue.ends.length > 1) out.specification = 'Pick which one to issue.';
-		if (this.unitWanted) blank('data_unit', 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
+		if (this.unitWanted) blank('data_unit', this.adding.length ? 'One or more of these state no unit: give the unit of their values, or "not stated" if nobody knows it.' : 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
 		if (this.opId === ADD_EVENT) {
 			blank('event', 'Give the event a name.');
 			if (!(Number(withUnit(this.values.duration_s)?.number ?? this.values.duration_s) > 0)) out.duration_s = 'Enter more than 0 s.';
@@ -904,7 +913,7 @@ export class SpecifyState {
 		if (this.opId === ISSUE && this.inForce.length) out.revises = { text: 'In force for this event now. Pick the one this takes the place of, or leave it and give this one a name of its own.' };
 		if (this.events_?.said && this.combines) out.combine_events = { text: this.events_.said };
 		if (!this.again) for (const name of this.preselected) out[name] = { lead: 'DEFAULT.', text: this.opId === ADD_SOURCE && name === 'source' && this.justIn.includes(String(this.values.source)) ? 'It came in with the last import.' : 'Picked by the app and not by you.' };
-		if (this.opId === ADD_SOURCE) for (const name of Object.keys(this.carried)) if (!this.edited.has(name) && this.values[name] === this.carried[name]) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
+		for (const [name, value] of Object.entries(this.carriedOn)) if (!this.edited.has(name) && this.values[name] === value) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
 		const [signer, station] = [String(this.values.by ?? '').trim(), this.app.person.name ?? ''];
 		const signs = SIGNS[this.opId ?? ''];
 		if (signs && signer && station && !samePerson(signer, station)) out.by = { lead: 'Not the name at the station.', text: `${station} is at the station.${signs.replace('{signer}', () => signer)}` };
@@ -927,6 +936,7 @@ export class SpecifyState {
 		const held = this.event?.sources.map((each) => each.object) ?? [];
 		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: 'Every object this takes is a source of the event already. Import or make another to add it.' };
 		if (source && this.nothingToAdd) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (this.addable.length) out.source = { ...out.source, text: `${out.source ? `${out.source.text} ` : ''}Others of its kind can be ticked at the foot of this form, to add them in the same step.` };
 		if (this.orderWanted) out.order = { lead: 'Required.', text: 'No document read here gives the order for this margin and this floor.' };
 		return out;
 	}
@@ -997,7 +1007,7 @@ export class SpecifyState {
 	}
 	/** What the app puts in the form as it opens: a value where the operation has no default, or another than its default. A name to sign with, and what a person said of the source before, are not the app's. */
 	private putBy(given: ParamValues): ParamValues {
-		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || (this.opId === ADD_SOURCE && p.name in this.carried);
+		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || p.name in this.carriedOn;
 		const by = this.opId === ADD_STEP ? [] : this.params.filter((p) => p.type !== 'boolean' && !named(p) && (p.default === undefined || (p.default !== null && this.opened[p.name] !== p.default)));
 		return Object.fromEntries(by.map((p) => [p.name, this.opened[p.name]]).filter(([, value]) => value !== '' && !holdsNothing(value)));
 	}
@@ -1020,6 +1030,11 @@ export class SpecifyState {
 			this.kept_ = { ...this.kept_, values };
 			this.opened = { ...this.opened, [other]: this.bare[other] };
 			this.values = { ...this.values, [other]: this.bare[other] };
+		}
+		if (name === 'source' && this.opId === ADD_SOURCE) {
+			const on = this.carriedOn;
+			const mine = Object.keys(this.carried).filter((each) => !this.edited.has(each) && [this.carried[each], this.bare[each]].includes(this.values[each]));
+			this.values = { ...this.values, ...Object.fromEntries(mine.map((each) => [each, on[each] ?? this.bare[each]])) };
 		}
 		if (name === 'specification' && this.opId === SET_TOLERANCE) this.values = { ...this.values, ...Object.fromEntries(Object.keys(BANDS).filter((band) => !this.edited.has(band)).map((band) => [band, NaN])), ...Object.fromEntries(Object.entries(this.standing(String(this.values.specification ?? ''))).filter(([band]) => !this.edited.has(band))) };
 	}
@@ -1066,6 +1081,25 @@ export class SpecifyState {
 		if (!this.cheaper) return;
 		this.values = { ...this.values, ...this.cheaper.params };
 		for (const name of Object.keys(this.cheaper.params)) this.edit(name);
+	}
+
+	/** What Add Source can add in the same step as the source picked: the others of its kind, which the class and the origin stated can hold for, that are no source yet and that no step made. */
+	get addable(): string[] {
+		const source = this.opId === ADD_SOURCE && this.params.some((p) => p.name === 'more') && this.params.find((p) => p.name === 'source');
+		const [picked, kind] = [String(this.values.source ?? ''), this.kindOf(this.values.source)];
+		if (!source || !kind) return [];
+		const held = this.event?.sources.map((each) => each.object) ?? [];
+		return optionsFor(source).map((o) => String(o.value)).filter((name) => name !== picked && !held.includes(name) && this.kindOf(name) === kind && !this.isMade(name));
+	}
+	/** Of those, the ones ticked. */
+	get adding(): string[] {
+		const ticked = String(this.values.more ?? '').split('\n');
+		return this.addable.filter((name) => ticked.includes(name));
+	}
+	toggleAdding(name: string): void {
+		const on = this.adding.includes(name) ? this.adding.filter((each) => each !== name) : [...this.adding, name];
+		this.values = { ...this.values, more: this.addable.filter((each) => on.includes(each)).join('\n') };
+		this.edit('more');
 	}
 
 	/** Add Source is open and the project has no object it takes. */
@@ -1613,7 +1647,8 @@ export class SpecifyState {
 		const kept = Object.fromEntries(Object.entries(this.kept_.values).map(([name, each]) => [name, each.value]));
 		this.opened = { ...this.bare, ...kept };
 		// what it is opened with is kept like a typed value when the project changes under it
-		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...(this.opId === ADD_SOURCE ? this.carried : {}), ...given };
+		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...given };
+		this.values = { ...this.values, ...this.carriedOn, ...given };
 		this.edited = new Set();
 		this.put = Object.fromEntries(Object.entries(this.putBy(given)).filter(([name]) => !(name in kept)));
 		this.settledAs = this.asked();
@@ -2348,8 +2383,9 @@ export class SpecifyState {
 		this.values = { ...this.values, steps_kept: kept.length === steps.length ? 'all' : kept.length ? numbersSaid(kept.map(Number)) : 'none' };
 	}
 
-	/** The sources ticked, as the operation takes them; nothing for one that reads no list. */
+	/** The sources ticked, as the operation takes them; nothing for one that reads no list. What Add Source adds beside the one picked goes the same way. */
 	private sourcesRead(): ParamValues {
+		if (this.adding.length) return { more: this.adding.join('\n') };
 		if (!this.readsSeveral || !this.picked.length) return {};
 		// events are combined whole: the matrices the app ticked beside them are not asked for as well
 		if (this.combinesEvents && this.pickedByApp) return {};
@@ -2518,6 +2554,7 @@ export class SpecifyState {
 			this.notDone = null;
 			this.restored = false;
 			this.justAdded = op.id === ADD_SOURCE;
+			if (op.id === ADD_SOURCE) this.carriedFrom = this.kindOf(this.values.source);
 			if (op.id === ADD_SOURCE) this.carried = Object.fromEntries(['source_class', 'origin'].filter((name) => !holdsNothing(this.values[name])).map((name) => [name, this.values[name]]));
 			this.closeFlow();
 			// what was made or named is what the workspace is on next

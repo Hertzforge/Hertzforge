@@ -218,10 +218,11 @@ Add Event. Add an event to a service life: its kind, how long it lasts each time
 
 ### `project.add_environment_source`
 
-Add Source. Name an object as a source of an event. Whether it is simulated or measured and its content hash are read from it. Origin states that for one that does not say, as an object read from most files does not. The weight and the uncertainty adder are for a combination that reads them. The unit is which article or vehicle it was measured on: records of one unit are not independent, and a reference matrix says so where every record names its unit.
+Add Source. Name an object as a source of an event. Whether it is simulated or measured and its content hash are read from it. Origin states that for one that does not say, as an object read from most files does not. The weight and the uncertainty adder are for a combination that reads them. The unit is which article or vehicle it was measured on: records of one unit are not independent, and a reference matrix says so where every record names its unit. Several objects can be named at once: each is a source of its own, and all have the class, the origin and the rest given. Where one is refused, none is added.
 
 - `environment` (the name of an object: `environment`; required): Environment.
 - `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Source.
+- `more` (string; default `""`): And these, one name a line.
 - `event` (string; required): Event.
 - `source_class` (one of `field`, `lab`, `model`, `table`; required): Class.
 - `weight` (number; default `1.0`): Weight.

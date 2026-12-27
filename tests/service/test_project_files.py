@@ -236,6 +236,35 @@ def imported_again(state, path):
     return projects.import_file(state, {'path': str(path)})
 
 
+def test_a_channel_table_like_another_is_not_said_to_be_brought_in_twice():
+    from hertzforge.core.channel_table import ChannelTable
+
+    project = hz.Project('Runs')
+    for name in ('Channel Table', 'Channel Table (2)'):
+        project[name] = ChannelTable({'channel': [1], 'node': ['101'], 'direction': ['Z+'], 'unit': ['g']})
+    assert projects.again_notes(project, ['Channel Table (2)']) == []
+
+
+def test_what_an_import_says_leads_with_what_to_look_at(tmp_path):
+    path = tmp_path / 'broken.csv'
+    rows = ''.join(f'{k / 4096:.8f},{(k * 37) % 11}\n' for k in range(400))
+    path.write_text('foo;;bar"baz,,\n' + rows)
+    service = Service()
+    connection = Connection(service, None)
+
+    async def go():
+        await connection.project_request('project.import', {'path': str(path)})
+        return (await connection.project_request('project.import', {'path': str(path)}))['notes']
+
+    try:
+        notes = asyncio.run(go())
+    finally:
+        service.close()
+    assert 'the same file, byte for byte' in notes[0]
+    assert 'line 1 was left out' in notes[1]
+    assert 'to within the rounding' in notes[-1] or 'within that rounding' in notes[-1]
+
+
 def test_the_import_request_answers_that_the_file_came_in_before(tmp_path):
     service = Service()
     connection = Connection(service, None)

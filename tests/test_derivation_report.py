@@ -757,6 +757,15 @@ def sheet_of(project):
                         if block.get('text', '').startswith('## Derivation of'))]
 
 
+@pytest.mark.parametrize('kind', ['several shakers', '7 controls', '24 controls'])
+def test_a_known_difference_is_one_entry_however_many_controls_and_pages(kind, monkeypatch):
+    monkeypatch.setattr(told.kinds, 'known_differences', lambda *_: [
+        "The model's closing check was not current. Run it again to have one."])
+    sheet = '\n'.join(block.get('text', '') for block in sheet_of(SHEETS[kind]()))
+    assert sheet.count('Known differences') == 1
+    assert sheet.count("The model's closing check was not current.") == 1
+
+
 def test_a_short_specifications_sheet_has_its_table_and_its_plot():
     """And on the plot the tolerance and the abort limits differ by their dash."""
     project = short(name=LONG_NAME)
@@ -1764,8 +1773,8 @@ def test_controls_in_several_units_each_say_their_own():
 def the_file(html):
     """The name and the SHA-256 the report's page gives for the file of its points."""
     text = page_text(html)
-    name, = set(re.findall(r'the table file (?:<code>|`)([^<`]+)', text))
-    sha256, = set(re.findall(r'SHA-256 of the file: (?:<code>|`)([0-9a-f]{64})', text))
+    name, = set(re.findall(r'the table file (?:<code[^>]*>|`)([^<`]+)', text))
+    sha256, = set(re.findall(r'SHA-256 of the file: (?:<code[^>]*>|`)([0-9a-f]{64})', text))
     return name, sha256
 
 

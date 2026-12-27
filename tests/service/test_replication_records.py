@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
 from hertzforge.core.derivation import open_findings
 from hertzforge.core.screening import check_gaps, check_missing
@@ -162,3 +163,46 @@ def test_a_replicated_shock_without_a_taper_says_its_ends_are_not_at_rest():
     made = p[p['Record'].steps[-1]['produced'][0]['name']]
     assert ('ends_not_at_rest' in [each['kind'] for each in entry['findings']]) \
         == bool(ends(made).max() > 1e-3)
+
+
+@pytest.mark.parametrize('dofs, said', [(['1Z+', '7Z+'], True), (['1Z+', '1X+'], False)])
+def test_one_point_of_a_structure_measured_at_several_is_said_to_leave_motion_out(dofs, said):
+    from hertzforge.core.data import TimeHistory
+    from hertzforge.report import derivation as told
+
+    one = peaky()
+    flight = TimeHistory(one.abscissa, np.random.default_rng(4).normal(0.0, 1.0, (2, 40 * RATE)), dofs,
+                         ordinate_dim='acceleration')
+    flight.source = 'hardware'
+    p = life({'Flight': flight}, kind='replication')
+    run(p, 'project.screen_data', source='Flight', derivation='Record')
+    run(p, 'project.replication_reference', source='Flight Screened', records='1', derivation='Record')
+    accept_no_check(p)
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person')
+    held = told.content(p['Record'], environment=p['Life'], objects=p)
+    row = dict(told.sheet_facts(held)).get('Known differences', '')
+    limits = ' '.join(held['limits'])
+    # the event says neither shock nor vibration, so the numbers cover both
+    assert ("one axis at a time, which in a simulated study read a component's stress low on average, "
+            'by about 6 to 7 dB on a box and about 4 to 6 dB on frames.' in row) is said
+    assert 'varied widely' not in row, 'the sheet has the one sentence'
+    assert ('measured at 2 locations, one axis at a time. In a simulated study that read' in limits
+            and 'part from running the axes in turn; single cases varied widely.' in limits) is said
+
+
+@pytest.mark.parametrize('kind, operation, numbers', [
+    ('shock', 'replicate_shock', "peak stress low on average, by about 7 dB on a box and about 6 dB on"),
+    ('replication', 'replicate_shock', "peak stress low on average, by about 7 dB on a box and about 6"),
+    ('random', 'replication_reference', "'s stress low on average, by about 6 dB on a box and about 4 dB"),
+    ('sine', 'replication_reference', "'s stress low on average, by about 6 to 7 dB on a box and about 4 to"),
+    ('replication', 'replication_reference', "by about 6 to 7 dB on a box and about 4 to 6 dB on frames")])
+def test_the_numbers_are_those_of_what_the_record_says_was_replicated(kind, operation, numbers):
+    from types import SimpleNamespace
+
+    from hertzforge.report import derivation_kinds as kinds
+
+    record = SimpleNamespace(specification={'name': 'Made'}, steps=[
+        {'operation': f'project.{operation}', 'produced': [{'name': 'Made'}]}])
+    (said,) = kinds._one_point(record, [{'role': '', 'locations': 3}], kind,
+                               SimpleNamespace(response_dof=['1Z+']))
+    assert numbers in said and 'measured at 3 locations' in said

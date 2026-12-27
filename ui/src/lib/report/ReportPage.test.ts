@@ -16,3 +16,9 @@ describe('a figure of a report', () => {
 		expect(html).not.toMatch(/class="view [^"]*" style="height: ?300px/);
 	});
 });
+
+it('writes the title once where the first block begins with it, as a sheet handed on alone does', () => {
+	const sheet = (html: string) => render(ReportPage, { props: { page: { title: 'Specification Sheet: A & B', marking: '', blocks: [{ kind: 'text', block: 0, label: '', caption: '', html }] } as unknown as ReportPageData } }).body;
+	expect(sheet('<h2>Specification Sheet: <code style="font: inherit">A &amp; B</code></h2>')).not.toContain('<h1');
+	expect(sheet('<h2>Another Heading</h2>')).toContain('<h1');
+});

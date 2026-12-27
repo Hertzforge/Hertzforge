@@ -144,7 +144,7 @@ Set up what is known: the service life, its events and the objects each event re
 |---|---|
 | Create Environment | An empty service life |
 | Add Event, Edit Event, Remove Event | An event's kind, seconds each time, occurrences and location. One a specification was issued from stays |
-| Add Source, Remove Source | Names an object of the project as field data, lab data, a model or a table, with a weight and an uncertainty in dB, and the unit, an article or a vehicle, it was measured on where you know it. States its origin, measured or simulated, and the unit of its values, where the object does not |
+| Add Source, Remove Source | Names an object of the project as field data, lab data, a model or a table, with a weight and an uncertainty in dB, and the unit, an article or a vehicle, it was measured on where you know it. States its origin, measured or simulated, and the unit of its values, where the object does not. Several objects of one kind can be ticked at the foot of the form and added at once: each is a source of its own, with the one class, origin, weight and unit given. Where one is refused, none is added, and the answer names each refused with why |
 | Set Origin | States whether a source that does not say was measured or simulated, after it was added, with who stated it. **State Origin** or **Edit Origin** under the source opens it with the source filled in. No step is to be done again for it |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
@@ -1584,7 +1584,17 @@ refused and none is drawn in its place.
 
 The sheet is one printed page, of the revision asked for, and more only where several controls have plots the first
 page has no room for: how the specification was made, its plot and its
-table, with the unit on every number or column. Where a wide plot and the table do not both fit, the plot is a small
+table, with the unit on every number or column.
+Where something is known to differ between the test and what it stands for, the sheet has a Known differences
+entry with one sentence of each, and *What This Does Not Cover* in the derivation report has the whole of it. Nothing
+waits for these. They are: what Attach Article Model said of the model the specification was tailored to (its closing check, an
+abrupt step of its climb, and by how much the specification as issued is over the highest response measured), and,
+for a replication with one control whose source was measured at more than one location, that one reference point
+run one axis at a time reads a component's stress low. In a simulated study it did so on average by about 7 dB on
+a box and about 6 dB on frames for the peak stress of a shock, and by about 6 dB and about 4 dB for the stress of
+random vibration; single cases varied widely. An event of the kind Replication does not say which of the two its record is, so
+its entry covers both. The exposure of the pretest is counted against a test series and is in no
+derivation, so it is not on the sheet. Where a wide plot and the table do not both fit, the plot is a small
 one with the table in columns under it. Limits that are the same number of decibels off the level at every point are
 then left to the Tolerance entry. A table still too long is begun on the sheet, which says how many of its
 points it has and that the table continues in the derivation report, or is in the file beside it. On the plot the level is solid, the alarm limits

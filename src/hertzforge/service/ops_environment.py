@@ -96,6 +96,8 @@ SOURCE = Param('source', 'Source', 'enum',
                options_from='objects:psd|srs|time_history|sine_level|sine_level_set|specification|'
                             'shock_specification|transient_specification|'
                             'sine_sweep_specification')
+#: the objects after the first that Add Source makes sources in the same step
+MORE_SOURCES = Param('more', 'And these, one name a line', 'string', default='', multiline=True)
 SPECIFICATION = Param('specification', 'Specification', 'enum', default='',
                       options_from='objects:specification|shock_specification|'
                                    'transient_specification|sine_sweep_specification')
@@ -516,19 +518,60 @@ def remove_event(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.add_environment_source`: the label and the content hash are read from the object."""
+    """`project.add_environment_source`: the label and the content hash are read from the object.
+    With `more`, each object named becomes a source of its own, as if added singly; where one is
+    refused none is added, as with any step refused part way, and the refusal names each."""
     _a_persons_to_change(project, params['environment'], params['event'])
-    from .ops_specify_names import of_event, questioned, same_table, unit_given  # they read this
+    from .ops_specify_names import no_unit, of_event, questioned, same_table  # they read this
+
+    with core_refusals():
+        event = project[params['environment']].event(params['event'])
+    more = [name.strip() for name in params['more'].splitlines() if name.strip()]
+    names = list(dict.fromkeys([params['source'], *more]))
+    if len(names) == 1:
+        _add_one(project, params, event, names[0], params['data_unit'])
+    else:
+        # the unit is of those that state none; where all state one, each says so itself
+        silent = [name for name in names if name in project and no_unit(project[name])]
+        wrong: dict[str, ProtocolError] = {}
+        for name in names:
+            try:
+                _add_one(project, params, event, name,
+                         params['data_unit'] if name in silent or not silent else '')
+            except ProtocolError as error:
+                wrong[name] = error
+        if wrong:
+            raise _none_added(names, wrong)
+    alike = [each for each in of_event(project, params['environment'], params['event'])
+             if each[0] in names]
+    asked = [row for name in names for view in questioned(project, name, event['kind'])
+             for row in view['rows']]
+    added = [v.reading(f'{len(names)} sources added', [
+        v.row(name, f'Added as {params["source_class"]}', None, 'info') for name in names])
+    ] if len(names) > 1 else []
+    return [_events(project, params['environment']), *added, *same_table(alike),
+            *([v.reading('Look at this', asked)] if asked else [])]
+
+
+def _add_one(project: Any, params: Mapping[str, Any], event: Mapping[str, Any], name: str,
+             data_unit: str) -> None:
+    """Make one object a source of the event, with what the form states of it."""
+    from . import projects  # it reads the operations
+    from .ops_specify_names import unit_given  # it reads this
 
     who = _who_chose(params, ('source_class', 'weight', 'uncertainty_db', 'unit', 'origin',
                               'data_unit'))
+    if name not in project:
+        raise refused(f'the project has no object {name!r}', detail=of_param('more'))
+    if projects.kind_of(project[name]) not in SOURCE.kinds:
+        raise refused(f'{name} is of a kind no event takes as a source', detail=of_param('more'))
+    if any(each['object'] == name for each in event['sources']):
+        with core_refusals():
+            raise Needs(f'{name!r} is already a source of {params["event"]!r}',
+                        'source' if name == params['source'] else 'more')
+    stated = unit_given(project, name, data_unit)
     with core_refusals():
-        event = project[params['environment']].event(params['event'])
-        if any(each['object'] == params['source'] for each in event['sources']):
-            raise Needs(f'{params["source"]!r} is already a source of {params["event"]!r}', 'source')
-    stated = unit_given(project, params['source'], params['data_unit'])
-    with core_refusals():
-        project.add_source(params['environment'], params['event'], params['source'],
+        project.add_source(params['environment'], params['event'], name,
                            params['source_class'], params['weight'], params['uncertainty_db'],
                            {'class': who['source_class'], 'weight': who['weight'],
                             'uncertainty_db': who['uncertainty_db'], 'unit': who['unit'],
@@ -536,11 +579,19 @@ def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
                            params['unit'], params['origin'])
     if stated:
         _edited(project, params['environment'], 'unit_of_values', params['event'],
-                params['source'], stated['data_unit'], who['data_unit'])
-    alike = [each for each in of_event(project, params['environment'], params['event'])
-             if each[0] == params['source']]
-    return [_events(project, params['environment']), *same_table(alike),
-            *questioned(project, params['source'], event['kind'])]
+                name, stated['data_unit'], who['data_unit'])
+
+
+def _none_added(names: Sequence[str], wrong: Mapping[str, ProtocolError]) -> ProtocolError:
+    """The refusal of several sources added at once: each one refused, with why, and the rest."""
+    fine = [name for name in names if name not in wrong]
+    said = '. '.join(f'{name}: {error.message}' for name, error in wrong.items())
+    rest = (f'. Nothing is wrong with {", ".join(fine)}: leave out what was refused, or put it '
+            'right, and add again') if fine else ''
+    params = {error.detail['param'] for error in wrong.values()
+              if error.detail and 'param' in error.detail}
+    return refused(f'no source was added, for {len(wrong)} of the {len(names)} cannot be. '
+                   f'{said}{rest}', detail=of_param(*params) if len(params) == 1 else None)
 
 
 def set_origin(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1756,8 +1807,10 @@ OPERATIONS = all_whole((
                 'not say, as an object read from most files does not. The weight and the '
                 'uncertainty adder are for a combination that reads them. The unit is which '
                 'article or vehicle it was measured on: records of one unit are not independent, '
-                'and a reference matrix says so where every record names its unit.',
-        params=(ENVIRONMENT, SOURCE, EVENT,
+                'and a reference matrix says so where every record names its unit. Several '
+                'objects can be named at once: each is a source of its own, and all have the '
+                'class, the origin and the rest given. Where one is refused, none is added.',
+        params=(ENVIRONMENT, SOURCE, MORE_SOURCES, EVENT,
                 Param('source_class', 'Class', 'enum',
                       options=tuple(Option(each, each.capitalize()) for each in CLASSES)),
                 Param('weight', 'Weight', 'number', default=1.0, min=0.0, step=0.1),
