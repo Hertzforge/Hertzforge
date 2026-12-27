@@ -103,6 +103,29 @@ describe('the seed panel', () => {
 		}
 	});
 
+	it('never stands its buttons over a protective number box: they come after the boxes and stay there', () => {
+		const given = { ...answer, protective: [{ path: 'limits.abort', words: 'Abort above', value: 6 }] };
+		const html = seed({ answer: given });
+		const bar = html.indexOf('data-testid="setup-seed-to-typed"');
+		const box = html.indexOf('data-testid="setup-seed-typed"');
+		const take = html.indexOf('data-testid="setup-seed-take"');
+		// what sticks to the foot of the view stands before the boxes, so it is never drawn over one
+		expect(bar).toBeGreaterThan(-1);
+		expect(bar).toBeLessThan(box);
+		expect(take).toBeGreaterThan(box);
+		expect(html.slice(box, take), 'nothing long between a box and the button that waits for it').not.toContain('<details');
+		expect(html.slice(0, take).split('class="actions').pop()).toMatch(/^ still/);
+		expect(rule(read('setupFiles/SeedPanel.svelte').split('<style>')[1], '.actions.still')).toContain('position: static');
+		// with nothing to type the buttons stay in view
+		expect(seed()).not.toMatch(/setup-seed-to-typed|class="actions still/);
+	});
+
+	it('has the width of the screen on Random, not the column beside the setup', () => {
+		const screen = read('RandomScreen.svelte');
+		expect(screen.indexOf('<SetupFileBar')).toBeGreaterThan(-1);
+		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="withsum">'));
+	});
+
 	it('gives a number box the room its number takes, so no digit is cut', () => {
 		const box = (value: number) => render(NumberField, { props: { id: 'n', label: 'Peak', value, unit: 'g pk', compact: true } }).body;
 		expect(box(3.00021)).toContain('--chars: 7');

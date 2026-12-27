@@ -220,6 +220,8 @@
 	</div>
 
 	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
+		<!-- the width of the screen: a seed's card holds boxes to type limits in, which a narrow column hides -->
+		<div class="files"><SetupFileBar {app} module="random" /></div>
 		<div class="withsum">
 			<div class="stack">
 				{#if acq.tab === 'station'}
@@ -242,7 +244,6 @@
 				{/if}
 			</div>
 			<div class="side">
-				<SetupFileBar {app} module="random" />
 				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => select(id as AcquireTab)} />
 			</div>
 		</div>
@@ -430,6 +431,10 @@
 	.helptoggle[aria-pressed='true'] {
 		color: var(--text-1);
 		border-color: var(--line-2, var(--line-1));
+	}
+
+	.files {
+		margin-bottom: var(--sp-3);
 	}
 
 	.withsum {
