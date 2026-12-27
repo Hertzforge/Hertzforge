@@ -131,6 +131,9 @@
 
 	{#if screen.error}
 		<p class="note" role="alert" data-testid="display-error">{screen.error}</p>
+	{:else if 'notice' in screen && screen.notice}
+		<p class="note" role="status" title={screen.notice} data-testid="layout-notice">{screen.notice}</p>
+		<button class="btn ghost sm" data-testid="layout-notice-dismiss" onclick={() => (screen.notice = null)}>Dismiss</button>
 	{:else if blocked}
 		<p class="note" role="alert">The browser did not open the window. Allow pop-up windows for this page, then try again.</p>
 	{/if}

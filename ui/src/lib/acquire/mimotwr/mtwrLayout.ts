@@ -50,6 +50,10 @@ export const MTWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = ['reference',
 export const MTWR_PAGES: PulsePageSet<MtwrPageKind, MimoTwrQuantity> = {
 	testType: 'mimo_twr',
 	split: ['controls'],
+	former: [
+		{ name: 'Identification', quantities: ['frf', 'coherence', 'condition', 'prediction'], now: ['gains', 'identification'] },
+		{ name: 'Controls', quantities: ['envelope'], now: ['controls'], with: 'Identification' }
+	],
 	kinds: MTWR_PAGE_KINDS,
 	words: MTWR_PAGE_WORDS,
 	quantities: MTWR_PAGE_QUANTITIES,

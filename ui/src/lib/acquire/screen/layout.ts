@@ -382,6 +382,8 @@ export function readScreen(raw: unknown, offer: Offer, aspect = DEFAULT_ASPECT):
 			} else continue;
 			ids.add(pid);
 		}
+		// a page none of whose panels can be drawn here is not a page of this screen
+		if (!panels.length && Array.isArray(pv.panels) && pv.panels.length) continue;
 		if (!fits(panels, cols, rows)) panels = arrangeEvenly(panels, cols, rows, aspect);
 		pages.push({ id, name, cols, rows, panels, linkTime: pv.linkTime === true });
 	}
@@ -440,6 +442,11 @@ function savedSpec(s: PlotPanelSpec) {
 	const out: Record<string, unknown> = { quantity: s.quantity, channels: Array.isArray(s.channels) ? [...s.channels] : s.channels, arrange: s.arrange, points: s.points, title: s.title, display: savedDisplay(s.display) };
 	if (s.parts !== undefined) out.parts = Array.isArray(s.parts) ? [...s.parts] : s.parts;
 	return out;
+}
+
+/** A plot's choice as it is kept: two equal choices always give the same text. */
+export function savedPlot(s: PlotPanelSpec): string {
+	return JSON.stringify(savedSpec(s));
 }
 
 function savedPanel(p: Panel) {
