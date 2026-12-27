@@ -535,7 +535,14 @@ impl MixedProcessStep {
             {
                 let t = &mut self.tones[j];
                 t.usable = usable;
-                t.measured = if trk_settled { measured } else { None };
+                // A tone on its way in or out has no reading at full level: its tracker
+                // lags the ramp, so the ratio of the two climbs without end as the ramp
+                // goes to nothing.
+                t.measured = if trk_settled && full_in {
+                    measured
+                } else {
+                    None
+                };
                 t.error_db = match (t.measured, usable) {
                     (Some(m), true) if m > 0.0 && target_full > 0.0 => {
                         Some(20.0 * (m / target_full).log10())

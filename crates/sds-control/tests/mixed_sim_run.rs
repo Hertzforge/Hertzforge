@@ -1165,3 +1165,36 @@ async fn the_review_hold_states_the_summed_drives_headroom() {
         wait_state(&mut c, "finished").await;
     }
 }
+
+/// A run whose only tone ends while the levels are still being climbed ends then, and
+/// says it never reached full level. While the tone goes out its reading is empty: the
+/// tracker's lag over a ramp going to nothing is no measurement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_ends_before_full_level_says_so() {
+    let addr = serve(paced(Duration::from_secs(30), 8.0)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut t = tone("t1", 120.0, 0.5);
+    t["schedule"]["end"] = json!({"seconds": 5});
+    let mut schedule = auto(2.0);
+    schedule["levels"][0]["dwell_s"] = json!(10);
+    run_to_engaged(&mut c, config(vec![floor(), t], schedule)).await;
+    let end = wait_state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("at -6 dB, before full level"), "{words}");
+    assert!(!phases_seen(&c).contains(&"full_level".to_owned()));
+    let mut read = 0;
+    for e in c.events.iter().filter(|e| e.topic() == "mixed.live") {
+        for p in e.data()["parts"].as_array().into_iter().flatten() {
+            if p["id"] != "t1" {
+                continue;
+            }
+            if let (Some(m), Some(r)) = (p["measured"].as_f64(), p["target"].as_f64()) {
+                read += 1;
+                assert!(m < 2.0 * r, "{m} g read where {r} g is asked: {p}");
+            }
+        }
+    }
+    assert!(read > 0, "the tone was read while it played");
+}
