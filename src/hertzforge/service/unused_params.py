@@ -70,6 +70,7 @@ def _by_lines(params: Mapping[str, Any], *routes: str) -> bool:
 _FRF_ROUTES = ('measured', 'predicted', 'suggested')
 _BY_FRFS = Taken(lambda params: _by_lines(params, *_FRF_ROUTES) and bool(params['frfs'] or params['lab']),
                  'no band is by FRFs, or nothing is named to make one from')
+_POINT = Taken(_one_of('history_way', 'point'), 'only the way of one interface point takes one')
 #: by operation, the params that another of its params can leave unread
 TAKES: dict[str, dict[str, Taken]] = {
     'project.derive_specification': _LIMIT,
@@ -98,6 +99,8 @@ TAKES: dict[str, dict[str, Taken]] = {
                          'it goes with a frame length typed beside it, and with an averaged '
                          'spectrum'),
         **dict.fromkeys(('q', 'per_octave', 'low_hz', 'high_hz'), _SHOCK)},
+    'project.take_axis': {'point': _POINT},
+    'project.derive_single_axis': {'point': _POINT},
     'project.damage_test_margin': {
         'decibels': Taken(_one_of('preset', FREE), 'the margin picked has its own')},
     'project.shape_profile': {

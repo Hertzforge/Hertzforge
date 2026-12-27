@@ -1677,7 +1677,9 @@ or Z of the interface from its mapped records. Each axis gets **an environment o
 component's events, and each record is one spectrum there. The Random stages then work on it as on any field
 spectrum: Combine Sources, Shape Profile, Add Margin, Set Test Duration and the response check. The answer
 names the axes that go together. Without Make Them it shows everything below and changes nothing. For each
-record it runs Take One Axis, a step in Reduce that takes one axis from one matrix and can be run by hand.
+record it runs Take One Axis, a step in Reduce that takes one axis from one matrix, time history or set of
+tones and can be run by hand. A shock, a replication and the tones of an event go the same way, as motions
+and not as spectra: see *Time histories and tones* below.
 
 **The way an axis is taken.** The interface moves in six ways, and a single-axis test has one line. There is
 no single right way to go from one to the other, so it is a choice:
@@ -1727,6 +1729,32 @@ any data is looked at: in simulation, on the same two families, running the axes
 you choose. The rotations are free. The mapped level is shown beside the published bound for a single-axis
 random test: under 50 percent of the density along the tested axis below 500 Hz, and under 100 percent above
 (MIL-STD-810H, Table 514.8-II). It is a reference, not a rule.
+
+**Time histories and tones.** An envelope and an average are of spectra. Neither is the motion of any point, so
+neither can be played, and a time history or tones are taken another way, chosen on its own:
+
+| Way | Keeps | Gives Up | Used For |
+|---|---|---|---|
+| Every interface point, each a record of its own (the default) | Every point's motion | Which point was which, once a limit is taken over them | Shock Limit, which takes its limit over the response spectra of the points and the records together, and a limit of tones over the points |
+| Translation of the reference point | The motion of the interface as a whole | What the rotations do at the points | One waveform to play, or one tone |
+| One interface point, by its name | The motion that point had, what the rotations add included | The points that move more than it | One waveform to play, or one tone |
+
+Each is the motion itself, sample by sample, with its unit, its marks, its shock windows and the band it was
+mapped over. What Screen Data masked stays masked. A point typed as a place has no node, so it is given a
+free number, and the step says which. An axis has the kind and the count of the component's event, and the Shock,
+Sine and Replication stages work on it as on any field record. Replication Reference plays one of the points:
+name it, or its record.
+
+Tones that Map Tones to Component made can be taken by hand with Take One Axis, or named a source of the
+component's environment and taken with the rest. A map that gives the interface's motions gives tones for the
+three translations alone, so take those by the reference point.
+
+What a test along one axis leaves out of them is the note *Motion of the axes together left out*, with its
+sentence for the sheet. For a shock it is the timing between the axes, and for a replication that the three
+histories happened together. Both say how far the three axes together reach over the largest of them alone.
+For tones it is the phase between the axes, with the table of the strongest direction of each tone and the
+look *Tone strongest off the test axes* where it applies. The other lines above, and the motion along the other
+axes, are read from a matrix and are not computed from a time history or tones.
 
 **Run again** after the component's environment changed, it takes the changed records again in their places,
 adds new ones and runs the later steps again. It leaves what a person did, as Derive for a Component does,

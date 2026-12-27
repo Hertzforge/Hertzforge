@@ -68,7 +68,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.expand_field` (level 1; for random, random_and_tones)
 - `project.map_to_component` (level 1)
 - `project.map_tones` (level 1; for random, random_and_tones, sine)
-- `project.take_axis` (level 1; for random, random_and_tones)
+- `project.take_axis` (level 1)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 4, Combine (`combine`)
@@ -84,7 +84,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.derive_limit_rebuild` (level 1; for random, random_and_tones)
 - `project.reference_from_levels` (level 1; for random, random_and_tones)
 - `project.response_limits` (level 1; for random, random_and_tones)
-- `project.derive_single_axis` (level 1; for random, random_and_tones)
+- `project.derive_single_axis` (level 1)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 5, Shape (`shape`)
@@ -623,12 +623,14 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.derive_single_axis`
 
-Derive Single-Axis Specifications. From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.
+Derive Single-Axis Specifications. From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum, and one time history of each shock or replication, which their stages take the same way. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.
 
 - `environment` (the name of an object: `environment`; required): Environment of the component (or of one axis, to bring it up to date).
 - `axes` (string; default `""`): Axes of the interface's reference frame ("X, Y, Z"; blank: all three, or the one of the environment).
-- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis.
+- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis from a matrix.
 - `cross_axis` (one of `limited`, `free`; default `"limited"`): Motion along the other axes in the test.
+- `history_way` (one of `reference_point`, `point`, `every_point`; default `"every_point"`): Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform).
+- `point` (string; default `""`): Interface point, by its name (for one interface point).
 - `keep` (boolean; default `false`): Make them (else show them).
 
 It only shows what it would make until `keep` is true.
@@ -1953,13 +1955,15 @@ Tailor to Article. Attach an article model to a derivation, notch its specificat
 
 ### `project.take_axis`
 
-Take One Axis. The spectrum of one axis of a component's interface from one matrix of its motion: the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.
+Take One Axis. One axis of a component's interface from one matrix of its motion, from a mapped time history or from mapped tones. Of a matrix it is the spectrum of the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. Of a history or tones it is the motion itself, of the reference point, of one interface point or of every one as a record of its own. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.
 
-- `source` (the name of an object: `psd` or `specification`; required): Matrix of the interface.
+- `source` (the name of an object: `psd` or `specification` or `time_history` or `sine_sweep_specification`; required): Matrix, time history or tones of the interface.
 - `component` (the name of an object: `component`; required): Component.
 - `axis` (one of `X`, `Y`, `Z`; required): Axis.
-- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis.
+- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis from a matrix.
 - `cross_axis` (one of `limited`, `free`; default `"limited"`): Motion along the other axes in the test.
+- `history_way` (one of `reference_point`, `point`, `every_point`; default `"every_point"`): Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform).
+- `point` (string; default `""`): Interface point, by its name (for one interface point).
 - `map` (the name of an object: `component_map`; default `""`): Map it came through (blank: none).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 

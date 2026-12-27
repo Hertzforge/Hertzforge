@@ -11864,6 +11864,8 @@
           "axes",
           "way",
           "cross_axis",
+          "history_way",
+          "point",
           "keep"
         ],
         "min_level": 1
@@ -11877,6 +11879,8 @@
           "axis",
           "way",
           "cross_axis",
+          "history_way",
+          "point",
           "map",
           "derivation"
         ],
@@ -13351,11 +13355,7 @@
               ]
             },
             {
-              "id": "project.take_axis",
-              "kinds": [
-                "random",
-                "random_and_tones"
-              ]
+              "id": "project.take_axis"
             },
             {
               "id": "project.add_derivation_step"
@@ -13444,11 +13444,7 @@
               ]
             },
             {
-              "id": "project.derive_single_axis",
-              "kinds": [
-                "random",
-                "random_and_tones"
-              ]
+              "id": "project.derive_single_axis"
             },
             {
               "id": "project.add_derivation_step"
@@ -23346,7 +23342,7 @@
         {
           "id": "project.derive_single_axis",
           "title": "Derive Single-Axis Specifications",
-          "summary": "From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.",
+          "summary": "From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum, and one time history of each shock or replication, which their stages take the same way. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.",
           "params": [
             {
               "name": "environment",
@@ -23362,7 +23358,7 @@
             },
             {
               "name": "way",
-              "label": "Way of taking the axis",
+              "label": "Way of taking the axis from a matrix",
               "type": "enum",
               "default": "envelope",
               "options": [
@@ -23410,6 +23406,35 @@
               ]
             },
             {
+              "name": "history_way",
+              "label": "Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform)",
+              "type": "enum",
+              "default": "every_point",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points."
+                },
+                {
+                  "value": "point",
+                  "label": "One interface point",
+                  "help": "Keeps: the motion that point had, what the rotations add included. Gives up: the points that move more than it."
+                },
+                {
+                  "value": "every_point",
+                  "label": "Every interface point, each a record of its own (the default, and not a finding)",
+                  "help": "Keeps: every point's motion, for a limit over the points and the records together. Gives up: which point was which, once a limit is taken, and that the points of one record are not independent of each other. A shock is enveloped over them by its response spectra; one waveform to play is one of them."
+                }
+              ]
+            },
+            {
+              "name": "point",
+              "label": "Interface point, by its name (for one interface point)",
+              "type": "string",
+              "default": ""
+            },
+            {
               "name": "keep",
               "label": "Make them (else show them)",
               "type": "boolean",
@@ -23422,13 +23447,13 @@
         {
           "id": "project.take_axis",
           "title": "Take One Axis",
-          "summary": "The spectrum of one axis of a component's interface from one matrix of its motion: the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.",
+          "summary": "One axis of a component's interface from one matrix of its motion, from a mapped time history or from mapped tones. Of a matrix it is the spectrum of the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. Of a history or tones it is the motion itself, of the reference point, of one interface point or of every one as a record of its own. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.",
           "params": [
             {
               "name": "source",
-              "label": "Matrix of the interface",
+              "label": "Matrix, time history or tones of the interface",
               "type": "enum",
-              "options_from": "objects:psd|specification"
+              "options_from": "objects:psd|specification|time_history|sine_sweep_specification"
             },
             {
               "name": "component",
@@ -23457,7 +23482,7 @@
             },
             {
               "name": "way",
-              "label": "Way of taking the axis",
+              "label": "Way of taking the axis from a matrix",
               "type": "enum",
               "default": "envelope",
               "options": [
@@ -23503,6 +23528,35 @@
                   "label": "Free"
                 }
               ]
+            },
+            {
+              "name": "history_way",
+              "label": "Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform)",
+              "type": "enum",
+              "default": "every_point",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points."
+                },
+                {
+                  "value": "point",
+                  "label": "One interface point",
+                  "help": "Keeps: the motion that point had, what the rotations add included. Gives up: the points that move more than it."
+                },
+                {
+                  "value": "every_point",
+                  "label": "Every interface point, each a record of its own (the default, and not a finding)",
+                  "help": "Keeps: every point's motion, for a limit over the points and the records together. Gives up: which point was which, once a limit is taken, and that the points of one record are not independent of each other. A shock is enveloped over them by its response spectra; one waveform to play is one of them."
+                }
+              ]
+            },
+            {
+              "name": "point",
+              "label": "Interface point, by its name (for one interface point)",
+              "type": "string",
+              "default": ""
             },
             {
               "name": "map",

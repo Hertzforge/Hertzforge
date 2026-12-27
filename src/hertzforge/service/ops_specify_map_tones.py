@@ -27,6 +27,7 @@ from .ops_environment import INSIDE, step_of
 from .ops_specify_map import MAP
 from .ops_specify_tones import MEASURED, _simulated
 from .protocol import core_refusals
+from .waveform_axis import strongest_table
 from .whole_steps import all_whole
 
 MAPPING_TONES = 'project.map_tones'
@@ -111,8 +112,7 @@ def _span(each: Mapping[str, Any]) -> str:
 def _tables(kept: Sequence[Mapping[str, Any]], width: float) -> list[dict]:
     """The tones at the component with the spread of the map under each, and the largest amplitude in any
     direction beside those of the three axes."""
-    rows, strong = [], []
-    unit, scale = display_units.words_in('acceleration')
+    rows = []
     for each in kept:
         for at in each['at']:
             called, times = display_units.words_in(cm.quantity_of(at['target']))
@@ -122,19 +122,10 @@ def _tables(kept: Sequence[Mapping[str, Any]], width: float) -> list[dict]:
                          'One matrix' if each['lines'] is None else
                          f'{low:.2g} to +{high:.2g} dB over {each["lines"]} lines' if each['lines'] else
                          'Between two lines'])
-        for one in each['strongest']:
-            strong.append([one['tone'], f'Point {one["point"]}' if one['point'] else 'Reference point', hertz(one['frequency_hz']),
-                           *(f'{scale * value:.4g}' for value in one['axes']),
-                           f'{scale * one["largest"]:.4g}', mt.direction_said(one['direction']),
-                           f'{one["over_the_axes_db"]:.2g}'])
     out = [v.table('Tones at the Component', (
         'Tone', 'Frequency', 'At', 'Largest Amplitude', 'Phase', 'Route',
         f'Spread of the Map over {width:g}% of the Frequency'), rows)]
-    if strong:
-        out.append(v.table('Strongest Direction of Each Tone', (
-            'Tone', 'At', 'Frequency', f'X [{unit}]', f'Y [{unit}]', f'Z [{unit}]',
-            f'In Any Direction [{unit}]', 'Direction', 'Over the Largest Axis [dB]'), strong))
-    return out
+    return [*out, *strongest_table([one for each in kept for one in each['strongest']])]
 
 
 def map_tones(project: Any, params: dict[str, Any]) -> list[dict]:

@@ -54,6 +54,8 @@ IDLE = {
         'truncation': 0.02, 'weight': 0.01, 'records': 'Table', 'lab': 'Table'}),
     'expand_field': ({}, {'factor': 2.0, 'zone_record': 2}),
     'choose_gauges_and_controls': ({}, {'factor': 2.0}),
+    'take_axis': ({}, {'point': 'Node 1'}),
+    'derive_single_axis': ({}, {'point': 'Node 1'}),
     'preview_lab_test': ({'method': 'pseudo_inverse'}, {'weight': 0.5, 'iterations': 7}),
     'check_feasibility': ({'force': 0.0}, {'drive_limit': 5.0, 'shakers': '1Z+: drive 5 V',
                                            'force_is': 'rms',

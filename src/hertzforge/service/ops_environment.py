@@ -1361,7 +1361,7 @@ STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENS
                                 # beside the reference: a ceiling at a point, or a level to watch
                                 Offered('project.response_limits', _DENSITY),
                                 # from the component's records, a test for each of its axes
-                                Offered('project.derive_single_axis', _DENSITY))
+                                Offered('project.derive_single_axis'))
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
 STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
@@ -1369,7 +1369,7 @@ STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
                                Offered('project.map_to_component'),
                                # the tones lifted at the gauges (`ops_specify_map_tones`)
                                Offered('project.map_tones', ('random', 'random_and_tones', 'sine')),
-                               Offered('project.take_axis', _DENSITY))
+                               Offered('project.take_axis'))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))

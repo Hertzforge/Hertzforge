@@ -82,6 +82,7 @@ VOIDS = {
     'axis_way': 'record bands axis way points',
     'rotations_left_out': 'record measured bands by_band',
     'axes_run_apart': 'record measured bands by_band',
+    'axes_not_together': 'record measured bands of',
     'interface_not_rigid': 'record measured bands by_band',
     'axis_tests_not_predicted': 'record bands',
     'cross_axis_of_test': 'record measured limit bands axis state',
@@ -239,6 +240,9 @@ VOIDS = {
 
 #: tests that make a real step find each kind with each of those inputs, by module
 STEPS = {
+    'test_specify_axis_histories': (
+        'test_what_the_axes_did_together_is_told_with_its_size',
+    ),
     'test_seed_says_before_it_is_taken': (
         'test_every_module_that_takes_bands_says_it',
     ),

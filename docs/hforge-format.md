@@ -743,7 +743,11 @@ component's environment in the same way, and its `rests_on` also has
 `axis`: `{"axis", "way", "cross_axis", "chosen"}`. `axis` is `X`, `Y` or
 `Z`; `way` is `reference_point`, `envelope`, `average` or `zone`;
 `cross_axis` is `limited` or `free`; and `chosen` says who chose the last
-two. The `original` and `mapped` of its events and sources name the
+two. Where the component's environment has a time history or tones, `axis`
+also has `history_way`, the way those are taken (`reference_point`, `point`
+or `every_point`), and `point`, the interface point named for `point` and
+empty for the others, with who chose each in `chosen`. Both are absent
+where there are only spectra. The `original` and `mapped` of its events and sources name the
 component's event and sources, and `mapped` also has `of`, the system's
 source that record was mapped from, where there is one.
 

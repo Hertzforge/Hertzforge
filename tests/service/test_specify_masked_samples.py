@@ -14,6 +14,7 @@ import pytest
 from hertzforge import Project
 from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.data import HARDWARE, TimeHistory
+from hertzforge.core.geometry import Geometry
 from hertzforge.core.screen_record import (
     finding_as_held,
     samples_of,
@@ -87,6 +88,10 @@ def project_of(kind, fill, gap=GAP, values=None):
     p.add('Run', made)
     p.add('Map', ComponentMap('points', ['1Z+', '2Z+'], ['3Z+'], [
         {'low': 10.0, 'high': 500.0, 'route': 'rigid', 'matrix': [[0.5, 0.5]]}]))
+    fixture = Geometry(node_id=[1, 2], node_xyz=[(0.0, 0.0, 0.0), (0.4, 0.0, 0.0)])
+    fixture.length_unit = 'm'
+    p.add('Fixture', fixture)
+    run(p, 'declare_component', name='Box', geometry='Fixture', interface_points='1\n2')
     run(p, 'add_environment_source', event='Cruise', source='Run', source_class='field')
     run(p, 'start_derivation', event='Cruise', name='Record')
     run(p, 'screen_data', source='Run', derivation='Record',
@@ -128,6 +133,8 @@ ASKED = {
     'find_tones': [('random', {'source': 'Run Screened'})],
     'lift_tones': [('random', dict(MADE, classes='100: sine', dof='1Z+'))],
     'map_to_component': [('random', dict(MADE, map='Map')), ('shock', dict(MADE, map='Map'))],
+    'take_axis': [('random', dict(MADE, component='Box', axis='Z')),
+                  ('shock', dict(MADE, component='Box', axis='Z', history_way='point', point='Node 1'))],
     'replication_reference': [('random', MADE), ('random', dict(MADE, trim='1 to 20')),
                               ('random', dict(MADE, trim='20 to 30'))],
 }
@@ -253,6 +260,7 @@ def leave_out(p, channel=0):
     ('replication_reference', 'random', dict(MADE, trim='1 to 20')),
     ('lift_tones', 'random', dict(MADE, classes='100: sine', dof='2Z+')),
     ('condition_shocks', 'shock', dict(MADE, high_pass=0.2)),
+    ('take_axis', 'random', dict(MADE, component='Box', axis='Z')),
     ('replicate_shock', 'shock', MADE)])
 def test_a_channel_left_out_is_not_read_and_is_named(op_id, kind, given):
     p = project_of(kind, 0.0)

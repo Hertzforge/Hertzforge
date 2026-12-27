@@ -82,6 +82,40 @@ WAYS: dict[str, Way] = {
 }
 #: the way taken where nobody chose one
 DEFAULT_WAY = 'envelope'
+#: the ways of taking an axis from a waveform, a history or a tone. An envelope and an average are of
+#: spectra: neither is the motion of any point, so neither can be played
+WAVEFORM_WAYS: dict[str, Way] = {
+    'reference_point': Way(
+        'Translation of the reference point', 'the translation of the reference point',
+        'The motion of the interface as a whole', 'What the rotations do at the points',
+        WAYS['reference_point'].study, 'control at the reference point'),
+    'point': Way(
+        'One interface point', 'the motion of one interface point',
+        'The motion that point had, what the rotations add included',
+        'The points that move more than it', 'Not tried in the study', 'control at that point'),
+    'every_point': Way(
+        'Every interface point, each a record of its own', 'the motion of every interface point',
+        'Every point\'s motion, for a limit over the points and the records together',
+        'Which point was which, once a limit is taken, and that the points of one record are not '
+        'independent of each other', 'Not tried in the study',
+        'control on the maximum of the interface points'),
+}
+DEFAULT_WAVEFORM_WAY = 'every_point'
+#: what a tested axis is of, for what is lost when the axes are run apart
+SHOCKED, PLAYED, TONES = 'shock', 'replication', 'tones'
+#: what is lost of each, and its sentence for a specification sheet
+_APART = {
+    SHOCKED: ('The peaks along the axes no longer fall together, or apart, as they did.', (
+        'The shock moved the component along its three axes at once. Tests along one axis at a time do '
+        'not keep the timing between the axes.')),
+    PLAYED: ('What the motions along the axes did together is not played.', (
+        'The histories of the three axes happened together. Each is played on its own, one after '
+        'another.')),
+    TONES: ('The component moves along a line in each test, and not along the ellipse it moved along.', (
+        'A tone moved the component along its three axes at once. Tests along one axis at a time do not '
+        'keep the phase between the axes.')),
+}
+
 #: what the last way needs, which nothing in a project holds today
 RESPONSE_NEEDS = ('not available here: it needs the component on its test fixture, measured or '
                   'modeled, from the motion of the base along each axis to the component\'s response '
@@ -217,9 +251,7 @@ class Interface:
         if way == 'reference_point':
             row = self.motions[AXES.index(axis)]
             if not np.isfinite(row).all():
-                raise Needs(f'the translation of the reference point along {axis} is not in it, and '
-                            'no rigid fit of its points gives it: map with more points or '
-                            'directions, or take the axis from the points', 'way')
+                raise Needs(self._no_reference(axis), 'way')
             out = {'the reference point': _diagonal(_of(row[None], self.matrix))[:, 0]}
         else:
             rows = self.points[axis]
@@ -235,6 +267,38 @@ class Interface:
                            'axis from the points' if way == 'reference_point' and largest else ''),
                         'way')
         return out
+
+    def rows(self, axis: str, way: str, point: str = '') -> dict[str, np.ndarray]:
+        """{point: the channels' part in its motion along an axis}, for a waveform, one row for each line
+        there is by a way of `WAVEFORM_WAYS`; '' names the reference point.
+
+        Raises
+        ------
+        ValueError
+            Where the record has no such motion to give, in words that say what would.
+        """
+        if way not in WAVEFORM_WAYS:
+            raise ValueError(f'a way of a waveform is one of {", ".join(WAVEFORM_WAYS)}, not {way!r}')
+        if way == 'reference_point':
+            row = self.motions[AXES.index(axis)]
+            if not np.isfinite(row).all():
+                raise Needs(self._no_reference(axis), 'history_way')
+            return {'': row}
+        held = self.points[axis]
+        if not held:
+            raise Needs(self._no_points(axis), 'history_way')
+        if way == 'every_point':
+            return dict(held)
+        if point not in held:
+            raise Needs(f'{point or "the point"} has no motion along {axis} in it: name one of '
+                        f'{first_few(list(held), "points")}, or make a map that gives it', 'point')
+        return {point: held[point]}
+
+    @staticmethod
+    def _no_reference(axis: str) -> str:
+        return (f'the translation of the reference point along {axis} is not in it, and no rigid fit of '
+                'its points gives it: map with more points or directions, or take the axis from the '
+                'points')
 
     def _no_points(self, axis: str) -> str:
         if not len(self.arms):
@@ -535,6 +599,35 @@ def _way_finding(held: Interface, record: str, axis: str, way: str) -> SpecifyFi
             f'The level along {axis} is {chosen.line}{many}.{how}{zone} It goes with '
             f'{chosen.control}. In the project\'s simulated study this way: '
             f'{_lower(chosen.study)}. {STUDY}.')})
+
+
+def waveform_findings(record: str, axis: str, way: str, points: Sequence[str], sort: str,
+                      computed: bool, span: tuple[float, float],
+                      over_db: float | None = None) -> list[SpecifyFinding]:
+    """How an axis was taken from a waveform, and what a test along it leaves out. `sort` is what the
+    waveform is of; `over_db`, how far the largest of the three axes together is over the largest one of
+    them, at any point there is."""
+    chosen = WAVEFORM_WAYS[way]
+    named = [each for each in points if each]
+    many = f' ({first_few(named, "points")})' if named else ''
+    how = (' The motion of the points was computed from the six motions of the reference point and where '
+           'the points are, as one rigid body.' if computed and named else '')
+    lost, sheet = _APART[sort]
+    size = '' if over_db is None else (
+        f' The three together reach {max(over_db, 0.0):.1f} dB over the largest of them alone.')
+    return [SpecifyFinding.of(
+        'axis_way', record_name=record, bands=(span,),
+        effect=f'{axis} is {chosen.line}{many}. It keeps {_lower(chosen.keeps)}. It gives up '
+               f'{_lower(chosen.gives_up)}.',
+        facts={'axis': axis, 'way': way, 'points': named},
+        details={'sheet': f'The motion along {axis} is {chosen.line}{many}.{how} It goes with '
+                          f'{chosen.control}. The project\'s simulated study is of random vibration alone, '
+                          'and says nothing of this.'}),
+        SpecifyFinding.of(
+            'axes_not_together', record_name=record, bands=(span,), effect=lost + size,
+            facts={'of': sort}, details={'sheet': sheet + size},
+            **({} if over_db is None else {
+                'measured': max(over_db, 0.0), 'unit': 'dB', 'measure': 'over the largest axis alone'}))]
 
 
 def cross_finding(record: str, axis: str, state: str, found: Sequence[Cross]) -> SpecifyFinding:

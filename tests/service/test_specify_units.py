@@ -131,6 +131,8 @@ NO_UNIT = {
     'accepted_by',
     # an object or a line of them, and channels, by their names
     'specification', 'shapes', 'limited', 'watched',
+    # a point of a component, by its name
+    'point',
     # a share of the largest direction of a line
     'truncation'}
 #: what a label writes where its text holds its own units

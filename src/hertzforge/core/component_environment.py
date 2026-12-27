@@ -40,6 +40,11 @@ def is_history(obj: Any) -> bool:
     return type(obj).__name__ == 'TimeHistory'
 
 
+def is_waveform(obj: Any) -> bool:
+    """Whether an object has a motion with a phase: a record against time, or tones."""
+    return is_history(obj) or type(obj).__name__ == 'SineSweepSpecification'
+
+
 #: the kinds of event a waveform is needed for: a shock response, a sine or a replication is read
 #: from the record against time and not from its spectral density
 OF_WAVEFORMS = ('sine', 'shock', 'replication')
@@ -376,8 +381,9 @@ def _since_taken(objects: Mapping[str, Any], called: str, rests: Mapping[str, An
 
 
 def holds_interface(component: Any, obj: Any) -> bool:
-    """Whether a matrix holds motions of a component's interface, or channels at its points."""
-    if not is_matrix(obj):
+    """Whether a matrix, a time history or tones hold motions of a component's
+    interface, or channels at its points."""
+    if not is_matrix(obj) and not is_waveform(obj):
         return False
     wanted = {f'{motion}+' for motion in MOTIONS} | {
         f'{point["node"]}{axis}+' for point in getattr(component, 'interface', ())

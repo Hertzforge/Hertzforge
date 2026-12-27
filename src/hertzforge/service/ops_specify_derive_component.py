@@ -420,7 +420,7 @@ def _placed(project: Any, system: str, by: str, own: str, component: str, line: 
         if line.product:                        # an issued revision keeps the one it was made from
             _edited(project, own, 'remove_source', event, line.product)
         predicted = marks_of(project[made])['predicted'] or project.rests_on_mapping(made)
-        label = '' if project[made].source else theirs.get('label') or ''
+        label = '' if getattr(project[made], 'source', None) else theirs.get('label') or ''
         project.add_source(
             own, event, made, 'model' if predicted else 'field', theirs['weight'],
             theirs['uncertainty_db'],

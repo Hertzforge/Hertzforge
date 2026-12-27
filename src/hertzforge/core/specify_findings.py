@@ -214,6 +214,7 @@ SEVERITY_OF: dict[str, str] = {
     'lines_outside_mapped_band': 'note', 'tone_off_the_axes': 'look', 'tone_not_mapped': 'look',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
+    'axes_not_together': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
@@ -513,6 +514,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'axis_way': ('Axis taken one way', 'keep', (), False),
     'rotations_left_out': ('Rotations left out of a single axis', 'keep', (), False),
     'axes_run_apart': ('Axes run one at a time', 'keep', (), False),
+    'axes_not_together': ('Motion of the axes together left out', 'keep', (), False),
     'interface_not_rigid': ('Motion no fixture gives', 'keep', (), False),
     'axis_tests_not_predicted': ('Response to the tests not computed', 'keep', (), False),
     'cross_axis_of_test': ('Motion along the other axes', 'keep', (), False),

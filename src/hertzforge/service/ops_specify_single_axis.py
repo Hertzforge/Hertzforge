@@ -32,15 +32,17 @@ from hertzforge.core.tone_readout import density_label
 from hertzforge.core.wording import count_of
 from hertzforge.units import pretty_unit, si_factor
 
-from . import acting, band_ends
+from . import acting, band_ends, display_units
 from . import ops_specify_derive_component as dc
 from . import ops_specify_mimo as mimo
 from . import views as v
+from . import waveform_axis as wa
 from .descriptors import Operation, Option, Param
+from .history_at_component import traces
 from .made_names import after
 from .ops_environment import INSIDE, _edited, _events, chosen_by, step_of
 from .ops_specify_component import COMPONENT
-from .ops_specify_map import _rigid_points
+from .ops_specify_map import _kind_of, _rigid_points
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .whole_steps import all_whole
 
@@ -48,13 +50,14 @@ DERIVE, TAKE = 'project.derive_single_axis', ce.TAKING
 
 NEW, AGAIN, STANDS, LEFT, CANNOT = 'Take', 'Take again', 'As it is', 'Left', 'Cannot be given'
 
-SOURCE = Param('source', 'Matrix of the interface', 'enum', options_from='objects:psd|specification')
+SOURCE = Param('source', 'Matrix, time history or tones of the interface', 'enum',
+               options_from='objects:psd|specification|time_history|sine_sweep_specification')
 FROM = Param('environment', 'Environment of the component (or of one axis, to bring it up to date)',
              'enum', options_from='objects:environment')
 AXES = Param('axes', 'Axes of the interface\'s reference frame ("X, Y, Z"; blank: all three, or the '
              'one of the environment)', 'string', default='')
 AXIS = Param('axis', 'Axis', 'enum', options=tuple(Option(each, each) for each in sa.AXES))
-WAY = Param('way', 'Way of taking the axis', 'enum', default=sa.DEFAULT_WAY, options=tuple(
+WAY = Param('way', 'Way of taking the axis from a matrix', 'enum', default=sa.DEFAULT_WAY, options=tuple(
     Option(key, way.label + (' (the default, and not a finding)' if key == sa.DEFAULT_WAY else
                              ' (not available here)' if key == 'response' else ''),
            f'Keeps: {sa._lower(way.keeps)}. Gives up: {sa._lower(way.gives_up)}. In the simulated '
@@ -63,11 +66,23 @@ WAY = Param('way', 'Way of taking the axis', 'enum', default=sa.DEFAULT_WAY, opt
     for key, way in sa.WAYS.items()))
 CROSS = Param('cross_axis', 'Motion along the other axes in the test', 'enum', default='limited',
               options=(Option('limited', 'Limited at the mapped level'), Option('free', 'Free')))
+HISTORY_WAY = Param(
+    'history_way', 'Way of taking the axis from a time history or tones (an envelope and an average are '
+    'of spectra, and have no waveform)', 'enum', default=sa.DEFAULT_WAVEFORM_WAY, options=tuple(
+        Option(key, way.label + (' (the default, and not a finding)'
+                                 if key == sa.DEFAULT_WAVEFORM_WAY else ''),
+               f'Keeps: {sa._lower(way.keeps)}. Gives up: {sa._lower(way.gives_up)}.'
+               + (' A shock is enveloped over them by its response spectra; one waveform to play is one '
+                  'of them.' if key == 'every_point' else ''))
+        for key, way in sa.WAVEFORM_WAYS.items()))
+POINT = Param('point', 'Interface point, by its name (for one interface point)', 'string', default='')
 BY_MAP = Param('map', 'Map it came through (blank: none)', 'enum', default='',
                options_from='objects:component_map')
 KEEP = Param('keep', 'Make them (else show them)', 'boolean', default=False)
 
 _CHOICES = ('way', 'cross_axis')
+#: the same of a time history or tones, kept only where there is one
+_OF_WAVEFORMS = ('history_way', 'point')
 #: who chose the way and how the other axes are held, for a step run for whoever chose them before
 _CHOSEN: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     'axis_chosen', default=None)
@@ -92,18 +107,27 @@ def _interface(project: Any, component: str, name: str) -> tuple[sa.Interface, l
     if f.size < 2:
         raise ValueError(f'{name} has {count_of(f.size, "line")} its data fills, and a spectrum '
                          'needs two')
+    shape, said = shape_of(project, component, dofs, turned, f, matrix)
+    return shape, [*notes, *said]
+
+
+def shape_of(project: Any, component: str, dofs: list[str], turned: bool, f: np.ndarray,
+             matrix: np.ndarray) -> tuple[sa.Interface, list[str]]:
+    """(a component's interface by the channels `dofs`, its motions where `turned` and else channels at
+    its points, what is said of a point passed over)."""
+    held: Component = project[component]
     at = held.reference_point(project)
     points = {each['label']: place_of(each, project) - at for each in held.interface}
     if turned:
-        return sa.Interface.from_motions(f, matrix, dofs, points), notes
+        return sa.Interface.from_motions(f, matrix, dofs, points), []
     nodes = [each for each in held.interface if 'node' in each]
     of = {f'{each["node"]}{axis}+': each['label'] for each in nodes for axis in sa.AXES}
     geometry = _rigid_points(project, nodes, at, dofs)
     here = [sensor.label for sensor in geometry.sensors]
     k = [dofs.index(each) for each in here]
-    typed = [each['label'] for each in held.interface if 'node' not in each]
+    typed, notes = [each['label'] for each in held.interface if 'node' not in each], []
     if typed:
-        notes.append(f'{first_few(typed, "points")} left out: typed as a place, and the matrix names '
+        notes.append(f'{first_few(typed, "points")} left out: typed as a place, and the record names '
                      'a channel by its node')
     return sa.Interface.from_points(f, matrix[:, k][:, :, k], geometry, [of[each] for each in here],
                                     points), notes
@@ -178,14 +202,22 @@ def take_axis(project: Any, params: dict[str, Any]) -> list[dict]:
     matrix of its motion."""
     name, component, by = params['source'], params['component'], params['map']
     axis, way, cross = params['axis'], params['way'], params['cross_axis']
+    wave = ce.is_waveform(project[name])
+    unread = _unread(params, wave)
+    with core_refusals():
+        text(params['point'])                   # the step keeps it, used or not
+    history_way, point = _waveform_way(project, component, params) if wave else ('', '')
     places = list(dict.fromkeys(each['geometry'] for each in project[component].interface
                                 if each.get('geometry') in project))
     with step_of(project, TAKE, params, 'reduce', {
             'source': [name], 'component': [component], 'map': [by] if by else [],
             'geometry': places}) as step:
+        if wave:
+            return _take_waveform(project, params, step, history_way, point, unread)
         with core_refusals():
             mimo._room(project, [name], 'Taking an axis of', (4.0, 1.0))
             taken = _take_one(project, component, name, by, axis, way, cross)
+            taken.notes.extend(unread)
         added = mimo._added(project, after(name, f'along {axis}'), taken.made, name)
         step.produced.append(added)
         step.of[added] = [name]
@@ -205,6 +237,62 @@ def take_axis(project: Any, params: dict[str, Any]) -> list[dict]:
         v.row('Way', sa.WAYS[way].label, None, 'info'),
         v.row('Control', sa.WAYS[way].control, None, 'info'), *_ceiling_rows(taken.ceilings)]),
         *mimo._said(taken.findings, taken.notes), _drawn(added, taken)]
+
+
+def _unread(params: Any, wave: bool) -> list[str]:
+    """What was typed for the other sort of record than this one, in words."""
+    given = getattr(params, 'given', None) or ()
+    other = _CHOICES if wave else _OF_WAVEFORMS
+    # a point typed with a way that takes none is said by `unused_params`
+    typed = [each for each in other if each in given and params[each]
+             and (each != 'point' or params['history_way'] == 'point')]
+    said = ('a time history or tones are taken by the way of a waveform' if wave else
+            'a matrix is taken by the way of a matrix')
+    called = {'way': 'the way of a matrix', 'cross_axis': 'the motion along the other axes',
+              'history_way': 'the way of a waveform', 'point': 'the interface point'}
+    return [f'{called[each]} is not used: {said}' for each in typed]
+
+
+def _waveform_way(project: Any, component: str, params: Mapping[str, Any]) -> tuple[str, str]:
+    """(the way a waveform is taken, the point it names), refused where the point is none."""
+    way = params['history_way']
+    with core_refusals():
+        point = text(params['point']).strip()
+    if way != 'point':
+        return way, ''
+    labels = [each['label'] for each in project[component].interface]
+    if point not in labels:
+        raise refused((f'{point} is no interface point of {component}' if point else
+                       'name the interface point to take the axis from') + (
+            f': it has {first_few(labels, "points")}' if labels else
+            ', which has none: declare them, or take the reference point'), detail=of_param('point'))
+    return way, point
+
+
+def _take_waveform(project: Any, params: Mapping[str, Any], step: Any, way: str, point: str,
+                   unread: Sequence[str]) -> list[dict]:
+    """The step for a time history or tones."""
+    name, axis = params['source'], params['axis']
+    chosen = sa.WAVEFORM_WAYS[way]
+    with core_refusals():
+        taken = wa.take(project, params['component'], wa.read(project, params['component'], name), axis,
+                        way, point, _kind_of(project, params))
+    added = mimo._added(project, after(name, f'along {axis}'), taken.made, name)
+    step.produced.append(added)
+    step.of[added] = [name]
+    step.chosen = dict(_CHOSEN.get() or {})
+    notes = [*taken.notes, *unread]
+    over = [each.as_dict() for each in taken.strongest]
+    mimo._quality(step, taken.findings, notes, name, axis=axis, way=chosen.label,
+                  control_strategy=chosen.control, **({'strongest_tones': over} if over else {}))
+    step.note = f'{axis} is {chosen.line}{f", {point}" if point else ""}; {chosen.control}'
+    unit, scale = display_units.words_in('acceleration')
+    return [v.reading(added, [
+        *mimo._made_row(project, added, [name]), *mimo._rests_on(project, [name]),
+        v.row('Way', chosen.label, None, 'info'), v.row('Control', chosen.control, None, 'info'),
+        *(v.row(f'Largest at {dof}', scale * most, unit, 'info') for dof, most in wa.largest(taken))]),
+        *mimo._said(taken.findings, notes), *wa.strongest_table(over),
+        *([traces(added, taken.made)] if ce.is_history(taken.made) else [])]
 
 
 def _ceiling_rows(ceilings: Mapping[str, float]) -> list[dict]:
@@ -262,15 +350,19 @@ def _below(project: Any, params: Mapping[str, Any]) -> tuple[str, list[str]]:
     return below, [each for each in sa.AXES if each in asked] or list(sa.AXES)
 
 
-def _values(project: Any, own: str, params: Any) -> tuple[dict[str, str], dict[str, Any], list[str]]:
+def _values(project: Any, own: str, params: Any, waves: bool = False
+            ) -> tuple[dict[str, str], dict[str, Any], list[str]]:
     """(the way and the hold of the other axes, who chose each, what is said of one kept). What the
     environment there is was made with stands where nobody asks for another; an agent leaves what a
     person chose."""
-    values = {key: params[key] for key in _CHOICES}
-    chosen, said = chosen_by(_CHOICES, params.given), []
+    keys = (*_CHOICES, *(_OF_WAVEFORMS if waves else ()))
+    values = {key: params[key] for key in keys}
+    chosen, said = chosen_by(keys, params.given), []
     if own:
         held = project[own].rests_on['axis']
-        for key in _CHOICES:
+        for key in keys:
+            if key not in held:                 # its first waveform came since it was made
+                continue
             asked = chosen[key]['by'] != 'default'
             persons = acting.agent() is not None and held['chosen'][key]['by'] == 'person'
             if asked and persons and values[key] != held[key]:
@@ -281,8 +373,10 @@ def _values(project: Any, own: str, params: Any) -> tuple[dict[str, str], dict[s
 
 
 def _label(key: str, value: str) -> str:
-    options = {option.value: option.label for option in (WAY if key == 'way' else CROSS).options}
-    return options[value]
+    if key == 'point':
+        return f'the point {value}' if value else 'no one point'
+    param = {'way': WAY, 'cross_axis': CROSS, 'history_way': HISTORY_WAY}[key]
+    return {option.value: option.label for option in param.options}[value]
 
 
 def _map_of(source: Mapping[str, Any], project: Any) -> str:
@@ -294,9 +388,14 @@ def _planned(project: Any, below: str, axes: Sequence[str], params: Any) -> list
     """What is done for each axis with every source of every event, before anything is."""
     component = project[below].rests_on['component']['name']
     there, read, out = ce.axes_of(project, below), {}, []
+    waves = any(ce.is_waveform(project.get(source['object'])) for event in project[below].events
+                for source in event['sources'])
+    if waves:
+        way, point = _waveform_way(project, component, params)
+        params = params.with_values({**params, 'history_way': way, 'point': point})
     for axis in axes:
         own = there.get(axis, '')
-        values, chosen, said = _values(project, own, params)
+        values, chosen, said = _values(project, own, params, waves)
         lines = []
         for event in project[below].events:
             mine_event = dc._own_event(project, own, event['name'])
@@ -318,7 +417,8 @@ def _planned(project: Any, below: str, axes: Sequence[str], params: Any) -> list
     return out
 
 
-def _readable(project: Any, component: str, source: Mapping[str, Any]) -> sa.Interface | str:
+def _readable(project: Any, component: str, source: Mapping[str, Any]
+              ) -> sa.Interface | wa.Waveform | str:
     """The interface as a source of the component's event says it, or why it says nothing."""
     name = source['object']
     if name not in project:
@@ -327,13 +427,15 @@ def _readable(project: Any, component: str, source: Mapping[str, Any]) -> sa.Int
         return f'It is a {source["class"]} source, and not a field record'
     try:
         with core_refusals():
+            if ce.is_waveform(project[name]):
+                return wa.read(project, component, name)
             return _interface(project, component, name)[0]
     except ProtocolError as error:
         return str(error)
 
 
-def _line(project: Any, own: str, event: str, source: Mapping[str, Any], held: sa.Interface | str,
-          axis: str, values: Mapping[str, str], mine: Mapping[str, Any] | None, passed: set[str],
+def _line(project: Any, own: str, event: str, source: Mapping[str, Any],
+          held: sa.Interface | wa.Waveform | str, axis: str, values: Mapping[str, str], mine: Mapping[str, Any] | None, passed: set[str],
           there: str) -> dc._Line:
     name = source['object']
     line = dc._Line(event, name, CANNOT, name, product=mine['object'] if mine else '')
@@ -342,7 +444,10 @@ def _line(project: Any, own: str, event: str, source: Mapping[str, Any], held: s
     else:
         line.route = how_mapped(project[name]) or dc._DIRECT
         try:
-            held.level(axis, values['way'])
+            if isinstance(held, wa.Waveform):
+                held.along(axis, values['history_way'], values['point'])
+            else:
+                held.level(axis, values['way'])
         except ValueError as error:
             line.why = str(error)
     if mine is None:
@@ -358,7 +463,7 @@ def _line(project: Any, own: str, event: str, source: Mapping[str, Any], held: s
                                          'or by a later step, and stays as it is')
         elif line.why:
             line.done, line.why = LEFT, f'{line.why}. {line.product} stays as it was taken'
-        elif step.read('source')[0] == name and _stands(project, step, values):
+        elif step.read('source')[0] == name and _stands(project, step, _of_sort(project, name, values)):
             line.done = STANDS
         elif step.record.frozen:
             line.done, line.why = LEFT, (
@@ -369,6 +474,12 @@ def _line(project: Any, own: str, event: str, source: Mapping[str, Any], held: s
     if line.done in (NEW, AGAIN) and there and (why := dc._not_an_agents(project, own, there)):
         line.done, line.why = LEFT, why
     return line
+
+
+def _of_sort(project: Any, name: str, values: Mapping[str, str]) -> dict[str, str]:
+    """The choices a record is taken by: those of a matrix or those of a waveform."""
+    keys = _OF_WAVEFORMS if ce.is_waveform(project[name]) else _CHOICES
+    return {key: values[key] for key in keys}
 
 
 def _stands(project: Any, by: ce.MappedBy, values: Mapping[str, str]) -> bool:
@@ -396,11 +507,18 @@ def _none(axes: Sequence[_Axis], below: str) -> None:
 # ---- how it is shown ----------------------------------------------------------------------------
 
 
-def _ways() -> dict:
+def _ways(waves: bool = False) -> dict:
     return v.table('Ways of Taking an Axis', ('Way', 'Keeps', 'Gives Up', 'In the Simulated Study'), [
         [_label('way', key), way.keeps, way.gives_up
          + (f'. It is {sa.RESPONSE_NEEDS}' if key == 'response' else ''), way.study]
-        for key, way in sa.WAYS.items()])
+        for key, way in sa.WAYS.items()] + [
+        [f'{way.label}, of a time history or tones', way.keeps, way.gives_up, way.study]
+        for way in (sa.WAVEFORM_WAYS.values() if waves else ())])
+
+
+def _waves(axes: Sequence[_Axis]) -> bool:
+    """Whether an environment has a time history or tones."""
+    return any('history_way' in each.values for each in axes)
 
 
 def _records(axes: Sequence[_Axis]) -> dict:
@@ -420,7 +538,24 @@ def _data(project: Any, below: str, axes: Sequence[_Axis]
     used = list(dict.fromkeys(line.record for each in axes for line in each.lines
                               if line.done in (NEW, AGAIN, STANDS)))
     needs, levels, left, cross, found, drawn = [], [], [], [], [], []
+    signals, tones = [], []
+    kinds = {source['object']: event['kind'] for event in project[below].events
+             for source in event['sources']}
     for name in used:
+        if ce.is_waveform(project[name]):
+            wave = wa.read(project, component, name)
+            own = [each for each in axes if any(
+                line.record == name and line.done in (NEW, AGAIN, STANDS) for line in each.lines)]
+            for each in own:
+                got = wa.take(project, component, wave, each.axis, each.values['history_way'],
+                              each.values['point'], kinds[name])
+                found += got.findings
+                unit, scale = display_units.words_in('acceleration')
+                signals += [[name, each.axis, dof, f'{scale * most:.4g} {unit}']
+                            for dof, most in wa.largest(got)]
+                if each is own[0]:
+                    tones += [one.as_dict() for one in got.strongest]
+            continue
         held, _notes = _interface(project, component, name)
         by = _map_of(listed[name], project)
         bands, _rigid = _left_out(project, held, by)
@@ -449,7 +584,8 @@ def _data(project: Any, below: str, axes: Sequence[_Axis]
             levels.append([name, each.axis, *(
                 f'{mimo.rms(held.frequencies, by_way[way]):.4g}' if way in by_way else 'None'
                 for way in ('reference_point', 'envelope', 'average'))])
-            taken = _take_one(project, component, name, by, each.axis, *each.values.values())
+            taken = _take_one(project, component, name, by, each.axis, each.values['way'],
+                              each.values['cross_axis'])
             found += taken.findings
             others, _lost = _others(held, each.axis, each.values['way'])
             cross += [[name, each.axis, one.axis, hertz(one.low, one.high), sa.percent(one.ratio),
@@ -474,6 +610,8 @@ def _data(project: Any, below: str, axes: Sequence[_Axis]
             'Strongest Direction Over the Largest Axis [dB]', 'Motion Not Rigid'), left),
         v.table(f'Cross-Axis Motion Beside {sa.CROSS_REFERENCE} (a Reference, Not a Rule)', (
             'Record', 'Tested', 'Along', 'Band', 'Mapped', 'Published', 'Beside It'), cross),
+        *([v.table('Time Histories and Tones Along Each Axis', ('Record', 'Axis', 'At', 'Largest'), signals)]
+          if signals else []), *wa.strongest_table(tones),
         *drawn], found
 
 
@@ -487,6 +625,13 @@ def _heading(project: Any, below: str, axes: Sequence[_Axis]) -> list[dict]:
     for each in axes:
         way = each.values['way']
         who = each.chosen['way']['by']
+        if 'history_way' in each.values:
+            chose = each.chosen['history_way']['by']
+            out.append(v.row(f'Histories and tones along {each.axis}', sa.WAVEFORM_WAYS[
+                each.values['history_way']].label + (
+                f', {each.values["point"]}' if each.values['point'] else '') + (
+                ', the default and not a finding' if chose == 'default' else f', chosen by the {chose}'),
+                None, 'info'))
         out += [v.row(f'Along {each.axis}', sa.WAYS[way].label + (
             ', the default and not a finding' if who == 'default' else f', chosen by the {who}'),
             None, 'info'),
@@ -543,7 +688,7 @@ def _made(project: Any, below: str, each: _Axis) -> tuple[list[str], list[str]]:
                 continue
             by = _map_of(project[below]._source(line.event, line.record), project)
             dc._placed(project, below, by, each.own, component, line, there['name'], TAKE, {
-                'component': component, 'axis': each.axis, **each.values,
+                'component': component, 'axis': each.axis, **_of_sort(project, line.matrix, each.values),
                 **({'map': by} if by else {})})
     finally:
         _CHOSEN.reset(token)
@@ -566,12 +711,16 @@ def derive_single_axis(project: Any, params: Any) -> list[dict]:
         can = [each for each in axes if any(line.done != CANNOT for line in each.lines)]
         tables, found = _data(project, below, can)
     warned = [said for each in axes for said in each.said] + _behind(project, below)
+    sorts = {ce.is_waveform(project[line.record]) for each in can for line in each.lines
+             if line.done != CANNOT and line.record in project}
+    if len(sorts) == 1:                         # what the other sort is taken by is read by nothing
+        warned += _unread(params, *sorts)
     sentences = _said_once(found)
     if not params['keep']:
         rows = [*(v.row('Would make' if not each.own else 'Brings up to date',
                         each.own or _named(below, each.axis), None, 'info') for each in can),
                 *_heading(project, below, axes), *_counts(axes), *v.notes(warned, 'warn')]
-        return [v.reading(f'Single-Axis Specifications from {below}', rows), _ways(),
+        return [v.reading(f'Single-Axis Specifications from {below}', rows), _ways(_waves(axes)),
                 _records(axes), *tables,
                 v.reading('For the Specification Sheet', v.notes([sa.STUDY, *sentences]))]
     done, left, views, new = [], list(warned), [], {}
@@ -590,7 +739,7 @@ def derive_single_axis(project: Any, params: Any) -> list[dict]:
             *_heading(project, below, axes), *_counts(axes),
             *(v.row('Changed', each, None, 'info') for each in dict.fromkeys(done)),
             *(v.row('Left', each, None, 'warn') for each in dict.fromkeys(left))]
-    return [v.reading(f'Single-Axis Specifications from {below}', rows), _ways(), _records(axes),
+    return [v.reading(f'Single-Axis Specifications from {below}', rows), _ways(_waves(axes)), _records(axes),
             *views, *tables, v.reading('For the Specification Sheet', v.notes([sa.STUDY, *sentences]))]
 
 
@@ -599,22 +748,26 @@ OPERATIONS = all_whole((
         id=DERIVE, title='Derive Single-Axis Specifications', workspace='specify',
         summary='From the mapped records of a component\'s environment, what a test along X, Y or Z is '
                 'derived from: for each axis an environment of its own, with one spectrum of each '
-                'record, which the Random stages take as they take any field spectrum. The way an '
+                'record, which the Random stages take as they take any field spectrum, and one time history '
+                'of each shock or replication, which their stages take the same way. The way an '
                 'axis is taken from the interface is a choice, and the envelope over the interface '
                 'points is the default and not a finding. What testing one axis at a time leaves out '
                 'is shown by band before anything is made, and goes with each specification. Run '
                 'again, it brings the axes up to date and leaves what a person did.',
-        params=(FROM, AXES, WAY, CROSS, KEEP), outputs=('reading', 'table', 'spectrum'),
+        params=(FROM, AXES, WAY, CROSS, HISTORY_WAY, POINT, KEEP), outputs=('reading', 'table', 'spectrum'),
         run=derive_single_axis, previews=True, previews_in_place=True, commits='keep',
         edits_when=lambda params: params['keep']),
     Operation(
         id=TAKE, title='Take One Axis', workspace='specify',
-        summary='The spectrum of one axis of a component\'s interface from one matrix of its motion: '
+        summary='One axis of a component\'s interface from one matrix of its motion, from a mapped time '
+                'history or from mapped tones. Of a matrix it is the spectrum of '
                 'the translation of the reference point, or the interface points\' envelope, average '
-                'or every one of them for a limit over the points as one zone. It says which motions '
+                'or every one of them for a limit over the points as one zone. Of a history or tones it is the '
+                'motion itself, of the reference point, of one interface point or of every one as a record '
+                'of its own. It says which motions '
                 'of the interface a test along one axis leaves out. Derive Single-Axis '
                 'Specifications runs it on every record of an environment.',
-        params=(SOURCE, COMPONENT, AXIS, WAY, CROSS, BY_MAP, INSIDE),
+        params=(SOURCE, COMPONENT, AXIS, WAY, CROSS, HISTORY_WAY, POINT, BY_MAP, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=take_axis, previews=True,
         preview_reads=mimo.preview_reads),
 ))

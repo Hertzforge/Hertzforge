@@ -359,6 +359,7 @@ def _form() -> dict[str, Any]:
     return {'title?': TEXT, 'notes?': TEXT, 'events?': [event],
             'rests_on?': {'environment': TEXT, 'component': named, 'map': named,
                           'axis?': {'axis': TEXT, 'way': TEXT, 'cross_axis': TEXT,
+                                    'history_way?': TEXT, 'point?': TEXT,
                                     'chosen': {'*': {'by': TEXT}}}},
             'specifications?': [{'name': TEXT, 'event': TEXT, 'revisions': [revision]}]}
 
@@ -746,14 +747,17 @@ class Environment:
         """Say that this is a component's environment: made from the system's `environment`, for
         a component and by a map, each a `name` and the `sha256` it had. One for a single axis
         of the interface is made from the component's `environment`, and `axis` says the `axis`,
-        the `way` it was taken, how the motion along the others is held (`cross_axis`), and who
-        chose the last two (`chosen`)."""
+        the `way` it was taken, how the motion along the others is held (`cross_axis`), the
+        `history_way` and the `point` a waveform was taken by where there is one, and who chose
+        each (`chosen`)."""
         self.rests_on = {'environment': _text(environment, 'an environment', 'environment'),
                          **{key: {'name': _text(each['name'], f'a {key}', key),
                                   'sha256': text(each['sha256'])}
                             for key, each in (('component', component), ('map', component_map))},
                          **({} if axis is None else {'axis': {
                              **{key: text(axis[key]) for key in ('axis', 'way', 'cross_axis')},
+                             **{key: text(axis[key]) for key in ('history_way', 'point')
+                                if key in axis},
                              'chosen': copy.deepcopy(dict(axis['chosen']))}})}
 
     def link_event(self, name: str, original: str, sha256: str) -> None:

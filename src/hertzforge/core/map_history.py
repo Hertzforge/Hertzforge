@@ -373,7 +373,12 @@ def holds(mapped: Mapped, rate: float) -> str:
     record's."""
     if mapped.reach.low <= 0.0 and mapped.reach.high >= rate / 2.0:
         return ''
-    return f'{_HOLDS}{mapped.reach.low:.6g} to {mapped.reach.high:.6g} Hz'
+    return holding((mapped.reach.low, mapped.reach.high))
+
+
+def holding(span: tuple[float, float] | None) -> str:
+    """The same of the lines `held_by` read, for what is made from a mapped history; '' for none."""
+    return '' if span is None else f'{_HOLDS}{span[0]:.6g} to {span[1]:.6g} Hz'
 
 
 def held_by(obj: Any) -> tuple[float, float] | None:
