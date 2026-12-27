@@ -514,7 +514,7 @@
 
 	/* every key also stands on its own button: in a short window the points have the room */
 	@media (max-height: 820px) {
-		.keys {
+		.panel.keys {
 			display: none;
 		}
 	}
