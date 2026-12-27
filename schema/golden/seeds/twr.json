@@ -16,7 +16,7 @@
   },
   "prep": {
    "detrend": "none",
-   "highpass_hz": 5.0,
+   "highpass_hz": null,
    "taper_frac": null
   },
   "pads": {
@@ -205,10 +205,6 @@
      12.0,
      990.0
     ]
-   },
-   {
-    "path": "prep.highpass_hz",
-    "value": 5.0
    },
    {
     "path": "title",

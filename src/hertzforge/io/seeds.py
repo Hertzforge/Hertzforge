@@ -1219,7 +1219,9 @@ def _twr_rate(rate: float) -> float | None:
 def _twr_bands(obj: Any, record: int, rate: float, drifts: bool, sets, findings) -> list[str]:
     """The band a waveform is identified and corrected in, from where its own energy is, with the
     identification's block and the rate to go with it: set together, so that no one of them is
-    outside another. `rate` is the waveform's own and `drifts` whether TWR's high-pass is left on."""
+    outside another. `rate` is the waveform's own and `drifts` whether the draft's own high-pass is
+    left as it stands: the band then starts no lower than TWR's usual one, and the filter itself
+    is never set here, since it would change the waveform that was issued."""
     runs_at = _twr_rate(rate)
     fs = runs_at or rate
     x = np.real(np.asarray(obj.ordinate[record], dtype=float))
@@ -1252,9 +1254,6 @@ def _twr_bands(obj: Any, record: int, rate: float, drifts: bool, sets, findings)
                         ('identification.duration_s', TWR_IDENTIFIES_S),
                         ('identification.nfft', block), ('correction.band_hz', band)):
         _put(sets, path, value)
-    if drifts:
-        # one a person typed over the band's low edge would be refused
-        _put(sets, 'prep.highpass_hz', TWR_DRIFT_HZ)
     inside = (lines >= band[0]) & (lines <= band[1])
     left = max(0.0, 1.0 - float(power[inside].sum()) / total)
     error = 100.0 * math.sqrt(left)

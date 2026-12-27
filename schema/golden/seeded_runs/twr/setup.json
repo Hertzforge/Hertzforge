@@ -16,7 +16,7 @@
     },
     "prep": {
       "detrend": "none",
-      "highpass_hz": 5.0,
+      "highpass_hz": null,
       "taper_frac": null
     },
     "pads": {
@@ -69,7 +69,7 @@
       "prep": {
         "auto_resample": true,
         "detrend": "none",
-        "highpass_hz": 5,
+        "highpass_hz": null,
         "scale": 1,
         "taper_frac": null
       },
@@ -187,14 +187,14 @@
       "actual": false
     },
     "section": {
-      "peak": 0.554202,
-      "rms": 0.144958,
+      "peak": 0.564894,
+      "rms": 0.145229,
       "duration_s": 0.078125
     },
     "kinematics": {
-      "peak_accel": 0.554202,
-      "peak_velocity_ips": 0.293835,
-      "disp_pkpk_in": 0.00195369,
+      "peak_accel": 0.564894,
+      "peak_velocity_ips": 0.318572,
+      "disp_pkpk_in": 0.00253875,
       "kinematics_hp_hz": 5
     },
     "coverage": {
@@ -203,8 +203,8 @@
         990
       ],
       "ref_floor_db": 50,
-      "fraction": 0.997519,
-      "error_floor_pct": 4.981
+      "fraction": 0.993918,
+      "error_floor_pct": 7.799
     },
     "feasibility": {
       "verdict": "not_evaluated",

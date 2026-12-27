@@ -540,10 +540,7 @@ def test_a_look_at_a_mimo_twr_seed_leaves_nothing_among_the_temporary_files(tmp_
                   'conditioning.fix_ends': False})])
 def test_a_waveform_the_specification_prepared_is_not_prepared_again(module, held):
     plain = seeds.seed(issued(waveforms()), 'Spec', module)
-    # one nobody prepared keeps the module's own preparing: TWR's drift high-pass is set with the band
-    own = {'prep.highpass_hz': 5.0} if module == 'twr' else {}
-    assert 'prepared' not in plain
-    assert {path: value for path, value in values(plain).items() if path in held} == own
+    assert 'prepared' not in plain and not set(held) & set(values(plain))
     raw = waveforms(rest=False)
     p = life_of()
     p.add('Raw', TimeHistory(raw.abscissa, raw.ordinate, **raw.record_fields()))
@@ -789,7 +786,8 @@ def test_a_twr_seed_sets_a_rate_bands_and_a_block_that_the_control_service_takes
     band, known = sets['correction.band_hz'], sets['identification.band_hz']
     assert 1000.0 <= fs and (fs / rate).is_integer()
     assert 0.0 < known[0] <= band[0] < min(tones) and max(tones) < band[1] <= known[1] < rate / 2
-    assert (sets['prep.highpass_hz'] or 0.0) <= band[0]
+    # the draft's own high-pass, 5 Hz unless a person typed another, is never set over the waveform
+    assert 'prep.highpass_hz' not in sets and 5.0 <= band[0]
     assert sets['identification.duration_s'] * fs >= 2 * sets['identification.nfft']
     assert not found.get('findings')
 
