@@ -115,7 +115,8 @@ def test_the_resonance_of_the_component_on_its_fixture_finds_the_notch_behind_a_
     (raised,) = done(p, 'add_margin', specification=made, margin_db=3.0, reason='ours', **RECORD)
     p.add('On Fixture', on_fixture({'X+': resonance()}))
     p.add('Field', level(0.04, ['50Z+']))
-    done(p, 'compare_component_test', specification=raised, frfs='On Fixture', field='Field', **RECORD)
+    done(p, 'compare_component_test', specification=raised, frfs='On Fixture', field='Field',
+         exponent=7.0, **RECORD)
     (one,) = of(p, NOTCH)
     # of the profile and not of the margin on it
     assert one.measured == pytest.approx(20.0, abs=0.05) and 'read from On Fixture' in one.details['sheet']
@@ -127,5 +128,6 @@ def test_a_specification_with_no_profile_behind_it_is_compared_all_the_same():
     assert cr.shaped_over(p, 'Typed') is None
     p.add('On Fixture', on_fixture({'X+': resonance()}))
     p.add('Field', level(0.04, ['50Z+']))
-    done(p, 'compare_component_test', specification='Typed', frfs='On Fixture', field='Field', **RECORD)
+    done(p, 'compare_component_test', specification='Typed', frfs='On Fixture', field='Field',
+         exponent=7.0, **RECORD)
     assert not of(p, NOTCH)

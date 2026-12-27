@@ -16418,7 +16418,6 @@
               "name": "exponent",
               "label": "Fatigue exponent, on the rms",
               "type": "number",
-              "default": 7.0,
               "min": 1.0,
               "max": 50.0,
               "step": 0.5

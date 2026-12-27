@@ -17,6 +17,7 @@ from .test_specify_mimo import G, found
 from .test_specify_single_axis import _flown, derivation, flown, single, still_open, taken  # noqa: F401
 
 COMPARE = 'compare_component_test'
+ASKED = {'specification': 'Test', 'frfs': 'On Fixture', 'field': 'Field', 'exponent': 7.0}
 APART, UNKNOWN = 'component_test_apart', 'axis_tests_not_predicted'
 Q, NATURAL = 10.0, 100.0
 #: a line every 1 Hz, one of them at the resonance
@@ -56,7 +57,7 @@ def one():
 
 
 def compared(p, **given):
-    said = ask(p, COMPARE, **{'specification': 'Test', 'frfs': 'On Fixture', 'field': 'Field', **given})
+    said = ask(p, COMPARE, **{**ASKED, **given})
     assert said.kind == 'ok', said.said
     return said
 
@@ -112,7 +113,7 @@ def test_shakers_are_driven_to_the_controls_as_a_lab_preview_does(one):
     one.add('At Control', level(0.04, ['1X+'], kind=Specification))
     test = ct.predict(one['Shaker'], 'Shaker', one['At Control'], 'At Control', 60.0)
     np.testing.assert_allclose(test.levels[:, 1], 0.04 * G ** 2 * np.abs(t) ** 2, rtol=1e-9)
-    said = ask(one, COMPARE, specification='Test', frfs='Shaker', field='Field')
+    said = ask(one, COMPARE, **{**ASKED, 'frfs': 'Shaker'})
     assert said.kind == 'refused' and 'no response at the control X+' in said.said
 
 
@@ -209,10 +210,10 @@ def test_what_has_no_number_says_what_to_give(one):
             ({'field': 'Test'}, 'they have none in common'),
             ({'points': '7Z+'}, 'has nothing at 7Z+'), ({'more': 'Nobody'}, 'is no random specification'),
             ({'more': 'Test'}, 'is named twice')):
-        said = ask(one, COMPARE, **{'specification': 'Test', 'frfs': 'On Fixture', 'field': 'Field', **given})
+        said = ask(one, COMPARE, **{**ASKED, **given})
         assert said.kind == 'refused' and words in said.said, said.said
     one.add('Rocks', level(0.04, ['RY+'], kind=Specification))
-    said = ask(one, COMPARE, specification='Rocks', frfs='On Fixture', field='Field')
+    said = ask(one, COMPARE, **{**ASKED, 'specification': 'Rocks'})
     assert said.kind == 'refused' and 'its drives are the base along X+' in said.said
 
 
@@ -224,5 +225,5 @@ def test_a_models_frfs_are_said_to_be_a_models_and_simulated_ones_simulated(one)
 
 def test_it_changes_nothing_and_an_agent_may_ask_it(one):
     before = list(one)
-    done(one, COMPARE, specification='Test', frfs='On Fixture', field='Field')
+    done(one, COMPARE, **ASKED)
     assert list(one) == before

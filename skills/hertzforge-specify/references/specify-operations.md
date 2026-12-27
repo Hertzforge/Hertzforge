@@ -444,7 +444,7 @@ Compare Component Test with Field. What a component's test would do at its own r
 - `frfs` (the name of an object: `frf`; required): FRFs of the component on its fixture, from its base or the shakers.
 - `field` (the name of an object: `psd` or `specification`; required): Field level at its response points (Response Limits, or a mapped record).
 - `points` (string; default `""`): Response points (DOFs, one to a line; blank: every one both have).
-- `exponent` (number; default `7.0`): Fatigue exponent, on the rms.
+- `exponent` (number; required): Fatigue exponent, on the rms.
 - `test_seconds` (number; default `0.0`): Time on each test (0: its own). Units: a bare number is in s, whatever the project displays.
 - `service_seconds` (number; default `0.0`): Time in service (0: what the environment records). Units: a bare number is in s, whatever the project displays.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.

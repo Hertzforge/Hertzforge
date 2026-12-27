@@ -487,7 +487,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
     'compare_component_test': ('on fixture', {
         'specification': '{X}', 'more': '{Y}\n{Z}', 'frfs': 'On Fixture', 'field': 'Field at Point',
-        'derivation': '{record}'}),
+        'exponent': 7.0, 'derivation': '{record}'}),
     'correct_mass_loading': ('unloaded', {
         'source': 'Flight 1', 'component': 'Box', 'item': 'Box Weight', 'structure': 'Mount Weight', **RECORD}),
     'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),

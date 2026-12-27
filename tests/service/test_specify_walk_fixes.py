@@ -330,7 +330,8 @@ def test_no_fatigue_exponent_enters_a_derivation_by_default(matrices):
     named = {op.id: param for op in OPERATIONS for param in op.params
              if param.label.startswith('Fatigue exponent')
              and any(each.name == 'derivation' for each in op.params)}
-    assert sorted(named) == ['project.compress_test', 'project.damage_test',
+    assert sorted(named) == ['project.compare_component_test', 'project.compress_test',
+                             'project.damage_test',
                              'project.derive_reference_matrix', 'project.derive_table_reference',
                              'project.life_damage']
     assert {op_id for op_id, param in named.items() if param.default is not REQUIRED} \
