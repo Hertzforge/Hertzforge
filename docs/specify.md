@@ -1554,7 +1554,8 @@ Name histories in place of matrices, all of one kind in a step:
 The answer holds a check of the arithmetic: the spectrum of the mapped history beside the record's own matrix through
 the same map, by octave, in dB. It does not say that the map is right.
 
-A mapped history is read by the operations any history is: the Shock, Sine and Generate stages. A spectrum they
+A mapped history is read by the operations any history is: Shock Limit, Track Sine Sweep, and Replication
+Reference, whose result is the reference of one shaker, or of several with a control in each column. A spectrum they
 make can have lines outside the band that was mapped, as a shock response at 10 Hz of a history mapped from
 150 Hz. *Lines outside the mapped band* names them on the step, and the level there is not that of the event.
 Two looks are of shocks. *Map made at another level than the shock* is raised for a shock through a band whose map
