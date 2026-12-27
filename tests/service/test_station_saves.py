@@ -3,12 +3,14 @@ file at this station."""
 
 from __future__ import annotations
 
+import datetime
 import os
 
 import pytest
 from test_atomic_saves import refusing
 
 from hertzforge import Project
+from hertzforge.core import canonical
 from hertzforge.core.brought_in import waits
 from hertzforge.io import atomic
 from hertzforge.service import station_saves
@@ -161,9 +163,26 @@ def test_a_save_the_station_could_not_record_says_so(data):
     assert answer.ok and 'could not record that a person saved it' in answer.said
 
 
+@pytest.fixture(params=[0, 1], ids=['the clock stands still', 'the clock moves on'])
+def clock(request, monkeypatch):
+    """The time a signature, a save and a record state: the same at each reading, or a second on."""
+    at = [datetime.datetime(2030, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)]
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            at[0] += datetime.timedelta(seconds=request.param)
+            return at[0]
+
+    monkeypatch.setattr(canonical, 'datetime', Clock)
+
+
+@pytest.mark.usefixtures('clock')
 def test_a_record_another_program_has_for_a_moment_is_written_and_read(data, monkeypatch):
     """Each rename of a record and each read of one, refused as Windows refuses it."""
     monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    # signed once: a second signature may state another time, and its file has a record of its own
+    project = signed()
     records = str(data / 'station')
 
     def of_records(path, *_):
@@ -172,11 +191,15 @@ def test_a_record_another_program_has_for_a_moment_is_written_and_read(data, mon
     with monkeypatch.context() as patch:
         # the first record, and then one that a folder stands in the way of
         for k in range(2):
-            patch.setattr(os, 'replace', refusing(os.replace, 2, of_records))
+            for folder in ('saves', 'last_saves'):
+                patch.setattr(os, 'replace', refusing(
+                    os.replace, 2, lambda part, *_, of=str(data / 'station' / folder) + os.sep:
+                    str(part).startswith(of)))
             patch.setattr(os, 'rename', refusing(os.rename, 2, of_records))
-            path = saved(signed(), data / 'a.hforge')
+            path = saved(project, data / 'a.hforge')
             (record,) = (data / 'station' / 'saves').glob('*.json')
             assert record.is_file() and station_saves.last(str(path)) is not None
+            assert len(list(record.parent.glob('*.not-a-record'))) == k
             if not k:
                 record.unlink()
                 record.mkdir()
