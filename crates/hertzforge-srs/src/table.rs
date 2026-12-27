@@ -44,7 +44,27 @@ pub const DEFAULT_DAMPED_SINE_ZETA: f64 = 0.05;
 /// and short. `N = 3` remains VALID (the construction admits any odd `>= 3`); it is just
 /// not the default because the swept default would not converge with it. Higher odd
 /// counts narrow each component further at the cost of a longer record.
+///
+/// It is the count for bands a third of an octave apart or wider; a default table over
+/// closer bands uses [`default_half_cycles`].
 pub const DEFAULT_WAVELET_HALF_CYCLES: u32 = 5;
+
+/// The most half-cycles a default table gives a wavelet.
+pub const MAX_DEFAULT_HALF_CYCLES: u32 = 21;
+
+/// The half-cycles of a default table's wavelets for bands `fraction` of an octave apart:
+/// [`DEFAULT_WAVELET_HALF_CYCLES`] at a third of an octave or wider, 4 more for each
+/// halving of the spacing (9 at a sixth, 13 at a twelfth, 17 at a twenty-fourth).
+///
+/// A wavelet's bandwidth falls with its half-cycles. One that is wider than the band
+/// spacing feeds its neighbors' bands as much as its own, and the per-band ratio
+/// iteration then drives some components to nothing and never settles: at a sixth of an
+/// octave, 5 half-cycles leave a half-sine's spectrum over 2 dB off however many passes
+/// it is given, and 9 bring it inside 1 dB in three.
+pub fn default_half_cycles(fraction: OctaveFraction) -> u32 {
+    let halvings = (fraction.denom() / 3.0).log2().ceil().max(0.0) as u32;
+    (DEFAULT_WAVELET_HALF_CYCLES + 4 * halvings).min(MAX_DEFAULT_HALF_CYCLES)
+}
 
 /// Errors from building or validating a synthesis component or table.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,7 +307,7 @@ impl WaveletTable {
 
     /// Build the default table: one wavelet component per fractional-octave band over
     /// `[f_lo_hz, f_hi_hz]` (via [`octave_freqs`]), each at unity amplitude
-    /// and [`DEFAULT_WAVELET_HALF_CYCLES`] half-cycles.
+    /// and [`default_half_cycles`] half-cycles for the spacing.
     ///
     /// # Reverse-sine-sweep delays
     ///
@@ -316,8 +336,9 @@ impl WaveletTable {
 
         let mut components = Vec::with_capacity(hi_to_lo.len());
         let mut cum_delay = 0.0f64;
+        let half_cycles = default_half_cycles(fraction);
         for &f in &hi_to_lo {
-            let c = WaveletComponent::new(f, 1.0, DEFAULT_WAVELET_HALF_CYCLES, cum_delay)?;
+            let c = WaveletComponent::new(f, 1.0, half_cycles, cum_delay)?;
             // The next (lower-frequency) component starts when this lobe ends.
             cum_delay += c.support_s();
             components.push(c);

@@ -570,7 +570,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		}
 		if (errors.length) return { errors, warnings, derived: null, views: [], synth: null };
 		const synth = synthesize(config.target, config.bands, config.synthesis, alarm, abort);
-		if (!synth.derived.synthesis.converged) warnings.push(item('synthesis_not_converged', `The offline synthesis did not reach ${syn.tol_db ?? 1.5} dB in every band; the run's law refines from there.`, 'config.synthesis.tol_db'));
+		if (!synth.derived.synthesis.converged) warnings.push(item('synthesis_not_converged', `The offline synthesis did not reach ${syn.tol_db ?? 1.5} dB in every band; the run may stop without converging.`, 'config.synthesis.tol_db'));
 		const spacing = Math.max(config.spacing?.cooling_s ?? 1, config.spacing?.settling_s ?? 0.5, config.spacing?.compute_s ?? 0.25);
 		const len = Math.ceil((synth.wave.duration_s + ring) * fs);
 		const derived: SrsDerived = {

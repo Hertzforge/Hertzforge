@@ -91,7 +91,13 @@ offline synthesis against it.
   one never comes up.
 - **Offline fit:** at most so many passes, done when every band is within a tolerance, each pass
   moving a component at most so far. This does not set the run's control law; the law refines from
-  where the fit ends. A fit that does not reach the tolerance is a warning: the test may run.
+  where the fit ends. A fit that does not reach the tolerance is a warning that says how many bands
+  are out and the worst of them: the test may run, and may stop without converging. A spectrum with
+  a step in it (two levels at nearly one frequency) is the usual cause, since no pulse has such a
+  spectrum.
+- **Components, when no table is given:** one wavelet a band, of 5 half cycles at a third of an
+  octave and more on a finer grid (9 at a sixth, 13 at a twelfth), so that a wavelet is no wider
+  than its band.
 - **Recording each pulse:** the sample rate asked of the station (the run reports the rate it
   used), the ring-out measured after each pulse's drive ends, and whether each pulse's
   pseudo-velocity SRS is computed too.
@@ -128,16 +134,20 @@ the bands the table has and fills the rest.
 ## Identification
 
 - **Burst:** the synthesized pulse (its energy goes where the test drives) or a short broadband
-  pulse.
+  pulse, played at least 8 times and each read whole with the ring after it.
 - **Level under full:** how far under the full-level synthesis the burst is played, in dB.
 - **Burst peak at most:** the cap in volts peak; a burst over it is scaled down to it. Usual: a tenth
   of the drive ceiling.
 - **Block length** of the estimate, and the **gain floor**: the identified gain is floored at this
   share of its peak before the law divides by it, so a band the system barely answers is not driven
-  hard.
+  hard. The lines are the sample rate over the block apart, and the lowest band needs lines closer
+  than itself: 1024 points at 51.2 kHz is a line every 50 Hz, enough from 100 Hz up. Setup from a
+  specification sets a block that reaches its lowest band, up to 8192 points.
 - **Coherence it must reach:** the mean over the band. Under it the run holds before any pulse.
 - **Hold for review:** the run waits after identification with the identified gain and its
-  coherence on the Identification page; **Proceed** in the run bar goes on.
+  coherence on the Identification page; **Proceed** in the run bar goes on. The pre-run checks say
+  the volts the largest pulse of the schedule needs, against the drive ceiling and the drive abort:
+  over the abort, the run would stop before its first pulse.
 
 **Not from a stored model.** An SRS test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not

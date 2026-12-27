@@ -1835,15 +1835,33 @@ pub fn ring_out_samples(ring_out_s: f64, fs_hz: f64) -> usize {
 /// The offline fit's warning when it did not reach its tolerance.
 pub fn push_not_converged(r: &mut Report, syn: &Synthesis, tol_db: f64, field: &str) {
     if !syn.converged {
+        let err_db = |k: usize| 20.0 * (syn.achieved_g[k] / syn.target_g[k]).log10();
+        let off: Vec<usize> = (0..syn.target_g.len().min(syn.achieved_g.len()))
+            .filter(|&k| err_db(k).is_nan() || err_db(k).abs() > tol_db)
+            .collect();
+        let worst = off.iter().copied().max_by(|&a, &b| {
+            let size = |k: usize| err_db(k).abs();
+            size(a).total_cmp(&size(b))
+        });
+        let named = worst.map_or(String::new(), |k| {
+            format!(
+                "; {} of {} bands are out, the worst at {} Hz, {} dB off",
+                off.len(),
+                syn.target_g.len(),
+                num(round(syn.bands_hz[k], 1)),
+                num(round(err_db(k), 2))
+            )
+        });
         r.warnings.push(Item::field(
             "synthesis_not_converged",
             field,
             format!(
-                "The offline synthesis did not bring every band within {} dB of the target in \
-                 {} passes (the worst band is {} dB off); the run's law refines from there.",
-                num(round(tol_db, 2)),
+                "The synthesized pulse does not reach the target: after {} passes not every \
+                 band is within {} dB{named}. The run starts from this pulse and may stop \
+                 because the spectrum does not converge. Give a target without steps between \
+                 neighboring bands, bands further apart, or the other synthesis engine.",
                 syn.iters,
-                num(round(syn.worst_err_db.unwrap_or(0.0), 2))
+                num(round(tol_db, 2)),
             ),
         ));
     }
