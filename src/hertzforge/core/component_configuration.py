@@ -48,6 +48,21 @@ def behind(objects: Mapping[str, Any], name: str) -> set[str]:
     return out
 
 
+#: how the control channels of a Random test combine to match the way an axis was taken, by the
+#: names of the test's own setup; a way with one control point has none to combine
+COMPOSITES = {'average': 'weighted_avg', 'zone': 'weighted_avg', 'envelope': 'max'}
+
+
+def ways_of(objects: Mapping[str, Any], name: str) -> list[str]:
+    """The ways the axis behind an object was taken from its matrices, each once."""
+    every = behind(objects, name)
+    return list(dict.fromkeys(
+        step['params']['way'] for record in objects.values() if isinstance(record, DerivationRecord)
+        for step in record.steps if step['operation'] == 'project.take_axis' and step['quality']
+        and step['quality'][0].get('control_strategy')
+        and any(record.aliases.get(each['name'], each['name']) in every for each in step['produced'])))
+
+
 def stood_of(objects: Mapping[str, Any], component: Component, names: Iterable[str]) -> list[str]:
     """What was stated to stand in the component's place in the data sets behind these objects, in the
     order of `STOOD`; `NOT_STATED` alone where nobody stated any."""
@@ -174,4 +189,5 @@ def _loads(objects: Mapping[str, Any], component: Component, called: str, stood:
         details={'known_difference': True, 'sheet': f'Known difference. {what}. {then}.'})]
 
 
-__all__ = ['ABSENT', 'MASS_ALIKE', 'behind', 'findings', 'rests_on', 'said', 'stood_of']
+__all__ = ['ABSENT', 'COMPOSITES', 'MASS_ALIKE', 'behind', 'findings', 'rests_on', 'said', 'stood_of',
+           'ways_of']

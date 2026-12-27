@@ -116,10 +116,11 @@ _APART = {
         'keep the phase between the axes.')),
 }
 
-#: what the last way needs, which nothing in a project holds today
+#: what the last way needs of every record, which this package does not bring together
 RESPONSE_NEEDS = ('not available here: it needs the component on its test fixture, measured or '
                   'modeled, from the motion of the base along each axis to the component\'s response '
-                  'points, and a project holds no such functions for a component')
+                  'points, and the field of every record at those points. Compare Component Test with '
+                  'Field shows how near a test taken another way comes to the response')
 STUDY = ('Simulated, random only, on two families of 24 simulated structures. The study does not '
          'single out a way')
 #: what is known of the difference before any data is looked at
@@ -587,6 +588,9 @@ def _way_finding(held: Interface, record: str, axis: str, way: str) -> SpecifyFi
         how = (' The motion of the reference point is from a rigid fit of the points'
                + ('.' if share is None else f', which holds {percent(1.0 - share)} of their power.'))
     many = '' if not points else f' ({first_few(points, "points")})'
+    # `io.seeds` sets it, from `component_configuration.COMPOSITES`
+    seeded = ('' if not points else
+              ', which a Random test seeded from the specification is set to')
     zone = (' Each point of each record counts as one sample of the limit, and the points of one '
             'record are not independent.' if way == 'zone' else '')
     return SpecifyFinding.of(
@@ -597,7 +601,7 @@ def _way_finding(held: Interface, record: str, axis: str, way: str) -> SpecifyFi
         facts={'axis': axis, 'way': way, 'points': points},
         details={'sheet': (
             f'The level along {axis} is {chosen.line}{many}.{how}{zone} It goes with '
-            f'{chosen.control}. In the project\'s simulated study this way: '
+            f'{chosen.control}{seeded}. In the project\'s simulated study this way: '
             f'{_lower(chosen.study)}. {STUDY}.')})
 
 

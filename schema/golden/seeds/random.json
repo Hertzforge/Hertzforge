@@ -266,6 +266,7 @@
   ],
   "fields": {
    "filled": [
+    "control.composite",
     "notes",
     "profile.abort_db",
     "profile.alarm_db",
@@ -283,7 +284,6 @@
     "acquisition.n_avg",
     "acquisition.n_pts",
     "article",
-    "control.composite",
     "control.control_dof",
     "control.level_ramp_s",
     "control.soft_start_db",

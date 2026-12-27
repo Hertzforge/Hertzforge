@@ -822,7 +822,7 @@ operator before the draft takes it.
 
 | Kind | Test | Carried | Not carried, or left open |
 |---|---|---|---|
-| Random spectrum | Random | Breakpoints, tolerance and abort bands | Tones |
+| Random spectrum | Random | Breakpoints, tolerance and abort bands, and for one axis of a component how the control channels combine | Tones |
 | Random spectrum | Mixed Mode | Floor, narrowbands, tones, bands | |
 | Random spectrum with cross terms | MIMO Random | The matrix, tolerance and abort bands of each control | Tones. Narrowbands are refused: use MIMO Mixed Mode |
 | Random spectrum with cross terms | MIMO Mixed Mode | The matrix, narrowbands, tones, bands | Phase between the controls' tones and coherence of the narrowbands, where the specification states none: written as 0 degrees and 0, each as a finding. A phase measured in the records is carried, and a note says which |
@@ -1727,7 +1727,9 @@ no single right way to go from one to the other, so it is a choice:
 The study is simulated: random only, on two families of 24 simulated structures. It does not single out a
 way. The envelope is a default and not a finding, and is recorded as one unless somebody chooses. The last
 way is not available here: it needs the component on its test fixture, measured or modeled, from the motion
-of the base along each axis to the component's response points.
+of the base along each axis to the component's response points, and the field of every record at those
+points. [The Component on Its Own Fixture](#the-component-on-its-own-fixture) shows how near a test taken
+another way comes to that response.
 
 The zone gives every interface point's spectrum of a record at once, and Combine Sources takes the limit over
 points and records together with the statistics it has. The points of one record are not independent of each
@@ -1795,8 +1797,12 @@ records are mapped from is not as it was*. Bring the component's environment up 
 
 An agent may run it, and the way is then recorded as the agent's choice. It leaves a way that a person chose.
 
-Seeding a random test does not carry the control that matches the way, since the seed has no place for it.
-Set it in the test from the sentence in the step.
+Seeding a Random test sets how its control channels combine to match the way: the highest channel for the
+envelope, the weighted average for the average and for the zone. The channels are still yours to name, the
+interface points, each of one weight. For the reference point the seed says to control on that channel alone.
+Where the records of one specification were taken in ways that differ in this, the seed sets nothing and says so.
+A specification that is of no axis says nothing of it, and the draft keeps what it has, from an earlier seed too:
+look at it when you seed a draft again.
 
 ### An Allowance for the Map's Error
 
