@@ -77,7 +77,9 @@ def origin(kind: str = 'typed', **members: Any) -> dict[str, Any]:
         analysis object's name), `checksum` (its SHA-256, hex) and
         `fills` (what part of the setup it filled), which a seed's
         builder sets. Any kind may carry `standing`, `state` and `words`:
-        what the specification it was first seeded from is (`io.seeds.standing_of`).
+        what the specification it was first seeded from is (`io.seeds.standing_of`),
+        that object's `object` and `checksum`, and `edited` where the setup was
+        changed after the seed was taken.
 
     Returns
     -------
@@ -229,6 +231,8 @@ class TestSetup:
             whence = f'from run {self.origin.get("run_id") or self.origin.get("run_uid")}'
         elif kind == 'seed':
             whence = f'seeded from {self.origin["object"]}'
+        elif self.origin.get('object'):
+            whence = f'seeded from {self.origin["object"]}, then changed'
         else:
             whence = 'typed'
         return f'{self.module.replace("_", " ")} setup, {whence}'

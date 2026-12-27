@@ -422,7 +422,7 @@ describe('a saved setup in the list', () => {
 	it('says what the specification it was seeded from is, before it is opened', () => {
 		const words = 'Setup seeded from "A", a specification that is not issued.';
 		const entry = { name: 'Kept', module: 'mimo_shock' as const, title: '', protocol: 'sds/1', holds: 'mimo_shock setup, typed' };
-		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'mimo_shock')).toBe(`mimo_shock setup, typed. ${words}`);
+		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'mimo_shock')).toBe(`MIMO Shock setup. ${words}`);
 		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'random')).toBe(`for MIMO Shock. ${words}`);
 		expect(savedWords({ ...entry, origin: { kind: 'typed' } }, 'mimo_shock')).toBe('mimo_shock setup, typed');
 	});

@@ -7,10 +7,10 @@
 	 */
 	import { counted } from '$lib/viz/format';
 	import CellText from '$lib/viz/CellText.svelte';
-	import { notFilledOf, notFilledWords, notesOf, noteWords, putsOf, stoppedParts, typedForm, typedHelp, type SeedAnswer } from './seed';
+	import { notFilledOf, notFilledWords, notesOf, noteWords, putsOf, stoppedParts, typedForm, typedHelp, typeFirst, type SeedAnswer } from './seed';
 	import type { PendingSeed, PendingTable, SeedOptions } from './setupFiles.svelte';
 	import { shortList } from './settingWords';
-	import { seededWords } from './setupFile';
+	import { seededWords, standingMark } from './setupFile';
 
 	interface Props {
 		/** A seed that needs another channel table first. */
@@ -31,6 +31,7 @@
 	const answer = $derived((seed ?? table)?.answer ?? null);
 	/** What the specification is, and what its reference is from, said of a seed nobody has taken yet. */
 	const standing = $derived(answer ? (seededWords(answer.origin)?.replace(/^Setup seeded from /, 'Will be seeded from ') ?? null) : null);
+	const mark = $derived(answer ? standingMark(answer.origin) : null);
 	const vetting = $derived(seed?.vetting ?? null);
 	const notes = $derived(seed ? notesOf(seed.answer) : []);
 	const unfilled = $derived(seed && vetting ? notFilledOf(seed.answer, vetting.time) : []);
@@ -85,7 +86,7 @@
 			{@render mapped(table.answer)}
 		{:else}
 			<p><strong>"{table.name}" needs another channel table.</strong> Nothing has changed yet.</p>
-			{#if standing}<p data-testid="setup-seed-standing">{standing}</p>{/if}
+			{#if standing}<p data-testid="setup-seed-standing">{#if mark}<strong class="mark">{mark}</strong> {/if}{standing}</p>{/if}
 			<p>{table.table.summary}</p>
 			{@render mapped(table.answer)}
 			{#if table.changes.length}
@@ -109,7 +110,7 @@
 {#if seed && vetting}
 	<div class="msg pending" role="alert" tabindex="-1" data-testid="setup-seed-pending">
 		<p data-testid="setup-seed-state"><strong>Check before seeding from "{seed.name}".</strong> {held ? 'Its channel table is on the station; the draft has not changed. Cancel, or leaving this screen, puts the former table back.' : 'Nothing has changed yet.'}</p>
-		{#if standing}<p data-testid="setup-seed-standing">{standing}</p>{/if}
+		{#if standing}<p data-testid="setup-seed-standing">{#if mark}<strong class="mark">{mark}</strong> {/if}{standing}</p>{/if}
 		{#each vetting.time as line, i (i)}<p data-testid="setup-seed-time"><strong>{line}</strong></p>{/each}
 		{#if vetting.heed.length}
 			<ul class="heed" data-testid="setup-seed-heed">{#each vetting.heed as line, i (i)}<li><strong>Note:</strong> {line}</li>{/each}</ul>
@@ -176,7 +177,7 @@
 		<div class="actions">
 			<button class="btn primary" data-testid="setup-seed-take" aria-disabled={untyped.length > 0 || busy} title={untyped.length ? 'Type each protective number first' : 'Put the seed into the draft'} onclick={ontake}>Take Into the Draft</button>
 			<button class="btn" data-testid="setup-seed-cancel" onclick={oncancel}>Cancel</button>
-			{#if untyped.length}<span class="aq-small">{counted(untyped.length, 'protective number')} to type first</span>{/if}
+			{#if untyped.length}<span class="aq-small">{typeFirst(seed.answer.protective, untyped)}</span>{/if}
 		</div>
 	</div>
 {/if}
@@ -194,6 +195,12 @@
 	}
 	.msg p {
 		margin: 0 0 4px;
+	}
+	.mark {
+		margin-right: var(--sp-1, 4px);
+		padding: 0 5px;
+		border: 1px solid currentColor;
+		border-radius: var(--radius-sm, 4px);
 	}
 	.pending {
 		scroll-margin-top: var(--sp-4);

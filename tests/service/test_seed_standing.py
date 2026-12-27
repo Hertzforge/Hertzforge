@@ -107,3 +107,33 @@ def test_a_saved_setup_keeps_which_controls_its_seed_made(validate):
     assert kept['made_controls'] == [5]
     with pytest.raises(jsonschema.ValidationError):
         validate({**setup, 'origin': {**kept, 'made_controls': ['5']}}, 'testSetup')
+
+
+def test_a_saved_setup_says_what_its_specification_is_when_it_is_opened_again(monkeypatch):
+    # issued when the seed was taken, superseded by the time the setup is opened
+    from hertzforge.service import projects
+
+    project, name = issued_from('random')
+    taken = seeds.seed(project, name, 'random')['origin']
+    kept = {'kind': 'typed', 'edited': True,
+            **{key: taken[key] for key in ('object', 'checksum', 'standing')}}
+    project.add('Kept', TestSetup('random', {'title': 'T'}, origin=kept))
+    state = type('Open', (), {'project': project})()
+
+    def said():
+        opened = projects.open_setup(state, {'name': 'Kept'})['origin']
+        (listed,) = projects.setups(state, {})['setups']
+        assert listed['origin'] == opened and opened['edited']
+        assert listed['holds'] == f'random setup, seeded from {name}, then changed'
+        return opened['standing']
+
+    assert said() == taken['standing'] and taken['standing']['state'] == 'issued'
+    was = seeds.issue_of(project, name)
+    monkeypatch.setattr(seeds, 'issue_of', lambda *_: {**was, 'latest': 'B', 'state': []})
+    assert said()['state'] == 'superseded'
+    # the title of a run seeded now says it, and the document stays the revision's own name
+    sets = {each['path']: each['value'] for each in seeds.seed(project, name, 'random')['sets']}
+    assert sets['title'] == f'{sets["specification.document"]}, superseded'
+    monkeypatch.undo()
+    project[name].ordinate[0] *= 1.5
+    assert said()['state'] == 'changed'

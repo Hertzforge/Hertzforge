@@ -1244,7 +1244,9 @@ their values, that ask for it (empty where the choice is another operation). The
 `typed`, `setup` (with the saved setup's `name`), `run` (with `run_uid`, `run_id` and the
 record's `name`) or `seed` (with the analysis object's name as `object`, its SHA-256 as
 `checksum`, and what it filled as `fills`). An `origin` of any kind may carry `standing`
-(`{"state","words"}`, what the specification it was seeded from is) and `made_controls` (the
+(`{"state","words"}`, what the specification it was seeded from is; `project.setups` and
+`project.open_setup` answer what it is now, from the `object` and `checksum` kept beside it),
+`edited` (true when the setup was changed after the seed was taken) and `made_controls` (the
 channels a seed's channel table made controls). `project.setups` lists the saved setups (`name`,
 `module`, `title`, `protocol`, `origin`, `holds`) and the project's run records (`name`,
 `module`, `title`, `run_uid`, `run_id`, `outcome`, `source`, `has_config`, `holds`), and answers

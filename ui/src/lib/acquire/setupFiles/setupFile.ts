@@ -17,6 +17,7 @@
  */
 
 import type { ChannelRow } from '$lib/protocol/types';
+import { sameKey } from '../setup';
 
 /** The test modules, by the name a run's manifest gives its test. */
 export type SetupModule = 'random' | 'sine' | 'mixed' | 'classical_shock' | 'srs' | 'twr' | 'explorer' | 'recorder' | 'mimo_random' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' | 'mimo_twr' | 'playback' | 'modal_test' | 'model_finder';
@@ -58,6 +59,12 @@ const SEEDED_FROM = 'Setup seeded from ';
 /** The sentence to say of `origin`, null where there is nothing to mark. */
 export const standingWords = (origin: SetupOrigin): string | null => (origin.standing && origin.standing.state !== 'issued' ? origin.standing.words : null);
 
+/** The one or two words that mark such a state at a glance, null for an issued specification as it was issued. */
+export const standingMark = (origin: SetupOrigin): string | null => (origin.standing ? { issued: null, not_issued: 'Not issued', superseded: 'Superseded', changed: 'Changed since issue', marked: 'Marked' }[origin.standing.state] : null);
+
+/** That sentence for a person whatever the state, and whether the setup was changed after the seed was taken. */
+const seedSaid = (origin: SetupOrigin): string | null => origin.standing && `${origin.standing.words}${origin.edited ? ' The setup was changed after the seed was taken.' : ''}`;
+
 /** `notes` headed by what the specification is where it is not issued, an earlier seed's sentence taken off. */
 export function marked(notes: string, standing: SeedStanding | undefined): string {
 	const own = notes.split('\n').filter((line) => !line.trim().startsWith(SEEDED_FROM));
@@ -79,9 +86,9 @@ export const heldFrom = (origin: SetupOrigin | null | undefined): string => (ori
 /** `config` as it is sent and saved: its notes headed from where the draft came from, whatever was deleted from them. */
 export const headed = <C extends { notes?: string }>(config: C, origin: SetupOrigin | undefined): C => (origin && standingWords(origin) ? { ...config, notes: marked(config.notes ?? '', origin.standing) } : config);
 
-/** What stays true of a draft from one origin to the next: the specification it was seeded from, and the controls its seed made. */
-export const carried = (origin: SetupOrigin | undefined): Pick<SetupOrigin, 'standing' | 'made_controls'> => ({
-	...(origin && standingWords(origin) ? { standing: origin.standing } : {}),
+/** What stays true of a draft from one origin to the next: the specification it was seeded from, issued or not, whether it was `edited` since, and the controls its seed made. */
+export const carried = (origin: SetupOrigin | undefined, edited = false): Pick<SetupOrigin, 'standing' | 'object' | 'checksum' | 'edited' | 'made_controls'> => ({
+	...(origin?.standing ? { standing: origin.standing, ...(origin.object ? { object: origin.object, checksum: origin.checksum } : {}), ...(edited || origin.edited ? { edited: true } : {}) } : {}),
 	...(origin?.made_controls?.length ? { made_controls: origin.made_controls } : {})
 });
 
@@ -89,7 +96,7 @@ export const carried = (origin: SetupOrigin | undefined): Pick<SetupOrigin, 'sta
  * Where a setup came from. A `seed` names the analysis object that filled part of it and the
  * object's SHA-256, so the setup says which version of the object it took.
  */
-export type SetupOrigin = { standing?: SeedStanding; /** The channels a seed made controls: no run arms while one has no abort limits. */ made_controls?: number[] } & (
+export type SetupOrigin = { standing?: SeedStanding; /** The object it was first seeded from and its SHA-256, kept once it is saved or changed: the service says from them what the specification is now. */ object?: string; checksum?: string; /** It was changed after the seed was taken. */ edited?: boolean; /** The channels a seed made controls: no run arms while one has no abort limits. */ made_controls?: number[] } & (
 	| { kind: 'typed' }
 	| { kind: 'setup'; name: string }
 	| { kind: 'run'; run_uid?: string; run_id?: string; name?: string }
@@ -167,7 +174,7 @@ const shown = (v: unknown, whole = false): string => {
 
 /** Where two configurations differ, member by member, in words: what `ours` drops, adds or changes. A long value is cut unless they are to be `whole`. */
 export function configDifferences(theirs: unknown, ours: unknown, path = '', whole = false): string[] {
-	if (canonical(theirs) === canonical(ours)) return [];
+	if (sameKey(canonical(theirs), canonical(ours))) return [];
 	if (isObject(theirs) && isObject(ours)) {
 		const out: string[] = [];
 		const keys = [...new Set([...Object.keys(theirs), ...Object.keys(ours)])].sort();
@@ -274,8 +281,11 @@ export function vetSetup(setup: TestSetupObject, ctx: VetContext): Vetting {
 
 /** What the list of saved setups says of `entry` on `module`'s screen, before it is opened. */
 export function savedWords(entry: SavedSetupEntry, module: SetupModule): string {
-	const holds = entry.module === module ? entry.holds : `for ${MODULE_TITLES[entry.module] ?? entry.module}`;
-	return [holds, standingWords(entry.origin)].filter(Boolean).join('. ');
+	const title = MODULE_TITLES[entry.module] ?? entry.module;
+	const said = seedSaid(entry.origin);
+	// a seed's own sentence says where it came from, so what the setup holds does not say it again
+	const holds = entry.module !== module ? `for ${title}` : said ? `${title} setup` : entry.holds;
+	return [holds, said].filter(Boolean).join('. ');
 }
 
 /** Where the draft's setup came from, in words, and whether it was edited since. */
@@ -283,7 +293,7 @@ export function originWords(origin: SetupOrigin, edited: boolean): string {
 	const stood = origin.kind === 'seed' ? seededWords(origin) : null;
 	// a seed's own sentence already names the specification and its revision
 	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} Edited here since.` : stood;
-	const mark = standingWords(origin);
+	const mark = seedSaid(origin);
 	return mark ? `${whenceWords(origin, edited)}. ${mark}` : whenceWords(origin, edited);
 }
 

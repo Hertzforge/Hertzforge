@@ -39,7 +39,7 @@ import { MMIX_SECTIONS } from '../mimomixed/mmixSetup';
 import { MTWR_SECTIONS } from '../mimotwr/mtwrSetup';
 import { feeds } from '../mimotwr/mtwrSetup';
 import { PlaybackStore } from '../playback/playbackStore.svelte';
-import { ALARM_AT, applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, unclassed, vetSeed, type SeedAnswer } from './seed';
+import { ALARM_AT, applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, typeFirst, unclassed, vetSeed, type SeedAnswer } from './seed';
 import { holdForLimits } from '../actions';
 import { wireLeaves } from './wireLeaves';
 import { afterLayout, showTop, TestFrom } from './testFrom.svelte';
@@ -538,6 +538,9 @@ describe('the list of what can be picked', () => {
 		]);
 	});
 	it('says how several protective numbers are typed, and takes them as they are shown', () => {
+		const given = [{ path: 'abort', value: [6, 6] }, { path: 'ceiling', value: 5 }];
+		expect(typeFirst(given.slice(0, 1), ['abort'])).toBe('Type the 2 protective numbers above first');
+		expect(typeFirst(given, ['ceiling'])).toBe('Type the other protective number above first');
 		expect(typedHelp([[6, 6], [6, 6]])).toBe('Type the 4 numbers in this order with commas between, as in 6, 6, 6, 6');
 		expect(typedHelp(6)).toBeNull();
 		expect(typedForm(5.999999999999946)).toBe('6');
@@ -830,6 +833,9 @@ async function saved(files: SetupFiles, analysis: FakeAnalysis): Promise<TestSet
 	return kept!;
 }
 
+/** `v` as JSON readers may give it back: every object's members the other way round, a written-out number a last digit off. */
+const turned = <T,>(v: T): T => (Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : typeof v === 'number' && !Number.isInteger(v) ? v * (1 + Number.EPSILON) : v) as T;
+
 describe('a setup seeded from a specification that is not issued', () => {
 	type Draft = { setup: { record: { notes: string } }; apply(): Promise<boolean> };
 	for (const module of SEED_MODULES)
@@ -854,7 +860,8 @@ describe('a setup seeded from a specification that is not issued', () => {
 			await store.apply();
 			for (const a of asked.filter((x) => /\.configure$|^mimo_random\.setup$/.test(x.method))) expect(((a.params.config ?? a.params.setup) as Config).notes, 'the request the run record is written from').toBe(own);
 			const file = await saved(files, analysis);
-			expect(file.origin.standing, 'the saved setup').toEqual(answer.origin.standing);
+			expect(file.origin, 'the saved setup').toEqual(expect.objectContaining({ kind: 'typed', standing: answer.origin.standing, object: answer.origin.object, checksum: answer.origin.checksum, edited: true }));
+			expect(files.originWords, 'the setup bar once saved').toContain('The setup was changed after the seed was taken.');
 			expect(file.config.notes).toBe(own);
 			expect(files.originWords).toContain(words);
 			stop();
@@ -863,6 +870,37 @@ describe('a setup seeded from a specification that is not issued', () => {
 			const host = hostFor({ control: again.acq.control, acquire: again.acq, ...again.stores, config: {} } as unknown as AppState, module);
 			(host.store as Draft).setup.record.notes = '';
 			if (host.config()) expect(host.config()!.notes, 'after a reload').toBe(words);
+		});
+
+	for (const module of SEED_MODULES)
+		it(`${module}: an issued one is still named after its setup is saved and opened again`, async () => {
+			const all = module.startsWith('mimo_') ? await shakers(module, storage()) : { ...(await shell()), stop: () => {} };
+			const files = all.bar(module);
+			const { base, answer } = seeded(module);
+			const words = 'Setup seeded from "Gust", revision B, as issued.';
+			files.host.fill(base);
+			await files.chooseSeed(answer.origin.object, beside(answer));
+			files.seedPending!.answer.origin.standing = { state: 'issued', words };
+			await take(files, answer);
+			const file = await saved(files, all.analysis);
+			expect(file.origin).toMatchObject({ kind: 'seed', standing: { state: 'issued', words } });
+			expect(files.originWords).toBe(`Setup from the saved setup "Kept". ${words}`);
+			expect(await files.openSaved('Kept')).toBe(true);
+			expect(files.originWords, 'opened again').toBe(`Setup from the saved setup "Kept". ${words}`);
+			expect(files.origin.edited).toBe(false);
+			// the project gives an object's members in an order of its own: the setup the service holds is still this one
+			const store = files.host.store as unknown as { apply(): Promise<boolean>; setupStatus: string };
+			if (await store.apply()) {
+				const ask = all.analysis.request.bind(all.analysis);
+				all.analysis.request = (async (method: string, params: Record<string, unknown> = {}) => {
+					const got = (await ask(method, params)) as { setup?: TestSetupObject };
+					return method === 'project.open_setup' ? { setup: { ...got.setup!, config: turned(got.setup!.config) } } : got;
+				}) as typeof all.analysis.request;
+				expect(await files.openSaved('Kept'), files.refused ?? '').toBe(true);
+				expect(store.setupStatus).toBe('applied');
+				expect(files.said?.text).toContain('identical to the setup the control service holds');
+			}
+			all.stop();
 		});
 
 	it('sends the sentence in the request that configures the run', async () => {
@@ -1182,7 +1220,7 @@ describe('what a seed says before it is taken', () => {
 		// an edit is the operator's own setup, and it is still marked
 		(files.host.store as { setup: { title: string } }).setup.title = 'Edited';
 		expect(files.originWords).toContain(words);
-		expect(files.origin.recorded).toEqual({ kind: 'typed', standing: answer.origin.standing });
+		expect(files.origin.recorded).toEqual({ kind: 'typed', standing: answer.origin.standing, object: answer.origin.object, checksum: answer.origin.checksum, edited: true });
 		void stores;
 	});
 });

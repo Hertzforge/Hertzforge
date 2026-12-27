@@ -33,7 +33,7 @@ import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
 import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, sameKey } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
@@ -465,7 +465,7 @@ export class MimoState {
 		if (!s || s.state === 'unconfigured') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return sameKey(held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	/** Why Apply and Start wait, in words, or null. */

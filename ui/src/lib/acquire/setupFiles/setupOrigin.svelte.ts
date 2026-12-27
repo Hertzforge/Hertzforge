@@ -82,7 +82,7 @@ export class SetupOriginState {
 
 	/** The origin as a saved setup records it: an edited draft is the operator's own, still marked by the specification it was seeded from and the controls the seed made. */
 	get recorded(): SetupOrigin {
-		return this.edited ? { kind: 'typed', ...carried(this.origin) } : this.origin;
+		return this.edited ? { kind: 'typed', ...carried(this.origin, true) } : this.origin;
 	}
 
 	get words(): string {

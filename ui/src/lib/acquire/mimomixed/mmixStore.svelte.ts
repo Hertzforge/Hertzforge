@@ -32,7 +32,7 @@ import { holdForLimits, type ActionId, type ActionState, type RunHead, type Setu
 import { lawParamErrors, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, sameKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
 import type { AcquireState } from '../store.svelte';
@@ -381,7 +381,7 @@ export class MimoMixedStore {
 		if (!s || s.state === 'unconfigured') return 'none';
 		const held = this.held;
 		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return sameKey(held.key, this.key) ? 'applied' : 'changed';
 	}
 
 	get pending(): string | null {

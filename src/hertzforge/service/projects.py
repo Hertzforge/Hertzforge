@@ -1604,6 +1604,7 @@ def setups(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, An
     With no project open both lists are empty: there is nothing to open."""
     from hertzforge.core.run_record import RunRecord
     from hertzforge.core.test_setup import TestSetup
+    from hertzforge.io.seeds import origin_now
 
     if state is None:
         return {'setups': [], 'runs': []}
@@ -1611,7 +1612,7 @@ def setups(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, An
     for name, obj in state.project.items():
         if isinstance(obj, TestSetup):
             saved.append({'name': name, 'module': obj.module, 'title': obj.title,
-                          'protocol': obj.protocol, 'origin': dict(obj.origin),
+                          'protocol': obj.protocol, 'origin': origin_now(state.project, obj.origin),
                           'holds': obj.describe()})
         elif isinstance(obj, RunRecord):
             runs.append({'name': name, 'module': obj.test, 'title': obj.title,
@@ -1663,7 +1664,9 @@ def open_setup(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str
         raise not_found(f'the project has no object named {name!r}')
     obj = state.project[name]
     if isinstance(obj, TestSetup):
-        return obj.as_dict()
+        from hertzforge.io.seeds import origin_now
+
+        return {**obj.as_dict(), 'origin': origin_now(state.project, obj.origin)}
     if isinstance(obj, RunRecord):
         try:
             return TestSetup.from_run(obj, name).as_dict()

@@ -21,7 +21,7 @@ import { shownNumber } from '../shownNumber';
 import { valueWords, wordsOf } from './settingWords';
 import { withoutLimits } from '../table';
 import { applyRows } from '../tableHome';
-import { canonical, marked, type SetupModule, type SetupOrigin } from './setupFile';
+import { canonical, marked, type SeedStanding, type SetupModule, type SetupOrigin } from './setupFile';
 
 /** The modules a project object can seed, in the order a person meets them. */
 export const SEED_MODULES: readonly SetupModule[] = ['random', 'sine', 'srs', 'classical_shock', 'twr', 'mixed', 'mimo_random', 'mimo_sine', 'mimo_shock', 'mimo_mixed', 'mimo_twr', 'playback'];
@@ -196,6 +196,13 @@ export function typedForm(v: unknown): string {
 export function typedHelp(v: unknown): string | null {
 	const n = numbersOf(v);
 	return n && n.length > 1 ? `Type the ${n.length} numbers in this order with commas between, as in ${typedForm(v)}` : null;
+}
+
+/** What is still to type, with the numbers counted as the boxes ask for them: a band is two. */
+export function typeFirst(protective: readonly { path: string; value: unknown }[], untyped: readonly string[]): string {
+	const left = protective.filter((p) => untyped.includes(p.path));
+	const n = left.reduce((sum, p) => sum + (numbersOf(p.value)?.length ?? 1), 0);
+	return `Type the ${left.length < protective.length ? 'other ' : ''}${n === 1 ? 'protective number' : counted(n, 'protective number')} above first`;
 }
 
 /** Whether `text` is the protective value `v`, typed as it is shown: the same numbers, in order. */
@@ -455,7 +462,7 @@ export function markOf(answer: SeedAnswer, config: Config): SeedSet[] {
 }
 
 /** How the name a seed gives a run ends: one so named was written by a seed, and gives way to the next. */
-const SEEDED = /, (revision \S+|not issued)$/;
+const SEEDED = /, (revision [^\s,]+(, (superseded|changed since))?|not issued)$/;
 
 /** What a run is named by its seed: the specification by the name given at issue and its revision, or the object, said not to be issued. */
 function calledBy({ origin: o }: SeedAnswer): string {
@@ -463,9 +470,12 @@ function calledBy({ origin: o }: SeedAnswer): string {
 	return typeof revision === 'string' ? `${o.issued?.specification ?? o.object}, revision ${revision}` : `${o.object}, not issued`;
 }
 
+/** What a title says after that of a specification no longer as issued, as it says of one not issued. */
+const STATE_SAID: Partial<Record<SeedStanding['state'], string>> = { superseded: ', superseded', changed: ', changed since' };
+
 /** The title in place of one an earlier seed wrote, where the seed sets none; one the operator typed stands, and one nobody typed follows the target. */
 function titleOf(answer: SeedAnswer, config: Config): SeedSet[] {
-	const title = calledBy(answer);
+	const title = `${calledBy(answer)}${STATE_SAID[answer.origin.standing?.state ?? 'issued'] ?? ''}`;
 	return typeof config.title !== 'string' || !SEEDED.test(config.title.trim()) || config.title === title || answer.sets.some((s) => s.path === 'title') ? [] : [{ path: 'title', value: title }];
 }
 
