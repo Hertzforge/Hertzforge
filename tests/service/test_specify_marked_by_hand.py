@@ -323,6 +323,30 @@ def test_a_shock_moved_off_what_it_marked_is_said(listed):
     assert row['status'] == 'warn'
 
 
+def test_mark_shock_applied_as_it_opens_sends_no_times_and_moves_nothing(listed):
+    """The shell does not send what the form opened on, so what it shows is what is used."""
+    p = listed
+    mark(p, 0.012, start=0.002)
+    was = p['Short'].shocks
+    asked.done(p, 'set_shock', history='Short')
+    np.testing.assert_allclose([(each.start, each.stop) for each in p['Short'].shocks],
+                               [(each.start, each.stop) for each in was], atol=1e-9)
+
+
+def test_a_shock_nobody_named_is_not_moved_off_what_it_marks(listed):
+    p = listed
+    mark(p, 0.012)
+    was, steps = p['Short'].shocks, len(by_hand(p))
+    moved = asked.request(p, 'set_shock', history='Short', start=0.014, stop=0.016)
+    assert moved.kind == 'refused' and 'To mark another, give it number 2' in moved.said
+    assert p['Short'].shocks == was and len(by_hand(p)) == steps
+    untimed = asked.request(p, 'set_shock', history='Short', shock=2)
+    assert untimed.kind == 'refused'
+    assert 'state the start and the stop of shock 2' in untimed.said
+    mark(p, 0.016, shock=2, start=0.014)
+    assert len(p['Short'].shocks) == 2 and p['Short'].shocks[0] == was[0]
+
+
 def test_a_record_with_every_shock_unmarked_is_not_ticked_to_be_read(listed):
     p = listed
 
