@@ -41,7 +41,6 @@ use faer::linalg::householder::{
     apply_block_householder_sequence_transpose_on_the_left_in_place_with_conj as apply_q,
 };
 use faer::linalg::matmul::matmul;
-use faer::linalg::matmul::triangular::{matmul as triangular_matmul, BlockStructure};
 use faer::linalg::qr::no_pivoting::factor::{
     qr_in_place, qr_in_place_scratch, recommended_block_size,
 };
@@ -49,6 +48,7 @@ use faer::linalg::svd::{svd as faer_svd, svd_scratch, ComputeSvdVectors};
 use faer::linalg::triangular_solve::{
     solve_lower_triangular_in_place, solve_upper_triangular_in_place,
 };
+use faer::traits::{ComplexField, Conjugate};
 use faer::{Accum, Conj, Mat, MatMut, MatRef, Par};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -1037,22 +1037,61 @@ fn check_identification(
     Ok((lines, c, d))
 }
 
+/// The lower triangle, diagonal included, of `scale lhs rhs` into the square `out`, with
+/// nothing written above the diagonal. The blocks below the diagonal are full products and
+/// those on it are formed apart and copied. faer's own triangular product is not used: on
+/// x86 it goes to a kernel of its own, which wrote above the diagonal on some processors.
+fn lower_product<T: ComplexField, R: Conjugate<Canonical = T>>(
+    mut out: MatMut<'_, T>,
+    lhs: MatRef<'_, T>,
+    rhs: MatRef<'_, R>,
+    scale: &T,
+) {
+    let n = out.nrows();
+    if n <= 16 {
+        let mut whole = Mat::<T>::zeros(n, n);
+        matmul(
+            whole.as_mut(),
+            Accum::Replace,
+            lhs,
+            rhs,
+            scale.clone(),
+            Par::Seq,
+        );
+        for j in 0..n {
+            for i in j..n {
+                out[(i, j)] = whole[(i, j)].clone();
+            }
+        }
+        return;
+    }
+    let half = n / 2;
+    let (top, _, corner, bottom) = out.split_at_mut(half, half);
+    let (lhs_top, lhs_bottom) = lhs.split_at_row(half);
+    let (rhs_left, rhs_right) = rhs.split_at_col(half);
+    matmul(
+        corner,
+        Accum::Replace,
+        lhs_bottom,
+        rhs_left,
+        scale.clone(),
+        Par::Seq,
+    );
+    lower_product(top, lhs_top, rhs_left, scale);
+    lower_product(bottom, lhs_bottom, rhs_right, scale);
+}
+
 /// The lower triangle, diagonal included, of `a a^H`, for the row-major `m` by `k`
 /// matrix `a`: row-major, `m` by `m`, zero above the diagonal. One product over all of
 /// the columns is several times faster than a sum for each entry.
 pub fn outer_lower(a: &[C64], m: usize, k: usize) -> Vec<C64> {
     let mut out = vec![ZERO; m * m];
     let a = MatRef::from_row_major_slice(a, m, k);
-    triangular_matmul(
+    lower_product(
         MatMut::from_row_major_slice_mut(&mut out, m, m),
-        BlockStructure::TriangularLower,
-        Accum::Replace,
         a,
-        BlockStructure::Rectangular,
         a.adjoint(),
-        BlockStructure::Rectangular,
-        ONE,
-        Par::Seq,
+        &ONE,
     );
     out
 }
@@ -1063,16 +1102,11 @@ pub fn outer_lower(a: &[C64], m: usize, k: usize) -> Vec<C64> {
 pub fn gram_lower(a: &[f64], height: usize, scale: f64, out: &mut [f64]) {
     let width = a.len() / height;
     let a = MatRef::from_column_major_slice(a, height, width);
-    triangular_matmul(
+    lower_product(
         MatMut::from_row_major_slice_mut(out, width, width),
-        BlockStructure::TriangularLower,
-        Accum::Replace,
         a.transpose(),
-        BlockStructure::Rectangular,
         a,
-        BlockStructure::Rectangular,
-        scale,
-        Par::Seq,
+        &scale,
     );
 }
 

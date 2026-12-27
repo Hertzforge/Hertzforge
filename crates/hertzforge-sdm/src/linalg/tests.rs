@@ -931,27 +931,51 @@ fn h1_plus_the_unexcited_part_is_the_estimate_where_excited_and_the_prior_elsewh
 
 /// The band-average law's products against sums written out: the lower triangle of
 /// `a a^H` of a complex matrix and of `a^T a` of a real one, and nothing written above it.
+/// The sizes are one, a few, both sides of the 16 the blocks are split at, and several
+/// blocks. A library's product for processors of one kind wrote above the diagonal, which
+/// no run on another kind shows.
 #[test]
 fn the_triangular_products_are_the_sums_they_replace() {
     let mut rng = Rng(41);
-    let (m, k) = (37, 23);
-    let a: Vec<C64> = (0..m * k).map(|_| rng.cplx()).collect();
-    let want = mul(&a, &adj(&a, m, k), m, k, m);
-    let got = outer_lower(&a, m, k);
-    for i in 0..m {
-        for j in 0..m {
-            let want = if j <= i { want[i * m + j] } else { ZERO };
-            assert!((got[i * m + j] - want).norm() < 1e-12, "{i}, {j}");
+    for (m, k) in [
+        (1, 5),
+        (3, 1),
+        (7, 40),
+        (16, 9),
+        (17, 9),
+        (37, 23),
+        (72, 60),
+    ] {
+        let a: Vec<C64> = (0..m * k).map(|_| rng.cplx()).collect();
+        let want = mul(&a, &adj(&a, m, k), m, k, m);
+        let got = outer_lower(&a, m, k);
+        for i in 0..m {
+            for j in 0..m {
+                let want = if j <= i { want[i * m + j] } else { ZERO };
+                let got = got[i * m + j];
+                assert!(
+                    (got - want).norm() < 1e-11,
+                    "{m} by {k}: {i}, {j}: {got}, not {want}"
+                );
+            }
         }
-    }
-    let real: Vec<f64> = (0..m * k).map(|_| rng.gauss()).collect();
-    let mut out = vec![7.0; k * k];
-    gram_lower(&real, m, 2.0, &mut out);
-    for i in 0..k {
-        for j in 0..k {
-            let sum: f64 = (0..m).map(|r| real[i * m + r] * real[j * m + r]).sum();
-            let want = if j <= i { 2.0 * sum } else { 7.0 };
-            assert!((out[i * k + j] - want).abs() < 1e-12, "{i}, {j}");
+        // `width` columns of `height` each
+        let (height, width) = (k, m);
+        let real: Vec<f64> = (0..height * width).map(|_| rng.gauss()).collect();
+        let mut out = vec![7.0; width * width];
+        gram_lower(&real, height, 2.0, &mut out);
+        for i in 0..width {
+            for j in 0..width {
+                let sum: f64 = (0..height)
+                    .map(|r| real[i * height + r] * real[j * height + r])
+                    .sum();
+                let want = if j <= i { 2.0 * sum } else { 7.0 };
+                let got = out[i * width + j];
+                assert!(
+                    (got - want).abs() < 1e-11,
+                    "{height} by {width}: {i}, {j}: {got}, not {want}"
+                );
+            }
         }
     }
 }
