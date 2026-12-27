@@ -25,7 +25,7 @@
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
 	import type { FinderLeftOut } from '$lib/protocol/modelFinder';
-	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, isTold, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
+	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, isTold, levelFacts, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -169,6 +169,7 @@
 								<li data-testid="mf-step-{b.n}" data-verdict={b.verdict?.what ?? 'not_judged'} data-outcome={b.outcome.what}>
 									<button class="lev" title="Show this burst" onclick={() => (finder.shown.burst = b.n)}>{b.n}. {shortLevel(b.asked_db)}</button>
 									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if leftOut?.burst === b.n}<span class="tag">Left Out</span>{/if}{#if b.outcome.what !== 'completed' && v.word !== BURST_OUTCOME_WORDS[b.outcome.what]}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
+									<span class="said" data-testid="mf-of-level">{levelFacts(b)}</span>
 									{#if b.outcome.what !== 'completed'}<span class="said">{b.outcome.message}</span>{/if}
 									{#if b.verdict && b.verdict.what !== 'as_predicted'}<span class="said">{b.verdict.message}{#each b.verdict.reasons as r, i (i)}{' '}{r}{/each}</span>{/if}
 								</li>

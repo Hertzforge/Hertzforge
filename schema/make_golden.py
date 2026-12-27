@@ -7598,6 +7598,7 @@ def _mf_burst(n: int, asked_db: float, share: float, verdict: dict, over_db: flo
         'n': n, 'asked_db': asked_db, 'response_db': _MF_CEILING_DB + asked_db, 'kind': 'ladder',
         'outcome': {'what': 'completed', 'message': 'Played to its level.', 'worst': None},
         'reached_db': asked_db, 'stages_db': [-12.0, -6.0, -3.0, 0.0], 'time_s': 37.0,
+        'level': n, 'measured_db': _MF_CEILING_DB + asked_db + 0.5,
         'ceiling_s': 5.75 * n,
         'controls': [{'channel': c, 'asked_rms': at, 'predicted_rms': at, 'measured_rms': at * 1.0625,
                       'error_rms_db': 0.75, 'largest_error_db': -2.5, 'largest_error_hz': 143.0}

@@ -3645,8 +3645,20 @@ async fn a_check_compares_with_the_survey_and_not_with_the_level_the_run_starts_
     let end = finder_until(&mut c, "the end", over).await;
     assert!(end["model"].is_object(), "{} {}", end["end"], end["hold"]);
     let of = |k: &str| end["model"][k].as_str().expect(k).to_owned();
+    // The run's screen and the model name one level by one number, and by one measured value.
     let header = std::fs::read(Path::new(&of("folder")).join("model.json")).unwrap();
     let header: Value = serde_json::from_slice(&header).unwrap();
+    let mut named = 0;
+    for burst in end["bursts"].as_array().unwrap() {
+        let Some(level) = burst["level"].as_u64() else {
+            continue;
+        };
+        let reached = &header["levels"][level as usize]["reached"]["overall_db"];
+        let apart = burst["measured_db"].as_f64().unwrap() - reached.as_f64().unwrap();
+        assert!(apart.abs() < 0.05, "level {level}: {burst} {reached}");
+        named += 1;
+    }
+    assert_eq!(named + 1, header["levels"].as_array().unwrap().len());
     for (file, mode, is_changed) in [
         (&given, "compare", false),
         (&given, "step", false),

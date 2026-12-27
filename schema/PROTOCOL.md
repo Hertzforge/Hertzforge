@@ -10898,6 +10898,7 @@ Every gauge and drive is named by its channel table `index`.
 | `kind` | `ladder`, `half_step` (added after a level-dependent step) or `retry` (after a hold or a cut) |
 | `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `lowered` (a person lowered the ceiling under it); `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
 | `reached_db` | The level it ended at, under the ceiling; null when it was never played |
+| `level`, `measured_db` | The level of the model it left, counted from 0, the survey, and what the controls measured there against the highest test, as the stored model states it; null when it left none |
 | `stages_db` | The levels it entered by, dB under the one asked |
 | `time_s`, `ceiling_s` | Seconds driven, and as seconds at the ceiling |
 | `controls` | Prediction against measurement, per control: `channel`, `asked_rms`, `predicted_rms`, `measured_rms`, `error_rms_db`, `largest_error_db`, `largest_error_hz`. Rms over the band at the level reached. The prediction is for the drive as it was played, or as it was meant when the burst left no level, and then the measured ones are null |

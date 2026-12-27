@@ -503,6 +503,11 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
     let said = predicted(m, f, b, from);
     let level = b.level.and_then(|i| m.levels().get(i));
     let found = level.map(|l| &l.measured.est.auto);
+    // Against the highest test, over the controls, as the stored model states its levels.
+    let measured_db = found.map(|a| {
+        let shares = (0..f.controls).map(|i| (f.rms(a, gauges, i) / reference[i]).powi(2));
+        10.0 * (shares.sum::<f64>() / f.controls as f64).log10()
+    });
     let controls: Vec<Value> = (0..f.controls)
         .map(|i| {
             let worst = found.and_then(|found| largest_error(m, f, &said, found, i));
@@ -532,6 +537,7 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
         "kind": kind_name(b.kind),
         "outcome": outcome_json(f, b),
         "reached_db": reached.map(rounded), "stages_db": nums(&b.stages_db),
+        "level": b.level, "measured_db": measured_db.map(fin),
         "time_s": num(b.time_s), "ceiling_s": num(b.ceiling_s),
         "controls": controls, "drives": drives, "headroom": headroom,
         "worst_measured": b.worst.map(|w| f.worst_measured(&w)),

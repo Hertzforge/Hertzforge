@@ -395,6 +395,13 @@ export function protectionSettings(id: FinderProtectionId, s: Record<string, num
 export const levelWords = (v: number | null | undefined): string => (v === null || v === undefined ? 'Survey' : v === 0 ? 'Ceiling' : `${db(v)} from ceiling`);
 export const shortLevel = (v: number | null | undefined): string => (v === null || v === undefined ? 'Survey' : v === 0 ? '0 dB (ceiling)' : db(v, Number.isInteger(v) ? 0 : 1));
 
+/** The one level a burst played, by its number in the model, with what was asked and what was measured as its values. */
+export function levelFacts(b: Pick<FinderBurst, 'asked_db' | 'response_db' | 'level' | 'measured_db'>): string {
+	const asked = `Asked ${b.asked_db === 0 ? '0 dB' : shortLevel(b.asked_db)} from the ceiling, ${db(b.response_db)} from the highest test.`;
+	const measured = b.measured_db === undefined || b.measured_db === null ? '' : ` Measured ${db(b.measured_db)} from the highest test.`;
+	return `${b.level === undefined || b.level === null ? '' : `Level ${b.level} of the model. `}${asked}${measured}`;
+}
+
 export interface Playing {
 	title: string;
 	line: string;

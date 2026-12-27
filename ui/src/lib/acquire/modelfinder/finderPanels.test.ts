@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderClosingVerdict, FinderPart, FinderRelease, FinderRun, FinderState } from '$lib/protocol/modelFinder';
+import { getApp } from '$lib/app/state.svelte';
 import FinderAhead from './FinderAhead.svelte';
 import FinderArticle from './FinderArticle.svelte';
 import FinderLevels from './FinderLevels.svelte';
@@ -477,4 +478,45 @@ describe('what a person reads by a name', () => {
 		expect(blank).not.toMatch(/<details[^>]* open/);
 	});
 
+	it('is one level, with what was asked and what was measured beside its number', () => {
+		const [b] = DONE.bursts;
+		const said = (over: object) => words(render(FinderRunPanel, { props: { finder: finder({ ...DONE, bursts: [{ ...b, ...over }] } as FinderRun, { actions: finderActions(ctx({ run: DONE, setup: 'applied' })), primary: null, run: { state: 'finished' }, chip: { state: 'finished', label: 'Finished', detail: '' }, burst: null, log: [], logs: [] }), abortKeys: '', opener: OPENER, modelOpener: OPENER } as never }).body);
+		expect(said({ level: 2, asked_db: -6, response_db: -8.5, measured_db: -10.63 })).toContain('Level 2 of the model. Asked -6 dB from the ceiling, -8.5 dB from the highest test. Measured -10.6 dB from the highest test.');
+		// one that left no level has no number to be called by, and nothing measured
+		const none = said({ level: null, measured_db: null });
+		expect(none).toContain('from the highest test.');
+		expect(none).not.toMatch(/Level null|Measured -/);
+	});
+
+	it('is each gauge of the plan, one row to a gauge, with twelve of them', () => {
+		const channels = Array.from({ length: 12 }, (_, i) => i + 1);
+		const plan = { ...HELD.plan, gauges: channels.map((c) => ({ ...HELD.plan.gauges[0], channel: c, label: `Panel ${c}` })), rows: HELD.plan.rows.map((r) => ({ ...r, control_rms: channels.map((channel) => ({ channel, rms: channel / 10 })) })) };
+		const html = render(FinderLevels, { props: { finder: finder(null, { plan, setup: defaultFinderSetup(), fieldErrors: {}, fieldWarnings: {}, locked: false }) } }).body;
+		const table = html.slice(html.indexOf('data-testid="mf-plan-gauges"')).split('</table>')[0];
+		expect(words(table).trim()).toMatch(/Gauge Surveys -6 dB -3 dB 0 dB \(ceiling\) 1, Panel 1 \(g\) 0\.1 0\.1 0\.1 0\.1 2, Panel 2 .* 12, Panel 12 \(g\) 1\.2 1\.2 1\.2 1\.2$/);
+	});
+
+	it('is the person at the station, in every place that asks for one, and stays theirs to change', () => {
+		const typed = golden('event_model_finder_typed_ceiling').data as FinderRun;
+		const names = () => [
+			input(render(FinderHoldCard, { props: { finder: finder(HELD) } }).body, 'mf-hold-name'),
+			input(render(FinderTypedCeiling, { props: { finder: finder(typed) } }).body, 'mf-typed-name'),
+			input(render(FinderEndCard, { props: { finder: finder(DONE), opener: OPENER, modelOpener: OPENER } }).body, 'mf-again-name')
+		];
+		const person = getApp().person;
+		const was = person.name;
+		try {
+			for (const nobody of [null, '']) {
+				person.name = nobody;
+				for (const field of names()) expect(field).toMatch(/value=""|^(?!.*value=)/);
+			}
+			person.name = 'A. Person';
+			for (const field of names()) {
+				expect(field).toContain('value="A. Person"');
+				expect(field).not.toContain('readonly');
+			}
+		} finally {
+			person.name = was;
+		}
+	});
 });
