@@ -19,7 +19,7 @@
 	import type { Modifiers } from './selection';
 	import { tick } from 'svelte';
 	import { nameParts } from './names';
-	import { nameSaid } from './runNames';
+	import { holdsSaid, nameSaid } from './runNames';
 	import { spans, ticks } from './brackets';
 	import { draggedElements, movesInto } from './elementDrag';
 	import { landsBefore, reordered, treeOrder } from './order';
@@ -690,7 +690,7 @@
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
 				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
-				<span class="holds" title={o.holds}>{o.holds ? counted(o.holds) : o.kind.replace(/_/g, ' ')}</span>
+				<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
 			{/if}
 		</div>

@@ -5,7 +5,7 @@
  * names an object of a project: the tree, the forms, and a view's title, legend and tables.
  */
 
-import type { Series, SeriesGroup, View } from '$lib/protocol/types';
+import type { ReadingRow, Series, SeriesGroup, View } from '$lib/protocol/types';
 
 /** Every result and stream a run keeps, by the name it is kept under. */
 export const RUN_NAMES: Readonly<Record<string, string>> = {
@@ -67,6 +67,26 @@ export const RUN_NAMES: Readonly<Record<string, string>> = {
 	finder_bursts: 'Model Finder Bursts'
 };
 
+/** Every test type, by the name a run's record keeps it under. */
+export const TEST_NAMES: Readonly<Record<string, string>> = {
+	random: 'Random',
+	sine: 'Sine',
+	mixed: 'Mixed Mode',
+	classical_shock: 'Classical Shock',
+	srs: 'SRS',
+	twr: 'TWR',
+	mimo_random: 'MIMO Random',
+	mimo_shock: 'MIMO Shock',
+	mimo_sine: 'MIMO Sine',
+	mimo_mixed: 'MIMO Mixed Mode',
+	mimo_twr: 'MIMO TWR',
+	recorder: 'Recorder',
+	explorer: 'Explorer',
+	playback: 'Playback',
+	modal_test: 'Modal Test',
+	model_finder: 'Model Finder'
+};
+
 /** Names with a number in them: a recording, and a limit channel's readings. */
 const NUMBERED: readonly [RegExp, (n: string) => string][] = [
 	[/^rec_0*(\d+)$/, (n) => `Recording ${n}`],
@@ -84,7 +104,10 @@ function keptAs(name: string): string | null {
 
 /** A name with an underscore, standing alone (not in a path): no person's words are written so. */
 const INTERNAL = /(?<![\w./\\-])[a-z]+(?:_[a-z0-9]+)+(?![\w/\\-]|\.\w)/g;
-const inWords = (text: string): string => text.replace(INTERNAL, (name) => keptAs(name) ?? name);
+const inWords = (text: string): string => text.replace(INTERNAL, (name) => keptAs(name) ?? TEST_NAMES[name] ?? name);
+
+/** What an object holds, with the test a run record is of in words (`mimo_twr run, completed`). */
+export const holdsSaid = (holds: string): string => holds.replace(/^([a-z_]+)(?= run\b)/, (test) => TEST_NAMES[test] ?? test);
 
 /** A stream's name with the shots it holds after it, where one run made several (`inputs pulse 3`). */
 const SHOTS = /^(inputs|drives) ([a-z]+(?: \d+)?)$/;
@@ -143,6 +166,12 @@ export function viewSaid(view: View): View {
 	if (view.view === 'spectrum') {
 		if (view.series.some((s) => textSaid(s.name) !== s.name)) patch.series = view.series.map((s): Series => ({ ...s, name: textSaid(s.name) }));
 		if (view.groups?.some((g) => textSaid(g.label) !== g.label)) patch.groups = view.groups.map((g): SeriesGroup => ({ ...g, label: textSaid(g.label) }));
+	}
+	if (view.view === 'reading') {
+		// the test a run record is of stands alone as its value
+		const read = (row: ReadingRow): ReadingRow => (typeof row.value === 'string' ? { ...row, value: row.label === 'Test' ? (TEST_NAMES[row.value] ?? row.value) : textSaid(row.value) } : row);
+		const rows = view.rows.map(read);
+		if (rows.some((r, i) => r.value !== view.rows[i].value)) patch.rows = rows;
 	}
 	if (view.view === 'table' && !view.edit && !view.select) {
 		put('columns', said(view.columns));

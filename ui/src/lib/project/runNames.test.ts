@@ -1,9 +1,10 @@
 /** Every name a run keeps a result under has words, and a view shows the words alone. */
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TableView, View } from '$lib/protocol/types';
-import { nameSaid, RUN_NAMES, textSaid, viewSaid } from './runNames';
+import { TEST_TYPES } from '$lib/acquire/testTypes.svelte';
+import { holdsSaid, nameSaid, RUN_NAMES, TEST_NAMES, textSaid, viewSaid } from './runNames';
 
 const RUNS = new URL('../../../../schema/golden/runs/', import.meta.url).pathname;
 
@@ -39,6 +40,17 @@ describe('the names a run keeps its results under', () => {
 	it('leave the words a person gave alone', () => {
 		expect(textSaid('inputs and drives')).toBe('Inputs and Drives');
 		for (const name of ['the controls and drives', 'Truck Road Run 1', 'my_run_7', 'Bracket inputs', '/data/control_psd/a.csv', 'control_psd.csv']) expect([nameSaid(name), textSaid(name)]).toEqual([name, name]);
+	});
+});
+
+describe('the test a run is of', () => {
+	it('is named as the chooser names it', () => {
+		const tests = readdirSync(RUNS, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('run.json')).map((f) => (JSON.parse(readFileSync(join(RUNS, f), 'utf8')) as { test: string }).test);
+		expect(tests.length).toBeGreaterThan(14);
+		const titles = TEST_TYPES.map((t) => t.title);
+		for (const t of tests) expect(titles).toContain(TEST_NAMES[t]);
+		expect(holdsSaid('mimo_twr run, completed, 14 log entries')).toBe('MIMO TWR run, completed, 14 log entries');
+		expect(holdsSaid('4 records, 9 samples')).toBe('4 records, 9 samples');
 	});
 });
 
