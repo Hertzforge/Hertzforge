@@ -743,6 +743,10 @@ export class MimoTwrStore {
 
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_twr');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;

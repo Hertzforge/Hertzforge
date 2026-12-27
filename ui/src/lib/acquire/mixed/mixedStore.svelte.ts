@@ -813,6 +813,8 @@ export class MixedStore {
 	}
 
 	async apply(): Promise<boolean> {
+		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) await this.acq.standNow('mixed');
 		return this.actions.apply.enabled && this.send();
 	}
 

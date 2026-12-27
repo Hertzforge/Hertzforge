@@ -197,7 +197,8 @@ class TestSetup:
                    notes=notes,
                    origin=origin('run', run_uid=record.run_uid or None,
                                  run_id=record.run_id or None, name=name,
-                                 standing={'state': 'marked', 'words': marked} if marked else None))
+                                 standing={'state': 'issued' if marked.endswith(', as issued.') else 'marked',
+                                           'words': marked} if marked else None))
 
     @property
     def configure(self) -> tuple[str, dict[str, Any]]:

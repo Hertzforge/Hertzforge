@@ -942,7 +942,7 @@ describe('a setup seeded from a specification that is not issued', () => {
 		expect((sent.params.config as Config).notes).toBe(answer.origin.standing!.words);
 	});
 
-	it('leaves the notes of an issued one, and of a typed setup, as they were typed', async () => {
+	it('heads the notes of an issued one with how it stands, and leaves those of a typed setup as they were typed', async () => {
 		const { bar, analysis } = await shell();
 		const files = bar('random');
 		const answer = asIssued('random');
@@ -953,7 +953,9 @@ describe('a setup seeded from a specification that is not issued', () => {
 		expect(files.host.config()!.notes).toBe('typed');
 		await files.chooseSeed(answer.origin.object, beside(answer));
 		await take(files, answer);
-		expect(files.host.config()!.notes).toBe(String(seeded('random').answer.sets.find((x) => x.path === 'notes')?.value ?? 'typed'));
+		const own = String(seeded('random').answer.sets.find((x) => x.path === 'notes')?.value ?? 'typed');
+		expect(files.host.config()!.notes).toBe(`${answer.origin.standing!.words}\n${own}`);
+		expect(store.setup.record.notes).toBe(own);
 	});
 });
 

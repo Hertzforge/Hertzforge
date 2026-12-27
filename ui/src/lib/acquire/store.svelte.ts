@@ -299,6 +299,8 @@ export class AcquireState {
 	/** The channels a seed made controls without abort limits, until limits are typed for them. */
 	seedControls = $state.raw<number[]>([]);
 	/** Where each test's draft came from, by test: its notes are marked from it as they are sent. */
+	/** Asks how what a test's draft was seeded from stands now, before its setup is sent; set by the shell. */
+	standNow: ((module: SetupModule) => Promise<void>) | null = null;
 	origins = $state.raw<Partial<Record<SetupModule, SetupOrigin>>>({});
 	/** The table a seed last sent, until the operator applies a table: it waits for the review whatever it equals. */
 	private seedTable = $state.raw<ChannelRow[] | null>(null);
@@ -1705,6 +1707,10 @@ export class AcquireState {
 
 	/** Send the setup (`random.configure`). It replaces what the service held. */
 	async apply(): Promise<boolean> {
+		if (this.standNow) {
+			await this.standNow('random');
+			if (!this.actions.apply.enabled) return false;
+		}
 		const config = this.config;
 		const key = this.setupKey;
 		const draft = $state.snapshot(this.setup) as SetupDraft;

@@ -10,7 +10,7 @@
 
 import { sameKey } from '../setup';
 import { replacedOrigin } from './brought';
-import { carried, filledIn, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
+import { carried, filledIn, marked, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
 
 function readStore(storage: Storage | null, key: string): string | null {
 	try {
@@ -120,11 +120,12 @@ export class SetupOriginState {
 
 const origins = new WeakMap<object, SetupOriginState>();
 
-/** A draft's key without who runs the test. */
+/** A draft's key without who runs the test, and without how its specification stood when it was last asked. */
 function unnamed(key: string): string {
 	try {
 		const { operator: _, ...rest } = JSON.parse(key);
 		if (rest.config && typeof rest.config === 'object') delete rest.config.operator;
+		for (const c of [rest, rest.config]) if (typeof c?.notes === 'string') c.notes = marked(c.notes, undefined) || undefined;
 		return JSON.stringify(rest);
 	} catch {
 		return key;

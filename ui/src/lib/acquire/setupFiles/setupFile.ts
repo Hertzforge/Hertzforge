@@ -46,7 +46,7 @@ export const MODULE_TITLES: Record<SetupModule, string> = {
 
 /**
  * What the specification a setup was seeded from is, in a sentence naming it and its revision. One
- * in any state may seed a test; every state but `issued` is said wherever the setup goes.
+ * in any state may seed a test, and the state is said wherever the setup goes.
  */
 export interface SeedStanding {
 	state: 'issued' | 'not_issued' | 'superseded' | 'changed' | 'marked';
@@ -56,19 +56,16 @@ export interface SeedStanding {
 /** How that sentence starts: a run keeps it at the head of its notes, and is found by it. */
 const SEEDED_FROM = 'Setup seeded from ';
 
-/** The sentence to say of `origin`, null where there is nothing to mark. */
-export const standingWords = (origin: SetupOrigin): string | null => (origin.standing && origin.standing.state !== 'issued' ? origin.standing.words : null);
-
 /** The one or two words that mark such a state at a glance, null for an issued specification as it was issued. */
 export const standingMark = (origin: SetupOrigin): string | null => (origin.standing ? { issued: null, not_issued: 'Not issued', superseded: 'Superseded', changed: 'Changed since issue', marked: 'Marked' }[origin.standing.state] : null);
 
 /** That sentence for a person whatever the state, and whether the setup was changed after the seed was taken. */
 const seedSaid = (origin: SetupOrigin): string | null => (origin.standing ? `${origin.standing.words}${origin.edited ? ' The setup was changed after the seed was taken.' : ''}` : null);
 
-/** `notes` headed by what the specification is where it is not issued, an earlier seed's sentence taken off. */
+/** `notes` headed by how the specification stands, as it was issued or not, an earlier seed's sentence taken off. */
 export function marked(notes: string, standing: SeedStanding | undefined): string {
 	const own = notes.split('\n').filter((line) => !line.trim().startsWith(SEEDED_FROM));
-	return [...(standing && standing.state !== 'issued' ? [standing.words] : []), ...own].join('\n').replace(/\n$/, own.at(-1) === '' && own.length > 1 ? '\n' : '');
+	return [...(standing ? [standing.words] : []), ...own].join('\n').replace(/\n$/, own.at(-1) === '' && own.length > 1 ? '\n' : '');
 }
 
 /** An issued specification by the name it was given at issue and its revision; null for one that is not issued. */
@@ -84,7 +81,7 @@ export const seededWords = (origin: Extract<SetupOrigin, { kind: 'seed' }>): str
 export const heldFrom = (origin: SetupOrigin | null | undefined): string => (origin?.kind === 'seed' ? `Seeded from ${issuedName(origin) ?? `"${origin.object}"`}` : origin?.kind === 'run' ? 'From the run its setup was opened from' : 'From the setup opened');
 
 /** `config` as it is sent and saved: its notes headed from where the draft came from, whatever was deleted from them. */
-export const headed = <C extends { notes?: string }>(config: C, origin: SetupOrigin | undefined): C => (origin && standingWords(origin) ? { ...config, notes: marked(config.notes ?? '', origin.standing) } : config);
+export const headed = <C extends { notes?: string }>(config: C, origin: SetupOrigin | undefined): C => (origin?.standing ? { ...config, notes: marked(config.notes ?? '', origin.standing) } : config);
 
 /** What stays true of a draft from one origin to the next: the specification it was seeded from, issued or not, whether it was `edited` since, and the controls its seed made. */
 export const carried = (origin: SetupOrigin | undefined, edited = false): Pick<SetupOrigin, 'standing' | 'object' | 'checksum' | 'edited' | 'made_controls'> => ({

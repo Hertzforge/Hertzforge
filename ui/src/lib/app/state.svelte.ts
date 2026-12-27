@@ -5,6 +5,7 @@
  */
 
 import { TestFrom } from '$lib/acquire/setupFiles/testFrom.svelte';
+import { standNow } from '$lib/acquire/setupFiles/setupFilesOf';
 import type { SetupModule } from '$lib/acquire/setupFiles/setupFile';
 import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
@@ -3495,6 +3496,7 @@ export class AppState {
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.testFrom = new TestFrom(this);
+		this.acquire.standNow = (module) => standNow(this, module);
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),

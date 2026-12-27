@@ -128,8 +128,9 @@ is an entry.
 In every module's log, the entry that ends the run has the `outcome` and `by`
 in its `data`. `by` names who sent the end: for a stop or an abort, the client
 that sent it as the session names it (the controller by the name it claimed
-with, such as `Shell (controller)`, or an observer by its address); for a safe
-stop, the service (`the service (nobody held control)`,
+with, such as `Shell (controller)`, or, where the setup it applied names an
+operator, `A. Person at Shell (controller)`; an observer by its address); for a
+safe stop, the service (`the service (nobody held control)`,
 `the service (shutting down)` or `the service (an instrument limit)`). An end nobody sent (the schedule completing, a
 protection, the control law's own end or a fault) has `by` null.
 

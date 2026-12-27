@@ -13,9 +13,7 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import { afterLayout, showTop } from './testFrom.svelte';
 	import { MODULE_TITLES, savedWords, standingMark, type SetupModule } from './setupFile';
-	import { SetupFiles } from './setupFiles.svelte';
-	import { hostFor } from './setupHosts';
-	import { originFor, originKey, SetupOriginState } from './setupOrigin.svelte';
+	import { setupFilesOf } from './setupFilesOf';
 	import SeedPanel from './SeedPanel.svelte';
 	import type { RecordHost } from '../setup';
 	import { offerOperator } from '../record/operator';
@@ -30,20 +28,8 @@
 	}
 	let { app, module }: Props = $props();
 
-	function storage(): Storage | null {
-		try {
-			return typeof localStorage === 'undefined' ? null : localStorage;
-		} catch {
-			return null;
-		}
-	}
-
 	// One bar per screen: the screen's app and module do not change while it is mounted.
-	const files = untrack(() => {
-		const host = hostFor(app, module);
-		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), originKey(module), () => host.replaced?.() ?? null));
-		return new SetupFiles(host, app.analysis, app.project, origin);
-	});
+	const files = untrack(() => setupFilesOf(app, module));
 	const host = files.host;
 	// a seed not taken leaves nothing behind it, whatever screen comes next
 	onDestroy(() => void files.leave());

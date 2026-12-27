@@ -777,7 +777,7 @@ export function channelErrors(rows: ChannelRow[], d: MimoDraft): FieldErrors {
 		need(out, `${k}.moving_mass_lb`, s.moving_mass_lb);
 		if (s.abort_vrms !== null) need(out, `${k}.abort_vrms`, s.abort_vrms);
 		if (Number.isFinite(s.ceiling_vrms) && (s.ceiling_vrms <= 0 || s.ceiling_vrms > 10)) add(out, `${k}.ceiling_vrms`, 'Above 0 and at most 10 V rms.');
-		if (Number.isFinite(s.peak_v) && Number.isFinite(s.ceiling_vrms) && (s.peak_v < s.ceiling_vrms || s.peak_v > 10)) add(out, `${k}.peak_v`, 'At least the rms ceiling and at most 10 V.');
+		if (Number.isFinite(s.peak_v) && Number.isFinite(s.ceiling_vrms) && (s.peak_v > 10 || (s.ceiling_vrms > 0 && s.ceiling_vrms <= 10 ? s.peak_v < s.ceiling_vrms : s.peak_v <= 0))) add(out, `${k}.peak_v`, 'At least the rms ceiling and at most 10 V.');
 		if (s.abort_vrms !== null && Number.isFinite(s.abort_vrms) && s.abort_vrms <= s.ceiling_vrms) add(out, `${k}.abort_vrms`, 'Above the ceiling, or off.');
 		if (s.shaker_text.trim() && !shakerRecord(s.shaker_text)) add(out, `${k}.shaker`, 'The shaker record does not read as a record (JSON object). Load the file again or clear it.');
 	}
