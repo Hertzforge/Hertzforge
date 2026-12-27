@@ -99,6 +99,7 @@ FORKED = """
 import os, signal, threading, time
 from hertzforge.core.linear_program import linprog
 least = lambda: linprog([1.0], bounds=[(2.0, 3.0)], method='highs').fun
+least()                                           # a fork during SciPy's import hangs any child
 over = threading.Event()
 def over_and_over():
     while not over.is_set():
