@@ -161,3 +161,12 @@ def test_a_specification_a_run_brought_is_offered_as_that_runs_copy(tmp_path):
     project.import_file(path)
     offers = [each for each in seeds.offers(project, 'random') if 'pecification' in each['kind']]
     assert offers and all(each['of_run'] and 'issued' not in each for each in offers)
+
+
+def test_a_run_of_an_issued_specification_opens_as_issued():
+    """The notes of a run say how its specification stood in every state, as issued too."""
+    words = 'Setup seeded from "Ascent", revision A, as issued.'
+    record = type('Run', (), {'test': 'random', 'config': {'title': 'Ascent'}, 'title': 'Ascent',
+                              'manifest': {'notes': f'{words}\nTyped'}, 'table': {},
+                              'run_uid': '', 'run_id': 'r-1'})()
+    assert TestSetup.from_run(record).origin['standing'] == {'state': 'issued', 'words': words}

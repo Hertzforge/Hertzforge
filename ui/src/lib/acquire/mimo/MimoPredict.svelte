@@ -29,7 +29,7 @@
 	let { mimo }: Props = $props();
 
 	const s = $derived(mimo.status);
-	const p = $derived(s?.prediction ?? null);
+	const p = $derived(mimo.prediction);
 	const gates = $derived(s?.gates ?? null);
 	const review = $derived(s?.state === 'review');
 	const gateFailed = $derived(s?.phase === 'gate_failed');

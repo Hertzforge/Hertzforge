@@ -469,7 +469,9 @@ function highpassed(notes: string, answer: SeedAnswer): string {
 /** What a seed writes of where it came from, in place of an earlier seed's: what the specification is where it is not issued in the notes, and the title and document of the run. */
 export function markOf(answer: SeedAnswer, config: Config): SeedSet[] {
 	const was = String(config.notes ?? '');
-	const notes = highpassed(marked(was, answer.origin.standing), answer);
+	// that it is as issued is no change to list: it goes into the notes as they are sent (`headed`)
+	const { standing } = answer.origin;
+	const notes = highpassed(marked(was, standing?.state === 'issued' ? undefined : standing), answer);
 	return [...(notes === was ? [] : [{ path: 'notes', value: notes }]), ...titleOf(answer, config), ...documentOf(answer, config)];
 }
 

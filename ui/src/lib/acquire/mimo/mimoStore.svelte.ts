@@ -33,7 +33,7 @@ import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
 import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
-import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, sameKey, type HeldKey } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
@@ -250,9 +250,20 @@ export class MimoState {
 	// =========================================================================================
 	// Derived state
 
+	/** The draft a prediction was made again with, and in which run. */
+	private predictedWith = $state<{ runId: string | null; key: string } | null>(null);
+
+	/** The prediction to show: a live run's, or the last run's until the draft is another setup than the one it was made for. */
+	get prediction(): MimoStatus['prediction'] | null {
+		const s = this.status;
+		const again = this.predictedWith;
+		if (!s?.prediction || this.isLive || this.setupStatus !== 'changed') return s?.prediction ?? null;
+		return again && again.runId === s.run_id && sameKey(again.key, this.key) && !this.acq.tableDirty ? s.prediction : null;
+	}
+
 	/** The plots the Predict page asks for: the achievable reference, when there is one. */
 	get predictPlots(): MimoPlotSpec[] {
-		const p = this.status?.prediction;
+		const p = this.prediction;
 		const n = this.status?.shape?.labels.length ?? 0;
 		if (!this.predictShown || !p?.has_achievable || !n) return [];
 		const block = gridWindow(Math.min(this.predictFirst, Math.max(0, n - 1)), n);
@@ -1051,6 +1062,10 @@ export class MimoState {
 	/** Send the setup. A table with edits is applied first, since the setup names its rows. */
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_random');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -1125,7 +1140,9 @@ export class MimoState {
 		// the draft's law as a setup holds it; a draft whose reference the service holds (a seed, a run
 		// joined after a reload) makes no setup, and its law is still the one shown
 		if (withDraftLaw) params.law = this.wire?.law ?? { id: this.setup.law.id, params: lawWireParams(this.law, this.setup.law.params) };
+		const key = this.key;
 		const res = await this.act<{ prediction: MimoStatus['prediction'] }>('Predict Again', 'mimo_random.iterate_prediction', params);
+		if (res && withDraftLaw) this.predictedWith = { runId: this.status?.run_id ?? null, key };
 		if (res && this.status) this.status = { ...this.status, prediction: res.prediction };
 		return res !== null;
 	}

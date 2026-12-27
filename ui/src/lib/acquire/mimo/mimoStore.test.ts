@@ -340,6 +340,23 @@ describe('the MIMO Random store', () => {
 		expect(at('model_check')).toBeNull();
 	});
 
+	it('shows the last run\'s prediction until the draft is another setup', async () => {
+		const { mimo } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		const s = mimo as unknown as { setHeld(h: { runId: string; key: string }): void };
+		const prediction = { drives_pass: true } as MimoStatus['prediction'];
+		mimo.status = { ...(mimo.status ?? {}), run_id: 'm-0001', state: 'review', phase: 'awaiting_review', prediction } as MimoStatus;
+		s.setHeld({ runId: 'm-0001', key: mimo.key });
+		mimo.status = { ...mimo.status, state: 'finished' } as MimoStatus;
+		expect(mimo.prediction).toEqual(prediction);
+		mimo.setup.schedule.full_level_s += 1;
+		expect(mimo.prediction).toBeNull();
+		// a run under way shows its own, whatever is edited
+		mimo.status = { ...mimo.status, state: 'review' } as MimoStatus;
+		expect(mimo.prediction).toEqual(prediction);
+	});
+
 	it("sends the run record's words with the setup, and sizes an hour of its streams", async () => {
 		const { mimo, sent } = await screen();
 		mimo.setup.record = { operator: 'A. Operator', article: 'Bracket', notes: '', document: '', clause: '4.2', streams: true };
@@ -477,7 +494,7 @@ describe('a reference held from a setup or a seed', () => {
 		expect(mimo.wire).toMatchObject({ title: 'MIMO Random', specification: null });
 		expect(mimo.wire?.notes).toMatch(/^Setup seeded from "Flight Life".*; its reference was since replaced by .*table6/);
 		mimo.setMethod('field');
-		expect(mimo.wire).toMatchObject({ title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' }, notes: '' });
+		expect(mimo.wire).toMatchObject({ title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' }, notes: expect.stringMatching(/^Setup seeded from "Flight Life", revision A, as issued\.\n?$/) });
 	});
 
 	it('says what it is marked for beside it, the dry run\'s findings on the reference too', async () => {
