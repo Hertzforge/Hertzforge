@@ -313,16 +313,21 @@ try {
 	await until(a, 'the drives', async (p) => (await p.locator('[data-testid^="mtwr-drive-ceiling-"]').count()) === 4, 20_000);
 	check('the run has 4 controls and 4 drives from the table', (await a.locator('[data-testid^="mtwr-weight-"]').count()) === 4);
 	for (let i = 0; i < 4; i++) await fill(a, `[data-testid="mtwr-drive-ceiling-${i}"]`, 10);
+	await shot(a, 'channels');
+	await section(a, 'record');
 	check('the setup offers the run record\'s operator and article', (await tid(a, 'rec-operator').isVisible()) && (await tid(a, 'rec-article').isVisible()));
 	await fill(a, '[data-testid="rec-operator"]', RECORD.operator);
 	await fill(a, '[data-testid="rec-article"]', RECORD.article);
-	await shot(a, 'channels');
+	await shot(a, 'record');
 	await section(a, 'reference');
 	await tid(a, 'mtwr-ref-path').fill(REF_DIR);
 	await tid(a, 'mtwr-ref-import').click();
 	await until(a, 'the set imported', async (p) => tid(p, 'mtwr-ref-facts').isVisible(), 30_000);
 	const facts = await text(a, 'mtwr-ref-facts');
 	check("the set states its rate and length", /8192 Hz/.test(facts) && new RegExp(`${REF.frames} frames`).test(facts), facts);
+	// The columns' names fit no channel of the table by name, so each is given its control by hand.
+	for (let i = 0; i < 4; i++) await a.locator('[data-testid="mtwr-columns"] tbody tr').nth(i).locator('select').selectOption(String(i + 1));
+	check('no control is left without its column', !/No column/.test(await text(a, 'mtwr-feeds')), await text(a, 'mtwr-feeds'));
 	await shot(a, 'reference');
 	await section(a, 'ladder');
 	await fill(a, '[data-testid="mtwr-rungs"]', '-6, 0');
@@ -402,7 +407,7 @@ try {
 	// ---- 5. the manual ladder: up after a pass, then Rung Down between plays ---------------------
 	const ownOn = async (p, id) => (await tid(p, id).count()) > 0 && (await attr(p, id, 'aria-disabled')) === 'false';
 	await fill(a, '[data-testid="mtwr-rungs"]', '-12, -6, 0');
-	await tid(a, 'mtwr-mode').selectOption('manual');
+	await tid(a, 'mtwr-mode').getByRole('radio', { name: 'Manual', exact: true }).click();
 	await until(a, 'the manual setup checked clean', async (p) => (await attr(p, 'mtwr-ready', 'data-ready')) === 'true', 60_000);
 	await tid(a, 'proceed-to-run').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step', 30_000);
@@ -419,13 +424,13 @@ try {
 			wentUp = true;
 		} else await tid(a, 'act-iterate').click();
 	}
-	if (wentUp) await until(a, 'the second rung', async (p) => /^Rung 2 of 3/.test(await text(p, 'run-rung')), 20_000);
+	if (wentUp) await until(a, 'the second rung', async (p) => /^2 of 3/.test(await text(p, 'run-rung')), 20_000);
 	check('the first rung passes and the operator goes up a rung', wentUp, `${await runState(a)}; ${await text(a, 'run-rung')}`);
 	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-level-down'), 20_000);
 	await shot(a, 'manual_second_rung');
 	await tid(a, 'act-level-down').click();
-	await until(a, 'the first rung again', async (p) => /^Rung 1 of 3/.test(await text(p, 'run-rung')), 20_000);
-	check('Rung Down takes the run back to the first rung between plays', /^Rung 1 of 3, -12 dB/.test(await text(a, 'run-rung')), await text(a, 'run-rung'));
+	await until(a, 'the first rung again', async (p) => /^1 of 3/.test(await text(p, 'run-rung')), 20_000);
+	check('Rung Down takes the run back to the first rung between plays', /^1 of 3, -12 dB/.test(await text(a, 'run-rung')), await text(a, 'run-rung'));
 	check('Rung Down is not offered at the first rung', (await attr(a, 'act-level-down', 'aria-disabled')) === 'true');
 	const plotsDrawn = async (p) =>
 		p.locator('[data-testid="page-view"] [data-testid="plot-body"]').evaluateAll((els) =>
@@ -467,9 +472,10 @@ try {
 	await tid(a, 'mtwr-ref-path').fill(TALL_DIR);
 	await tid(a, 'mtwr-ref-import').click();
 	await until(a, 'the tall set imported', async (p) => (await text(p, 'mtwr-ref-facts')).includes(TALL.sha.slice(0, 12)), 30_000);
+	for (let i = 0; i < 6; i++) await a.locator('[data-testid="mtwr-columns"] tbody tr').nth(i).locator('select').selectOption(String(i + 1));
 	await section(a, 'ladder');
 	await fill(a, '[data-testid="mtwr-rungs"]', '-6, 0');
-	await tid(a, 'mtwr-mode').selectOption('auto');
+	await tid(a, 'mtwr-mode').getByRole('radio', { name: 'Automatic', exact: true }).click();
 	await until(a, 'the tall setup checked clean', async (p) => (await attr(p, 'mtwr-ready', 'data-ready')) === 'true', 60_000);
 	await tid(a, 'proceed-to-run').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step', 30_000);

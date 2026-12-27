@@ -343,8 +343,8 @@ try {
 	await until(a, 'the manual ladder waiting', async (p) => (await runPhase(p)) === 'waiting' && (await attr(p, 'act-iterate', 'aria-disabled')) === 'false', 60_000);
 	// Play waits with its reason; a click on it says why (the button is marked disabled, not removed).
 	await tid(a, 'act-play').click({ force: true });
-	await until(a, 'the reason Play waits', async (p) => /meets the gate/.test(await text(p, 'twr-verb-hint')), 10_000);
-	check('Play waits for the level to gate, and says why', true, await text(a, 'twr-verb-hint'));
+	await until(a, 'the reason Play waits', async (p) => /meets the gate/.test(await text(p, 'verb-hint')), 10_000);
+	check('Play waits for the level to gate, and says why', true, await text(a, 'verb-hint'));
 	check('the level card waits for a verb', /^Waiting for Iterate or Play at /.test(await text(a, 'twr-level-words')), await text(a, 'twr-level-words'));
 	for (let i = 0; i < 8 && (await attr(a, 'act-play', 'aria-disabled')) === 'true'; i++) {
 		const before = await num(a, 'data-plays');
@@ -352,10 +352,10 @@ try {
 		await until(a, 'the correction play judged', async (p) => (await num(p, 'data-plays')) > before && (await runPhase(p)) === 'waiting', 120_000);
 	}
 	check('Iterate corrects until the level gates', (await attr(a, 'act-play', 'aria-disabled')) === 'false', `${await num(a, 'data-plays')} plays`);
-	const levelBefore = await text(a, 'twr-level-now');
-	await tid(a, 'twr-level-up').click();
-	await until(a, 'the level to move', async (p) => (await text(p, 'twr-level-now')) !== levelBefore, 10_000);
-	check('a level step moves the level by 1 dB', true, `${levelBefore} to ${await text(a, 'twr-level-now')}`);
+	const levelBefore = await text(a, 'act-level-now');
+	await tid(a, 'act-level-up').click();
+	await until(a, 'the level to move', async (p) => (await text(p, 'act-level-now')) !== levelBefore, 10_000);
+	check('a level step moves the level by 1 dB', true, `${levelBefore} to ${await text(a, 'act-level-now')}`);
 	check('and Play waits again for the new level to gate', (await attr(a, 'act-play', 'aria-disabled')) === 'true');
 	await tid(a, 'act-freeze').click();
 	await until(a, 'the corrections frozen', async (p) => (await attr(p, 'twr-run-view', 'data-frozen')) === 'true', 10_000);

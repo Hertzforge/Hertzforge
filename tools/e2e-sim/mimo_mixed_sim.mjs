@@ -319,11 +319,12 @@ try {
 	check('the ceiling rule offers Common Scale and In Turn', (await tid(a, 'mmix-ceiling-rule-common_scale').isChecked()) && (await tid(a, 'mmix-ceiling-rule-in_turn').count()) === 1);
 	await shot(a, 'laws');
 
-	// Limits & Protections, with the run's record.
 	await section(a, 'limits');
+	await shot(a, 'limits');
+	await section(a, 'record');
 	await fillId(a, 'rec-operator', RECORD.operator);
 	await fillId(a, 'rec-article', RECORD.article);
-	await shot(a, 'limits');
+	await shot(a, 'record');
 
 	// Prediction & Budget: before identification it says the prediction comes after.
 	await section(a, 'forecast');

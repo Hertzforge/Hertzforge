@@ -264,9 +264,10 @@ try {
 	const why = await text(a, 'msine-refused-secant');
 	check('a law that cannot run a sweep is listed apart, with why', /secant/.test(why) && /sweep/i.test(why), why);
 	await shot(a, 'law');
+	await section(a, 'record');
+	await fill(a, '[data-testid="rec-operator"]', RECORD.operator);
+	await fill(a, '[data-testid="rec-article"]', RECORD.article);
 	await section(a, 'channels');
-	await fill(a, '#msine-operator', RECORD.operator);
-	await fill(a, '#msine-article', RECORD.article);
 	await until(a, 'the setup checked clean by the control service', async (p) => (await attr(p, 'msine-ready', 'data-ready')) === 'true', 60_000);
 	await shot(a, 'setup');
 
