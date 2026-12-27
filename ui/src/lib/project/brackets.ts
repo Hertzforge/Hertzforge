@@ -24,18 +24,30 @@ export interface Span {
 	column: number;
 }
 
+/** The kinds that are specifications, by the kind the summary gives. */
+const SPECIFICATIONS: ReadonlySet<string> = new Set(['specification', 'shock_specification', 'transient_specification', 'sine_sweep_specification']);
+
 /** Each group's color, in the order of `links`: a color per group, counted over every group so colors stay put. */
 function groupColors(links: NonNullable<ProjectSummary['links']>): string[] {
 	let others = 0;
 	return links.map((group) => (group.role === 'Basis' ? BASIS_COLOR : CURVE_COLORS[1 + (others++ % (CURVE_COLORS.length - 1))]));
 }
 
-/** A group in words: its name, that it is the Basis, or what it is linked with, and how many objects it holds. */
-export function groupWords(name: string, basis: boolean, rows: string[]): string {
+/**
+ * A group in words: its name, that it is the Basis, or what it is linked with, and how many objects
+ * it holds. A group with specifications in it says how many and is called by its service life, when
+ * it holds one: a person looking for the specifications reads where they are.
+ */
+export function groupWords(name: string, basis: boolean, rows: string[], kinds: ReadonlyMap<string, string> = new Map()): string {
 	const what = [basis ? 'Basis' : '', name].filter(Boolean).join(': ');
 	// the shortest name says it best: what was made from an object carries its name and more
 	const short = rows.reduce((a, b) => (b.length < a.length ? b : a));
-	return `${what || `Linked with ${short}`}, ${rows.length} objects`;
+	const specs = rows.filter((r) => SPECIFICATIONS.has(kinds.get(r) ?? '')).length;
+	const lives = rows.filter((r) => kinds.get(r) === 'environment');
+	if (!specs) return `${what || `Linked with ${short}`}, ${rows.length} objects`;
+	const count = `${specs} ${specs === 1 ? 'specification' : 'specifications'}`;
+	const others = rows.length - specs;
+	return `${what || (lives.length === 1 ? `Service life ${lives[0]}` : `Linked with ${short}`)}: ${count}${others ? `, ${others} ${others === 1 ? 'other' : 'others'}` : ''}`;
 }
 
 /**
@@ -43,7 +55,7 @@ export function groupWords(name: string, basis: boolean, rows: string[]): string
  * out, and so are the groups in `rowed`, which the tree lists under a row of their own (`folders.ts`).
  * Colors are counted over every group, those included, so no other group's color moves.
  */
-export function spans(links: ProjectSummary['links'] | undefined, order: string[], rowed: ReadonlySet<unknown> = new Set()): Span[] {
+export function spans(links: ProjectSummary['links'] | undefined, order: string[], rowed: ReadonlySet<unknown> = new Set(), kinds: ReadonlyMap<string, string> = new Map()): Span[] {
 	if (!links) return [];
 	const colors = groupColors(links);
 	const out: Span[] = [];
@@ -53,7 +65,7 @@ export function spans(links: ProjectSummary['links'] | undefined, order: string[
 		const color = colors[k];
 		const rows = order.filter((name) => group.members.includes(name));
 		if (rows.length < 2) continue;
-		out.push({ rows, color, bold: basis, name: group.name, words: groupWords(group.name, basis, rows), column: 0 });
+		out.push({ rows, color, bold: basis, name: group.name, words: groupWords(group.name, basis, rows, kinds), column: 0 });
 	}
 	out.sort((a, b) => order.indexOf(a.rows[0]) - order.indexOf(b.rows[0]));
 	out.forEach((span, k) => (span.column = k % 2));

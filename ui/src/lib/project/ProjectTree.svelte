@@ -447,7 +447,7 @@
 	}
 
 	/** The link brackets: each group's members as rows, and where those rows sit, measured after each render. */
-	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group))));
+	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))));
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
 	const striped = $derived(ticks(p.summary?.links, p.summary?.objects ?? []));
 	const groupAt = $derived(new Map(painted.map((s) => [s.rows[0], s])));
@@ -686,7 +686,7 @@
 				{@const long = nameParts(o.name)}
 				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name">{o.name}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
-				{#if o.issue}<span class="mark" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
+				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
 				<span class="holds" title={o.holds}>{o.holds ? counted(o.holds) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
@@ -1121,6 +1121,16 @@
 	/* a shape set only some of whose modes are flagged */
 	.sim.part {
 		opacity: 0.45;
+	}
+
+	/* a tag, so its words are not read as the end of the name beside them */
+	.mark.tag {
+		flex: none;
+		padding: 0 4px;
+		white-space: nowrap;
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm);
 	}
 
 	.mark.stale {

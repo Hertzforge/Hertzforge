@@ -72,4 +72,12 @@ describe('the link brackets', () => {
 		expect(words('FEM', null)).toBe('FEM, 2 objects');
 		expect(words('FEM', 'Basis')).toBe('Basis: FEM, 2 objects');
 	});
+
+	it('says which group holds the specifications, and of which service life', () => {
+		const kinds = new Map([['Ascent', 'specification'], ['Pulse', 'shock_specification'], ['Flight Life', 'environment'], ['Road', 'derivation_record']]);
+		const words = (members: string[]) => spans([{ members, role: null, name: '' }], members, new Set(), kinds)[0].words;
+		expect(words(['Ascent', 'Pulse', 'Flight Life', 'Road'])).toBe('Service life Flight Life: 2 specifications, 2 others');
+		expect(words(['Ascent', 'Road'])).toBe('Linked with Road: 1 specification, 1 other');
+		expect(words(['Flight Life', 'Road'])).toBe('Linked with Road, 2 objects');
+	});
 });
