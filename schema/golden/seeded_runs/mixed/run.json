@@ -1,6 +1,6 @@
 {
   "test": "mixed",
-  "run_uid": "20261225-233957-4c456ae1",
+  "run_uid": "20261227-005005-a5003f48",
   "run_id": "mixed-0001",
   "title": "Floor, not issued",
   "operator": "Operator",
@@ -52,15 +52,15 @@
   },
   "build": {
     "version": "0.1.54",
-    "commit": "d37cfe397",
+    "commit": "4a35fed66",
     "dirty": true
   },
   "armed": {
-    "unix": 1798241997.147964,
+    "unix": 1798332605.468255,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798241997.280491,
+    "unix": 1798332605.51631,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -100,6 +100,10 @@
       "kind": "psd"
     },
     {
+      "name": "control_trace",
+      "kind": "mixed_control"
+    },
+    {
       "name": "tone_levels",
       "kind": "mixed_tone_levels"
     },
@@ -110,10 +114,6 @@
     {
       "name": "floor_levels",
       "kind": "mixed_floor_levels"
-    },
-    {
-      "name": "control_trace",
-      "kind": "mixed_control"
     }
   ],
   "complete": true

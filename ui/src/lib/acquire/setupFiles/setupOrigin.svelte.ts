@@ -44,6 +44,24 @@ export function keptOrigins(storage: Storage | null): Partial<Record<SetupModule
 	return out;
 }
 
+/** The drive limits every shaker test asks for and nothing else gives. */
+const ASKED = ['drive_vpk_ceiling', 'drive_vpk_abort'];
+
+/**
+ * `opened` with the drive limits `now` gives where it had none: what was asked for and is typed in
+ * is the setup finished, not the setup changed.
+ */
+export function withLimitsAsked(opened: string, now: string): string {
+	try {
+		const [was, is] = [JSON.parse(opened), JSON.parse(now)] as { limits?: Record<string, unknown> | null }[];
+		if (!was?.limits || !is?.limits) return opened;
+		for (const k of ASKED) if ((was.limits[k] ?? null) === null && k in is.limits) was.limits[k] = is.limits[k];
+		return JSON.stringify(was);
+	} catch {
+		return opened;
+	}
+}
+
 export class SetupOriginState {
 	origin = $state.raw<SetupOrigin>({ kind: 'typed' });
 	/** The draft's setup, as a key, when it was opened; null for a typed setup. */
@@ -75,9 +93,11 @@ export class SetupOriginState {
 		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.origin, openedKey: this.openedKey }));
 	}
 
-	/** The operator changed the draft since it was opened. */
+	/** The operator changed the draft since it was opened, beyond typing the drive limits it asks for. */
 	get edited(): boolean {
-		return this.origin.kind !== 'typed' && this.openedKey !== null && !sameKey(this.currentKey(), this.openedKey);
+		if (this.origin.kind === 'typed' || this.openedKey === null) return false;
+		const now = this.currentKey();
+		return !sameKey(now, this.openedKey) && !sameKey(now, withLimitsAsked(this.openedKey, now));
 	}
 
 	/** The origin as a saved setup records it: an edited draft is the operator's own, still marked by the specification it was seeded from and the controls the seed made. */

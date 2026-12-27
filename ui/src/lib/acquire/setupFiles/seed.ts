@@ -178,7 +178,7 @@ export function applySets(config: Config, sets: readonly SeedSet[]): Config {
 const at = (config: unknown, path: string): unknown => path.split('.').reduce((from: unknown, key) => (from as Config | null | undefined)?.[key], config);
 
 /** The numbers of a protective value, in order. */
-function numbersOf(v: unknown): number[] | null {
+export function numbersOf(v: unknown): number[] | null {
 	if (typeof v === 'number') return [v];
 	if (Array.isArray(v) && v.every((x) => typeof x === 'number')) return v as number[];
 	// a pair for each control, one after the other

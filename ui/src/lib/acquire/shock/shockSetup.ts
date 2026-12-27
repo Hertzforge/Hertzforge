@@ -141,7 +141,8 @@ export function defaultShockSetup(): ShockDraft {
 		title: '',
 		pulse: {
 			shape: 'half_sine',
-			amplitude_g: 20,
+			// one the simulator can play: 20 g for 11 ms needs over 40 V of it, and a drive is 10 V at most
+			amplitude_g: 2,
 			duration_ms: 11,
 			polarity: 'positive',
 			rise_frac: 0.1,

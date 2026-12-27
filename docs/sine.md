@@ -113,7 +113,9 @@ when the readout would fall far behind the tone.
   level of the schedule.
 - The run itself ends at the test's end. A test that would end before the ladder has held full level
   is refused.
-- **Burst level under full:** how far under the full-level profile the identification burst plays.
+- **Burst peak under the ceiling:** how far under the drive ceiling the burst's peaks are. It is set
+  from the ceiling and not from the profile, so the response to it can be over the profile; Setup
+  says the burst's length and its peak in volts, and says so when it is longer than the test.
 - **Coherence it must reach:** over the band. Under it the run is held and never drives at test
   level.
 - **Hold for review:** the run waits after identification with the identified gain and its

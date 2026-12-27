@@ -323,13 +323,72 @@ async fn a_classical_shock_review_hold_reports_the_pulse_coverage() {
     let review = module_state(&mut c, "shock", "review").await;
     schema.assert_valid(&review, Some("shockState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["pulse_coverage"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["pulse_coverage", "drive_headroom"],
+        "{review}"
+    );
     // The simulator's plant is smooth and the identification coherent across the
     // pulse's band: its energy is all on trusted lines.
     let coverage = checks[0]["values"]["coverage"].as_f64().unwrap();
     assert!(coverage > 0.95, "{checks}");
     assert_eq!(checks[0]["severity"], "info", "{checks}");
     stop_and_read_the_record(&mut c, "shock", &checks).await;
+}
+
+/// A pulse the station cannot play, 20 g for 11 ms on the simulator: the review says the volts it
+/// needs and that the run will stop, and the run that goes on is still aborted before a pulse, at
+/// the same volts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_classical_shock_over_the_drive_abort_is_said_before_it_is_fired() {
+    let mut o = options(
+        FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+            "not installed on this test host".into(),
+        ))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.shock_engine = None;
+    o.mimo_driver = None;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let config = json!({
+        "title": "Shock Over the Abort",
+        "pulse": {"shape": "half_sine", "amplitude_g": 20, "duration_ms": 11},
+        "acquisition": {"fs_hz": 20480},
+        "schedule": {"mode": "auto", "levels_db": [-12, 0], "pulses": [1, 1],
+                     "advance": "on_pass", "max_pulses_per_level": 5},
+        "spacing": {"cooling_s": 0.05, "settling_s": 0, "compute_s": 0},
+        "identification": {"duration_s": 2, "nfft": 4096, "review": true},
+        "limits": {"drive_vpk_ceiling": 9, "drive_vpk_abort": 10}
+    });
+    c.ok("shock.configure", json!({ "config": config })).await;
+    c.ok("shock.start", json!({})).await;
+    let review = module_state(&mut c, "shock", "review").await;
+    let check = review["feasibility"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["code"] == "drive_headroom")
+        .unwrap_or_else(|| panic!("no drive_headroom at the review: {review}"))
+        .clone();
+    assert_eq!(check["severity"], "warning", "{check}");
+    let words = check["message"].as_str().unwrap();
+    assert!(words.contains("over the drive abort of 10 V"), "{words}");
+    assert!(words.contains("before its first pulse"), "{words}");
+    let predicted = check["values"]["predicted"].as_f64().unwrap();
+    assert!(predicted > 30.0, "{check}");
+    c.ok("shock.proceed", json!({})).await;
+    let end = module_state(&mut c, "shock", "finished").await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    let said = end["end"]["message"].as_str().unwrap();
+    let volts: f64 = said
+        .split_whitespace()
+        .find_map(|w| w.parse().ok())
+        .unwrap_or_else(|| panic!("no volts in: {said}"));
+    assert!((volts / predicted - 1.0).abs() < 0.01, "{said} / {check}");
 }
 
 /// An identification band that starts above most of the pulse's energy: the run
@@ -409,7 +468,11 @@ async fn an_srs_review_hold_reports_the_band_coverage() {
     let review = module_state(&mut c, "srs", "review").await;
     schema.assert_valid(&review, Some("srsState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["band_coverage"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["band_coverage", "drive_headroom"],
+        "{review}"
+    );
     // Third-octave centres from 100 Hz end at 2015.9 Hz, past the band's 2000 Hz
     // edge but on lines the identification measured: every band is covered.
     assert_eq!(checks[0]["values"]["bands"], 14, "{checks}");

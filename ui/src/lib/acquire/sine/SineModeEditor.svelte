@@ -53,7 +53,7 @@
 			<p class="aq-notice aq-small" data-testid="sine-rstd">This setup came with a resonance search, track and dwell, which this screen does not edit. It is sent as it came; choose a sweep, a dwell or a step to set the test here instead.</p>
 		{:else if t.kind === 'dwell'}
 			<div class="aq-fields spaced">
-				<NumberField id="nm-df" label="Frequency" unit="Hz" step={10} min={0} bind:value={t.dwell.freq_hz} errors={errs('test.freq_hz')} disabled={locked} testid="sine-dwell-hz" />
+				<NumberField id="nm-df" label="Frequency" unit="Hz" step={10} min={0} bind:value={t.dwell.freq_hz} errors={errs('test.freq_hz')} warnings={W['test.band_hz.0'] ?? []} disabled={locked} testid="sine-dwell-hz" />
 				<div class="sel">
 					<span class="lbl" id="nm-dby-l">For</span>
 					<div class="aq-seg sm" role="radiogroup" aria-labelledby="nm-dby-l">
@@ -69,7 +69,7 @@
 			</div>
 		{:else}
 			<div class="aq-fields spaced">
-				<NumberField id="nm-lo" label="From" unit="Hz" step={10} min={0} value={t.band_hz[0]} onchange={(v) => (t.band_hz[0] = v ?? NaN)} errors={errs('test.band_hz.0')} disabled={locked} testid="sine-band-lo" />
+				<NumberField id="nm-lo" label="From" unit="Hz" step={10} min={0} value={t.band_hz[0]} onchange={(v) => (t.band_hz[0] = v ?? NaN)} errors={errs('test.band_hz.0')} warnings={W['test.band_hz.0'] ?? []} disabled={locked} testid="sine-band-lo" />
 				<NumberField id="nm-hi" label="To" unit="Hz" step={100} min={0} value={t.band_hz[1]} onchange={(v) => (t.band_hz[1] = v ?? NaN)} errors={errs('test.band_hz.1')} disabled={locked} testid="sine-band-hi" help={toHelp} />
 			</div>
 			{#if t.kind === 'sweep'}

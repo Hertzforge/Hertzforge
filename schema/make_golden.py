@@ -2609,9 +2609,16 @@ def _sine_control_view(a: _Arr) -> dict:
                       a.series('Abort low', 'abort', SINE_F, SINE_ABORT_LO)], 'frequency')
 
 
+def _on_sine_band(view: dict) -> dict:
+    """A curve that grows as the sweep goes opens on the whole of the test's band."""
+    view['x_home'] = [int(SINE_F[0]), int(SINE_F[-1])]
+    return view
+
+
 def _sine_drive_view(a: _Arr) -> dict:
-    return _spectrum('Drive', _FREQ, _axis('Drive', 'V', 'log'),
-                     [a.series('Drive', 'drive', SINE_VISITED, SINE_DRIVE)], 'frequency')
+    return _on_sine_band(_spectrum(
+        'Drive', _FREQ, _axis('Drive', 'V', 'log'),
+        [a.series('Drive', 'drive', SINE_VISITED, SINE_DRIVE)], 'frequency'))
 
 
 SINE_RUN_READING = {'view': 'reading', 'title': 'Run', 'rows': [
@@ -2665,7 +2672,8 @@ def _sine_channel_view(a: _Arr, index: int, name: str, y_axis: dict, x: list, y:
     series = [a.series(f'Channel {index}', 'measured', x, y)]
     if limit is not None:
         series.append(a.series('Limit', 'limit', SINE_F, limit))
-    return _spectrum(f'Channel {index}: {name}', _FREQ, y_axis, series, 'frequency')
+    return _on_sine_band(
+        _spectrum(f'Channel {index}: {name}', _FREQ, y_axis, series, 'frequency'))
 
 
 def _sine_identification_views(a: _Arr) -> list:
@@ -2695,8 +2703,9 @@ def _sine_data_build() -> tuple[dict, dict]:
             _sine_channel_view(a, 1, 'Control', phase_y, SINE_VISITED, SINE_PHASE_1),
             _sine_channel_view(a, 3, 'Fixture', phase_y, SINE_VISITED, SINE_PHASE_3)]},
         {'id': 'thd', 'quantity': 'thd', 'channels': None, 'views': [
-            _spectrum('Distortion', _FREQ, _axis('THD', '%', 'linear'),
-                      [a.series('THD', 'measured', SINE_VISITED, SINE_THD)], 'frequency')]},
+            _on_sine_band(_spectrum(
+                'Distortion', _FREQ, _axis('THD', '%', 'linear'),
+                [a.series('THD', 'measured', SINE_VISITED, SINE_THD)], 'frequency'))]},
         {'id': 't1', 'quantity': 'time', 'channels': [1], 'views': [
             {'view': 'spectrum', 'title': 'Channel 1: Control', 'x': _TIME,
              'y': _axis('Amplitude', 'g', 'linear'),

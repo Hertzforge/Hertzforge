@@ -7,7 +7,7 @@
 	 */
 	import { counted } from '$lib/viz/format';
 	import CellText from '$lib/viz/CellText.svelte';
-	import { notFilledOf, notFilledWords, notesOf, noteWords, putsOf, stoppedParts, typedForm, typedHelp, type SeedAnswer } from './seed';
+	import { notFilledOf, notFilledWords, notesOf, numbersOf, noteWords, putsOf, stoppedParts, typedForm, typedHelp, type SeedAnswer } from './seed';
 	import type { PendingSeed, PendingTable, SeedOptions } from './setupFiles.svelte';
 	import { shortList } from './settingWords';
 	import { seededWords } from './setupFile';
@@ -34,6 +34,8 @@
 	const vetting = $derived(seed?.vetting ?? null);
 	const notes = $derived(seed ? notesOf(seed.answer) : []);
 	const unfilled = $derived(seed && vetting ? notFilledOf(seed.answer, vetting.time) : []);
+	/** How many numbers are still to type: a pair in one box is two of them. */
+	const toType = $derived(seed ? seed.answer.protective.filter((n) => untyped.includes(n.path)).reduce((k, n) => k + Math.max(1, numbersOf(n.value)?.length ?? 1), 0) : 0);
 	const kept = $derived(vetting ? vetting.added.length + vetting.left.length + vetting.never.length : 0);
 	/** The table's lines before the rest are folded: a row for each channel is a long read. */
 	const FIRST = 8;
@@ -176,7 +178,7 @@
 		<div class="actions">
 			<button class="btn primary" data-testid="setup-seed-take" aria-disabled={untyped.length > 0 || busy} title={untyped.length ? 'Type each protective number first' : 'Put the seed into the draft'} onclick={ontake}>Take Into the Draft</button>
 			<button class="btn" data-testid="setup-seed-cancel" onclick={oncancel}>Cancel</button>
-			{#if untyped.length}<span class="aq-small">{counted(untyped.length, 'protective number')} to type first</span>{/if}
+			{#if untyped.length}<span class="aq-small">{counted(toType, 'protective number')} to type first</span>{/if}
 		</div>
 	</div>
 {/if}

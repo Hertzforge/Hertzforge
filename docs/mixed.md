@@ -107,7 +107,12 @@ Each part is a row of its table: up to 12 tones and up to 12 narrowbands. A row 
   judged against tolerances widened to that scatter, and its row says so.
 - **On at and off at,** in parts time: when the part ramps in and out. Parts time is 0 when the floor
   has equalized, counts on the station's clock, and stops on a hold. With the automatic ladder, a part
-  whose window opens at or after the schedule's end never plays, and the setup warns of it.
+  whose window opens at or after the schedule's end never plays, and the setup warns of it. The levels
+  before full count too: a run whose tones and narrowbands have all ended is over, so parts that end
+  by a number of seconds shorter than those levels take the run to its end before full level. The
+  setup warns of it, saying how long full level would last, and a run that ends so says it did.
+  A setup made from a specification has no end on its tones: they play to the end of the test, and
+  the time at full level is the specification's.
 
 The service checks every part's motion against the floor's band and keeps two tones at least two
 tracking widths apart through the whole of both motions (two tones that follow one leader are
