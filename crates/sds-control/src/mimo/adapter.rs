@@ -311,9 +311,12 @@ pub fn file_reference_on_frame(
         return Err(format!(
             "the reference file has {} lines of {} Hz and the setup's grid has {lines} lines of \
              {df} Hz; build the reference on the setup's grid (sample rate {fs_hz} Hz, {n_pts} \
-             points)",
+             points), or set the setup's grid to the reference's: its sample rate over its \
+             points must be {} Hz, with at least {} points",
             r.lines(),
             r.df_hz,
+            r.df_hz,
+            2 * r.lines().saturating_sub(1),
         ));
     }
     if r.n() != controlled {
@@ -5037,6 +5040,8 @@ mod tests {
             e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 2 Hz"),
             "{e}"
         );
+        // Both ways to make them agree, the setup's grid as well as the file.
+        assert!(e.contains("1 Hz, with at least 3200 points"), "{e}");
         // The grid's spacing, with lines past the top of the grid: 1 Hz lines to 1600 Hz
         // for a run whose grid ends at 1024 Hz.
         let e = file_reference_on_frame(r.clone(), 2048.0, 2048, 24).unwrap_err();
