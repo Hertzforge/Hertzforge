@@ -86,6 +86,7 @@ VOIDS = {
     'interface_not_rigid': 'record measured bands by_band',
     'axis_tests_not_predicted': 'record bands',
     'cross_axis_of_test': 'record measured limit bands axis state',
+    'expansion_not_allowed_for': 'record measured limit bands allowance',
     'routes_disagree': 'record channel measured limit bands routes',
     'time_order': 'record error',
     'missing': 'record channel measured times',
@@ -293,6 +294,9 @@ STEPS = {
     ),
     'test_specify_what_the_records_are': (
         'test_levels_written_at_a_dof_the_records_are_not_of_are_a_finding[1X+-True]',
+    ),
+    'test_specify_allowance': (
+        'test_an_error_nobody_allowed_for_is_said_once_with_its_numbers',
     ),
     'test_specify_agents': (
         'test_a_revision_outside_its_policy_fails',

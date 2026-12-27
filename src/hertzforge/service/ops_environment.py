@@ -1374,6 +1374,9 @@ STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls'
                                     Offered('project.preview_lab_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))
 
+# the allowance for the error of the map a component's records came through, of any kind of event
+STAGE_OPERATIONS['margin_duration'] += (Offered('project.add_expansion_allowance'),)
+
 # Add Step stays last wherever it is offered
 for _stage, _offers in STAGE_OPERATIONS.items():
     if _BY_HAND in _offers:

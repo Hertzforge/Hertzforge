@@ -10686,6 +10686,19 @@
         "min_level": 1
       },
       {
+        "id": "project.add_expansion_allowance",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "tones",
+          "allowance",
+          "basis",
+          "keep",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.set_test_duration",
         "workspace": "specify",
         "params": [
@@ -13639,6 +13652,9 @@
               ]
             },
             {
+              "id": "project.add_expansion_allowance"
+            },
+            {
               "id": "project.add_derivation_step"
             }
           ]
@@ -15924,6 +15940,58 @@
               "step": 1
             }
           ]
+        },
+        {
+          "id": "project.add_expansion_allowance",
+          "title": "Add Expansion Allowance",
+          "summary": "An allowance in dB for the error of the map a component's records came through, for every band or by band, with its basis, as a level of its own between the profile and the margin. The form shows what was measured of that error by band: the check against a lab test, the gauges left out in turn, the share of the field the map carries, and how much it raises an error at the gauges. No amount is suggested. A matrix keeps its coherence and phase, a time history is raised in amplitude, and its shock response with it, and tones keep their phases.",
+          "params": [
+            {
+              "name": "specification",
+              "label": "Specification, mapped time history or tones",
+              "type": "enum",
+              "options_from": "objects:specification|time_history|sine_sweep_specification"
+            },
+            {
+              "name": "tones",
+              "label": "Its sines, for a floor with tones (blank: its own)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:sine_sweep_specification"
+            },
+            {
+              "name": "allowance",
+              "label": "Allowance in dB: one number, or a band in Hz to a line (\"20-100: 3\")",
+              "type": "string",
+              "default": "",
+              "reads": "bands are in Hz and amounts in dB",
+              "required_when": "the allowance is added",
+              "multiline": true
+            },
+            {
+              "name": "basis",
+              "label": "Basis of the allowance",
+              "type": "string",
+              "default": "",
+              "required_when": "the allowance is added",
+              "multiline": true
+            },
+            {
+              "name": "keep",
+              "label": "Keep",
+              "type": "boolean",
+              "default": false
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
         },
         {
           "id": "project.set_test_duration",

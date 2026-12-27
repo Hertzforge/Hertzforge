@@ -143,6 +143,7 @@ ACTIONS: dict[str, str] = {
     # a map to a component (`core.component_map`)
     'map_by_another_route': 'Make the map again with another route in that band.',
     'check_with_another_run': 'Check the map with a run it was neither made from nor chosen by.',
+    'allow_for_error': 'Add an allowance for the error of the map, as a level of its own.',
 }
 
 #: the parameter of the step to do again that an action is about, where it is one alone
@@ -209,6 +210,7 @@ SEVERITY_OF: dict[str, str] = {
     'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
     'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
     'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
+    'expansion_not_allowed_for': 'look',
     # a map applied to a waveform
     'history_stops_below_band': 'look', 'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
     'lines_outside_mapped_band': 'note', 'tone_off_the_axes': 'look', 'tone_not_mapped': 'look',
@@ -500,6 +502,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                           ('add_gauges', 'map_by_another_route'), False),
     'field_share': ('Share of the field the map carries', 'keep', (), False),
     'field_share_not_judged': ('Share of the field is not judged', 'keep', ('add_gauges',), False),
+    # the error of a map beside the allowance made for it (`core.expansion_allowance`)
+    'expansion_not_allowed_for': ('Expansion error not allowed for', 'keep',
+                                  ('allow_for_error', 'map_by_another_route'), False),
     # a map applied to a time history (`core.map_history`), with its `details['sheet']`
     'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
                                  ('map_by_another_route',), False),

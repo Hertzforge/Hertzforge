@@ -439,6 +439,8 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
     'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
     'map_tones': ('gauge tones', {'source': 'Hums', 'map': 'Map', **RECORD}),
+    'add_expansion_allowance': ('random', {'specification': '{spec}', 'allowance': '3',
+                                           'basis': 'As the last test', 'keep': True, **RECORD}),
     'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
     'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
     'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),

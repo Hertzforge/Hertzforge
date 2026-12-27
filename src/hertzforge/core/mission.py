@@ -2279,10 +2279,11 @@ def _runs(left: np.ndarray, right: np.ndarray, over: np.ndarray
 
 def ladder(environment: Psd, profile: Psd | None = None,
            margined: Psd | None = None, shortened: Psd | None = None,
-           record: int = 0) -> list[dict[str, Any]]:
+           record: int = 0, allowed: Psd | None = None) -> list[dict[str, Any]]:
     """The levels a specification was built through, in order: the
-    environment's limit, the shaped profile, after margin, after
-    duration.
+    environment's limit, the shaped profile, after the allowance for the
+    error of a map to a component (`allowed`,
+    `core.expansion_allowance`), after margin, after duration.
 
     One dict per step given: 'step', 'rms' (m/s^2) and 'grms' over the
     step's whole band, 'low' and 'high' of that band in Hz, 'step_db' the
@@ -2292,7 +2293,7 @@ def ladder(environment: Psd, profile: Psd | None = None,
     that holds several; the steps here write one record each.
     """
     steps = (('environment limit', environment), ('shaped profile', profile),
-             ('after margin', margined), ('after duration', shortened))
+             ('after expansion allowance', allowed), ('after margin', margined), ('after duration', shortened))
     rows: list[dict[str, Any]] = []
     for name, asd in steps:
         if asd is None:

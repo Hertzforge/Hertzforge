@@ -184,6 +184,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.shape_profile': 'specification',
 	'project.workmanship_floor': 'specification',
 	'project.add_margin': 'ratio',
+	'project.add_expansion_allowance': 'ratio',
 	'project.detach_run_log': 'unlink',
 	'project.detect_averaging': 'automatic',
 	'project.detect_shocks': 'shocks',

@@ -9,6 +9,7 @@ import functools
 from hertzforge.service import (
     ops_environment,
     ops_specify,
+    ops_specify_allowance,
     ops_specify_check,
     ops_specify_component,
     ops_specify_derive_component,
@@ -43,7 +44,7 @@ from . import test_specify_tones as tone_tests
 
 #: the modules whose operations these are
 #: the modules whose requests are `specify_states`'
-RECORDED = (ops_environment, ops_specify_check, ops_specify_component,
+RECORDED = (ops_environment, ops_specify_allowance, ops_specify_check, ops_specify_component,
             ops_specify_derive_component, ops_specify_flow, ops_specify_issue,
             ops_specify_map, ops_specify_map_check, ops_specify_mimo, ops_specify_names,
             ops_specify_redo, ops_specify_response_limits, ops_specify_map_tones, ops_specify_single_axis,

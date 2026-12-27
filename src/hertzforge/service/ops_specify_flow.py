@@ -77,8 +77,9 @@ PERSONS: dict[tuple[str, str], tuple[str, ...]] = {
     ('shock', 'shape'): ('project.shape_shock',),
     ('shock', 'margin_duration'): ('project.margin_shock',),
 }
-#: steps that make something to read beside the derivation, and take it no further
-BESIDE = frozenset({'project.life_damage'})
+#: steps that make something to read beside the derivation, and take it no further; and the allowance
+#: for a map's error, which is no margin and leaves a profile a profile
+BESIDE = frozenset({'project.life_damage', 'project.add_expansion_allowance'})
 APPLY = 'project.apply_finding_action'
 #: how the finding of an agent's values begins: a person approves them on issuing
 APPROVAL = 'An agent chose'

@@ -603,6 +603,7 @@ Say what the test adds to the environment, and how long it runs.
 
 | Operation | What it does |
 |---|---|
+| Add Expansion Allowance | Decibels for the error of the map a component's records came through, with a basis, as a level of its own before the margin. It shows what was measured of that error first. See [An Allowance for the Map's Error](#an-allowance-for-the-maps-error) |
 | Add Margin | Decibels for the test's purpose, with a reason |
 | Scale Specification | Raises or lowers levels |
 | Set Test Duration | How long the test runs: the event's time in service, the time a document asks for each axis, with its clause, or your own. The levels do not change |
@@ -1605,6 +1606,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Share of the field the map carries | A note: a share of 0.9 or more, and what it does not show | Nothing |
 | Share of the field is not judged | A note: no more gauges than forces | More gauges |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
+| Expansion error not allowed for | A look: the measured error of the map is over what its check allows and no allowance was added, or the allowance is smaller. It says both numbers | An allowance with its basis, another route in that band, or use it as it is |
 
 ### A Component's Own Environment
 
@@ -1765,6 +1767,44 @@ An agent may run it, and the way is then recorded as the agent's choice. It leav
 
 Seeding a random test does not carry the control that matches the way, since the seed has no place for it.
 Set it in the test from the sentence in the step.
+
+### An Allowance for the Map's Error
+
+The level of a component's specification rises for three different reasons, and Specify keeps them as three
+separate steps: the factor of the statistic for the scatter between records, an allowance for the error of
+the map, and the margin for the purpose of the test. The error of a map is a bias of one structure and not
+scatter, so more records do not make it smaller, and the statistic does not hold it.
+
+Add Expansion Allowance, in Margin and Duration, opens on what is known of that error, by octave band:
+
+| Column | What It Is |
+|---|---|
+| Lab Check, Median and Worst | How far the map was from a lab test at its check points, from the checks the map holds |
+| Gauge Left Out, Worst | How far a modal band was from a gauge left out of the fit |
+| Share of the Field Carried | The least share of a record's gauge motion that the map's motions hold |
+| Gain on Gauge Error | How much an error at the gauges is raised at the component |
+
+None of them is the error at the component in service, which nothing measured. What two routes disagree by is
+read in Compare Routes, which holds nothing, so it is not in the table.
+
+**The amount is yours.** The form has none in it, none is suggested, and none is added by itself. Type one
+number for every band, or a band to a line (*20-100: 3*), and its basis in words. Without Keep the form shows
+the table and adds nothing. An agent may add one, and the amount and its basis are recorded as the agent's.
+
+| Level | What Is Raised |
+|---|---|
+| A matrix | Every term of a line by one factor, so its coherence and phase are as they were |
+| One spectrum | The line, with its limits. By band, two breakpoints at each step, drawn over 1 percent of the frequency, inside the band raised less (this project's own) |
+| A time history | The amplitude, so a shock response spectrum of it rises by the same decibels. By band, line by line with no delay |
+| Tones, and the sines of a floor | Each amplitude, by what its frequency is given. The phases are as they were |
+
+A shock specification or a sine profile made from raised histories or tones already has it, so it is not
+offered again there.
+
+The answer shows the ladder of levels: environment limit, shaped profile, after expansion allowance, after
+margin. The allowance is before the margin on purpose. On a level that already has a margin it is added all
+the same, and said. With no allowance and an error over what the check allows, the finding *Expansion error not
+allowed for* says so once, and it keeps saying so where the allowance is smaller than the error.
 
 ## Data Quality and Gaps
 

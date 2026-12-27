@@ -4340,6 +4340,13 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 (f'Start again from revision {last["revision"]}, or see that what it '
                  'changed is here'), True, kind='revision_since',
                 facts=[last['revision'], record.supersedes['revision'], last['record_sha256']])
+    from .expansion_allowance import of_record
+
+    error = of_record(objects, record)
+    if error is not None:
+        out.append(OpenFinding(
+            'margin_duration', error.name, 'Add an allowance for the error of the map, or make the map '
+            'again with another route', True, error.severity, effect=error.effect, kind=error.kind))
     out = _told_apart(out)
     out = [each for each in out if not (each.accepts and any(
         accepts(held, each.finding, each.of) for held in record.acceptances))]

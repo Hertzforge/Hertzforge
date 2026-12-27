@@ -81,7 +81,7 @@ _ELSEWHERE = frozenset((
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
     'sum_excess', 'left_out_check', 'share_of_the_field', 'against_the_lab_test',
     'waveform_mapped_hz', 'against_the_mapped_matrix', 'mapped_tones', 'tone_width_percent',
-    'strongest_tones', 'peaks_over_s'))
+    'strongest_tones', 'expansion_allowance', 'expansion_errors', 'expansion_maps', 'peaks_over_s'))
 #: of an event a step counted, what its note does not say
 _OF_EVENT = ('kurtosis', 'kurtosis_from')
 #: the readings of a row that are in the unit the row says

@@ -51,6 +51,10 @@ REQUESTS = [
     ('octave_bands', {'spectrum': 'Run 1', 'per_octave': 3, 'keep': True}, 'whole'),
     ('mixed_specification', {'floor': NAME}, 'a floor alone'),
     ('margin_on_tones', {'floor': NAME, 'margin_db': 3.0}, 'nothing to raise'),
+    ('add_expansion_allowance', {'specification': NAME, 'allowance': '3', 'basis': 'x', 'keep': True},
+     'phase'),
+    ('add_expansion_allowance', {'specification': NAME, 'allowance': '20-60: 3; 60-100: 6', 'basis': 'x',
+                                 'keep': True}, 'whole'),
 ]
 #: operations that take a density and give no density of it: they read it, name it or judge it, or
 #: make a matrix of their own (`test_specify_mimo`), or run the ones tried here in a chain

@@ -54,6 +54,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.derive_for_component',
          # one environment an axis, after what a single axis leaves out
          'project.derive_single_axis',
+         # an allowance for a map's error, after the error that was measured
+         'project.add_expansion_allowance',
          # mission and damage
          'project.life_damage', 'project.damage_test', 'project.compress_test',
          'project.damage_test_margin',

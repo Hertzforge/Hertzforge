@@ -430,6 +430,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.make_component_map': PLAN,
     'project.map_to_component': PLAN,
     'project.map_tones': PLAN,
+    # as a margin is: the amount and its basis are recorded as the agent's
+    'project.add_expansion_allowance': PLAN,
     # what a person did there it leaves, and it brings no later step up to date for an agent
     'project.derive_for_component': PLAN,
     # the way an axis is taken is recorded as the agent's, and one a person chose stays

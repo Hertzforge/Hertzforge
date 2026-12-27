@@ -109,6 +109,7 @@ def project_of(kind, fill, gap=GAP, values=None):
 
 
 MADE = {'source': 'Run Screened', 'derivation': 'Record'}
+RAISED = {'specification': 'Run Screened', 'derivation': 'Record', 'basis': 'A rule', 'keep': True}
 SHOCKS = {'source': 'Run Screened', 'low': 5.0, 'high': 200.0, 'per_octave': '6'}
 #: {operation: [(kind of record, what it is asked)]}
 ASKED = {
@@ -135,6 +136,8 @@ ASKED = {
     'map_to_component': [('random', dict(MADE, map='Map')), ('shock', dict(MADE, map='Map'))],
     'take_axis': [('random', dict(MADE, component='Box', axis='Z')),
                   ('shock', dict(MADE, component='Box', axis='Z', history_way='point', point='Node 1'))],
+    'add_expansion_allowance': [('random', dict(RAISED, allowance='3')),
+                                ('shock', dict(RAISED, allowance='20-200: 3'))],
     'replication_reference': [('random', MADE), ('random', dict(MADE, trim='1 to 20')),
                               ('random', dict(MADE, trim='20 to 30'))],
 }

@@ -264,7 +264,7 @@ WHOLE = {
         'project.shape_profile', 'project.workmanship_floor', 'project.add_margin',
         'project.shape_shock', 'project.margin_shock', 'project.shape_sine',
         'project.margin_sine', 'project.notch_sine', 'project.sweep_sine', 'project.mixed_specification',
-        'project.margin_on_tones'),
+        'project.margin_on_tones', 'project.add_expansion_allowance'),
         'a limit or a specification is shaped and given its margin whole, so every channel has '
         'the same treatment'),
     **dict.fromkeys((

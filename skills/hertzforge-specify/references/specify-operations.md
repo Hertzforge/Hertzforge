@@ -119,6 +119,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.damage_test` (level 1; for random, random_and_tones)
 - `project.compress_test` (level 1; for random, random_and_tones)
 - `project.damage_test_margin` (level 1; for random, random_and_tones)
+- `project.add_expansion_allowance` (level 1)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 7, Check and issue (`check_issue`)
@@ -240,6 +241,21 @@ Add Source. Name an object as a source of an event. Whether it is simulated or m
 - `unit` (string; default `""`): Unit it was measured on, an article or vehicle (blank: not known).
 - `origin` (one of `''`, `measured`, `simulated`; default `""`): Origin, where the source does not say.
 - `data_unit` (string; default `""`): Unit of its values. Units: a unit, such as g or g^2/Hz; "not stated" if nobody knows it.
+
+### `project.add_expansion_allowance`
+
+Add Expansion Allowance. An allowance in dB for the error of the map a component's records came through, for every band or by band, with its basis, as a level of its own between the profile and the margin. The form shows what was measured of that error by band: the check against a lab test, the gauges left out in turn, the share of the field the map carries, and how much it raises an error at the gauges. No amount is suggested. A matrix keeps its coherence and phase, a time history is raised in amplitude, and its shock response with it, and tones keep their phases.
+
+- `specification` (the name of an object: `specification` or `time_history` or `sine_sweep_specification`; required): Specification, mapped time history or tones.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Its sines, for a floor with tones (blank: its own).
+- `allowance` (string; default `""`): Allowance in dB: one number, or a band in Hz to a line ("20-100: 3"). Units: bands are in Hz and amounts in dB.
+- `basis` (string; default `""`): Basis of the allowance.
+- `keep` (boolean; default `false`): Keep.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
 ### `project.add_margin`
 
