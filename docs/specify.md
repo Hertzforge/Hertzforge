@@ -1708,7 +1708,7 @@ notches, the bands of coherence and phase, and how far a level may move. None is
 published source.
 
 - An agent tailors only a specification that a test series a person signed holds, in whatever project it is, and only
-  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set.
+  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set, in the specification or in a copy.
 - A policy whose signature does not stand, such as one signed under an earlier format, holds nothing. An agent's
   tailoring under it is refused, at every level. A person's is allowed: nothing is judged by the policy, and each step
   says that it was tailored with no standing policy.
@@ -1735,6 +1735,7 @@ published source.
 | Tailored outside the policy | Do the step again inside the policy, or a person accepts it. It blocks |
 | Over a station limit | Another station, or a lower level. A look |
 | Response over its limit | A look. No notch is made away from a resonance |
+| A person's notch, or a person's limit, is not in or not held by the specification | Issue what holds it, or make the specification again from that. It blocks after an agent's act, until a person accepts it; it is a look where a person did it |
 
 ### Imports
 

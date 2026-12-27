@@ -4,6 +4,8 @@
 
 Each runs through `op.run` with `{"op":"<id>","params":{...}}`. A param with a default, or that says so, may be left out. A param that takes the name of an object takes the name of one in the open project, of the kind given. Run the operations at the level shown or above. Never call one marked a person's alone.
 
+Every operation is refused to an agent (`person_only`) where it would raise a level inside a notch a person set, or take a gauge over a limit a person set, in the specification or in a copy of it, and where it raises a level while that limit cannot be checked. A specification that does not hold them has the finding `person_set_undone`, which only a person accepts.
+
 Type every physical quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare number of acceleration, velocity, length, force or mass is read in the project's display unit, not in SI: g, in/s, in, lbf and lb unless `units.system` has set another system, and `project.derivation_status` says which in `units`. Each param says how it reads a bare number. Every answer ends with *Values as understood*: read it before you go on.
 
 Give `derivation` on every operation that has it: without it an agent is refused `needs_derivation`.
