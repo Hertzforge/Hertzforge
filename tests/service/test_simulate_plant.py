@@ -114,7 +114,7 @@ def test_with_the_runs_sample_rate_the_preview_is_what_the_simulator_plays(proje
     assert rows['Delay'][0] == 6.0 and 'Note' not in rows
     # the preview runs past the fitted band, and says the plant is not held there
     assert rows['Filter'][1] == 'warn'
-    assert rows['Filter'][0] == ('fitted to 950 Hz; above it the plant is not held to these '
+    assert rows['Filter'][0] == ('fitted to 950 Hz; above it the structure is not held to these '
                                  'FRFs')
     plain, _table, _reading = run(project, sample_rate=2048.0)
     plant = project.simulation_plant('Modes', 'Channels', force_per_volt=100.0,
