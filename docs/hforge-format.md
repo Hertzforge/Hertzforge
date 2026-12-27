@@ -738,6 +738,15 @@ matrix the map read, the map, the route that reached each band, and the
 `weight`, `uncertainty_db` and `unit` the system's event gave the record
 when it was taken. All three are absent from any other environment.
 
+An environment of one axis of a component's interface rests on the
+component's environment in the same way, and its `rests_on` also has
+`axis`: `{"axis", "way", "cross_axis", "chosen"}`. `axis` is `X`, `Y` or
+`Z`; `way` is `reference_point`, `envelope`, `average` or `zone`;
+`cross_axis` is `limited` or `free`; and `chosen` says who chose the last
+two. The `original` and `mapped` of its events and sources name the
+component's event and sources, and `mapped` also has `of`, the system's
+source that record was mapped from, where there is one.
+
 An object's SHA-256, here and in `derivation/`, is that of everything
 saving it writes, in a fixed order, its name left out: the digest a test
 setup's `origin` keeps.

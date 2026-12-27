@@ -390,6 +390,7 @@ Take one limit from several records.
 | Life Damage and Response | The fatigue damage and extreme response of each event and of the whole life |
 | Derive Reference Matrix | A reference for several shakers by a published outline |
 | Rebuild Matrix at a Limit (This Project's Own Proposal) | A statistical limit of the levels with the averaged coherence and phase put back |
+| Derive Single-Axis Specifications | From a component's environment, one environment for each of X, Y and Z with a spectrum of every record along that axis, ready for Combine Sources. It shows first what testing one axis at a time leaves out. See [One Axis at a Time](#one-axis-at-a-time) |
 | Response Limits | A ceiling at a point whose response a test must not pass, or a level it is only watched against, from the records at that point. No test module reads them. See [A Component's Own Environment](#a-components-own-environment) |
 | Reference from Levels | A matrix where only levels are known, with no cross terms, those of independent drives, those of the least drive power that gives the levels, those of the buzz test, or one coherence and phase entered |
 
@@ -1521,6 +1522,7 @@ environment has:
 | Written At | How |
 |---|---|
 | The interface's motions | Reference in Table Coordinates, each motion specified, limited or free. A map that gives the interface's motions is taken as it is, rotations with them, about the map's own reference point: leave the geometry and the reference point blank. Three motions or one can be given, and the others are free. A map that gives interface points goes through the rigid fit, which says how much of their motion is rigid |
+| One axis at a time | Derive Single-Axis Specifications, then the Random stages on each axis. See [One Axis at a Time](#one-axis-at-a-time) |
 | Points on the component, as controls | Derive Reference Matrix, or Rebuild Matrix at a Limit, on the records at the response points |
 | Points whose response is held or watched | Response Limits. A ceiling and a watched level are the same limit of the records, held differently |
 
@@ -1533,7 +1535,74 @@ is reported after the run: name the object as the profile of a limit channel in 
 requirement.
 
 What is open on a record in the system's derivation shows in the component's as it does in any derivation
-that reads another's product.
+that reads another's product. Two things do not come up with it. That a step there is out of date is told of
+what was mapped from it. An uncertainty or a weight no step applied goes with the source, and is asked for
+where it is spent.
+
+### One Axis at a Time
+
+Derive Single-Axis Specifications, in Combine, takes a component's environment and makes a test along X, Y
+or Z of the interface from its mapped records. Each axis gets **an environment of its own**, named for it
+(*Box in Life along X*), that rests on the component's. Its events have the durations and counts of the
+component's events, and each record is one spectrum there. The Random stages then work on it as on any field
+spectrum: Combine Sources, Shape Profile, Add Margin, Set Test Duration and the response check. The answer
+names the axes that go together. Without Make Them it shows everything below and changes nothing.
+
+**The way an axis is taken.** The interface moves in six ways, and a single-axis test has one line. There is
+no single right way to go from one to the other, so it is a choice:
+
+| Way | Keeps | Gives Up | Control That Matches | In the Simulated Study |
+|---|---|---|---|---|
+| Translation of the reference point | The motion of the interface as a whole | What the rotations do at the points | One point, at the reference point | Under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family |
+| Envelope over the interface points (the default) | The highest point at every frequency | That no one point has every peak | Maximum of the interface points | Came nearest on the box family, and over-tested by about 6.5 dB on the frame family |
+| Average over the interface points | The mean power of the points | The points that move more than it | Average of the interface points | Came nearer than the envelope on the frame family, as the reference point did |
+| Statistical limit over the interface points as one zone | The scatter from point to point | Which point was which | Average of the interface points | Not tried |
+| Matched to the component's response | The response the component had in service | The motion of the interface itself | The interface, with the response watched | Over-tested by about 11 dB on the frame family, and was not tried on the box family |
+
+The study is simulated: random only, on two families of 24 simulated structures. It does not single out a
+way. The envelope is a default and not a finding, and is recorded as one unless somebody chooses. The last
+way is not available here: it needs the component on its test fixture, measured or modeled, from the motion
+of the base along each axis to the component's response points.
+
+The zone gives every interface point's spectrum of a record at once, and Combine Sources takes the limit over
+points and records together with the statistics it has. The points of one record are not independent of each
+other, so the count of records says more than the data does.
+
+**What an axis rests on.** The translation along it, and the two rotations whose arms reach the interface
+points in that direction. The preview lists them for each record with whether the record holds them. From a
+record of the six motions, the motion of the points is computed as that of one rigid body, and that is said.
+From a record of interface points, the reference point comes from the rigid fit. An axis that cannot be given
+is listed with why, and the others go ahead.
+
+**What one axis at a time leaves out.** These are descriptions by octave band. None of them is a test, and
+none has a pass:
+
+| Line | What It Says |
+|---|---|
+| Rotations | The share of the interface points' power that the three rotations carry: what they do alone, over that and what the translations do alone |
+| Axes run apart | The largest coherence between two of the translations, and how far the motion along its strongest direction is above the largest single-axis level. For equal and fully coherent motion in three axes that is 10 log10(3) = 4.8 dB |
+| Not rigid | The share of the interface's motion no rigid motion holds. Not known where the record is six motions, where the points have no more channels than rigid motions, and in a band a rigid-body map reached |
+| Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed: a project holds no functions of a component on its fixture |
+
+Each is a note in the step, with a sentence for the specification sheet. With them goes what is known before
+any data is looked at: in simulation, on the same two families, running the axes one at a time lost about
+1.6 dB of the component's stress in both, and dropping the rotations lost about 1.0 dB on the box family and
+1.7 dB on the frame family.
+
+**Motion along the other axes.** The step holds each other axis as limited at its mapped level, or free, as
+you choose. The rotations are free. The mapped level is shown beside the published bound for a single-axis
+random test: under 50 percent of the density along the tested axis below 500 Hz, and under 100 percent above
+(MIL-STD-810H, Table 514.8-II). It is a reference, not a rule.
+
+**Run again** after the component's environment changed, it takes the changed records again in their places,
+adds new ones and runs the later steps again. It leaves what a person did, as Derive for a Component does,
+and says so. The way stays as it was where nobody asks for another. What is behind an axis shows as *What the
+records are mapped from is not as it was*. Bring the component's environment up to date first, then its axes.
+
+An agent may run it, and the way is then recorded as the agent's choice. It leaves a way that a person chose.
+
+Seeding a random test does not carry the control that matches the way, since the seed has no place for it.
+Set it in the test from the sentence in the step.
 
 ## Data Quality and Gaps
 
