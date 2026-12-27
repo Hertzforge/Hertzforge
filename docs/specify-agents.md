@@ -158,10 +158,14 @@ name and what is new in it.
   and enters it.
 - An opinion an agent enters on a flash report is printed as the agent's, whatever name it types.
 - What a person is on record for writing in a report (an opinion or another part of a flash report, an
-  authorized name, a finding's fact, approval or status, an accepted chronology) an agent may not change
+  authorized name, any part of a finding, an accepted chronology) an agent may not change
   or take out, in any report. A list an agent sends has to hold a person's entries as they stand.
   An entry nobody is on record for is held the same way, since it may be a person's. An agent may not
-  delete a report that holds either, or that a person edited.
+  delete a report that holds either, or that a person edited, nor turn off a report feature that shows
+  one. It may write a cause where there is none, and change its own.
+- Text or a caption an agent writes with `report.operate` is said on the page to be the agent's, where
+  the report draws on a derivation. In section 9, more than that there were none is no approval: the
+  report is not issued until a person writes it.
 - On an issued report such an act is recorded in the project and the issued report stands as it was. The
   answer says so at once: the page changes, and is exported again, only through an amendment.
 - Taking an event or a source out of a service life is a line in the project's journal, with the

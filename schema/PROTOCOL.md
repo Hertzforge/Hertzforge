@@ -2233,7 +2233,9 @@ with `project.report_flash` is kept as the agent's, whatever name it gives. In a
 of an agent's that changes or takes out what a person is on record for writing, or sends a list
 without it, is refused with the reason `person_only`; so is one that changes or takes out what nobody
 is on record for, and one that deletes a report that holds either or that a person is on record for
-editing. The service records who did each: the
+editing, or that turns off a feature (`project.report_features`) an entry of either is shown under.
+Where a person turns one off, `project.report_check` says who did, and so does the page of a report
+that draws on a derivation, until it is on again. The service records who did each: the
 agent by its installed client's name and the level it worked at, or a person, and the time. No
 param says it. A request on the loopback listener is kept as a person's, and since any program on this
 computer may connect there, the words say only "at the station, not named". It is kept in the report, saved with the project, and written in the journal's line.
@@ -2244,7 +2246,11 @@ person's. The same is kept, and said on the page, for a finding removed, each pe
 the report (`project.report_identity`), an amendment (`project.amend_report`) and each part typed on a
 flash report (`project.report_flash`). An edit by `report.operate` is kept with the report and written
 in the journal as a comment, since no verb replays it; `project.report_check` says who last made each,
-a block by its number at the time, and the page does not.
+a block by its number at the time. Who last wrote a block's text or caption is kept with the block, and
+the page of a report that draws on a derivation says it of an agent's. Words of an agent's in section 9
+that say more than that there were none keep such a report from being issued until a person writes them.
+The check also says who last wrote each part of a finding; the page says it of the fact, the approval
+or disposition, and the status.
 
 A finding or the chronology of an issued report may still be accepted, discarded, changed or removed.
 The act is recorded in the project, and its answer has a reading "Issued report" that says so: the report

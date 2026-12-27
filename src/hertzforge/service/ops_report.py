@@ -26,7 +26,7 @@ from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.ranges import low_to_high
 from hertzforge.core.test_series import TestSeries
 from hertzforge.report.persons import behind as drawn_of
-from hertzforge.report.persons import drawn, unsettled
+from hertzforge.report.persons import drawn, under, unsettled
 
 from . import acting
 from . import views as v
@@ -123,8 +123,10 @@ def report_features(project: Any, params: dict[str, Any]) -> list[dict]:
     off with what it waits on. A feature switched on whose requirement
     is not met is refused, and nothing changes."""
     from hertzforge.report.features import FEATURES, enabled
+    from hertzforge.report.identity import record_off
 
     name = params['source']
+    holding = under(project[name])
     if params['preset'] != 'custom':
         chosen = refusing(project.report_features, name, preset=params['preset'])
     else:
@@ -133,6 +135,8 @@ def report_features(project: Any, params: dict[str, Any]) -> list[dict]:
         chosen = refusing(project.report_features, name,
                        enable=[key for key in FEATURES if key in wanted - held],
                        disable=[key for key in FEATURES if key in held - wanted])
+    record_off(project[name], {key: FEATURES[key].title for key in holding
+                               if key not in chosen.enabled}, acting.who())
     return [_features_reading(name, chosen.enabled, chosen.notes)]
 
 
@@ -249,7 +253,7 @@ def _who_did(entry: Mapping[str, Any]) -> list[str]:
     from hertzforge.core import findings as core
 
     missing = core.not_recorded(entry)
-    return core.who_did(entry) + ([f'Not recorded: {"; ".join(missing)}'] if missing else [])
+    return core.who_did(entry, every=True) + ([f'Not recorded: {"; ".join(missing)}'] if missing else [])
 
 
 def _on_record(project: Any, name: str) -> list[dict]:
@@ -272,6 +276,7 @@ def _on_record(project: Any, name: str) -> list[dict]:
     if flash.FEATURE in enabled(report):
         rows += [v.row('Flash report', line, None, 'info')
                  for line in (*flash.entered_by(report), flash.not_recorded(report)) if line]
+    rows += [v.row('Turned off', line, None, 'warn') for line in identity.turned_off(report)]
     rows += [v.row('Report editor', line, None, 'info') for line in identity.edits(report)]
     if rows and waits(report):
         rows.insert(0, v.row('Import', says(report), None, 'warn'))

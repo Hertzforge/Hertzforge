@@ -17,7 +17,8 @@ from typing import Any, NamedTuple
 
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.report import Report
-from hertzforge.report.persons import a_person_acted, behind, drawn, entries
+from hertzforge.report.features import FEATURES, enabled
+from hertzforge.report.persons import a_person_acted, behind, drawn, entries, under
 
 from . import acting
 from .protocol import refused
@@ -34,18 +35,19 @@ class Tie(NamedTuple):
 
 class Entered(NamedTuple):
     """A report a person did something in, by its object and its name, and what stands in it that
-    may be theirs (`entries`)."""
+    may be theirs (`entries`), and by the feature it is drawn under (`under`)."""
 
     report: Report
     name: str
     entries: dict[tuple[str, ...], str]
+    under: dict[str, list[str]]
 
 
 def before(project: Any) -> tuple[list[Tie], list[Entered]]:
     """What an agent's request has to leave; nothing for a person, or for a replay."""
     if project is None or acting.agent() is None or being_replayed() is not None:
         return [], []
-    entered = [Entered(report, name, theirs) for name, report in project.items()
+    entered = [Entered(report, name, theirs, under(report)) for name, report in project.items()
                if isinstance(report, Report)
                and ((theirs := entries(report)) or a_person_acted(report))]
     return _ties(project), entered
@@ -84,6 +86,13 @@ def kept(held: tuple[list[Tie], list[Entered]], project: Any) -> None:
                 f'change it or take it out is a person\'s act; agent "{acting.agent()}" may not. Leave it as it stands '
                 'and add your own beside it. Tell the person: what you would change and why, and '
                 'that they change it in the report', 'person_only')
+        if off := [key for key in each.under if key not in enabled(report)]:
+            what = '; '.join(f'{FEATURES[key].title} ({", ".join(each.under[key])})' for key in off)
+            raise refused(
+                f'{each.name} would no longer show {what}: a person entered this, or may have, and '
+                f'turning off the section that holds it is a person\'s act; agent "{acting.agent()}" '
+                'may not. Tell the person: why it is to be off, and that they turn it off with '
+                'Report Features', 'person_only')
     for tie in ties:
         report = _now(tie, project)
         if report is None:

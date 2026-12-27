@@ -297,6 +297,34 @@ def edits(report: Any) -> list[str]:
     return [acts.line(each['act'], each) for each in acts.checked(_identity(report).get('edits'))]
 
 
+#: where a report issued keeps whether it drew on a derivation
+OF_A_DERIVATION = 'of_a_derivation'
+
+#: where a report keeps who turned off a feature that held entries, each act by its key
+TURNED_OFF = 'turned_off'
+
+
+def record_off(report: Any, off: Mapping[str, str], by: Any) -> None:
+    """Keep that `by` turned off the features `off`, each {its key: its title}, and forget it
+    of each one that is on again."""
+    from .features import enabled
+
+    held = _identity(report)
+    kept = {key: act for key, act in {**held.get(TURNED_OFF, {}), **{
+        key: acts.act(f'{title} turned off', by, title) for key, title in off.items()}}.items()
+        if key not in enabled(report)}
+    held.pop(TURNED_OFF, None)
+    report.identity = {**held, TURNED_OFF: kept} if kept else held
+
+
+def turned_off(report: Any) -> list[str]:
+    """Who turned off each feature that held entries and is still off, a line each."""
+    from .features import enabled
+
+    return [acts.line(each['act'], each) for key, act in _identity(report).get(
+        TURNED_OFF, {}).items() if key not in enabled(report) for each in acts.checked([act])]
+
+
 def _name(held: Mapping[str, Any]) -> str:
     number = str(held.get('number', '')) or f'(number {NOT_ENTERED})'
     revision = str(held.get('revision', '')) or f'({NOT_ENTERED})'
@@ -743,16 +771,23 @@ def settled(held: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def mark_issued(report: Any, status: str) -> dict[str, Any]:
+def mark_issued(report: Any, status: str,
+                objects: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Set the status `issue_ready` returned: around rendering the issued
     page (the page says it is issued), and when the issue is recorded.
-    Returns the identity as it was, for `unmark`."""
+    With the project's `objects`, whether the report draws on a derivation is
+    kept with it, so the page says afterward what it was issued saying
+    (`persons.marks`). Returns the identity as it was, for `unmark`."""
     if status not in ('issued', 'amended'):
         raise ValueError(f'a report is issued as issued or amended, not '
                          f'{status!r}')
     before = _identity(report)
     held = dict(before)
     held['status'] = status
+    if objects is not None:
+        from .persons import marks
+
+        held[OF_A_DERIVATION] = marks(report, objects)
     report.identity = held
     return before
 
