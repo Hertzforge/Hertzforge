@@ -212,6 +212,43 @@ export function errorGradient(band: RowBand, theme: ThemeKind, span = 2 * Math.m
 	return `linear-gradient(to right, ${stops.join(', ')})`;
 }
 
+// ---- the ratio scale ------------------------------------------------------------------------
+
+/**
+ * A ratio in dB between two levels, in flat steps as wide as its tolerance: gray within it, then
+ * five steps of red above and of blue below, each darker than the one before, so a color reads as
+ * a range of dB. The gray is the lightest color on both themes, and lighter than the model's own.
+ */
+const RATIO_WITHIN: Rgb = [233, 233, 230];
+const RATIO_ABOVE: Rgb[] = [[239, 201, 185], [238, 162, 136], [222, 106, 78], [180, 61, 42], [125, 20, 16]];
+const RATIO_BELOW: Rgb[] = [[195, 215, 233], [147, 189, 229], [83, 145, 213], [41, 103, 174], [11, 60, 125]];
+/** The scale ends at this many tolerances, up and down; a ratio past it keeps the last color. */
+export const RATIO_STEPS = RATIO_ABOVE.length + 1;
+
+/** The color of a ratio, or null for one that is not a number. A ratio on a step's edge is in the step nearer 0, as the tolerance's own edge is within it. */
+export function ratioRgb(db: number, tolerance: number): Rgb | null {
+	if (Number.isNaN(db)) return null;
+	const step = Math.min(RATIO_STEPS, Math.ceil(Math.abs(db) / tolerance)) - 1;
+	if (step < 1) return RATIO_WITHIN;
+	return (db > 0 ? RATIO_ABOVE : RATIO_BELOW)[step - 1];
+}
+
+/** The ratio scale's flat steps from the bottom up: each one's color, and where it starts and ends along the scale, 0 to 1. */
+export function ratioSteps(): { color: string; from: number; to: number }[] {
+	const css = (c: Rgb) => `rgb(${c[0]} ${c[1]} ${c[2]})`;
+	const at = (k: number) => (k / RATIO_STEPS + 1) / 2;
+	return [
+		...RATIO_BELOW.map((c, k) => ({ color: css(c), from: at(-k - 2), to: at(-k - 1) })).reverse(),
+		{ color: css(RATIO_WITHIN), from: at(-1), to: at(1) },
+		...RATIO_ABOVE.map((c, k) => ({ color: css(c), from: at(k + 1), to: at(k + 2) }))
+	];
+}
+
+/** The ratio scale's marks: its ends, half way, and the tolerance, in dB and by their place along it. */
+export function ratioTicks(tolerance: number): { value: number; at: number }[] {
+	return [-RATIO_STEPS, -RATIO_STEPS / 2, -1, 1, RATIO_STEPS / 2, RATIO_STEPS].map((k) => ({ value: k * tolerance, at: (k / RATIO_STEPS + 1) / 2 }));
+}
+
 // ---- the coherence scale --------------------------------------------------------------------
 
 const COH_L: Record<ThemeKind, [number, number]> = { light: [0.975, 0.33], dark: [0.215, 0.92] };

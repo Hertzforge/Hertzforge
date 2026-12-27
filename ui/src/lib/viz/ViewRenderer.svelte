@@ -14,6 +14,7 @@
 	import { pairsOf } from './pairs';
 	import ReadingPane from './ReadingPane.svelte';
 	import { limitLook, marksApart, overRunLook } from './runLook';
+	import ScatterPane from './ScatterPane.svelte';
 	import SpectrumPane from './SpectrumPane.svelte';
 	import TablePane from './TablePane.svelte';
 
@@ -145,6 +146,8 @@
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}
 	<BarsPane {view} {showTitle} />
+{:else if view.view === 'scatter'}
+	<ScatterPane {view} {showTitle} {minHeight} controls={!whole} />
 {:else if view.view === 'heatmap' && !view.row_bands.length}
 	<CoherenceMapPane {view} {showTitle} {minHeight} {scaleOf} />
 {:else}

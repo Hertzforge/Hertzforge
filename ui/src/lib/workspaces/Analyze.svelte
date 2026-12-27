@@ -249,7 +249,7 @@
 					{/if}
 				</header>
 				{#snippet readView(v: View, i: number, paned: boolean)}
-					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" scaleToggle scaleOf={a.readingId ?? undefined} onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
+					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table' || v.view === 'scatter')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" scaleToggle scaleOf={a.readingId ?? undefined} onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
 						onspanmove={v.view === 'spectrum' && v.regions?.some((r) => r.drag?.live) ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag && a.reading) a.spanMovingOnReading(a.reading.views.indexOf(v), drag, x0, x1); } : undefined} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)}
 						onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editReadingCell(v.edit!, row, column, value) : undefined}
 						onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
@@ -437,7 +437,7 @@
 								<ViewRenderer
 									view={v}
 									layout="strip"
-									showTitle={!headed && v.title !== a.shown?.title && (v.view === 'spectrum' || v.view === 'table')}
+									showTitle={!headed && v.title !== a.shown?.title && (v.view === 'spectrum' || v.view === 'table' || v.view === 'scatter')}
 									minHeight={240}
 									scope="selection"
 									scaleToggle
@@ -831,6 +831,7 @@
 	.svviews.panes .view.matrix,
 	.svviews.panes .view.table,
 	.svviews.panes .view.spectrum,
+	.svviews.panes .view.scatter,
 	.svviews.panes .view.waterfall {
 		height: auto;
 		min-height: 0;
@@ -1065,5 +1066,10 @@
 
 	.view.matrix {
 		height: 420px;
+	}
+
+	/* a square plot: as tall as the narrow column beside a 3-D view is wide */
+	.view.scatter {
+		height: 480px;
 	}
 </style>

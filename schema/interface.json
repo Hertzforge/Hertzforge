@@ -8628,6 +8628,30 @@
         "min_level": 1
       },
       {
+        "id": "project.compute_element_stress",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "response",
+          "low",
+          "high",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compare_element_stresses",
+        "workspace": "modal",
+        "params": [
+          "test",
+          "field",
+          "geometry",
+          "tolerance",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.new_environment",
         "workspace": "specify",
         "params": [

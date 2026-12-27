@@ -313,6 +313,32 @@ export interface ElementValues {
 	choice?: string;
 }
 
+/**
+ * Elements each colored by one value that does not move (schema/PROTOCOL.md, `element_map`): an rms
+ * stress, or with `tolerance_db` the ratio in dB of one stress to another.
+ */
+export interface ElementMap {
+	/** What the legend says, such as 'RMS von Mises stress'. */
+	label: string;
+	unit: string;
+	/** The number of colored elements, E. */
+	elements: number;
+	/** u32 [T, 3]: the colored elements' drawn faces, rows of `nodes`. */
+	triangles: Uint32Array;
+	/** u32 [T]: the element each face belongs to, 0 to E - 1. */
+	owner: Uint32Array;
+	/** f32 [E]: each element's value in `unit`; not a number for one that was not judged, drawn as the rest of the model. */
+	values: Float32Array;
+	/** The top of the color scale, from 0; for a ratio the scale runs in steps of the tolerance instead. */
+	max: number;
+	/** Whether `max` was stated rather than taken from the largest value. */
+	stated?: boolean;
+	/** The values are a ratio in dB, and this one, up or down, counts as agreement. */
+	tolerance_db?: number;
+	/** The lines written over the legend: what the map scores. */
+	scores?: string[];
+}
+
 /** `project.element_values`: another choice's colors for a drawing already there, without its faces. */
 export type ElementColors = Omit<ElementValues, 'triangles' | 'owner'>;
 
@@ -340,6 +366,8 @@ export interface Shape3DView {
 	motion?: Motion;
 	/** Elements colored by stress as the model moves, through `motion.modes` or `modes`. */
 	element_values?: ElementValues;
+	/** Elements each colored by one value that does not move. */
+	element_map?: ElementMap;
 	/** The drawn nodes' ids, for the hover captions; absent on a view that is not a geometry's. */
 	node_ids?: Uint32Array;
 	/** The way the view opens looking from: `eye` the direction from the model to the camera, `up` the way up on screen (the geometry's own view), from the front right, Z up, when absent; `frame` the box (`lo`, `hi`) the camera is fitted to in place of the whole model. */
@@ -740,7 +768,31 @@ export interface BarsView {
 	floor?: number | null;
 }
 
-export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView;
+/**
+ * A point a thing (an element), one quantity read two ways and set against itself. The axes share
+ * their unit, their scale and the range they are drawn over, so a point on the diagonal reads the
+ * same both ways.
+ */
+export interface ScatterView {
+	view: 'scatter';
+	title: string;
+	x: Axis;
+	y: Axis;
+	/** f64 [N]. */
+	x_values: Float64Array;
+	/** f64 [N]. */
+	y_values: Float64Array;
+	/** u32 [N]: which thing each point is. */
+	ids: Uint32Array;
+	/** What one point is ("Element"). */
+	point: string;
+	/** A third value said at a point, f32 [N]; not finite where there is none. */
+	reads: { label: string; unit: string; values: Float32Array };
+	/** Lines through the origin, y a factor of x. */
+	lines: { label: string; factors: number[]; dashed: boolean }[];
+}
+
+export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView | ScatterView;
 export type ViewKind = View['view'];
 
 // ---------------------------------------------------------------------------------------------
