@@ -461,8 +461,8 @@ export class MimoState {
 	/** Findings by key: the editor's own, the dry run's, and the reference request's. */
 	get fieldErrors(): FieldErrors {
 		const fromCheck = this.check && this.checkedKey === this.key ? byKey(this.checkErrors, this.wire) : {};
-		// a field left blank is one error: the service says the same of it again
-		for (const key of Object.keys(fromCheck)) if (this.local[key]?.includes(NUMBER)) delete fromCheck[key];
+		// a field left blank, and a channel's value out of its range, is one error: the service says the same of it again
+		for (const key of Object.keys(fromCheck)) if (this.local[key]?.includes(NUMBER) || (this.local[key] && /^(drive|control|limit)\.\d+\./.test(key))) delete fromCheck[key];
 		const fromRef = this.ref && this.refKey === this.refInputKey ? byKey(this.ref.errors, null) : {};
 		const fromRigid = this.setup.reference.method === 'rigid' && this.rigid && !this.rigid.ok ? byKey(this.rigid.errors, null) : {};
 		const held: FieldErrors = this.untied ? { reference: [untiedWords(this.untied.was, this.untied.now)] } : {};
