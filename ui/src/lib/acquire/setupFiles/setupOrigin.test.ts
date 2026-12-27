@@ -21,4 +21,19 @@ describe('whether a seeded setup was edited', () => {
 			expect(origin.edited, JSON.stringify(edit)).toBe(true);
 		}
 	});
+
+	it('is no when the drive limits it asks for are typed, and yes when a limit it had is changed', () => {
+		const config = { title: 'T', limits: { drive_vpk_ceiling: null as number | null, drive_vpk_abort: null as number | null, peak_accel_g: null as number | null } };
+		let now: unknown = config;
+		const origin = new SetupOriginState(() => canonical(now));
+		origin.set({ kind: 'seed', object: 'Floor Spec' } as unknown as SetupOrigin, canonical(config));
+		now = { ...config, limits: { ...config.limits, drive_vpk_ceiling: 8, drive_vpk_abort: 10 } };
+		expect(origin.edited).toBe(false);
+		now = { ...config, limits: { ...config.limits, drive_vpk_ceiling: 8, drive_vpk_abort: 10, peak_accel_g: 50 } };
+		expect(origin.edited).toBe(true);
+		const given = { ...config, limits: { ...config.limits, drive_vpk_ceiling: 5, drive_vpk_abort: 6 } };
+		origin.set({ kind: 'seed', object: 'Floor Spec' } as unknown as SetupOrigin, canonical(given));
+		now = { ...given, limits: { ...given.limits, drive_vpk_ceiling: 8 } };
+		expect(origin.edited).toBe(true);
+	});
 });

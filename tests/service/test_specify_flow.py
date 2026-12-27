@@ -188,6 +188,15 @@ def test_tones_are_classed_by_the_evidence_and_taken_to_their_margin(walk):
 
     person, rules, views = both(walk, with_tones(), lambda: walk.begin(
         'random_and_tones', {'Run 1': FIELD, 'Run 2': FIELD}), by_hand)
+    # the classes were a person's in one, and in the other are the software's, which its steps say
+    for steps, assumed in ((rules, 1), (person, 0)):
+        for step in steps[1:3]:
+            found = step['quality'][0]['findings']
+            held = [each for each in found if each['kind'] == 'tones_assumed']
+            assert len(held) == assumed
+            step['quality'][0]['findings'] = [each for each in found if each not in held]
+            for each in step['quality'][0]['candidates']:
+                assert each.pop('assumed', False) == bool(assumed)
     assert kept(rules) == kept(person) and len(rules) == 6
     assert rules[1]['chosen']['classes']['by'] == 'default' and 'kurtosis' in rules[1]['note']
     assert 'The rules give every tone a class' in rules[1]['note']

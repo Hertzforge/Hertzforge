@@ -166,7 +166,10 @@ def test_masking_a_spike_settles_the_kurtosis_it_made(screened):
         return next(row for row in table['rows'] if row[1] == 'High kurtosis')
 
     assert any('High kurtosis' in said for _s, said, _a, _y in waits(screened, 'screen'))
+    peaks = 'peaks are higher than a Gaussian test'
+    assert peaks in str(run(screened, 'project.suggest_reduction', source='Flight Screened'))
     act(screened, 'spike', 'mask')
+    assert peaks not in str(run(screened, 'project.suggest_reduction', source='Flight Screened'))
     step = screened['Record'].steps[-1]
     assert 'Settled finding' in step['note'] and 'without the masked samples' in step['note']
     held = next(each for each in kept.screen_of(screened['Flight Screened'])['findings']
@@ -1082,7 +1085,7 @@ def test_findings_that_differ_in_channel_alone_are_one_row_with_their_count(vali
     table = views[1]
     offset, = (dict(zip(table['columns'], row, strict=True)) for row in table['rows']
                if row[1] == 'Offset')
-    assert offset['Count'] == '5' and offset['Channel'] == \
+    assert offset['Times found'] == '5' and offset['Channel'] == \
         '5 channels: 1Z+, 2Z+, 3Z+ and 2 more'
     held = kept.screen_of(p['Flight Screened'])['findings']
     sizes = [each['measured'] for each in held if each['kind'] == 'offset']
@@ -1105,9 +1108,9 @@ def test_many_records_are_a_row_each_and_those_alike_are_one(validate):
                 and view['title'].endswith('Screened')]
     table = next(view for view in views if view['title'] == 'Screened')
     rows = [dict(zip(table['columns'], row, strict=True)) for row in table['rows']]
-    assert sum(int(row['Count']) for row in rows) == 7
+    assert sum(int(row['Records']) for row in rows) == 7
     clean = next(row for row in rows if row['Findings'] == '0')
-    assert clean['Count'] == '6' and clean['Record'].startswith('6 records: Flight 1 Screened')
+    assert clean['Records'] == '6' and clean['Record'].startswith('6 records: Flight 1 Screened')
     found = next(view for view in views if view['title'] == 'Found')
     assert {row[0] for row in found['rows']} == {'Bad Screened'}
 

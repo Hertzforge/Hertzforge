@@ -14,12 +14,14 @@ list of methods:
 - a member named in `PATH_KEYS`, at any depth, is a path (or several, one per line or separated
   by semicolons) whenever it is a non-empty string, a list of strings or an object of strings:
   the control service's names, and the ones the analysis service writes to or searches;
+- a param of an operation is one where the operation declares it (`descriptors.Param.path`),
+  whatever it is called;
 - every other string, at any depth, is taken for a path when it looks like one (it starts with
   `/`, `\\`, `~`, `./` or `../`, or a drive letter) or names something that exists from the
   service's working folder, so a bare name that would be read where the service runs is caught
   too. A word that is not a path is left alone.
 
-A param of an operation that names an object of the project is neither, whatever it is called:
+A param of an operation that names an object of the project is none of these, whatever it is called:
 `check` leaves it to the operation, which finds the object or refuses.
 
 What a person did or set at this station lies in the data folder too, and none of it is an agent's to
@@ -46,7 +48,7 @@ from .protocol import ProtocolError, refused
 
 #: members that are paths whenever they hold text: the control service's (`path`, `folder`,
 #: `pair_path`), and the analysis service's own outputs and folder lists
-PATH_KEYS = ('path', 'folder', 'pair_path', 'paths', 'out', 'target', 'search', 'runs')
+PATH_KEYS = ('path', 'folder', 'pair_path', 'paths', 'out', 'search', 'runs')
 
 #: the folder of what this station records of a person's saves (`station_saves`)
 STATION = 'station'
@@ -154,16 +156,18 @@ def _like_a_path(text: str) -> bool:
         return True
 
 
-def named_paths(params: Any) -> list[tuple[str, str]]:
+def named_paths(params: Any, declared: Mapping[str, bool] | None = None) -> list[tuple[str, str]]:
     """Every path `params` names, by the member that names it: `PATH_KEYS` members whole, and
-    any other text that looks like a path or names something that exists."""
+    any other text that looks like a path or names something that exists. `declared` says of a
+    member, by where it is ('params.target'), whether it is a path, whatever it is called."""
+    declared = declared or {}
     out: list[tuple[str, str]] = []
 
     def walk(value: Any, at: str) -> None:
         if isinstance(value, Mapping):
             for key, one in value.items():
                 here = f'{at}.{key}' if at else str(key)
-                if key in PATH_KEYS:
+                if declared.get(here, key in PATH_KEYS):
                     out.extend((here, p) for p in _named(one))
                     if not isinstance(one, (Mapping, list, tuple)):
                         continue
@@ -181,18 +185,21 @@ def named_paths(params: Any) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-def _but_objects(method: str, params: Any) -> Any:
+def _as_declared(method: str, params: Any) -> tuple[Any, dict[str, bool]]:
     """The params of a request without those of an operation that name an object of the project,
-    whatever they are called: they are looked up there, and never read as a path."""
+    which are looked up there and never read as a path, and whether each of the operation's other
+    params is a path."""
     if method != 'op.run' or not isinstance(params, Mapping) \
             or not isinstance(params.get('params'), Mapping):
-        return params
+        return params, {}
     from .server import OPERATIONS  # it reads this module
 
     op = next((op for op in OPERATIONS if op.id == params.get('op')), None)
-    objects = {param.name for param in op.params if param.kinds} if op is not None else set()
-    return {**params, 'params': {key: value for key, value in params['params'].items()
-                                 if key not in objects}}
+    known = {param.name: param for param in op.params} if op is not None else {}
+    objects = {name for name, param in known.items() if param.kinds}
+    return ({**params, 'params': {key: value for key, value in params['params'].items()
+                                  if key not in objects}},
+            {f'params.{name}': param.path for name, param in known.items()})
 
 
 def _kept_refused(which: str, what: str, detail: dict[str, Any]) -> ProtocolError:
@@ -205,7 +212,7 @@ def check(method: str, params: Any) -> None:
     (`refused`, reason `path_outside_data_root`), one of a person's there (`station_folder`), or one
     no file can have (`path_not_valid`)."""
     folders = roots()
-    named = named_paths(_but_objects(method, params))
+    named = named_paths(*_as_declared(method, params))
     for member, path in named:
         if what := _no_name(path):
             # shown escaped: the reply is written as text too

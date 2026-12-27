@@ -7,6 +7,7 @@
 	 * usual value and says in a line what it does.
 	 */
 	import { formatNumber } from '$lib/viz/format';
+	import Findings from '../Findings.svelte';
 	import LawPanel from '../law/LawPanel.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { defaultTwrSetup } from './twrSetup';
@@ -22,6 +23,8 @@
 	const locked = $derived(twr.locked);
 	const E = $derived(twr.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
+	// where only the high edge leaves the band identified, that edge is the field at fault
+	const pastTop = $derived(d.correction.band_hz[1] > d.identification.band_hz[1] && d.correction.band_hz[0] >= d.identification.band_hz[0]);
 	const dry = $derived(twr.check && twr.checkedKey === twr.key ? twr.check.derived : null);
 	const DEF = defaultTwrSetup();
 
@@ -88,8 +91,12 @@
 		<div class="aq-group">
 			<h3>What It Trusts</h3>
 			<div class="aq-fields">
-				<NumberField id="tc-blo" label="Correction band from" unit="Hz" step={1} min={0} value={d.correction.band_hz[0]} onchange={(v) => (d.correction.band_hz[0] = v ?? NaN)} errors={errs('correction.band_hz')} disabled={locked} testid="twr-band-lo" />
-				<NumberField id="tc-bhi" label="Correction band to" unit="Hz" step={100} min={0} value={d.correction.band_hz[1]} onchange={(v) => (d.correction.band_hz[1] = v ?? NaN)} disabled={locked} testid="twr-band-hi" help="Inside the identification band." />
+				<NumberField id="tc-blo" label="Correction band from" unit="Hz" step={1} min={0} value={d.correction.band_hz[0]} onchange={(v) => (d.correction.band_hz[0] = v ?? NaN)} errors={[...(pastTop ? [] : errs('correction.band_hz')), ...errs('correction.band_hz.0')]} disabled={locked} testid="twr-band-lo" />
+				<NumberField id="tc-bhi" label="Correction band to" unit="Hz" step={100} min={0} value={d.correction.band_hz[1]} onchange={(v) => (d.correction.band_hz[1] = v ?? NaN)} errors={[...(pastTop ? errs('correction.band_hz') : []), ...errs('correction.band_hz.1')]} disabled={locked} testid="twr-band-hi" help="Inside the identification band." />
+				{#if twr.fieldWarnings['correction.band_hz']?.length}
+					<!-- of the band, not of either edge: the service does not say which edge costs the more -->
+					<div class="wide"><Findings items={twr.fieldWarnings['correction.band_hz'].map((message) => ({ level: 'warning' as const, message }))} testid="twr-band-warning" /></div>
+				{/if}
 				<NumberField id="tc-coh" label="Coherence floor" step={0.05} min={0} max={1} bind:value={d.inverse.coherence_floor} errors={errs('inverse.coherence_floor')} disabled={locked} testid="twr-coherence-floor" help="A bin is trusted only where identification measured it with at least this coherence. Usual: 0.9." />
 				<NumberField id="tc-tik" label="Inverse floor, share of the peak gain" step={0.01} min={0} max={1} bind:value={d.inverse.tikhonov_floor} errors={errs('inverse.tikhonov_floor')} disabled={locked} testid="twr-tikhonov" help="Keeps the inverse from growing where the system barely answers. Usual: 0.05." />
 				<NumberField id="tc-ref" label="Reference floor, under its peak" unit="dB" step={5} min={0} bind:value={d.correction.ref_floor_db} errors={errs('correction.ref_floor_db')} disabled={locked} testid="twr-ref-floor" help="Bins of the reference below this are left alone. Usual: 50 dB." />
@@ -112,6 +119,10 @@
 </div>
 
 <style>
+	.wide {
+		grid-column: 1 / -1;
+	}
+
 	.cols {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

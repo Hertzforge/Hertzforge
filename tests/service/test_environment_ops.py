@@ -620,7 +620,11 @@ def test_nothing_is_said_to_be_absent_that_something_leaves_open(project):
     assert not any(ABSENT in each for each in marks(specification(), []))
     run(project, 'project.add_environment_source', event='Cruise', source='Model',
         source_class='field')
-    assert 'no step says it read it' in marks(specification(), ['Flight 1'])[0]
+    # a source that is only listed is not in what was issued, and is still said
+    unread = marks(specification(), ['Flight 1'])
+    assert unread[0] == ('Simulated data: none in it. `Model` is a source of the event, and no '
+                         'step read it')
+    assert any('`Model`' in each and 'not recorded' in each for each in marks(specification(), []))
     project['Life'].events[0]['sources'].clear()
     assert 'the event lists no sources' in marks(specification(), ['Flight 1'])[0]
 
@@ -1194,3 +1198,14 @@ def test_the_summary_says_which_derivation_made_an_object(project):
             for each in projects.summary(projects.OpenProject(project))['objects']}
     assert held[added] == ['Record']
     assert held['Flight 1'] is None
+
+
+def test_a_service_life_and_its_derivation_can_be_looked_at_where_data_is(project, validate):
+    from hertzforge.service import show
+
+    derived(project)
+    for name, words in (('Life', 'Cruise'), ('Record', 'Specify workspace')):
+        views, notes = show._alone(project, name, [], None)
+        assert words in str(views) and not any('no view' in note for note in notes)
+        wire_views(views, validate)
+

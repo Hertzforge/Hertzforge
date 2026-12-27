@@ -86,7 +86,8 @@ export function cropWindow(view: SpectrumView, seconds: number | null): Spectrum
 	}
 	if (newest === -Infinity) return view;
 	const from = newest - seconds;
-	return { ...view, series: view.series.map((s) => cut(s, from, newest)) };
+	// the newest seconds are what was asked for, not the part the view would open on
+	return { ...view, x_home: undefined, series: view.series.map((s) => cut(s, from, newest)) };
 }
 
 /**

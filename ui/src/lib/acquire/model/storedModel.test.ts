@@ -66,7 +66,7 @@ describe('choosing and loading', () => {
 	it('holds Start until the chosen model is loaded, and again when an entry changes', async () => {
 		const { acq, model, sent } = await screen(LOAD);
 		fill(model);
-		expect(acq.actions.start.reason).toBe('Load the stored model first, on the Control & Limits tab.');
+		expect(acq.actions.start.reason).toBe('Load the stored model first, on the Control tab.');
 		expect(acq.model.host.places.article).toBe('on the Run Record tab');
 		model.draft.mode = 'step';
 		expect(await model.load()).toBe(true);

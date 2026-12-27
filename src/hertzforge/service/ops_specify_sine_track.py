@@ -48,7 +48,7 @@ from .step_facts import ENDS_HELD
 from .whole_steps import all_whole
 
 SOURCE = Param('source', 'Record of the sweep', 'enum', options_from='objects:time_history')
-MORE = Param('more', 'With', 'string', default='', multiline=True)
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='', multiline=True)
 CHANNEL = Param('channel', 'Channel (blank: the only one)', 'string', default='')
 _STATED = 'no earlier step of the derivation says it'
 LOW = Param('low_hz', 'Sweep between', 'number', default=0.0, unit='Hz', min=0.0, step=1.0,

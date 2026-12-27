@@ -12,6 +12,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, Psd
+from hertzforge.core.derivation import open_findings, replay
 from hertzforge.service import band_ends
 from hertzforge.service.protocol import ProtocolError
 
@@ -64,6 +65,39 @@ def banded(per_octave, *, step='', **how):
                       dict.fromkeys(params, person), ['Flat'], [name], 'octave bands',
                       by_hand=True, recorded_by=person)
     return p, name
+
+
+def test_several_spectra_are_banded_alike_in_one_step_or_none_of_them():
+    p = Project('Flat')
+    dofs = ('1X+', '1Y+', '1Z+')
+    twice = flat(dofs)
+    twice.ordinate = 2.0 * twice.ordinate
+    for name, held in (('Flat', flat(dofs)), ('Twice', twice), ('One Line', Psd(
+            [100.0], [[FLAT]], response_dof=['1X+'], ordinate_dim='acceleration**2/frequency'))):
+        p.add(name, held)
+    mimo.started(p, ['Flat', 'Twice'])
+    asked = {'spectrum': 'Flat', 'per_octave': 6, 'keep': True, 'derivation': 'Record'}
+    before = set(p)
+    for more, said_of in (('Twice\nFlat', 'named twice'), ('Twice\nNone', 'no object'),
+                          ('Twice\nOne Line', 'need a spectrum with frequency lines')):
+        with pytest.raises(ProtocolError, match=said_of):
+            mimo.run(p, 'project.octave_bands', more=more, **asked)
+    assert set(p) == before and not p['Record'].steps
+
+    mimo.run(p, 'project.octave_bands', more='Twice', records='1, 3', **asked)
+    (step,) = p['Record'].steps
+    made = [each['name'] for each in step['produced']]
+    assert made == ['Flat 1/6 Octave', 'Twice 1/6 Octave']
+    assert [(each['param'], each['name']) for each in step['reads']] == [
+        ('spectrum', 'Flat'), ('more', 'Twice')]
+    # each as it is banded alone, and a flat spectrum keeps its level in a band it fills
+    alone = p.compute_octave('Twice', 6, records=[0, 2])
+    np.testing.assert_array_equal(p[made[1]].ordinate, p[alone].ordinate)
+    at = np.argmin(np.abs(p[made[0]].abscissa - 200.0))
+    for name, level in zip(made, (FLAT, 2.0 * FLAT), strict=True):
+        assert list(p[name].response_dof) == ['1X+', '1Z+']
+        assert np.real(p[name].ordinate[:, at]) == pytest.approx(level, rel=0.05)
+    assert replay(p, p['Record'])['matches']
 
 
 def low_by(data):
@@ -218,6 +252,41 @@ def test_the_ends_are_held_flat_only_where_a_person_says_so():
     assert said(views)
 
 
+def test_a_tolerance_is_set_on_a_profile_whose_ends_were_held_flat():
+    """A tolerance is of the test and not of where its limit was measured. By hand: 2 dB of a
+    density is a factor of 10^0.2 = 1.584893, and 5 dB one of 10^0.5 = 3.162278, at every line."""
+    from hertzforge.report import derivation, derivation_kinds
+
+    from .test_specify_shakers import accept_all
+
+    p, name = banded(6)
+    limit, _views = mimo.made_by(p, COMBINE, source=name, keep=True, **ONE)
+    first, last = p[limit].abscissa[[0, -1]]
+    profile, _views = mimo.made_by(p, SHAPE, limit=limit, low=15.0, high=2000.0, hold_ends=True,
+                                   keep=True, max_breakpoints=12)
+    views = mimo.run(p, 'project.set_tolerance', derivation='Record', specification=profile,
+                     alarm_db=2.0, abort_db=5.0)
+    spec = p[profile]
+    level = np.real(spec.ordinate)
+    for key, factor in (('warning_upper', 1.584893), ('warning_lower', 1 / 1.584893),
+                        ('abort_upper', 3.162278), ('abort_lower', 1 / 3.162278)):
+        np.testing.assert_allclose(np.real(spec.limits[key]), level * factor, rtol=1e-6)
+    # what it assumes, where the band it covers is wider than the limit's
+    past = f'measured from {first:.4g} to {last:.4g} Hz'
+    assert past in str(views) and '15 to 2000 Hz' in str(views)
+    assert past in str(mimo.last(p)['quality'])
+    # any other edit in place is run too, and still held against the limit as it was carried out
+    mimo.run(p, 'project.scale_specification', derivation='Record', specification=profile,
+             decibels=1.0)
+    assert not {'profile_under_limit', 'profile_ends_short'} & set(kinds(p))
+    assert 'dB over' in str(mimo.last(p)['quality'])
+    accept_all(p, 'Record')
+    mimo.run(p, 'project.issue_derivation', derivation='Record', by='A. Person', with_open=True)
+    issued = p[mimo.last(p)['produced'][-1]['name']]
+    held = derivation.content(p['Record'], p['Life'], p)
+    assert past in dict(derivation_kinds.kind_facts(held, issued))['Tolerance past the data']
+
+
 @pytest.mark.parametrize('shape', ['plateau', 'lines'])
 def test_an_end_inside_the_limits_end_band_is_inside_the_data(shape):
     """The first band of the limit is centered at 21.13 Hz and starts at 19.95 Hz: 20 Hz asked is
@@ -309,3 +378,49 @@ def test_the_ends_of_a_limit_typed_back_as_they_are_shown_are_taken():
     assert _band_lines(np.asarray(data.abscissa), (30.0, 1700.0)) == (0, data.abscissa.size)
     curve = SimpleNamespace(label='A', frequency=np.asarray(data.abscissa))
     assert not short_of([curve], (30.0, 1700.0)) and short_of([curve], (29.0, 1700.0))
+
+
+def test_what_the_data_do_not_fill_is_not_sent_back_to_its_step():
+    """Octave Bands done again leaves the same bands out, so it is not said to clear that; and a
+    level held past the data is cleared by a band inside them."""
+    p, name = banded(6)
+    limit, _views = mimo.made_by(p, COMBINE, source=name, keep=True, **ONE)
+    mimo.made_by(p, SHAPE, limit=limit, low=15.0, high=2000.0, hold_ends=True, keep=True,
+                 max_breakpoints=12)
+    ways = {each.kind: each.clearing for each in open_findings(p, p['Record'])}
+    assert ways[LEFT_OUT] == ('Nothing to do: the data do not fill those bands, or accept it as '
+                              'it is')
+    assert ways['ends_held'].startswith('Do step') and 'a band the data cover' in ways['ends_held']
+
+
+def test_a_specification_derived_over_a_band_runs_to_the_ends_stated():
+    """24 to 1,900 Hz asked of 1/6 octave bands. The band about 23.71 Hz runs from 22.39 to
+    25.12 Hz and the one about 1,884 Hz from 1,778 to 1,995 Hz, so 24 and 1,900 Hz are each
+    inside one, at its level: 0.01 g^2/Hz under 25.12 Hz and 0.04 over it."""
+    from hertzforge.core.derivation import replay
+    from hertzforge.core.field_limit import gather
+    from hertzforge.service.ops_specify_random import against_limit
+
+    p = Project('Stepped')
+    lines = np.arange(10.0, 2560.0, 0.02)
+    p.add('Flat', Psd(lines, np.where(lines < 25.1189, FLAT, 4.0 * FLAT)[None],
+                      response_dof=['1X+'], ordinate_dim='acceleration**2/frequency'))
+    p['Flat'].source = HARDWARE
+    name = p.compute_octave('Flat', 6)
+    held = gather(p[name], band=(24.0, 1900.0), to_ends=True)
+    assert held.frequencies[[0, 1, -2, -1]] == pytest.approx([24.0, 26.61, 1883.6, 1900.0], rel=1e-3)
+    assert held.levels[0, [0, 1, -1]] / FLAT == pytest.approx([1.0, 4.0, 4.0], rel=0.015)
+    # by hand: 0.01 x (25.12 - 24) + 0.04 x (1900 - 25.12) = 75.01 g^2
+    assert held.area(held.levels[0]) / G ** 2 == pytest.approx(75.006, rel=1e-3)
+    mimo.started(p, ['Flat'])
+    made, _views = mimo.made_by(p, 'project.derive_specification', source=name, low=24.0,
+                                high=1900.0, **ONE)
+    assert p[made].abscissa[[0, -1]] == pytest.approx([24.0, 1900.0])
+    # what was asked is reached: nothing outside the band stated is said to be missing
+    assert not against_limit(p, 'Record', made)[0]
+    assert replay(p, p['Record'])['matches']
+    # a step that does not hold the rule, as one from before it, is done again as it then was, from
+    # center to center: that is not what this one made
+    step = p['Record']._steps[-1]
+    assert [entry.pop('to_ends') for entry in step['quality'] if 'to_ends' in entry] == [True]
+    assert not replay(p, p['Record'])['matches']

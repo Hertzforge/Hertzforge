@@ -174,7 +174,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		return {
 			ok: !errors.length,
 			errors,
-			warnings: [{ reason: 'plan_note', message: 'A drive has no shaker record: its force, velocity and stroke are not checked.' } as unknown as ReportItem],
+			warnings: [{ reason: 'plan_note', field: 'config', message: 'A drive has no shaker record: its force, velocity and stroke are not checked.' } as unknown as ReportItem],
 			runs_here: sim ? { allowed: true, reason: null, message: null } : { allowed: false, reason: 'simulator_only', message: SIM_ONLY },
 			plan: errors.length ? null : planOf(c, levels.ceiling_percent ?? 75)
 		};

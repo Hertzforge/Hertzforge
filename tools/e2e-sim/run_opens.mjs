@@ -201,7 +201,7 @@ const MODULES = {
 	random: {
 		type: 'random',
 		folder: /^\d{8}-\d{6}_random_/,
-		recordSection: 'test',
+		recordSection: 'record',
 		arm: true,
 		async setup(a) {
 			await section(a, 'station');
@@ -211,12 +211,14 @@ const MODULES = {
 			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
 			await tid(a, 'table-apply').click();
 			await until(a, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')));
+			await section(a, 'record');
+			await fillId(a, 'rec-title', 'Opened in Analysis');
 			await section(a, 'test');
-			await fillId(a, 'setup-title', 'Opened in Analysis');
 			await flatBreakpoints(a, '2e-5');
 			await fill(a.locator('#acq-fs'), 12800);
 			await a.locator('#acq-npts').selectOption('2048');
 			await fill(a.locator('#acq-navg'), 4);
+			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
 			await fill(a.locator('#lv-0-dw'), 2);
 			await fill(a.locator('#lv-1-dw'), 2);
@@ -224,8 +226,9 @@ const MODULES = {
 			await section(a, 'control');
 			const review = tid(a, 'ctl-review');
 			if (await review.isChecked()) await review.uncheck({ force: true });
-			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await fill(a.locator('#ctl-pre-max'), 0.2);
+			await section(a, 'limits');
+			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await section(a, 'test');
 			await until(a, 'the dry run', async (p) => /Checked by the control service/.test(await text(p, 'setup-check')), 15_000);
 		},
@@ -261,7 +264,7 @@ const MODULES = {
 	shock: {
 		type: 'shock',
 		folder: /^\d{8}-\d{6}_classical_shock_/,
-		recordSection: 'trains',
+		recordSection: 'record',
 		async setup(a) {
 			await section(a, 'pulse');
 			await fillId(a, 'shock-amplitude', 1);
@@ -393,7 +396,7 @@ const MODULES = {
 	explorer: {
 		type: 'explorer',
 		folder: /^explorer/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'test');
@@ -415,7 +418,7 @@ const MODULES = {
 	recorder: {
 		type: 'recorder',
 		folder: /^recorder/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'trigger');
@@ -495,6 +498,8 @@ try {
 
 	// 2. Apply, start (Random arms first), past any review hold; the recording line while it runs.
 	if (M.arm) {
+		// The applied setup is said beside Profile & Schedule.
+		await section(a, 'test');
 		await tid(a, 'act-apply').click();
 		await until(a, 'applied', async (p) => (await attr(p, 'setup-status', 'data-status')) === 'applied');
 	}

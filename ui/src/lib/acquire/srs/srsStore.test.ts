@@ -157,6 +157,16 @@ describe('the SRS shock store', () => {
 		expect(srs.primary).toBe('reset');
 	});
 
+	it("keeps none of an earlier run's rows once another run starts", async () => {
+		const { srs } = await screen();
+		ready(srs);
+		expect(await srs.apply()).toBe(true);
+		const row = { index: 40 } as never;
+		srs.pulses = [row];
+		await srs.loadPulses('another-run');
+		expect(srs.pulses.map((p) => p.index)).not.toContain(40);
+	});
+
 	it('plans the limit notch after the review, and holds components back for the limit channels', async () => {
 		const { acq, srs } = await screen();
 		acq.addRow('monitor');

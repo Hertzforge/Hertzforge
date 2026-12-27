@@ -194,6 +194,19 @@
       "message": "No kinematic ceiling is set, so the section was not checked against one.",
       "checks": []
     },
+    "highpass": {
+      "corner_hz": 5,
+      "peak": [
+        0.55768,
+        0.554202
+      ],
+      "rms": [
+        0.14505,
+        0.144958
+      ],
+      "already_hz": null,
+      "message": "TWR's high-pass at 5 Hz is applied to the waveform before it is played: its peak goes from 0.5577 g to 0.5542 g and its rms from 0.1451 g to 0.145 g. Clearing the drift high-pass, under Reference, plays the waveform as it was issued or imported, though TWR still removes its mean and tapers its ends."
+    },
     "reference": {
       "sha256": "8a8d4bd0c6346d73722c53cd17672c1c53a6a05ec1d3e54c3bfae104e88e8179",
       "name": "field",

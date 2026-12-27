@@ -30,8 +30,8 @@ run bar and channel table with the other test types.
 ## Opening the Test
 
 In Acquire & Control, choose **Modal Test** from the test types, under Specialized. The screen has
-two steps, **Setup** and **Run**. The run bar stays in view on both, with the current point and
-the points measured once the test is live. The summary beside every setup section says what the
+two steps, **Setup** and **Run**. The header stays in view on both, with the current point and
+the hits accepted there once the test is live. The summary beside every setup section says what the
 setup holds, what the control service made of it (the rate, the block, the line spacing, the band,
 the estimator, the plan and the trigger), every warning and refusal in the service's own words,
 and what is still left to fix, each a click from its section.

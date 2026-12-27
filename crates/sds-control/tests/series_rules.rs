@@ -2088,6 +2088,19 @@ fn an_answer_to_another_step_changes_nothing() {
 
 #[test]
 fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
+    // What Specify writes, whole: named as what it is, not by each member that is not known.
+    let planned =
+        json!({"format": "hertzforge-test-series/2", "title": "", "tests": [{"event": "Ascent"}]});
+    let p = Runner::new(&planned).err().unwrap();
+    assert_eq!((p.len(), p[0].reason), (1, "format_not_read_yet"));
+    for said in [
+        "hertzforge-test-series/2",
+        "hertzforge-series-run/1",
+        "Specify",
+        "Build a Series",
+    ] {
+        assert!(p[0].message.contains(said), "{said}: {}", p[0].message);
+    }
     for (path, value, reason) in [
         ("/format", json!("x"), "bad_format"),
         ("/source", json!("HARDWARE"), "simulator_only"),
@@ -2275,6 +2288,30 @@ fn ended(how: &str) -> Outcome {
     }
 }
 
+/// A run that failed stops the series in sentences: what failed, and what the person does.
+#[test]
+fn a_failed_run_stops_the_series_with_what_failed_and_what_to_do_next() {
+    let script = Script::default().with("run A", completed(Start::AtLevel, "fail"));
+    let (r, _, _) = run(&series(&["A"]), script);
+    let status = r.status();
+    let step = status["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["state"] == "stopped")
+        .unwrap();
+    let said = step["detail"].as_str().unwrap();
+    assert!(said.starts_with("Stops for a person. "), "{said}");
+    assert!(said.contains(" failed ("), "{said}");
+    assert!(!said.contains(". the "), "{said}");
+    assert!(
+        said.ends_with(
+            "Read the run's report, then choose: End the Series, Do the Step Again, Go On."
+        ),
+        "{said}"
+    );
+}
+
 /// Nobody's word at a stop makes a completed test of one that did not complete.
 #[test]
 fn a_series_says_what_became_of_each_test() {
@@ -2303,6 +2340,10 @@ fn a_series_says_what_became_of_each_test() {
         (&json!("ended"), &json!(said))
     );
     assert_eq!(status["runs"], json!({"done": 0, "of": 2}));
+    // Nothing of an ended series waits.
+    for step in status["steps"].as_array().unwrap() {
+        assert!(step["state"] != "pending", "{step}");
+    }
 
     let of = |key: &str, outcome: Outcome, choice: Choice| {
         let (mut r, mut s, _) = run(&series(&["A"]), Script::default().with(key, outcome));

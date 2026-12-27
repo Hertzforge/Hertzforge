@@ -340,9 +340,9 @@ pub struct Honesty {
 impl Default for Honesty {
     fn default() -> Self {
         Self {
-            path: "This run is Path B (host-closes-loop) on the hertzforge-hal-sim synthetic plant. \
+            path: "This run is Path B (host-closes-loop) on the hertzforge-hal-sim simulated structure. \
                  Hertzforge's own closed-loop sine engine (SineProcessStep on the real Engine) closes \
-                 the loop; the Sim is the plant today. Real-hardware Path B homes are \
+                 the loop; the simulator is the structure today. Real-hardware Path B homes are \
                  direct-DAC hardware and NI hardware, both gated on separate workstreams \
                  (SINE_BUILD_STATUS.md)."
                 .into(),

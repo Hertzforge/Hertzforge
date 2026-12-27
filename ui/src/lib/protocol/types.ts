@@ -644,6 +644,8 @@ export interface HeatmapView {
 	value: { label: string; unit: string | null };
 	/** Each row's alarm and abort bands, `[below, above]` dB: the color breaks. Empty for a coherence map, whose values run 0 to 1. */
 	row_bands: { alarm_db: [number, number]; abort_db: [number, number] }[];
+	/** Per row, the lines past its alarm band (those past its abort band among them) and past its abort band, of every line and not only those drawn. */
+	lines_beyond?: [number, number][];
 	/** f64 [C + 1]: a coherence map's bin edges, line i drawn from `edges[i]` to `edges[i+1]`; left out for a single line, which has no bin. */
 	edges?: Float64Array;
 }
@@ -2191,7 +2193,7 @@ export interface FeasibilityVerdict {
 }
 
 /** A pre-run check's stable name. */
-export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'drive_resolution' | 'none_apply';
+export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'drive_resolution' | 'error_floor' | 'reference_highpass' | 'none_apply';
 
 /**
  * One pre-run check's finding: what the setup and the identified system predict about the run.

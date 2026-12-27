@@ -112,7 +112,8 @@ export function spanWords(s: number | null | undefined): string {
 	if (s < 60) return `${Math.floor(s)} s`;
 	const m = Math.floor(s / 60);
 	if (m < 60) return `${m} min`;
-	return `${Math.floor(m / 60)} h ${m % 60} min`;
+	const h = Math.floor(m / 60);
+	return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} days`;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

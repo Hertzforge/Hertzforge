@@ -290,7 +290,7 @@ impl RatioLaw {
             .copied()
             .fold(0.0, f64::max);
         if peak <= 0.0 || peak.is_nan() {
-            return Err("the plant estimate is zero across the band".into());
+            return Err("the system estimate is zero across the band".into());
         }
         let floor = peak * H_FLOOR_FRACTION;
         let p = self.level_power();

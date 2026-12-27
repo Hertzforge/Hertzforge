@@ -57,6 +57,6 @@ pub use refusal::{BurstRefusal, Ending, Refusal};
 pub use shape::{Notch, Shaper};
 pub use store::Stated;
 pub use typed::TypedCeiling;
-pub use verdict::{Reason, StepVerdict, Verdict};
+pub use verdict::{Reason, Seen, StepVerdict, Verdict};
 pub use watch::{Dose, WorstLine, DOSE_EXPONENTS};
 pub use within::{Within, WithinBounds};

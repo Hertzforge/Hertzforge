@@ -7,7 +7,7 @@
 	 * protections. A hold or the end comes first.
 	 */
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
-	import { timeWords } from '$lib/model/modelWords';
+	import { DAMPING_AS_READ, timeWords } from '$lib/model/modelWords';
 	import RunVerbs from '../RunVerbs.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -25,7 +25,7 @@
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
 	import type { FinderLeftOut } from '$lib/protocol/modelFinder';
-	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, isTold, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
+	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, isTold, levelFacts, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -169,6 +169,7 @@
 								<li data-testid="mf-step-{b.n}" data-verdict={b.verdict?.what ?? 'not_judged'} data-outcome={b.outcome.what}>
 									<button class="lev" title="Show this burst" onclick={() => (finder.shown.burst = b.n)}>{b.n}. {shortLevel(b.asked_db)}</button>
 									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if leftOut?.burst === b.n}<span class="tag">Left Out</span>{/if}{#if b.outcome.what !== 'completed' && v.word !== BURST_OUTCOME_WORDS[b.outcome.what]}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
+									<span class="said" data-testid="mf-of-level">{levelFacts(b)}</span>
 									{#if b.outcome.what !== 'completed'}<span class="said">{b.outcome.message}</span>{/if}
 									{#if b.verdict && b.verdict.what !== 'as_predicted'}<span class="said">{b.verdict.message}{#each b.verdict.reasons as r, i (i)}{' '}{r}{/each}</span>{/if}
 								</li>
@@ -218,6 +219,7 @@
 									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.level_db === null ? '' : isTold(r) ? percentChange(r.change_percent) : 'None told'}</td><td class="num">{r.told_percent === null ? '' : `${Number(r.told_percent.toPrecision(2))}%`}</td><td class="num">{fixed(r.survey_damping_percent)}</td><td class="num">{fixed(r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
 								</table>
 							</div>
+							<p class="aq-small aq-muted" data-testid="mf-damping-told">{DAMPING_AS_READ}</p>
 						</section>
 					{/if}
 

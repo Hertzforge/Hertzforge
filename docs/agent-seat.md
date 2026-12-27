@@ -158,12 +158,33 @@ sends that would move the station is refused `series_running`.
 The agent box needs a certificate of its own and the station certificate's fingerprint:
 
 1. On the agent box, make a key and a self-signed certificate for it, by any tool, and keep the
-   key there. Give the administrator the certificate file (or its SHA-256 fingerprint).
+   key there. Give the administrator the certificate file (or its SHA-256 fingerprint). The
+   listener takes an X.509 version 3 certificate. This makes one, on a Mac as it comes too:
+
+   ```
+   openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
+       -subj "/CN=agent box" -addext "basicConstraints=critical,CA:FALSE" \
+       -keyout agent_key.pem -out agent_cert.pem
+   ```
+
+   Keep `-addext`: without it the `openssl` of a Mac makes a version 1 certificate, which `add-client`
+   refuses when it is given the file. A fingerprint does not show the version, and the agent is then
+   turned away as it connects.
 2. On the station, `sudo sds-control seat add-client "<name>" <its cert.pem> --ceiling <n>`.
 3. Give the agent box the station's fingerprint from `sds-control seat status`. The agent box
    checks the station by that fingerprint, not by a name or an authority.
 4. The agent box connects to `wss://<listen address>/` with TLS 1.3 and its certificate. The
    service answers with the same `hello` as on the people's listener.
+5. The person at the station hands the seat to the agent.
+
+Every agent needs a connection to the control service open to be handed the seat, one that only works
+on the analysis service too: over MCP, the adapter started with `--service control`. Without it the
+hand-off is refused `agent_not_connected`. To raise an agent's level, the person takes the seat back
+first and then hands it off again at the new level. The agent's open project is kept.
+
+The first setup of a test module at a station is a person's. An agent may change a setup a person has
+made, within the protected settings, and cannot make the first one, because every protected field it
+would send counts as a change.
 
 The listener speaks TLS 1.3 alone, with a client certificate required. A certificate is accepted
 by its fingerprint alone; its names and dates are not read, so the control service goes on taking a

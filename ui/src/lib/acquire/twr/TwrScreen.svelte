@@ -93,8 +93,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="twr" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<TwrSummary {twr} onopen={(s: TwrSetupSection) => open(s)} />
 {/snippet}
 
@@ -112,6 +115,7 @@
 	missing={twr.model.missing}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

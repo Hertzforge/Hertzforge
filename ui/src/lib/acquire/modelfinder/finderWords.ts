@@ -3,7 +3,7 @@
  * its own shape. Display only; the service's own messages are shown as they come.
  */
 import type { FinderBurst, FinderCeiling, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
-import { timeWords } from '$lib/model/modelWords';
+import { notFoundWhy, timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../model/model';
 import type { RunHead } from '../actions';
 import { db, REGISTER_HELP } from '../words';
@@ -258,7 +258,7 @@ export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>
 	const lost = resonances.filter((r) => r.level_db === null || r.level_db < top - 0.01).map((r) => r.mode);
 	if (!lost.length) return null;
 	const one = lost.length === 1;
-	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' || reason === 'control_gauge' ? `. A ${reason === 'limit_gauge' ? 'limit' : 'control'} gauge read far too low there, which can hide them` : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
+	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' || reason === 'control_gauge' ? `. A ${reason === 'limit_gauge' ? 'limit' : 'control'} gauge read far too low there, which can hide them` : `: ${notFoundWhy(one)}`}.`;
 }
 
 /** Whether a resonance's change is one this measurement can tell. */
@@ -394,6 +394,13 @@ export function protectionSettings(id: FinderProtectionId, s: Record<string, num
 /** A level by its place under the ceiling. */
 export const levelWords = (v: number | null | undefined): string => (v === null || v === undefined ? 'Survey' : v === 0 ? 'Ceiling' : `${db(v)} from ceiling`);
 export const shortLevel = (v: number | null | undefined): string => (v === null || v === undefined ? 'Survey' : v === 0 ? '0 dB (ceiling)' : db(v, Number.isInteger(v) ? 0 : 1));
+
+/** The one level a burst played, by its number in the model, with what was asked and what was measured as its values. */
+export function levelFacts(b: Pick<FinderBurst, 'asked_db' | 'response_db' | 'level' | 'measured_db'>): string {
+	const asked = `Asked ${b.asked_db === 0 ? '0 dB' : shortLevel(b.asked_db)} from the ceiling, ${db(b.response_db)} from the highest test.`;
+	const measured = b.measured_db === undefined || b.measured_db === null ? '' : ` Measured ${db(b.measured_db)} from the highest test.`;
+	return `${b.level === undefined || b.level === null ? '' : `Level ${b.level} of the model. `}${asked}${measured}`;
+}
 
 export interface Playing {
 	title: string;

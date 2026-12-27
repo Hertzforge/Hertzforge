@@ -14,6 +14,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 pub const FORMAT: &str = "hertzforge-series-run/1";
+/// What the format of a series that only plans its tests starts with, whichever its number.
+const PLANNED: &str = "hertzforge-test-series/";
 pub const SERIES_FORMAT: &str = "hertzforge-test-series/1";
 pub const POLICY_FORMAT: &str = "hertzforge-tailoring-policy/2";
 
@@ -835,6 +837,29 @@ impl Given {
         let form = |what: &str, e: serde_json::Error| {
             vec![problem(None, "bad_format", format!("{what}: {e}."))]
         };
+        // Another kind of file is named as what it is, not by the members this one has not.
+        match raw["format"].as_str() {
+            Some(f) if f.starts_with(PLANNED) => {
+                return Err(vec![problem(
+                    None,
+                    "format_not_read_yet",
+                    format!(
+                        "This is a test series as Specify writes it (\"{f}\"). The Test Series \
+                         board does not load that yet: the file is a record of the series. The \
+                         board loads \"{FORMAT}\", which Build a Series makes. To run the \
+                         tests, build the series there from the setups saved for them."
+                    ),
+                )]);
+            }
+            Some(f) if f != FORMAT => {
+                return Err(vec![problem(
+                    None,
+                    "bad_format",
+                    format!("It is \"{f}\", not \"{FORMAT}\"."),
+                )]);
+            }
+            _ => {}
+        }
         let unknown = unknown_members(raw);
         if !unknown.is_empty() {
             return Err(vec![problem(

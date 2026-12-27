@@ -1,6 +1,7 @@
 //! The pulse modules' pre-run checks: how much of a classical pulse's energy the
 //! identification covers, and which of an SRS's bands it covers.
 
+use super::random::sig;
 use super::{ranges_json, ranges_words, rnd, runs, words, Check, Severity};
 use serde_json::{json, Value};
 
@@ -9,6 +10,79 @@ use serde_json::{json, Value};
 /// classical law's drive is zero on those lines (its seed and every correction
 /// touch only the trusted ones), so the pulse is missing that energy.
 pub const UNCOVERED_WARN: f64 = 0.05;
+
+/// `drive_headroom` for the pulse modules: the drive's peak the identification says the
+/// pulse needs at `level_db`, against the ceiling a drive is held at and the abort that
+/// stops the run before its first pulse.
+pub fn pulse_headroom(vpk: f64, level_db: f64, ceiling: f64, abort: f64) -> Check {
+    let at = if level_db.abs() < 0.05 {
+        "at full level".to_owned()
+    } else {
+        format!("at {} dB", words(level_db, 1))
+    };
+    // a limit as it was typed: 10, not 10.0
+    let typed = |v: f64| format!("{}", (v * 1000.0).round() / 1000.0);
+    let short_db = |limit: f64| words(20.0 * (vpk / limit).log10(), 1);
+    let (severity, message) = if !(vpk.is_finite() && vpk > 0.0) {
+        (
+            Severity::Warning,
+            format!(
+                "The drive this test needs {at} cannot be predicted from the identification; \
+                 it is not checked against the drive ceiling of {} V.",
+                typed(ceiling)
+            ),
+        )
+    } else if vpk > abort {
+        (
+            Severity::Warning,
+            format!(
+                "The identification predicts a drive of {} V pk {at}, over the drive abort of \
+                 {} V: the run will stop before its first pulse. Lower the test by {} dB or \
+                 more to come under the ceiling of {} V.",
+                sig(vpk),
+                typed(abort),
+                short_db(ceiling),
+                typed(ceiling)
+            ),
+        )
+    } else if vpk > ceiling {
+        (
+            Severity::Warning,
+            format!(
+                "The identification predicts a drive of {} V pk {at}, over the drive ceiling \
+                 of {} V: the drive will be held at the ceiling, and the pulse will fall about \
+                 {} dB short.",
+                sig(vpk),
+                typed(ceiling),
+                short_db(ceiling)
+            ),
+        )
+    } else {
+        (
+            Severity::Info,
+            format!(
+                "The identification predicts a drive of {} V pk {at}, {} dB under the drive \
+                 ceiling of {} V.",
+                sig(vpk),
+                words(20.0 * (ceiling / vpk).log10(), 1),
+                typed(ceiling)
+            ),
+        )
+    };
+    Check::new(
+        "drive_headroom",
+        severity,
+        message,
+        json!({
+            "predicted": rnd(vpk, 4),
+            "ceiling": rnd(ceiling, 4),
+            "unit": "V pk",
+            "headroom_db": rnd(20.0 * (ceiling / vpk).log10(), 1),
+            "level_db": rnd(level_db, 2),
+            "abort": rnd(abort, 4),
+        }),
+    )
+}
 
 /// The uncovered lines the finding names, at most.
 const NAMED_LINES: usize = 6;

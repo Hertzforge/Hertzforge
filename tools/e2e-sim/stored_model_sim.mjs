@@ -371,11 +371,13 @@ async function reference(p) {
 
 /** Proceed to Run with the setup applied. */
 async function toRun(p) {
+	// Proceed to Run opens a new run when the last one has ended; Run, above, shows the last one
 	if (await tid(p, 'proceed-to-run').isVisible()) await tid(p, 'proceed-to-run').click();
-	else await tid(p, 'flow-run').click();
-	// the last run stays on the page until a new one is asked for
-	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await run(p)), 30_000);
-	if ((await run(p)) === 'finished') await tid(p, 'act-reset').click();
+	else {
+		await tid(p, 'flow-run').click();
+		await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await run(p)), 30_000);
+		if ((await run(p)) === 'finished') await tid(p, 'act-reset').click();
+	}
 	await until(p, 'the setup applied', async () => (await run(p)) === 'configured', 30_000);
 }
 
@@ -519,8 +521,6 @@ const finderState = (p) => attr(p, 'mf-run', 'data-state');
 async function climb(p) {
 	await until(p, 'a setup with nothing missing', async () => (await attr(p, 'mf-ready', 'data-ready')) === 'true', 60_000);
 	await tid(p, 'proceed-to-run').click();
-	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await finderState(p)), 30_000);
-	if ((await finderState(p)) === 'finished') await tid(p, 'act-reset').click();
 	await until(p, 'Start', async () => (await finderState(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
 	await tid(p, 'act-start').click();
 }
@@ -792,7 +792,7 @@ steps: try {
 	await fill(tid(a, 'model-level'), String(levels[1]));
 	await load(a, 'Step');
 	const report = await text(a, 'model-report');
-	check('the level asked for is the one that is read', report.includes(`Level 2 of 2, the nearest to ${levels[1]} dB`), report.match(/Level read.{0,40}/)?.[0]);
+	check('the level asked for is the one that is read', report.includes(`Level 1, the nearest to ${levels[1]} dB of the 2 stored`), report.match(/Level read.{0,40}/)?.[0]);
 	await startToCheck(a);
 	await tid(a, 'model-check-go').click();
 	await until(a, 'the run going on from the quieter level', goesOn, 180_000);

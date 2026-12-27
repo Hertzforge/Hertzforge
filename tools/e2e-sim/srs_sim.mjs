@@ -343,20 +343,20 @@ try {
 	await tid(a, 'act-fire').click({ force: true });
 	let early = '';
 	await until(a, 'the words for a Fire too early', async (p) => {
-		early = (await p.locator('[data-testid="shock-verb-hint"], [data-testid="refusal"]').allTextContents()).join(' ');
+		early = (await p.locator('[data-testid="verb-hint"], [data-testid="refusal"]').allTextContents()).join(' ');
 		return /may fire in|Not Yet|not passed/i.test(early);
 	}, 5000).catch(() => {});
 	check('a Fire too early waits, in words', /may fire in|Not Yet|not passed/i.test(early), early.trim().slice(0, 100));
 	await until(a, 'Fire offered again once the time between pulses has passed', async (p) => (await attr(p, 'act-fire', 'aria-disabled')) === 'false', 30_000);
 	check('Fire is offered again once the time between pulses has passed', true);
-	const levelBefore = await text(a, 'shock-level-now');
-	await until(a, 'the level step offered', async (p) => (await attr(p, 'shock-level-up', 'aria-disabled')) === 'false', 30_000);
-	await tid(a, 'shock-level-up').click();
-	await until(a, 'the level to move', async (p) => (await text(p, 'shock-level-now')) !== levelBefore, 10_000);
-	check('a 1 dB step moves the level', true, `${levelBefore} to ${await text(a, 'shock-level-now')}`);
-	await a.locator('[data-testid="shock-level-goto"]').selectOption({ index: 1 });
-	await until(a, 'the first level', async (p) => /-12\.0 dB/.test(await text(p, 'shock-level-now')), 10_000);
-	check('Go to level moves to a level of the table', true, await text(a, 'shock-level-now'));
+	const levelBefore = await text(a, 'act-level-now');
+	await until(a, 'the level step offered', async (p) => (await attr(p, 'act-level-up', 'aria-disabled')) === 'false', 30_000);
+	await tid(a, 'act-level-up').click();
+	await until(a, 'the level to move', async (p) => (await text(p, 'act-level-now')) !== levelBefore, 10_000);
+	check('a 1 dB step moves the level', true, `${levelBefore} to ${await text(a, 'act-level-now')}`);
+	await a.locator('[data-testid="act-level-goto"]').selectOption({ index: 1 });
+	await until(a, 'the first level', async (p) => /-12\.0 dB/.test(await text(p, 'act-level-now')), 10_000);
+	check('Go to level moves to a level of the table', true, await text(a, 'act-level-now'));
 	check('no train and no burst', (await tid(a, 'act-train').count()) === 0 && (await tid(a, 'act-burst').count()) === 0);
 	await shot(a, 'run_manual');
 

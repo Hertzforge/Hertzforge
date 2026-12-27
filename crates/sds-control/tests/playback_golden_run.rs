@@ -86,14 +86,14 @@ fn golden_drive(dir: &Path) -> (String, String) {
 }
 
 async fn golden_run() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = support::temp_folder::removed_after(std::env::temp_dir().join(format!(
         "sds-playback-golden-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-    ));
+    )));
     let (folder, sha) = golden_drive(&dir);
     let scan = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
         "not installed on this test host".into(),

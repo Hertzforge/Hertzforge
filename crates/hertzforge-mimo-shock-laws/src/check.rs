@@ -182,7 +182,7 @@ impl MimoShockCheckCase {
             }
             MimoShockCheckCase::DelayError => "the law's model is wrong by a 0.5 ms delay",
             MimoShockCheckCase::IdentificationError => {
-                "the plant identified 20 dB under the reference and the model 2 dB high"
+                "the system identified 20 dB under the reference and the model 2 dB high"
             }
             MimoShockCheckCase::MeasurementNoise => {
                 "noise at 3 % of the target rms on every measured response"

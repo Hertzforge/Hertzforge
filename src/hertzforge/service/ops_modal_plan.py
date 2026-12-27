@@ -319,7 +319,8 @@ TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_ta
 MAXIMUM = Param('maximum', 'Maximum (0: every mode)', 'number', default=0.0, unit='Hz',
                 min=0.0, step=100.0)
 RIGID = Param('rigid', 'Rigid', 'number', default=1.0, unit='Hz', min=0.01, step=0.5)
-PATH = Param('path', 'File (.npz; blank previews only)', 'string', default='')
+PATH = Param('path', 'File (.npz; blank previews only)', 'string', default='',
+             path=True)
 
 #: lines in the preview's FRFs
 PREVIEW_LINES = 1600

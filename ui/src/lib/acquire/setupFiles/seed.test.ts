@@ -39,7 +39,7 @@ import { MMIX_SECTIONS } from '../mimomixed/mmixSetup';
 import { MTWR_SECTIONS } from '../mimotwr/mtwrSetup';
 import { feeds } from '../mimotwr/mtwrSetup';
 import { PlaybackStore } from '../playback/playbackStore.svelte';
-import { ALARM_AT, applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, unclassed, vetSeed, type SeedAnswer } from './seed';
+import { ALARM_AT, applySets, markOf, noteWords, notesOf, putsOf, notFilledOf, notFilledWords, offerLine, pathWords, readBy, SEED_MODULES, seedList, tableChanges, tableToSet, typedForm, typedHelp, typedMatches, typeFirst, unclassed, vetSeed, type SeedAnswer } from './seed';
 import { holdForLimits } from '../actions';
 import { wireLeaves } from './wireLeaves';
 import { afterLayout, showTop, TestFrom } from './testFrom.svelte';
@@ -390,7 +390,8 @@ describe('a project object seeds a test setup', () => {
 		const off = [{ path: 'prep.detrend', value: 'none' }, { path: 'prep.highpass_hz', value: null }, { path: 'prep.taper_frac', value: null }];
 
 		const all = vet('twr', twr, off);
-		expect(all.changes).toEqual(['Preparation, mean or trend taken out: mean now, becomes none', 'Preparation, high-pass filter (Hz): 5 now, taken out', 'Preparation, end taper (share of the reference): 0.02 now, taken out']);
+		// the notes say what its derivation did, for the control service to say it beside its own
+		expect(all.changes).toEqual(['Notes: where the setup came from is written in them', 'Preparation, mean or trend taken out: mean now, becomes none', 'Preparation, high-pass filter (Hz): 5 now, taken out', 'Preparation, end taper (share of the reference): 0.02 now, taken out']);
 		expect(all.heed.join(' ')).not.toMatch(/twice/);
 		expect(all.heed).toEqual(['The waveform comes prepared: high-pass filtered at 5 Hz and tapered over 5 % at each end. The drive is corrected only from 20 to 2000 Hz, which cannot be turned off: what the waveform holds outside it is not corrected. The band is under Control.']);
 
@@ -400,6 +401,15 @@ describe('a project object seeds a test setup', () => {
 		expect(vet('mimo_twr', several, [{ path: 'conditioning.remove_mean', value: false }, { path: 'conditioning.fix_ends', value: false }]).heed).toEqual([]);
 		// a waveform nobody prepared is the test's to prepare
 		expect(vet('twr', twr, [], []).heed).toEqual([]);
+	});
+
+	it('writes in the notes at what a waveform was high-passed before TWR had it, in place of an earlier seed\'s line', () => {
+		const answer = (object: string, prepared: string[]) => ({ module: 'twr', sets: [], notes: [], prepared, origin: { kind: 'seed', object, issued: { specification: object, revision: 'A' } } }) as unknown as SeedAnswer;
+		const notes = (a: SeedAnswer, was: string) => markOf(a, { notes: was }).find((s) => s.path === 'notes')?.value;
+		const line = 'The waveform "Road" was high-pass filtered at 10 Hz by its derivation.';
+		expect(notes(answer('Road', ['its mean removed', 'high-pass filtered at 10 Hz']), 'mine')).toBe(`mine\n${line}`);
+		expect(notes(answer('Rail', []), `mine\n${line}`)).toBe('mine');
+		expect(notes(answer('Rail', []), 'mine')).toBeUndefined();
 	});
 
 	it('refuses a seed while the control service is not connected, or for another module', () => {
@@ -538,6 +548,9 @@ describe('the list of what can be picked', () => {
 		]);
 	});
 	it('says how several protective numbers are typed, and takes them as they are shown', () => {
+		const given = [{ path: 'abort', value: [6, 6] }, { path: 'ceiling', value: 5 }];
+		expect(typeFirst(given.slice(0, 1), ['abort'])).toBe('Type the 2 protective numbers above first');
+		expect(typeFirst(given, ['ceiling'])).toBe('Type the other protective number above first');
 		expect(typedHelp([[6, 6], [6, 6]])).toBe('Type the 4 numbers in this order with commas between, as in 6, 6, 6, 6');
 		expect(typedHelp(6)).toBeNull();
 		expect(typedForm(5.999999999999946)).toBe('6');
@@ -550,7 +563,7 @@ describe('the list of what can be picked', () => {
 		const next = [row(1), row(2, { role: 'control', enabled: false, units: 'm/s²', sensitivity_mv_per_eu: 10.2, range_max: 50, polarity: 'inverted' as never, description: 'Table', physical: { device: 'D1', channel: 'ai0' } }), row(3, { role: 'control' })];
 		expect(tableChanges(next, now)).toEqual([
 			'Channel 1 (In 1): role control now, becomes monitor; measured-level abort 50 g now, becomes none',
-			'Channel 2 (Table): name In 2 now, becomes Table; role monitor now, becomes control; on or off on now, becomes off; input none now, becomes D1/ai0; sensitivity 100 mV/g now, becomes 10.2 mV/m/s²; unit g now, becomes m/s²; range 100 g now, becomes 50 m/s²; polarity positive now, becomes inverted',
+			'Channel 2 (Table): name In 2 now, becomes Table; role monitor now, becomes control; on now, will be off; input none now, becomes D1/ai0; sensitivity 100 mV/g now, becomes 10.2 mV/m/s²; unit g now, becomes m/s²; range 100 g now, becomes 50 m/s²; polarity positive now, becomes inverted',
 			'Channel 3 (In 3): a new row. Role control, on, no input, sensitivity 100 mV/g, unit g, range 100 g, polarity positive, no measured-level abort',
 			'Channel 4 (In 4): taken out of the table'
 		]);
@@ -830,6 +843,9 @@ async function saved(files: SetupFiles, analysis: FakeAnalysis): Promise<TestSet
 	return kept!;
 }
 
+/** `v` as JSON readers may give it back: every object's members the other way round, a written-out number a last digit off. */
+const turned = <T,>(v: T): T => (Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : typeof v === 'number' && !Number.isInteger(v) ? v * (1 + Number.EPSILON) : v) as T;
+
 describe('a setup seeded from a specification that is not issued', () => {
 	type Draft = { setup: { record: { notes: string } }; apply(): Promise<boolean> };
 	for (const module of SEED_MODULES)
@@ -854,7 +870,8 @@ describe('a setup seeded from a specification that is not issued', () => {
 			await store.apply();
 			for (const a of asked.filter((x) => /\.configure$|^mimo_random\.setup$/.test(x.method))) expect(((a.params.config ?? a.params.setup) as Config).notes, 'the request the run record is written from').toBe(own);
 			const file = await saved(files, analysis);
-			expect(file.origin.standing, 'the saved setup').toEqual(answer.origin.standing);
+			expect(file.origin, 'the saved setup').toEqual(expect.objectContaining({ kind: 'typed', standing: answer.origin.standing, object: answer.origin.object, checksum: answer.origin.checksum, edited: true }));
+			expect(files.originWords, 'the setup bar once saved').toContain('The setup was changed after the seed was taken.');
 			expect(file.config.notes).toBe(own);
 			expect(files.originWords).toContain(words);
 			stop();
@@ -863,6 +880,51 @@ describe('a setup seeded from a specification that is not issued', () => {
 			const host = hostFor({ control: again.acq.control, acquire: again.acq, ...again.stores, config: {} } as unknown as AppState, module);
 			(host.store as Draft).setup.record.notes = '';
 			if (host.config()) expect(host.config()!.notes, 'after a reload').toBe(words);
+		});
+
+	it('says the edited channel table is not applied, where that is why no input matches', async () => {
+		const { bar, acq, analysis } = await shell();
+		const files = bar('mimo_random');
+		const { answer } = seeded('mimo_random');
+		const request = analysis.request.bind(analysis);
+		analysis.request = (async (method: string, params: Record<string, unknown> = {}) => {
+			const said = (await request(method, params)) as SeedAnswer;
+			return method === 'project.seed' ? { ...said, stopped: [{ control: '1X+', why: 'no input is at 1X+ or is called it', how: 'Name it' }] } : said;
+		}) as typeof analysis.request;
+		acq.rows[0].description = '1X+';
+		expect(await files.chooseSeed(answer.origin.object, beside(answer))).toBe(false);
+		expect(files.refused).toMatch(/apply the edited channel table first/);
+	});
+
+	for (const module of SEED_MODULES)
+		it(`${module}: an issued one is still named after its setup is saved and opened again`, async () => {
+			const all = module.startsWith('mimo_') ? await shakers(module, storage()) : { ...(await shell()), stop: () => {} };
+			const files = all.bar(module);
+			const { base, answer } = seeded(module);
+			const words = 'Setup seeded from "Gust", revision B, as issued.';
+			files.host.fill(base);
+			await files.chooseSeed(answer.origin.object, beside(answer));
+			files.seedPending!.answer.origin.standing = { state: 'issued', words };
+			await take(files, answer);
+			const file = await saved(files, all.analysis);
+			expect(file.origin).toMatchObject({ kind: 'seed', standing: { state: 'issued', words } });
+			expect(files.originWords).toBe(`Setup from the saved setup "Kept". ${words}`);
+			expect(await files.openSaved('Kept')).toBe(true);
+			expect(files.originWords, 'opened again').toBe(`Setup from the saved setup "Kept". ${words}`);
+			expect(files.origin.edited).toBe(false);
+			// the project gives an object's members in an order of its own: the setup the service holds is still this one
+			const store = files.host.store as unknown as { apply(): Promise<boolean>; setupStatus: string };
+			if (await store.apply()) {
+				const ask = all.analysis.request.bind(all.analysis);
+				all.analysis.request = (async (method: string, params: Record<string, unknown> = {}) => {
+					const got = (await ask(method, params)) as { setup?: TestSetupObject };
+					return method === 'project.open_setup' ? { setup: { ...got.setup!, config: turned(got.setup!.config) } } : got;
+				}) as typeof all.analysis.request;
+				expect(await files.openSaved('Kept'), files.refused ?? '').toBe(true);
+				expect(store.setupStatus).toBe('applied');
+				expect(files.said?.text).toContain('identical to the setup the control service holds');
+			}
+			all.stop();
 		});
 
 	it('sends the sentence in the request that configures the run', async () => {
@@ -880,7 +942,7 @@ describe('a setup seeded from a specification that is not issued', () => {
 		expect((sent.params.config as Config).notes).toBe(answer.origin.standing!.words);
 	});
 
-	it('leaves the notes of an issued one, and of a typed setup, as they were typed', async () => {
+	it('heads the notes of an issued one with how it stands, and leaves those of a typed setup as they were typed', async () => {
 		const { bar, analysis } = await shell();
 		const files = bar('random');
 		const answer = asIssued('random');
@@ -891,7 +953,9 @@ describe('a setup seeded from a specification that is not issued', () => {
 		expect(files.host.config()!.notes).toBe('typed');
 		await files.chooseSeed(answer.origin.object, beside(answer));
 		await take(files, answer);
-		expect(files.host.config()!.notes).toBe(String(seeded('random').answer.sets.find((x) => x.path === 'notes')?.value ?? 'typed'));
+		const own = String(seeded('random').answer.sets.find((x) => x.path === 'notes')?.value ?? 'typed');
+		expect(files.host.config()!.notes).toBe(`${answer.origin.standing!.words}\n${own}`);
+		expect(store.setup.record.notes).toBe(own);
 	});
 });
 
@@ -1182,7 +1246,7 @@ describe('what a seed says before it is taken', () => {
 		// an edit is the operator's own setup, and it is still marked
 		(files.host.store as { setup: { title: string } }).setup.title = 'Edited';
 		expect(files.originWords).toContain(words);
-		expect(files.origin.recorded).toEqual({ kind: 'typed', standing: answer.origin.standing });
+		expect(files.origin.recorded).toEqual({ kind: 'typed', standing: answer.origin.standing, object: answer.origin.object, checksum: answer.origin.checksum, edited: true });
 		void stores;
 	});
 });
@@ -1242,6 +1306,8 @@ describe('what a seed panel says in words', () => {
 		const on = (seconds: number) => vetSeed(answer, { module: 'random', protocol: 'sds/1', config: { schedule: { full_level_s: seconds } }, roundTrip: (c: Config) => c, canImport: false }).time;
 		expect(on(300)).toEqual(['Time at full level: 5 min, as the draft has it']);
 		expect(on(60)).toEqual(['Time at full level: 5 min']);
+		const vetted = vetSeed(answer, { module: 'random', protocol: 'sds/1', config: { schedule: { full_level_s: 60 } }, roundTrip: (c: Config) => c, canImport: false });
+		expect([vetted.said, vetted.unsaid, vetted.changes.length]).toEqual([[], [], 1]);
 	});
 
 	it('says before it is taken that no alarm can come before the abort, why, and where to type one', () => {
@@ -1250,6 +1316,11 @@ describe('what a seed panel says in words', () => {
 		const heed = (abort: number[], sets = answer.sets) => vetSeed({ ...answer, sets }, { module: 'mixed', protocol: 'sds/1', config: config(abort), roundTrip: (c: Config) => c, canImport: false }).heed;
 		expect(heed([6, 6])).toEqual([]);
 		expect(heed([3, 3])).toEqual(["The alarm band is no narrower than the abort band: Tone 1 (3 dB below, 3 dB above). The run would abort with no alarm before it. One of the two is the draft's own; the specification does not state it. After taking the seed, type a narrower alarm under Tones & Bands."]);
+		// a list of parts that states an alarm and no abort: the abort is the draft's own there too
+		const parts = [{ name: 'Tone 1', body: { alarm_db: [3, 3] } }];
+		const filled = () => ({ parts: parts.map((each) => ({ ...each, body: { ...each.body, abort_db: [3, 3] } })) });
+		const said = vetSeed({ ...answer, sets: [{ path: 'parts', value: parts }] } as never, { module: 'mixed', protocol: 'sds/1', config: config([6, 6]), roundTrip: filled as never, canImport: false }).heed;
+		expect(said[0]).toContain("One of the two is the draft's own");
 		expect(heed([1, 1], [{ path: 'parts.0.body.alarm_db', value: [6, 6] }, { path: 'parts.0.body.abort_db', value: [6, 6] }])[0]).toMatch(/states one band, and the test needs two/);
 	});
 

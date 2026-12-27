@@ -163,7 +163,7 @@ pub fn validate_classical_setup(s: &ClassicalSetup<'_>) -> Result<(), LawError> 
     ] {
         if len != bins {
             return Err(setup_err(format!(
-                "the plant's {name} has {len} bins; the record has {bins}"
+                "the system's {name} has {len} bins; the record has {bins}"
             )));
         }
     }
@@ -180,7 +180,7 @@ pub fn validate_classical_setup(s: &ClassicalSetup<'_>) -> Result<(), LawError> 
     }
     if !(p.epsilon.is_finite() && p.epsilon >= 0.0) {
         return Err(setup_err(
-            "the plant's epsilon is not a non-negative number",
+            "the system's epsilon is not a non-negative number",
         ));
     }
     if !(s.drive_ceiling.is_finite() && s.drive_ceiling > 0.0) {

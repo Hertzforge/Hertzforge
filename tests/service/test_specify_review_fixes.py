@@ -20,6 +20,7 @@ from hertzforge.io import seeds
 from hertzforge.report.derivation import blocks_from, content
 from hertzforge.service import ops_environment as env
 from hertzforge.service import projects as service_projects
+from hertzforge.service import rests_on
 from hertzforge.service.ops_specify import listed_sources
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import _preview_copy
@@ -802,7 +803,11 @@ def test_part_of_an_issue_is_not_removed(two_revisions):
         before = list(p)
         with pytest.raises(ProtocolError, match='stays with it'):
             service_projects.remove(SimpleNamespace(project=p, modified=False), {'names': [name]})
+        # and said before a person is asked whether to delete it
+        with pytest.raises(ProtocolError, match='stays with it'):
+            rests_on.answer(SimpleNamespace(project=p), {'names': [name]})
         assert list(p) == before
+    assert rests_on.answer(SimpleNamespace(project=p), {'names': ['Run 1']})['rests']
     # what it rests on may go, and the issue says so
     p.remove('Run 1')
     assert p['Life'].source_states(p)['Cruise', 'Run 1'] == MISSING

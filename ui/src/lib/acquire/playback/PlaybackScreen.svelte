@@ -61,8 +61,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="playback" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<PlaybackSummary {playback} onopen={(s: PlaybackSection) => open(s)} />
 {/snippet}
 
@@ -79,6 +82,7 @@
 	sections={PLAYBACK_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

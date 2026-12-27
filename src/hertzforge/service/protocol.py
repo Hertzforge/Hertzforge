@@ -14,7 +14,7 @@ PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
 #: the interface version in `hello`, major.minor: the minor raised for an additive change, the
 #: major for a breaking one (`schema/PROTOCOL.md`, "Interface Version")
-INTERFACE = '1.6'
+INTERFACE = '1.9'
 
 try:
     VERSION = _version('hertzforge')

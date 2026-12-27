@@ -258,6 +258,8 @@ pub struct RunView {
     pub alarms: Vec<Alarm>,
     pub lines: Option<Arc<Lines>>,
     pub control_psd: Option<Arc<Vec<f64>>>,
+    /// The level `control_psd` was measured at: its reference and bands are drawn there.
+    pub control_psd_level_db: Option<f64>,
     pub drive_psd: Option<Arc<Vec<f64>>>,
     /// Every enabled input's PSD and samples from the last control loop.
     pub inputs: Option<Arc<Inputs>>,
@@ -395,12 +397,14 @@ pub fn frequency_axis() -> Axis {
     Axis::new("Frequency", Some("Hz"), Scale::Log)
 }
 
-/// The **Control** view: control against the reference and its bands, at the last
-/// control loop's level, stepped on the run's lines.
+/// The **Control** view: control against the reference and its bands, at the level the
+/// control curve was measured at, stepped on the run's lines. The curve is kept through the
+/// shutdown ramp and after the run, so its bands are too.
 pub fn control_view(v: &RunView, arrays: &mut Arrays) -> Value {
     let empty = no_lines();
     let lines = v.lines.as_deref().unwrap_or(&empty);
-    let level = v.live_level_db.unwrap_or(0.0);
+    let measured = v.control_psd.as_ref().and(v.control_psd_level_db);
+    let level = measured.or(v.live_level_db).unwrap_or(0.0);
     let k = 10f64.powf(level / 10.0);
     let at = |band: &[f64]| -> Vec<f64> { band.iter().map(|x| x * k).collect() };
     let f = || lines.freqs.clone();

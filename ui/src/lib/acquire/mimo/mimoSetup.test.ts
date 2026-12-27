@@ -37,7 +37,8 @@ import {
 	toWireSetup,
 	ensureDofBands,
 	type EffectiveSpace,
-	type MimoDraft
+	type MimoDraft,
+	channelReasons
 } from './mimoSetup';
 import { missingList, missingWords, summarize, type SummaryInputs } from './summary';
 
@@ -108,6 +109,10 @@ describe('roles', () => {
 		const e = channelErrors(rows, d);
 		expect(e['channel.6'][0]).toContain('reference row');
 		expect(e['drive.3.peak_v']).toEqual(['At least the rms ceiling and at most 10 V.']);
+		// under a ceiling already refused, a peak the output can make is no second error
+		d.drives['3'] = { ...d.drives['3'], ceiling_vrms: 20, peak_v: 6 };
+		const over = channelErrors(rows, d);
+		expect([over['drive.3.ceiling_vrms'], over['drive.3.peak_v']]).toEqual([['Above 0 and at most 10 V rms.'], undefined]);
 		expect(e['drive.4.abort_vrms']).toEqual(['Above the ceiling, or off.']);
 		expect(e['drive.4.shaker'][0]).toContain('JSON');
 		expect(e['limit.5.ceiling']).toEqual(['Above 0.']);
@@ -434,6 +439,12 @@ describe('the setup summary', () => {
 		expect(s.find((x) => x.section === 'reference')?.state).toBe('Breakpoint tables: 2 by 2 on 491 lines');
 	});
 
+	it('does not call a reference complete while wrong channels keep it from being built', () => {
+		const x = inputs();
+		const wrong = { ...x, counts: { ...x.counts, channels: { errors: 12, warnings: 0 } } };
+		expect(summarize(wrong).find((s) => s.section === 'reference')?.missing).toEqual(['It is built once the channels are right.']);
+	});
+
 	it('says how a run identifies and what aborts it, on their own sections', () => {
 		const x = inputs();
 		const state = (id: string, more: object = {}) => summarize({ ...x, ...more }).find((s) => s.section === id)!.state;
@@ -481,6 +492,14 @@ describe('the setup summary', () => {
 		expect(s.map((x) => x.section)).toEqual(MIMO_SECTIONS.filter((x) => x.id !== 'record').map((x) => x.id));
 	});
 
+	it('says the first error of a section in its own words, and how many more there are', () => {
+		const x = inputs({});
+		const said = (count: object) => summarize({ ...x, counts: { ...x.counts, limits: { errors: 1, warnings: 0, ...count } } }).find((s) => s.section === 'limits')!.missing;
+		expect(said({ first: 'the abort is inside the alarm' })).toEqual(['The abort is inside the alarm.']);
+		expect(said({ errors: 3, first: 'Type a number.' })).toEqual(['Type a number. 2 more here.']);
+		expect(said({})).toEqual(['Fix the error here.']);
+	});
+
 	it('asks for the repair when the service refused lines it can repair', () => {
 		const refused = { ...structuredClone(built), ok: false, reference: null, psd: { ...built.psd, violations: 4, repair: { lines: 4, clamped: 4, max_change: 0.3, pairs: [] }, repair_accepted: false } };
 		const s = summarize(inputs({ ref: refused as never }));
@@ -518,3 +537,10 @@ describe("the run record's words", () => {
 	});
 });
 
+
+describe('errors in words', () => {
+	it('gives each reason once with its channels', () => {
+		const m = 'A drive ceiling is above 0 and at most 10 V rms.';
+		expect(channelReasons({ 'drive.14.ceiling_vrms': [m], 'drive.13.ceiling_vrms': [m], 'drive.13': ['shown on its row'], 'control.2.alarm_db': ['Wrong band.'] })).toEqual([`Channels 13, 14: ${m}`, 'Channel 2: Wrong band.']);
+	});
+});

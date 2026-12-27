@@ -8,7 +8,7 @@
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import { bandWords } from '../sine/sineWords';
-	import { clock, db } from '../words';
+	import { clock, db, nothingMissing } from '../words';
 	import { MSINE_SECTIONS, msineItemKey, msineSectionOf, msineTitleOf, TEST_KINDS, type MsineSection } from './msineSetup';
 	import type { MimoSineStore } from './msineStore.svelte';
 	import { reasonWords } from './msineWords';
@@ -22,6 +22,7 @@
 	const d = $derived(ms.setup);
 	const dry = $derived(ms.check && ms.checkedKey === ms.key ? ms.check.derived : null);
 	const todo = $derived(MSINE_SECTIONS.filter((s) => ms.counts[s.id].errors > 0));
+	const warned = $derived(MSINE_SECTIONS.some((s) => ms.counts[s.id].warnings > 0));
 	const levels = $derived(d.schedule.levels.filter(Number.isFinite));
 	const findings = $derived(ms.findings);
 	const SHAPE: Record<string, string> = { square: 'Square', more_controls_than_drives: 'More controls than drives', fewer_controls_than_drives: 'Fewer controls than drives' };
@@ -85,9 +86,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(MSINE_SECTIONS.map((s) => ({ label: s.label, warnings: ms.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

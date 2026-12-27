@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * A plant for the simulator from the open project, in Configure: a shape set at a channel
-	 * table's rows, played in place of the simulator's own plant. The analysis service builds the
+	 * table's rows, played in place of the simulator's own structure. The analysis service builds the
 	 * plant and writes its file (`project.plant_file`); the control service is selected with it.
 	 * The shell works nothing out: every refusal shown here is a service's.
 	 */
@@ -43,7 +43,7 @@
 	const seat = $derived(acq.session?.controller ?? null);
 	/** Control can be taken here: connected, not held, and nobody present holds it. */
 	const canClaim = $derived(acq.connected && !acq.isController && (!seat || !seat.present));
-	const refusal = $derived(acq.refusal?.verb === 'Use Plant' ? acq.refusal : null);
+	const refusal = $derived(acq.refusal?.verb === 'Use Structure' ? acq.refusal : null);
 
 	async function use() {
 		said = null;
@@ -59,8 +59,8 @@
 
 <section class="aq-panel" aria-labelledby="project-plant-title" data-testid="project-plant">
 	<div class="aq-head">
-		<h2 id="project-plant-title">Plant from the Project</h2>
-		<span class="aq-sub">A shape set of the open project at a channel table's rows, played in place of the simulator's own plant. The table's Drive rows drive it, in volts, and its other rows read it. Random and MIMO Random run on it; take the same table as the channel table.</span>
+		<h2 id="project-plant-title">Structure from the Project</h2>
+		<span class="aq-sub">A shape set of the open project at a channel table's rows, played in place of the simulator's own structure. The table's Drive rows drive it, in volts, and its other rows read it. Random and MIMO Random run on it; take the same table as the channel table.</span>
 	</div>
 	<div class="fields">
 		<div class="one">
@@ -89,13 +89,13 @@
 			{#if held}
 				<span class="eyebrow">Held</span> {held.name}, {held.outputs.length} {held.outputs.length === 1 ? 'output' : 'outputs'} and {held.drives.length} {held.drives.length === 1 ? 'drive' : 'drives'}. Use This Station with the simulator lets it go.
 			{:else}
-				<span class="aq-muted">The simulator plays its own plant.</span>
+				<span class="aq-muted">The simulator plays its own structure.</span>
 			{/if}
 		</p>
 		<div class="aq-actions">
 			{#if why}<span class="aq-muted aq-small">{why}</span>{/if}
 			{#if canClaim && !acq.locked}<button class="btn sm" data-testid="plant-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>{/if}
-			<button class="btn primary sm" data-testid="plant-use" disabled={!!why || acq.busy !== null} onclick={use}>{acq.busy === 'Use Plant' ? 'Building' : 'Use This Plant'}</button>
+			<button class="btn primary sm" data-testid="plant-use" disabled={!!why || acq.busy !== null} onclick={use}>{acq.busy === 'Use Structure' ? 'Building' : 'Use This Structure'}</button>
 		</div>
 	</div>
 	{#if acq.simSpeed !== null}

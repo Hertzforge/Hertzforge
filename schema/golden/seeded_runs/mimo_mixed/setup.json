@@ -101,8 +101,7 @@
           "kind": "tone",
           "schedule": {
             "kind": "fixed",
-            "hz": 144.0,
-            "for_s": 2.77777778
+            "hz": 144.0
           },
           "amplitude": [
             {
@@ -169,7 +168,7 @@
         0.5
       ]
     },
-    "full_level_duration_s": 3.0,
+    "full_level_duration_s": 2.778,
     "level_ramp_s": 0.5,
     "shutdown_ramp_s": 0.5,
     "part_ramp_s": 0.5,
@@ -607,8 +606,7 @@
         },
         "schedule": {
           "kind": "fixed",
-          "hz": 144.0,
-          "for_s": 2.77777778
+          "hz": 144.0
         },
         "amplitude": [
           {
@@ -966,7 +964,7 @@
         0.5
       ]
     },
-    "full_level_s": 3.0,
+    "full_level_s": 2.778,
     "estimation": {
       "frames_per_loop": 8,
       "memory_loops": 4.0,
@@ -1105,8 +1103,7 @@
             "kind": "tone",
             "schedule": {
               "kind": "fixed",
-              "hz": 144.0,
-              "for_s": 2.77777778
+              "hz": 144.0
             },
             "amplitude": [
               {
@@ -1189,7 +1186,7 @@
           0.5
         ]
       },
-      "full_level_duration_s": 3.0,
+      "full_level_duration_s": 2.778,
       "level_ramp_s": 0.5,
       "shutdown_ramp_s": 0.5,
       "part_ramp_s": 0.5,

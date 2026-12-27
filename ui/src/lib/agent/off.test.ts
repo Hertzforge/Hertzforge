@@ -1,6 +1,6 @@
 /**
  * With the agent seat off, or no seat setting on the station (the member absent), the shell is
- * today's: the run screens' header and run bar render as they do with no agent seat at all, the
+ * today's: the run screens' header renders as it does with no agent seat at all, the
  * Acquire workspace puts no pane beside a test type, Configure shows no agent access, the
  * technician's route shows only the way to the shell, and no agent element renders anywhere.
  */
@@ -8,7 +8,6 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { SessionState } from '$lib/protocol/types';
 import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
-import RunStatus from '$lib/acquire/RunStatus.svelte';
 import Acquire from '$lib/workspaces/Acquire.svelte';
 import ConfigureScreen from '$lib/acquire/ConfigureScreen.svelte';
 import TechnicianPage from '$lib/shell/TechnicianPage.svelte';
@@ -32,7 +31,7 @@ function feedOf(s: SessionState): AgentSeatFeed {
 	return feed;
 }
 
-/** A run screen's host as the header and run bar read it: a person holds control, no run. */
+/** A run screen's host as the header reads it: a person holds control, no run. */
 const host = {
 	run: null,
 	frame: null,
@@ -53,7 +52,6 @@ const host = {
 /** What a screen shows: the rendered markup without Svelte's hydration markers. */
 const shown = (html: string) => html.replace(/<!--[^]*?-->/g, '');
 const header = (context?: Map<unknown, unknown>) => shown(render(ScreenHeader, { props: { acq: host as never, name: 'Random', abortKeys: 'Cmd .' }, ...(context ? { context } : {}) }).body);
-const status = (context?: Map<unknown, unknown>) => shown(render(RunStatus, { props: { acq: host as never }, ...(context ? { context } : {}) }).body);
 const given = (feed: AgentSeatFeed) => new Map<unknown, unknown>([[AGENT_SEAT_FEED_KEY, feed]]);
 
 /** The Acquire workspace on a test type's screen, with its stores reduced to what it reads. */
@@ -95,12 +93,12 @@ describe('the shell with the agent seat off', () => {
 		['a person holds the seat', PERSON_HOLDS],
 		['an agent holds the seat', AGENT_HOLDS]
 	] as const) {
-		it(`renders today's header and run bar while ${name}`, () => {
-			const today = [header(), status()];
-			expect(today.join('')).not.toContain('data-agent');
+		it(`renders today's header while ${name}`, () => {
+			const today = header();
+			expect(today).not.toContain('data-agent');
 			for (const s of [NO_SETTING(session), OFF(session)]) {
 				const feed = feedOf(s);
-				expect([header(given(feed)), status(given(feed))]).toEqual(today);
+				expect(header(given(feed))).toBe(today);
 			}
 		});
 
@@ -132,7 +130,6 @@ describe('the shell with the agent seat off', () => {
 		const on = feedOf(AGENT_HOLDS);
 		expect(header(given(on))).toContain('data-agent="seat-chip"');
 		expect(header(given(on))).toContain('data-agent="take-back"');
-		expect(status(given(on))).toContain('data-agent="seat-chip"');
 		const pane = acquire(on);
 		// The pane comes beside the screen, after it: the screen itself is the same markup, in the
 		// same place, so the seat going on or off does not mount it anew.

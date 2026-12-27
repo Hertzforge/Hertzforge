@@ -230,6 +230,28 @@ def test_a_replication_run_has_no_kurtosis_chart(projects):
     assert 'kurtosis' not in str(report.blocks).lower() and 'Shape Of The Record' not in str(report.blocks)
 
 
+def test_a_replication_says_what_the_high_pass_did_to_the_waveform(projects):
+    """In the words the run's setup holds, beside the waveform it was given."""
+    project = copy.deepcopy(projects['twr'])
+    said = ("TWR's high-pass at 5 Hz is applied to the waveform before it is played: its peak goes "
+            'from 1.2 g to 0.9 g and its rms from 0.4 g to 0.3 g.')
+    setup = project['Run Record'].setup
+    setup['derived'] = {**setup['derived'], 'highpass': {
+        'corner_hz': 5, 'peak': [1.2, 0.9], 'rms': [0.4, 0.3], 'already_hz': None, 'message': said}}
+
+    def printed():
+        report = project[reports.generate(project, {'template': 'run'})]
+        return render_html(report, project, object_groups=project.object_groups)
+
+    page = printed()
+    assert 'its peak goes from 1.2 g to 0.9 g and its rms from 0.4 g to 0.3 g' in page
+    assert 'against the waveform as filtered' in page
+    # a run recorded before its setup said so
+    del setup['derived']['highpass']
+    page = printed()
+    assert 'as filtered' not in page and 'run_highpass' not in page
+
+
 def test_the_play_judged_has_one_number(projects):
     """Counted from 1 in the tolerance line, as the figure and the screen count it."""
     said = _said(projects['twr'], 'run_met')

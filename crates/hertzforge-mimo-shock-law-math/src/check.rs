@@ -194,7 +194,7 @@ pub fn drive_side(
 ) -> Result<DriveSide, String> {
     let (lines, n_d, n_c) = inverse.dims();
     if plant.dims() != (lines, n_c, n_d) || mask.len() != lines {
-        return Err("the inverse, plant and mask do not share lines and sizes".into());
+        return Err("the inverse, system and mask do not share lines and sizes".into());
     }
     let mut out = DriveSide {
         safe_gain: vec![f64::INFINITY; lines],
@@ -252,7 +252,7 @@ pub fn reachable_fraction(
 ) -> Result<Vec<f64>, String> {
     let (lines, n_c, n_d) = plant.dims();
     if mask.len() != lines || reference.len() != n_c || reference.iter().any(|r| r.len() != lines) {
-        return Err("the plant, mask and reference do not share lines and sizes".into());
+        return Err("the system, mask and reference do not share lines and sizes".into());
     }
     let (hp, _) = pinv(plant, Regularization::None).map_err(|e| e.to_string())?;
     let mut lost = vec![0.0; n_c];
@@ -311,7 +311,7 @@ pub fn shape_jacobian(
         || targets.len() != n_c
         || targets.iter().any(|t| t.len() != lines)
     {
-        return Err("the inverse, plant, mask and targets do not share lines and sizes".into());
+        return Err("the inverse, system, mask and targets do not share lines and sizes".into());
     }
     let mut m = vec![C64::new(0.0, 0.0); n_c * n_c];
     let mut y = vec![C64::new(0.0, 0.0); n_c];

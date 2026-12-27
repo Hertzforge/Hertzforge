@@ -139,6 +139,7 @@
           "value": 0.3,
           "center_hz": 400.0,
           "channel": null,
+          "resonance": null,
           "gauge": null
         }
       },

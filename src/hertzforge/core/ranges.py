@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +35,18 @@ PHASE_LIMIT_DEG = 5.0
 #: before there is no one delay between them. Phases that follow none stand 52 from it, read to a
 #: half turn. This project's own, and no standard's
 SKEW_SCATTER_DEG = 20.0
+
+
+def assumed_past(held: Sequence[Mapping[str, Any]], covers: Sequence[float]) -> str:
+    """That a tolerance over the frequencies `covers` is about a level with no data behind it where
+    the ends of its limit were `held` flat, each with its `end`, 'first' or 'last', and the
+    `level_from_hz` it was held from."""
+    ends = {each['end']: each['level_from_hz'] for each in held}
+    low, high = float(covers[0]), float(covers[-1])
+    return (f'Assumed: the tolerance covers {low_to_high(digits(low), digits(high))} Hz, and the '
+            f'limit was measured from {digits(ends.get("first", low))} to '
+            f'{digits(ends.get("last", high))} Hz. Past that it is about a level held flat, with '
+            'no data behind it')
 
 
 def digits(value: float, toward: int = 0) -> str:
@@ -142,6 +154,12 @@ _SAID_QUANTITY = re.compile(
     + '|'.join(map(re.escape, sorted(SAID_IN_SI, key=len, reverse=True))) + r')(?![\w²^*/·])')
 
 
+#: the range of what several findings read, "(0.5 to 2) m/s"
+_SAID_SPAN = re.compile(
+    rf'\(({_SAID_NUMBER}) to ({_SAID_NUMBER})\) ('
+    + '|'.join(map(re.escape, sorted(SAID_IN_SI, key=len, reverse=True))) + r')(?![\w²^*/·])')
+
+
 def quantities_said(text: str, shown: Callable[[str, str, str], str]) -> str:
     """A sentence with each quantity it says in SI put as `shown` puts it, given the number and
     the unit as written and the dimension they are of. A record keeps its sentences in SI, and
@@ -155,4 +173,10 @@ def quantities_said(text: str, shown: Callable[[str, str, str], str]) -> str:
         return re.sub(_SAID_NUMBER, lambda each: shown(
             each[0], unit, SAID_IN_SI[unit]).removesuffix(after), before) + last
 
-    return names_said.outside(text, lambda said: _SAID_QUANTITY.sub(put, said))
+    def span(found: re.Match[str]) -> str:
+        low, high, unit = found.groups()
+        low, high = (shown(each, unit, SAID_IN_SI[unit]) for each in (low, high))
+        return f'({low.partition(" ")[0]} to {high.replace(" ", ") ", 1)}'
+
+    return names_said.outside(
+        text, lambda said: _SAID_QUANTITY.sub(put, _SAID_SPAN.sub(span, said)))

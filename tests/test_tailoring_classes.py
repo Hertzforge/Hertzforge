@@ -202,7 +202,9 @@ def test_where_the_model_holds_nothing_the_levels_stay_and_the_cross_terms_are_z
 def test_only_what_was_left_open_is_filled():
     model, spec = coupled(), levels_only()
     filled = tc.fill_cross_terms(model, spec, 'none')[0]
-    for given, why in ((filled, 'writes cross terms'), (levels_only(1), 'one control')):
+    # it has cross terms, and which one is filled
+    for given, why in ((filled, r'specification\b.*\bcross terms\b.*\bopen\b.*\bfilled'),
+                       (levels_only(1), 'one control')):
         with pytest.raises(ValueError, match=why):
             tc.fill_cross_terms(model, given, 'measured')
     with pytest.raises(ValueError, match='cross terms are'):

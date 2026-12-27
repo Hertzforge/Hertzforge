@@ -70,7 +70,7 @@ OBJECT = Param('object', 'Object', 'enum', options_from='objects:' + '|'.join(SA
 FORMAT = Param('format', 'Format', 'enum', default='hforge', options=_formats())
 WRITTEN_ON = Param('geometry', 'Geometry an Exodus file\'s results are on (blank: none)', 'enum',
                    default='', options_from='objects:geometry')
-PATH = Param('path', 'Path on the service\'s machine', 'string', default='')
+PATH = Param('path', 'Path on the service\'s machine', 'string', default='', path=True)
 CREATOR = Param('creator', 'Creator, for ESCDF (blank: the login name)', 'string',
                 default='')
 #: the units a foreign format is written in: the window's display unit
@@ -78,7 +78,7 @@ CREATOR = Param('creator', 'Creator, for ESCDF (blank: the login name)', 'string
 WRITTEN_IN = Param('units', 'Units', 'enum', default='display', options=(
     Option('display', 'The display unit system'), Option('si', 'SI, as stored')))
 
-RUN = Param('path', 'Rattlesnake run (.nc4)', 'string', default='')
+RUN = Param('path', 'Rattlesnake run (.nc4)', 'string', default='', path=True)
 START = Param('start', 'Start (0: the run\'s start)', 'number', default=0.0, min=0.0,
               step=0.1, unit='s')
 STOP = Param('stop', 'Stop (0: the run\'s end)', 'number', default=0.0, min=0.0, step=0.1,
@@ -90,9 +90,9 @@ CHANNELS = Param('channels', 'Channels (coordinates or rows from 1; blank: all)'
 PREVIEWED = Param('record', 'Preview channel', 'integer', default=1, min=1, step=1)
 STREAM = Param('stream', 'Stream (0: the largest)', 'integer', default=0, min=0, step=1)
 TARGET = Param('target', 'Copy (blank: named for the window, beside the run)', 'string',
-               default='')
+               default='', path=True)
 
-TEXT = Param('path', 'Text file', 'string', default='')
+TEXT = Param('path', 'Text file', 'string', default='', path=True)
 DELIMITER = Param('delimiter', 'Delimiter', 'enum', default='found', options=(
     Option('found', 'As found'), Option('tab', 'Tab'), Option('semicolon', 'Semicolon'),
     Option('comma', 'Comma'), Option('pipe', 'Pipe'), Option('spaces', 'Spaces')))

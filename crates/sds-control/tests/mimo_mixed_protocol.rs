@@ -230,6 +230,52 @@ async fn mimo_mixed_the_dry_run_refuses_an_exclusion_narrower_than_two_lines() {
     assert_eq!(r["errors"], json!([]), "{r}");
 }
 
+/// What the start would refuse is refused by the check: a drive over what the output can
+/// make, each value on its field, and a table no structure of the simulator is the size of.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_mixed_the_dry_run_refuses_a_ceiling_over_the_output_and_a_table_no_structure_fits() {
+    let (_, mut c) = client().await;
+    controller(&mut c).await;
+    let mut over = config();
+    over["drives"][0]["peak_v"] = json!(995.0);
+    over["drives"][0]["abort_vpk"] = json!(1000.0);
+    let r = c
+        .ok(
+            "mimo_mixed.configure",
+            json!({"config": over, "dry_run": true}),
+        )
+        .await;
+    for (field, value) in [("peak_v", "995 V peak"), ("abort_vpk", "1000 V peak")] {
+        let at = format!("drives[0].{field}");
+        assert!(
+            r["errors"].as_array().unwrap().iter().any(|i| {
+                i["field"] == at.as_str()
+                    && i["reason"] == "out_of_range"
+                    && i["message"].as_str().is_some_and(|m| m.contains(value))
+            }),
+            "{at}: {r}"
+        );
+    }
+    // A fifth input, and no structure of five.
+    let (_, mut c) = client().await;
+    support::msine::controller(&mut c, 4, 1, 4).await;
+    let r = c
+        .ok(
+            "mimo_mixed.configure",
+            json!({"config": config(), "dry_run": true}),
+        )
+        .await;
+    assert!(
+        r["errors"].as_array().unwrap().iter().any(|i| {
+            i["reason"] == "structure_wrong_size"
+                && i["message"].as_str().is_some_and(|m| {
+                    m.contains("5 inputs and 4 drives") && m.contains("4 inputs and 4 drives")
+                })
+        }),
+        "{r}"
+    );
+}
+
 /// A member the controller does not read is refused on its path, not taken for
 /// its default; and a law of the other role's world, built in, is named as the
 /// wrong world rather than unknown.
@@ -757,12 +803,19 @@ async fn mimo_mixed_a_stop_ramps_every_part_down_and_ends_operator_stop() {
     let log = record_log(&end).await;
     let proceed = logged(&log, "action", "proceed");
     assert_eq!(
-        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        proceed["text"],
+        "A. Operator at Shell (controller) reviewed the identification and proceeded",
         "{proceed}"
     );
-    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    assert_eq!(
+        proceed["data"]["by"], "A. Operator at Shell (controller)",
+        "{proceed}"
+    );
     let last = logged(&log, "outcome", "operator_stop");
-    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
+    assert_eq!(
+        last["data"]["by"], "A. Operator at Shell (controller)",
+        "{last}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

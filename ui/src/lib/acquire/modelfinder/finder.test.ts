@@ -407,6 +407,11 @@ describe('words, shapes and lines', () => {
 		const after = (what: string, state: FinderRun['state'] = 'running') => aheadRows({ ...NEXT, state, bursts: [{ ...first, asked_db: -6, outcome: { ...first.outcome, what: what as never } }] }).map((r) => r.now);
 		expect(after('completed')).toEqual(['played', 'to_come', 'to_come']);
 		expect(after('cut')[0]).toBe('not_reached');
+		// the level the drives play says so, and the next one before it starts, half steps and all
+		const now = (over: Partial<FinderRun>) => aheadRows({ ...NEXT, bursts: [], ...over }).map((r) => r.now);
+		expect(now({ next: null, playing: { asked_db: -3 } as never })).toEqual(['to_come', 'playing', 'to_come']);
+		expect(now({ playing: null, next: { asked_db: 0 } as never })).toEqual(['to_come', 'to_come', 'next']);
+		expect(now({ state: 'held', next: null, playing: { asked_db: -3 } as never })).toEqual(['to_come', 'to_come', 'to_come']);
 		// a level the service refused was never played, and a run that is over has none to come
 		expect(after('refused', 'finished')).toEqual(['not_played', 'not_played', 'not_played']);
 		expect([hzPlace(10, [10, 1000]), hzPlace(100, [10, 1000]), hzPlace(9999, [10, 1000])]).toEqual([0, 50, 100]);

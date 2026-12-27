@@ -656,12 +656,18 @@ def over_findings(asked: Sequence[Asked], name: str) -> list[SpecifyFinding]:
 
 
 def elsewhere_findings(elsewhere: Sequence[Excess], name: str) -> list[SpecifyFinding]:
-    """Responses over a limit away from a resonance."""
+    """Responses over a limit away from a resonance: one finding for each gauge, with every band
+    it is over in and the most it is over by."""
+    by_gauge: dict[str, list[Excess]] = {}
+    for each in elsewhere:
+        by_gauge.setdefault(each.gauge, []).append(each)
     return [SpecifyFinding.of(
-        'over_response', record_name=name, channel_name=each.gauge, bands=((each.low, each.high),),
-        measured=each.over_db, unit='dB', measure='over its limit',
+        'over_response', record_name=name, channel_name=gauge,
+        bands=tuple((each.low, each.high) for each in held),
+        measured=max(each.over_db for each in held), unit='dB',
+        measure='over its limit' + (', at most' if len(held) > 1 else ''),
         effect='The article has no resonance there, so no notch is proposed.')
-        for each in elsewhere]
+        for gauge, held in by_gauge.items()]
 
 
 def low_coherence(model: ArticleModel, level: int, specification: Psd) -> str:

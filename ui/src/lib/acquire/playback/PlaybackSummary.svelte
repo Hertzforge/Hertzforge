@@ -8,7 +8,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { PLAYBACK_SECTIONS, playbackRows, type PlaybackSection } from './playbackSetup';
 	import type { PlaybackStore } from './playbackStore.svelte';
-	import { folderName } from '../words';
+	import { folderName, nothingMissing } from '../words';
 
 	interface Props {
 		playback: PlaybackStore;
@@ -20,6 +20,7 @@
 	const dry = $derived(playback.current);
 	const dv = $derived(dry?.derived ?? null);
 	const report = $derived(playback.checkReport);
+	const warned = $derived(PLAYBACK_SECTIONS.some((s) => playback.counts[s.id].warnings > 0));
 	const todo = $derived(PLAYBACK_SECTIONS.filter((s) => playback.counts[s.id].errors > 0));
 	const ch = $derived(playbackRows(playback.rows));
 	const n = (v: number, sig = 4) => formatNumber(v, sig);
@@ -58,7 +59,7 @@
 				{/each}
 			</ul>
 		{:else if dry && report?.pass}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(PLAYBACK_SECTIONS.map((s) => ({ label: s.label, warnings: playback.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>

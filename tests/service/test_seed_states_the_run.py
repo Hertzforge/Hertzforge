@@ -51,6 +51,78 @@ def test_the_time_on_test_is_the_time_at_full_level(module):
             'lines': ['120 s']} in seeds.shown(part)
 
 
+@pytest.mark.parametrize('seconds', [120.0, None])
+def test_the_tones_of_a_mixed_test_play_until_full_level_has_run(seconds):
+    """A tone that ends by its own seconds is over during the levels before full, and the run with
+    it: the tones have no end of their own, and full level lasts what the specification says."""
+    from .test_seeds import _mixed_tones
+
+    p, name = stated('mixed', {'test_duration': seconds} if seconds else None)
+    p.add('Tones', _mixed_tones())
+    part = seeds.seed(p, name, 'mixed', tones='Tones')
+    sets = {each['path']: each['value'] for each in part['sets']}
+    tones = [each for each in sets['parts'] if each['kind'] == 'tone']
+    assert tones and not any('end' in each['schedule'] for each in tones)
+    assert sets['schedule.full_level_s'] == (seconds or 4.0)
+    said = ' '.join(part['notes'])
+    if seconds:
+        assert 'plays to the end of the test, 120 s at full level' in said
+        assert 'Blade 4 s' in said
+    else:
+        assert 'set to 4 s, its longest tone\'s' in said
+    shown = {each['label']: each['lines'] for each in seeds.shown(part)}
+    assert shown['Time at full level'] == [f'{seconds or 4.0:g} s']
+    assert shown['Tones'][0].startswith('Blade: 0.5 g at 200 Hz, for the whole test')
+
+
+def test_a_swept_tone_full_level_may_not_see_the_whole_of_is_named():
+    from hertzforge.core.mixed_mode import Tone
+    from hertzforge.core.sine import SineSweepSpecification
+    from hertzforge.io.setup_convert import G
+
+    p, name = stated('mixed', {'test_duration': 30.0})
+    p.add('Tones', SineSweepSpecification(
+        [Tone(200.0, 0.5 * G, sweep_to=220.0, rate=1.0, name='Blade').sine_tone(20.0, 1)],
+        ['1Z+'], ordinate_dim='acceleration', ordinate_unit='m/s**2'))
+    part = seeds.seed(p, name, 'mixed', tones='Tones')
+    (line,) = [each for each in part['not_filled'] if each['label'] == 'Sweep of Blade at full level']
+    assert line['lines'] == ['One pass takes 20 s, and full level lasts 30 s']
+
+
+def test_a_floor_is_its_points_and_its_bands_are_lines_of_their_own():
+    p, name = stated('mixed')
+    part, sets = filled(p, name, 'mixed')
+    shown = {each['label']: each['lines'] for each in seeds.shown(part)}
+    assert len(shown['Floor']) == len(sets['parts'][0]['breakpoints'])
+    assert shown['Floor alarm band'] == ['3 dB below, 3 dB above']
+
+
+@pytest.mark.parametrize('value, plain', [
+    (2.000265, 2.0), (11.0003, 11.0), (97.0001, 97.0), (409.995, 410.0), (1.59972, 1.6),
+    (1234.5, 1234.5), (0.35614, 0.3561), (20.125, 20.125)])
+def test_a_number_read_from_a_record_is_written_as_a_person_types_it(value, plain):
+    assert seeds._plain(value) == plain
+
+
+def test_a_shock_seed_says_the_volts_are_not_known_yet():
+    for module in ('srs', 'classical_shock'):
+        part, _sets = filled(*stated(module), module)
+        (line,) = [each for each in part['not_filled'] if each['label'] == 'Drive in volts']
+        assert 'against your drive abort' in line['why']
+
+
+@pytest.mark.parametrize('low, block', [(200.0, 1024), (100.0, 1024), (40.0, 4096), (20.0, 8192),
+                                        (5.0, 8192)])
+def test_the_identification_of_an_srs_seed_reaches_its_lowest_band(low, block):
+    from hertzforge.core.data import ShockSpecification
+
+    p = life_of()
+    p.add('Shock', ShockSpecification([low, 2000.0], [[10.0, 100.0]], q=10.0,
+                                      response_dof=['1Z+'], ordinate_dim=['acceleration']))
+    part = seeds.seed(p, 'Shock', 'srs')
+    assert {each['path']: each['value'] for each in part['sets']}['identification.nfft'] == block
+
+
 @pytest.mark.parametrize('module', ['srs', 'classical_shock', 'mimo_shock'])
 def test_the_shocks_to_run_are_the_pulses_at_full_level(module):
     p, name = stated(module, quality={'shocks_to_run': {'count': 6, 'directions': 'both'}})

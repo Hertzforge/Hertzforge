@@ -40,6 +40,8 @@
 		review?: string | null;
 		/** The run state's feasibility: the review hold lists its pre-run checks. */
 		feasibility?: FeasibilityVerdict | null;
+		/** Where a drive over its limit is brought down in this test's setup, in words. */
+		lower?: string;
 		/** Lines of the type's own in the Run card, under the hold and the end. */
 		notes?: Snippet;
 		/** A notice across the top of the page, over the plots or whatever is in their place. */
@@ -68,7 +70,7 @@
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { host, screen, view, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, banner, over = null, cards, bodies, channels = [], empty = () => '', live = false, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
+	let { host, screen, view, prefix, attrs = {}, verbs, review = null, feasibility = null, lower, notes, banner, over = null, cards, bodies, channels = [], empty = () => '', live = false, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
 
 	const run = $derived(host.run);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
@@ -105,10 +107,10 @@
 						<p class="head"><strong>Holding for Review</strong></p>
 						<p class="msg">{review}</p>
 						{#if !compact && !proceed.enabled && proceed.reason && proceed.reason !== review}<p class="msg" data-testid="proceed-why">{proceed.reason}</p>{/if}
-						<PreRunChecks {feasibility} />
+						<PreRunChecks {feasibility} {lower} />
 					</div>
 					{#if !compact}
-						<button class="btn primary" aria-disabled={!proceed.enabled} class:off={!proceed.enabled} title={proceed.reason ?? undefined} onclick={() => proceed.enabled && host.proceed()} data-testid="review-proceed">Proceed</button>
+						<div class="go"><button class="btn primary" aria-disabled={!proceed.enabled} class:off={!proceed.enabled} title={proceed.reason ?? undefined} onclick={() => proceed.enabled && host.proceed()} data-testid="review-proceed">Proceed</button></div>
 					{/if}
 				</div>
 			{/if}
@@ -237,6 +239,26 @@
 		color: var(--blue-1);
 		background: var(--blue-weak);
 		border-color: var(--blue-2);
+	}
+
+	/* The warnings before a proceed have the card's whole width, and the button its own row under them. */
+	.hold {
+		flex-wrap: wrap;
+	}
+
+	.hold .what {
+		flex: 1 1 calc(100% - 32px);
+	}
+
+	/* in a low window the button stays in reach, on a row of its own, while the warnings above it scroll */
+	.hold .go {
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		flex: 1 0 100%;
+		justify-content: flex-end;
+		padding: var(--sp-2) 0;
+		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-1);
 	}
 
 	.end {

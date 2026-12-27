@@ -40,7 +40,7 @@ import { modelName } from '../model/model';
 import { recentModels } from '../model/storedModel.svelte';
 import { recheckOnChange } from '../recheck.svelte';
 import { regresses } from '../runOrder';
-import { errorCount, type FieldErrors } from '../setup';
+import { errorCount, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fitLines, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
@@ -103,7 +103,7 @@ export class ModelFinderStore {
 	private checkedAgainst = $state('');
 	checking = $state(false);
 	log = $state.raw<FinderLogEntry[]>([]);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 	frf = $state.raw<FinderFrf | null>(null);
 	frfError = $state<string | null>(null);
 	/** Every gauge and drive pair, read only while the screen shows them. */
@@ -146,7 +146,7 @@ export class ModelFinderStore {
 		this.drafts = options.drafts ?? true;
 		this.mimoReference = options.mimoReference ?? (() => null);
 		this.setup = this.read(SETUP_KEY, (v) => mergeFinderSetup(v as Partial<FinderDraft>)) ?? defaultFinderSetup();
-		this.held = this.read(HELD_KEY, (v) => v as { runId: string | null; key: string });
+		this.held = this.read(HELD_KEY, (v) => v as HeldKey);
 		this.control.on(MODEL_FINDER_TOPICS.status, (d) => {
 			this.events++;
 			this.onStatus(d as unknown as FinderState);
@@ -268,8 +268,8 @@ export class ModelFinderStore {
 	}
 
 	private keyFor(item: ReportItem): string {
-		// the service speaks of the plan as a whole in a finding without a place: the Levels tab's
-		return item.reason === ('plan_note' as string) && !item.field ? 'levels' : keyOf(item, this.rows, this.setup);
+		// the service speaks of the plan as a whole in a finding on no one field: the Levels tab's
+		return item.reason === ('plan_note' as string) && (!item.field || item.field === 'config') ? 'levels' : keyOf(item, this.rows, this.setup);
 	}
 
 	get counts(): Record<string, { errors: number; warnings: number }> {
@@ -287,8 +287,7 @@ export class ModelFinderStore {
 	get setupStatus(): SetupStatus {
 		const s = this.now;
 		if (!s) return 'none';
-		if (!this.held || this.held.runId !== s.run_id) return 'unread';
-		return this.held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	private get verbContext(): FinderVerbContext {
@@ -758,8 +757,9 @@ export class ModelFinderStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string }) {
-		this.held = h;
-		this.write(HELD_KEY, h);
+		const held = { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		this.write(HELD_KEY, held);
 	}
 
 	/** Send the setup. A table with edits is applied first: the service plans from its own. */

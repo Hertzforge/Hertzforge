@@ -26,6 +26,8 @@ import {
 import {
 	defaultAxis,
 	defaultDisplay,
+	keptLegend,
+	legendKept,
 	newPlotSpec,
 	type AxisDisplay,
 	type LineFamily,
@@ -268,7 +270,7 @@ export function readDisplay(v: unknown): PlotDisplay {
 		x: readAxis(v.x),
 		y: readAxis(v.y),
 		grid: oneOf(v.grid, ['major', 'minor', 'none'], d.grid),
-		legend: oneOf(v.legend, ['inside', 'outside', 'off'], d.legend),
+		legend: legendKept(v.legend),
 		legendCorner: oneOf(v.legendCorner, ['top-left', 'top-right', 'bottom-left', 'bottom-right'], d.legendCorner),
 		readout: typeof v.readout === 'boolean' ? v.readout : d.readout,
 		hidden: Array.isArray(v.hidden) ? [...new Set(v.hidden.filter((f): f is LineFamily => typeof f === 'string' && (FAMILIES as string[]).includes(f)))] : [],
@@ -380,6 +382,8 @@ export function readScreen(raw: unknown, offer: Offer, aspect = DEFAULT_ASPECT):
 			} else continue;
 			ids.add(pid);
 		}
+		// a page none of whose panels can be drawn here is not a page of this screen
+		if (!panels.length && Array.isArray(pv.panels) && pv.panels.length) continue;
 		if (!fits(panels, cols, rows)) panels = arrangeEvenly(panels, cols, rows, aspect);
 		pages.push({ id, name, cols, rows, panels, linkTime: pv.linkTime === true });
 	}
@@ -409,7 +413,7 @@ function savedDisplay(d: PlotDisplay) {
 		x: savedAxis(d.x),
 		y: savedAxis(d.y),
 		grid: d.grid,
-		legend: d.legend,
+		legend: keptLegend(d.legend),
 		legendCorner: d.legendCorner,
 		readout: d.readout,
 		hidden: [...d.hidden],
@@ -438,6 +442,11 @@ function savedSpec(s: PlotPanelSpec) {
 	const out: Record<string, unknown> = { quantity: s.quantity, channels: Array.isArray(s.channels) ? [...s.channels] : s.channels, arrange: s.arrange, points: s.points, title: s.title, display: savedDisplay(s.display) };
 	if (s.parts !== undefined) out.parts = Array.isArray(s.parts) ? [...s.parts] : s.parts;
 	return out;
+}
+
+/** A plot's choice as it is kept: two equal choices always give the same text. */
+export function savedPlot(s: PlotPanelSpec): string {
+	return JSON.stringify(savedSpec(s));
 }
 
 function savedPanel(p: Panel) {

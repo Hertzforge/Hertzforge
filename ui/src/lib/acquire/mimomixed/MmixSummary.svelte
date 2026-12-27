@@ -5,7 +5,7 @@
 	 * the grid, each control's reference rms and where the reference came from, and whether each
 	 * law may drive hardware); then what is left to fix, each a click from its section.
 	 */
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { BAND_LAW_WORDS, CEILING_RULE_WORDS, FILL_RULE_WORDS, MMIX_SECTIONS, type MmixSection } from './mmixSetup';
 	import type { MimoMixedStore } from './mmixStore.svelte';
 
@@ -18,6 +18,7 @@
 	const d = $derived(mm.setup);
 	const dry = $derived(mm.check && mm.checkedKey === mm.key && !mm.check.errors.length ? mm.check.derived : null);
 	const todo = $derived(MMIX_SECTIONS.filter((s) => mm.counts[s.id].errors > 0));
+	const warned = $derived(MMIX_SECTIONS.some((s) => mm.counts[s.id].warnings > 0));
 	const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 </script>
 
@@ -50,7 +51,7 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(MMIX_SECTIONS.map((s) => ({ label: s.label, warnings: mm.counts[s.id].warnings })))}</p>
 		{:else if mm.pending}
 			<p class="aq-small aq-muted">{mm.pending}</p>
 		{/if}

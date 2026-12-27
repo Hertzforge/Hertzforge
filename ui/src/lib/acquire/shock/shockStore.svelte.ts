@@ -37,7 +37,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -122,7 +122,7 @@ export class ShockStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<ShockDraft>(defaultShockSetup());
-	section = $state<ShockSection>('pulse');
+	section = $state<ShockSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -150,7 +150,7 @@ export class ShockStore {
 	/** Each picked pulse's views, as `shock.pulse` gave them. */
 	overlayViews = $state.raw<Record<number, View[]>>({});
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
@@ -279,9 +279,7 @@ export class ShockStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -478,15 +476,16 @@ export class ShockStore {
 
 	/** The run's pulse rows from the start, after a new run or a reconnection. */
 	async loadPulses(runId: string | null): Promise<void> {
+		// Another run's rows never stay: a pulse row is keyed by its index within its own run.
+		if (runId !== this.pulsesRun) {
+			this.pulses = [];
+			this.log = [];
+		}
 		this.pulsesRun = runId;
 		this.overlay = [];
 		this.overlayViews = {};
 		this.lastViews = [];
-		if (!runId) {
-			this.pulses = [];
-			this.log = [];
-			return;
-		}
+		if (!runId) return;
 		try {
 			const [res, log] = await Promise.all([this.control.request<ShockPulsesResult>('shock.pulses', { since: 0 }), this.control.request<ShockLogResult>('shock.log', { since: 0 })]);
 			if (this.pulsesRun !== runId) return;
@@ -624,13 +623,18 @@ export class ShockStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the run uses its rows. */
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('classical_shock');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -652,7 +656,6 @@ export class ShockStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPulses(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

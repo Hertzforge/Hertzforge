@@ -503,6 +503,11 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
     let said = predicted(m, f, b, from);
     let level = b.level.and_then(|i| m.levels().get(i));
     let found = level.map(|l| &l.measured.est.auto);
+    // Against the highest test, over the controls, as the stored model states its levels.
+    let measured_db = found.map(|a| {
+        let shares = (0..f.controls).map(|i| (f.rms(a, gauges, i) / reference[i]).powi(2));
+        10.0 * (shares.sum::<f64>() / f.controls as f64).log10()
+    });
     let controls: Vec<Value> = (0..f.controls)
         .map(|i| {
             let worst = found.and_then(|found| largest_error(m, f, &said, found, i));
@@ -532,6 +537,7 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
         "kind": kind_name(b.kind),
         "outcome": outcome_json(f, b),
         "reached_db": reached.map(rounded), "stages_db": nums(&b.stages_db),
+        "level": b.level, "measured_db": measured_db.map(fin),
         "time_s": num(b.time_s), "ceiling_s": num(b.ceiling_s),
         "controls": controls, "drives": drives, "headroom": headroom,
         "worst_measured": b.worst.map(|w| f.worst_measured(&w)),
@@ -1035,6 +1041,15 @@ fn check_json(f: &Facts, c: &Check, survey: &str) -> Value {
             format!("{survey} was compared with the opening one and not judged."),
         ),
     };
+    // The verdict is of the bands that could be judged, so the others are named beside it.
+    let aside = c.reading.as_ref().and_then(|r| r.bands_words());
+    let message = match aside {
+        Some(bands) if c.verdict == Judged::NotJudgedBurst => {
+            format!("{survey} could not be judged: {bands}.")
+        }
+        Some(bands) => format!("{message} But {bands}."),
+        None => message,
+    };
     let (below, above) = gates(&c.gates);
     let reading = c
         .reading
@@ -1520,6 +1535,8 @@ mod tests {
             worst: Some(at(value)),
             judged: 1.0,
             is_change: value > 0.1,
+            set_aside: Vec::new(),
+            bands: 1,
         });
         Check {
             verdict,
@@ -1534,6 +1551,7 @@ mod tests {
                 significant_line_fraction: 0.1,
                 worst_gauge: None,
                 gauges_not_judged: None,
+                bands_not_judged: None,
             }),
             gauges: gauges.into(),
             alarms: Alarms::default(),

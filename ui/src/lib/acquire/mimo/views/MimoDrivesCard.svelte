@@ -32,6 +32,7 @@
 			{/each}
 		</tbody>
 	</table>
+	<p class="aq-muted aq-small">Cap: how much of the power it asked for a drive was given, at the line held down most. 1.00 is all of it.</p>
 {:else}
 	<p class="aq-muted aq-small">Shown once the drives play.</p>
 {/if}

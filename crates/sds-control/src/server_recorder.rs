@@ -347,7 +347,7 @@ impl Service {
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),
                 record: self.opts.record.clone(),
-                by: inner.session.client_name(conn.id, &conn.peer),
+                by: inner.session.operator_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -370,7 +370,7 @@ impl Service {
     ) -> Result<Value, MethodError> {
         no_params(params, verb)?;
         let run = self.controlled_recorder(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let r = run.clone();
         let answer = blocking(VERB_WAIT, move || f(&r, &by)).await??;
         Ok(if answer.is_null() {
@@ -427,7 +427,7 @@ impl Service {
             let Some(run) = inner.recorder.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));

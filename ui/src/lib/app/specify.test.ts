@@ -1,3 +1,4 @@
+import { refusedFields } from '$lib/forms/told';
 import { describe, expect, it, vi } from 'vitest';
 import { AppState } from './state.svelte';
 import { readConfig } from './config';
@@ -296,6 +297,7 @@ describe('the open findings and the plan as the service says them', () => {
 		const [many, two, one] = readFindings([table(columns, ['Combine', 'Blocks issue', 'Low 0.4', 'Hold the ends or do steps 3, 4 and 12 again, or accept it as it is', '3', 'a', 'Low 0.4 dB'], ['Combine', 'Note', 'Two', 'Do steps 3 and 4 again', '3', 'c', 'Two'], ['Combine', 'Note', 'Few', 'Do step 3 again', '3', 'b', 'Few'])]);
 		expect([many.steps, two.steps, one.steps]).toEqual([['3', '4', '12'], ['3', '4'], ['3']]);
 		expect(clears(many)).toBe('Hold the ends or do each of these steps again, or accept it as it is');
+		expect(clears({ ...one, action: 'Do step 2 again from Run 2 Screened, or accept it as it is' }, false)).toBe('Do step 2 again from Run 2 Screened');
 		expect(clears(two)).toBe('Do each of these steps again');
 		expect(clears(one)).toBe('Do step 3 again');
 		expect([many.finding, many.said]).toEqual(['Low 0.4', 'Low 0.4 dB']);
@@ -423,6 +425,13 @@ describe('a refusal that names its field', () => {
 		expect(s.refusals).toEqual({});
 	});
 
+	it('does not say that two fields left blank do not go together', () => {
+		const at = [{ name: 'b', label: 'Exponent', type: 'number' }, { name: 'q', label: 'Q', type: 'number' }] as never;
+		const said = refusedFields({ params: ['b', 'q'] }, at, 'Give the exponent and Q.', { b: null, q: null });
+		expect(said.b).toBe('Give the exponent and Q.');
+		expect(said.q).toBe('This is blank too. The reason it is needed is under Exponent.');
+	});
+
 	it('points the other fields named to the first, and leaves out what the form does not show', async () => {
 		const { s } = await open({ params: ['cross', 'coherence', 'elsewhere'] });
 		s.values.cross = 'none';
@@ -494,6 +503,17 @@ describe('a count of breakpoints', () => {
 		expect(s.listOld).toEqual({ asks: true });
 		await s.listAgain();
 		expect(runs[1].params).toMatchObject({ shape: 'step', floor_db: 2 });
+		expect(s.listOld).toBeNull();
+	});
+
+	it('says of any preview left on show that a value was changed since', async () => {
+		const op = { ...KEPT, params: [{ name: 'floor_db', label: 'Floor', type: 'number', default: 1 }] };
+		const { s } = await open(op);
+		await s.run(true);
+		expect(s.listOld).toBeNull();
+		s.values.floor_db = 2;
+		expect(s.listOld).toEqual({ asks: false });
+		s.values.floor_db = 1;
 		expect(s.listOld).toBeNull();
 	});
 
@@ -697,6 +717,19 @@ describe('the Specify workspace', () => {
 		expect(runs).toEqual([{ op: 'project.apply_finding_action', params: { data: 'Flight 1 Screened', findings: '2', action: 'mask', derivation: 'Record' } }]);
 	});
 
+	it('draws the screen on show as an action left it, and no other result', async () => {
+		const after = [{ view: 'table', title: 'Findings of Flight 1 Screened', columns: ['State'], rows: [['Chosen: Mask']] }];
+		const { s } = await make(project(...FULL, record('Record')), () => ({ views: after, project: project(...FULL, record('Record')) }));
+		s.result = { title: 'Reduce Data', views: [] };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(s.result?.title).toBe('Reduce Data');
+		await s.refresh();
+		s.result = { title: 'Apply Action', views: [{ view: 'table', title: 'Findings', columns: ['State'], rows: [['A person chooses']] }] as never };
+		await s.applyAction(s.findings[0], 'mask');
+		expect(JSON.stringify(s.result?.views)).not.toContain('A person chooses');
+		expect(s.result?.views).toEqual(after);
+	});
+
 	it('takes no second action on a finding until the list says what the first one left open', async () => {
 		const after = project(...FULL, record('Record'));
 		const { app, s, runs } = await make(project(...FULL, record('Record')), () => ({ views: [], project: after }));
@@ -783,7 +816,12 @@ describe('the Specify workspace', () => {
 
 		it('is another form once another operation is picked', async () => {
 			const { s } = await opened();
+			s.openOp(DERIVE);
+			expect([s.again, s.values.low]).toEqual([null, undefined]);
+			// and picked again it shows what is in use, as a form nobody asked to do the step again with
 			s.openOp(LIMIT);
+			expect([s.values.low, s.again?.number, s.inUse]).toEqual([20, '1', true]);
+			s.reset();
 			expect(s.values.low).toBe(0);
 			expect(s.notes).toEqual({});
 		});
@@ -1671,6 +1709,19 @@ describe('what the forms are answered with and sent', () => {
 		expect(runs[0].params).toEqual({ derivation: 'Record', specification: 'Spec', name: 'Life Cruise 2', revises: 'Roof, aft', by: 'A. Person', with_open: true });
 	});
 
+	it('stays on the derivation that was issued, whichever other is open', async () => {
+		const open = project(...FULL, specOf('Spec'), record('Other'), record('Record'));
+		const { app, s } = await make(open, () => ({ views: [], project: project(...FULL, specOf('Spec'), record('Other'), record('Record', 'A')) }));
+		app.catalog = { operations: [...ops, ISSUE] } as never;
+		expect(s.record?.name).toBe('Record');
+		s.stage = 2;
+		s.openOp(ISSUE.id);
+		s.knowing = true;
+		s.values = { ...s.values, specification: 'Spec', by: 'A. Person' };
+		await s.run();
+		expect([s.runError, s.record?.name, s.record?.derives?.revision]).toEqual([null, 'Record', 'A']);
+	});
+
 	it('asks whether a revision is issued though nothing was changed only where nothing was', async () => {
 		const REPEATS = { ...ISSUING, params: [...ISSUING.params, { name: 'unchanged', label: 'Issue it though nothing was changed', type: 'boolean', default: false }] };
 		const asks = (said: string) => table(['Param', 'Opens with', 'Said'], ['specification', 'Spec', ''], ['name', 'Life Cruise', ''], ['unchanged', '', said]);
@@ -1825,6 +1876,15 @@ describe('what the forms are answered with and sent', () => {
 		expect(s.madeAll).toEqual(['Matrix']);
 	});
 
+	it('offers a folder of only the references this derivation made', async () => {
+		const made = (name: string, by: string) => ({ name, kind: 'specification', groups: [], made_in: [by] });
+		const { app, s } = await make(project(...FULL, made('Mine', 'Record'), made('Theirs', 'Another'), record('Record')));
+		const folder = { id: 'project.write_reference_folder', title: 'Write Reference Folder', workspace: 'specify', summary: '', outputs: ['reading'], params: [enumOf('derivation', 'objects:derivation_record'), enumOf('specification', 'objects:specification'), { name: 'folder', label: 'New folder', type: 'string' }] };
+		app.catalog = { operations: [...ops, folder] } as never;
+		s.openOp('project.write_reference_folder');
+		expect(s.formParams.find((p) => p.name === 'specification')?.options?.map((o) => o.value)).toEqual(['Mine']);
+	});
+
 	it('opens the form a finding names, at its stage and filled in, and runs nothing', async () => {
 		const opens = JSON.stringify([{ label: 'Derive', operation: DERIVE, stage: 'combine', params: { derivation: 'Record', source: 'Flight 2' } }]);
 		const [found] = readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it', 'Opens'], ['Shape', 'Needs a look', 'Profile higher over its limit than wanted', 'Band the spectrum', opens])]);
@@ -1835,6 +1895,13 @@ describe('what the forms are answered with and sent', () => {
 		expect([s.stage, s.opId, s.values.source]).toEqual([1, DERIVE, 'Flight 2']);
 		expect(runs.slice(ran).filter((each) => each.op === DERIVE)).toEqual([]);
 		expect(readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it'], ['Shape', 'Note', 'Few', ''])])[0].opens).toEqual([]);
+	});
+
+	it('has a file imported beside the form that takes out a source the project does not hold', async () => {
+		const opens = JSON.stringify([{ label: 'Remove Source', operation: 'project.remove_environment_source', stage: 'sources', params: { environment: 'Life', event: 'Cruise', name: 'Flight 2' } }]);
+		const read = (given: string) => readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it', 'Opens'], ['Sources', 'Blocks issue', 'Flight 2 is not in the project', 'Import it again', given])])[0];
+		const { s } = await make(project(...FULL, record('Record')));
+		expect([s.lacksSource(read(opens)), s.lacksSource(read(''))]).toEqual([true, false]);
 	});
 
 	it('goes to the derivation that blocks this one, though it is of another event', async () => {
@@ -2023,6 +2090,88 @@ describe('the form after an undo', () => {
 		await s.undoLast();
 		await s.refresh();
 		expect([s.values.margin_db, s.again?.number]).toEqual([6, '1']);
+	});
+
+	it('opens on the values in use, and asks before it takes the place of their step', async () => {
+		const { app, s } = await make(project(...FULL, record('Record')), undefined, margin('6'));
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		expect([s.values.margin_db, s.picked, s.again?.number, s.inUse]).toEqual([6, ['Flight 1'], '1', true]);
+		await s.run();
+		const calls = vi.mocked(app.analysis.request).mock.calls as unknown as [string, { op: string; ask_replace?: boolean }][];
+		expect(calls.map(([, sent]) => sent).findLast((sent) => sent?.op === DERIVE)?.ask_replace).toBe(true);
+		// Start Over gives the defaults, and a form a person opened to do the step again asks nothing
+		s.reset();
+		expect([s.again, s.inUse]).toEqual([null, false]);
+		s.doStepAgain('1');
+		expect([s.again?.number, s.inUse]).toEqual(['1', false]);
+	});
+
+	const CHECK = { id: 'project.check_feasibility', title: 'Check Feasibility', params: [enumOf('specification', 'objects:specification'), INSIDE] };
+	const checked = async (more: View[] = [], op = CHECK) => {
+		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'Done', '', '', ''], ['Combine', 'Done', '', `${DERIVE}, project.tailor_reference`, ''], ['Check and issue', 'Not started', '', CHECK.id, '']), ...margin('6').slice(1, 3), table(['Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'], ['1', 'Combine', 'Derive', DERIVE, 'Flight 1', 'Spec', ''], ['2', 'Check and issue', 'Check', CHECK.id, 'Spec', '', '']), table(['Step', 'Parameter', 'Value', 'Chosen by', 'Name', 'Param'], ['2', 'Specification', 'Spec', 'PERSON', '', 'specification']), ...more];
+		const { app, s } = await make(project(...FULL, specOf('Theirs'), specOf('Spec'), specOf('Spec (2)'), record('Record')), undefined, stages);
+		app.catalog = { operations: [...ops, op] } as never;
+		return s;
+	};
+
+	it('opens a check done again on what took the place of what it read', async () => {
+		const s = await checked([table(['Step', 'It read', 'Now'], ['2', 'Spec', 'Spec (2)'])]);
+		s.doStepAgain('2');
+		expect([s.values.specification, s.again?.number]).toEqual(['Spec (2)', '2']);
+	});
+
+	it('opens a check from the list on what would be issued', async () => {
+		const s = await checked([table(['Specification', 'Name', 'Revision', 'Duration'], ['Spec (2)', 'Life Cruise', 'B', '60 s'])]);
+		s.stage = 2;
+		s.openOp(CHECK.id);
+		expect(s.values.specification).toBe('Spec (2)');
+	});
+
+	it('offers a tailoring only the levels the derivation in hand made', async () => {
+		const FILL = { ...CHECK, id: 'project.tailor_reference', title: 'Fill Cross Terms' };
+		const s = await checked([], FILL);
+		s.stage = 1;
+		s.openOp(FILL.id);
+		expect(s.formParams.find((p) => p.name === 'specification')?.options?.map((o) => o.value)).toEqual(['Spec']);
+	});
+
+	it('shows the values in use, and not the defaults, after everything is brought up to date', async () => {
+		const stages = margin('6');
+		const { app, s } = await make(project(...FULL, record('Record')), () => ({ views: [], project: project(...FULL, record('Record')) }), stages);
+		app.catalog = { operations: [...ops, { id: 'project.bring_up_to_date', title: 'Bring Up to Date', params: [INSIDE] }] } as never;
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		await s.run();
+		// the step that was run again is told by what it made, which is new
+		stages.splice(3, 1, table(['Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'], ['1', 'Combine', 'Derive', DERIVE, 'Flight 1', 'Spec (2)', '']));
+		await s.bringUpToDate();
+		await s.refresh();
+		expect(s.values.margin_db).toBe(6);
+	});
+
+	it('follows the values in use while nothing was typed, and keeps what was', async () => {
+		const stages = margin('6');
+		const { s } = await make(project(...FULL, record('Record')), undefined, stages);
+		s.pickStage(1);
+		s.openOp(DERIVE);
+		stages.splice(0, stages.length, ...margin('9'));
+		await s.refresh();
+		expect(s.values.margin_db).toBe(9);
+		s.values.margin_db = 4;
+		stages.splice(0, stages.length, ...margin('7'));
+		await s.refresh();
+		expect(s.values.margin_db).toBe(4);
+	});
+
+	it('takes the list of what would run away once the project is another', async () => {
+		const { app, s } = await make(project(...FULL, record('Record')), undefined, margin('6'));
+		Object.assign(s, { flow: { preview: true, sentence: '', ran: [], stopped: '', why: '', supplies: '', finding: '', found: [], unread: '' }, flowOf: app.project.summary });
+		await s.refresh();
+		expect(s.flow).not.toBeNull();
+		app.project.apply(project(...FULL, record('Record')));
+		await s.refresh();
+		expect(s.flow).toBeNull();
 	});
 
 	it('keeps what was typed after the run that was undone', async () => {
@@ -2224,9 +2373,9 @@ describe('a value kept from an earlier step', () => {
 	const HEAD = ['Operation', 'Param', 'Value', 'Step', 'From', 'Object', 'Label', 'Shown'];
 	const row = (param: string, value: string, object = 'Flight 1', step = '1') => [LIMIT, param, value, step, 'Screen Shocks', object, param, value];
 	const both = (param: string, value: string) => [row(param, value), row(param, value, 'Flight 2')];
-	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')]) {
+	async function kept(rows: string[][] = [...both('q', '25'), ...both('pyroshock', 'true'), ...both('per_octave', '12')], revision: string | null = null) {
 		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Combine', 'In work', '', LIMIT, '']), ...STAGES.slice(1), table(HEAD, ...rows)];
-		const made = await make(project(...FULL, record('Record')), undefined, stages);
+		const made = await make(project(...FULL, record('Record', revision)), undefined, stages);
 		made.app.catalog = { operations: OPS } as never;
 		made.s.openOp(LIMIT);
 		made.s.readKept();
@@ -2238,6 +2387,12 @@ describe('a value kept from an earlier step', () => {
 		const { s } = await kept();
 		expect(s.values).toMatchObject({ q: 25, pyroshock: true, per_octave: 12 });
 		expect(s.notes.q).toEqual({ lead: 'Kept from step 1, Screen Shocks.', text: 'It is run again unless you change it here.' });
+	});
+
+	it('is in its field at an issued revision too, where the service still says one', async () => {
+		const { s } = await kept([row('q', '25')], 'A');
+		expect(s.openRecord).toBeNull();
+		expect(s.values.q).toBe(25);
 	});
 
 	it('is not sent as a person\'s while nobody changes it: left out, or named as untouched where it has no default', async () => {
@@ -2388,7 +2543,7 @@ describe('the form that signs a tailoring policy', () => {
 	it('opens with neither chosen, says what it waits for, and signs nothing', async () => {
 		const { s, runs } = await open();
 		expect(s.values.two_people).toBe('');
-		expect(s.waiting).toBe('Still to choose: "Who gives the two signatures of a series".');
+		expect(s.waiting).toBe('Still needed: "Who gives the two signatures of a series".');
 		await s.run();
 		expect(runs).toEqual([]);
 		expect(s.stopped).toBe('Nothing was run. Put right first: Who gives the two signatures of a series.');
@@ -2552,6 +2707,15 @@ describe('what a form of Specify opens with, and who signs', () => {
 		expect(s.values.source, 'one that is a source already is passed over').toBe('Other');
 		expect(s.notes.source).toEqual({ lead: 'DEFAULT.', text: 'It came in with the last import.' });
 	});
+	it('opens Add Source on nothing where something came in after the last import by another way', async () => {
+		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };
+		const { app, s } = await make(project(...FULL, psd('Rail Impact')));
+		app.catalog = { operations: [...app.catalog!.operations, ADD] } as never;
+		app.project.cameIn = ['Other'];
+		s.openAtSources(ADD.id);
+		expect(s.values.source).toBe('');
+		expect(s.notes.source?.lead).toBeUndefined();
+	});
 	it('opens Add Source on nothing once the derivation has steps: what came in last may be of another event', async () => {
 		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };
 		const { app, s } = await make(project(...FULL, record('Record')));
@@ -2581,11 +2745,79 @@ describe('what a form of Specify opens with, and who signs', () => {
 		expect(s.notes.origin).toEqual({ lead: 'As the last source.', text: 'Change it where this one differs.' });
 		s.values.source_class = 'model';
 		expect(s.notes.source_class).toBeUndefined();
+		s.values.source_class = 'field';
+		// a source of another kind is another thing: nothing is stated of it until a person does
+		app.project.summary = { ...app.project.summary!, objects: [...app.project.summary!.objects, { ...psd('Table'), kind: 'specification' }] } as never;
+		s.values.source = 'Table';
+		s.edit('source');
+		expect(s.values).toMatchObject({ source_class: '', origin: '' });
+		expect(s.notes.source_class).toBeUndefined();
 		// another project starts anew
 		app.project.replaced++;
 		await s.refresh();
 		s.openAtSources(ADD.id);
 		expect(s.values).toMatchObject({ source_class: '', origin: '' });
+	});
+	it('opens on the first of several spectra a step made, and then on the next of them', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S3'), specOf('S1 Banded'), record('Spec')));
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification')] }] } as never;
+		const reduce = step('Reduce', [], ['S1', 'S2', 'S3']);
+		s['read'] = { ...s['read'], steps: [reduce], toIssue: [] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S1');
+		s['read'] = { ...s['read'], steps: [reduce, step('project.band', ['S1'], ['S1 Banded'])] };
+		s.openOp('project.band');
+		expect(s.values.density).toBe('S2');
+	});
+	it('lists the other spectra the derivation holds beside the first, to be banded with it', async () => {
+		const { app, s } = await make(project(...FULL, specOf('S1'), specOf('S2'), specOf('S1 Banded'), specOf('Elsewhere'), record('Spec')));
+		const more = { name: 'more', label: 'And these', type: 'string', default: '', multiline: true };
+		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.band', title: 'Band', params: [enumOf('density', 'objects:specification'), more] }] } as never;
+		const step = (operation: string, reads: string[], makes: string[]) => ({ ...s.steps[0], operation, again: operation, reads, makes });
+		s['read'] = { ...s['read'], steps: [step('Reduce', [], ['S1', 'S2']), step('project.band', ['S1'], ['S1 Banded'])], toIssue: [] };
+		s.openOp('project.band');
+		s.values.density = 'S1';
+		expect(s.choices.more).toMatchObject({ many: true, options: [{ value: 'S2', label: 'S2' }] });
+	});
+	it('offers as a source only what the event can be derived from and does not hold yet', async () => {
+		const kinds = { Run: 'time_history', Held: 'time_history', Issued: 'specification', Density: 'psd', Made: 'time_history', Mine: 'time_history' };
+		const { app, s } = await make(project(...FULL, record('Record'), ...(Object.entries(kinds).map(([name, kind]) => ({ name, kind, ...(name === 'Made' ? { made_in: ['Other'] } : name === 'Mine' ? { made_in: ['Record'] } : {}) })) as never[])));
+		const source = { ...enumOf('source', 'objects:psd|time_history|specification'), options: ['Made', 'Mine', ...Object.keys(kinds).slice(0, 4)].map((value) => ({ value, label: value })) };
+		app.catalog = { operations: [...app.catalog!.operations.filter((o) => o.id !== 'project.add_environment_source'), { id: 'project.add_environment_source', title: 'Add Source', params: [source] }] } as never;
+		s.openOp('project.add_environment_source');
+		const offered = (kind: string) => {
+			vi.spyOn(s, 'event', 'get').mockReturnValue({ ...s.event!, kind, sources: [{ object: 'Held' }] } as never);
+			return s['canServe'](source as never).options!.map((o) => o.value);
+		};
+		expect(offered('replication')).toEqual(['Run', 'Made']);
+		expect(offered('random')).toEqual(['Run', 'Issued', 'Density', 'Made']);
+		vi.restoreAllMocks();
+	});
+	it('adds the others ticked beside the source picked in one step, and nothing more where none is', async () => {
+		const more = { name: 'more', label: 'And these', type: 'string', default: '', multiline: true };
+		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd|specification'), more] };
+		const { app, s, runs } = await make(project(...FULL, psd('Run 7'), psd('Run 8'), { ...psd('Table'), kind: 'specification' }));
+		app.catalog = { operations: [...ops.filter((o) => o.id !== ADD.id), ADD] } as never;
+		s.openAtSources(ADD.id);
+		expect(s.addable, 'nothing to go with until one is picked').toEqual([]);
+		expect(s.readsSeveral, "it adds sources, and reads none of the event's").toBe(false);
+		s.values.source = 'Run 7';
+		s.edit('source');
+		expect(s.addable, 'the others of its kind that are no source yet').toEqual(['Other', 'Run 8']);
+		expect(s.formParams.map((p) => p.name)).not.toContain('more');
+		expect(s.notes.source.text).toContain('ticked at the foot of this form');
+		s.toggleAdding('Run 8');
+		s.toggleAdding('Other');
+		expect(s.adding).toEqual(['Other', 'Run 8']);
+		s.toggleAdding('Other');
+		await s.run();
+		expect(runs.at(-1)!.params).toMatchObject({ source: 'Run 7', more: 'Run 8' });
+		s.openAtSources(ADD.id);
+		s.values.source = 'Run 7';
+		s.edit('source');
+		await s.run();
+		expect(runs.at(-1)!.params).not.toHaveProperty('more');
 	});
 	it('starts on what the open revision made and not on the revision issued before', async () => {
 		const { app, s } = await make(project(...FULL, specOf('Old'), specOf('New'), record('Spec')));
@@ -2593,15 +2825,20 @@ describe('what a form of Specify opens with, and who signs', () => {
 		app.catalog = { operations: [...app.catalog!.operations, { id: 'project.x', title: 'X', params: [enumOf('specification', 'objects:specification')] }] } as never;
 		s.openOp('project.x');
 		expect(s.values.specification).toBe('New');
+		// a replication made beside what the revision carried over is the one worked on
+		s['read'] = { ...s['read'], toIssue: [{ ...s['read'].toIssue[0], specification: 'Old' }, { ...s['read'].toIssue[0], specification: 'New' }] };
+		s.openOp('project.x');
+		expect(s.values.specification).toBe('New');
 	});
 });
 
 describe('a replication', () => {
-	it('says of the stages it has no use for that they are not needed, and not that they are not started', async () => {
+	it('shows each stage as the service says it stands', async () => {
 		const shaken = { ...life, events: life.events.map((each) => ({ ...each, kind: 'replication' })) };
-		const { s } = await make(project(shaken, psd('Flight 1'), psd('Flight 2'), psd('Model')), undefined, [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting', 'Opens on'], ['Sources', 'Done', '', '', '', ''], ['Reduce', 'Not started', '', '', '', ''], ['Combine', 'Done', '', '', '', ''], ['Check and issue', 'Not started', '', 'project.replication_reference', '', ''])] as never);
-		expect(s.stages.map((each) => each.state)).toEqual(['Done', 'Not needed', 'Done', 'Not started']);
+		const { s } = await make(project(shaken, psd('Flight 1'), psd('Flight 2'), psd('Model')), undefined, [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting', 'Opens on'], ['Sources', 'Done', '', '', '', ''], ['Screen', 'Not started', 'Start here', 'project.screen_data', '', 'project.screen_data'], ['Reduce', 'Not needed', '', '', '', ''], ['Check and issue', 'Not started', '', 'project.replication_reference', '', ''])] as never);
+		expect(s.stages.map((each) => each.state)).toEqual(['Done', 'Not started', 'Not needed', 'Not started']);
 	});
+
 });
 
 describe('what the service says after a revision and a suggestion', () => {
@@ -2708,6 +2945,15 @@ describe('the origin of a source', () => {
 		s.setOrigin('Cruise', 'Model');
 		expect([s.opId, s.values.name, s.values.origin]).toEqual([ORIGIN.id, 'Model', 'simulated']);
 		expect(s.formParams.find((p) => p.name === 'name')).toMatchObject({ type: 'enum', options: [{ value: 'Flight 1' }, { value: 'Model' }] });
+	});
+	it('opens by one press at an event that is not on show', async () => {
+		const events = life.events.map((each) => (each.name === 'Landing' ? { ...each, sources: [{ object: 'Other', class: 'field', label: '' }] } : each));
+		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'In work', '', `project.add_environment_source, ${ORIGIN.id}`, '']), ...STAGES.slice(1)];
+		const { app, s } = await make(project({ ...life, events }, psd('Flight 1'), psd('Other')), undefined, stages);
+		app.catalog = { operations: [...app.catalog!.operations, ORIGIN] } as never;
+		s.setOrigin('Landing', 'Other');
+		await s.refresh();
+		expect([s.event?.name, s.opId, s.values.name]).toEqual(['Landing', ORIGIN.id, 'Other']);
 	});
 });
 
