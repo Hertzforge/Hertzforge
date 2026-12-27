@@ -1049,15 +1049,6 @@
 		height: 340px;
 	}
 
-	/* on a narrow frame the tools and the legend take more rows: the pane grows by them, or its legend
-	   ran over the title of the plot under it */
-	@container (max-width: 620px) {
-		.selected .svviews.several:not(.panes) .view.spectrum {
-			height: auto;
-			min-height: 340px;
-		}
-	}
-
 	.selected .view.matrix {
 		height: 420px;
 	}
