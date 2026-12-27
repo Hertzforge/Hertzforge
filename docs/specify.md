@@ -339,6 +339,7 @@ Turn what the mask leaves into spectra.
 | Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
 | Map to Component | A matrix, or a time history, at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Map Tones to Component | The tones lifted at the gauges, each amplitude and phase taken to a component by a map, with the spread of the map about each and the largest amplitude in any direction. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
 lengths near the one it suggests, with their lines and whether the modules run them, and Reduce Data says the same of
@@ -1561,12 +1562,32 @@ is of a model or of a run, since joints slip and close at a shock's level. A dir
 *Pyroshock taken through a map* is raised where Screen Data was told that the record is a pyroshock, or where a
 Shock step reads it with **Pyroshock** set.
 
+**Tones** go through the map by Map Tones to Component. Lift Tones at the gauges first, with every gauge of the
+region named so that each has its own level and phase, and name the sine specification it makes:
+
+- *At its frequency.* The amplitude and the phase at each gauge go through the map there. A tone that drifts is
+  taken along its range, at points no further apart than the width.
+- *Over a width.* A map by FRFs is noisy at a single line, so it is averaged over 2% of the frequency about the
+  tone, half on each side, and never past its lines. The width is on the form and is this project's own. The table shows how far
+  each line in that width is from the value used. A wide spread says that the map changes under the tone, or is
+  noise. A route that is one matrix has no spread.
+- *Off the axes.* A tone moves a point along an ellipse. The table gives its largest amplitude in any direction,
+  and that direction, beside the amplitudes along X, Y and Z. Equal tones in phase on three axes are 4.8 dB
+  over each of them. *Tone strongest off the test axes* is a look over 1 dB, this project's own.
+- *What it rests on.* A phase that was assumed at the gauges, or one level written at all of them, is said, since
+  the result rests on both. Rotations are in the table, and the specification holds accelerations alone.
+
+Add Tones to Floor lays the result on a floor derived at the component, and Sine Limit reads one tone. A sweep that is
+one long record is better mapped as a time history, and tracked at the component.
+
 | Finding | What It Says | What Clears It |
 |---|---|---|
 | Mapped history stops below the band asked | A look: the highest line mapped, and which route is above it | Another route in that band, or use it as it is |
 | Lines outside the mapped band | A note: the lines of a spectrum of a mapped history that are outside the band it holds | Nothing |
 | Map made at another level than the shock | A look: which bands went through a map of a run or a model | Another route in that band, or use it as it is |
 | Pyroshock taken through a map | A look: near its source a pyroshock is a stress wave, far above the first modes | More gauges, at the component, or use it as it is |
+| Tone strongest off the test axes | A look: the tone, its direction and how far over the largest axis it is | Nothing. Use it as it is, or test on several axes at once |
+| Tone not taken to the component | A look: the tone, or the part of its range, where the route gives a level alone | Another route in that band |
 | Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |

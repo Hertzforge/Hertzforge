@@ -224,7 +224,8 @@ MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Sh
 `identification.nfft` is 8192 where it is not given, which was 2048.
 The analysis service's `1.7` added `project.declare_component`, `project.state_stood`,
 `project.declare_region`, `project.make_component_map`, `project.compare_component_routes`,
-`project.check_component_map`, `project.map_to_component`, `project.derive_for_component`,
+`project.check_component_map`, `project.map_to_component`, `project.map_tones`,
+`project.derive_for_component`,
 `project.response_limits`, `project.derive_single_axis` and `project.take_axis`; the param `region` of `project.derive_table_reference` and `project.expand_field`; and the object kinds
 `component`, `region` and `component_map` in a project's summary.
 

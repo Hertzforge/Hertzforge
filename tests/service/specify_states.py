@@ -20,6 +20,7 @@ from hertzforge.core.brought_in import mark
 from hertzforge.core.canonical import choice
 from hertzforge.core.data import HARDWARE, Psd
 from hertzforge.core.environment import content_hash
+from hertzforge.core.sine import SineSweepSpecification, SineTone
 from hertzforge.service import projects
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import OPERATIONS, Connection, Service
@@ -373,6 +374,16 @@ def _map() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _gauge_tones() -> tuple[Project, dict]:
+    project, names = state('map')
+    dofs = project['Map'].inputs
+    project.add('Hums', SineSweepSpecification(
+        [SineTone.dwell('Hum', 40.0, np.arange(1.0, len(dofs) + 1.0), 10.0)], dofs, 'acceleration',
+        'm/s**2'))
+    return project, names
+
+
+@functools.cache
 def _at_component() -> tuple[Project, dict]:
     project, names = state('map')
     done(project, 'derive_for_component', environment='Life', map='Map', keep=True)
@@ -388,7 +399,7 @@ def _component() -> tuple[Project, dict]:
 
 
 STATES = {
-    'component': _component, 'at component': _at_component, 'map': _map, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'at component': _at_component, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -427,6 +438,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
         'give': 'interface_points'}),
     'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
     'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
+    'map_tones': ('gauge tones', {'source': 'Hums', 'map': 'Map', **RECORD}),
     'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
     'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
     'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),

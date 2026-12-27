@@ -16,6 +16,7 @@ from hertzforge.service import (
     ops_specify_issue,
     ops_specify_map,
     ops_specify_map_check,
+    ops_specify_map_tones,
     ops_specify_mimo,
     ops_specify_mission,
     ops_specify_names,
@@ -45,7 +46,7 @@ from . import test_specify_tones as tone_tests
 RECORDED = (ops_environment, ops_specify_check, ops_specify_component,
             ops_specify_derive_component, ops_specify_flow, ops_specify_issue,
             ops_specify_map, ops_specify_map_check, ops_specify_mimo, ops_specify_names,
-            ops_specify_redo, ops_specify_response_limits, ops_specify_single_axis,
+            ops_specify_redo, ops_specify_response_limits, ops_specify_map_tones, ops_specify_single_axis,
             ops_specify_tailor)
 MODULES = (*RECORDED, ops_specify, ops_specify_mission, ops_specify_random, ops_specify_screen,
            ops_specify_several, ops_specify_shock, ops_specify_sine,

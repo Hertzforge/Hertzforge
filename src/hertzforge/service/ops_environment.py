@@ -1367,6 +1367,8 @@ STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY
 STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
                                # a matrix, or the time histories of a shock, a sine or a replication
                                Offered('project.map_to_component'),
+                               # the tones lifted at the gauges (`ops_specify_map_tones`)
+                               Offered('project.map_tones', ('random', 'random_and_tones', 'sine')),
                                Offered('project.take_axis', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),

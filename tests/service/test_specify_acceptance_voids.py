@@ -64,6 +64,12 @@ VOIDS = {
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
+    'history_stops_below_band': 'record measured limit bands from stops_at',
+    'map_level_not_the_shocks': 'record bands of',
+    'map_on_pyroshock': 'record',
+    'lines_outside_mapped_band': 'record bands mapped',
+    'tone_off_the_axes': 'record measured limit tones points',
+    'tone_not_mapped': 'record bands tones',
     'rests_on_frf_map': 'record bands route frfs',
     'frf_map_stretched': 'record bands route frfs',
     'lab_gauges_stand_in': 'record bands lab',
@@ -318,6 +324,14 @@ STEPS = {
     'test_specify_issue': (
         'test_drives_and_notches_are_read_where_an_frf_is_given',
         'test_each_kind_is_held_to_every_limit[shock]',
+    ),
+    'test_specify_map_shock': (
+        'test_the_lines_of_a_shock_response_past_the_mapped_band_are_named',
+        'test_a_pyroshock_through_a_map_is_a_look_however_it_was_marked',
+    ),
+    'test_specify_map_tones': (
+        'test_equal_tones_in_phase_in_three_axes_are_strongest_between_them',
+        'test_a_tone_in_a_band_that_is_a_level_is_left_out_and_the_others_go_on',
     ),
     'test_specify_mimo': (
         ('test_lines_at_the_noise_of_the_record_are_a_look_until_the_band_leaves_them_out'

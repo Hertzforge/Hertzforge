@@ -67,6 +67,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.find_tones` (level 1; for random, random_and_tones)
 - `project.expand_field` (level 1; for random, random_and_tones)
 - `project.map_to_component` (level 1)
+- `project.map_tones` (level 1; for random, random_and_tones, sine)
 - `project.take_axis` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
@@ -1144,6 +1145,17 @@ Map to Component. Measured matrices, or time histories, taken from the gauges to
 - `source` (the name of an object: `psd` or `specification` or `time_history`; required): Field matrix or time history, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).
 - `map` (the name of an object: `component_map`; required): Map to the component.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.map_tones`
+
+Map Tones to Component. The tones of an event at the gauges, each amplitude and phase taken to the component by a map made before, at the tone's frequency or along its range where it drifts. A map by FRFs is noisy at one line, so it is averaged over a width about the tone, and the spread over that width is shown. A tone in a band that gives a level alone is left out and said. The largest amplitude in any direction is shown beside those of the three axes, with a finding where it is over all of them by more than 1 dB, this project's own choice. The result is a sine specification, for Add Tones to Floor or the Sine stages.
+
+- `source` (the name of an object: `sine_sweep_specification`; required): Tones at the gauges.
+- `map` (the name of an object: `component_map`; required): Map to the component.
+- `width_percent` (number; default `2.0`): Width a map by FRFs is averaged over about each tone (% of its frequency; this project's own choice).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.

@@ -256,6 +256,7 @@ WHOLE = {
         'project.check_component_map', 'project.compare_component_routes',
         'project.response_limits', 'project.take_axis'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
+    'project.map_tones': 'each tone is taken by the motion of every gauge the map reads',
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((
         'project.shape_profile', 'project.workmanship_floor', 'project.add_margin',

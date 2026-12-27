@@ -429,6 +429,7 @@ OPERATIONS: dict[str, int | None] = {
     # an agent may not state a level in it, and is refused in words (`ops_specify_map`)
     'project.make_component_map': PLAN,
     'project.map_to_component': PLAN,
+    'project.map_tones': PLAN,
     # what a person did there it leaves, and it brings no later step up to date for an agent
     'project.derive_for_component': PLAN,
     # the way an axis is taken is recorded as the agent's, and one a person chose stays

@@ -10996,6 +10996,17 @@
         "min_level": 0
       },
       {
+        "id": "project.map_tones",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "map",
+          "width_percent",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.derive_reference_matrix",
         "workspace": "specify",
         "params": [
@@ -13330,6 +13341,14 @@
             },
             {
               "id": "project.map_to_component"
+            },
+            {
+              "id": "project.map_tones",
+              "kinds": [
+                "random",
+                "random_and_tones",
+                "sine"
+              ]
             },
             {
               "id": "project.take_axis",
@@ -17380,6 +17399,41 @@
               "reads": "a bare number is in dB; or type it, \"3 dB\""
             }
           ]
+        },
+        {
+          "id": "project.map_tones",
+          "title": "Map Tones to Component",
+          "summary": "The tones of an event at the gauges, each amplitude and phase taken to the component by a map made before, at the tone's frequency or along its range where it drifts. A map by FRFs is noisy at one line, so it is averaged over a width about the tone, and the spread over that width is shown. A tone in a band that gives a level alone is left out and said. The largest amplitude in any direction is shown beside those of the three axes, with a finding where it is over all of them by more than 1 dB, this project's own choice. The result is a sine specification, for Add Tones to Floor or the Sine stages.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Tones at the gauges",
+              "type": "enum",
+              "options_from": "objects:sine_sweep_specification"
+            },
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "width_percent",
+              "label": "Width a map by FRFs is averaged over about each tone (% of its frequency; this project's own choice)",
+              "type": "number",
+              "default": 2.0,
+              "min": 0.0,
+              "max": 50.0
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
         },
         {
           "id": "project.derive_reference_matrix",
