@@ -5367,7 +5367,7 @@ LAW_TWR_CORRECT = {
     'id': 'twr_correct', 'world': 'twr', 'builtin': True,
     'name': 'frequency-domain correction', 'version': '0.1.0',
     'author': 'Hertzforge contributors',
-    'summary': 'Starts from the inverse of the identified plant applied to the reference record, '
+    'summary': 'Starts from the inverse of the identified system applied to the reference record, '
                'then after each correction play corrects the drive spectrum by a fraction of the '
                'inverse times the error, on the bins the controller trusts. Each bin\'s growth is '
                'limited per correction. When the controller clipped a play\'s drive, the '
@@ -5378,7 +5378,7 @@ LAW_TWR_CORRECT = {
     'params': [
         {'key': 'beta', 'label': 'Correction gain',
          'help': "The fraction of each play's error corrected before the next play. 1 corrects "
-                 'the whole error at once; smaller values settle more gently when the plant '
+                 'the whole error at once; smaller values settle more gently when the system '
                  'estimate is uncertain.',
          'kind': 'number', 'unit': '', 'min': 0.05, 'max': 1, 'step': 0.05, 'default': 0.5},
         {'key': 'max_db_per_iter', 'label': 'Largest rise per correction',

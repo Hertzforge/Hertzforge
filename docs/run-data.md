@@ -79,7 +79,7 @@ hardware, the record holds:
 
 1. **The channel table as used,** every column.
 2. **The station:** its devices and their serial numbers, the rates, and for a simulated run the
-   plant and its seed.
+   structure and its seed.
 3. **The setup as accepted, whole,** with the profile, target or reference as resolved.
 4. **The limits and aborts in force.**
 5. **The control settings:** the law's identity, parameters and file, and the identification.
