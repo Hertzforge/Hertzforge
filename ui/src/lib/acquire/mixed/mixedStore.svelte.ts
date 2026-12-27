@@ -491,7 +491,7 @@ export class MixedStore {
 			// Once the run has ended, the last level in force, never the stop ramp's tail.
 			level_db: levelReadout(s.level_db, null, s.end).level,
 			at_level_s: s.at_level_s,
-			remaining_at_level_s: s.remaining_at_level_s,
+			remaining_at_level_s: s.end ? null : s.remaining_at_level_s,
 			end: s.end as unknown as RunHead['end'],
 			record: s.record ?? null,
 			model: s.model ?? null

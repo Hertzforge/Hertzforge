@@ -60,7 +60,7 @@ import {
 	type SineSection
 } from './sineSetup';
 import { liveParams, sineBarActions, sineIsLive, sineModuleVerbs, sinePrimary, type LiveParamState, type SineVerbContext, type SineVerbId } from './sineVerbs';
-import { SINE_OUTCOME_WORDS, SINE_PHASE_WORDS } from './sineWords';
+import { onLevel, SINE_OUTCOME_WORDS, SINE_PHASE_WORDS } from './sineWords';
 import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.sine.setup.v1';
@@ -416,7 +416,9 @@ export class SineStore {
 		const l = this.frameOfRun;
 		// After the run ends the frame holds the ramp's last level; the bar shows the level commanded.
 		if (!l || this.status?.state === 'finished') return null;
-		return { level_db: l.level_db, at_level_s: this.status?.at_level_s ?? null, remaining_at_level_s: null };
+		// on its level the bar shows the level, not the measured one moving about it
+		const on = l.level_db !== null && l.commanded_db !== null && onLevel(l.level_db, l.commanded_db);
+		return { level_db: on ? l.commanded_db : l.level_db, at_level_s: this.status?.at_level_s ?? null, remaining_at_level_s: null };
 	}
 
 	/** The run bar's words for Sine's outcomes and phases. */

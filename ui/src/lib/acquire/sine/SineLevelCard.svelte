@@ -11,7 +11,7 @@
 	import type { SineConfig, SineLiveHead, SineState } from '$lib/protocol/sine';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock, db, levelReadout } from '../words';
-	import { errorWords, hz, identificationWords, progressOf, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
+	import { errorWords, hz, identificationWords, onLevel, progressOf, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
 
 	interface Props {
 		/** The state with the live frame laid over it. */
@@ -50,7 +50,9 @@
 		return total ? `${gone} s of about ${total} s` : `${gone} s so far`;
 	});
 	const freq = $derived(live?.frequency_hz ?? status?.frequency_hz ?? null);
-	const dir = $derived(live?.direction ?? status?.direction ?? null);
+	// once the last sweep is done the direction is that of a sweep that will not run
+	const swept = $derived(status?.state === 'finished' || (status?.sweeps?.of != null && status.sweeps.done >= status.sweeps.of));
+	const dir = $derived(swept ? null : (live?.direction ?? status?.direction ?? null));
 	const sweep = $derived(sweepWords(status));
 	const unit = $derived(live?.channels.find((c) => c.role === 'control')?.unit ?? 'g');
 	const err = $derived(errorWords(live, unit));
@@ -110,7 +112,7 @@
 	<dl class="nums">
 		<div>
 			<dt>Level</dt>
-			<dd class="num" data-testid="sine-level-words" data-ended={shown.ended ? 'true' : 'false'}>{db(level ?? commanded)}{#if shown.ended}<span class="sub">{level === null ? ' never driven' : ' last level in force'}</span>{:else if level !== null && commanded !== null && Math.abs(level - commanded) > 0.05}<span class="sub"> to {db(commanded)}</span>{/if}</dd>
+			<dd class="num" data-testid="sine-level-words" data-ended={shown.ended ? 'true' : 'false'}>{db(level ?? commanded)}{#if shown.ended}<span class="sub">{level === null ? ' never driven' : ' last level in force'}</span>{:else if level !== null && commanded !== null && !onLevel(level, commanded)}<span class="sub">{` to ${db(commanded)}`}</span>{/if}</dd>
 		</div>
 		{#if shown.ended}
 			<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">The run has ended</dd></div>
