@@ -20,11 +20,15 @@ RECORDS = 'Flight\nFlight (2)\nShort'
 @pytest.fixture
 def listed(flights):  # noqa: F811
     p = flights
-    for name in RECORDS.split('\n'):
-        asked.done(p, 'add_environment_source', environment='Life', event='Release', source=name,
-                   source_class='field')
+    list_these(p, *RECORDS.split('\n'))
     asked.done(p, 'propose_shocks_of_several', records=RECORDS, derivation='Record')
     return p
+
+
+def list_these(p, *names):
+    for name in names:
+        asked.done(p, 'add_environment_source', environment='Life', event='Release', source=name,
+                   source_class='field')
 
 
 def mark(p, stop, shock=1, start=0.0):
@@ -67,14 +71,19 @@ def test_a_step_done_again_says_a_record_marked_by_hand_is(listed):
     assert replay(p, record)['matches']
 
 
-def test_the_report_says_the_record_was_marked_by_hand(listed):
-    p = listed
+def test_the_report_says_the_record_was_marked_by_hand(flights):  # noqa: F811
+    p = flights
+    list_these(p, 'Short')                  # an issue reads every record its event lists
     mark(p, 0.012)
-    asked.done(p, 'bring_up_to_date', derivation='Record')
-    limit, _ = made_by(p, 'limit_shocks', source='Drop A', more='Drop B', low=25.0,
+    limit, _ = made_by(p, 'limit_shocks', source='Drop A', more='Drop B\nShort', low=25.0,
                        high=2000.0, per_octave='12', statistic='envelope', derivation='Record')
     made_by(p, 'shape_shock', limit=limit, tolerance='MIL-STD-810H', dof='1Z+',
             derivation='Record')
+    life = p['Life']
+    for each in open_findings(p, p['Record'], life, life.event('Release')):
+        if each.severity == 'blocks' and each.kind != 'no_check':
+            asked.done(p, 'accept_derivation_finding', derivation='Record', by='A. Person',
+                       finding=each.finding, text='A short synthetic record')
     accept_no_check(p)
     asked.done(p, 'issue_derivation', derivation='Record', by='A. Person', with_open=True)
     said = str(told.derivation_blocks(p))
@@ -277,8 +286,12 @@ def test_undoing_a_correction_takes_back_only_that_one(listed):
     assert p[COPY].shocks == was and not by_hand(p) and not found(p)
 
 
-def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(listed):
-    p = listed
+def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(flights):  # noqa: F811
+    p = flights
+    for name in ('Drop A', 'Drop B'):       # an issue reads every record its event lists
+        asked.done(p, 'remove_environment_source', environment='Life', event='Release', name=name)
+    list_these(p, 'Flight', 'Flight (2)')
+    asked.done(p, 'propose_shocks_of_several', records='Flight\nFlight (2)', derivation='Record')
     correct(p, 3.25)
     limit, _ = limited(p)
     made_by(p, 'shape_shock', limit=limit, tolerance='MIL-STD-810H', dof='1Z+',
@@ -335,3 +348,41 @@ def test_a_record_with_every_shock_unmarked_is_not_ticked_to_be_read(listed):
     assert 'Short' in before
     asked.done(p, 'remove_shock', history='Short', shock=1)
     assert ticked() == [name for name in before if name != 'Short']
+
+
+def test_every_shock_marked_one_at_a_time_is_kept_where_an_issue_rests_on_the_record(
+        listed, monkeypatch):
+    p = listed
+    monkeypatch.setattr(marked_sources, 'resting', lambda _p: {'Short': 'Drop, revision A'})
+    spans = [(0.0, 0.004), (0.005, 0.008), (0.009, 0.012)]
+    for start, stop in spans:
+        mark(p, stop, shock=len(p['Short'].shocks or ()) + 1, start=start)
+    (step,) = by_hand(p)
+    assert '3 shocks' in step['note']
+    for _press in range(2):
+        asked.request(p, 'bring_up_to_date', derivation='Record')
+        assert [round(each.start, 6) for each in p['Short'].shocks] == [0.0, 0.005, 0.009]
+        assert '3 shocks' in by_hand(p)[0]['note']
+    life = p['Life']
+    assert not {'source_changed', 'input_changed', 'step_stale'} & {
+        each.kind for each in open_findings(p, p['Record'], life, life.event('Release'))}
+
+
+def test_a_mark_past_the_end_of_its_record_is_a_finding_that_names_it(listed):
+    p = listed
+    mark(p, 0.012)
+    short = p['Short']
+    keep = int(np.searchsorted(short.abscissa, 0.008))
+    p['Short'] = type(short)(short.abscissa[:keep], short.ordinate[:, :keep], short.response_dof)
+    life = p['Life']
+
+    def outside():
+        return [each for each in open_findings(p, p['Record'], life, life.event('Release'))
+                if each.kind == 'mark_outside']
+
+    (each,) = outside()
+    assert '0 to 0.012 s' in each.words and 'Short' in each.words
+    assert each.severity == 'blocks' and not each.accepts
+    assert asked.request(p, 'bring_up_to_date', derivation='Record').kind == 'refused'
+    mark(p, 0.006)
+    assert not outside()

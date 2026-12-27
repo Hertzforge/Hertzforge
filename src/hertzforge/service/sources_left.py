@@ -1,5 +1,6 @@
-"""The values of a step without the sources that left its event: what named them, and what was typed
-of each, is gone from the params with them."""
+"""The values of a step without the sources that left its event, and with those added to it since:
+what named one that left, and what was typed of it, is gone from the params with it, and one that
+is new is named after the others and read as they are."""
 
 from __future__ import annotations
 
@@ -10,6 +11,10 @@ from hertzforge.core.derivation import STATED_BY_EVENT, STATED_BY_NAME, line_nam
 
 #: what a form is given for each source of a list, in its order: (param, what parts one from the next)
 _IN_ORDER = ('weights', 'adders', 'averages')
+
+
+#: what one read with the others has where a number was typed for each: what the event says of it
+_OF_SOURCE = {'weights': ('weight', 1.0), 'adders': ('uncertainty_db', 0.0)}
 
 
 def _lines(value: Any) -> list[str]:
@@ -74,3 +79,27 @@ def _in_order(params: Mapping[str, Any], names: list[str], gone: Collection[str]
         if len(numbers) == len(names) > 1:
             out[key] = ', '.join(each for each, name in zip(numbers, names, strict=True)
                                  if name not in gone)
+
+
+def with_these(params: Mapping[str, Any], added: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The params of a step with these objects beside those it names: each by what the event says of
+    the source it is of, whose weight and adder are used where one was typed for every other."""
+    out, more = dict(params), _lines(params['more'])
+    names = [*_lines(params['source']), *more]
+    new = {name: said for name, said in added.items() if name not in names}
+    if not new:
+        return out
+    listed = [*names, *new]
+    out['source'], out['more'] = listed[0], '\n'.join(listed[1:])
+    if str(params.get('more_records') or '').strip():
+        # a line left blank reads the records of the first
+        typed = str(params['more_records']).split('\n')
+        out['more_records'] = '\n'.join([*typed, *([''] * (len(listed) - 1 - len(typed)))])
+    for key, (says, plain) in _OF_SOURCE.items():
+        value = params.get(key)
+        if isinstance(value, str) and ':' not in value:
+            numbers = value.replace(',', ' ').replace(';', ' ').split()
+            if len(numbers) == len(names) > 1:
+                out[key] = ', '.join([*numbers, *(f'{said.get(says, plain):g}'
+                                                  for said in new.values())])
+    return out

@@ -30,12 +30,14 @@ from .derivation import (
     OpenFinding,
     _of,
 )
-from .environment import content_hash
+from .environment import Environment, content_hash
 from .ranges import digits, hertz
 from .sine import SineLevel, SineSweepSpecification
 from .specify_findings import first_few
 
 KIND = 'person_set_undone'
+#: one set in a derivation of another event from the same data
+ELSEWHERE = 'person_set_elsewhere'
 NOTCHES, SINE_NOTCH = 'project.tailor_notches', 'project.notch_sine'
 #: where a notching keeps the levels it left: a list of {'low_hz', 'high_hz', 'levels': {channel:
 #: [[frequency, level], ...]}}, in SI
@@ -401,6 +403,97 @@ def undone(objects: Mapping[str, Any], record: DerivationRecord, specification: 
             if content_hash(spec) != each.made:
                 out += _not_held(objects, record, asked, each, lineage, agents)
     return out
+
+
+def _called(objects: Mapping[str, Any], name: str, record: DerivationRecord) -> str:
+    """What a derivation is called: the specification and the revision it was issued as, or its
+    own name while it is open."""
+    for life in objects.values():
+        for entry in life.specifications if isinstance(life, Environment) else ():
+            for revision in entry['revisions']:
+                if record.frozen and revision['record_sha256'] == record.seal:
+                    return f'{entry["name"]}, Revision {revision["revision"]}'
+    return name
+
+
+def _sources(record: DerivationRecord) -> dict[str, str]:
+    """{what each source the steps read is called now: its content}."""
+    used = [(step, name) for step in record._steps
+            for name in ((step.get('environment') or {}).get('sources') or ())]
+    return {record.aliases.get(name, name): entry['sha256'] for step, name in used
+            for entry in step['reads'] if entry['name'] == name}
+
+
+def _measured_on(objects: Mapping[str, Any], record: DerivationRecord, source: str) -> str:
+    """The article a derivation's event says a source was measured on; empty where it does not."""
+    life = objects.get(record.aliases.get(record.environment, record.environment))
+    return next((each.get('unit') or '' for event in getattr(life, 'events', ())
+                 if event['name'] == record.event_now(record.event)
+                 for each in event['sources'] if each['object'] == source), '')
+
+
+def elsewhere(objects: Mapping[str, Any], record: DerivationRecord, specification: str
+              ) -> list[OpenFinding]:
+    """A look for each notch and limit a person set in a derivation of another event that read a
+    source this one reads too, of the same article, where this one has no such notch or limit. A
+    new derivation is a new piece of work, so it is said and holds nothing."""
+    name = record.aliases.get(specification, specification)
+    spec, mine = objects.get(name), _sources(record)
+    operation = NOTCHES if isinstance(spec, Specification) else \
+        SINE_NOTCH if isinstance(spec, SINES) else ''
+    records, chain = _records(objects), _chain(objects, record)
+    revised = {each.supersedes['sha256'] for _name, each in records if each.supersedes is not None}
+    here = (record.aliases.get(record.environment, record.environment),
+            record.event_now(record.event))
+    if not operation or not mine:
+        return []
+    own = [Notching('', record, k + 1, step, True) for k, step in enumerate(record._steps)
+           if step['operation'] == operation]
+    bands = [band for each in own for band in kept(objects, each) or ()]
+    limits = {gauge: value for each in own for gauge, value in each.limits.items()}
+    asked = _Asked(name, spec, *Lineage(objects, record).of(content_hash(spec), name), [])
+    out: dict[str, OpenFinding] = {}
+    for called, other in records:
+        there = (other.aliases.get(other.environment, other.environment),
+                 other.event_now(other.event))
+        if there == here or any(other is each for each in chain) \
+                or other.frozen and other.seal in revised:
+            continue                    # of the same event it is held to them (`undone`)
+        shared = [source for source, sha256 in _sources(other).items()
+                  if (source in mine or sha256 in mine.values())
+                  and len({_measured_on(objects, each, source) for each in (record, other)}
+                          - {''}) < 2]
+        if not shared:
+            continue
+        said = _called(objects, called, other)
+        for k, step in enumerate(other._steps):
+            if not set_by_a_person(other, step, (operation,)):
+                continue
+            theirs = Notching(called, other, k + 1, step, True)
+            left = kept(objects, theirs) or []
+            channels = _channels_of(left)
+            if channels and not channels & set(curves(spec)) \
+                    and _another_place(objects, asked, curves(spec)):
+                continue
+            notches = [band for band in left if not any(
+                band['low_hz'] < each['high_hz'] and band['high_hz'] > each['low_hz']
+                for each in bands)]
+            unheld = {gauge: value for gauge, value in theirs.limits.items()
+                      if limits.get(gauge, np.inf) > value}
+            did = [*([f'notched {" and ".join(hertz(b["low_hz"], b["high_hz"]) for b in notches)}']
+                     if notches else []),
+                   *(f'limited {gauge} to {digits(value)}' for gauge, value in unheld.items())]
+            if not did:
+                continue
+            what = ' or '.join([*(['notch'] if notches else []), *(['limit'] if unheld else [])])
+            sources = first_few(shared, 'sources')
+            words = (f'A person {" and ".join(did)} in {said}, derived from {sources}; this '
+                     f'derivation uses {sources} and has no such {what}')
+            out.setdefault(words, OpenFinding(
+                'check_issue', _of(ELSEWHERE, words, theirs.made, sorted(shared)),
+                f'Set the same {what} here if it holds for this event too', True, 'look',
+                of=(theirs.made,), kind=ELSEWHERE))
+    return list(out.values())
 
 
 def _not_held(objects: Mapping[str, Any], record: DerivationRecord, asked: _Asked,

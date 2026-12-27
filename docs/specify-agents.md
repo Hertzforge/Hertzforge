@@ -159,6 +159,10 @@ name and what is new in it.
   levels typed again, a margin or a sweep of the profile before the notch, a step recorded by hand. After an agent's
   act it blocks the issue until a person accepts it. Where the steps show that a person did it, it is a look. The
   report lists it with who accepted it.
+- A new derivation from the same sources is a new piece of work, and only a person issues it. Where a person set a
+  notch or a limit in a derivation of another event that read one of the same sources, of the same article, and this
+  one has none there, a finding (`person_set_elsewhere`) says which, where and from what source. It is a look: it
+  holds no issue, and a person accepts it.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
   accept the chronology, write a finding's fact, approval or status, and name who authorizes the
   report. In a report that draws on a derivation each of these is a person's. The report and the

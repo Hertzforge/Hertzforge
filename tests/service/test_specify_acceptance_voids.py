@@ -834,6 +834,19 @@ def _a_notch_undone():
         yield project
 
 
+def _a_notch_elsewhere():
+    """A person's notch in the derivation of another event from the same data, and then a deeper."""
+    from .test_specify_notched_elsewhere import second
+    from .test_specify_tailor import WATCHED, agreed, issued, tailored
+
+    project = agreed(issued())
+    tailored(project, limits=f'{WATCHED}: 0.05')
+    second(project)
+    yield project, 'Second'
+    tailored(project, limits=f'{WATCHED}: 0.02')
+    yield project, 'Second'
+
+
 def _a_product_gone():
     project = _chain()
     _made(project, 'project.add_margin', ['Profile'], 'With Margin', 'margin_duration')
@@ -863,6 +876,17 @@ def _the_time_changed():
         yield project, 'R'
 
 
+def _a_table_beside():
+    project = life_of(flat(1.0), flat(2.0))
+    project['Spec'] = Specification([10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
+                                    ordinate_dim='acceleration**2/frequency')
+    _step(project, 'project.combine_sources', ['S1'], ['Spec'])
+    project['Life']._source('E', 'S2')['class'] = 'table'
+    yield project
+    project['Life']._source('E', 'S2')['weight'] = 2.0
+    yield project
+
+
 #: for each kind of the derivation's own that a person can accept, a project where it is open and
 #: the same one after what it was worded from changed, when it must be open again
 CHANGES = {
@@ -872,7 +896,8 @@ CHANGES = {
     'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
     'input_taken_out': _an_input_taken_out, 'terms_unspent': _terms_no_step_applied,
     'revision_since': _a_revision_since, 'person_set_undone': _a_notch_undone,
-    'product_missing': _a_product_gone,
+    'person_set_elsewhere': _a_notch_elsewhere,
+    'product_missing': _a_product_gone, 'source_beside': _a_table_beside,
     'no_test_time': _not_stated('random', lambda: Specification(
         [10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
         ordinate_dim='acceleration**2/frequency')),

@@ -244,6 +244,10 @@ def before_origin(source: Mapping[str, Any]) -> dict[str, Any]:
     return {**source, 'label': None} if 'label' in source.get('chosen', ()) else dict(source)
 
 
+#: how a list says a revision that nothing took the place of is not as it was issued
+CHANGED_SINCE = 'changed since issue'
+
+
 def issued_object(objects: Mapping[str, Any], said: str) -> str:
     """The object a person means by the name of an issued specification: the name it is listed by
     leads to the revision in force, and that name with a revision ("Ascent, revision A", or as
@@ -253,9 +257,10 @@ def issued_object(objects: Mapping[str, Any], said: str) -> str:
         return said
     for life in objects.values():
         if isinstance(life, Environment):
-            for each in life.issues():
+            for each in life.issues(objects):
+                # by its label as it is now, or as it was before what it rests on changed
                 if said == each['specification'] and each['superseded_by'] is None or said in (
-                        each['label'], f'{each["specification"]}, revision {each["revision"]}'):
+                        each['label'], each['label'].replace(CHANGED_SINCE, 'in force'), f'{each["specification"]}, revision {each["revision"]}'):
                     return each['object']
     return said
 
@@ -265,7 +270,7 @@ def issued_revisions(objects: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     `Environment.issues` says it: the one place a list, a form or a sentence takes the name given at
     issue and the revision from."""
     return {each['object']: each for life in objects.values() if isinstance(life, Environment)
-            for each in life.issues()}
+            for each in life.issues(objects)}
 
 
 def form_of(kind: str, made: Any = None) -> str:
@@ -648,8 +653,9 @@ class Environment:
     def used(self, event: str, reads: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
         """What a step that reads these objects (each a `name` and a
         `sha256`) uses of an event, by hash: `event` (`event_hash`) and
-        `sources`, {name: `source_hash`} of those it lists. None when there
-        is no such event."""
+        `sources`, {name: `source_hash`} of those it lists, with `listed`, the
+        name of every source the event had then, so that one added since is
+        told from one a step left out. None when there is no such event."""
         held = next((each for each in self.events if each['name'] == event), None)
         if held is None:
             return None
@@ -657,7 +663,8 @@ class Environment:
                    for read in reads}
         return {'event': event_hash(held),
                 'sources': {name: source_hash(source) for name, source in sources.items()
-                            if source is not None}}
+                            if source is not None},
+                'listed': [source['object'] for source in held['sources']]}
 
     def _choices(self, event: str) -> list[tuple[str, str, dict[str, Any]]]:
         held = self.event(event)
@@ -872,14 +879,16 @@ class Environment:
                                f'{_EVENT_SAID[event["kind"]]} is specified')
         return out
 
-    def issues(self) -> list[dict[str, Any]]:
+    def issues(self, objects: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         """Every revision issued, in the order listed: `specification`, the
         name its revisions are listed by; `event`; `revision`; `object` and
         `derivation`, by the names they have now; `superseded_by`, the
         latest revision where that is another; `at`, when it was issued; and
         `label`, what a list to choose from says of it, "Ascent, revision B,
-        2026-12-25, in force". What a screen or a report says of a revision
-        comes from here."""
+        2026-12-25, in force". With the project's `objects`, one that was
+        changed since, itself or what it rests on, is said to be so and not
+        to be in force. What a screen or a report says of a revision comes
+        from here."""
         out = []
         for entry in self.specifications:
             for each in entry['revisions']:
@@ -889,8 +898,18 @@ class Environment:
                             'derivation': each['record'], 'superseded_by': by, 'at': each['at'],
                             'label': f'{entry["name"]}, revision {each["revision"]}, '
                                      f'{str(each["at"])[:10]}, '
-                                     + ('in force' if by is None else f'superseded by {by}')})
+                                     + (f'superseded by {by}' if by is not None else
+                                        CHANGED_SINCE if objects is not None
+                                        and self._changed_since(each, objects) else 'in force')})
         return out
+
+    def _changed_since(self, revision: Mapping[str, Any], objects: Mapping[str, Any]) -> bool:
+        """Whether a revision, or what it rests on, is not as it was when it was issued."""
+        from .derivation import DerivationRecord, since_issue
+
+        record = objects.get(revision['record'])
+        return bool(self.issued_state(revision, objects)
+                    or isinstance(record, DerivationRecord) and since_issue(record, objects))
 
     def superseded_by(self, revision: Mapping[str, Any]) -> str | None:
         """The latest revision of the same specification, when it is not

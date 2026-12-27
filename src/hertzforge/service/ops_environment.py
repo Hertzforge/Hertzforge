@@ -36,11 +36,13 @@ from hertzforge.core.derivation import (
     is_raised,
     named_content,
     open_findings,
+    origin_since,
     raised_as,
     replay,
     since_issue,
     since_said,
     void_acceptances,
+    what_stands,
 )
 from hertzforge.core.environment import (
     CHANGED,
@@ -605,7 +607,14 @@ def set_origin(project: Any, params: dict[str, Any]) -> list[dict]:
                       'origin is stated of it')
     _edited(project, params['environment'], 'origin_of', params['event'], params['name'],
             params['origin'], _who_chose(params, ('origin',))['origin'])
-    return [_events(project, params['environment'])]
+    # of a revision that is issued it says what the revision itself does
+    said = [each for record in project.values() if isinstance(record, DerivationRecord)
+            and record.aliases.get(record.environment, record.environment) == params['environment']
+            for each in origin_since(record, project)
+            if each.startswith(f'The origin of {params["name"]} was')]
+    return [_events(project, params['environment']),
+            *([v.reading('Issued Before', [v.row('Issued before', each, None, 'warn')
+                                           for each in said])] if said else [])]
 
 
 def remove_source(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -727,7 +736,7 @@ def _revision_now(life: Environment, revision: Mapping[str, Any], project: Any) 
     record = project.get(revision['record'])
     since = since_issue(record, project) if isinstance(record, DerivationRecord) else []
     return '; '.join([*said, *life.issued_state(revision, project),
-                      *since_said(since)]) or 'As issued'
+                      *since_said(since), *origin_since(record, project)]) or 'As issued'
 
 
 @nothing_changes()
@@ -947,7 +956,7 @@ def as_the_last(project: Any, record: DerivationRecord, specification: str = '',
         (each for each in life.specifications if each['name'] == revises), None)
     before = None if entry is None else project.get(entry['revisions'][-1]['record'])
     if not isinstance(before, DerivationRecord) or before.specification is None \
-            or since_issue(before, project):    # a new revision of the same steps settles that
+            or since_issue(before, project) or origin_since(before, project):    # a new revision of the same steps settles that
         return ''
     ends = [specification] if specification else [
         each.name for each in ends_of_chain(project, record, _ISSUED_KINDS)]
@@ -1032,7 +1041,7 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     held = project[name].issued
     said = other_name(held['by'], held.get('at_station', ''))
     issued = next((each['object'] for each in project[record.aliases.get(
-        record.environment, record.environment)].issues() if each['derivation'] == name), None)
+        record.environment, record.environment)].issues(project) if each['derivation'] == name), None)
     return [*([v.reading('To Look At', said)] if said else []),
             *(compared(project, issued)[1] if issued else []), _steps(name, project[name]),
             *plan(project, {'environment': record.environment})]
@@ -1043,7 +1052,9 @@ def _asked_for(project: Any, record: DerivationRecord, found: Sequence[OpenFindi
     """The name of the finding a person asked for, by that name, by its Id or by its words as
     they are shown, which leave out what the name says of the content it is accepted of. Words
     more than one open finding has are refused: which is meant is the person's to say."""
-    shown, _held = together(found)
+    from .ops_specify_redo import out_of_date  # it reads this module
+
+    shown, _held = together(found, out_of_date(project, record, found))
     one = next((each for each in (*shown, *found) if asked in (each.finding, each.id)), None)
     if one is not None or not asked or record.frozen:
         return asked if one is None else one.finding
@@ -1093,6 +1104,8 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.accept_derivation_finding`: a person accepts a finding or a condition by name, in
     their own words, in the record. A person's act, as issuing is: an agent is refused here as
     well as by its level."""
+    from .ops_specify_redo import out_of_date  # it reads this module
+
     agent = acting.agent()
     if agent is not None:
         raise refused(f'accepting a finding is a person\'s alone; agent "{agent}" may not',
@@ -1100,9 +1113,10 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['derivation']
     record = project[name]
     found = _open_now(project, record)
+    runs = out_of_date(project, record, found)
     asked = [line.strip() for line in params['finding'].split('\n') if line.strip()]
     wanted = list(dict.fromkeys(each for one in asked or [''] for each in members(
-        found, _asked_for(project, record, found, one))))
+        found, _asked_for(project, record, found, one), runs)))
     stands = next((each for each in found if each.finding in wanted and not each.accepts), None)
     if stands is not None:
         raise refused(f'{stands.words}: nobody can accept this. {stands.why_not} '
@@ -1661,7 +1675,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     from .ops_specify_check import asks, to_issue, tolerance_rows, unchecked  # and so do these
     from .ops_specify_flow import opens_on  # it reads this module
     from .ops_specify_names import no_unit, of_event, same_table
-    from .ops_specify_redo import accepting, listed_findings, to_run, undoes
+    from .ops_specify_redo import accepting, listed_findings, not_done, to_run, undoes
     from .projects import accepted_as_read
 
     name = params['derivation']
@@ -1697,6 +1711,8 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     waiting = {stage: sum(1 for each in findings if each[0] == stage) for stage in STAGES}
     # a finding of several stages is listed once, and each of its stages waits
     held_up = {each.stage for each in held_as_one if each.severity == 'blocks'}
+    if record is not None:
+        held_up |= not_done(project, record, found)
     steps = [] if record is None else record.steps
     at = {stage: [step for step in steps if step['stage'] == stage] for stage in STAGES}
     sources = [] if event is None else event['sources']
@@ -1733,7 +1749,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                         + ' has changed on disk')
         if stage == 'check_issue' and issued:
             said.append(f'Issued as revision {record.revision} by {record.issued["by"]}')
-            said += since_said(since)
+            said += [*since_said(since), *origin_since(record, project)]
         if stage == 'check_issue' and record is not None and (
                 any(each.kind == 'no_check' for each in found) or issued and unchecked(record)):
             said.insert(0, 'Not checked')
@@ -1789,6 +1805,11 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                           [[str(each['step']), each['record'], CALLED[each['fact']], each['said']]
                            for each in facts_of(steps)])]
     # after the others, which readers take by their place
+    if record is not None and not issued and (reads := [
+            [str(k + 1), was, now] for k, rests in enumerate(what_stands(project, record))
+            for was, now in dict.fromkeys((each.name, each.now[0]) for each in rests
+                                          if each.now is not None and each.now[0] != each.name)]):
+        views.append(v.table('What a step reads now', ('Step', 'It read', 'Now'), reads))
     if not issued:
         views.append(v.table('Objects that state no unit', ('Object',),
                              [[each] for each in project if no_unit(project[each])]))

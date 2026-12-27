@@ -16,10 +16,10 @@ def levels(project):
     return {name: content_hash(obj) for name, obj in project.items() if hasattr(obj, 'ordinate')}
 
 
-def stands(project):
-    life = project['Life'] if 'Life' in project else project[project['R'].environment]
-    return [each for each in open_findings(project, project['R'], life,
-                                           life.event(project['R'].event))
+def stands(project, name='R'):
+    record = project[name]
+    life = project['Life'] if 'Life' in project else project[record.environment]
+    return [each for each in open_findings(project, record, life, life.event(record.event))
             if each.kind not in ('origin_not_stated',)]
 
 

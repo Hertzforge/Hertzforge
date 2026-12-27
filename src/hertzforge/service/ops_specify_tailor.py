@@ -562,7 +562,8 @@ def _attached(project: Any, params: Mapping[str, Any], op_id: str, any_level: bo
     made = {entry['name'] for step in steps[_first_attach(steps):]
             for entry in step['produced']}
     if params['specification'] != base and params['specification'] not in made:
-        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}',
+        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}. '
+                      f'Pick {base}, or open the derivation that made the other',
                       detail=of_param('specification'))
     waiting = _waiting(record, tl.model_findings(model, params['article_model'], project[base],
                                                  level))
@@ -1035,7 +1036,8 @@ def attach_article_model(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['derivation'] and not project[params['derivation']].frozen:
         base = _base(project, params['derivation'])
         if spec != base:
-            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}',
+            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}. '
+                          f'Pick {base}, or open the derivation that made the other',
                           detail=of_param('specification'))
     with _step(project, ATTACH, params, {'article_model': [name], 'specification': [spec]}) as step, \
             core_refusals():

@@ -22,15 +22,17 @@ from hertzforge.core.derivation import (
     content_hash,
     kept_as_recorded,
     made_before,
+    made_from,
     marked_again,
     nothing_left,
     open_findings,
     resting,
     resting_on,
     same_step,
+    sources_added,
     what_stands,
 )
-from hertzforge.core.environment import CHANGED, MISSING, Environment
+from hertzforge.core.environment import CHANGED, CLASSES, MISSING, Environment
 from hertzforge.core.specify_findings import first_few
 from hertzforge.core.wording import count_of
 
@@ -45,13 +47,15 @@ from .ops_environment import (
     _edited,
     _op_title,
     _operation,
+    _params_of,
     _steps,
+    became,
     core_refusals,
     run_operation,
 )
 from .protocol import ProtocolError, refused
 from .redo import doing_again, in_place_of
-from .sources_left import without
+from .sources_left import with_these, without
 from .stale_together import KIND, STALE, together
 from .whole_steps import all_whole
 
@@ -121,6 +125,17 @@ def _without_input(project: Any, record: DerivationRecord, stands: Sequence[Sequ
     """The steps with an input whose step was taken out, and those that rest on them."""
     out = {k for k, rests in enumerate(stands) if any(each.state == TAKEN_OUT for each in rests)}
     return set(resting_on(project, record, out, stands)) if out else set()
+
+
+def not_done(project: Any, record: DerivationRecord, found: Sequence[OpenFinding]) -> set[str]:
+    """The stages with a step that is to be done again: a stale one, one that rests on it, or one
+    whose input's step was taken out. None of them is done."""
+    if record.frozen:
+        return set()
+    steps = record.steps
+    return {steps[k]['stage'] for k in {
+        *out_of_date(project, record, found),
+        *_without_input(project, record, what_stands(project, record))}}
 
 
 def left_out(project: Any, record: DerivationRecord) -> list[str]:
@@ -220,12 +235,33 @@ def _without_left(step: Mapping[str, Any], rests: Sequence[Rest]) -> tuple[dict[
         list(dict.fromkeys(name for each in gone for name in each.of))
 
 
+def _to_read_too(project: Any, record: DerivationRecord, k: int) -> dict[str, Mapping[str, Any]]:
+    """{object: what the event says of its source} of what step `k` is to read beside what it read:
+    each source added to the event since it ran, as the steps before it leave that, where its
+    operation takes one and no other step of the same operation has it."""
+    from .ops_specify_flow import _measured  # it reads this module
+
+    step = record.steps[k]
+    added = sources_added(project, record, _of_event(project, record)).get(k, ())
+    name = next((name for name, obj in project.items() if obj is record), '')
+    if not added or not name:
+        return {}
+    elsewhere = {entry['name'] for j, other in enumerate(record.steps) if j != k
+                 and (other['stage'], other['operation']) == (step['stage'], step['operation'])
+                 for entry in other['reads']}
+    held = [each for each in became(project, name) if each[1]['object'] in added]
+    kinds = _params_of(step['operation'])['source'].kinds
+    said = {name: source for made, source, _step in held for name in (source['object'], made)}
+    return {each: said[each] for each in _measured(
+        project, name, kinds, step['operation'], held, CLASSES) if each not in elsewhere}
+
+
 def listed_findings(project: Any, record: DerivationRecord, found: Sequence[OpenFinding]
                     ) -> tuple[list[OpenFinding], list[OpenFinding]]:
     """The open findings as a person is shown them, everywhere they are: the stale ones as one
     (`together`), which says to bring them up to date only where that can be done, and what to do
     first where it cannot."""
-    shown, held = together(found)
+    shown, held = together(found, out_of_date(project, record, found))
     if record.frozen or not any(each.kind == KIND or each.kind in STALE for each in shown):
         return shown, held
     waits = _not_by_rule(project, record, out_of_date(project, record, found))
@@ -464,6 +500,7 @@ def bring_up_to_date(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{_said_of(waits)}, then bring everything up to date. Nothing was changed')
     gone = {k: _without_left(record.steps[k], rests)[1]
             for k, rests in enumerate(what_stands(project, record)) if k in first}
+    came = sources_added(project, record, event)
     held = _Before(project, record, life)
     taken = [] if life is None or event is None else _sources_as_they_are(project, record, life)
     if not first and not taken:
@@ -501,6 +538,13 @@ def bring_up_to_date(project: Any, params: dict[str, Any]) -> list[dict]:
         said.append(v.row('Sources left out', f'{" and ".join(left)} left the event: '
                           f'step{"s" * (len(without_it) > 1)} {", ".join(sorted(without_it, key=int))} '
                           f'ran again without {"it" if len(left) == 1 else "them"}', None, 'info'))
+    if came:
+        # what no step could take is still said by its own finding
+        steps_of = {source: [str(k + 1) for k, _was, made in ran if source in _behind(record, made)]
+                    for source in dict.fromkeys(each for names in came.values() for each in names)}
+        said += [v.row('Sources read now', f'{source} was added to the event: step'
+                       f'{"s" * (len(of) > 1)} {", ".join(of)} ran again with it', None, 'info')
+                 for source, of in steps_of.items() if of]
     not_run = left_out(project, record)
     steps = record.steps
     if numbers:
@@ -515,6 +559,21 @@ def bring_up_to_date(project: Any, params: dict[str, Any]) -> list[dict]:
     said += [v.row('Not brought up to date', each, None, 'warn') for each in not_run]
     return [v.reading(name, [v.row('Steps run again', str(len(rows)), None, 'info'), *said]),
             v.table('Run again', ('Step', 'Operation', 'Made'), rows), _steps(name, record)]
+
+
+def _behind(record: DerivationRecord, step: Mapping[str, Any]) -> set[str]:
+    """What a step read, and what that was made of, by name."""
+    came = {(entry['name'], entry['sha256']): [
+        (read['name'], read['sha256']) for read in each['reads'] if read['name'] in made_from(each, i)]
+        for each in record.steps for i, entry in enumerate(each['produced'])}
+    out: set[tuple[str, str]] = set()
+    waiting = [(entry['name'], entry['sha256']) for entry in step['reads']]
+    while waiting:
+        each = waiting.pop()
+        if each not in out:
+            out.add(each)
+            waiting += came.get(each, ())
+    return {name for name, _sha256 in out}
 
 
 def _as_they_stand(steps: Sequence[Mapping[str, Any]],
@@ -598,6 +657,8 @@ def _brought(project: Any, name: str, record: DerivationRecord, step: Mapping[st
     held = len(record.history)
     try:
         why = AGAIN if not left else f'{AGAIN}, without {" and ".join(left)}, which left the event'
+        if new := [each['object'] for each in _to_read_too(project, record, now).values()]:
+            why = f'{why}, with {" and ".join(dict.fromkeys(new))}, added to the event since'
         with doing_again(now), by_rules(why, step['chosen']):
             _run_again(project, name, record, op_id, step, now)
     except ProtocolError as error:
@@ -672,9 +733,12 @@ def _run_again(project: Any, name: str, record: DerivationRecord, op_id: str,
     known = {param.name for param in op.params}
     given = {key: value for key, value in current_params(project, record, step, at).items()
              if key in known}
+    new = {} if at is None else _to_read_too(project, record, at)
+    if new:
+        given = with_these(given, new)
     values = op.resolve({**given, 'derivation': name},
                         objects={each: projects.kind_of(obj) for each, obj in project.items()})
-    if at is not None and any(each.state == LEFT for each in what_stands(project, record)[at]):
+    if at is not None and (new or any(each.state == LEFT for each in what_stands(project, record)[at])):
         # of other sources than it was, what nobody chose is worked out as it is the first time
         values = values.unsent_all([key for key, each in step['chosen'].items()
                                     if each.get('by') == 'default'])
