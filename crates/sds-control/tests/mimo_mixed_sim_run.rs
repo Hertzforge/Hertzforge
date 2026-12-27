@@ -192,6 +192,18 @@ async fn mimo_mixed_runs_its_schedule_to_completion_at_full_level() {
     .await;
     let end = mmix::state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    // The parts keep what they read at full level, not the ramp's last frames.
+    for id in ["t1", "t2"] {
+        let p = part(&end, id);
+        assert_eq!(p["on"], false, "{p}");
+        for x in p["controls"].as_array().unwrap() {
+            let (target, got) = (
+                x["target"].as_f64().unwrap(),
+                x["measured"].as_f64().unwrap(),
+            );
+            assert!(got > 0.5 * target && got < 2.0 * target, "{id}: {x}");
+        }
+    }
     let run = mmix::complete(&mmix::folder(&end)).await;
     assert_eq!(run["complete"], true);
 }

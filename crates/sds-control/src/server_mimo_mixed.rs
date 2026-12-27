@@ -70,10 +70,30 @@ impl Service {
         let (tbl, table_report) = {
             let inner = self.inner.lock().await;
             w.structure = inner.stations.sim_models().sine_structure.clone();
-            (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
-            )
+            let mut report = table::validate(&inner.table.table, &inner.ctx());
+            // What the start would refuse of the simulator is said here first, as MIMO
+            // Sine's check does.
+            if matches!(inner.stations.selected(), Selection::Sim) {
+                let unknown = w
+                    .structure
+                    .as_deref()
+                    .is_some_and(|s| hertzforge_station::SimSineStructure::from_name(s).is_none());
+                let plays = inner.stations.no_given_plant("MIMO Mixed").and_then(|()| {
+                    sim_plan(w.structure.as_deref(), &inner.table.table, w.fs_hz).map(|_| ())
+                });
+                if let Err(e) = plays {
+                    report.errors.push(table::Item::field(
+                        if unknown {
+                            "structure_unknown"
+                        } else {
+                            "structure_wrong_size"
+                        },
+                        "station.simulator.sine_structure",
+                        e.message.clone(),
+                    ));
+                }
+            }
+            (inner.table.table.clone(), report)
         };
         let (w, report, checked) = self
             .with_catalog(move |cat| {
@@ -976,12 +996,8 @@ fn sim_plan(
     let s = match structure {
         Some(name) => hertzforge_station::SimSineStructure::from_name(name)
             .ok_or_else(|| refused(format!("The simulator has no structure \"{name}\".")))?,
-        None => crate::mimo_sine::config::default_structure(inputs, drives).ok_or_else(|| {
-            refused(format!(
-                "The simulator has no sine structure of {inputs} inputs and {drives} drives; \
-                 choose one in the station's simulator models or size the table to one."
-            ))
-        })?,
+        None => crate::mimo_sine::config::default_structure(inputs, drives)
+            .ok_or_else(|| refused(crate::mimo_sine::config::no_structure_of(inputs, drives)))?,
     };
     let (n_in, n_d) = s.dims();
     if (inputs, drives) != (n_in, n_d) {

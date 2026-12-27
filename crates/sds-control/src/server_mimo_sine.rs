@@ -1066,10 +1066,7 @@ fn sim_plan(
             MethodError::named(
                 ErrorCode::Refused,
                 "arm_refused",
-                format!(
-                    "The simulator has no sine structure of {inputs} inputs and {drives} drives; \
-                     choose one in the station's simulator models or size the table to one."
-                ),
+                config::no_structure_of(inputs, drives),
             )
         })?,
     };
