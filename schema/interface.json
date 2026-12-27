@@ -10941,6 +10941,7 @@
           "check",
           "allowed_db",
           "frfs",
+          "lab",
           "inverse",
           "truncation",
           "weight",
@@ -16914,7 +16915,7 @@
         {
           "id": "project.make_component_map",
           "title": "Make Map to Component",
-          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the FRFs of a lab test from its drives (measured) or of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type \"suggested\" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. Name field matrices to see how much of their motion a band by FRFs carries. It is a prediction either way.",
+          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the FRFs of a lab test from its drives, or its matrix alone (measured), or of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type \"suggested\" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. Name field matrices to see how much of their motion a band by FRFs carries. It is a prediction either way.",
           "params": [
             {
               "name": "name",
@@ -17088,6 +17089,13 @@
               "default": "",
               "options_from": "objects:frf|article_model",
               "required_when": "a band is measured or predicted"
+            },
+            {
+              "name": "lab",
+              "label": "Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification"
             },
             {
               "name": "inverse",

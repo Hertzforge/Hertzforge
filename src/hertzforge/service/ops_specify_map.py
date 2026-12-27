@@ -75,6 +75,8 @@ ALLOWED = replace(mimo.ALLOWED, label='Error a modal band may have in that check
 FRFS = Param('frfs', 'FRFs, a lab test\'s from its drives or a model\'s, to the gauges and the '
              'component', 'enum', default='', options_from='objects:frf|article_model',
              required_when='a band is measured or predicted')
+LAB = Param('lab', 'Lab test\'s matrix, at the gauges and at the component (with no FRFs, a measured band '
+            'is estimated from it)', 'enum', default='', options_from='objects:psd|specification')
 INVERSE = Param('inverse', 'How a band by FRFs holds a weak direction', 'enum', default='', options=(
     Option('', 'As the conditioning asks'), Option('truncated', 'Drop it'),
     Option('tikhonov', 'Hold it down, by a Tikhonov weight')))
@@ -462,7 +464,7 @@ def _frf_layout(project: Any, params: Mapping[str, Any], channels: Sequence[str]
 
     name = params['frfs']
     if not name:
-        return _Frfs(None)
+        return _from_run(project, params, channels, targets) if params['lab'] else _Frfs(None)
     own, notes = _whose_frfs(project, name), []
     # what nothing says is a test's is not called measured, unless it was typed so
     route = {'model': 'predicted', 'test': 'measured'}.get(own) or next(iter(typed), 'predicted')
@@ -525,6 +527,74 @@ def _frf_layout(project: Any, params: Mapping[str, Any], channels: Sequence[str]
                            tuple(dof for dof, _quantity in into), name,
                            tuple(_runs_behind(project, name))),
                  '', route, interface, point, tuple(notes))
+
+
+def _from_run(project: Any, params: Mapping[str, Any], channels: Sequence[str], targets: Sequence[str]
+              ) -> _Frfs:
+    """What the route through FRFs has to work with where only the matrix of a lab run is there."""
+    name = params['lab']
+    route = 'predicted' if _whose_frfs(project, name) == 'model' else 'measured'
+    lab = _lab_at(project, params, channels, targets)
+    if isinstance(lab, str):
+        return _Frfs(None, lab, route)
+    both = [*lab.gauges, *lab.points]
+    s = lab.matrix.at(both)
+    count = len(lab.gauges)
+    if not np.abs(s[:, count:, :count]).any():
+        return _Frfs(None, f'{name} has no cross terms between the gauges and the component, so nothing '
+                     'says how the one goes with the other', route, notes=lab.notes)
+    good = np.real(np.einsum('kii->k', s[:, :count, :count])) > 0.0
+    if good.sum() < 2:
+        return _Frfs(None, f'{name} has fewer than two lines with a level at the gauges', route,
+                     notes=lab.notes)
+    return _Frfs(cm.FrfsAt(lab.matrix.f[good], lab.gauges, s[good][:, :count, :count], lab.points,
+                           s[good][:, count:, :count], (), name, tuple(_runs_behind(project, name)),
+                           responses=True), '', route, lab.interface, lab.point, lab.notes)
+
+
+class _Lab(NamedTuple):
+    """A lab test's `matrix`, with the gauges of the region and the component's points it has; the
+    interface points as a rigid body, for its motions, with the reference point; and what is said."""
+
+    matrix: Any
+    gauges: tuple[str, ...]
+    points: tuple[str, ...]
+    interface: tc.RigidGeometry | None
+    point: list[float] | None
+    notes: tuple[str, ...]
+
+
+def _lab_at(project: Any, params: Mapping[str, Any], channels: Sequence[str], targets: Sequence[str]
+            ) -> _Lab | str:
+    """What a lab test measured at the gauges and at the component, or why it is of no use here."""
+    from .ops_specify_map_check import _read
+
+    name = params['lab']
+    lab = _read(project, name, 'lab')
+    notes, wanted, interface, point = list(lab.notes), list(targets), None, None
+    if params['give'] == 'interface':
+        nodes, said, why = _interface_nodes(project, project[params['component']])
+        if why:
+            return why
+        notes += said
+        wanted = [f'{each["node"]}{axis}+' for each in nodes for axis in 'XYZ']
+    sensed = _sensed(channels)
+    gauges = tuple(each for each in sensed if each in lab.dofs)
+    if not gauges:
+        return f'{name} has no gauge of {params["region"]}'
+    if len(gauges) < len(sensed):
+        notes.append(f'{name} does not have {first_few([x for x in sensed if x not in gauges])}, so what '
+                     'is read from it goes without')
+    points = tuple(each for each in wanted if each in lab.dofs)
+    if not points:
+        return f'{name} has no gauge at a point asked for: gauge the component in the lab test'
+    if len(points) < len(wanted):
+        notes.append(f'{first_few([x for x in wanted if x not in points])}: {name} has no gauge there')
+    if params['give'] == 'interface':
+        point = [float(each) for each in project[params['component']].reference_point(project)]
+        interface = _rigid_points(project, nodes, point, points)
+        points = tuple(each.label for each in interface.sensors)
+    return _Lab(lab, gauges, points, interface, point, tuple(notes))
 
 
 def _by_frfs(params: Mapping[str, Any], frfs: _Frfs, targets: Sequence[str], low: float, high: float
@@ -802,7 +872,8 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
              **dict.fromkeys(cm.BY_FRFS, list(frfs.at.gauges) if frfs.at else [])}
     if frfs.at is None and any(each['route'] in cm.BY_FRFS for each in bands):
         raise Needs('a band by FRFs cannot be made: ' + (
-            frfs.why or 'name the FRFs to the gauges and to the component'), 'frfs', 'component')
+            frfs.why or 'name the FRFs to the gauges and to the component, or the lab test\'s matrix'),
+                    'frfs', 'lab', 'component')
     if layout.by_rigid is None and any(each['route'] == 'rigid' for each in bands):
         raise Needs(f'a rigid band needs where the gauges are: {layout.no_rigid}', 'geometry')
     if modal.shapes is None and any(each['route'] == 'modal' for each in bands):
@@ -835,7 +906,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     inputs = [each for each in layout.channels if each in read]
     who = _who_chose(params, ('component', 'region', 'geometry', 'give', 'bands', 'first_mode',
                               'shapes', 'shapes_of', 'rule', 'nearest', 'factor', 'regularize',
-                              'check', 'allowed_db', 'frfs', 'inverse', 'truncation', 'weight',
+                              'check', 'allowed_db', 'frfs', 'lab', 'inverse', 'truncation', 'weight',
                               'records', 'basis'))
     held = []
     for each, one in zip(bands, reached, strict=True):
@@ -856,7 +927,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
     used = {each['route'] for each in bands}
     checking = 'modal' in used or any('reached' in each for each in bands)
     roles = ('component', 'region', 'geometry', 'shapes', *(('check',) if checking else ()),
-             *(('frfs',) if used & set(cm.BY_FRFS) else ()))
+             *((('lab',) if frfs.at.responses else ('frfs',)) if used & set(cm.BY_FRFS) else ()))
     return cm.ComponentMap(
         'interface' if params['give'] == 'interface' else 'points', inputs,
         [layout.targets[k] for k in kept], held,
@@ -1240,7 +1311,7 @@ OPERATIONS = all_whole((
         summary='How a component\'s motions are reached from the gauges of a region, a route for '
                 'each band: a gauge that is there (direct), the gauges and the interface moving as '
                 'one rigid body (rigid), the gauges fitted with the structure\'s mode shapes, a '
-                'model\'s or a test\'s (modal), the FRFs of a lab test from its drives (measured) or '
+                'model\'s or a test\'s (modal), the FRFs of a lab test from its drives, or its matrix alone (measured), or '
                 'of a model (predicted), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or '
                 'factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of '
                 'the whole span with the reason for each band; type "suggested" to use it, alone or '
@@ -1253,7 +1324,7 @@ OPERATIONS = all_whole((
                 'the event to check it by leaving each point of gauges out. Name field matrices to '
                 'see how much of their motion a band by FRFs carries. It is a prediction either way.',
         params=(NAME, COMPONENT, REGION, GEOMETRY, TARGET, BANDS, FIRST_MODE, SHAPES, SHAPES_OF, RULE,
-                mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, FRFS, INVERSE, TRUNCATION,
+                mimo.NEAREST, mimo.FACTOR, REGULARIZE, CHECK, ALLOWED, FRFS, LAB, INVERSE, TRUNCATION,
                 WEIGHT, RECORDS, BASIS, KEEP),
         outputs=('table', 'reading'), run=make_component_map, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),

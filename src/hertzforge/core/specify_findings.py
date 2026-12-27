@@ -207,7 +207,7 @@ SEVERITY_OF: dict[str, str] = {
     'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
     'rests_on_level_alone': 'note', 'routes_disagree': 'look',
     'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
-    'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
+    'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
@@ -484,6 +484,8 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                          ('check_with_another_run', 'map_by_another_route'), False),
     'frf_map_stretched': ('Map through FRFs is stretched', 'keep',
                           ('add_gauges', 'map_by_another_route'), False),
+    'response_only_map': ('Map estimated from responses alone', 'keep',
+                          ('check_with_another_run', 'map_by_another_route'), False),
     'field_outside_map': ('Field motion the map does not carry', 'keep',
                           ('add_gauges', 'map_by_another_route'), False),
     'field_share': ('Share of the field the map carries', 'keep', (), False),

@@ -6,6 +6,11 @@ motion at the points is T times the motion at the gauges, with T = H_t pinv(H_k)
 forces were and however they went together. `transmissibility` gives T at every line of the FRFs, and
 `core.drive_prediction.through` takes a matrix of the field through it.
 
+**From the responses alone** (`from_responses`), where no drive signal was kept, T is G_tk pinv(G_kk) of the
+run's own matrix, which without noise is the same T for the forces that run applied and for no others.
+Noise on a gauge adds to G_kk and to nothing else, so the estimate is low by it: by 1/(1 + n) for one gauge
+whose noise is n times its signal.
+
 **A direction the gauges hardly see is dropped or held down.** An error of one percent in the FRFs can
 be all of the answer in a direction whose singular value is a hundredth of the largest. `truncated`
 drops a direction under a share of the line's largest singular value, and `tikhonov` divides each by
@@ -97,6 +102,34 @@ def transmissibility(at_gauges: np.ndarray, at_targets: np.ndarray, *, inverse: 
     held = chosen_inverse(sigma, truncation) if not inverse else (inverse, 'chosen')
     solved, _kept_count = _inverse(u, sigma, vh, held[0], truncation, weight)
     return _carried((at_targets / size) @ solved, u, sigma, held, truncation, weight)
+
+
+def from_responses(at_gauges: np.ndarray, to_targets: np.ndarray, *, inverse: str = '',
+                   truncation: float = TRUNCATION, weight: float = WEIGHT) -> Carried:
+    """T = G_tk pinv(G_kk) at every line, from a run's own matrix.
+
+    Parameters
+    ----------
+    at_gauges : ndarray
+        (lines, gauges, gauges), each cross term conj(X_a)·X_b.
+    to_targets : ndarray
+        (lines, targets, gauges), the same way.
+    inverse, truncation, weight
+        As `transmissibility` takes them: the singular values here are the square roots of the
+        matrix's own, which are what a motion has and not what its power has.
+    """
+    # the matrix of the motions themselves is the conjugate of the one this package holds
+    values, u = np.linalg.eigh(np.conj(at_gauges))
+    sigma, u = np.sqrt(np.maximum(values[:, ::-1], 0.0)), u[:, :, ::-1]
+    held = chosen_inverse(sigma, truncation) if not inverse else (inverse, 'chosen')
+    largest = np.where(sigma[:, :1] > 0.0, sigma[:, :1], 1.0)
+    share = sigma / largest
+    if held[0] == 'truncated':
+        gain = np.divide(1.0, share ** 2, out=np.zeros_like(share), where=_kept(sigma, truncation))
+    else:
+        gain = 1.0 / (share ** 2 + weight)
+    solved = (u * (gain / largest ** 2)[:, None, :]) @ np.conj(np.swapaxes(u, 1, 2))
+    return _carried(np.conj(to_targets) @ solved, u, sigma, held, truncation, weight)
 
 
 def _inverse(u: np.ndarray, sigma: np.ndarray, vh: np.ndarray, inverse: str, truncation: float,

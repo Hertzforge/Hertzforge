@@ -66,6 +66,7 @@ VOIDS = {
     'rests_on_level_alone': 'record bands route',
     'rests_on_frf_map': 'record bands route frfs',
     'frf_map_stretched': 'record bands route frfs',
+    'response_only_map': 'record bands route frfs',
     'field_outside_map': 'record measured limit bands route frfs',
     'field_share': 'record measured limit bands route frfs',
     'field_share_not_judged': 'record bands route frfs',
@@ -262,6 +263,7 @@ STEPS = {
         'test_with_fewer_gauges_than_forces_the_map_is_made_and_says_what_it_is_stretched_by',
         'test_a_low_share_is_a_look_and_a_high_one_a_note_that_proves_nothing',
         'test_with_no_gauge_to_spare_the_share_is_not_judged',
+        'test_a_map_from_the_responses_alone_says_what_it_is_and_what_it_holds_for',
     ),
     'test_specify_map_check': (
         'test_what_a_check_found_goes_with_the_map_and_stops_nothing',

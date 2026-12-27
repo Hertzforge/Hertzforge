@@ -967,7 +967,7 @@ How a component's motions are reached from the gauges of a region:
 "reference_point", "inputs", "targets", "left_out", "elastic", "bands",
 "checks", "chosen", "made_with"}`. `made_from` names each object read, with `as`
 (`component`, `region`, `geometry`, `shapes`, `check` for the matrix a modal
-band was checked with, `frfs`, or `record` for a field matrix its split was suggested by), `name` and `sha256`. `inputs` are the channels read, in
+band was checked with, `frfs`, `lab` for a lab test's matrix, or `record` for a field matrix its split was suggested by), `name` and `sha256`. `inputs` are the channels read, in
 the order of a matrix's columns, and `targets` what is given, in the order of
 its rows: where `kind` is `interface`, motions of
 `X`, `Y`, `Z`, `RX`, `RY` and `RZ` about `reference_point` (meters), and where
@@ -994,7 +994,9 @@ lines by inputs by forces, the motions its forces can make at the inputs as
 orthonormal columns, zero for one that was dropped. Between two lines the real
 and imaginary parts go along a straight line. Its `conditions` hold what the
 FRFs were `read` from, the `gauges` and `forces`, the `inverse` with its
-`amount`, and the `condition` and `rank` of each octave. The `conditions` of a modal band say whose shapes it was made with in
+`amount`, and the `condition` and `rank` of each octave. With `from` as
+`responses` it was estimated from a run's matrix, no force is named, and there is
+a direction for each gauge. The `conditions` of a modal band say whose shapes it was made with in
 `shapes_from` (`model`, `test`, or empty where nothing says), and how it was
 checked in `left_out_check`. Each of `checks` holds the map against a lab test:
 `{"with", "fitted_on", "allowed_db", "status", "verdict", "rests_on",

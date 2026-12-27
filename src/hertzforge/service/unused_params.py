@@ -60,6 +60,8 @@ def _modes_read(params: Mapping[str, Any]) -> bool:
     return not typed.strip() or 'modal' in typed or 'suggested' in typed
 
 
+_BY_FRFS = Taken(lambda params: bool(params['frfs'] or params['lab']),
+                 'no FRFs and no lab test are named')
 #: by operation, the params that another of its params can leave unread
 TAKES: dict[str, dict[str, Taken]] = {
     'project.derive_specification': _LIMIT,
@@ -137,12 +139,11 @@ TAKES: dict[str, dict[str, Taken]] = {
            for key, held in _MODES.items()},
         'allowed_db': Taken(lambda params: _modes_read(params) and bool(params['check']),
                             'no modal band is checked with a matrix'),
-        'records': Taken(lambda params: bool(params['frfs']), 'no FRFs are named'),
-        'inverse': Taken(lambda params: bool(params['frfs']), 'no FRFs are named'),
-        'truncation': Taken(lambda params: bool(params['frfs'])
+        'records': _BY_FRFS, 'inverse': _BY_FRFS,
+        'truncation': Taken(lambda params: _BY_FRFS.when(params)
                             and params['inverse'] != 'tikhonov',
                             'no direction is dropped by a share'),
-        'weight': Taken(lambda params: bool(params['frfs']) and params['inverse'] != 'truncated',
+        'weight': Taken(lambda params: _BY_FRFS.when(params) and params['inverse'] != 'truncated',
                         'a weak direction is dropped and takes no weight')},
     'project.expand_field': {
         **_MODES, 'zone_record': Taken(lambda params: bool(params['zone']),

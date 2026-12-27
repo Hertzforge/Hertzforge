@@ -112,7 +112,7 @@ _WITHIN = 1e-6
 _MEMBERS = ('format', 'notes', 'made_from', 'kind', 'reference_point', 'inputs', 'targets',
             'left_out', 'elastic', 'bands', 'checks', 'chosen', 'made_with')
 #: the params of a map or of a check of it that name objects of the project
-_NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'against', 'fitted_on', 'records',
+_NAMING = ('component', 'region', 'geometry', 'shapes', 'check', 'lab', 'against', 'fitted_on', 'records',
            'frfs')
 _BAND = ('low', 'high', 'route', 'matrix', 'matrix_sha256', 'conditions', 'stated', 'basis',
          'why', 'chosen', 'beside')
@@ -575,7 +575,8 @@ def check_said(conditions: Mapping[str, Any]) -> str:
 class FrfsAt:
     """FRFs from one set of forces to the gauges and to the points asked for: the `lines`, each by its
     labels, and its values, (lines, DOFs, forces), all of one quantity; the `forces` by name; what
-    they were `read` from; and the runs they are known to have been estimated from."""
+    they were `read` from; and the runs they are known to have been estimated from. With `responses`
+    they are no FRFs but a run's own matrix, from each gauge in the place of each force."""
 
     lines: np.ndarray
     gauges: tuple[str, ...]
@@ -585,6 +586,7 @@ class FrfsAt:
     forces: tuple[str, ...]
     read: str
     runs: tuple[str, ...] = ()
+    responses: bool = False
 
 
 def by_frfs(held: FrfsAt, targets: Sequence[str], low: float, high: float, *,
@@ -611,11 +613,11 @@ def by_frfs(held: FrfsAt, targets: Sequence[str], low: float, high: float, *,
     first = max(int(np.searchsorted(held.lines, low, side='right')) - 1, 0)
     last = min(int(np.searchsorted(held.lines, high, side='left')), len(held.lines) - 1)
     at = slice(first, last + 1)
-    made = fm.transmissibility(held.at_gauges[at], held.at_points[at], inverse=inverse,
-                               truncation=truncation, weight=weight)
+    made = (fm.from_responses if held.responses else fm.transmissibility)(
+        held.at_gauges[at], held.at_points[at], inverse=inverse, truncation=truncation, weight=weight)
     return _by_lines(made, held.lines[at], held.gauges, held.points, targets, interface, {
         'read': held.read, 'gauges': list(held.gauges), 'forces': list(held.forces),
-        'runs': list(held.runs)})
+        'runs': list(held.runs), **({'from': 'responses'} if held.responses else {})})
 
 
 def _by_lines(made: fm.Carried, lines: np.ndarray, gauges: Sequence[str], points: Sequence[str],
@@ -657,9 +659,21 @@ def rank_of(held: Mapping[str, Any]) -> tuple[int, int]:
             max(each['rank'][1] for each in held['by_octave']))
 
 
+def by_responses(held: Mapping[str, Any]) -> bool:
+    """Whether a band by FRFs was estimated from a run's responses, with no drive signal."""
+    return held.get('from') == 'responses'
+
+
+#: what an estimate from responses alone is, said wherever one is used
+RESPONSES_ALONE = ('No drive signal was read, so noise on the reference gauges makes it low, and it holds '
+                   'only for the forces that run applied')
+
+
 def _short_of(held: Mapping[str, Any]) -> list[str]:
     """What a band by FRFs is stretched by, each in words; none of it stops the band."""
     gauges, forces = len(held['gauges']), len(held['forces'])
+    if by_responses(held):
+        return []                               # it holds no force to be short of, and says so itself
     out = []
     if gauges < forces:
         out.append(f'{count_of(gauges, "gauge")} for {count_of(forces, "force")}: more than one set '
@@ -685,9 +699,12 @@ def frf_error(held: Mapping[str, Any]) -> str:
     size = 'of no finite value' if None in worst else f'up to {max(worst):.3g}'
     amount = f'{held["amount"]:g} of the largest singular value' + (
         ' squared' if held['inverse'] == 'tikhonov' else '')
-    return (f'{count_of(len(held["forces"]), "force")} seen by {count_of(len(held["gauges"]), "gauge")}, '
+    seen = ('' if by_responses(held) else f'{count_of(len(held["forces"]), "force")} seen by ') + count_of(
+        len(held['gauges']), 'gauge')
+    return (f'{seen}, '
             f'a rank of {rank} used at a condition {size}; {fm.INVERSES[held["inverse"]]} at {amount}, '
-            f'{"as chosen" if held["inverse_why"] == "chosen" else "since " + held["inverse_why"]}')
+            f'{"as chosen" if held["inverse_why"] == "chosen" else "since " + held["inverse_why"]}'
+            + (f'. {RESPONSES_ALONE}' if by_responses(held) else ''))
 
 
 #: what a map by FRFs holds for, said wherever one is used
@@ -1180,13 +1197,21 @@ class ComponentMap:
                  ) -> list[SpecifyFinding]:
         """What the use of a band by FRFs rests on, and what it is stretched by."""
         held = band['conditions']
+        alone = by_responses(held)
         what = (f'is carried through {REACHED_WORDS[band["route"]]}, {held["read"]}, from '
-                f'{count_of(len(held["forces"]), "force")}'
+                + ('its responses alone' if alone else count_of(len(held['forces']), 'force'))
                 + (', and is a model\'s prediction' if band['route'] == 'predicted' else ''))
         out = [SpecifyFinding.of(
             'rests_on_frf_map', **place, facts={'route': band['route'], 'frfs': held['read']},
             effect=f'The motion {what}. {FORCES_ALONE}.',
             details={'sheet': f'The component\'s motion, {said}, {what}. {FORCES_ALONE}.'})]
+        if alone:
+            out.append(SpecifyFinding.of(
+                'response_only_map', **place, facts={'route': band['route'], 'frfs': held['read']},
+                effect=f'{RESPONSES_ALONE}.',
+                details={'sheet': (
+                    f'The map from the gauges to the component, {said}, was estimated from the responses '
+                    f'of {held["read"]}. {RESPONSES_ALONE}.')}))
         if held['stretched']:
             words = '; '.join(held['stretched'])
             out.append(SpecifyFinding.of(
@@ -1513,7 +1538,7 @@ def frf_routes(route: str, one: Reached | None, why: str, targets: Sequence[str]
     """The two routes through FRFs: what `one` gives over the whole of the FRFs' `span` for the
     `route` they are of, or `why` there is none, and what the other needs."""
     needs = {'measured': 'name the FRFs of a system-level lab test, from its drives to the gauges and '
-                         'to the component',
+                         'to the component, or its matrix there where no drive signal was kept',
              'predicted': 'name the FRFs of a model, from its forces to the gauges and to the component'}
     out = []
     for each in BY_FRFS:

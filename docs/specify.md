@@ -1382,6 +1382,7 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
 | Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
 | Modal | `60-500: modal` | The gauges are fitted with the structure's mode shapes, and the fit is read at the component. The shapes are a model's or a test's, and the modes of a band follow the rule chosen |
 | Measured map | `60-2000: measured` | The FRFs of a system-level lab test, from its drives to the gauges and to the component, give the motion at the component that goes with the motion at the gauges, a matrix at each line |
+| Measured map, from responses | `60-2000: measured` | The same, where no drive signal was kept: name the lab test's matrix in place of FRFs, and the map is estimated from what it measured at both |
 | Model's FRFs | `60-2000: predicted` | The same calculation on a model's FRFs, those of an article model among them. It is a model's prediction, and is marked so |
 | Nearest gauge | `500-2000: nearest` | Each target takes the nearest gauge that senses its direction, as it is. The map names the gauge and how far away it is |
 | Zone's level | `500-2000: zone` | Each target takes the highest level of the region's gauges in its direction, with no coherence between targets. A rotation takes its level from the rigid body fitted to the gauges |
@@ -1442,6 +1443,9 @@ the forces apart. A band short of that is made where a number can be given, and 
 
 - *Whose FRFs.* The mark says *carried through a measured map* or *carried through a model's FRFs*, by what the
   FRFs say of themselves and not by what was typed. Where they do not say, the band is as it was typed.
+- *From responses alone.* With no FRFs named, the map is what goes with the gauges' motion in the lab test's own matrix.
+  Noise on the reference gauges makes it low: by 3.5 dB for one gauge with noise of half its level, and by 0.27 dB in the median for 24 of them on a simulated bar. It
+  holds only for the forces that run applied. FRFs from the drives have neither fault, so name them where they are there.
 - *A direction the gauges hardly see* is dropped, or held down by a Tikhonov weight. Left to the package, a
   direction under 0.01 of the line's largest is dropped where the same number go at every line. Where that number changes from line to
   line, each is held down by a weight of 0.0001 of the line's largest squared, since dropping would make the map jump. Both numbers
@@ -1515,6 +1519,7 @@ step of Map to Component, and nothing in this table blocks:
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
 | Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
+| Map estimated from responses alone | A look: noise on the gauges makes it low, and it holds for the forces of that run | FRFs from the drives, or another run to check it with |
 | Field motion the map does not carry | A look: the share of a record that is under 0.9, by band | Another route in that band, or use it as it is |
 | Share of the field the map carries | A note: a share of 0.9 or more, and what it does not show | Nothing |
 | Share of the field is not judged | A note: no more gauges than forces | More gauges |

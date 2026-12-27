@@ -457,3 +457,75 @@ def test_deriving_for_the_component_shows_the_share_of_each_record_before_and_af
         assert len(of['Gust']) == 3 and max(of['Gust']) < 0.6, of
         assert 'Field motion the map does not carry' in said.said
         assert cm.SHARE_IS_NOT_PROOF in said.said
+
+
+# ---- from a run's responses alone ---------------------------------------------------------------
+
+
+def a_run(p, name='Lab Run', noise=0.0, drove=TWO, f=FIELD_F, seed=5):
+    """The lab test's own matrix, at the gauges and at the component, with noise on each gauge of
+    `noise` times its level, and none at the component."""
+    dofs = [*GAUGES, *CONTROLS]
+    s = forced(p, f, dofs, drove, drives(len(drove), f, seed))
+    k = np.arange(len(GAUGES))
+    s[:, k, k] *= 1.0 + noise
+    p.add(name, psd_of(f, s, dofs))
+    return s
+
+
+ALONE = {'frfs': '', 'lab': 'Lab Run'}
+
+
+def test_the_responses_alone_give_the_map_the_drives_give_where_there_is_no_noise(held):
+    a_run(held)
+    by_drives = made(held, 'By Drives', frfs='Two Drives')
+    alone = made(held, 'Alone', **ALONE)
+    largest = np.abs(by_drives.bands[0]['matrix']).max()
+    np.testing.assert_allclose(alone.bands[0]['matrix'], by_drives.bands[0]['matrix'],
+                               atol=1e-6 * largest)
+    # another field from the same two places, through the map from that run
+    want = with_one_more(held, 'Alike', 0.0)
+    assert off_db(matrix_of(mapped(held, 'Alone', 'Alike'), len(CONTROLS)), want).max() < 1e-4
+
+
+def test_noise_on_the_reference_gauges_makes_it_low(held):
+    """Simulated, one gauge and one drive, where it can be worked out: noise of half the gauge's
+    level gives 1/1.5 of the map, so a field with none is 3.5 dB low. With all 24 gauges it is low at
+    every line too, by 0.27 dB in the median."""
+    s = a_run(held, noise=0.5, drove=['9Z+'])
+    at = [GAUGES.index('10Z+')]
+    points = np.arange(len(GAUGES), len(GAUGES) + len(CONTROLS))
+    got = fm.from_responses(s[:, at][:, :, at], s[:, points][:, :, at]).matrix[:, :, 0]
+    h = frf_of(held, FIELD_F, ['10Z+', *CONTROLS], ['9Z+'])[:, :, 0]
+    np.testing.assert_allclose(got, h[:, 1:] / h[:, :1] / 1.5, atol=1e-9 * np.abs(got).max())
+    a_run(held, 'Noisy Run', noise=0.5)
+    made(held, 'Noisy', frfs='', lab='Noisy Run')
+    want = with_one_more(held, 'Alike', 0.0)
+    got = matrix_of(mapped(held, 'Noisy', 'Alike'), len(CONTROLS))
+    over = 10.0 * np.log10(np.real(np.einsum('kii->k', got)) / np.real(np.einsum('kii->k', want)))
+    assert over.max() < 0.0 and np.median(over) == pytest.approx(-0.27, abs=0.03), 'in dB'
+
+
+def test_a_map_from_the_responses_alone_says_what_it_is_and_what_it_holds_for(held):
+    a_run(held)
+    shown = ask(held, 'make_component_map', **{**MADE, **ALONE, 'keep': False}).said
+    assert cm.RESPONSES_ALONE in shown
+    band = made(held, **ALONE).bands[0]
+    assert band['route'] == 'measured' and band['conditions']['from'] == 'responses'
+    assert held['Measured'].read('lab')['name'] == 'Lab Run' and not held['Measured'].read('frfs')
+    product = mapped(held)
+    assert how_mapped(product) == 'carried through a measured map 300 to 3000 Hz'
+    (alone,) = [each for each in found(last(held)) if each.kind == 'response_only_map']
+    assert alone.severity == 'look' and not alone.person_only
+    assert 'makes it low' in alone.details['sheet'] and 'forces that run applied' in alone.details['sheet']
+    held.rename('Lab Run', 'Shaker Run')
+    assert held['Measured'].made_with['lab'] == 'Shaker Run'
+    assert held['Measured'].bands[0]['conditions']['read'] == 'Shaker Run'
+
+
+def test_levels_with_no_cross_terms_give_no_map_and_say_so(held):
+    s = a_run(held)
+    apart = s * np.eye(s.shape[1])
+    held.add('Levels', psd_of(FIELD_F, apart, [*GAUGES, *CONTROLS]))
+    said = ask(held, 'make_component_map', **{**MADE, 'name': 'No', 'frfs': '', 'lab': 'Levels', 'bands': 'measured'})
+    assert said.kind != 'ok' and 'no cross terms between the gauges and the component' in said.said
