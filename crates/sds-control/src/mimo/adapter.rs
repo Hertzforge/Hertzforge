@@ -4338,8 +4338,11 @@ impl Actor {
         // While the stop ramp runs, the readouts and plots keep the last loop at level: a
         // finished run shows what it ran, not the ramp's last frame (HMI pass, 2026-12-14: a
         // run held within 0.2 dB at full level ended reading +1.08 dB and drives at a third of
-        // their level). The report already takes the last judged loop.
-        let held = (phase == "ramping_down" || svc.state() == MimoState::Stopped)
+        // their level). The report already takes the last judged loop. An abort plays no ramp, so
+        // the loop it was judged on is the last one at level, and is shown.
+        let ramped = svc.state() != MimoState::Aborted || p.status.phase == "ramping_down";
+        let held = ramped
+            && (phase == "ramping_down" || svc.state() == MimoState::Stopped)
             && matches!(
                 p.status.phase,
                 "engaged" | "full_level" | "ramping_down" | "check_burst"

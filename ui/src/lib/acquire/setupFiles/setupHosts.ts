@@ -29,6 +29,7 @@ import { fitMtwrChannels, fromMtwrConfig, toMtwrConfig } from '../mimotwr/mtwrSe
 import { ensureSettings, shapeSpace, testChannels, toWireSetup } from '../mimo/mimoSetup';
 import { fromMimoSetup } from '../mimo/mimoOpen';
 import { tieOf } from '../controlTie';
+import { broughtBy } from './brought';
 import { shownNumber } from '../shownNumber';
 import { controlChannels, type SeedImport } from './seed';
 import type { SetupModule, SetupOrigin, SetupTable } from './setupFile';
@@ -57,6 +58,8 @@ export interface SetupHost {
 	locked(): string | null;
 	/** The channel table the control service holds, or null when it has not said. */
 	rows(): ChannelRow[] | null;
+	/** The channel table on the screen has edits that are not applied. */
+	tableEdited?(): boolean;
 	/** The channel table to save with the setup: the one the service holds. */
 	table(): SetupTable;
 	/**
@@ -81,6 +84,8 @@ export interface SetupHost {
 	needs?(config: Config): string[];
 	/** Where the draft came from: what its notes are marked by, and which controls wait for abort limits. */
 	keepOrigin(origin: SetupOrigin): void;
+	/** What took the place of the reference the draft came with, in words; null while that one is in use. */
+	replaced?(): string | null;
 	/** The draft's setup fitted to the station's table, the draft untouched; null when it makes none. */
 	fitted?(): Config | null;
 	/** The protocol the control service speaks, or null while it is not connected. */
@@ -106,7 +111,7 @@ interface Station {
 	protocol: () => string | null;
 }
 
-function stationParts(module: SetupModule, s: Station, live: () => boolean): Pick<SetupHost, 'locked' | 'rows' | 'table' | 'setTable' | 'settleTable' | 'tableUnread' | 'holdDrafts' | 'seedControls' | 'awaitSeed' | 'keepOrigin' | 'protocol'> {
+function stationParts(module: SetupModule, s: Station, live: () => boolean): Pick<SetupHost, 'locked' | 'rows' | 'tableEdited' | 'table' | 'setTable' | 'settleTable' | 'tableUnread' | 'holdDrafts' | 'seedControls' | 'awaitSeed' | 'keepOrigin' | 'protocol'> {
 	return {
 		locked: () => {
 			if (live()) return 'The run is live; the setup is locked until it ends.';
@@ -118,6 +123,7 @@ function stationParts(module: SetupModule, s: Station, live: () => boolean): Pic
 			return 'Take control first: an observer does not edit the setup.';
 		},
 		rows: () => s.acq.server?.channels ?? null,
+		tableEdited: () => s.acq.tableDirty,
 		table: () => (s.acq.server ? { rows: structuredClone($snapshot(s.acq.server.channels)), revision: s.acq.server.revision } : {}),
 		setTable: (rows, name) => applySeedTable(s.acq, rows, name),
 		settleTable: (own) => s.acq.settleTable(own),
@@ -296,6 +302,7 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			return {
 				...wireHost(module, s, protocol, read, send),
 				needs: (c) => linesNeed(c),
+				replaced: () => s.replacedBy,
 				fill: (c, rows) => {
 					const { draft, reference } = read(c);
 					s.openSetup(draft, reference, tieOf(controlChannels(c) ?? [], rows ?? s.acq.rows));
@@ -311,17 +318,21 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 				(c) => fromMtwrConfig(c as never),
 				(d) => toMtwrConfig(d, (s.laws ?? []).find((l) => l.id === d.law.id) ?? null),
 				// as the screen takes the service's setup: the draft fitted to the table's channels
-				(d) => void fitMtwrChannels(d, s.acq.rows)
+				(d) => {
+					fitMtwrChannels(d, s.acq.rows);
+					if (d.reference.sha256) d.reference.brought = { ...broughtBy(d), sha256: d.reference.sha256 };
+				}
 			);
 			return {
 				...host,
+				replaced: () => s.replacedBy,
 				// a seed's records are read in the controls' unit, when they share one
 				seedParams: () => {
 					const units = new Set(s.acq.rows.filter((r) => s.setup.controls.some((c) => c.channel === r.index)).map((r) => r.units));
 					return units.size === 1 ? { units: [...units][0] } : {};
 				},
 				// the service keeps the set the analysis side wrote; its columns are offered to the channels
-				importSeed: async (imp) => (imp.method === 'mimo_twr.reference.import' && (await s.importReference(String(imp.params.path))) ? s.setup.reference.sha256 : null)
+				importSeed: async (imp) => (imp.method === 'mimo_twr.reference.import' && (await s.importReference(String(imp.params.path), true)) ? s.setup.reference.sha256 : null)
 			};
 		}
 		case 'playback': {
@@ -409,6 +420,7 @@ function mimoHost(app: AppState, protocol: () => string | null): SetupHost {
 		store: m,
 		config: () => (m.wire ? ($snapshot(m.wire) as unknown as Config) : null),
 		seedBase: () => fitted({} as never),
+		replaced: () => m.replacedBy,
 		fitted: () => (m.reference ? fitted(m.reference) : null),
 		key: () => m.key,
 		title: () => m.setup.title,

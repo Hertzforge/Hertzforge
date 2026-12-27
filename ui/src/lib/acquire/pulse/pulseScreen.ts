@@ -98,7 +98,9 @@ export function pulseScreenLayout<K extends string, Q extends string>(
 			const type = types.find((t) => t.id === q);
 			if (!type) continue;
 			const channels: ChannelSelector = (type.channels && spec.pages.channels?.[p.kind]) || 'all';
-			panels.push({ id: `pl-${++n}`, kind: 'plot', at: { x: 0, y: 0, w: 1, h: 1 }, plot: newPlotSpec(type, channels) });
+			const plot = newPlotSpec(type, channels);
+			if (type.time && spec.pages.split?.includes(p.kind)) plot.display.lanes = 'split';
+			panels.push({ id: `pl-${++n}`, kind: 'plot', at: { x: 0, y: 0, w: 1, h: 1 }, plot });
 		}
 		return tiled(`pg-${i + 1}`, cleanName(p.name) || spec.pages.words[p.kind], panels, aspect);
 	});

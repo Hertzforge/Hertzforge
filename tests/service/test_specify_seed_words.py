@@ -68,7 +68,7 @@ def test_a_mixed_seed_says_its_floor_as_one_entry_and_each_tone_in_one_line():
 def test_a_tone_of_several_controls_says_where_its_phase_is_from(degrees, where, said):
     part = seeded('mimo_mixed', lambda own: phased(own, [degrees], [where]))
     assert lines_of(part, 'Tones') == [
-        f'Blade: 1, 0.9, 1.1, 1 g at controls 1 to 4, at 144 Hz, for 2.778 s; {said}']
+        f'Blade: 1, 0.9, 1.1, 1 g at controls 1 to 4, at 144 Hz, for the whole test; {said}']
 
 
 def test_a_shock_target_is_an_entry_for_each_control():

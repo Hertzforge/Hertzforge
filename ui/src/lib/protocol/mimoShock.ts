@@ -291,7 +291,7 @@ export interface MimoShockControlVerdict {
 	velocity_ips: number;
 	displacement_pk_pk_in: number;
 	predicted_peak_ratio: number | null;
-	srs: { worst_err_db: number; worst_band_hz: number; bands: number; passed_bands: number } | null;
+	srs: { worst_err_db: number; worst_band_hz: number; bands: number; passed_bands: number; low_err_db?: number | null; low_band_hz?: number | null } | null;
 	/** The measured peak against the abort line scaled to the level played, dB: positive over it. */
 	scaled_margin_db: number;
 	/** The measured peak against the absolute (full-level) abort line, dB: positive over it. */

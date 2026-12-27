@@ -413,6 +413,8 @@ def test_a_mimo_mixed_seed_reads_back_as_the_issued_floor_bands_and_tones():
     (got,) = back.narrowbands
     assert (got.center, got.width, got.tolerance_db, got.name) == (300.0, 20.0, 2.0, 'Gear')
     assert got.level == pytest.approx(band.level)
+    # each plays to the end of the test, whatever its specification holds it for
+    assert 'for_s' not in config['parts'][1]['body']['schedule']
     for tone, source in zip(sines.tones, p['Tones'].tones, strict=True):
         assert tone.name == source.name
         for key in ('frequency', 'amplitude', 'phase'):
@@ -423,6 +425,23 @@ def test_a_mimo_mixed_seed_reads_back_as_the_issued_floor_bands_and_tones():
                                           'abort_db': [6.0, 6.0]}
     assert [each['path'] for each in part['protective']] == ['parts.0.body.abort_db',
                                                              'parts.2.body.abort_db']
+
+
+def test_the_tones_of_a_mimo_mixed_test_play_until_full_level_has_run():
+    """A tone's own end counts the levels before full, so one ended by its seconds is over before
+    full level: the seed ends none there, and the run ends by its time at full level."""
+    part = seeds.seed(issued(matrix(), tones=over_the_floor()), 'Spec', 'mimo_mixed', tones='Tones')
+    filled = values(part)
+    blade, rise = (each['body']['schedule'] for each in filled['parts'][1:3])
+    one_pass = 60.0 * np.log2(rise['hi_hz'] / rise['lo_hz']) / rise['rate'] \
+        if rise['law'] == 'log_oct_per_min' else (rise['hi_hz'] - rise['lo_hz']) / rise['rate']
+    full = filled['full_level_duration_s']
+    assert 'for_s' not in blade and full >= 0.999 * one_pass
+    assert rise['target']['kind'] == 'duration' and rise['target']['s'] >= full + 3600.0
+    assert any('is set to' in each and "longest tone's" in each for each in part['notes'])
+    assert [each['label'] for each in part['not_filled']].count('Sweep of Rise at full level') == 1
+    shown = {each['label']: each['lines'] for each in seeds.shown(part)}
+    assert all(', for the whole test' in line for line in shown['Tones'])
 
 
 def test_a_tone_that_sweeps_down_keeps_its_direction_and_rate():

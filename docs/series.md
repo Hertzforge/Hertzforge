@@ -125,7 +125,13 @@ the service's data folder, loaded, and waits for its first signature like any ot
 
 Every term starts at its cautious value and every pass condition at its strictest. Nothing optional is
 chosen for you, and what only a person can know starts empty. The line beside **Build and Load the Series**
-says the next thing that is wanted.
+says the next thing that is wanted. The control service reads each setup as you add it, and what would keep it
+out of a series stands under the test: the line says that the series is ready only once every setup is
+read and nothing stands against one.
+
+A series does not take every setup that MIMO Random runs. It starts no test whose checks before the run
+warn, so a setup that controls more gauges than there are drives, whose reference the drives cannot make at every
+line, is run by itself. So is one that controls motions worked out from several gauges together, such as table coordinates.
 
 A series built here is not tailored: its policy allows no change, each test is driven as its setup says,
 and a prediction over a limit stops for a person.

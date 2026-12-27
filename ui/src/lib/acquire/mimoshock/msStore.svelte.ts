@@ -17,7 +17,7 @@
 import { actionable } from '$lib/acquire/table';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, LogEntry, RunRecordRef, View, StationClass } from '$lib/protocol/types';
+import type { ChannelRow, LogEntry, RunRecordRef, SimStation, View, StationClass } from '$lib/protocol/types';
 import type { LawsListResult } from '$lib/protocol/mimo';
 import {
 	MIMO_SHOCK_TOPICS,
@@ -224,7 +224,18 @@ export class MimoShockStore {
 		const fromCheck = this.check && this.checkedKey === this.key ? msByKey(this.check.errors) : {};
 		const lawMissing: FieldErrors =
 			this.laws && !this.law ? { 'law.id': [this.kindLaws.length ? 'Choose a control law for this kind of target.' : 'The catalog holds no control law for this kind of target.'] } : {};
-		return mergeErrors(mergeErrors(this.local, fromCheck), lawMissing);
+		return mergeErrors(mergeErrors(mergeErrors(this.local, fromCheck), lawMissing), this.noStructure);
+	}
+
+	/** The simulator has no structure of this run's size, and none is chosen: the service refuses to arm it, so it is said here first. */
+	private get noStructure(): FieldErrors {
+		const sim = this.acq.selected;
+		if (sim?.kind !== 'sim' || sim.simulator?.shock_plant) return {};
+		const structures = this.acq.stations?.stations.find((s): s is SimStation => s.kind === 'sim')?.models?.shock_plant ?? [];
+		const [controls, drives] = [this.setup.controls.length, this.setup.drives.length];
+		if (!structures.length || structures.some((m) => m.inputs === controls && m.drives === drives)) return {};
+		const sizes = [...new Set(structures.map((m) => `${m.inputs} controls by ${m.drives} drives`))].join(' or ');
+		return { 'station.simulator.shock_plant': [`The simulator plays MIMO Shock on a structure of ${sizes}, and this setup has ${controls} by ${drives}. Change the controls or the drives to one of these sizes, or run it on a station.`] };
 	}
 
 	get fieldWarnings(): FieldErrors {

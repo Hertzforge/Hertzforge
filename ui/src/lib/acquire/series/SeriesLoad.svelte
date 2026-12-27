@@ -22,6 +22,12 @@
 	const when = (unix: number | null) => (unix === null ? '' : new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
 	const article = (s: SeriesPrepared | SeriesSaved) => (s.design ? `${s.design}${s.unit ? `, serial ${s.unit}` : ''}` : '');
 
+	/** Open where there is no list to choose from, and then as the person leaves it. */
+	let byFolder = $state(false);
+	$effect(() => {
+		if (series.list === null && series.connected) byFolder = true;
+	});
+
 	function enter(e: SubmitEvent) {
 		e.preventDefault();
 		if (!typed) void series.load();
@@ -57,7 +63,7 @@
 	{:else if series.list}
 		<p class="aq-muted" data-testid="series-prepared-none">No series is prepared yet.</p>
 	{/if}
-	<details open={series.list === null}>
+	<details bind:open={byFolder}>
 		<summary>Load by folder</summary>
 		<form class="aq-actions" onsubmit={enter}>
 			<label for="sl-path">Folder, inside the service's data folder</label>

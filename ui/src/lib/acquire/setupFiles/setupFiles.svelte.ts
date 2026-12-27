@@ -480,6 +480,10 @@ export class SetupFiles {
 		}
 		if (turn !== this.turn) return false;
 		const table = tableToSet(answer, this.host.rows());
+		if (answer.stopped?.length && this.host.tableEdited?.()) {
+			this.refused = `"${name}" was not taken: apply the edited channel table first. A seed is matched to the channel table in use, and the one on Channels has edits that are not applied. Press Apply Table there, or discard the edits, then choose the seed again.`;
+			return false;
+		}
 		if (table) {
 			const rows = this.host.rows() ?? [];
 			this.seedPending = null;

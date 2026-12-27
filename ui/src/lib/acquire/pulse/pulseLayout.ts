@@ -47,6 +47,8 @@ export interface PulsePageSet<K extends string, Q extends string> {
 	channelQuantities?: readonly Q[];
 	/** The channels each page asks for on those quantities; every input when a page names none. */
 	channels?: Partial<Record<K, ChannelSelector>>;
+	/** The pages whose time plots start with a lane for each channel, where one plot of all of them hides the curves behind the limits. */
+	split?: readonly K[];
 }
 
 /** Pulses laid over a page at once. */

@@ -267,7 +267,7 @@ export function tableChanges(next: readonly ChannelRow[], now: readonly ChannelR
 		const to = said(r);
 		if (!before) return [`${named(r)}: a new row. Role ${to.role}, ${to['on or off']}, ${to.input === 'none' ? 'no input' : `input ${to.input}`}, sensitivity ${to.sensitivity}, unit ${to.unit}, range ${to.range}, polarity ${to.polarity}, ${to['measured-level abort'] === 'none' ? 'no measured-level abort' : `measured-level abort ${to['measured-level abort']}`}`];
 		const from = said(before);
-		const parts = Object.keys(to).filter((k) => from[k] !== to[k]).map((k) => `${k} ${from[k]} now, becomes ${to[k]}`);
+		const parts = Object.keys(to).filter((k) => from[k] !== to[k]).map((k) => k === 'on or off' ? `${from[k]} now, will be ${to[k]}` : `${k} ${from[k]} now, becomes ${to[k]}`);
 		const shown = ['index', 'enabled', 'description', 'role', 'physical', 'units', 'sensitivity_mv_per_eu', 'range_max', 'polarity', 'abort'];
 		const more = [...new Set([...Object.keys(before), ...Object.keys(r)])].filter((k) => !shown.includes(k) && canonical(before[k as keyof ChannelRow]) !== canonical(r[k as keyof ChannelRow]));
 		parts.push(...more.map((k) => `${wordsOf(k)} ${valueWords(before[k as keyof ChannelRow], k)} now, becomes ${valueWords(r[k as keyof ChannelRow], k)}`));

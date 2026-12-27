@@ -51,6 +51,7 @@ import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErr
 import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, mtwrStartNeeds, mtwrStartWaits, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
 import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS, UNSEEN_CHOICE_WORDS } from './mtwrWords';
 import { headed } from '../setupFiles/setupFile';
+import { endBrought, originNow, takeBrought } from '../setupFiles/brought';
 import { modelWords, TWR_STRUCTURE_WORDS } from '../simModels';
 import { seatSize, servedWaits, stationWaits } from './mtwrStation';
 
@@ -257,7 +258,13 @@ export class MimoTwrStore {
 		return this.offeredLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived.by((): MimoTwrConfig => headed(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null), this.acq.origins.mimo_twr));
+	/** What took the place of the reference set the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { sha256, brought } = this.setup.reference;
+		return brought && brought.sha256 !== sha256 ? 'another reference set imported here' : null;
+	}
+
+	readonly wire = $derived.by((): MimoTwrConfig => headed(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null), originNow(this.acq.origins.mimo_twr, this.replacedBy)));
 	/** The simulator's structure the station names (Configure), null on hardware. The service checks it at configure and arm, so another one is a setup to apply again. */
 	get stationModel(): string | null {
 		const sel = this.acq.selected;
@@ -660,13 +667,19 @@ export class MimoTwrStore {
 		return true;
 	}
 
-	/** Import a reference set by its path: the service checks and keeps it; the draft takes it, its columns offered to the channels. */
-	async importReference(path: string): Promise<boolean> {
+	/** Import a reference set by its path: the service checks and keeps it; the draft takes it, its columns offered to the channels. A `seeds` own set comes with the seed's words. */
+	async importReference(path: string, seeds = false): Promise<boolean> {
 		if (this.locked) return false;
 		const res = await this.act<MimoTwrReferenceImportResult>('Import Reference', MIMO_TWR_REFERENCE_IMPORT, { path: path.trim() });
 		if (!res) return false;
 		this.sets = { ...this.sets, [res.reference.sha256]: res.reference };
 		write(this.localStore, SETS_KEY, JSON.stringify(this.sets));
+		const { brought, sha256 } = this.setup.reference;
+		if (brought && !seeds && res.reference.sha256 !== sha256) {
+			const blank = defaultMtwrSetup().title;
+			if (res.reference.sha256 === brought.sha256) takeBrought(this.setup, brought, blank);
+			else if (sha256 === brought.sha256) endBrought(this.setup, brought, blank);
+		}
 		useReference(this.setup, res.reference, this.acq.rows);
 		this.acq.note = { tone: 'pass', text: `Imported the reference set: ${res.reference.columns.length} ${res.reference.columns.length === 1 ? 'column' : 'columns'} at ${res.reference.rate_hz} Hz.` };
 		return true;
@@ -675,7 +688,9 @@ export class MimoTwrStore {
 	adoptServed(): boolean {
 		const c = this.served?.config;
 		if (!c || this.locked) return false;
+		const { brought } = this.setup.reference;
 		this.setup = fromMtwrConfig(c);
+		if (brought) this.setup.reference.brought = brought;
 		fitMtwrChannels(this.setup, this.acq.rows);
 		return true;
 	}

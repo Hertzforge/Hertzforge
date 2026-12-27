@@ -558,8 +558,11 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
             if shocks['directions'] == 'both':
                 leave('Direction', f'{count} shocks each way',
                       'The test fires one way: run it again with the pulse the other way up')
-    elif module == 'mimo_mixed' and stated['seconds']:
-        _put(sets, 'full_level_duration_s', stated['seconds'])
+    elif module == 'mimo_mixed':
+        if stated['seconds']:
+            _put(sets, 'full_level_duration_s', stated['seconds'])
+        elif not any(each['path'] == 'full_level_duration_s' for each in sets):
+            leave('Time at full level', silent, 'The draft keeps its own; set it there')
         leave('Levels before full and their times', silent, 'The draft keeps its own')
     elif module in ('sine', 'mimo_sine') and stated['sweep']:
         sweep = stated['sweep']
@@ -857,6 +860,8 @@ def _run_said(schedule: Mapping[str, Any]) -> str:
     if schedule['kind'] == 'fixed':
         held = schedule.get('end') or {'seconds': schedule.get('for_s')}
         said = f'at {hertz(schedule.get("freq_hz", schedule.get("hz")))}'
+        if 'hz' in schedule and schedule.get('for_s') is None:
+            said += ', for the whole test'
     else:
         rate = schedule['rate']
         held = schedule.get('end') or {}
@@ -865,6 +870,8 @@ def _run_said(schedule: Mapping[str, Any]) -> str:
         band = schedule.get('band_hz') or (schedule['lo_hz'], schedule['hi_hz'])
         down = ' downward' if schedule['direction'] == 'down' else ''
         said = f'{hertz(*band)}{down} at {value_said("rate", rate)[0]}'
+        if 'lo_hz' in schedule:
+            said += ', for the whole test'
     held = {key: value for key, value in held.items() if value is not None}
     if not held and ('freq_hz' in schedule or 'band_hz' in schedule):
         # a Mixed Mode part with no end of its own
@@ -1441,6 +1448,57 @@ def _mimo(obj: Any, name: str, sets, protective, findings, change=None,
     return found['channels'], notes
 
 
+#: how long a swept tone of several shakers goes on past the time at full level, in seconds: its
+#: sweep has to be given an end, and the levels before full, which the draft keeps, are not known here
+LEVELS_BEFORE_S = 3600.0
+
+
+def _mimo_tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
+                           ) -> tuple[list[str], list[dict[str, Any]]]:
+    """Have every tone of a MIMO Mixed Mode seed play to the end of the test, and fill the time at
+    full level where the specification states none: its longest tone's. The notes of it, and what
+    of its sweeps full level may not see.
+
+    A tone's own end counts the levels before full, so one ended by the seconds its specification
+    holds it for is over before full level, which then runs without it. The run ends by its time at
+    full level, never by its tones."""
+    asked, swept = {}, {}
+    for part in next(each['value'] for each in sets if each['path'] == 'parts'):
+        body = part['body']
+        if body['kind'] != 'tone':
+            continue
+        plan = body['schedule']
+        if plan['kind'] == 'fixed':
+            asked[part['name']] = float(plan.pop('for_s'))
+        else:
+            lo, hi, rate = plan['lo_hz'], plan['hi_hz'], plan['rate']
+            asked[part['name']] = (60.0 * float(np.log2(hi / lo)) / rate
+                                   if plan['law'] == 'log_oct_per_min' else (hi - lo) / rate)
+            swept[part['name']] = plan
+    if not asked:
+        return [], []
+    full = seconds or float(f'{max(asked.values()):.4g}')
+    notes = []
+    if not seconds:
+        _put(sets, 'full_level_duration_s', full)
+        notes.append(f'the specification states no time on test: the time at full level is set to '
+                     f'{full:g} s, its longest tone\'s')
+    for plan in swept.values():
+        plan['target'] = {'kind': 'duration', 's': full + LEVELS_BEFORE_S}
+    short = [f'{name} {held:.4g} s' for name, held in asked.items() if held < 0.999 * full]
+    if short:
+        notes.append(f'every tone plays to the end of the test, {full:g} s at full level and the '
+                     f'levels before it; the specification holds {", ".join(short)}')
+    part_way = [{'label': f'Sweep of {name} at full level',
+                 'lines': [f'One pass takes {asked[name]:.4g} s, and full level lasts {full:g} s'],
+                 'why': ('The tone sweeps back and forth from the first level on, so full level '
+                         'starts part of the way along a pass. To have the whole band at full '
+                         'level, make the levels before it last whole passes together, or full '
+                         'level two passes')}
+                for name in swept if full < 1.999 * asked[name]]
+    return notes, part_way
+
+
 def _mimo_mixed(obj: Any, tones: Any, name: str, sets, protective, findings, change=None,
                 order: list[str] | None = None) -> tuple[list[str], list[str]]:
     found = sc.mimo_mixed_parts(obj, tones, name, order)
@@ -1760,16 +1818,17 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
     called = f'{name}, not issued' if issue is None else at_revision(issue['name'], issue['revision'])
     if stated is None:
         _put(sets, 'title', called)
-    if module == 'mixed':
-        held, part_way = _tones_to_the_end(sets, (stated or {}).get('seconds'))
+    part_way: list[dict[str, Any]] = []
+    if module in ('mixed', 'mimo_mixed'):
+        to_the_end = _tones_to_the_end if module == 'mixed' else _mimo_tones_to_the_end
+        held, part_way = to_the_end(sets, (stated or {}).get('seconds'))
         notes = [*notes, *held]
     left = _fill_run(module, called, stated, sets, protective) if stated is not None else [
         {'label': 'How the test is run', 'lines': [
             ('No derivation made this object as it is now, so it states no levels, times, '
              'number of shocks or sweeps of its own')],
          'why': 'The draft keeps its own schedule, and a title you typed'}]
-    if module == 'mixed':
-        left += part_way
+    left += part_way
     if module in ('srs', 'classical_shock'):
         left.append({'label': 'Drive in volts', 'lines': [
             'Not known until the test article is identified'],

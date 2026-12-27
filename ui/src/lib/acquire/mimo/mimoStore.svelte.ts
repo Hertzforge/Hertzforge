@@ -69,6 +69,7 @@ import {
 	type ReferenceMethod
 } from './mimoSetup';
 import { headed } from '../setupFiles/setupFile';
+import { broughtBy, endBrought, originNow, replacedWords, takeBrought } from '../setupFiles/brought';
 import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
 import { noMoreBursts } from '../model/model';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
@@ -355,10 +356,32 @@ export class MimoState {
 	 */
 	openSetup(draft: MimoDraft, reference: MimoReference, controls?: string[]): void {
 		this.setup = draft;
+		this.setup.reference.brought = broughtBy(draft);
 		this.openedReference = reference;
 		this.openedFor = controls ?? this.tie;
 		this.readingReference = false;
 		this.openedId = shelve(this.shelf, SETUP_KEY, reference);
+	}
+
+	/**
+	 * The reference last built or read here, while it was made the way the draft makes its own: a
+	 * profile built from the tables is not what an import would show. None for an import with no path.
+	 */
+	get shownRef(): MimoReferenceResult | null {
+		const { method, importPath } = this.setup.reference;
+		if (method === 'field' || (method === 'import' && !importPath.trim())) return null;
+		return this.refKey.includes('"m":"import"') === (method === 'import') ? this.ref : null;
+	}
+
+	/** What the Reference section is marked for that no field of its own says: each key's messages, once. */
+	get referenceFindings(): { level: 'error' | 'warning'; message: string }[] {
+		const { method } = this.setup.reference;
+		const own = method === 'import' || method === 'field' ? /^$/ : /^reference\.(tables|pairs)\./;
+		// what the build or the import itself found is under its preview, and a held reference's own card says whose it is
+		const under = new Set((this.shownRef && this.refKey === this.refInputKey ? [...this.shownRef.errors, ...this.shownRef.warnings] : []).map((i) => i.message));
+		if (this.untied) under.add(untiedWords(this.untied.was, this.untied.now));
+		const said = (level: 'error' | 'warning', by: FieldErrors) => [...new Set(Object.entries(by).filter(([k]) => sectionOf(k) === 'reference' && !own.test(k)).flatMap(([, m]) => m))].filter((m) => !under.has(m)).map((message) => ({ level, message }));
+		return [...said('error', this.fieldErrors), ...said('warning', this.fieldWarnings)];
 	}
 
 	/** The held reference as the dry run drew it, on the run's lines; none until one has. */
@@ -391,9 +414,15 @@ export class MimoState {
 		return true;
 	}
 
+	/** What took the place of the reference the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { method, importPath, brought } = this.setup.reference;
+		return brought && method !== 'field' ? replacedWords(method === 'import' ? importPath : null) : null;
+	}
+
 	readonly wire = $derived.by((): MimoSetup | null => {
 		const setup = toWireSetup(this.setup, { rows: this.rows, space: this.space, reference: this.reference, law: this.law });
-		return setup && headed(setup, this.acq.origins.mimo_random);
+		return setup && headed(setup, originNow(this.acq.origins.mimo_random, this.replacedBy));
 	});
 	readonly key = $derived(this.wire ? canonical(this.wire) : '');
 
@@ -475,7 +504,7 @@ export class MimoState {
 			if (this.refBusy) return 'The reference is being built.';
 			if (this.setup.reference.method === 'field' && this.openedId) return this.readingReference ? READING_REFERENCE : LOST_REFERENCE;
 			if (this.setup.reference.method === 'field') return 'Import the reference built from field data first.';
-			if (this.setup.reference.method === 'import' && this.ref?.reference) return 'Import the reference again: the file, the lines or the controls changed since it was read.';
+			if (this.setup.reference.method === 'import' && this.shownRef?.reference) return 'Import the reference again: the file, the lines or the controls changed since it was read.';
 			return 'The setup needs its reference first.';
 		}
 		return null;
@@ -924,6 +953,12 @@ export class MimoState {
 	/** Choose how the reference is made. */
 	setMethod(m: ReferenceMethod) {
 		if (this.locked) return;
+		const { method, brought } = this.setup.reference;
+		if (brought && method !== m) {
+			const blank = defaultMimoSetup().title;
+			if (m === 'field') takeBrought(this.setup, brought, blank);
+			else if (method === 'field') endBrought(this.setup, brought, blank);
+		}
 		this.setup.reference.method = m;
 		this.setup.reference.acceptRepair = false;
 	}

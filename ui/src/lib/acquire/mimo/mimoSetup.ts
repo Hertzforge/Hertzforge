@@ -27,6 +27,7 @@ import type {
 } from '$lib/protocol/mimo';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { lawWireParams, type LawValue } from '../law/lawForm';
+import type { Brought } from '../setupFiles/brought';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -140,6 +141,8 @@ export interface MimoDraft {
 		/** The operator accepted the repair the service described. */
 		acceptRepair: boolean;
 		previewPair: [number, number];
+		/** What the setup opened or the seed taken said of the reference it brought. */
+		brought?: Brought;
 		rigid: { sensors: Record<string, SensorGeometry>; reference_point: [number, number, number]; length_unit: string };
 	};
 	law: { id: string; params: Record<string, LawValue> };

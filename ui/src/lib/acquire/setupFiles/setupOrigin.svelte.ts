@@ -9,6 +9,7 @@
  */
 
 import { sameKey } from '../setup';
+import { replacedOrigin } from './brought';
 import { carried, filledIn, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
 
 function readStore(storage: Storage | null, key: string): string | null {
@@ -63,7 +64,7 @@ export function withLimitsAsked(opened: string, now: string): string {
 }
 
 export class SetupOriginState {
-	origin = $state.raw<SetupOrigin>({ kind: 'typed' });
+	private held = $state.raw<SetupOrigin>({ kind: 'typed' });
 	/** The draft's setup, as a key, when it was opened; null for a typed setup. */
 	openedKey = $state<string | null>(null);
 
@@ -71,14 +72,16 @@ export class SetupOriginState {
 		/** The draft's setup as it stands, as a key (canonical JSON). */
 		private readonly currentKey: () => string,
 		private readonly storage: Storage | null = null,
-		private readonly storageKey = ''
+		private readonly storageKey = '',
+		/** What took the place of the reference the origin brought, in words; null while it is in use. */
+		private readonly replacedBy: () => string | null = () => null
 	) {
 		const raw = this.storageKey ? readStore(this.storage, this.storageKey) : null;
 		if (!raw) return;
 		try {
 			const saved = JSON.parse(raw) as { origin?: SetupOrigin; openedKey?: string | null };
 			if (saved.origin && typeof saved.origin.kind === 'string') {
-				this.origin = saved.origin;
+				this.held = saved.origin;
 				this.openedKey = typeof saved.openedKey === 'string' ? saved.openedKey : null;
 			}
 		} catch {
@@ -86,11 +89,16 @@ export class SetupOriginState {
 		}
 	}
 
+	/** Where the draft came from. Once another reference is in it, it is no longer the seed's. */
+	get origin(): SetupOrigin {
+		return replacedOrigin(this.held, this.replacedBy());
+	}
+
 	/** The draft now holds a setup from `origin`, as `key` describes it. */
 	set(origin: SetupOrigin, key: string | null): void {
-		this.origin = origin;
+		this.held = origin;
 		this.openedKey = origin.kind === 'typed' ? null : key;
-		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.origin, openedKey: this.openedKey }));
+		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.held, openedKey: this.openedKey }));
 	}
 
 	/** The operator changed the draft since it was opened, beyond typing the drive limits it asks for. Who runs it is not a change to the setup. */

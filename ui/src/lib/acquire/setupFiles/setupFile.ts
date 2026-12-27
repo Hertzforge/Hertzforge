@@ -302,6 +302,8 @@ export function originWords(origin: SetupOrigin, edited: boolean, filled: string
 	if (stood?.startsWith(SEEDED_FROM)) return edited ? `${stood} ${filled ?? 'Edited here since.'}` : stood;
 	const mark = standingWords(origin);
 	if (edited && filled && origin.kind !== 'typed') return [`${whenceWords(origin, false)}.`, mark, filled].filter(Boolean).join(' ');
+	// a setup seeded and then given another reference says both in that sentence
+	if (origin.kind === 'typed' && mark) return mark;
 	return mark ? `${whenceWords(origin, edited)}. ${mark}` : whenceWords(origin, edited);
 }
 

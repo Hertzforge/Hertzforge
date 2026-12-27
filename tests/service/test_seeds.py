@@ -909,7 +909,9 @@ def test_mimo_mixed_the_run_was_accepted_with_the_source_floor_tones_and_bands(c
         assert np.allclose(held[source.response_dof[i], source.reference_dof[i]],
                            source.ordinate[i][band], rtol=sc.TOLERANCE)
     assert np.allclose(sines.tones[0].amplitude, tone.amplitude, rtol=sc.TOLERANCE)
-    assert sines.tones[0].duration() == pytest.approx(tone.duration())
+    # the tone plays to the end of the test, which lasts at full level as long as the tone is held
+    assert 'for_s' not in kept['parts'][1]['body']['schedule']
+    assert kept['full_level_duration_s'] == pytest.approx(tone.duration(), rel=1e-3)
     (got,), (want,) = floor.narrowbands, source.narrowbands
     assert (got.center, got.width) == (want.center, want.width)
     assert got.level == pytest.approx(want.level)
