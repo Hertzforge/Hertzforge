@@ -360,11 +360,35 @@ def _one_each(text: str, count: int, what: str) -> list[float] | None:
     return held or None
 
 
+#: the quantity of a source that is a point's own motions, its rotations with them: g, and g/m
+MOTIONS_OF_A_POINT = 'interface motions'
+
+
+def of_motions(data: Any) -> bool:
+    """Whether a matrix is of the motions of a point, as a map to a component's interface gives them,
+    and not of channels."""
+    dofs = {str(each) for each in getattr(data, 'response_dof', ())}
+    return bool(dofs) and dofs <= {f'{motion}+' for motion in tc.MOTIONS}
+
+
 def _square(data: Any, name: str, quantity: str) -> tuple[list[str], np.ndarray, list[str]]:
     """(DOFs, matrix in `UNITS`, notes) of an object's records of one quantity, lines x n x n as
-    conj(X_a)·X_b, each pair or its mirror there."""
+    conj(X_a)·X_b, each pair or its mirror there. `MOTIONS_OF_A_POINT` reads the translations and the
+    rotations, these in g/m: what a sensor a meter from the point would read."""
     from hertzforge.core.matrix_checks import _completed, spectral_matrix
 
+    if quantity == MOTIONS_OF_A_POINT:
+        channels, matrix, filled = spectral_matrix(data)
+        strange = [dof for dof, held in channels if held != (
+            'angular_acceleration' if _is_rotation(dof) else 'acceleration')]
+        if strange:
+            raise ValueError(f'{name} holds {", ".join(strange)} in another quantity than an '
+                             'acceleration; declare its units')
+        dofs = [dof.removesuffix('+') for dof, _quantity in channels]
+        matrix, notes = _completed(matrix, filled, dofs)
+        # one meter times rad/s² is m/s², so both are divided alike
+        return dofs, matrix / si_factor(UNITS['acceleration']) ** 2, [
+            f'{name}: {note}' for note in notes]
     channels, matrix, filled = spectral_matrix(data, quantity=quantity)
     apart = sorted({dof for dof, held in spectral_matrix(data)[0] if held != quantity}
                    if channels else ())
@@ -378,7 +402,9 @@ def _square(data: Any, name: str, quantity: str) -> tuple[list[str], np.ndarray,
         raise ValueError(f'{name}: {error}') from None
     if apart:
         notes = [*notes, (f'only its {quantity} is read, and not what it holds at '
-                          f'{", ".join(apart)}')]
+                          f'{", ".join(apart)}' + (
+                              '. Reference in Table Coordinates takes a point\'s rotations with '
+                              'its translations' if of_motions(data) else ''))]
     return dofs, matrix / si_factor(UNITS[quantity]) ** 2, [f'{name}: {note}' for note in notes]
 
 
@@ -690,7 +716,7 @@ def _records(project: Any, params: Mapping[str, Any]
         data, narrowed = _in_region(project, params, name)
         dofs, matrix, said = _square(data, name, params['quantity'])
         lines, matrix = _filled(np.asarray(data.abscissa, dtype=float), matrix, full)
-        if len(dofs) < 2:
+        if len(dofs) < 2 and params['quantity'] != MOTIONS_OF_A_POINT:
             raise ValueError(f'{name} holds one channel, and a reference matrix is of several; '
                              'Derive Specification takes one')
         notes += [*narrowed, *said]
@@ -705,8 +731,8 @@ def _records(project: Any, params: Mapping[str, Any]
         # every term alike, so the coherence and the phase are as measured
         matrix = matrix * db_ratio(adders[k], what='an uncertainty')
         out.append(rm.RecordMatrix(lines, matrix, tuple(dofs), averages, weights[k],
-                                   UNITS[params['quantity']], name, data.source,
-                                   *events[k], known_event=' and '.join(known[name])))
+                                   UNITS.get(params['quantity'], UNITS['acceleration']), name,
+                                   data.source, *events[k], known_event=' and '.join(known[name])))
     return out, notes
 
 
@@ -2083,6 +2109,10 @@ def reference_from_levels(project: Any, params: dict[str, Any]) -> list[dict]:
 # ---- 2. table coordinates -------------------------------------------------------------------
 
 GEOMETRY = Param('geometry', 'Geometry of the sensors', 'enum', options_from='objects:geometry')
+#: none where the source is the interface's own motions, which name no node
+_IF_SENSORS = replace(GEOMETRY, label='Geometry of the sensors (blank: the source is a component\'s '
+                      'own interface motions)', default='',
+                      required_when='the source is of sensors')
 POINT = Param('reference_point', 'Reference point (x, y, z; blank: the centroid of the control '
               'points, which the preview gives)', 'string', default='', length=True, reads=(
     'bare coordinates are in the project\'s display unit of length, in unless `units.system` has '
@@ -2165,11 +2195,48 @@ def _centroid(geometry: Any, hits: Sequence[Any]) -> str:
         axis=0))
 
 
+def _asked_geometry(params: Mapping[str, Any]) -> None:
+    if not params['geometry']:
+        raise bad_request(f'name the geometry that places the sensors of {params["source"]}',
+                          of_param('geometry'))
+
+
+def _mapped_point(project: Any, params: Resolved) -> Resolved:
+    """The params with the point the source's motions are of, which its map says."""
+    name = params['source']
+    held = next((project[now] for each in project.values()
+                 if type(each).__name__ == 'DerivationRecord'
+                 for step in reversed(each.steps) if step['operation'] == 'project.map_to_component'
+                 and any(each.aliases.get(made['name'], made['name']) == name
+                         for made in step['produced'])
+                 for read in step['reads'] if read.get('param') == 'map'
+                 and (now := each.aliases.get(read['name'], read['name'])) in project), None)
+    point = getattr(held, 'reference_point', None)
+    typed = params['reference_point'].strip()
+    if point is None:
+        if typed:
+            return params
+        raise refused(f'{name} is the motions of a point, and the map that made it is not in the '
+                      'project to say which: type the reference point',
+                      detail=of_param('reference_point'))
+    if typed and not np.allclose(parse_numbers(typed, 'the reference point'), point,
+                                 rtol=0.0, atol=1e-9):
+        raise refused(f'{name} is the motions of the point {", ".join(f"{x:g}" for x in point)} m, '
+                      'which its map was made about. Leave the reference point blank, or make a map '
+                      'about the other point', detail=of_param('reference_point'))
+    said = ', '.join(repr(float(each)) for each in point)
+    return params if typed else Resolved({**params, 'reference_point': said},
+                                         params.given - {'reference_point'})
+
+
 def _with_point(project: Any, params: Resolved) -> tuple[Resolved, bool]:
     """The params with the reference point they stand on when none is typed written out, so that
     the step holds it, as nobody's choice; and whether that was done."""
+    if of_motions(project[params['source']]):
+        return _mapped_point(project, params), False
     if params['reference_point'].strip():
         return params, False
+    _asked_geometry(params)
     from hertzforge.drawing.viz.geometry import dof_arrow_vectors
 
     geometry, first = project[params['geometry']], _in_region(project, params, params['source'])[0]
@@ -2217,6 +2284,10 @@ def rigid_said(table: tc.TableReference) -> dict[str, Any]:
     `times_limit`, with its line, gauge and record; the `bands` over the limit; the `limit`, a share
     of the gauges' mean autospectrum; and `words`, which say what it does not show."""
     share = 1.0 - table.rigid_share
+    if isinstance(table.geometry, tc.MotionPoint):
+        return {'rigid': None, 'times_limit': None, 'limit': round(share, 6), 'bands': [], 'words':
+                'Not a check here: the source is the motions a map gave, and no gauge is fitted. '
+                'What is known of the map is in the findings of Map to Component'}
     out: dict[str, Any] = {'rigid': None, 'times_limit': None, 'limit': round(share, 6),
                            'bands': [], 'words':
                            'Cannot be told: no gauge can be checked against the others, since the '
@@ -2294,11 +2365,30 @@ def _lines_kept(params: Mapping[str, Any], records: Sequence[rm.RecordMatrix]) -
 def build_table(project: Any, params: Mapping[str, Any]
                 ) -> tuple[tc.TableReference, list[rm.RecordMatrix], list[str]]:
     """The reference `project.derive_table_reference` makes, with the records read."""
-    records, notes = _records(project, {**params, 'quantity': 'acceleration'})
+    given = of_motions(project[_sources(project, params)[0]])
+    records, notes = _records(project, {
+        **params, 'quantity': MOTIONS_OF_A_POINT if given else 'acceleration'})
     names = [r.label for r in records]
-    geometry = _geometry(project, params['geometry'], records[0].channels, params['reference_point'])
-    states = tc.motion_states(params['states'], **{
-        m: params[f'state_{m.lower()}'] for m in tc.MOTIONS if params[f'state_{m.lower()}']})
+    asked = {m: params[f'state_{m.lower()}'] for m in tc.MOTIONS if params[f'state_{m.lower()}']}
+    if given:
+        geometry: tc.RigidGeometry = tc.MotionPoint.of(
+            records[0].channels, parse_numbers(params['reference_point'], 'the reference point'),
+            UNITS['acceleration'], 'm')
+        absent = [m for m in tc.MOTIONS if m not in records[0].channels]
+        wrong = [m for m in absent if asked.get(m, 'free') != 'free']
+        if wrong:
+            raise ValueError(f'{names[0]} does not hold {", ".join(wrong)}: leave '
+                             f'{"it" if len(wrong) == 1 else "them"} free, or make a map that gives '
+                             f'{"it" if len(wrong) == 1 else "them"}')
+        asked |= dict.fromkeys(absent, 'free')
+        notes = [*notes, 'the motions are the ones the source holds, and no sensor is fitted: a '
+                 'control accelerometer of the test needs a response transformation of its own'
+                 + (f'. {", ".join(absent)} are not in it, and are free' if absent else '')]
+    else:
+        _asked_geometry({**params, 'source': names[0]})
+        geometry = _geometry(project, params['geometry'], records[0].channels,
+                             params['reference_point'])
+    states = tc.motion_states(params['states'], **asked)
     poor = _motions(params['accept_motions'])
     # each is asked for before the first that is not accepted is refused, so one look settles all
     waits = [motion_acceptance(motion, names) for motion in poor]
@@ -2312,6 +2402,13 @@ def build_table(project: Any, params: Mapping[str, Any]
         levels=_levels_set(params, _lines_kept(params, records)), band=_band(params, records), condition_limit=params['condition_limit'],
         accept_poorly_resolved=poor, **rule, **_cross_rules(params))
     return table, records, notes
+
+
+def _of_what(table: tc.TableReference) -> str:
+    """What the motions of a reference are of, in words."""
+    if isinstance(table.geometry, tc.MotionPoint):
+        return 'a component\'s interface, as its map gave them'
+    return count_of(len(table.geometry.sensors), 'sensor')
 
 
 def _level_from(table: tc.TableReference, motion: str) -> str:
@@ -2377,7 +2474,8 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     told += from_stated
     with step_of(project, 'project.derive_table_reference', params, 'shape',
                  {'source': names[:1], 'more': names[1:],
-                  'geometry': [params['geometry']], **_region_read(params)}) as step:
+                  **({'geometry': [params['geometry']]} if params['geometry'] else {}),
+                  **_region_read(params)}) as step:
         with core_refusals():
             table, records, notes = build_table(project, params)
             spec = _marked(project, table.reference.to_specification(), names)
@@ -2397,8 +2495,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             'limit_rebuild': ' (Proposed)'}[method], params['derivation']), spec, names[0])
         step.produced.append(added)
         step.note = (f'{ref.standing}; motions about {_point_said(params["reference_point"])} of '
-                     f'{count_of(len(table.geometry.sensors), "sensor")}; the response '
-                     f'transformation is '
+                     f'{_of_what(table)}; the response transformation is '
                      'written with the reference folder')
         events = _events_counted(project, params, records, method, ref.frequencies)
         excess = _sum_excess(ref, events)
@@ -3539,8 +3636,10 @@ OPERATIONS = all_whole((
                 'resolved are reported; six sensors cannot check themselves. '
                 + NOT_WHERE_NO_GAUGE + ' '
                 + _PHASE_HELP + ' By the annex\'s method: ' + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP
-                + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER,
-        params=(FIRST, MORE, COMBINE_EVENTS, REGION, GEOMETRY, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
+                + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER
+                + ' A component\'s own interface motions, as a map gives them, are taken as they '
+                  'are, rotations with them: leave the geometry and the reference point blank.',
+        params=(FIRST, MORE, COMBINE_EVENTS, REGION, _IF_SENSORS, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
                 CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT, *_LIMIT, WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_table_reference,

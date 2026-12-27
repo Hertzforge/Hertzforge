@@ -1514,6 +1514,17 @@ used. Its link opens Derive for a Component, which brings everything up to date:
   product changed by hand, and what an issued revision was made from.
 
 An agent may run it. It does not bring later steps up to date for an agent, since that is a person's.
+**What the specification is written at.** The operations that combine and derive are the ones any
+environment has:
+
+| Written At | How |
+|---|---|
+| The interface's motions | Reference in Table Coordinates, each motion specified, limited or free. A map that gives the interface's motions is taken as it is, rotations with them, about the map's own reference point: leave the geometry and the reference point blank. Three motions or one can be given, and the others are free. A map that gives interface points goes through the rigid fit, which says how much of their motion is rigid |
+| Points on the component, as controls | Derive Reference Matrix, or Rebuild Matrix at a Limit, on the records at the response points |
+
+Derive Reference Matrix reads translations alone. Given an interface's motions it says so, and that
+Reference in Table Coordinates takes the rotations.
+
 What is open on a record in the system's derivation shows in the component's as it does in any derivation
 that reads another's product.
 

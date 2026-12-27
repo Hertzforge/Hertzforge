@@ -270,6 +270,28 @@ class RigidGeometry:
         return (d,) * 3 + (_ANGULAR.get(str(d)),) * 3
 
 
+@dataclass(frozen=True)
+class MotionPoint(RigidGeometry):
+    """The motions of the reference point themselves, with no sensor to fit: what a map to a
+    component gives of its interface. A rotation is in the sensors' unit per unit length, as a fit
+    gives it. Each `sensors` entry stands for a motion, and is labeled with one of `MOTIONS`."""
+
+    @classmethod
+    def of(cls, motions: Sequence[str], point: Sequence[float], sensor_unit: str = 'g',
+           length_unit: str = 'm') -> MotionPoint:
+        """The motions named, in their order, of `point`."""
+        strange = [m for m in motions if m not in MOTIONS]
+        if strange:
+            raise ValueError(f'{", ".join(strange)}: not a motion; one of ' + ', '.join(MOTIONS))
+        at = tuple(point)
+        return cls(tuple(Sensor(m, at, tuple(np.eye(3)[MOTIONS.index(m) % 3])) for m in motions),
+                   at, sensor_unit, length_unit)
+
+    def kinematic_matrix(self) -> np.ndarray:
+        """Each motion is itself."""
+        return np.eye(len(MOTIONS))[[MOTIONS.index(s.label) for s in self.sensors]]
+
+
 @dataclass(frozen=True, eq=False)
 class RigidFit:
     """The least-squares fit of the six motions to a sensor geometry."""
@@ -364,8 +386,10 @@ class RigidFit:
     def unchecked(self, share: float) -> dict[str, float]:
         """The gauges that could depart by the gauges' mean autospectrum and
         still pass `FitQuality.holds` at `share`, each with its P_ii: zero
-        for one no other gauge checks at all."""
+        for one no other gauge checks at all. None of a `MotionPoint`, which has no gauges."""
         share = _share(share)
+        if isinstance(self.geometry, MotionPoint):
+            return {}
         left = np.diag(self.projector)
         return {s.label: float(p) if p > UNCHECKED else 0.0
                 for s, p in zip(self.geometry.sensors, left) if p <= 1.0 - share}
@@ -389,6 +413,8 @@ class RigidFit:
     def describe(self) -> str:
         """What the sensors resolve, in a sentence."""
         n = len(self.geometry.sensors)
+        if isinstance(self.geometry, MotionPoint):
+            return f'None: the motions {", ".join(self.resolved)} were given, not fitted here'
         if self.rank == len(MOTIONS):
             return (f'{count_of(n, "sensor", verb="resolve")} all six motions; condition '
                     f'{self.condition:.4g} with '
@@ -665,6 +691,10 @@ class TableReference:
         a poorly resolved rotation reaches at the new point is refused, as
         `derive_table_reference` does, unless it was accepted by name.
         """
+        given = isinstance(self.geometry, MotionPoint)
+        if given:
+            raise ValueError('these are the motions of the point they were mapped to; make the map '
+                             'about the other point instead')
         if any(state != 'specified' for state in self.states.values()):
             raise ValueError('moving the reference point needs all six motions specified; '
                              'derive the reference again at the new point instead')
@@ -709,10 +739,16 @@ class TableReference:
                   f'{self.fit.condition:.4f}, {self.fit.scaled_condition:.4g} scaled to the '
                   f'layout; translations in {units["X"] or "no declared unit"}, '
                   f'rotations in {units["RX"] or "no declared unit"}')
+        given = isinstance(g, MotionPoint)
+        if given:
+            fitted = (f'the motions {", ".join(self.fit.resolved)} as they were given, and no fit to '
+                      f'sensors; translations in {units["X"] or "no declared unit"}, rotations in '
+                      f'{units["RX"] or "no declared unit"}')
         said = [fitted,
                 'motions at ({:g}, {:g}, {:g}) {}'.format(*g.reference_point, g.length_unit)]
         said += ['sensor {} at ({:g}, {:g}, {:g}) {}, direction ({:g}, {:g}, {:g})'.format(
-            s.label, *s.position, g.length_unit, *s.direction) for s in g.sensors]
+            s.label, *s.position, g.length_unit, *s.direction)
+            for s in (() if given else g.sensors)]
         for state in STATES[1:]:
             named = [m for m in MOTIONS if self.states[m] == state]
             if named:
@@ -1015,7 +1051,7 @@ def derive_table_reference(
     keep = np.isin(records[0].frequencies, f)
     free = {m: np.maximum(np.max([_diagonal(r.matrix)[keep, 0] for r in only([m])], axis=0), 0)
             for m in by_state['free'] if m in fit.resolved}
-    quality = tuple(
+    quality = () if isinstance(geometry, MotionPoint) else tuple(
         fit_quality(replace(r, frequencies=f, matrix=r.matrix[keep],
                             label=r.label or f'record {k + 1}'), fit)
         for k, r in enumerate(records))
