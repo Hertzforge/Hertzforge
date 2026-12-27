@@ -126,13 +126,18 @@ export function gizmoAxes(gizmo: { slide: { values: Partial<Record<'x' | 'y' | '
 	return { x: !!values.x, y: !!values.y, z: !!values.z };
 }
 
+/** The unit to print after a length of a view: none where the geometry states none, which the service sends as `undefined`. */
+export function statedUnit(unit: string): string {
+	return unit === 'undefined' ? '' : unit;
+}
+
 /** What a gimbal drag has done so far, for the bar under the view: the amount along or about one axis. */
 export function gizmoReading(mode: 'translate' | 'rotate', axis: string, amount: number, unit: string): string {
 	const about = axis.toUpperCase();
 	if (mode === 'rotate') return `Turn about ${about}: ${Number(amount.toFixed(1))}°`;
 	const step = gridStep(unit);
 	const places = step ? Math.max(0, Math.ceil(-Math.log10(step))) : 3;
-	return `Move along ${about}: ${amount.toFixed(places)} ${unit}`;
+	return `Move along ${about}: ${amount.toFixed(places)} ${statedUnit(unit)}`.trimEnd();
 }
 
 /** Whether a camera kept at a model of size `then` still frames one of size `now`: within a quarter either way. */

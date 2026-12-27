@@ -91,7 +91,7 @@
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
 	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
-	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
+	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface, statedUnit } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber, counted } from './format';
@@ -550,7 +550,7 @@
 	/** Display scaling of the model unit: meters shown as millimeters below one meter. */
 	const display = $derived.by(() => {
 		if (view.unit === 'm' && peak < 1) return { factor: 1000, unit: 'mm' };
-		return { factor: 1, unit: view.unit };
+		return { factor: 1, unit: statedUnit(view.unit) };
 	});
 	/** The slider's top as the peak deflection there, in the display units. */
 	const topPeak = $derived(amplitudeMax * perAmplitude * display.factor);
@@ -1517,7 +1517,7 @@
 		}
 		corner.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).project(camera);
 		const centre = onPicture();
-		const unit = view.unit === 'undefined' ? '' : ` ${view.unit}`;
+		const unit = statedUnit(view.unit) && ` ${view.unit}`;
 		// a label `by` pixels out from `p`, kept on the canvas by its anchor and its width (about 6.5 px a character)
 		const at = (p: Point, out: Point, by: number, anchor: string, text: string) => {
 			const half = 3.3 * text.length;
@@ -2100,7 +2100,7 @@
 				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
 				: view.true_shape
 					? `${view.true_shape.label} (${view.true_shape.unit})`
-					: `Displacement (${display.unit})`
+					: `Displacement${display.unit ? ` (${display.unit})` : ''}`
 	);
 
 	const legendTicks = $derived(
@@ -2220,7 +2220,7 @@
 				<label class="scale" title="The slider's top: the peak deflection at its right end">
 					<span class="lbl">to</span>
 					<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
-					<span class="lbl">{display.unit}</span>
+					{#if display.unit}<span class="lbl">{display.unit}</span>{/if}
 				</label>
 			{/if}
 			{/if}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedRun, markedShapes, nearestEdge, pickClicks, setTriangles, modelPlane, nearestNode, numbered, placedPoint, toggledSurface } from './pick';
+import { statedUnit, gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedRun, markedShapes, nearestEdge, pickClicks, setTriangles, modelPlane, nearestNode, numbered, placedPoint, toggledSurface } from './pick';
 
 describe('nearestNode', () => {
 	const screen = [0, 0, 10, 0, 100, 100];
@@ -65,6 +65,8 @@ describe('the gimbal says how far a drag has gone', () => {
 		expect(gizmoReading('rotate', 'x', -12.5, 'in')).toBe('Turn about X: -12.5°');
 		expect(gizmoReading('translate', 'x', 0.3, 'in')).toBe('Move along X: 0.3 in');
 		expect(gizmoReading('translate', 'y', 0.25, 'm')).toBe('Move along Y: 0.25 m');
+		expect(gizmoReading('translate', 'y', 0.25, 'undefined')).toBe('Move along Y: 0.250');
+		expect([statedUnit('undefined'), statedUnit('mm')]).toEqual(['', 'mm']);
 	});
 });
 
