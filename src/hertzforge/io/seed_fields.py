@@ -81,7 +81,8 @@ _LISTS = {
     'srs': {
         'filled': """
             bands.bands_per_octave bands.f_hi_hz bands.f_lo_hz bands.q envelope.abort_db
-            envelope.alarm_db envelope.per_band.*.abort_db envelope.per_band.*.alarm_db notes
+            envelope.alarm_db envelope.per_band.*.abort_db envelope.per_band.*.alarm_db
+            identification.nfft notes
             schedule.levels_db schedule.max_pulses_per_level schedule.pulses target.accel_g
             target.kind target.points specification.document title
         """,
@@ -91,7 +92,7 @@ _LISTS = {
             feasibility.moving_mass_lb.drive_adapter feasibility.moving_mass_lb.fixturing
             feasibility.moving_mass_lb.slip_table feasibility.moving_mass_lb.test_article
             feasibility.residual_disp_in feasibility.residual_velocity_ips feasibility.shaker
-            identification.excitation identification.nfft metadata.*.key metadata.*.label
+            identification.excitation metadata.*.key metadata.*.label
             metadata.*.value operator record.streams schedule.advance schedule.mode
             schedule.start_db spacing.compute_s spacing.cooling_s spacing.settling_s
             specification.clause synthesis.components.engine

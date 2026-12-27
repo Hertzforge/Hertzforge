@@ -52,12 +52,12 @@ def test_a_mixed_seed_says_its_floor_as_one_entry_and_each_tone_in_one_line():
     held = {each['id']: each for each in next(each['value'] for each in part['sets']
                                               if each['path'] == 'parts')}
     floor = lines_of(part, 'Floor')
-    assert len(floor) == len(held['floor']['breakpoints']) + 1
-    assert floor[0].startswith('1 Hz: ') and floor[-1] == 'Alarm band 3 dB below, 3 dB above'
+    assert len(floor) == len(held['floor']['breakpoints']) and floor[0].startswith('1 Hz: ')
+    assert lines_of(part, 'Floor alarm band') == ['3 dB below, 3 dB above']
     assert lines_of(part, 'Tones') == [
-        'Tone 1: 0.3075 g, 100 to 102 Hz at 0.03342 Hz a second, for 1 sweep']
+        'Tone 1: 0.3075 g, 100 to 102 Hz at 0.03342 Hz a second, for the whole test']
     assert lines_of(part, 'Narrowbands') == [
-        'Narrowband 1: 0.00421 g²/Hz at 406 Hz, 12.37 Hz wide']
+        'Narrowband 1: 0.00421 g²/Hz at 406 Hz, for the whole test, 12.37 Hz wide']
 
 
 @pytest.mark.parametrize(('degrees', 'where', 'said'), [

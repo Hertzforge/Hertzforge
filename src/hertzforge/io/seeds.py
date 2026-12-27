@@ -54,6 +54,7 @@ mimo_mixed                Specification (cross terms, its     the reference matr
 from __future__ import annotations
 
 import copy
+import math
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -434,8 +435,76 @@ RUN_UP_DB = (-12, -6, 0)
 TIMED, FIRED = ('random', 'mixed', 'mimo_random'), ('srs', 'classical_shock', 'mimo_shock')
 #: the seconds a dwell holds each level below full: the control service's own
 PER_LEVEL_S = 10.0
+#: an SRS identification's block, in points: the module's own at the least, and at the most what its
+#: pulses fill; and the sample rate of its first draft, which a seed leaves
+SRS_BLOCK, SRS_RATE_HZ = (1024, 8192), 51200.0
+#: how far a number read from a record may move to be written in fewer digits, as a share of it
+PLAIN_WITHIN = 2e-4
 #: what a waveform test plays: the record, whose length is its time on test
 PLAYED = ('twr', 'mimo_twr', 'playback')
+
+
+def _plain(value: float) -> float:
+    """A number read from a record as a person types it: 2 for 2.000265, 410 for 409.995. It is the
+    one of the fewest digits, three or more, no further from the value than `PLAIN_WITHIN` of it."""
+    for figures in range(3, 8):
+        plain = float(f'{value:.{figures}g}')
+        if abs(plain - value) <= PLAIN_WITHIN * abs(value):
+            return plain
+    return float(f'{value:.7g}')
+
+
+def _pass_s(schedule: Mapping[str, Any]) -> float:
+    """How long one pass of a swept part takes, in seconds."""
+    lo, hi = schedule['band_hz']
+    rate = schedule['rate']
+    if 'oct_per_min' in rate:
+        return 60.0 * math.log2(hi / lo) / rate['oct_per_min']
+    return (hi - lo) / rate['hz_per_s']
+
+
+def _tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
+                      ) -> tuple[list[str], list[dict[str, Any]]]:
+    """Have every tone of a Mixed Mode seed play to the end of the test, and fill the time at full
+    level where the specification states none: its longest tone's. The notes of it, and an entry
+    as `_fill_run` gives for a sweep full level may not see the whole of.
+
+    A tone's own end counts from its first sample, the levels before full among it: a tone ended by
+    the seconds its specification holds it for is over before the test has come to full level, and
+    a run whose tones have all ended is over."""
+    parts = next((each['value'] for each in sets if each['path'] == 'parts'), ())
+    asked: dict[str, float] = {}
+    swept: dict[str, float] = {}
+    for part in parts:
+        if part['kind'] != 'tone' or not (end := part['schedule'].pop('end', None)):
+            continue
+        name = part.get('name') or part['id']
+        if part['schedule']['kind'] == 'fixed':
+            asked[name] = float(end['seconds'])
+        else:
+            swept[name] = _pass_s(part['schedule'])
+            asked[name] = swept[name] * end.get('sweeps', 1)
+    if not asked:
+        return [], []
+    full = seconds or float(f'{max(asked.values()):.4g}')
+    out = []
+    if not seconds:
+        _put(sets, 'schedule.full_level_s', full)
+        out.append(f'the specification states no time on test: the time at full level is set to '
+                   f'{full:g} s, its longest tone\'s')
+    short = [f'{name} {held:.4g} s' for name, held in asked.items() if held < 0.999 * full]
+    if short:
+        out.append(f'every tone plays to the end of the test, {full:g} s at full level and the '
+                   f'levels before it; the specification holds {", ".join(short)}')
+    # it is moving from the first level on, so full level finds it part of the way along; two passes
+    # cross the whole band from anywhere in it
+    left = [{'label': f'Sweep of {name} at full level',
+             'lines': [f'One pass takes {held:.4g} s, and full level lasts {full:g} s'],
+             'why': ('It is part of the way along when full level starts, so full level may not see '
+                     'all of its band: make the levels before full last whole passes together, or '
+                     'full level two passes')}
+            for name, held in swept.items() if full < 1.999 * held]
+    return out, left
 
 
 def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict[str, Any]],
@@ -452,7 +521,7 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
     if module in TIMED:
         if stated['seconds']:
             _put(sets, 'schedule.full_level_s', stated['seconds'])
-        else:
+        elif not any(each['path'] == 'schedule.full_level_s' for each in sets):
             leave('Time at full level', silent, 'The draft keeps its own; set it there')
         leave('Levels before full and their times', silent, 'The draft keeps its own')
         parts = next((each['value'] for each in sets if each['path'] == 'parts'), ())
@@ -735,7 +804,7 @@ LABELS = {
     'freq_hz': ('Frequency', 'Hz'), 'end': ('Ends after', ''),
     'f_lo_hz': ('Lowest frequency', 'Hz'), 'f_hi_hz': ('Highest frequency', 'Hz'), 'q': ('Q', ''),
     'per_octave': ('Lines per octave', ''), 'per_band': ('Bands of single lines', ''),
-    'shape': ('Shape', ''), 'amplitude_g': ('Amplitude', 'g'), 'duration_ms': ('Duration', 'ms'),
+    'shape': ('Shape', ''), 'amplitude_g': ('Peak', 'g'), 'duration_ms': ('Duration', 'ms'),
     'polarity': ('Polarity', ''), 'rise_frac': ('Rise, share of the pulse', ''),
     'fall_frac': ('Fall, share of the pulse', ''), 'fs_hz': ('Sample rate', 'Hz'),
     'n_pts': ('Frame', 'points'), 'exclusion_hz': ('Kept clear about a tone', 'Hz'),
@@ -748,6 +817,7 @@ LABELS = {
     'max_pulses_per_level': ('Most shocks at a level', ''),
     'full_level_s': ('Time at full level', 's'), 'full_level_pulses': ('Shocks at full level', ''),
     'full_level_duration_s': ('Time at full level', 's'), 'law': ('Control law', ''),
+    'nfft': ('Identification block', 'points'),
     'per_level': ('Each level before full', ''), 'full_level': ('At full level', '')}
 #: the unit of a sine row's level, by its quantity on the wire
 _LEVEL_UNITS = {'accel_g': 'g', 'velocity_ips': 'in/s', 'disp_pp_in': 'in peak to peak'}
@@ -796,6 +866,9 @@ def _run_said(schedule: Mapping[str, Any]) -> str:
         down = ' downward' if schedule['direction'] == 'down' else ''
         said = f'{hertz(*band)}{down} at {value_said("rate", rate)[0]}'
     held = {key: value for key, value in held.items() if value is not None}
+    if not held and ('freq_hz' in schedule or 'band_hz' in schedule):
+        # a Mixed Mode part with no end of its own
+        return f'{said}, for the whole test'
     return f'{said}, for {_ends_said(held)}' if held else said
 
 
@@ -847,9 +920,13 @@ def _parts_shown(parts: Any, told: Mapping[str, str | None]) -> list[tuple[str, 
     for part in parts:
         body = part.get('body', part)
         if body['kind'] == 'floor':
-            out['Floor'] = [*(_row_said(row) for row in body.get('breakpoints') or ()),
-                            *(f'{each[0].upper()}{each[1:]}' for each in _bands_said(body))
+            # its bands are entries of their own: under the points they would be counted among them
+            out['Floor'] = [_row_said(row) for row in body.get('breakpoints') or ()
                             ] or ['The reference']
+            for key in ('alarm_db', 'abort_db'):
+                if body.get(key) is not None:
+                    out[f'Floor {LABELS[key][0].lower()}'] = [
+                        each.split(' ', 2)[2] for each in _bands_said({key: body[key]})]
             continue
         name = part.get('name')
         if name in told:
@@ -1271,6 +1348,12 @@ def _srs(obj: Any, channel: str | None, sets, protective, findings) -> list[str]
     _put(sets, 'target', target['target'])
     for key, value in target['bands'].items():
         _put(sets, f'bands.{key}', value)
+    # a block has to reach the lowest band with a line under it, or the drive for the band is
+    # worked out from the lines above it
+    low, block = float(target['bands']['f_lo_hz']), SRS_BLOCK[0]
+    while block < SRS_BLOCK[1] and SRS_RATE_HZ / block > 0.51 * low:
+        block *= 2
+    _put(sets, 'identification.nfft', block)
     if target['limits']:
         # bands from the specification replace any per-band bands
         _put(sets, 'envelope.per_band', None)
@@ -1291,10 +1374,10 @@ def _pulse(obj: Any, record: int, sets) -> list[str]:
                                    'acceleration')
     pulse, off = sc.pulse_of_waveform(np.asarray(obj.abscissa), obj.ordinate[record])
     for key, value in sc.shock_pulse(pulse).items():
-        # a reading of a waveform, to seven digits: the fit's last bits differ
+        # a reading of a waveform, as a person types it: the fit's last bits differ
         # between platforms' math libraries, and a setup should not
         if isinstance(value, float):
-            value = float(f'{value:.7g}')
+            value = _plain(value)
         _put(sets, f'pulse.{key}', value)
     return [(f'read as a {pulse.describe("g", 1.0 / sc.G)}, within {100 * off:.2g}% of its '
             'peak at every sample')]
@@ -1303,6 +1386,11 @@ def _pulse(obj: Any, record: int, sets) -> list[str]:
 def _mixed(obj: Any, tones: Any, channel: str | None, sets, protective, findings) -> list[str]:
     found = sc.mixed_parts(obj, tones, channel)
     parts = copy.deepcopy(found['parts'])
+    for part in parts:
+        if part['kind'] == 'tone':
+            part['amplitude_g'] = _plain(part['amplitude_g'])
+            if part['schedule']['kind'] == 'fixed':
+                part['schedule']['freq_hz'] = _plain(part['schedule']['freq_hz'])
     for k, part in enumerate(parts):
         own = part.pop('abort_db', None)
         if own is not None:
@@ -1672,11 +1760,21 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
     called = f'{name}, not issued' if issue is None else at_revision(issue['name'], issue['revision'])
     if stated is None:
         _put(sets, 'title', called)
+    if module == 'mixed':
+        held, part_way = _tones_to_the_end(sets, (stated or {}).get('seconds'))
+        notes = [*notes, *held]
     left = _fill_run(module, called, stated, sets, protective) if stated is not None else [
         {'label': 'How the test is run', 'lines': [
             ('No derivation made this object as it is now, so it states no levels, times, '
              'number of shocks or sweeps of its own')],
          'why': 'The draft keeps its own schedule, and a title you typed'}]
+    if module == 'mixed':
+        left += part_way
+    if module in ('srs', 'classical_shock'):
+        left.append({'label': 'Drive in volts', 'lines': [
+            'Not known until the test article is identified'],
+            'why': ('The run says at its review how many volts full level needs, against your '
+                    'drive abort, before the first pulse')})
     origin['standing'] = standing_of(project, name, issue)
     # the run's record then names the revision the test was run to
     _put(sets, 'specification.document', called)

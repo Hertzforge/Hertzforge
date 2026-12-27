@@ -1,20 +1,20 @@
 {
-  "run_uid": "20261225-233957-4c456ae1",
+  "run_uid": "20261227-005005-a5003f48",
   "end": {
     "outcome": "completed",
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
-    "at_s": 7,
+    "at_s": 10,
     "level_db": 0,
     "ramp_s": 0.75,
     "trip": null
   },
-  "at_unix": 1798241997.354437,
-  "station_frames": 57856,
+  "at_unix": 1798332605.592705,
+  "station_frames": 70144,
   "summary": {
-    "elapsed_s": 7.0,
-    "t_s": 7.0,
-    "level_records": 1,
-    "trace_records": 1,
+    "elapsed_s": 10.0,
+    "t_s": 10.0,
+    "level_records": 2,
+    "trace_records": 2,
     "spectra_records": 3
   },
   "outcome": {
@@ -24,8 +24,8 @@
     "protection": null,
     "by": null,
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
-    "duration_s": 7,
-    "full_level_s": 0.75,
+    "duration_s": 10,
+    "full_level_s": 3.75,
     "all_within": true,
     "judged_on": "the floor on the spectra kept at full level, record 1 of control_psd; the tones and bands at every chunk at full level",
     "judged": [
@@ -43,28 +43,28 @@
         ],
         "worst": [
           {
-            "hz": 128,
-            "error_db": 0.81,
+            "hz": 288,
+            "error_db": -0.84,
             "within": true
           },
           {
-            "hz": 304,
-            "error_db": 0.49,
-            "within": true
-          },
-          {
-            "hz": 496,
-            "error_db": 0.39,
-            "within": true
-          },
-          {
-            "hz": 240,
+            "hz": 144,
             "error_db": -0.37,
             "within": true
           },
           {
             "hz": 112,
-            "error_db": 0.35,
+            "error_db": -0.34,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.27,
+            "within": true
+          },
+          {
+            "hz": 240,
+            "error_db": 0.22,
             "within": true
           }
         ]
@@ -74,10 +74,25 @@
         "label": "band1",
         "role": "band",
         "basis": "points",
-        "judged": 4,
-        "within": 4,
+        "judged": 16,
+        "within": 16,
         "fraction": 1,
         "worst": [
+          {
+            "hz": 368.574,
+            "error_db": 0.76,
+            "within": true
+          },
+          {
+            "hz": 372.578,
+            "error_db": 0.7,
+            "within": true
+          },
+          {
+            "hz": 362.568,
+            "error_db": 0.5,
+            "within": true
+          },
           {
             "hz": 413.369,
             "error_db": 0.42,
@@ -87,15 +102,21 @@
             "hz": 393.35,
             "error_db": -0.34,
             "within": true
-          },
+          }
+        ]
+      },
+      {
+        "index": null,
+        "label": "tone1",
+        "role": "tone",
+        "basis": "points",
+        "judged": 5,
+        "within": 5,
+        "fraction": 1,
+        "worst": [
           {
-            "hz": 417.373,
-            "error_db": 0.19,
-            "within": true
-          },
-          {
-            "hz": 407.363,
-            "error_db": 0.08,
+            "hz": 200,
+            "error_db": 0.68,
             "within": true
           }
         ]
