@@ -63,7 +63,7 @@ export const standingWords = (origin: SetupOrigin): string | null => (origin.sta
 export const standingMark = (origin: SetupOrigin): string | null => (origin.standing ? { issued: null, not_issued: 'Not issued', superseded: 'Superseded', changed: 'Changed since issue', marked: 'Marked' }[origin.standing.state] : null);
 
 /** That sentence for a person whatever the state, and whether the setup was changed after the seed was taken. */
-const seedSaid = (origin: SetupOrigin): string | null => origin.standing && `${origin.standing.words}${origin.edited ? ' The setup was changed after the seed was taken.' : ''}`;
+const seedSaid = (origin: SetupOrigin): string | null => (origin.standing ? `${origin.standing.words}${origin.edited ? ' The setup was changed after the seed was taken.' : ''}` : null);
 
 /** `notes` headed by what the specification is where it is not issued, an earlier seed's sentence taken off. */
 export function marked(notes: string, standing: SeedStanding | undefined): string {
