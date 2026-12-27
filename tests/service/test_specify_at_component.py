@@ -1,17 +1,23 @@
 """What a specification is written at, once the records are at the component: the motions of its
-interface in table coordinates.
+interface in table coordinates, and the controls on it.
 Every matrix here is simulated."""
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pytest
 
-from hertzforge.core.data import HARDWARE
+from hertzforge import Psd
+from hertzforge.core import reference_matrix as rm
+from hertzforge.core.data import HARDWARE, SIM
+from hertzforge.core.modal_response import modal_response_density
+from hertzforge.core.transform import matrix_at
 
 from .specify_states import RECORD, ask, done, state
 from .test_specify_component_map import KEPT
-from .test_specify_mimo import GAUGES, SAME, F, G, last, psd_of
+from .test_specify_mimo import FIELD_F, FORCES, GAUGES, SAME, F, G, last, psd_of
 
 MOTIONS = ['X', 'Y', 'Z', 'RX', 'RY', 'RZ']
 
@@ -144,3 +150,131 @@ def test_the_folder_of_it_says_the_motions_were_given(six, tmp_path):
     words = ''.join(path.read_text(errors='ignore') for path in (tmp_path / 'out').iterdir()
                     if path.suffix == '.json')
     assert 'as they were given, and no fit to sensors' in words
+
+
+# ---- a structure whose component's motion is known ----------------------------------------------
+
+EVENTS = {'Climb': (60.0, 5, 3.0), 'Cruise': (600.0, 5, 1.0)}
+RESPONSES = [f'{node}{axis}+' for node in (6, 23) for axis in 'XYZ']
+
+
+def flights(seed=7, frames=64, gain_error=0.02):
+    """A simulated bending bar in two events of five flights each: forces of levels that differ from
+    flight to flight, estimated over so many frames, and gauges each off by a gain of their own.
+    (the project with its records at the gauges, {record: the true matrix at the component})."""
+    p, _names = state('field')
+    shapes, rng = p['Bar Modes'], np.random.default_rng(seed)
+    gauge, there = matrix_at(shapes, GAUGES).values, matrix_at(shapes, RESPONSES).values
+    done(p, 'new_environment', name='Service')
+    truth, n = {}, len(FORCES)
+    for event, (seconds, many, level) in EVENTS.items():
+        done(p, 'add_environment_event', environment='Service', event=event, kind='random',
+             duration_s=seconds, occurrences=10)
+        for k in range(many):
+            size = np.sqrt(level) * 10.0 ** (rng.normal(0.0, 2.0, n) / 20.0)
+            x = rng.normal(size=(frames, n, FIELD_F.size, 2)) @ [1.0, 1.0j] / np.sqrt(2.0)
+            forces = np.einsum('tif,tjf->ijf', np.conj(x), x) / frames * np.outer(size, size)[
+                :, :, None]
+            force = Psd(FIELD_F, forces.reshape(n * n, -1),
+                        response_dof=[a for a in FORCES for _b in FORCES],
+                        reference_dof=[b for _a in FORCES for b in FORCES],
+                        ordinate_dim='force**2/frequency')
+            m = shapes.num_shapes
+            modal = np.asarray(modal_response_density(force, shapes).ordinate).T.reshape(-1, m, m)
+            gains = 1.0 + gain_error * rng.normal(size=len(GAUGES))
+            name = f'{event} {k + 1}'
+            truth[name] = there @ modal @ there.T / G ** 2
+            p.add(name, psd_of(FIELD_F, (gains[:, None] * gauge) @ modal @ (gains[:, None] * gauge).T
+                               / G ** 2, GAUGES, SIM, dof=2.0 * frames))
+            done(p, 'add_environment_source', environment='Service', event=event, source=name,
+                 source_class='field')
+    done(p, 'declare_component', name='Box', geometry='Bar', interface_points='1\n4',
+         response_points='6\n23')
+    done(p, 'declare_region', name='Gauges', channels='\n'.join(GAUGES))
+    done(p, 'make_component_map', component='Box', region='Gauges', shapes='Bar Modes', nearest=10,
+         keep=True, give='response_points', name='To Box',
+         bands='300-900: modal\n900-1800: modal\n1800-3000: modal')
+    done(p, 'derive_for_component', environment='Service', map='To Box', name='Box Service',
+         keep=True)
+    return p, truth
+
+
+@pytest.fixture(scope='module')
+def flown():
+    return flights()
+
+
+def of_event(p, event):
+    """(the derivation of an event of the component's environment, its mapped sources by name)."""
+    name = next(each for each in p if type(p[each]).__name__ == 'DerivationRecord'
+                and p[each].environment == 'Box Service' and p[each].event == event)
+    return name, [each['object'] for each in p['Box Service'].event(event)['sources']]
+
+
+def limit_at(p, event, **given):
+    name, sources = of_event(p, event)
+    done(p, 'derive_limit_rebuild', source=sources[0], more='\n'.join(sources[1:]),
+         derivation=name, **given)
+    return p[p[name].steps[-1]['produced'][0]['name']]
+
+
+def true_limit(truth, event, **settings):
+    """The same limit taken from the true motions, with no map between."""
+    records = [rm.RecordMatrix(FIELD_F, matrix, tuple(RESPONSES), 64.0, 1.0, 'g', name, SIM)
+               for name, matrix in truth.items() if name.startswith(event)]
+    return rm.derive_limit_rebuild(records, **settings)
+
+
+def test_the_limit_at_the_component_is_the_one_its_true_motions_give(flown):
+    """The simulated truth case: two events, ten records, gauges off by 2 % each."""
+    p, truth = copy.deepcopy(flown)
+    for event in EVENTS:
+        ours = limit_at(p, event)
+        want = true_limit(truth, event, statistic='tolerance', coverage=0.95, confidence=0.5)
+        got = np.array([np.real(at(ours, dof[:-1])) for dof in RESPONSES]).T / G ** 2
+        lines = np.isin(FIELD_F, ours.abscissa)
+        apart = 10.0 * np.log10(got / want.autospectra[lines])
+        # the levels of the rebuild at each point, line by line
+        assert np.sqrt(np.mean(apart ** 2)) < 0.5 and np.abs(apart).max() < 3.0
+
+
+@pytest.mark.parametrize('operation, given', [
+    ('derive_reference_matrix', {'exponent': 7.0, 'service_seconds': 600.0, 'test_seconds': 60.0,
+                                 'margin_db': 0.0}),
+    ('derive_limit_rebuild', {})])
+def test_the_response_points_feed_a_several_shaker_reference_unchanged(flown, operation, given):
+    """The controls of the test are on the component: its records in, its reference out, with the
+    cross terms by the policies there are."""
+    p, truth = copy.deepcopy(flown)
+    name, sources = of_event(p, 'Climb')
+    asked = dict(source=sources[0], more='\n'.join(sources[1:]), derivation=name, **given)
+    answer = ask(p, operation, **asked)
+    assert answer.kind == 'ok', answer.said
+    made = p[p[name].steps[-1]['produced'][0]['name']]
+    assert list(dict.fromkeys(made.response_dof)) == RESPONSES
+    # held, its coherence and phase are those of the true motions' average
+    average = np.mean([matrix for each, matrix in truth.items() if each.startswith('Climb')], axis=0)
+    lines = np.isin(FIELD_F, made.abscissa)
+    a, b = (np.real(at(made, dof)) for dof in ('6Y', '23Y'))
+    k, m = RESPONSES.index('6Y+'), RESPONSES.index('23Y+')
+    ours = at(made, '6Y', '23Y') / np.sqrt(a * b)
+    true = (average[:, k, m] / np.sqrt(np.real(average[:, k, k] * average[:, m, m])))[lines]
+    kept = np.abs(ours) > 0
+    assert kept.mean() > 0.5 and np.abs(ours - true)[kept].max() < 0.1
+    # and dropped where the policy keeps none
+    asked['coherence_floor'] = 0.99
+    done(p, operation, **asked)
+    bare = p[p[name].steps[-1]['produced'][0]['name']]
+    assert (np.abs(at(bare, '6Y', '23Y')) > 0).mean() < kept.mean()
+    np.testing.assert_allclose(np.real(at(bare, '6Y')), a, rtol=0.2)
+
+
+def test_the_forms_open_on_the_mapped_records(flown):
+    """The unchanged operations are offered what the event has, though a map made it."""
+    p, _truth = copy.deepcopy(flown)
+    name, sources = of_event(p, 'Climb')
+    before = len(p[name].steps)
+    assert ask(p, 'derive_limit_rebuild', derivation=name, combine_events='Climb').kind == 'ok'
+    step = p[name].steps[-1]
+    assert len(p[name].steps) == before + 1
+    assert {read['name'] for read in step['reads']} == set(sources)
