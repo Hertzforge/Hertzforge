@@ -23693,7 +23693,7 @@
         {
           "id": "project.find_tones",
           "title": "Find Tones",
-          "summary": "Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. Give each a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.",
+          "summary": "Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. A tone left without a class is given the one all its tests agree on, as an assumption the step states. Give the others, or any to be taken otherwise, a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.",
           "params": [
             {
               "name": "source",
@@ -23862,7 +23862,7 @@
               "default": "",
               "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
-              "required_when": "a tone found has no class yet"
+              "required_when": "the tests of a tone found do not agree"
             },
             {
               "name": "count_repeats",
@@ -23883,7 +23883,7 @@
         {
           "id": "project.lift_tones",
           "title": "Lift Tones",
-          "summary": "Take the tones a person gave a class off each record's spectrum. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.",
+          "summary": "Take the tones off each record's spectrum, each by its class: the one given, or the one all its tests agree on. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.",
           "params": [
             {
               "name": "source",
@@ -24052,7 +24052,7 @@
               "default": "",
               "reads": "a bare frequency is in Hz; or type the unit, \"0.31 kHz: narrowband\". A class is one of sine, narrowband, not a tone and separate sines",
               "suggest": "project.suggest_tone_classes",
-              "required_when": "a tone found has no class yet"
+              "required_when": "the tests of a tone found do not agree"
             },
             {
               "name": "dof",

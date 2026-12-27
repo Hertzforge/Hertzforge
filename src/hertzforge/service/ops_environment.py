@@ -30,6 +30,7 @@ from hertzforge.core.derivation import (
     WHOLE_STEP,
     DerivationRecord,
     OpenFinding,
+    being_replayed,
     ends_of_chain,
     event_of,
     is_raised,
@@ -154,6 +155,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
     agent, given = acting.agent(), set(given) - acting.preselected()
     who = acting.person() if agent is None else choice('agent', agent)
     return {name: who if name in given else choice('default') for name in params}
+
+
+def who_chose(params: Resolved, name: str) -> str:
+    """Who chose a param of the operation running: 'person', 'agent' or 'default', as its step
+    says or will say. In a replay it is as the step was recorded."""
+    replayed = being_replayed()
+    if replayed is not None:
+        held = replayed.record.steps[replayed.step]['chosen']
+    else:
+        held = {**chosen_by([name], params.given), **_BY_RULES.get()[1]}
+    return held.get(name, choice('default'))['by']
 
 
 class Step:

@@ -447,6 +447,7 @@ not applied.
 | Average low in damage | Nothing blocks. Combine the records by their damage-weighted sum, add margin, or derive the loud records on their own. It needs a look above 0.5 dB over the band, this project's own |
 | Records disagree on coherence | Nothing blocks. The records of one event are more than 0.3 apart in the coherence of a pair of controls, the largest less the smallest, this project's own size. The finding names the pairs, the lines and how many records. The reference has the coherence of their average. Records of few averages differ by scatter alone, so read it beside their averages; add records, or keep it (Hertzforge Journal 2026-027) |
 | Tone at one level at every control | Nothing blocks. A tone was larger at one control than at another, and is written at one level at all of them, so the others see more than the event gave them. The finding says how much more. A person asked for it in Lift Tones, or the tones were lifted at one control and laid on a floor of several, or it is a narrow band, which has one level over the floor it lies on. For sines, lift them at every control with each its own level |
+| Class of a tone assumed from its tests | Nothing blocks. The width, kurtosis and spread of the tone say one class in every record it is in, and nobody chose it. The finding gives the numbers, and says where they are weak evidence. Give the class in Find Tones, or in Lift Tones if the tone was lifted already, to take it otherwise |
 | Phase of a tone between controls assumed | Nothing blocks. The tone is written in phase at every control, because no record gives its phase between them or the records disagree by more than 20°, this project's own limit. The stress depends on it. Add records that hold every control at once, or keep it |
 | Fewer units than records | Nothing blocks. Records of one unit are not independent, so they can count for less than their number. Add records of other units. Looked for in a reference matrix, where every record's source names its unit |
 | Sum high in damage | Nothing blocks. The damage-weighted sum stands more than 3 dB over the level that does the events' damage at that control, this project's own size: it equals the annex's cap on raising a level. Keep it, or lower the level by hand |
@@ -874,7 +875,13 @@ the first and the last line then stands out to the band asked. It is recorded as
 A tone is read as the peak of a sine and not as a density, whose height depends on the line spacing.
 Find Tones shows three signs of a sine side by side: how wide the line is, the kurtosis of its band
 (about 1.5 for a sine, 3 for a narrow band of random) and how its level spreads. No accepted threshold
-parts the two, so a person gives the class. Lift Tones then takes them off, the floor is combined and
+parts the two. Where all three agree in every record the tone is in, it takes that class as an assumption: the
+finding *Class of a tone assumed from its tests* says it is the software's suggestion and what it rests on, and
+nothing waits. Give the tone another class at any time; what was made from it is then out of date until it is
+done again. Where the signs disagree, a person gives the class. Two cautions, which rest on simulated trials,
+are said with a class: a sine in a record of 10 s or less is weak evidence, since a band of random 0.1 Hz wide
+can pass for one there, and a longer record would firm it up; and under 2.5 times the floor's rms in the band
+read, the class is not reliable. Lift Tones then takes them off, the floor is combined and
 shaped as any random spectrum, and Add Tones to Floor lays them back.
 
 What to expect, on synthetic records:

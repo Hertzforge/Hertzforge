@@ -373,19 +373,20 @@ def with_tones():
     return p
 
 
-def test_random_with_tones_a_person_classed(walk):
+@pytest.mark.parametrize('classes', [CLASSES, ''], ids=['a_person', 'the_tests'])
+def test_random_with_tones_classed_by(walk, classes):
     walk.open(with_tones()).begin('random_and_tones', {
         name: {'source_class': 'field'} for name in ('Run 1', 'Run 2')})
     runs = {'source': 'Run 1', 'more': 'Run 2'}
     _none, views = walk.do('find_tones', **runs)
-    assert [row['Class'] for row in tables(views)['Candidates']] == ['undecided'] * 2
-    waiting, = walk.open_findings('Blocks issue')
-    assert waiting['Finding'].startswith('Tones without a class')
-    with pytest.raises(ServiceError, match='a person says what each tone is'):
-        walk.do('lift_tones', **runs)
-    walk.do('find_tones', classes=CLASSES, **runs)
-    assert not walk.open_findings()
-    floors, _views = walk.do('lift_tones', classes=CLASSES, **runs)
+    assert [row['Class'] for row in tables(views)['Candidates']] == ['sine', 'narrowband']
+    assert not walk.open_findings('Blocks issue')
+    assumed, = walk.open_findings()
+    assert assumed['Finding'].startswith('Class of a tone assumed from its tests')
+    if classes:
+        walk.do('find_tones', classes=classes, **runs)
+        assert not walk.open_findings()
+    floors, _views = walk.do('lift_tones', classes=classes, **runs)
     assert floors == ['Run 1 Floor', 'Run 2 Floor', 'Tones of Run 1', 'Narrowbands of Run 1']
     limit, _views = walk.do('combine_sources', source=floors[0], more=floors[1],
                             statistic='envelope', low=20.0, high=900.0, keep=True)
@@ -399,13 +400,17 @@ def test_random_with_tones_a_person_classed(walk):
     assert not walk.open_findings('Blocks issue')
     walk.issue(raised[0])
     held = walk.stages()
-    assert chosen(held, 2, 'Classes ("142.3: sine; 310: narrowband")') == 'PERSON'
+    if classes:
+        assert chosen(held, 2, 'Classes ("142.3: sine; 310: narrowband")') == 'PERSON'
     seeded = walk.client.call('project.seed', {'name': raised[0], 'module': 'mixed',
                                                'tones': raised[1]})
     parts = next(each['value'] for each in seeded['sets'] if each['path'] == 'parts')
     assert [each['kind'] for each in parts] == ['floor', 'tone', 'narrowband']
     assert parts[1]['amplitude_g'] == pytest.approx(3.0 / G * 10 ** 0.15, rel=0.03)
-    finish(walk, raised[0], 'Run 2', seed='mixed', form='Tones beside a power spectral density floor', sheet=['sine', 'narrowband'])
+    finish(walk, raised[0], 'Run 2', seed='mixed', form='Tones beside a power spectral density floor',
+           sheet=['sine', 'narrowband', *([] if classes else [
+               'Class of a tone assumed from its tests', 'taken as a sine: all its tests say so',
+               'suggestion'])])
 
 
 # ---- shock --------------------------------------------------------------------------------------

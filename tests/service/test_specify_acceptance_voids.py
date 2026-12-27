@@ -107,6 +107,7 @@ VOIDS = {
     'pseudo_velocity': 'record channel measured limit bands at_hz',
     'timing_open': 'record channel channels',
     'tones_undecided': 'record bands read suggested',
+    'tones_assumed': 'record bands read assumed',
     'floor_unbalanced': 'record channel measured limit',
     'reference_scaled': 'record measured limit why',
     'extreme_response_over_service': 'record measured limit bands at_hz event read read_from_s',
@@ -373,6 +374,8 @@ STEPS = {
         'test_a_floor_that_does_not_add_up_is_a_finding',
         'test_a_peak_past_the_station_is_a_finding',
         'test_a_scale_needs_its_reason_and_is_a_finding',
+        'test_a_tone_all_tests_agree_on_takes_its_class_as_a_stated_assumption',
+        'test_a_tone_whose_tests_disagree_waits_for_a_person',
     ),
 }
 
