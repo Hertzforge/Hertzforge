@@ -69,7 +69,7 @@ impl RandomMimoLaw for OpenLoop {
         MimoManifestBuilder::new("open-loop pseudo-inverse (example)", "0.1.0")
             .author("Your Name")
             .summary(
-                "The regularized pseudo-inverse drive, H+ G_ref H+^H, from the plant estimate \
+                "The regularized pseudo-inverse drive, H+ G_ref H+^H, from the system estimate \
                  every loop. The worked example of a multiple-output law.",
             )
             .param(ParamSpec {

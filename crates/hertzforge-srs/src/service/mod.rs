@@ -693,7 +693,7 @@ impl SrsShockService {
                 return Ok(());
             }
             self.log.push(EventKind::Note {
-                text: "System ID DISABLED: the drive seed assumes a UNITY plant and \
+                text: "System ID DISABLED: the drive seed assumes a UNITY system and \
                        predictive peak-accel limiting has no FRF to predict through. \
                        The run-time law corrects from the first pulse."
                     .into(),
@@ -816,7 +816,7 @@ impl SrsShockService {
     fn hold_plant(&mut self) {
         if let Err(e) = self.path.pause() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (hold) reported: {e}"),
+                text: format!("station park (hold) reported: {e}"),
             });
         }
     }
@@ -827,7 +827,7 @@ impl SrsShockService {
     fn park_plant(&mut self) {
         if let Err(e) = self.path.stop() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (stop) reported: {e}"),
+                text: format!("station park (stop) reported: {e}"),
             });
         }
     }
@@ -837,7 +837,7 @@ impl SrsShockService {
     fn emergency_park_plant(&mut self) {
         if let Err(e) = self.path.emergency_stop() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (emergency_stop) reported: {e}"),
+                text: format!("station park (emergency_stop) reported: {e}"),
             });
         }
     }
@@ -1011,7 +1011,7 @@ impl SrsShockService {
                 }
                 let Some((_, rec)) = responses.monitors.iter().find(|(n, _)| *n == ch.name) else {
                     return Err(ServiceError::Config(ConfigError::BadConfig(format!(
-                        "limit channel '{}' has no user FRF and no matching plant tap to \
+                        "limit channel '{}' has no user FRF and no matching response channel tap to \
                          measure one from (name a Monitor channel '{}' in the channel table)",
                         ch.name, ch.name
                     ))));

@@ -506,7 +506,7 @@ impl Honesty {
         let path_text = match path {
             DrivePath::HostDac => {
                 "This run is Path B (HostDac): Hertzforge synthesizes the HOST-COMPENSATED composite \
-                 and drives the DAC directly - the hertzforge-hal-sim plant today; \
+                 and drives the DAC directly - the hertzforge-hal-sim simulated structure today; \
                  direct-DAC on real hardware is gated on the cap_cal decode. Host compensation, \
                  at-rate trains, and V/I monitors are available per PathCapabilities."
                     .to_string()

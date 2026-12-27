@@ -34,7 +34,7 @@ pub(crate) fn regularization_params() -> Vec<ParamDecl> {
         ParamDecl {
             key: "regularization",
             label: "Regularization",
-            help: "How the inverse of the plant treats weak directions. Truncated drops \
+            help: "How the inverse of the system treats weak directions. Truncated drops \
                    singular values below the amount times the largest; Tikhonov damps every \
                    one with the amount times the largest as the damping; none inverts every \
                    singular value above the numerical floor.",
@@ -66,7 +66,7 @@ pub(crate) fn weighting_param() -> ParamDecl {
         label: "Error weighting",
         help: "How the least-squares inverse weighs each control's error when there are more \
                controls than drives: equally, or relative to its reference PSD so a quiet \
-               control counts as much as a loud one. No effect on a square plant.",
+               control counts as much as a loud one. No effect on a square system.",
         kind: ParamKindDecl::Choice {
             options: WEIGHTINGS,
             default: "none",
@@ -125,7 +125,7 @@ pub(crate) fn rank_tolerance_param() -> ParamDecl {
     ParamDecl {
         key: "rank_tolerance",
         label: "Rank tolerance",
-        help: "Singular values of the plant above this fraction of the largest count toward \
+        help: "Singular values of the system above this fraction of the largest count toward \
                its rank. The reference factor keeps no more independent sources than the \
                rank.",
         kind: ParamKindDecl::Number {
@@ -143,7 +143,7 @@ pub(crate) fn diag_condition() -> DiagDecl {
         key: "condition",
         label: "Condition number",
         unit: "",
-        help: "Largest over smallest singular value of the plant on each line (weighted when \
+        help: "Largest over smallest singular value of the system on each line (weighted when \
                the law weights). 0 out of band; 1e300 on a singular line.",
         kind: DiagKind::PerLine,
     }
@@ -154,7 +154,7 @@ pub(crate) fn diag_kept() -> DiagDecl {
         key: "kept",
         label: "Singular values kept",
         unit: "",
-        help: "How many singular values of the plant the inverse used on each line.",
+        help: "How many singular values of the system the inverse used on each line.",
         kind: DiagKind::PerLine,
     }
 }

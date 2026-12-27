@@ -812,7 +812,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                 "lower-triangular factor of the reference from the measured error (Smallwood's "
                 'coupling-matrix correction), autospectra first in channel order, each factor '
                 'diagonal and each drive PSD held to a per-loop limit, the sources held to the '
-                "plant's rank. Every drive is positive semi-definite by construction.",
+                "system's rank. Every drive is positive semi-definite by construction.",
      'sha256': None,
      'check': {'status': 'built_in',
                'date': None,
@@ -822,7 +822,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                'message': 'Built in: cleared for hardware.'},
      'params': [{'key': 'regularization',
                  'label': 'Regularization',
-                 'help': 'How the inverse of the plant treats weak directions. Truncated drops '
+                 'help': 'How the inverse of the system treats weak directions. Truncated drops '
                          'singular values below the amount times the largest; Tikhonov damps every '
                          'one with the amount times the largest as the damping; none inverts every '
                          'singular value above the numerical floor.',
@@ -872,7 +872,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                  'default': 6},
                 {'key': 'rank_tolerance',
                  'label': 'Rank tolerance',
-                 'help': 'Singular values of the plant above this fraction of the largest count '
+                 'help': 'Singular values of the system above this fraction of the largest count '
                          'toward its rank. The reference factor keeps no more independent sources '
                          'than the rank.',
                  'kind': 'number',
@@ -886,21 +886,21 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                  'help': "How the least-squares inverse weighs each control's error when there are "
                          'more controls than drives: equally, or relative to its reference PSD so '
                          'a quiet control counts as much as a loud one. No effect on a square '
-                         'plant.',
+                         'system.',
                  'kind': 'choice',
                  'options': ['none', 'reference'],
                  'default': 'none'}],
      'diagnostics': [{'key': 'condition',
                       'label': 'Condition number',
                       'unit': '',
-                      'help': 'Largest over smallest singular value of the plant on each line '
+                      'help': 'Largest over smallest singular value of the system on each line '
                               '(weighted when the law weights). 0 out of band; 1e300 on a singular '
                               'line.',
                       'layout': 'per_line'},
                      {'key': 'kept',
                       'label': 'Singular values kept',
                       'unit': '',
-                      'help': 'How many singular values of the plant the inverse used on each '
+                      'help': 'How many singular values of the system the inverse used on each '
                               'line.',
                       'layout': 'per_line'},
                      {'key': 'correction_db',
@@ -1907,7 +1907,7 @@ LAW_FD_CORRECT = {
     'id': 'fd_correct', 'world': 'shock_classical', 'builtin': True,
     'name': 'frequency-domain correction', 'version': '0.1.0',
     'author': 'Hertzforge contributors',
-    'summary': 'Starts from the inverse of the identified plant applied to the reference pulse, '
+    'summary': 'Starts from the inverse of the identified system applied to the reference pulse, '
                'then after each pulse corrects the drive spectrum by a fraction of the inverse '
                'times the error, on the bins the controller trusts. Each bin\'s growth is '
                'limited per pulse.',
@@ -1918,7 +1918,7 @@ LAW_FD_CORRECT = {
         {'key': 'beta', 'label': 'Correction gain',
          'help': "The fraction of each pulse's error corrected before the next pulse. 1 "
                  'corrects the whole error at once; smaller values settle more gently when the '
-                 'plant estimate is uncertain.',
+                 'system estimate is uncertain.',
          'kind': 'number', 'unit': '', 'min': 0.05, 'max': 1, 'step': 0.05, 'default': 0.5},
         {'key': 'max_db_per_pulse', 'label': 'Largest rise per pulse',
          'help': 'The most any one frequency of the drive may grow from one pulse to the next. '
@@ -1961,7 +1961,7 @@ SHOCK_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'shock-
                 calls=8, ms=1.1, vpk=0.4),
     _shock_case('one mode', 'one mode, 400 Hz, Q 10', 'pass_by', pulses=8, first=2, full=3,
                 full_passed=3, calls=9, ms=1.2, vpk=0.41),
-    _shock_case('station plant', 'two modes, 200 and 550 Hz, Q 2.5', 'pass_by', pulses=8,
+    _shock_case('station structure', 'two modes, 200 and 550 Hz, Q 2.5', 'pass_by', pulses=8,
                 first=2, full=3, full_passed=3, calls=9, ms=1.2, vpk=0.47),
     _shock_case('transport delay', 'one mode, 400 Hz, Q 10, behind 2 ms', 'pass_by', pulses=9,
                 first=3, full=3, full_passed=3, calls=10, ms=1.3, vpk=0.42),
@@ -5460,7 +5460,7 @@ TWR_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'twr-chec
     _twr_case('one mode', 'one mode, 400 Hz, Q 10', 'every_rung', plays=9,
               rungs=[(-12, 3), (-9, 1), (-6, 1), (-3, 1), (0, 1)], full=4.5, lag=4, calls=3,
               ms=2.75, vpk=1.25, clamped=12, peak=3.5, bins=6),
-    _twr_case('station plant', 'two modes, 200 and 550 Hz, Q 2.5', 'every_rung', plays=8,
+    _twr_case('station structure', 'two modes, 200 and 550 Hz, Q 2.5', 'every_rung', plays=8,
               rungs=[(-12, 2), (-9, 1), (-6, 1), (-3, 1), (0, 1)], full=5.25, lag=4, calls=2,
               ms=2.5, vpk=2.5, peak=1.5, bins=4),
     _twr_case('transport delay', 'one mode, 400 Hz, Q 10, behind 2 ms', 'every_rung', plays=9,

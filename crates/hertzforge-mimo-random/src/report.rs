@@ -277,7 +277,7 @@ impl MimoTripKind {
                  ({}); the run stopped.",
                 reason.words()
             ),
-            MimoTripKind::Plant { message } => format!("The plant loop faulted: {message}."),
+            MimoTripKind::Plant { message } => format!("The station loop faulted: {message}."),
         }
     }
 }
