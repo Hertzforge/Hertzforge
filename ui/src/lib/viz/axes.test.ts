@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { along, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
+import { along, keptRange, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
 import { logRange } from './logTicks';
+
+describe('the x range a rebuilt plot opens on', () => {
+	const shown = { min: 1, max: 10 };
+	it("is the data's own while nobody has zoomed, whatever the plot before it showed", () => {
+		// an empty first frame, or an earlier report's figure of the same title
+		expect(keptRange({ shown, zoomedX: false, sameTitle: true, followX: false })).toBeNull();
+	});
+	it('is the one zoomed to by hand, on the same plot only', () => {
+		expect(keptRange({ shown, zoomedX: true, sameTitle: true, followX: false })).toEqual(shown);
+		expect(keptRange({ shown, zoomedX: true, sameTitle: false, followX: false })).toBeNull();
+		expect(keptRange({ shown, zoomedX: true, sameTitle: true, followX: true })).toBeNull();
+		expect(keptRange({ shown: { min: null, max: null }, zoomedX: true, sameTitle: true, followX: false })).toBeNull();
+	});
+});
 
 describe('niceTicks', () => {
 	it('steps by 1, 2 or 5 times a power of ten and writes the decimals the step needs', () => {

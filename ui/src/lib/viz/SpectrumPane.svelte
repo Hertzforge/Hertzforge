@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { namesApart } from './segments';
-	import { niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
+	import { keptRange, niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
 	import LinLog from './LinLog.svelte';
 	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
@@ -228,6 +228,8 @@
 	let structureKey = '';
 	/** The title of the plot last built, whose x range a rebuild of the same plot keeps. */
 	let keptTitle: string | null = null;
+	/** The x range shown is one zoomed to on this pane, which a rebuild keeps. */
+	let zoomedX = false;
 	let yRange: [number, number] | null = null;
 	let resizeObs: ResizeObserver | null = null;
 	let unsubscribeCursor: (() => void) | null = null;
@@ -449,12 +451,11 @@
 	function build() {
 		// the same plot rebuilt for a new series (a fit's synthesis arriving) keeps the x range the
 		// person zoomed to: the view belongs to them
-		const kept = !followX && plot && plot.scales.x.min != null && plot.scales.x.max != null && keptTitle === view.title
-			? { min: plot.scales.x.min, max: plot.scales.x.max }
-			: null;
+		const kept = keptRange({ shown: plot?.scales.x ?? null, zoomedX, sameTitle: keptTitle === view.title, followX });
 		if (keptTitle !== view.title) {
 			// another plot: what was zoomed by hand on the last one is not this one's
 			zoomed = false;
+			zoomedX = false;
 			showsAll = false;
 			yZoom = null;
 		}
@@ -729,6 +730,7 @@
 	function applyZoom(change: ZoomChange) {
 		if (onZoom) return onZoom(change);
 		if (!plot) return;
+		if (change.x !== undefined) zoomedX = change.x !== null;
 		if (change.x) plot.setScale('x', { min: change.x[0], max: change.x[1] });
 		else if (change.x === null) {
 			// View All goes back to the range the plot opened on: a requirement's own band when it names one

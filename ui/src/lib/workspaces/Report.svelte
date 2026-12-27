@@ -319,7 +319,10 @@
 			</div>
 		{:else if r.page}
 			<div class="paper" data-testid="report-paper">
-				<ReportPage page={r.page} editing selected={ed?.selected ?? null} onselect={(at) => r.select(at)} />
+				<!-- each report's figures are its own: none opens on the axes the last one was zoomed to -->
+				{#key r.name}
+					<ReportPage page={r.page} editing selected={ed?.selected ?? null} onselect={(at) => r.select(at)} />
+				{/key}
 			</div>
 		{:else if !r.printing}
 			<div class="placeholder">Generate a report, or pick one in the project.</div>

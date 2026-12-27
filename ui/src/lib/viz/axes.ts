@@ -144,3 +144,14 @@ export function along(a: Point, b: Point, lo: number, hi: number, v: number): Po
 	const t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
 	return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
+
+/**
+ * The x range a plot built again opens on in place of its data's own: the one the person zoomed to
+ * on the same plot, and null when nobody has. A range the data gave is not kept: a run's first
+ * frame is empty, and a report's figure of the same title is another record's.
+ */
+export function keptRange(was: { shown: { min?: number | null; max?: number | null } | null; zoomedX: boolean; sameTitle: boolean; followX: boolean }): { min: number; max: number } | null {
+	const { shown } = was;
+	if (was.followX || !was.zoomedX || !was.sameTitle || shown?.min == null || shown.max == null) return null;
+	return { min: shown.min, max: shown.max };
+}
