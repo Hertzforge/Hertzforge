@@ -15,7 +15,8 @@ person may, and `core.derivation.since_issue` then says what changed since the i
 `Project.check_not_issued` is asked before every change in place, so it is what tells this module
 of one (`core.derivation.edits_watched`). An operation that does not ask is found by what it left:
 where an agent's changed one of those objects, the project is put back as it was and the request
-is refused. What a test series not signed holds is kept the same way (`series_hold`). A person's
+is refused. What a test series not signed holds is kept the same way (`series_hold`), and so is what
+a person's notch or limit rests on (`persons_hold`). A person's
 change of what an issued revision rests on is a line of the journal that says it was a person's.
 
 Whoever asked, and whatever refused it, a request that is refused changes nothing: every request
@@ -30,7 +31,7 @@ from hertzforge.core.data import TimeHistory
 from hertzforge.core.derivation import DerivationRecord, being_replayed, edits_watched, resting
 from hertzforge.core.environment import Environment, content_hash
 
-from . import acting, levels_lowered, report_hold, series_hold, signatures
+from . import acting, levels_lowered, persons_hold, report_hold, series_hold, signatures
 from .descriptors import Resolved
 from .protocol import core_refusals, refused
 
@@ -135,6 +136,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
         was = {name: content_hash(project[name]) for name in governed}
     held, signed = series_hold.before(project), signatures.standing(project)
     policies, reports = series_hold.policies(project), report_hold.before(project)
+    persons_own = persons_hold.before(project)
     try:
         with edits_watched(watch):
             out = call(project, *args)
@@ -147,6 +149,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
         series_hold.kept(held, project)
         series_hold.policies_kept(policies, project)
         report_hold.kept(reports, project)
+        persons_hold.kept(persons_own, project)
         gone = signatures.ask(signed, project)
         _record_by_hand(project, title, params, before, stood, put_back.objects_then)
         if agent is None:

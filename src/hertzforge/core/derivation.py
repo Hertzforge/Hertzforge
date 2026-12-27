@@ -1863,6 +1863,8 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     # a model whose check is out of date can be accepted; one that was refreshed cannot
     'model_changed': 'The model it was tailored to was replaced by a later one.',
     'revision_since': '',
+    # a notch or a limit of a person's that what is to be issued does not hold (`persons_notches`)
+    'person_set_undone': '',
     'record_changed': 'The record is not what was issued.',
     'input_blocked': 'It is open in the derivation this one reads, and is settled there.',
     'product_missing': '', 'no_test_time': '', 'no_floor': '', 'no_shock_count': '',
@@ -3031,7 +3033,7 @@ def findings_since_issue(objects: Mapping[str, Any], record: DerivationRecord
     found = [each.finding for each in open_findings(
         _Stand(objects, record, stand), stand, life, event,
         record.aliases.get(record.specification['name'], record.specification['name']))
-        if each.kind not in ('agent_chose', 'revision_since')]
+        if each.kind not in ('agent_chose', 'revision_since', 'person_set_undone')]
     return {'new': [each for each in found if not any(accepts(held, each, ()) for held in then)],
             'gone': [held['finding'] for held in then
                      if not any(accepts(held, each, ()) for each in found)]}
@@ -4424,6 +4426,10 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     # end of the Screen and Reduce findings
     out += _stale_steps(objects, record, rests)
     out += _model_since(steps, objects, specification)
+    if event is not None and specification is not None:
+        from .persons_notches import undone  # it reads this module
+
+        out += undone(objects, record, specification)
     if record.supersedes is not None and environment is not None:
         entry = next((each for each in environment.specifications
                       if any(revision['record_sha256'] == record.supersedes['sha256']

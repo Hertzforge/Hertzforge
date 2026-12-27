@@ -44,6 +44,7 @@ from . import test_specify_shock_words as words
 from . import test_specify_sine as sine_tests
 from . import test_specify_tone_phase as phases
 from . import test_specify_tones as tone_tests
+from .specify_clients import Client
 from .specify_states import RECORD, done, flat, life_of, state
 from .test_environment_ops import run
 from .test_specify_revisions_apart import derived
@@ -139,6 +140,7 @@ VOIDS = {
     'order_not_documents': 'record document_order margin order',
     'terms_not_applied': 'record channel channels by uncertainty_db weight',
     'agent_raised': 'record measured bands steps',
+    'levels_not_compared': 'record made why steps',
     'sine_notched': 'record channel channels notches why',
     'sweeps_not_stated': 'record',
     'sine_tolerance_not_stated': 'record not_stated',
@@ -305,6 +307,9 @@ STEPS = {
         'test_records_of_fewer_units_than_records_need_a_look[project.derive_limit_rebuild-rule0]',
         'test_six_sensors_cannot_check_themselves',
         'test_the_condition_of_the_fit_is_always_recorded_and_found_where_it_is_large',
+    ),
+    'test_specify_levels_compared': (
+        'test_what_cannot_be_compared_is_said_and_goes_through',
     ),
     'test_specify_mission': (
         'test_a_level_at_rest_is_asked_for_where_the_record_does_not_show_it[project.life_damage]',
@@ -817,6 +822,18 @@ def _a_revision_since():
         yield project, 'Record 2'
 
 
+def _a_notch_undone():
+    """A person's notch gone round by a sweep of the profile before it, and then by a louder one."""
+    project = sine_tests.service()
+    profile, _ = sine_tests.to_profile(project)
+    louder = Client(project).do('margin_sine', source=profile, margin_db=3.0, **RECORD).added[0]
+    done(project, 'notch_sine', source=profile, how='hand', center_hz=100.0, width_hz=20.0,
+         depth_db=6.0, why='Agreed', **RECORD)
+    for source in (profile, louder):
+        done(project, 'sweep_sine', source=source, rate='2 oct/min', **RECORD)
+        yield project
+
+
 def _a_product_gone():
     project = _chain()
     _made(project, 'project.add_margin', ['Profile'], 'With Margin', 'margin_duration')
@@ -854,7 +871,8 @@ CHANGES = {
     'input_changed': _a_source_changed, 'link_changed': _a_link_changed,
     'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
     'input_taken_out': _an_input_taken_out, 'terms_unspent': _terms_no_step_applied,
-    'revision_since': _a_revision_since, 'product_missing': _a_product_gone,
+    'revision_since': _a_revision_since, 'person_set_undone': _a_notch_undone,
+    'product_missing': _a_product_gone,
     'no_test_time': _not_stated('random', lambda: Specification(
         [10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
         ordinate_dim='acceleration**2/frequency')),

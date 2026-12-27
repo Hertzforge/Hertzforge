@@ -677,6 +677,7 @@ the difference takes away at a point can be more than the margin adds.
 | Level over the caps, Extreme response over service | More test time, or a person accepts the excess with a reason |
 | Margin below zero | It blocks, and every operation that adds a margin refuses until a person accepts it for this margin on these values |
 | Levels a person lowered, raised by an agent | It blocks until a person accepts it. It says where, by how much at most, and over which step of the person's |
+| Levels not compared with those before | The step stands, but its levels could not be put beside those it read, as where every tone has another name. It blocks until a person accepts it where an agent did the step and a person had lowered levels there; it is a look where a person did the step |
 | Margins from more than one preset | A person accepts it, or the step is done again |
 | Margin and floor in the other order | Apply the two in the order the margin's document has, which the finding names |
 | Less damage than asked for | Carry the spectrum past its band, read closer natural frequencies, or keep it |
@@ -1708,7 +1709,7 @@ notches, the bands of coherence and phase, and how far a level may move. None is
 published source.
 
 - An agent tailors only a specification that a test series a person signed holds, in whatever project it is, and only
-  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set.
+  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set, in the specification or in a copy.
 - A policy whose signature does not stand, such as one signed under an earlier format, holds nothing. An agent's
   tailoring under it is refused, at every level. A person's is allowed: nothing is judged by the policy, and each step
   says that it was tailored with no standing policy.
@@ -1735,6 +1736,7 @@ published source.
 | Tailored outside the policy | Do the step again inside the policy, or a person accepts it. It blocks |
 | Over a station limit | Another station, or a lower level. A look |
 | Response over its limit | A look. No notch is made away from a resonance |
+| A person's notch, or a person's limit, is not in or not held by the specification | Issue what holds it, or make the specification again from that. It blocks after an agent's act, until a person accepts it; it is a look where a person did it |
 
 ### Imports
 

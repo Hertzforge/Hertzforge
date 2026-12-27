@@ -101,8 +101,13 @@ At every level these are a person's alone:
 - sign a tailoring policy or a test series, and bring in a series that is signed;
 - give the check ledger of an article model;
 - start a screen or a shock limit afresh, which drops what a person stated and decided;
-- tailor outside a signed policy, or a specification that no signed test series holds, or undo a notch or a limit a
-  person set;
+- tailor outside a signed policy, or a specification that no signed test series holds;
+- undo a notch or a limit a person set: raise a level inside the notch, or take a gauge over the limit, in the
+  specification, in what is made from it or in a copy of it, whatever its channels are called. While the article
+  model the limit was set with is not in the project as it was, or gives no response to compare, the limit cannot be
+  checked, and raising any level is refused;
+- remove, replace or rename a specification that holds a person's notch or limit, or the article model the limit is
+  checked with. An agent may remove and rename its own copies and results;
 - tailor under a policy whose signature does not stand;
 - change a specification by tailoring, or attach a measured model, for an event of a test series whose first signature
   does not stand;
@@ -147,6 +152,13 @@ name and what is new in it.
 - Levels a person lowered by a step of their own, with no notch or limit, an agent may raise. The step
   leaves a finding that says where, by how much at most and over which step of the person's. Only a
   person accepts it, and nothing is ready to issue while it is open.
+- A person's notch or limit belongs to the derivation, and not to the object it was made in. What is about to be
+  issued is compared with each one set in the derivation, in a revision it revises or in another derivation of
+  the same event. One it does not hold is a finding (`person_set_undone`) that names the notch or the limit, the step
+  that set it and by how much it is passed, or why it cannot be checked. It is found however it came about:
+  levels typed again, a margin or a sweep of the profile before the notch, a step recorded by hand. After an agent's
+  act it blocks the issue until a person accepts it. Where the steps show that a person did it, it is a look. The
+  report lists it with who accepted it.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
   accept the chronology, write a finding's fact, approval or status, and name who authorizes the
   report. In a report that draws on a derivation each of these is a person's. The report and the
