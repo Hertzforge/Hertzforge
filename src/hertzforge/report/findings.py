@@ -183,10 +183,10 @@ def _words(report: Any) -> str:
 
 
 def _signed(entry: dict[str, Any], was: Mapping[str, Any], by: Any) -> dict[str, Any]:
-    """`entry` with `by` recorded as who wrote each of `core.SIGNED` that
+    """`entry` with `by` recorded as who wrote each of `core.WRITTEN` that
     changed from what it `was`. With no `by`, nobody is recorded."""
     done = [] if by is None else [
-        acts.act(key, by, entry[key]) for key in core.SIGNED
+        acts.act(key, by, entry[key]) for key in core.WRITTEN
         if entry[key] and entry[key] != was.get(key, '')]
     return {**entry, 'acts': [*entry.get('acts', ()), *done]}
 
@@ -335,11 +335,14 @@ def accept(report: Any, number: str, text: str | None = None, by: Any = None) ->
         raise ValueError(f'{number}: a blank fact is not accepted; discard '
                          'the draft instead')
     entry = {**entry, 'fact': fact, 'draft': None}
-    if by is not None:
-        entry['acts'] = [*entry.get('acts', ()), acts.act('accepted', by, fact)]
+    done = [('accepted', fact)]
     for key in ('run', 'channel', 'band'):
         if not entry[key] and draft[key]:
             entry[key] = draft[key]
+            done.append((key, draft[key]))
+    if by is not None:
+        entry['acts'] = [*entry.get('acts', ()), *(acts.act(what, by, words)
+                                                   for what, words in done)]
     _store(report, [core.clean(entry) if other['number'] == number else other
                     for other in register(report)])
 

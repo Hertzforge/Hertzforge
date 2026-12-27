@@ -253,3 +253,238 @@ def test_nor_what_a_person_wrote_of_a_finding_or_named(given):
     assert register(p) == held
     assert helper.op('report_finding', **asked, cause='Loose').ok
     assert Client(p).op('report_finding', **asked, **given).ok
+
+
+def removed(p, agent):
+    return Client(p, agent).ask('project.remove', names=['Report'])
+
+
+def only_named(p):
+    run(p, 'project.report_identity', source='Report', authorized='A. Person')
+
+
+def only_edited(p):
+    assert Client(p).ask('report.operate', name='Report', op='text', at=0, value='Mine').ok
+
+
+def written_by_nobody(p):
+    p.report_finding('Report', kind='deviation', fact='It moved')
+
+
+@pytest.mark.parametrize('did', [only_named, only_edited, written_by_nobody])
+def test_an_agent_does_not_delete_a_report_that_holds_what_a_person_did(did):
+    p = service()
+    report(p, draws('Drop A'))
+    did(p)
+    held = register(p)
+    answer = removed(p, 'helper')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(p) == held
+    assert removed(p, None).ok and 'Report' not in p
+
+
+def test_an_agent_deletes_a_report_of_its_own():
+    p = service()
+    report(p, draws('Drop A'))
+    helper = Client(p, 'helper')
+    assert helper.op('report_finding', report='Report', kind='deviation', fact='It moved').ok
+    assert helper.op('report_identity', source='Report', authorized='B. Person').ok
+    assert helper.ask('report.operate', name='Report', op='text', at=0, value='Mine').ok
+    assert removed(p, 'helper').ok and 'Report' not in p
+
+
+def test_an_entry_recorded_as_nobodys_is_held_as_a_persons():
+    p = service()
+    report(p, draws('Drop A'))
+    p.report_features('Report', enable=('test_requirement', 'report_identity', 'flash_report'))
+    p.report_finding('Report', kind='deviation', fact='It moved', status='open')
+    p.report_identity('Report', authorized=['A. Person'])
+    p.report_flash('Report', opinions=[('EF', 'sound')])
+    p.accept_chronology('Report', 'Two drops.')
+    held, helper = register(p), Client(p, 'helper')
+    for op, given in (('report_finding', {'number': 'D-2', 'fact': 'It did not'}),
+                      ('report_finding', {'number': 'D-2', 'status': 'closed'}),
+                      ('report_finding', {'number': 'D-2', 'remove': True}),
+                      ('report_flash', {'opinions': 'EF: unsound'}),
+                      ('accept_chronology', {'text': 'Three drops.'})):
+        answer = helper.op(op, report='Report', **given)
+        assert not answer.ok and answer.error['reason'] == 'person_only', (op, given, answer.said)
+        assert 'who wrote it is not recorded' in answer.said
+    answer = helper.op('report_identity', source='Report', authorized='B. Person')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert register(p) == held
+    assert helper.op('report_finding', report='Report', number='D-2', cause='Loose').ok
+    assert Client(p).op('report_finding', report='Report', number='D-2', fact='It did not').ok
+
+
+#: what the panel sends: every feature, each on or off
+def features(p, agent, *off):
+    from hertzforge.report.features import FEATURES, enabled
+
+    on = set(enabled(p['Report'])) - set(off)
+    return Client(p, agent).op('report_features', source='Report',
+                               **{key: key in on for key in FEATURES})
+
+
+def page(p):
+    from hertzforge import SI
+    from hertzforge.report import _report_payload
+
+    return ' '.join(str(block.get('html', '')) for block in
+                    _report_payload(p['Report'], p, SI)['blocks'])
+
+
+def with_sections(p):
+    """A flash report that draws on a derivation, a person's entries under each of its features."""
+    entered(p, draws('Drop A'))
+    p.report_features('Report', enable=('test_requirement', 'report_identity', 'flash_report'))
+    assert said_in_flash(p, None, condition='No damage').ok
+
+
+OFF = {'flash_report': 'condition on release', 'findings': 'D-2, its fact',
+       'report_identity': 'A. Person, named', 'skeleton_sections': 'D-2, its fact'}
+
+
+@pytest.mark.parametrize('feature', OFF)
+def test_an_agent_does_not_turn_off_a_section_a_person_entered_something_in(derived, feature):
+    from hertzforge.report.features import FEATURES
+
+    with_sections(derived)
+    held = register(derived)
+    answer = features(derived, 'helper', feature)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    # what needs it goes with it, and the refusal names each
+    assert FEATURES['findings' if feature == 'skeleton_sections' else feature].title in answer.said
+    assert OFF[feature].lower() in answer.said.lower() and 'Tell the person: ' in answer.said
+    assert register(derived) == held
+    assert features(derived, None, feature).ok
+    answer = Client(derived, 'helper').op('report_features', source='Report', preset='default')
+    assert feature != 'flash_report' or not answer.ok
+
+
+def test_an_agent_turns_off_an_empty_section_and_one_of_its_own(derived):
+    p = derived
+    p.add('Report', Report('Report', [draws('Drop A')]))
+    p.report_features('Report', enable=('skeleton_sections', 'findings', 'report_identity'))
+    assert features(p, 'helper', 'report_identity').ok
+    p.report_features('Report', enable=('report_identity',))
+    assert Client(p, 'helper').op('report_finding', report='Report', kind='deviation',
+                                  cause='Loose').ok
+    assert features(p, 'helper', 'findings').ok
+    # one a person has entered in is told from it
+    p.report_features('Report', enable=('findings',))
+    assert Client(p).op('report_finding', report='Report', number='D-1', effect='None').ok
+    assert not features(p, 'helper', 'findings').ok
+
+
+def test_the_page_says_a_section_a_person_turned_off(derived):
+    entered(derived, draws('Drop A'))
+    said = 'Findings register turned off at the station, not named'
+    assert features(derived, None, 'run_sections').ok and 'turned off' not in page(derived)
+    assert features(derived, None, 'findings').ok
+    check = Client(derived).op('report_check', report='Report')
+    assert said in page(derived) and said in check.said
+    derived.report_features('Report', enable=('findings',))
+    assert said not in page(derived)
+
+
+def test_a_report_with_a_persons_entries_is_not_made_again_without_them(derived):
+    entered(derived, draws('Drop A'))
+    held = register(derived)
+    helper = Client(derived, 'helper')
+    answer = removed(derived, 'helper')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    again = helper.ask('report.generate', template='specify', name='Report')
+    assert derived['Report'].identity == held['_identity'], again.said
+    assert derived['Report'].blocks == held['blocks']
+
+
+SAID = 'Authorized by: A. Person. D-1 is closed and approved.'
+MARK = 'Written by an agent, helper'
+
+
+def writes(p, agent, at=0, value=SAID, **given):
+    return Client(p, agent).ask('report.operate', name='Report', at=at, value=value,
+                                **{'op': 'text', **given})
+
+
+@pytest.mark.parametrize('skeleton', [True, False])
+def test_the_page_marks_what_an_agent_wrote(derived, skeleton):
+    p = derived
+    report(p, draws('Drop A'))
+    if not skeleton:
+        p.report_features('Report', preset='default')
+    assert MARK not in page(p)
+    assert writes(p, 'helper').ok
+    assert SAID in page(p) and page(p).count(MARK) == 1
+    # with the block, wherever it goes, and not with its number
+    assert Client(p, 'helper').ask('report.operate', name='Report', op='move', **{
+        'from': 0, 'to': 2}).ok
+    assert page(p).count(MARK) == 1
+    assert writes(p, 'helper', op='field', field='caption', value='Approved').ok
+    assert page(p).count('Caption written by an agent, helper') == 1
+    # a person who writes the same words makes them theirs; an agent who does, does not
+    assert writes(p, None, at=1).ok and MARK not in page(p)
+    assert writes(p, 'helper', at=1).ok and MARK not in page(p)
+
+
+def test_a_section_an_agent_wrote_is_marked_and_no_approval(derived):
+    from hertzforge.report.identity import FIELDS, identify, issue_ready
+    from hertzforge.report.persons import unsettled
+
+    p = derived
+    entered(p, draws('Drop A'))
+    p.report_features('Report', enable=('report_identity',), disable=('findings',))
+    at = next(k for k, block in enumerate(p['Report'].blocks)
+              if block.get('section') == 'deviations')
+    waits = '9. Deviations, Anomalies and Nonconformances: written by an agent, helper'
+    assert writes(p, 'helper', at=at).ok
+    assert MARK in page(p) and any(waits in line for line in unsettled(p['Report'], p))
+    # only that there were none is no approval
+    assert writes(p, 'helper', at=at, value='No deviations.').ok
+    assert not unsettled(p['Report'], p)
+    assert writes(p, 'helper', at=at).ok
+    identify(p['Report'], **{field.key: ['A. Person'] if field.key == 'authorized' else 'x'
+                             for field in FIELDS})
+    with pytest.raises(ValueError, match='written by an agent, helper'):
+        issue_ready(p['Report'], p)
+    assert writes(p, None, at=at).ok and not unsettled(p['Report'], p)
+
+
+def test_an_issued_page_keeps_the_marks_it_was_issued_with(derived):
+    from hertzforge.report.identity import mark_issued
+
+    p = derived
+    report(p, draws('Drop A'))
+    assert writes(p, 'helper').ok
+    mark_issued(p['Report'], 'issued', p)
+    del p['Record']
+    assert MARK in page(p)
+    q = service()
+    report(q, draws('Drop A'))
+    assert writes(q, 'helper').ok
+    mark_issued(q['Report'], 'issued', q)
+    shaped(q)
+    assert MARK not in page(q)
+
+
+@pytest.mark.parametrize('part', [{'cause': 'Loose bolt'}, {'effect': 'None'}, {'run': '7'},
+                                  {'low': 20.0, 'high': 40.0}])
+def test_an_agent_writes_a_part_nobody_has_and_changes_its_own(derived, part):
+    p = derived
+    entered(p, draws('Drop A'))
+    asked = {'report': 'Report', 'number': 'D-2'}
+    other = {key: 'Other' if isinstance(value, str) else value + 1 for key, value in part.items()}
+    helper = Client(p, 'helper')
+    assert helper.op('report_finding', **asked, **part).ok
+    assert helper.op('report_finding', **asked, **other).ok
+    assert Client(p).op('report_finding', **asked, **part).ok
+    held = register(p)
+    answer = helper.op('report_finding', **asked, **other)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert register(p) == held
+    # sent again as it stands, it stays the person's
+    assert helper.op('report_finding', **asked, **part).ok
+    label = 'Band' if 'low' in part else next(iter(part)).capitalize()
+    check = Client(p).op('report_check', report='Report')
+    assert f'{label} written at the station, not named' in check.said

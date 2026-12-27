@@ -260,6 +260,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         from .plot_conventions import figure_kind
     #: (built block, its figure kind) for the plot conventions
     kinded: list[tuple[dict[str, Any], str | None]] = []
+    from .identity import turned_off
+    from .persons import an_agents, marks
+
+    #: whether the page says which words an agent wrote
+    marked = marks(report, objects)
     figures = tables = 0
     if 'check_blocks' in active:
         from . import check_blocks
@@ -309,9 +314,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             # a skeleton section's own words: drawn only while the
             # feature is on, as the head of their section
             if skeleton:
+                worded = _build_block(block, objects, us, object_groups)
+                if worded is not None and marked:
+                    worded['written'] = an_agents(block, 'text')
                 held.setdefault(str(block['section']), []).append(
-                    (index, block, _build_block(block, objects, us,
-                                                object_groups)))
+                    (index, block, worded))
             continue
         if block.get('kind') == 'prediction':
             # responses against prediction: drawn only while the
@@ -359,6 +366,9 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         # one. They share the block's index, so the editor edits the
         # block whichever of its figures was clicked.
         drawn = built if isinstance(built, list) else [built]
+        if marked and (by_agent := an_agents(block, 'text' if block.get('kind') == 'text'
+                                             else 'caption')):
+            drawn[-1]['written'] = by_agent
         for built in drawn:
             if built['kind'] in _FIGURE_KINDS:
                 figures += 1
@@ -476,10 +486,12 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             tight = built.pop('tight', False)
             exact, entry = built.pop('exact', False), built.pop('entry', 0)
             heads, sign = built.pop('heads', False), built.pop('sign', False)
-            bare = not built['text']
+            bare, by_agent = not built['text'], built.pop('written', '')
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
                 tables=skeleton or tables, beside=one_page.BESIDE if tight else '', exact=exact)
+            if by_agent:
+                built['html'] += _written_by(by_agent)
             if tight:
                 size = one_page.CLOSE if tight == 'close' else one_page.TIGHT
                 built['html'] = (f'<div class="tight" style="white-space: normal; zoom: {size}">'
@@ -498,6 +510,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             if entry:
                 parts.append((entry, built['html']))
                 built['html'] = f'<div id="{contents.part(len(parts))}">{built["html"]}</div>'
+    for at in reversed(range(len(payload['blocks']))):
+        # a figure's caption an agent wrote: said after it, since a reference is by the caption
+        if by_agent := payload['blocks'][at].pop('written', ''):
+            payload['blocks'].insert(at + 1, {'kind': 'text', 'html': _written_by(
+                f'caption {by_agent}')})
     contents.fill(payload['blocks'], parts)
     if checks:
         check_blocks.finish(payload['blocks'])
@@ -550,6 +567,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             at = next(k for k, block in enumerate(payload['blocks']) if block is first)
             payload['blocks'][at + 1:at + 1] = [
                 unrecorded_block(said) for said in (not_recorded(report), named) if said]
+    if marked and (off := turned_off(report)):
+        at = next((k + 1 for k, block in enumerate(payload['blocks'])
+                   if identity and block is first), 0)
+        payload['blocks'][at:at] = [{'kind': 'text', 'html': _written_by(line)} for line in off]
     if registered is not None:
         from .findings import draw as draw_findings
 
@@ -557,6 +578,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
 
         draw_findings(registered, payload['blocks'])
     return payload
+
+
+def _written_by(words: str) -> str:
+    """Who did it, as the page says it of a block's words or a section."""
+    return f'<p class="finding-none">{html_escape.escape(words[0].upper() + words[1:])}.</p>'
 
 
 def _page_html(payload, features=(), extra_css='') -> str:

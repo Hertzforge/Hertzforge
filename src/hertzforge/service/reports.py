@@ -460,7 +460,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         from hertzforge.report.standing import marked
         from hertzforge.report.viewer import viewer_html
 
-        before = mark_issued(report, status)
+        before = mark_issued(report, status, project)
         try:
             page = viewer_html(report, project, units, object_groups=project.object_groups,
                                theme='light')
@@ -470,7 +470,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         shown = marked(report, project)
         if shown is not report:
             # the record is of the report as it is; what is handed on says how it stands
-            before = mark_issued(shown, status)
+            before = mark_issued(shown, status, project)
             try:
                 page = viewer_html(shown, project, units, object_groups=project.object_groups,
                                    theme='light')
@@ -498,6 +498,6 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         beside = points_file.files(report, project, path)
         written = points_file.write(beside)
     status, page = _PENDING.pop(id(report))
-    mark_issued(report, status)
+    mark_issued(report, status, project)
     return {'entry': record_issue(report, page, pdf, os.path.basename(path)),
             **({'files': written} if written else {})}

@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from hertzforge.report.identity import record_edit
+from hertzforge.report.persons import wrote
 
 from . import acting
 from .protocol import bad_request, refused
@@ -246,6 +247,9 @@ def record(project: Any, name: str, params: Mapping[str, Any], selected: int | N
     """Keep who made the edit with the report, and say it in the journal. No verb of the
     project makes these edits, so the line is a comment; typing on in one place is one line."""
     done = _done(params, selected)
+    text = params['op'] if params['op'] == 'text' else params.get('field')
+    if text in ('text', 'caption'):
+        wrote(project[name].blocks[params['at']], text, acting.who())
     start = f'# {done} in {name!r}, not replayable: '
     line = start + record_edit(project[name], done, params.get('value'), acting.who())
     if project.journal and project.journal[-1].rpartition(', ')[0] == line.rpartition(', ')[0]:
