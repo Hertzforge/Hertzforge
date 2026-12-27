@@ -264,8 +264,8 @@ async fn a_failed_gate_holds_until_the_operator_overrides_in_words() {
     let s = c.ok("mimo_random.override", json!({"ack": words})).await;
     assert_eq!(s["state"], "running");
     assert_eq!(s["override"]["text"], words);
-    assert!(
-        s["override"]["by"].as_str().unwrap().starts_with("Shell"),
+    assert_eq!(
+        s["override"]["by"], "A. Operator at Shell (controller)",
         "{s}"
     );
     let a = c.ok("mimo_random.abort", json!({})).await;

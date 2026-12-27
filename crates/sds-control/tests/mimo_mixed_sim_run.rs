@@ -167,7 +167,7 @@ async fn mimo_mixed_runs_by_hand_through_the_wire_to_a_complete_folder() {
             ("action", "resume"),
             ("action", "part"),
         ],
-        "Shell (controller)",
+        "A. Operator at Shell (controller)",
     );
 }
 
@@ -192,6 +192,18 @@ async fn mimo_mixed_runs_its_schedule_to_completion_at_full_level() {
     .await;
     let end = mmix::state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    // The parts keep what they read at full level, not the ramp's last frames.
+    for id in ["t1", "t2"] {
+        let p = part(&end, id);
+        assert_eq!(p["on"], false, "{p}");
+        for x in p["controls"].as_array().unwrap() {
+            let (target, got) = (
+                x["target"].as_f64().unwrap(),
+                x["measured"].as_f64().unwrap(),
+            );
+            assert!(got > 0.5 * target && got < 2.0 * target, "{id}: {x}");
+        }
+    }
     let run = mmix::complete(&mmix::folder(&end)).await;
     assert_eq!(run["complete"], true);
 }
@@ -246,7 +258,7 @@ async fn mimo_mixed_switched_to_manual_reaches_full_level_by_hand_and_completes(
     assert_sent_by(
         &record_log(&end).await,
         &[("action", "mode"), ("action", "level")],
-        "Shell (controller)",
+        "A. Operator at Shell (controller)",
     );
 }
 

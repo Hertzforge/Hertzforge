@@ -65,6 +65,7 @@
 //! [`hertzforge_shock_common::PathCapabilities`] - never re-derived here.
 
 pub mod closed;
+mod coherent;
 pub mod config;
 pub mod pacer;
 pub mod plant;
@@ -208,6 +209,9 @@ struct MeasuredFrf {
     h: Vec<(f64, f64)>,
     coherence: Vec<f64>,
     band_coherence: f64,
+    /// `mag` as the seed and its floor read it: a line the burst left without drive or
+    /// coherence is read from the coherent lines beside it (`coherent`).
+    seed_mag: Vec<f64>,
 }
 
 /// The SRS-shock run service. Owns the fire path, the synthesis component
@@ -985,7 +989,11 @@ impl SrsShockService {
             // The gain the core believes: the identification error a law
             // check asks for.
             let s = closed::db_scale(self.identification_scale_db);
-            for m in control_frf.mag.iter_mut() {
+            for m in control_frf
+                .mag
+                .iter_mut()
+                .chain(control_frf.seed_mag.iter_mut())
+            {
                 *m *= s;
             }
             for (re, im) in control_frf.h.iter_mut() {
@@ -1155,7 +1163,9 @@ impl SrsShockService {
     fn estimate_frf(&self, drive: &[f64], response: &[f64], nfft: usize) -> MeasuredFrf {
         let (h, coh) =
             hertzforge_dsp::frf::h_estimate_hv_with_coherence(drive, response, self.fs_hz, nfft);
-        self.measured_frf(h, coh, nfft)
+        // The drive's power by the estimate's own blocks, for which lines it left out.
+        let (_, gxx) = hertzforge_dsp::spectrum::psd_welch(drive, self.fs_hz, nfft, 0.5);
+        self.measured_frf(h, coh, &gxx, nfft)
     }
 
     /// [`Self::estimate_frf`] for a pulse repeated every `period` samples: Hv and the
@@ -1214,12 +1224,18 @@ impl SrsShockService {
             }
             coh[k] = (cross * cross / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
         }
-        self.measured_frf(h, coh, nfft)
+        self.measured_frf(h, coh, &gxx, nfft)
     }
 
     /// An estimate on a block's lines as the run keeps it: with its magnitude and its
     /// mean coherence over the run's band.
-    fn measured_frf(&self, h: Vec<(f64, f64)>, coh: Vec<f64>, nfft: usize) -> MeasuredFrf {
+    fn measured_frf(
+        &self,
+        h: Vec<(f64, f64)>,
+        coh: Vec<f64>,
+        gxx: &[f64],
+        nfft: usize,
+    ) -> MeasuredFrf {
         let bin_hz = self.fs_hz / nfft as f64;
         let freqs: Vec<f64> = (0..h.len()).map(|k| k as f64 * bin_hz).collect();
         let mag: Vec<f64> = h
@@ -1233,8 +1249,11 @@ impl SrsShockService {
                 n += 1;
             }
         }
+        let band = (self.cfg.f_lo_hz, self.cfg.f_hi_hz);
+        let seed_mag = coherent::gain_from_coherent_lines(&freqs, &mag, &coh, gxx, band);
         MeasuredFrf {
             freqs_hz: freqs,
+            seed_mag,
             mag,
             h,
             coherence: coh,

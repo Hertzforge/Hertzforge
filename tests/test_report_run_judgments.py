@@ -200,8 +200,8 @@ def test_a_run_report_made_before_says_what_it_said(tmp_path, monkeypatch):
     """An issued report is written again only while its page hashes as it did. `reports_of_runs.json`
     holds the blocks each template made at commit 777b154b9 of each golden run, with that page's
     hash: a better reading of a run is another name or a flag of a block made since. The hash is
-    made again, by what is done here, when `identity.content_hash` is of something else; the blocks
-    never are."""
+    made again, by what is done here, when `identity.content_hash` is of something else or the
+    golden run itself says something else; the blocks never are."""
     from hertzforge.core.report import Report
     from hertzforge.report.identity import content_hash
 

@@ -15,7 +15,7 @@ import numpy as np
 from hertzforge.core.ranges import low_to_high
 from hertzforge.units import signed
 
-from . import display_units
+from . import acting, display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .marked_sources import REMOVED as REMOVE_TITLE
@@ -23,7 +23,7 @@ from .marked_sources import WINDOW as WINDOW_TITLE
 from .marked_sources import marking
 from .ops_project import picks_param
 from .parsing import parse_numbers, parse_optional_picks
-from .protocol import core_refusals, refused
+from .protocol import core_refusals, of_param, refused
 from .waterfalls import unit_text
 
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
@@ -1098,11 +1098,30 @@ def _editable(history: Any) -> tuple[tuple, float]:
     return tuple(history.shocks or ()), rate
 
 
+def _as_marked(project: Any, name: str, params: Any, count: int) -> tuple[Any, bool]:
+    """The params with each time nobody sent as the form shows it: of the first shock as it stands,
+    or of the start of a record with none marked (`action_table._shock_fill`). And whether whoever
+    asked said which shock. What the form filled in is not sent by anybody
+    (`acting.preselected`)."""
+    from .action_table import _shock_fill
+
+    sent = getattr(params, 'given', frozenset(params)) - acting.preselected()
+    unsent = [key for key in ('start', 'stop') if key not in sent]
+    if unsent and count and params['shock'] != 1:
+        raise refused(f'state the start and the stop of shock {params["shock"]}: the times shown '
+                      'are those of shock 1', detail=of_param(unsent[0]))
+    opens = _shock_fill(project, name)
+    values = {**params, **{key: float(opens[key]) for key in unsent if key in opens}}
+    return values, 'shock' in sent
+
+
 def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.set_shock`: one shock window typed by its start and stop
     on the record's clock; a
     number one past the last adds a window. The window is held inside
-    the gap its neighbors leave (`core.shocks.held_apart`)."""
+    the gap its neighbors leave (`core.shocks.held_apart`). A time nobody sent
+    is the one the form shows, and a shock nobody named is not moved off
+    what it marks (`_as_marked`)."""
     from hertzforge.core.shocks import Shock, held_apart
 
     name = params['history']
@@ -1115,6 +1134,7 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; the next '
                       f'is shock {len(shocks) + 1}')
     origin = float(history.abscissa[0])
+    params, chosen = _as_marked(project, name, params, len(shocks))
     with core_refusals():
         moved = Shock(params['start'] - origin, params['stop'] - params['start'])
     length = int(np.asarray(history.ordinate).shape[-1]) / rate
@@ -1125,6 +1145,12 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     if number <= len(shocks):
         was = shocks[number - 1]
         if min(was.stop, moved.stop) <= max(was.start, moved.start):
+            if not chosen:
+                raise refused(f'Shock {number} is marked at {origin + was.start:.4g} to '
+                              f'{origin + was.stop:.4g} s, and this would move it off what it '
+                              f'marks. To mark another, give it number {len(shocks) + 1}. To move '
+                              f'shock {number} there, type {number} as its number',
+                              detail=of_param('shock'))
             left = (f'Shock {number} was marked at {origin + was.start:.4g} to '
                     f'{origin + was.stop:.4g} s, and nothing is marked there now. To mark another, '
                     f'undo this and give it number {len(shocks) + 1}')

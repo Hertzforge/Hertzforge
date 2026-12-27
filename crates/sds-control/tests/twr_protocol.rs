@@ -375,6 +375,22 @@ async fn an_empty_correction_band_is_refused_and_a_clip_over_the_ceiling_warned_
         .find(|i| i["reason"] == "error_floor_over_gate")
         .unwrap_or_else(|| panic!("{r}"));
     assert_eq!(floor["field"], "correction.band_hz", "{r}");
+    // and it says which end of the band costs the most
+    let mut high = config(&sha, "auto", true);
+    high["correction"] = json!({"band_hz": [300, 2000], "min_band_energy": 0.000001});
+    high["schedule"]["gate_pct"] = json!(5);
+    let r = c
+        .ok("twr.configure", json!({"config": high, "dry_run": true}))
+        .await;
+    let said = r["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["reason"] == "error_floor_over_gate")
+        .and_then(|i| i["message"].as_str())
+        .unwrap_or_else(|| panic!("{r}"));
+    assert!(said.contains("The lower end costs the most: "), "{said}");
+    assert!(said.contains("is under 300 Hz and"), "{said}");
     let mut at = config(&sha, "auto", true);
     at["limits"]["drive_vpk_ceiling"] = json!(5);
     at["limits"]["drive_clip_vpk"] = json!(5);

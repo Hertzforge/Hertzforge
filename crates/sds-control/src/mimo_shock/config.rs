@@ -18,6 +18,9 @@ use hertzforge_shock_common::law_guard::LawGuards;
 use hertzforge_shock_common::ShockRunMode;
 use hertzforge_shock_host::tolerance::ToleranceStandard;
 use hertzforge_shock_host::Polarity;
+use hertzforge_srs::service::config::EngineKind;
+use hertzforge_srs::table::{default_half_cycles, WaveletTable, DEFAULT_WAVELET_HALF_CYCLES};
+use hertzforge_srs::SynthesisEngine;
 use serde_json::{json, Map, Value};
 
 /// The rate asked when none is given, Hz.
@@ -47,6 +50,13 @@ pub const PLANTS: [&str; 4] = [
     "shock-jointed-4x4-severe",
     "shock-jointed-6x3",
 ];
+
+/// The default table over `bands` with wavelets of `half` half-cycles.
+fn shortened(bands: &WireBands, half: u32) -> Option<SynthesisEngine> {
+    WaveletTable::shortened_over_band(bands.f_lo_hz, bands.f_hi_hz, bands.fraction().into(), half)
+        .ok()
+        .map(SynthesisEngine::Wavsyn)
+}
 
 /// One drive as sent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -748,6 +758,48 @@ impl WireMs {
             .unwrap_or_else(|| 64u64.max(10 * self.drives.len() as u64))
     }
 
+    /// The samples of `n` a target may end by, and the sample it starts at.
+    fn room(&self, n: usize) -> (usize, usize) {
+        (3 * n / 4, (self.lead_s * self.fs_hz).round() as usize)
+    }
+
+    /// The table a control's synthesis starts from and, where the record made it shorter
+    /// than the default, the half-cycles it has and those it would have had.
+    ///
+    /// A table given by the setup and the default one are taken as they are. Where the
+    /// default wavelets (narrow enough for the band spacing) run past the record, given or
+    /// the longest there is, the most half-cycles that fit are taken, down to
+    /// [`DEFAULT_WAVELET_HALF_CYCLES`]. Where none fits the default stays, and is refused.
+    fn synthesis_table(&self, s: &WireSynthesis) -> (SynthesisEngine, Option<(u32, u32)>) {
+        let Some(usual) = crate::srs::preview::seed_table(s) else {
+            return (SynthesisEngine::Wavsyn(WaveletTable::new()), None);
+        };
+        let (end, lead) = self.room(self.record_len.unwrap_or(MAX_RECORD_LEN));
+        let fits = |t: &SynthesisEngine| lead.saturating_add(t.record_samples(self.fs_hz)) <= end;
+        if s.components.is_some() || s.engine != EngineKind::Wavsyn || fits(&usual) {
+            return (usual, None);
+        }
+        let fraction = s.bands.fraction().into();
+        let most = default_half_cycles(fraction);
+        for half in (DEFAULT_WAVELET_HALF_CYCLES..=most).rev().step_by(2) {
+            if let Some(t) = shortened(&s.bands, half).filter(&fits) {
+                return (t, (half < most).then_some((half, most)));
+            }
+        }
+        (usual, None)
+    }
+
+    /// The half-cycles of the wavelets where the record made them fewer than the default,
+    /// and the default.
+    pub fn wavelets_shortened(&self) -> Option<(u32, u32)> {
+        match &self.target {
+            WireTargetSet::Waveform { .. } => None,
+            WireTargetSet::Srs { controls, .. } => controls
+                .iter()
+                .find_map(|c| self.synthesis_table(&c.synthesis).1),
+        }
+    }
+
     /// The target spec per control.
     pub fn target_spec(&self) -> TargetSpec {
         match &self.target {
@@ -781,13 +833,7 @@ impl WireMs {
                         tol_hi_db: tolerance_db.1,
                         tables: controls
                             .iter()
-                            .map(|c| {
-                                crate::srs::preview::seed_table(&c.synthesis).unwrap_or_else(|| {
-                                    hertzforge_srs::SynthesisEngine::Wavsyn(
-                                        hertzforge_srs::table::WaveletTable::new(),
-                                    )
-                                })
-                            })
+                            .map(|c| self.synthesis_table(&c.synthesis).0)
                             .collect(),
                         synthesis: first.map(|s| s.opts()).unwrap_or_default(),
                         inverted: controls.iter().map(|c| c.inverted).collect(),
@@ -806,12 +852,130 @@ impl WireMs {
         }
         let mut n = DEFAULT_MIN_RECORD;
         while n <= MAX_RECORD_LEN {
-            if spec.build(fs_hz, n).is_ok() {
+            if self.holds(spec, fs_hz, n) {
                 return Some(n);
             }
             n *= 2;
         }
         None
+    }
+
+    /// Whether a record of `n` samples holds every target. A synthesis's length follows
+    /// from its table alone, so none is made for a record that does not hold it.
+    fn holds(&self, spec: &TargetSpec, fs_hz: f64, n: usize) -> bool {
+        match spec {
+            TargetSpec::Srs { spec, .. } => {
+                let (end, lead) = self.room(n);
+                spec.tables
+                    .iter()
+                    .all(|t| lead.saturating_add(t.record_samples(fs_hz)) <= end)
+            }
+            TargetSpec::Classical { .. } => spec.build(fs_hz, n).is_ok(),
+        }
+    }
+
+    /// Why the record, or the longest there is, does not hold the target, and the changes
+    /// that would each make it.
+    fn too_long_message(&self, spec: &TargetSpec) -> String {
+        let n = self.record_len.unwrap_or(MAX_RECORD_LEN);
+        let which = if n < MAX_RECORD_LEN {
+            "a record"
+        } else {
+            "the longest record,"
+        };
+        let end = self.room(n).0;
+        let ways = match &self.target {
+            WireTargetSet::Srs {
+                bands, controls, ..
+            } => {
+                let own_tables = controls.iter().any(|c| {
+                    c.synthesis.components.is_some() || c.synthesis.engine != EngineKind::Wavsyn
+                });
+                if own_tables {
+                    None
+                } else {
+                    Some(self.ways_to_fit(bands))
+                }
+            }
+            WireTargetSet::Waveform { .. } => None,
+        }
+        .filter(|w| !w.is_empty());
+        let runs = match spec {
+            TargetSpec::Srs { spec, .. } => spec
+                .tables
+                .iter()
+                .map(|t| t.record_samples(self.fs_hz))
+                .max()
+                .map(|pulse| {
+                    format!(
+                        "The synthesized pulse lasts {} s with its lead, and at {} Hz {which} \
+                         of {n} samples holds one of {} s. ",
+                        num(sc::round(pulse as f64 / self.fs_hz + self.lead_s, 2)),
+                        num(self.fs_hz),
+                        num(sc::round(end as f64 / self.fs_hz, 2)),
+                    )
+                }),
+            TargetSpec::Classical { .. } => Some(format!(
+                "At {} Hz {which} of {n} samples does not hold the pulses. ",
+                num(self.fs_hz)
+            )),
+        }
+        .unwrap_or_default();
+        format!(
+            "{runs}{}.",
+            match ways {
+                Some(w) => {
+                    let w = w.join(", or ");
+                    let mut c = w.chars();
+                    c.next().map_or(String::new(), |f| {
+                        f.to_uppercase().collect::<String>() + c.as_str()
+                    })
+                }
+                None => "Lower the sample rate, or shorten the target".to_owned(),
+            }
+        )
+    }
+
+    /// The changes to the rate or the band grid that would each let the shortest wavelets fit.
+    fn ways_to_fit(&self, bands: &WireBands) -> Vec<String> {
+        let seconds = |b: &WireBands| {
+            const FINE_HZ: f64 = 1.0e6;
+            shortened(b, DEFAULT_WAVELET_HALF_CYCLES)
+                .map(|t| t.record_samples(FINE_HZ) as f64 / FINE_HZ + self.lead_s)
+        };
+        let n = self.record_len.unwrap_or(MAX_RECORD_LEN);
+        let samples = self.room(n).0 as f64;
+        let mut ways = Vec::new();
+        if n < MAX_RECORD_LEN {
+            let mut longer = self.clone();
+            longer.record_len = None;
+            if let Some(n) = longer.record_len_at(&longer.target_spec(), self.fs_hz) {
+                ways.push(format!("take a record of {n} samples"));
+            }
+        }
+        let top = bands.centres().last().copied().unwrap_or(bands.f_hi_hz);
+        if let Some(s) = seconds(bands) {
+            // one sample each for rounding the lead and the length
+            let rate = ((samples - 2.0) / s).floor();
+            if rate >= sc::FS_RANGE.0 && rate > 2.0 * top {
+                ways.push(format!("lower the sample rate to {} Hz", num(rate)));
+            }
+        }
+        let centres = bands.centres();
+        let held = centres.iter().copied().find(|f| {
+            let b = WireBands {
+                f_lo_hz: *f,
+                ..*bands
+            };
+            seconds(&b).is_some_and(|s| s * self.fs_hz + 2.0 <= samples)
+        });
+        if let Some(f) = held {
+            ways.push(format!(
+                "raise the lowest band to {} Hz",
+                num((f * 10.0).ceil() / 10.0)
+            ));
+        }
+        ways
     }
 
     /// The engine's configuration (its target a placeholder the spec replaces).
@@ -1370,10 +1534,15 @@ impl WireMs {
                 &mut r,
                 "target_invalid",
                 "target",
-                "No record of up to 16384 samples holds the targets at this rate.",
+                self.too_long_message(&spec),
             );
             return (r, None);
         };
+        if matches!(spec, TargetSpec::Srs { .. }) && !self.holds(&spec, fs, n) {
+            let why = self.too_long_message(&spec);
+            err(&mut r, "target_invalid", "target", why);
+            return (r, None);
+        }
         let built = match spec.build(fs, n) {
             Ok(b) => b,
             Err(e) => {
@@ -1381,6 +1550,23 @@ impl WireMs {
                 return (r, None);
             }
         };
+        if let Some((took, usual)) = self.wavelets_shortened() {
+            r.warnings.push(Item::field(
+                "record_too_long",
+                "target",
+                format!(
+                    "The target pulses are made of wavelets of {took} half-cycles, not the \
+                     {usual} usual for this band spacing: with {usual} they would run past the \
+                     record of {n} samples at {} Hz. A lower sample rate{} leaves room for more.",
+                    num(fs),
+                    if n < MAX_RECORD_LEN {
+                        " or a longer record"
+                    } else {
+                        ""
+                    },
+                ),
+            ));
+        }
         // A band that leaves a classical target too little of its velocity
         // tolerance is refused by name before anything plays.
         let (lo, hi) = self.band(fs);

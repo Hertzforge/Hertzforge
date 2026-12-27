@@ -3207,7 +3207,8 @@ that was edited is refused `record_altered`.
 - `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
-  `stopped` or `left_out`; `detail` what it came to, in words.
+  `stopped` or `left_out` (of a series that has ended, `stopped` is the step it ended at and `left_out`
+  each after it that was not run); `detail` what it came to, in words.
 - `same_person`, the words that both signatures are by one person, or null. Where the policy's
   `two_people` is not `not_required`, a second signature under the first one's name is refused
   `same_person`; capitals and spaces do not tell two names apart.
@@ -4396,7 +4397,8 @@ line per pulse fired) and `law` (the law's calls that were not used). The log st
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
-name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+name and its role, "Bench agent (controller)"; in a run whose setup names its `operator`, a person in
+control after that name, "A. Person at Shell (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
 control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
 limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a
@@ -4434,7 +4436,7 @@ identification is done.
 | Code | Module | Finds | `values` |
 | --- | --- | --- | --- |
 | `uncorrected_lines` | Random | Control lines whose identified gain is under the trust gate's gain floor (`control.trust_h_floor_frac` of the band's peak gain): the controller seeds such a line as if its gain were the floor and never corrects it, so it runs under its reference for the whole run. A warning when there is any | `control_lines`, `lines`, `bands_hz` (`[lo, hi]` ranges), `shortfall_db` (`least`, `worst`: how far under the reference those lines run), `no_gain_lines`, `gain_floor_frac`, `coherence_held_lines` (held for low coherence only, which the loop may release; counted, not warned), `trust_coherence` |
-| `drive_headroom` | Random, Sine, Mixed Mode, Classical Shock, SRS, TWR | The drive the identification predicts at full level (Classical Shock and SRS: the largest pulse of the schedule, volts peak, with a warning over the drive abort, where the run would stop before its first pulse; Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain; Mixed Mode: the peak of the summed drive, the random part's rms (the floor, and each narrowband where its motion needs the most) at the crest factor plus each tone's peak where its motion needs the most, on the lines the identification is trusted on; TWR: the peak of the drive its core works out from the reference and the identification) against the drive ceiling. A warning over it (a TWR run on an automatic schedule then ends at proceed before it plays anything, and one stepped by hand is refused the move to full level), and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null). Mixed Mode warns apart when the prediction reaches the drive abort, since a commanded peak there ends the run | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz`; Mixed Mode adds `random_vrms`, `tones_vpk`, `crest_factor` and `abort`; Classical Shock and SRS add `level_db` and `abort` |
+| `drive_headroom` | Random, Sine, Mixed Mode, Classical Shock, SRS, TWR | The drive the identification predicts at full level (Classical Shock and SRS: the largest pulse of the schedule, volts peak, with a warning over the drive abort, where the run would stop before its first pulse; Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain; Mixed Mode: the peak of the summed drive, the random part's rms (the floor, and each narrowband where its motion needs the most) at the crest factor plus each tone's peak where its motion needs the most, on the lines the identification is trusted on; TWR: the peak of the drive its core works out from the reference and the identification) against the drive ceiling. A warning over it (a TWR run on an automatic schedule then ends at proceed before it plays anything, and one stepped by hand is refused the move to full level), and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null). Mixed Mode warns apart when the prediction reaches the drive abort, since a commanded peak there ends the run | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz`, and `identified_from_hz`, with a warning, when the band starts under what the identification covers (configure's `under_identification`); Mixed Mode adds `random_vrms`, `tones_vpk`, `crest_factor` and `abort`; Classical Shock and SRS add `level_db` and `abort` |
 | `target_jump` | Sine | Every move between two control ticks where the profile's target changes by more than 1 dB (a step across a table break, a sweep across a steep row): the controller scales the drive by the targets' ratio and re-opens the settle window, so what arrives first is off the new target by the plant's own change in gain, which the identification predicts. A sweep is read whole, however long, at the run's realized tick (`tick_frames / fs_hz`): its ticks follow the sweep's law in closed form, and the moves that can change the target by more than 1 dB are those beside a profile row, a band edge or the start. A warning when that arrival is over the alarm band's upper side, or when the identification does not cover the move | `jump_threshold_db`, `jumps` (each `from_hz`, `to_hz`, `target_change_db`, `arrival_db`, null when it cannot be predicted, `alarm_db`) |
 | `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). The classical law does not drive those lines at all (its first drive and every correction touch only the trusted lines), so the pulse is missing that energy. A warning when the run holds, or when 5% or more of the energy is on lines it does not trust; the message names the lines that hold the most of it, or the span it is spread over when no line stands out | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
 | `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the value the identification's mean coherence must reach for the run to go on (the service has no trust value line by line, so that hold is read band by band). The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `mean_coherence_hold` |
@@ -5898,7 +5900,11 @@ target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
 figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
 whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
-would hold the run `unreachable_target`; the message says why and what to change).
+would hold the run `unreachable_target`; the message says why and what to change);
+`record_too_long` at `target` (an SRS target with no table of its own, whose wavelets of the half
+cycles usual for the band spacing would run past the record: the run takes the most that fit, down
+to 5, each starting a whole number of cycles after the one above it, and the message says how many.
+Where not even 5 fit it is the error, and the message names what would).
 
 ### Running a MIMO Shock Test
 
@@ -8540,7 +8546,8 @@ reference's energy than `correction.min_band_energy`, so the run would end at id
 `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`,
 `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings
 `reference_resampled`, `error_floor_over_gate` (the energy the correction band leaves out is an
-error over `schedule.gate_pct`, so no play can pass), `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
+error over `schedule.gate_pct`, so no play can pass; the message says which end of the band costs
+the most and the energy past each), `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
 never acts).
 
 ### TWR Stored Models

@@ -341,7 +341,7 @@ impl Service {
                 devices: inner.stations.devices().to_vec(),
                 record: self.opts.record.clone(),
                 sim_speed: self.sim_speed(),
-                by: inner.session.client_name(conn.id, &conn.peer),
+                by: inner.session.operator_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -365,7 +365,7 @@ impl Service {
             let Some(run) = inner.playback.clone() else {
                 return Ok(prun::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(prun::state_json(Some(&run.view())));

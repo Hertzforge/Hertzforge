@@ -140,7 +140,8 @@ the bands the table has and fills the rest.
   of the drive ceiling.
 - **Block length** of the estimate, and the **gain floor**: the identified gain is floored at this
   share of its peak before the law divides by it, so a band the system barely answers is not driven
-  hard. The lines are the sample rate over the block apart, and the lowest band needs lines closer
+  hard. A line the burst left without drive, with a coherence under 0.5, says nothing of the
+  article: the seed and its floor take the gain there from the nearest coherent lines. The lines are the sample rate over the block apart, and the lowest band needs lines closer
   than itself: 1024 points at 51.2 kHz is a line every 50 Hz, enough from 100 Hz up. Setup from a
   specification sets a block that reaches its lowest band, up to 8192 points.
 - **Coherence it must reach:** the mean over the band. Under it the run holds before any pulse.

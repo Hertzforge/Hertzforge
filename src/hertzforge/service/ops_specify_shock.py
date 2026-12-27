@@ -1133,6 +1133,10 @@ def _last_of(project: Any, op_ids: str | Collection[str], derivation: str, names
 #: the operations that read the marked events, each by the same settings (`READ`): what a person
 #: states of an event in one of them holds in the next
 READING = ('project.screen_shocks', 'project.reduce_shocks', 'project.limit_shocks')
+REPLICATE = 'project.replicate_shock'
+#: where each operation takes what was stated of an event from: a replication reads one event of a
+#: record by the range and the velocity change stated of it, in any of those or in its own last run
+ALIKE = {**dict.fromkeys(READING, READING), REPLICATE: (*READING, REPLICATE)}
 
 
 def _as_before(project: Any, op_id: str, params: Resolved, stated: Sequence[Param]
@@ -1147,7 +1151,7 @@ def _as_before(project: Any, op_id: str, params: Resolved, stated: Sequence[Para
     kept, its default's own value included; a field the form filled in itself (`acting.preselected`)
     is not sent by anybody."""
     derivation, agent = params['derivation'], acting.agent()
-    if not derivation or params['afresh']:
+    if not derivation or params.get('afresh'):
         if derivation and agent is not None:
             raise refused('running it afresh drops what a person stated and decided, and is a '
                           'person\'s alone; run it again without afresh, which keeps it. Tell the '
@@ -1166,7 +1170,7 @@ def _as_before(project: Any, op_id: str, params: Resolved, stated: Sequence[Para
         return out
 
     own = lasts(op_id)
-    alike = next((each for each in (READING, FINDING) if op_id in each), None)
+    alike = FINDING if op_id in FINDING else ALIKE.get(op_id)
     reading = own if alike is None else lasts(alike)
     values, chosen, notes = {}, {}, []
     sent = params.given - acting.preselected()
@@ -2484,7 +2488,9 @@ TAPER = Param('taper', 'Taper at each end', 'number', default=100.0 * se.TAPER, 
 
 def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.replicate_shock`: one measured event conditioned to be played as it was, every
-    channel on one clock and nothing scaled (`core.shock_environment.replicate`)."""
+    channel on one clock and nothing scaled (`core.shock_environment.replicate`). The range and the
+    velocity change a person stated of the record in a step before are kept (`_as_before`)."""
+    params, chosen, kept = _as_before(project, REPLICATE, params, (FULL_SCALE, KNOWN_CHANGE))
     name = params['source']
     windows = _windows(project, name)
     if params['event'] > len(windows):
@@ -2500,12 +2506,16 @@ def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
                          if (masked := got.said(name)) else [])
     notes += screened
     change = _changes(params['known_change'])
+    if 'known_change' in chosen and isinstance(change, Mapping):
+        # stated of every channel of the record, of which this may read a few
+        change = {dof: change[dof] for dof in dofs if dof in change} or None
     mark = _hash(project, name)
     condition = FindingName(f'Replicate {event} although clipped ({mark})',
                             key_of('replicate_clipped', event, mark))
     left = left_as_measured(project, params, name)
     with step_of(project, 'project.replicate_shock', params, 'combine',
                  {'source': [name]}) as step:
+        step.chosen = chosen
         who = _accepted(project, params, condition)
         with core_refusals():
             try:
@@ -2561,7 +2571,8 @@ def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
                                                  and f.kind in se.CUT_OFF)))]
         step.note = '. '.join(['Nothing was scaled' + (
             '' if made.acceptance is None else f'; clipped, accepted by {made.acceptance.by}'
-            + (f' ({made.acceptance.reason})' if made.acceptance.reason else '')), *screened])
+            + (f' ({made.acceptance.reason})' if made.acceptance.reason else '')), *screened,
+                                *kept])
     rows = [[dof, f'{check.peak_velocity:.4g}', f'{check.end_velocity:.4g}',
              f'{made.change_db[dof]:.3g}'] for dof, check in made.velocity.items()]
     return [_waveforms(added, project[added]),
@@ -2575,7 +2586,8 @@ def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
             v.table('Every channel', ('Channel', 'Peak velocity [m/s]',
                                       'Velocity at the end [m/s]',
                                       'Largest change to its SRS [dB]'), rows),
-            *([_findings('Findings', findings)] if findings else []), *_said(notes)]
+            *([_findings('Findings', findings)] if findings else []), *_kept_view(kept),
+            *_said(notes)]
 
 
 # ---- a preview's copy ----------------------------------------------------------------------

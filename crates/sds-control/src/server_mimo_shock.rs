@@ -365,7 +365,7 @@ impl Service {
             run
         };
         let ctx = self
-            .mimo_shock_arm_context(&run, self.sender(conn).await)
+            .mimo_shock_arm_context(&run, self.operator(conn).await)
             .await?;
         if start {
             run.jobs
@@ -400,7 +400,7 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
@@ -421,7 +421,7 @@ impl Service {
         if !(v.state == State::Running && v.phase == "waiting") {
             return Err(mrun::wrong_state(&v, "A fire"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Fire { by, reply }, wait_for(&run))
             .await?;
@@ -439,7 +439,7 @@ impl Service {
             let Some(run) = inner.mimo_shock.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));

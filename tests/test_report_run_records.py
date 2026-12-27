@@ -63,11 +63,11 @@ EXPECTED = {
     'recorder': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('1 recording',),
-                 'outcome': 'stopped on command: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Operator at Shell'},
     'explorer': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('2 steering actions',),
-                 'outcome': 'stopped on command: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Operator at Shell'},
 }
 
 

@@ -41,11 +41,11 @@ def _of_shocks(steps: list[Mapping[str, Any]]) -> Iterator[tuple[str, Any, Any, 
         'project.screen_shocks': shock.READ[2:], 'project.reduce_shocks': shock.READ[2:],
         'project.limit_shocks': (*shock.READ[2:], *shock.LIMITED_BY),
         # it reads one event of a record, whose range and velocity change are the record's own
-        'project.replicate_shock': (shock.FULL_SCALE, shock.KNOWN_CHANGE),
+        shock.REPLICATE: (shock.FULL_SCALE, shock.KNOWN_CHANGE),
         shock.PROPOSE: shock.FIND[1:], shock.SEVERAL: shock.FIND[1:]}
     for op_id, stated in forms.items():
         finds = op_id in shock.FINDING
-        alike = _last_reads(steps, shock.FINDING if finds else shock.READING)
+        alike = _last_reads(steps, shock.FINDING if finds else shock.ALIKE.get(op_id, shock.READING))
         own = _last_reads(steps, (op_id,))
         for param in stated:
             for of, (number, step) in (alike if finds or param in shock.READ else own).items():

@@ -221,6 +221,49 @@ async fn a_sine_review_hold_names_the_profile_break_its_sweep_crosses() {
     stop_and_read_the_record(&mut c, "sine", &checks).await;
 }
 
+/// A band that starts under what the burst can drive at the rate: the review says so, as
+/// the setup's own warning did, and never "no warnings".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sine_review_hold_says_where_the_identification_starts_as_the_setup_did() {
+    let schema = Schema::load();
+    let addr = serve(service()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let config = json!({
+        "title": "Sine Under the Identification",
+        "profile": {"rows": [{"freq_hz": 10, "quantity": "accel_g", "value": 0.2},
+                             {"freq_hz": 2000, "quantity": "accel_g", "value": 0.2}]},
+        "test": {"kind": "sweep", "band_hz": [10, 2000],
+                 "rate": {"law": "log", "oct_per_min": 6}, "start_hz": 10,
+                 "direction": "up", "end": {"sweeps": 1}},
+        "acquisition": {"fs_hz": 16384, "tick_ms": 20},
+        "schedule": {"mode": "auto", "levels_db": [0], "per_level": {"sweeps": 1},
+                     "full_level": {"sweeps": 1}},
+        "identification": {"review": true},
+        "limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 8}
+    });
+    let r = c.ok("sine.configure", json!({ "config": config })).await;
+    let said = r["warnings"]
+        .as_array()
+        .and_then(|w| w.iter().find(|i| i["reason"] == "under_identification"))
+        .unwrap_or_else(|| panic!("the setup warns: {r}"))["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    c.ok("sine.start", json!({})).await;
+    let review = module_state(&mut c, "sine", "review").await;
+    schema.assert_valid(&review, Some("sineState"));
+    let checks = review["feasibility"]["checks"].clone();
+    let headroom = checks
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["code"] == "drive_headroom"))
+        .unwrap();
+    assert_eq!(headroom["severity"], "warning", "{checks}");
+    assert!(headroom["message"].as_str().unwrap().starts_with(&said));
+    assert_eq!(headroom["values"]["identified_from_hz"], 16.384, "{checks}");
+    stop_and_read_the_record(&mut c, "sine", &checks).await;
+}
+
 /// A Mixed Mode run with two fixed tones over the floor: their harmonics, sum,
 /// difference and third-order products land on the floor's lines; at the assumed
 /// distortion level the harmonics, sum and difference are past the floor's alarm
