@@ -2429,7 +2429,10 @@ impl Actor {
                 EventKind::StateChange { .. } => None,
                 EventKind::Feasibility { overall, .. } => Some((
                     "feasibility",
-                    format!("feasibility: {overall}"),
+                    format!(
+                        "feasibility: {}",
+                        hertzforge_shaker_db::verdict_words(overall)
+                    ),
                     Some(json!({"verdict": overall.to_string()})),
                 )),
                 EventKind::OverrideAck { .. } => None,

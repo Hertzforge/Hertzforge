@@ -2503,9 +2503,13 @@ impl Actor {
         for e in events.iter().skip(self.forwarded) {
             let entry: Option<(&'static str, String)> = match &e.kind {
                 EventKind::StateChange { .. } => None,
-                EventKind::Feasibility { overall, .. } => {
-                    Some(("feasibility", format!("feasibility: {overall}")))
-                }
+                EventKind::Feasibility { overall, .. } => Some((
+                    "feasibility",
+                    format!(
+                        "feasibility: {}",
+                        hertzforge_shaker_db::verdict_words(overall)
+                    ),
+                )),
                 EventKind::OverrideAck { .. } => None,
                 EventKind::CoherenceGate {
                     band_coherence,
