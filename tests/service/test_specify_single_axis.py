@@ -352,7 +352,7 @@ def test_the_other_axes_are_limited_at_the_mapped_level_or_free(flown):
     (said,) = [each for each in still_said(flown, 'X') if each.kind == 'cross_axis_of_test'
                and each.record_name == entry['record']]
     assert 'left free' in said.details['sheet']
-    assert 'MIL-STD-810H Table 514.8-II' in said.details['sheet']
+    assert 'MIL-STD-810H, Method 514.8, Table 514.8-II' in said.details['sheet']
 
 
 # ---- to a random specification ------------------------------------------------------------------

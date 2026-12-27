@@ -131,7 +131,7 @@ STANDING = ('In simulation, on two families of 24 simulated structures under ran
 
 #: the published bound on the cross-axis motion of a single-axis random test: the largest share of
 #: the in-axis density under and over the frequency
-CROSS_REFERENCE = 'MIL-STD-810H Table 514.8-II'
+CROSS_REFERENCE = 'MIL-STD-810H, Method 514.8, Table 514.8-II'
 CROSS_SPLIT_HZ, CROSS_BELOW, CROSS_ABOVE = 500.0, 0.5, 1.0
 
 #: a lever arm in meters, a direction or a share under which there is none but for rounding
