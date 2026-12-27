@@ -69,6 +69,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.map_to_component` (level 1)
 - `project.map_tones` (level 1; for random, random_and_tones, sine)
 - `project.take_axis` (level 1)
+- `project.correct_mass_loading` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 4, Combine (`combine`)
@@ -499,6 +500,18 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Confirm Import. Confirm what an object an agent imported says a person did: a signature, an acceptance, an approval, an issued revision or the checks of a model. It holds nothing until then. Who confirms, when and the hash of the content are kept.
 
 **A person's alone. Never call it.**
+
+### `project.correct_mass_loading`
+
+Correct Mass Loading. A record measured with nothing in the component's place, as a model says the mount would move with the component on it: each line divided by the squared magnitude of one plus the ratio of the component's apparent weight to the structure's (NASA-HDBK-7005, equation 6.20). It is of one record's own spectrum along one axis, before any limit is taken, and the result is marked a model's prediction. The record stays as it was beside it.
+
+- `source` (the name of an object: `psd`; required): Spectrum of one record, along one axis.
+- `component` (the name of an object: `component`; required): Component that was not there.
+- `item` (the name of an object: `frf`; required): Apparent weight of the component at its mount (force per acceleration, or the reverse).
+- `structure` (the name of an object: `frf`; required): Apparent weight of the structure at the mount, with nothing on it.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
 ### `project.create_specification`
 

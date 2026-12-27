@@ -440,6 +440,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.derive_for_component': 'expand',
 	'project.derive_single_axis': 'specification',
 	'project.take_axis': 'field_limit',
+	'project.correct_mass_loading': 'ratio',
 	'project.choose_gauges_and_controls': 'plan_instrumentation',
 	'project.preview_lab_test': 'drive_prediction',
 	'project.compare_component_test': 'drive_prediction',

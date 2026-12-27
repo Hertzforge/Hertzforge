@@ -412,6 +412,27 @@ def _on_fixture() -> tuple[Project, dict]:
     return project, {**names, 'record': record}
 
 
+def mass(kilograms: float, frequency=F) -> Frf:
+    """The simulated apparent weight of a rigid mass along Z at a point: its mass at every line."""
+    out = Frf(frequency, np.full((1, len(frequency)), kilograms, dtype=complex), response_dof=['1Z+'],
+              reference_dof=['1Z+'], ordinate_dim='force/acceleration')
+    out.source = HARDWARE
+    return out
+
+
+@functools.cache
+def _unloaded() -> tuple[Project, dict]:
+    """A record taken with nothing in a component's place, along the one axis it has, with simulated
+    apparent weights of the component and of the structure."""
+    project, names = state('component')
+    done(project, 'state_stood', component='Box', environment='Life', event='Cruise', source='Flight 1',
+         stood='nothing')
+    f = np.asarray(project['Flight 1'].abscissa)
+    project.add('Box Weight', mass(5.0, f))
+    project.add('Mount Weight', mass(5.0, f))
+    return project, names
+
+
 @functools.cache
 def _component() -> tuple[Project, dict]:
     project, names = state('random')
@@ -420,7 +441,7 @@ def _component() -> tuple[Project, dict]:
 
 
 STATES = {
-    'component': _component, 'at component': _at_component, 'on fixture': _on_fixture, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'component': _component, 'at component': _at_component, 'on fixture': _on_fixture, 'unloaded': _unloaded, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
     'spelled': _spelled,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
@@ -467,6 +488,8 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'compare_component_test': ('on fixture', {
         'specification': '{X}', 'more': '{Y}\n{Z}', 'frfs': 'On Fixture', 'field': 'Field at Point',
         'derivation': '{record}'}),
+    'correct_mass_loading': ('unloaded', {
+        'source': 'Flight 1', 'component': 'Box', 'item': 'Box Weight', 'structure': 'Mount Weight', **RECORD}),
     'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),

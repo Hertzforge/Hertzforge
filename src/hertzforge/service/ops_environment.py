@@ -1369,7 +1369,9 @@ STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
                                Offered('project.map_to_component'),
                                # the tones lifted at the gauges (`ops_specify_map_tones`)
                                Offered('project.map_tones', ('random', 'random_and_tones', 'sine')),
-                               Offered('project.take_axis'))
+                               Offered('project.take_axis'),
+                               # a record taken with nothing in the component's place
+                               Offered('project.correct_mass_loading', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
                                     # the component on its own fixture (`ops_specify_component_test`)

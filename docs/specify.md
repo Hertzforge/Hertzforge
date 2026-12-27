@@ -338,6 +338,7 @@ Turn what the mask leaves into spectra.
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
 | Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
+| Correct Mass Loading | A record taken with nothing in the component's place, as a model says its mount would move with the component on it. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Map to Component | A matrix, or a time history, at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Map Tones to Component | The tones lifted at the gauges, each amplitude and phase taken to a component by a map, with the spread of the map about each and the largest amplitude in any direction. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 
@@ -1617,6 +1618,20 @@ one long record is better mapped as a time history, and tracked at the component
 What was in the component's place is stated for each source of an event, with the mass of a simulator where
 it is known. Two that are stated and differ are a known difference, which the finding's sentence for the
 specification sheet begins with. None of these stops the work.
+
+**The load of the component.** A mount with nothing on it moves more at the component's resonances than it
+does with the component there. Correct Mass Loading, in Reduce, divides a record's spectrum line by line by
+|1 + W1/W2|², where W1 is the component's apparent weight at its mount and W2 the structure's
+(NASA-HDBK-7005, equation 6.20). Give each as FRFs with one drive point along the axis, a force per
+acceleration or an acceleration per force, from a model of each. Two equal masses lower the spectrum to a
+quarter, 6.0 dB. Where the two are out of phase it can raise the level.
+
+It is only of a record stated as taken with nothing in place, and only of its own spectrum along one axis,
+before any limit. A limit, an envelope over points and a maximax spectrum are refused, since they have filled
+the notches this is about. Data taken with a mass simulator is not corrected: its own load would have to be
+taken out first. There the finding above states the difference, and the work goes on. A line the two do not
+cover stays as measured, and the step counts them. The result is a new object beside the record, marked a
+model's prediction, and the note *Corrected for a load by a model* carries the sentence for the sheet.
 
 ### A Component's Own Environment
 

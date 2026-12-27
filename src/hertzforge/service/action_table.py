@@ -258,6 +258,7 @@ WHOLE = {
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
     'project.take_axis': 'the motion along an axis is of every channel at the interface: a matrix, a time '
                          'history or tones are read whole',
+    'project.correct_mass_loading': 'one factor by line goes on every channel of the record',
     'project.map_tones': 'each tone is taken by the motion of every gauge the map reads',
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((

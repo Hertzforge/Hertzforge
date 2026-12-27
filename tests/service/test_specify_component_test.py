@@ -181,6 +181,16 @@ def test_what_the_tests_do_is_known_once_it_is_compared_in_every_axis_they_are_o
     assert UNKNOWN in {each.kind for each in still_open(flown, 'Y')}
 
 
+def test_a_test_compared_again_with_a_field_that_fits_leaves_nothing_of_the_first(flown):  # noqa: F811
+    _names, given = axes(flown, scale=0.1)
+    compared(flown, **given)
+    assert APART in {each.kind for each in still_open(flown, 'X')}
+    flown['Field'].ordinate = flown['Field'].ordinate * 10.0
+    compared(flown, **{**given, 'exponent': 20.0}, service_seconds=60.0, test_seconds=60.0)
+    assert not [each for each in found(flown[derivation(flown, 'X')].steps[-1]) if each.kind == APART]
+    assert APART not in {each.kind for each in still_open(flown, 'X')}
+
+
 def test_tests_under_the_field_are_said_too_and_time_in_service_counts(flown):  # noqa: F811
     _names, given = axes(flown, scale=1.0)
     compared(flown, **given, service_seconds=1e9)

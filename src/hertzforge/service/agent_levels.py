@@ -439,6 +439,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.take_axis': PLAN,
     # what a component's test would do at its response points, held in the derivation
     'project.compare_component_test': PLAN,
+    # a record beside the measured one, marked a model's prediction
+    'project.correct_mass_loading': PLAN,
     # the check is held by the map, and stops nothing
     'project.check_component_map': PLAN,
     'project.plan_specifications': PLAN,
