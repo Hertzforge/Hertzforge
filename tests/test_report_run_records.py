@@ -758,3 +758,30 @@ def test_a_shock_run_that_never_reached_full_level_does_not_say_its_pulses_did(p
         record.end['outcome'].update(judged=[], all_within=None, full_level_s=None)
     text = rec.outcome_summary_text(_changed(projects['classical_shock'], held)['Run Record'])
     assert text.startswith('nothing was judged: ')
+
+
+def test_two_inputs_at_one_point_are_two_channels_of_a_runs_own_recording():
+    from hertzforge.core.runs import RunIdentity
+    from hertzforge.report import _field_value
+
+    t = np.arange(8) / 8
+    twice = TimeHistory(t, np.ones((2, 8)), ['1Z+', '1Z+'], ordinate_dim=['acceleration'] * 2,
+                        ordinate_unit=['g'] * 2)
+    from hertzforge.units import DEFAULT_SYSTEM as us
+    # repeats of one channel, until it is known the records were taken together
+    assert _field_value(twice, 'num_inputs', us) == '1'
+    twice.run_identity = RunIdentity(run='r-0001', sources=(('run', 'controller'),))
+    assert _field_value(twice, 'num_inputs', us) == '2'
+
+
+def test_a_run_record_on_screen_names_its_clock_and_says_its_levels_and_hold(projects):
+    from hertzforge.service import show
+
+    record = projects['random']['Run Record']
+    shown = {label: rec.field_value(record, field) for label, field in show.RUN_FACTS}
+    assert '(UTC' in shown['Started'] and 'T' not in shown['Started'].split(' (')[0]
+    assert 'recorded time from the start of the run' in shown['Levels']
+    # one hold, said once: the judgment does not count the ramp to full level as time there
+    assert re.match(r'[\d.]+ s, from ', shown['At full level'])
+    assert 's at full level' not in shown['Against its tolerances']
+    assert 'control_psd' not in shown['Against its tolerances']

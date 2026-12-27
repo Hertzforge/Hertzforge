@@ -66,9 +66,9 @@ def _is_data(obj: Any) -> bool:
 
 
 #: what a run record shows of its run, by the names its report reads (`report.run_records`)
-RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'operator'),
-             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'start'),
-             ('Levels', 'levels'), ('Outcome', 'outcome'), ('Against its tolerances', 'met'),
+RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'run_operator'),
+             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'run_start'),
+             ('Levels', 'run_level_times'), ('At full level', 'run_full_level'), ('Outcome', 'outcome'), ('Against its tolerances', 'run_judgment'),
              ('What the record lacked', 'missing'))
 
 #: how the window reads data, kept across selections: the stage or the flat plot, the

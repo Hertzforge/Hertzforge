@@ -768,10 +768,14 @@ def _field_value(obj, field, us):
         return None
     # a data array: counts first, then whatever its abscissa can say
     n = len(obj.abscissa)
+    from ..core.report import channels_held
+
     channels = len({(dof, obj.known_dim(i))
                     for i, dof in enumerate(obj.response_dof)})
     counts = {'num_records': obj.num_records,
               'num_channels': channels,
+              # as a report made since counts them; one issued before reads as it did
+              'num_inputs': channels_held(obj),
               'num_averages': obj.num_records // max(channels, 1),
               'num_samples': n}
     if field in counts:
