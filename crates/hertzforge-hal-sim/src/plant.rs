@@ -385,7 +385,7 @@ impl FrfPlant {
         let (lines, n_in, n_d) = self.stack.dims();
         if lines < 2 || n_in == 0 || n_d == 0 {
             return Err(format!(
-                "an FRF plant needs at least 2 lines and a non-empty matrix, got {lines} x {n_in} x {n_d}"
+                "an FRF structure needs at least 2 lines and a non-empty matrix, got {lines} x {n_in} x {n_d}"
             ));
         }
         if !(self.df_hz.is_finite() && self.df_hz > 0.0) {
@@ -505,13 +505,13 @@ impl PlantModel {
             PlantModel::Modal(m) => {
                 if m.n_inputs == 0 || m.n_drives == 0 {
                     return Err(format!(
-                        "a modal plant needs at least one input and one drive, got {} x {}",
+                        "a modal structure needs at least one input and one drive, got {} x {}",
                         m.n_inputs, m.n_drives
                     ));
                 }
                 if !(m.residual.is_empty() || m.residual.len() == m.n_inputs * m.n_drives) {
                     return Err(format!(
-                        "the residual holds {} values; a {} x {} plant needs {} or none",
+                        "the residual holds {} values; a {} x {} structure needs {} or none",
                         m.residual.len(),
                         m.n_inputs,
                         m.n_drives,
@@ -519,13 +519,13 @@ impl PlantModel {
                     ));
                 }
                 if !m.feedthrough.is_finite() || m.residual.iter().any(|v| !v.is_finite()) {
-                    return Err("a modal plant's feedthrough or residual is not finite".into());
+                    return Err("a modal structure's feedthrough or residual is not finite".into());
                 }
                 for (k, mode) in m.modes.iter().enumerate() {
                     if mode.input_shape.len() != m.n_drives || mode.output_shape.len() != m.n_inputs
                     {
                         return Err(format!(
-                            "mode {k} has shapes {} (drives) and {} (inputs); the plant is {} x {}",
+                            "mode {k} has shapes {} (drives) and {} (inputs); the structure is {} x {}",
                             mode.input_shape.len(),
                             mode.output_shape.len(),
                             m.n_inputs,
@@ -578,7 +578,7 @@ impl PlantModel {
                 }
                 if m.noisy_inputs.is_some_and(|n| n > m.n_inputs) {
                     return Err(format!(
-                        "noise on {} inputs of a plant with {}",
+                        "noise on {} inputs of a structure with {}",
                         m.noisy_inputs.unwrap_or(0),
                         m.n_inputs
                     ));
@@ -592,7 +592,7 @@ impl PlantModel {
                     {
                         return Err(
                             "softening: one reference RMS per softening mode, each a mode of \
-                             the plant"
+                             the structure"
                                 .into(),
                         );
                     }

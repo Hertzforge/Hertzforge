@@ -265,8 +265,8 @@ impl SimModels {
         if models != SimModels::default() {
             return Err(MethodError::bad_params(
                 "simulator.plant",
-                "A plant from a file takes the place of the simulator's named models; give \
-                 the plant or the names, not both.",
+                "A structure from a file takes the place of the simulator's named models; give \
+                 the structure or the names, not both.",
             ));
         }
         Ok(SimModels {
@@ -549,8 +549,8 @@ impl Stations {
             ErrorCode::Refused,
             "arm_refused",
             format!(
-                "The simulator holds the plant \"{}\" from a file, and {module} does not play \
-                 a plant from a file; select the simulator without it.",
+                "The simulator holds the structure \"{}\" from a file, and {module} does not play \
+                 a structure from a file; select the simulator without it.",
                 plant.name
             ),
         )
@@ -1613,7 +1613,7 @@ pub fn plant_rows_words(plant: &PlantFile, errors: &[String]) -> String {
         n => format!("; and {n} more"),
     };
     format!(
-        "The channel table does not go on the simulator's plant \"{}\": {}{more}.",
+        "The channel table does not go on the simulator's structure \"{}\": {}{more}.",
         plant.name,
         errors[..errors.len().min(3)].join("; ")
     )
@@ -1639,7 +1639,7 @@ pub fn given_plant_on(
             ErrorCode::Refused,
             "arm_refused",
             format!(
-                "The simulator's plant \"{}\" does not play at {fs_hz} Hz: {e}.",
+                "The simulator's structure \"{}\" does not play at {fs_hz} Hz: {e}.",
                 plant.name
             ),
         )
@@ -2513,8 +2513,8 @@ mod tests {
         assert_eq!(e.reason, Some("arm_refused"));
         assert_eq!(
             e.message,
-            "The channel table does not go on the simulator's plant \"bracket\": row 2 is at \
-             8X+, and the plant has no output there."
+            "The channel table does not go on the simulator's structure \"bracket\": row 2 is at \
+             8X+, and the structure has no output there."
         );
         let detail = e.detail.unwrap();
         assert_eq!(detail["plant"], "bracket");
@@ -2524,7 +2524,7 @@ mod tests {
         assert_eq!(e.reason, Some("arm_refused"));
         assert!(
             e.message.starts_with(
-                "The simulator's plant \"bracket\" does not play at 800 Hz: mode 1 at 480 Hz"
+                "The simulator's structure \"bracket\" does not play at 800 Hz: mode 1 at 480 Hz"
             ),
             "{}",
             e.message
@@ -2534,7 +2534,7 @@ mod tests {
         let rows: Vec<String> = (1..=5).map(|k| format!("row {k}")).collect();
         assert_eq!(
             plant_rows_words(&plant, &rows),
-            "The channel table does not go on the simulator's plant \"bracket\": row 1; row 2; \
+            "The channel table does not go on the simulator's structure \"bracket\": row 1; row 2; \
              row 3; and 2 more."
         );
     }
@@ -2546,8 +2546,8 @@ mod tests {
         assert_eq!(e.reason, Some("arm_refused"));
         assert_eq!(
             e.message,
-            "The simulator holds the plant \"bracket\" from a file, and Sine does not play a \
-             plant from a file; select the simulator without it."
+            "The simulator holds the structure \"bracket\" from a file, and Sine does not play a \
+             structure from a file; select the simulator without it."
         );
         assert_eq!(e.detail.unwrap()["plant"], "bracket");
         // With none held there is nothing to refuse.

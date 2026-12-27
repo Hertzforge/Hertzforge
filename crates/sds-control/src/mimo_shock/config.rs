@@ -1299,7 +1299,7 @@ impl WireMs {
                     "plant_unknown",
                     "station.simulator.shock_plant",
                     format!(
-                        "\"{p}\" is not a simulator plant; the shock plants are {}.",
+                        "\"{p}\" is not a simulator structure; the shock structures are {}.",
                         PLANTS.join(", ")
                     ),
                 );

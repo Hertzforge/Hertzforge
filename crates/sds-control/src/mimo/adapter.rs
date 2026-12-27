@@ -696,7 +696,7 @@ pub fn sim_sizes_words() -> String {
 /// Why the simulator cannot play a table of `inputs` by `drives`, naming the sizes it plays.
 pub fn sim_size_words(inputs: usize, drives: usize) -> String {
     format!(
-        "The simulator plays a standard plant of {} (inputs by drives), and this table has \
+        "The simulator plays a standard structure of {} (inputs by drives), and this table has \
          {inputs} inputs and {drives} drives; enable that many rows to run on the simulator.",
         sim_sizes_words()
     )

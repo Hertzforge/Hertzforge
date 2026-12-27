@@ -93,8 +93,10 @@ async fn gate(c: &mut Client, test: &str, verb: &str, module: &str, without: Val
     assert_eq!(e["reason"], "arm_refused", "{verb}: {e}");
     let words = e["message"].as_str().unwrap();
     assert!(
-        words.contains(&format!("the plant \"{PLANT}\" from a file"))
-            && words.contains(&format!(", and {module} does not play a plant from a file")),
+        words.contains(&format!("the structure \"{PLANT}\" from a file"))
+            && words.contains(&format!(
+                ", and {module} does not play a structure from a file"
+            )),
         "{verb}: the refusal names the plant and the test type: {words}"
     );
     assert_eq!(e["detail"]["plant"], PLANT, "{verb}: {e}");

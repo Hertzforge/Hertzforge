@@ -581,7 +581,7 @@ impl Grid {
         let inband_energy: f64 = full_target[band.0..band.1].iter().sum();
         if inband_energy <= 0.0 {
             return Err(ServiceError::Config(ConfigError::BadConfig(
-                "reference has no energy in the plant's resolvable band".into(),
+                "reference has no energy in the system's resolvable band".into(),
             )));
         }
 
@@ -4111,7 +4111,7 @@ impl RandomService {
     ) -> Result<engine::SegmentResult, ServiceError> {
         self.plant_loop
             .as_ref()
-            .ok_or_else(|| ServiceError::BadState("no plant loop (not armed)".into()))?;
+            .ok_or_else(|| ServiceError::BadState("no station loop (not armed)".into()))?;
         // MEASUREMENT: the two candidate producers of the measured
         // per-segment drive dropout, timed at their source.
         //  * `gap_ms` = the INTER-SEGMENT window - wall-clock from the previous

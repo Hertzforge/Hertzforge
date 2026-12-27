@@ -494,7 +494,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             )),
             TwrState::CoherenceHold => Err(TwrError::State(
                 "coherence hold: system identification did not meet the coherence floor, so \
-                 the plant is not known and nothing may be driven from it. Adjust the sysid \
+                 the system is not known and nothing may be driven from it. Adjust the sysid \
                  drive/duration/band and RESET - the level verbs do not release this hold"
                     .into(),
             )),

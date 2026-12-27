@@ -894,7 +894,7 @@ fn sim_plan(
         MethodError::named(
             ErrorCode::Refused,
             "arm_refused",
-            "The simulator plays a shock plant of 4 controls by 4 drives or 6 by 3; choose one \
+            "The simulator plays a shock structure of 4 controls by 4 drives or 6 by 3; choose one \
              in the station's simulator models or size the run to one.",
         )
     })?;
@@ -902,7 +902,7 @@ fn sim_plan(
         MethodError::named(
             ErrorCode::Refused,
             "arm_refused",
-            format!("No plant \"{name}\"."),
+            format!("No structure \"{name}\"."),
         )
     })?;
     let (n_in, n_d) = plant.dims();
@@ -921,7 +921,7 @@ fn sim_plan(
             ErrorCode::Refused,
             "arm_refused",
             format!(
-                "The simulator's plant \"{name}\" has {n_in} inputs and {n_d} drives; the table \
+                "The simulator's structure \"{name}\" has {n_in} inputs and {n_d} drives; the table \
                  has {inputs} enabled inputs and {drives} drives. Enable that many rows."
             ),
         )

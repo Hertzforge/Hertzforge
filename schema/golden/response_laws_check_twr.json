@@ -174,7 +174,7 @@
      "max_drive_vpk": 1.25
     },
     {
-     "name": "station plant",
+     "name": "station structure",
      "plant": "two modes, 200 and 550 Hz, Q 2.5",
      "requirement": "every_rung",
      "passed": true,

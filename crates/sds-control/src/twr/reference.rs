@@ -869,7 +869,7 @@ impl HighpassFacts {
             };
         };
         let u = &self.units;
-        let v = |x: f64| format!("{} {u}", num(sig(x, 3)));
+        let v = |x: f64| format!("{} {u}", num(sig(x, 4)));
         let mut said = already.map(|s| format!("{s}. ")).unwrap_or_default();
         said += &format!(
             "TWR's high-pass at {} Hz is applied to the waveform before it is played",

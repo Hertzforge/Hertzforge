@@ -425,7 +425,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             let plant = closed
                 .plant
                 .as_ref()
-                .ok_or_else(|| ServiceError::Internal("no plant at proceed".into()))?;
+                .ok_or_else(|| ServiceError::Internal("no structure at proceed".into()))?;
             let setup = closed.setup(
                 plant,
                 control.drive_vpk_ceiling,
