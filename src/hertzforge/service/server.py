@@ -1433,9 +1433,11 @@ class Connection:
                 'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
         _only(params, keys[method], method)
         call = self.service.in_worker
-        if method in CHANGES:
-            self.set_aside()
         async with self.project_lock:
+            if method in CHANGES:
+                # asked for with the project held, so a copy that waited before this has not been
+                # written yet and is not taken for the one with this change in it
+                self.set_aside()
             project = self.project.project
             if method == 'report.templates':
                 return await call(reports.templates, project, params)

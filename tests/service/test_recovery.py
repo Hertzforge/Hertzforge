@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import threading
@@ -17,6 +18,7 @@ import pytest
 from websockets.asyncio.client import connect
 
 from hertzforge.core.environment import Environment
+from hertzforge.core.report import Report
 from hertzforge.io import atomic
 from hertzforge.io.atomic import FileChanged
 from hertzforge.project import Project
@@ -207,6 +209,50 @@ def test_a_step_taken_while_the_copy_is_written_keeps_its_line(tmp_path, monkeyp
     assert project.journal == [*before, "project.new_environment('Cruise')"]
 
 
+def test_a_report_edited_while_a_copy_waits_its_turn_is_in_the_copy(places):
+    """The copy of the step before waits for the project, and the edit waits behind it."""
+    data, _home = places
+    service = Service()
+
+    async def waiting(lock, count):
+        for _ in range(2000):
+            if len(lock._waiters or ()) == count:
+                return
+            await asyncio.sleep(0.005)
+        raise AssertionError(f'{count} never waited for the project')
+
+    async def run():
+        async with await start(service, port=0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f'ws://127.0.0.1:{port}', max_size=None) as socket:
+                await socket.recv()
+                client = Client(socket)
+                await client.call('project.claim', {'session': 'page'})
+                await client.call('project.new', {'title': 'Bracket'})
+                page = service.pages['page']
+                page.project.project.add('Report', Report('Report', [
+                    {'kind': 'text', 'text': 'Before'}]))
+                page.project.modified = True
+                lock = page.project_lock
+                async with lock:
+                    page.set_aside()
+                    await waiting(lock, 1)
+                    edit = asyncio.create_task(client.call('report.operate', {
+                        'name': 'Report', 'op': 'text', 'at': 0,
+                        'value': 'After'}))
+                    await waiting(lock, 2)
+                await edit
+                while service.writing:
+                    await asyncio.gather(*service.writing)
+                (copy,) = (json.loads(pathlib.Path(each).read_text())['copy']
+                           for each in files(data) if each.endswith('.json'))
+                return Project.open(copy)['Report'].blocks[0]['text']
+
+    held = asyncio.run(asyncio.wait_for(run(), 60))
+    service.close()
+    assert held == 'After'
+
+
 def test_a_restored_copy_is_not_saved_over_what_another_window_saved(places, tmp_path):
     file = str(tmp_path / 'Bracket.hforge')
     mine = Project('Bracket')
@@ -336,6 +382,7 @@ def test_a_module_of_tests_leaves_none_of_its_own_copies_and_nobody_elses(places
 SERVICE = """
 import sys, time
 from hertzforge.core.environment import Environment
+from hertzforge.core.report import Report
 from hertzforge.project import Project
 from hertzforge.service import acting, recovery
 file, who = sys.argv[1:]
