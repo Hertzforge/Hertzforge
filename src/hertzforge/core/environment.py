@@ -18,7 +18,9 @@ with its revisions; `core.derivation` records how each was derived.
 
 A component's environment is made from a system's (`service.ops_specify_derive_component`):
 it `rests_on` that one, a component and the map between them, each of its events is linked to
-its `original` there, and a source that came through the map says of which record it is.
+its `original` there, and a source that came through the map says of which record it is. One for
+a single axis of the interface (`service.ops_specify_single_axis`) rests on the component's the
+same way, and says which `axis` it is of and how that was taken.
 Nothing here computes: the environment is saved in the project file as
 the `environment` kind (`docs/hforge-format.md`).
 """
@@ -337,7 +339,7 @@ def _form() -> dict[str, Any]:
               'predicted?': Maybe(FLAG), 'sha256': TEXT, 'weight': FROM_ZERO,
               'uncertainty_db': FROM_ZERO, 'unit?': Maybe(TEXT), 'chosen?': chosen,
               'mapped?': {'record': TEXT, 'sha256': TEXT, 'matrix': TEXT, 'map': TEXT,
-                          'reached': TEXT, 'taken': {'weight': FROM_ZERO,
+                          'reached': TEXT, 'of?': TEXT, 'taken': {'weight': FROM_ZERO,
                                                      'uncertainty_db': FROM_ZERO, 'unit': TEXT}}}
     named = {'name': TEXT, 'sha256': TEXT}
     event = {'name': TEXT, 'kind': TEXT, 'duration_s': ABOVE_ZERO,
@@ -346,7 +348,9 @@ def _form() -> dict[str, Any]:
     revision = {'revision': TEXT, 'specification': TEXT, 'record': TEXT,
                 'tones?': Maybe({'name': TEXT})}
     return {'title?': TEXT, 'notes?': TEXT, 'events?': [event],
-            'rests_on?': {'environment': TEXT, 'component': named, 'map': named},
+            'rests_on?': {'environment': TEXT, 'component': named, 'map': named,
+                          'axis?': {'axis': TEXT, 'way': TEXT, 'cross_axis': TEXT,
+                                    'chosen': {'*': {'by': TEXT}}}},
             'specifications?': [{'name': TEXT, 'event': TEXT, 'revisions': [revision]}]}
 
 
@@ -376,7 +380,8 @@ class Environment:
         An event of a component's environment has `original` too (`link_event`),
         and a source that came through its map `mapped` (`map_source`).
     rests_on : dict or None
-        Of a component's environment, what it was made from (`rest_on`).
+        Of a component's environment, what it was made from (`rest_on`), and of one for a single
+        axis of its interface `axis` too.
     specifications : list of dict
         What was issued, each with `name`, `event` and `revisions`; each
         revision with `revision` (A, B, ...), the names of the
@@ -728,13 +733,19 @@ class Environment:
     # ---- a component's environment ----------------------------------------
 
     def rest_on(self, environment: str, component: Mapping[str, str],
-                component_map: Mapping[str, str]) -> None:
+                component_map: Mapping[str, str], axis: Mapping[str, Any] | None = None) -> None:
         """Say that this is a component's environment: made from the system's `environment`, for
-        a component and by a map, each a `name` and the `sha256` it had."""
+        a component and by a map, each a `name` and the `sha256` it had. One for a single axis
+        of the interface is made from the component's `environment`, and `axis` says the `axis`,
+        the `way` it was taken, how the motion along the others is held (`cross_axis`), and who
+        chose the last two (`chosen`)."""
         self.rests_on = {'environment': _text(environment, 'an environment', 'environment'),
                          **{key: {'name': _text(each['name'], f'a {key}', key),
                                   'sha256': text(each['sha256'])}
-                            for key, each in (('component', component), ('map', component_map))}}
+                            for key, each in (('component', component), ('map', component_map))},
+                         **({} if axis is None else {'axis': {
+                             **{key: text(axis[key]) for key in ('axis', 'way', 'cross_axis')},
+                             'chosen': copy.deepcopy(dict(axis['chosen']))}})}
 
     def link_event(self, name: str, original: str, sha256: str) -> None:
         """Link an event to the one of the system's environment it stands for, by name and by
@@ -743,8 +754,8 @@ class Environment:
                                         'sha256': text(sha256)}
 
     def map_source(self, event: str, name: str, record: str, matrix: str, component_map: str,
-                   reached: str, taken: Mapping[str, Any]) -> None:
-        """Say that a source came through a map.
+                   reached: str, taken: Mapping[str, Any], of: str = '') -> None:
+        """Say that a source came through a map, or is one axis of what did.
 
         Parameters
         ----------
@@ -761,8 +772,12 @@ class Environment:
         taken : mapping
             What the system's event says of `record`, as it was taken here: its `sha256`,
             `weight`, `uncertainty_db` and `unit`.
+        of : str, optional
+            Of one axis, the system's record its `record` was mapped from, by which it is known
+            when that is mapped again under another name.
         """
         self._source(event, name)['mapped'] = {
+            **({'of': text(of)} if of else {}),
             'record': text(record), 'sha256': text(taken['sha256']), 'matrix': text(matrix),
             'map': text(component_map), 'reached': text(reached),
             'taken': {'weight': float(taken['weight']),
@@ -1019,8 +1034,8 @@ class Environment:
             for source in event['sources']:
                 if source['object'] == old:
                     source['object'] = new
-                for key in ('record', 'matrix', 'map') if 'mapped' in source else ():
-                    if source['mapped'][key] == old:
+                for key in ('record', 'matrix', 'map', 'of') if 'mapped' in source else ():
+                    if source['mapped'].get(key) == old:
                         source['mapped'][key] = new
         if self.rests_on is not None:
             if self.rests_on['environment'] == old:
@@ -1055,7 +1070,8 @@ class Environment:
                   (len(self.specifications), 'specification')]
         said = [f'{n} {word}{"s" * (n != 1)}' for n, word in counts if n]
         if self.rests_on is not None:
-            said.append(f'rests on {self.rests_on["environment"]}')
+            along = f' along {self.rests_on["axis"]["axis"]}' if 'axis' in self.rests_on else ''
+            said.append(f'rests on {self.rests_on["environment"]}{along}')
         return ': '.join(filter(None, (self.title.strip(), ', '.join(said))))
 
     def as_dict(self) -> dict[str, Any]:

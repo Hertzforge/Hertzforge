@@ -2038,7 +2038,8 @@ def marked_again(steps: Sequence[Mapping[str, Any]]) -> set[int]:
 
 #: what a step reads beside the data it works on, by the parameter that names it: two steps that
 #: share nothing else are two pieces of work, and not one done again
-_BESIDE = frozenset({'article_model', 'frfs', 'geometry', 'map', 'policy', 'region', 'shapes'})
+_BESIDE = frozenset({'article_model', 'component', 'frfs', 'geometry', 'map', 'policy', 'region',
+                     'shapes'})
 #: the operations past Screen and Reduce that work on each record by itself, as those stages do
 _EACH_RECORD = frozenset({'project.lift_tones'})
 
@@ -3690,11 +3691,13 @@ _CHECK_AS_READ = ('project.reduce_shocks', 'project.limit_shocks')
 
 
 def _own_and_below(objects: Mapping[str, Any], record: DerivationRecord) -> tuple[str, ...]:
-    """The environment of a derivation and the system's it rests on, where it is a component's, by
-    the names they have now."""
-    own = record.aliases.get(record.environment, record.environment)
-    below = getattr(objects.get(own), 'rests_on', None)
-    return (own, below['environment']) if below else (own,)
+    """The environment of a derivation and those it rests on, one under the other, by the names
+    they have now: a component's rests on the system's, and one of its axes on the component's."""
+    out = [record.aliases.get(record.environment, record.environment)]
+    while (below := getattr(objects.get(out[-1]), 'rests_on', None)) \
+            and below['environment'] not in out:
+        out.append(below['environment'])
+    return tuple(out)
 
 
 def _listed_below(objects: Mapping[str, Any], record: DerivationRecord, environment: Any
@@ -4192,19 +4195,22 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         from .component_environment import since_mapped
 
         since = since_mapped(objects, environment, event)
+        again = 'Derive Single-Axis Specifications' if 'axis' in environment.rests_on \
+            else 'Derive for a Component'
         if since:
             out.append(OpenFinding(
                 'reduce', _of('mapped_since', 'What the records are mapped from is not as it was: '
                               + '; '.join(said for said, _content_of_it in since), since),
-                'Bring everything up to date with Derive for a Component', True, 'look',
+                f'Bring everything up to date with {again}', True, 'look',
                 effect='What was mapped before is used as it was mapped.', kind='mapped_since'))
     if record is None:
         return out
     steps = record.steps
     rests = _rests_on(steps, specification)
+    from .component_environment import MAPPINGS
     # what a component's environment mapped: what changed behind it is told once, above
     mapping = set() if getattr(environment, 'rests_on', None) is None else {
-        k for k, step in enumerate(steps) if step['operation'] == 'project.map_to_component'}
+        k for k, step in enumerate(steps) if step['operation'] in MAPPINGS}
 
     def left(stale: Collection[int]) -> list[int]:
         """Those of these steps that no later run stands in for. One the specification rests on

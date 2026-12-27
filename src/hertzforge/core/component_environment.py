@@ -1,6 +1,9 @@
 """What a component's environment takes from the system's it rests on: the matrix each field record
 came to there, told by what it was made from and never by a name, and what of all that is behind a
-mapped source is not as it was when it was mapped."""
+mapped source is not as it was when it was mapped.
+
+An environment for a single axis of the interface rests on the component's in the same way, one
+environment for each axis, and its sources are taken from the component's by a step of their own."""
 
 from __future__ import annotations
 
@@ -17,9 +20,13 @@ from .environment import (
     rests_on_expansion,
 )
 from .event_lineage import _makers, _records
+from .table_coordinates import MOTIONS
 
 #: the operation that takes a matrix to the component
 MAPPING = 'project.map_to_component'
+#: the operation that takes one axis of what was mapped
+TAKING = 'project.take_axis'
+MAPPINGS = (MAPPING, TAKING)
 
 
 def is_matrix(obj: Any) -> bool:
@@ -134,9 +141,10 @@ class MappedBy(NamedTuple):
     step: int
 
     def read(self, param: str) -> tuple[str, str]:
-        """(name now, content then) of what the step read as `param`: the `source` or the `map`."""
-        entry = next(each for each in self.record.steps[self.step]['reads']
-                     if each.get('param') == param)
+        """(name now, content then) of what the step read as `param`: `source` or `map`; ('', '')
+        where it read none."""
+        entry = next((each for each in self.record.steps[self.step]['reads']
+                      if each.get('param') == param), {'name': '', 'sha256': ''})
         return self.record.aliases.get(entry['name'], entry['name']), entry['sha256']
 
 
@@ -144,7 +152,7 @@ def mapped_by(objects: Mapping[str, Any], environment: str, name: str) -> Mapped
     """The mapping step that made a source of a component's environment as it is now, one not issued
     before one that is; None for a source no such step left as it is."""
     held = [MappedBy(called, record, k) for called, record, k, _j
-            in _makers(objects, environment, name) if record.steps[k]['operation'] == MAPPING]
+            in _makers(objects, environment, name) if record.steps[k]['operation'] in MAPPINGS]
     return next((each for each in reversed(held) if not each.record.frozen),
                 held[-1] if held else None)
 
@@ -156,10 +164,13 @@ TAKEN = ('weight', 'uncertainty_db', 'unit')
 def mapped_sources(objects: Mapping[str, Any], environment: str, event: Mapping[str, Any]
                    ) -> dict[str, dict[str, Any]]:
     """{the system's record: the source of a component's event it was mapped to}. One a person took
-    out and named again, which is how its weight is changed, is known by the step that made it."""
+    out and named again, which is how its weight is changed, is known by the step that made it.
+    Of one axis they are the component's sources, and one mapped again under another name is known
+    by the system's record it is of."""
     out = {source['mapped']['record']: source for source in event['sources']
            if 'mapped' in source}
-    system = objects.get((objects[environment].rests_on or {}).get('environment'))
+    rests = objects[environment].rests_on or {}
+    system = objects.get(rests.get('environment'))
     original = (event.get('original') or {}).get('event')
     theirs = next((each for each in getattr(system, 'events', ()) if each['name'] == original),
                   None)
@@ -171,13 +182,27 @@ def mapped_sources(objects: Mapping[str, Any], environment: str, event: Mapping[
         matrix, one = by.read('source')[0], by.read('map')[0]
         for each in theirs['sources']:
             record = each['object']
-            if record not in out and record in objects and one in objects and matrix in matrices_of(
-                    objects, objects[environment].rests_on['environment'], original, record):
+            # an axis is taken from the component's source itself
+            if record not in out and record in objects and (record == matrix if 'axis' in rests else (
+                    one in objects and matrix in matrices_of(
+                        objects, rests['environment'], original, record))):
                 out[record] = {**source, 'mapped': {
                     'record': record, 'sha256': content_hash(objects[record]), 'matrix': matrix,
                     'map': one, 'reached': how_mapped(objects[source['object']]),
-                    'taken': {key: each.get(key, '') for key in TAKEN}}}
+                    'taken': {key: each.get(key, '') for key in TAKEN},
+                    **({'of': of} if 'axis' in rests and (of := _system_record(each)) else {})}}
+    if 'axis' in rests and theirs is not None:
+        listed = {_system_record(each): each['object'] for each in theirs['sources']
+                  if each['object'] not in out}
+        here = {each['object'] for each in theirs['sources']}
+        out = {record if record in here else listed.get(source['mapped'].get('of'), record): source
+               for record, source in out.items()}
     return out
+
+
+def _system_record(source: Mapping[str, Any]) -> str:
+    """The system's record a source of a component's event was mapped from; '' where none was."""
+    return str((source.get('mapped') or {}).get('record', ''))
 
 
 def left_out(objects: Mapping[str, Any], environment: str, event: str) -> set[str]:
@@ -189,7 +214,7 @@ def left_out(objects: Mapping[str, Any], environment: str, event: str) -> set[st
     listed = {source['object'] for source in life.event(event)['sources']}
     return {record.aliases.get(read['name'], read['name'])
             for _called, record in _records(objects, environment) if record.event == event
-            for step in record.steps if step['operation'] == MAPPING
+            for step in record.steps if step['operation'] in MAPPINGS
             and not any(record.aliases.get(made['name'], made['name']) in listed
                         for made in step['produced'])
             for read in step['reads'] if read.get('param') == 'source'}
@@ -215,6 +240,8 @@ def since_mapped(objects: Mapping[str, Any], environment: Environment, event: Ma
         out.append((f'the event {original["event"]} of {rests["environment"]} changed',
                     event_hash(theirs)))
     listed = {source['object']: source for source in theirs['sources']}
+    if 'axis' in rests:
+        return out + _since_taken(objects, called, rests, theirs, event)
     mapped = [*mapped_sources(objects, called, event).values()]
     maps = {source['mapped']['map'] for source in mapped} | {rests['map']['name']}
     for name in sorted(maps):
@@ -229,16 +256,7 @@ def since_mapped(objects: Mapping[str, Any], environment: Environment, event: Ma
     for source in mapped:
         said = source['mapped']
         record = said['record']
-        if record not in objects:
-            out.append((f'{record} is not in the project', ''))
-        elif content_hash(objects[record]) != said['sha256']:
-            out.append((f'{record} changed', content_hash(objects[record])))
-        if record not in listed:
-            out.append((f'{record} is no source of {original["event"]} now', ''))
-        elif {key: listed[record].get(key) or type(value)() for key, value in said['taken'].items()
-              } != said['taken']:
-            out.append((f'what {original["event"]} says of {record} changed',
-                        str([listed[record].get(key) for key in said['taken']])))
+        out += _since_listed(objects, listed, original['event'], said)
         by = mapped_by(objects, called, source['object'])
         if by is None:
             continue                            # changed since by somebody, which is told of it
@@ -265,6 +283,74 @@ def since_mapped(objects: Mapping[str, Any], environment: Environment, event: Ma
     return list(dict.fromkeys(out))
 
 
+def _since_listed(objects: Mapping[str, Any], listed: Mapping[str, Any], event: str,
+                  said: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What changed of the record a source is of, and of what the event it is in says of it."""
+    record, out = said['record'], []
+    if record not in objects:
+        out.append((f'{record} is not in the project', ''))
+    elif content_hash(objects[record]) != said['sha256']:
+        out.append((f'{record} changed', content_hash(objects[record])))
+    if record not in listed:
+        out.append((f'{record} is no source of {event} now', ''))
+    elif {key: listed[record].get(key) or type(value)() for key, value in said['taken'].items()
+          } != said['taken']:
+        out.append((f'what {event} says of {record} changed',
+                    str([listed[record].get(key) for key in said['taken']])))
+    return out
+
+
+def _since_taken(objects: Mapping[str, Any], called: str, rests: Mapping[str, Any],
+                 theirs: Mapping[str, Any], event: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """`since_mapped` of an event of one axis: the component's event and its sources, the component
+    and where its points are. What the component's environment is itself behind is told of the
+    derivation there, which this one reads."""
+    out: list[tuple[str, str]] = []
+    listed = {source['object']: source for source in theirs['sources']}
+    known = mapped_sources(objects, called, event)
+    for now, source in known.items():
+        said = source['mapped']
+        if now != said['record']:
+            out.append((f'{said["record"]} was mapped again, as {now}', content_hash(objects[now])
+                        if now in objects else ''))
+            continue
+        out += _since_listed(objects, listed, theirs['name'], said)
+        by = mapped_by(objects, called, source['object'])
+        for read in () if by is None else by.record.steps[by.step]['reads']:
+            name = by.record.aliases.get(read['name'], read['name'])
+            if name == said['record']:
+                continue
+            if name not in objects:
+                out.append((f'{name} is not in the project', ''))
+            elif content_hash(objects[name]) != read['sha256']:
+                out.append((f'{name} changed', content_hash(objects[name])))
+    passed = left_out(objects, called, event['name'])
+    component = objects.get(rests['component']['name'])
+    out += [(f'{name} can be taken along {rests["axis"]["axis"]} and is not',
+             content_hash(objects[name]))
+            for name in listed if name not in known and name not in passed and name in objects
+            and holds_interface(component, objects[name])]
+    return list(dict.fromkeys(out))
+
+
+def holds_interface(component: Any, obj: Any) -> bool:
+    """Whether a matrix holds motions of a component's interface, or channels at its points."""
+    if not is_matrix(obj):
+        return False
+    wanted = {f'{motion}+' for motion in MOTIONS} | {
+        f'{point["node"]}{axis}+' for point in getattr(component, 'interface', ())
+        if 'node' in point for axis in 'XYZ'}
+    return bool(wanted & {str(each) for each in obj.response_dof})
+
+
+def axes_of(objects: Mapping[str, Any], environment: str) -> dict[str, str]:
+    """{axis: its environment} of the single axes derived from a component's environment, which are
+    the tests that go together."""
+    return {each.rests_on['axis']['axis']: name for name, each in objects.items()
+            if isinstance(each, Environment) and 'axis' in (each.rests_on or {})
+            and each.rests_on['environment'] == environment}
+
+
 def _now(objects: Mapping[str, Any], rests: Mapping[str, Any], event: str, record: str,
          component_map: str) -> tuple[str, list[str]]:
     """`with_gauges` of what a record of the system's event came to, for a map."""
@@ -274,5 +360,6 @@ def _now(objects: Mapping[str, Any], rests: Mapping[str, Any], event: str, recor
                        objects[component_map].inputs)
 
 
-__all__ = ['MAPPING', 'TAKEN', 'MappedBy', 'is_matrix', 'left_out', 'mapped_by', 'mapped_sources',
-           'matrices_of', 'since_mapped', 'with_gauges']
+__all__ = ['MAPPING', 'MAPPINGS', 'TAKEN', 'TAKING', 'MappedBy', 'axes_of', 'holds_interface',
+           'is_matrix', 'left_out', 'mapped_by', 'mapped_sources', 'matrices_of',
+           'since_mapped', 'with_gauges']

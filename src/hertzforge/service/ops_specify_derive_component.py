@@ -26,6 +26,7 @@ from hertzforge.core.environment import (
     Environment,
     content_hash,
     event_hash,
+    how_mapped,
     marks_of,
 )
 from hertzforge.core.event_lineage import _makers
@@ -81,8 +82,13 @@ class _Line:
 
 def _asked(project: Any, params: Mapping[str, Any]) -> tuple[str, str, str]:
     """(the system's environment, the map, the component's environment there is or '')."""
-    system, by, name = params['environment'], params['map'], text(params['name']).strip()
+    system, by = params['environment'], params['map']
+    with core_refusals():
+        name = text(params['name']).strip()
     rests = project[system].rests_on
+    if rests is not None and 'axis' in rests and rests['environment'] in project:
+        system = rests['environment']           # one axis of a component's is brought here by it
+        rests = project[system].rests_on
     if rests is not None and by in ('', rests['map']['name']):
         own, system, by = system, rests['environment'], rests['map']['name']
         for each in (system, by):
@@ -96,7 +102,7 @@ def _asked(project: Any, params: Mapping[str, Any]) -> tuple[str, str, str]:
                       detail=of_param('map'))
     held = {called: each.rests_on for called, each in project.items()
             if isinstance(each, Environment) and each.rests_on is not None
-            and each.rests_on['environment'] == system}
+            and each.rests_on['environment'] == system and 'axis' not in each.rests_on}
     if name in held:
         return system, by, name
     return system, by, '' if name else next(
@@ -290,22 +296,24 @@ def _started(project: Any, params: Mapping[str, Any], system: str, component: st
         f'{component}, {held.title.strip()}' if held.title.strip() else '')
 
 
-def _events_linked(project: Any, system: str, own: str) -> tuple[list[str], list[str]]:
+def _events_linked(project: Any, system: str, own: str, along: str = ''
+                   ) -> tuple[list[str], list[str]]:
     """Give the component's environment the system's events, each linked: (what was changed, what
-    was left), in words. An event somebody changed here keeps what they gave it."""
+    was left), in words. An event somebody changed here keeps what they gave it. `along` is said
+    after the name of each, where the environment is for a single axis."""
     done, left = [], []
     values = ('kind', 'duration_s', 'occurrences', 'location')
     for event in project[system].events:
         name, now, there = event['name'], event_hash(event), _own_event(project, own, event['name'])
-        by = _carried(event.get('chosen', {}), values)
+        by, mine = _carried(event.get('chosen', {}), values), name + along
         if there is None:
-            if any(each['name'] == name for each in project[own].events):
-                left.append(f'{own} has an event {name} of its own, so the system\'s is not added: '
-                            'rename one of them')
+            if any(each['name'] == mine for each in project[own].events):
+                left.append(f'{own} has an event {mine} of its own, so that of {system} is not '
+                            'added: rename one of them')
                 continue
-            _edited(project, own, 'add_event', name, *(event[key] for key in values), by=by)
-            _edited(project, own, 'link_event', name, name, now)
-            done.append(f'{name} added')
+            _edited(project, own, 'add_event', mine, *(event[key] for key in values), by=by)
+            _edited(project, own, 'link_event', mine, name, now)
+            done.append(f'{mine} added')
         elif there['original']['sha256'] != now and (
                 why := _not_an_agents(project, own, there['name'])):
             left.append(why)
@@ -336,16 +344,17 @@ def _named_again(project: Any, own: str) -> None:
                 said = source['mapped']
                 _edited(project, own, 'map_source', event['name'], source['object'], *(
                     said[key] for key in ('record', 'matrix', 'map', 'reached')),
-                    {'sha256': said['sha256'], **said['taken']})
+                    {'sha256': said['sha256'], **said['taken']}, **_of(said))
 
 
-def _derivation_of(project: Any, own: str, event: str, component: str) -> str:
-    """The open derivation of an event that its mapping steps are in, started where there is none."""
+def _derivation_of(project: Any, own: str, event: str, component: str, op: str = APPLY) -> str:
+    """The open derivation of an event that its mapping steps, or those of `op`, are in, started
+    where there is none."""
     held = [name for name, each in project.items() if isinstance(each, DerivationRecord)
             and not each.frozen and each.event == event
             and each.aliases.get(each.environment, each.environment) == own]
     return next((name for name in held if any(
-        step['operation'] == APPLY for step in project[name].steps)), held[0] if held else '') \
+        step['operation'] == op for step in project[name].steps)), held[0] if held else '') \
         or project.start_derivation(own, event, f'{event} at {component} Derivation')
 
 
@@ -354,14 +363,21 @@ def _mapped(project: Any, system: str, by: str, own: str, component: str, line: 
     there = _own_event(project, own, line.event)
     if there is None:
         return                                  # said of the event
-    event, theirs = there['name'], project[system]._source(line.event, line.record)
-    again, k = _derivation_of(project, own, event, component), None
+    _placed(project, system, by, own, component, line, there['name'], APPLY, {'map': by})
+
+
+def _placed(project: Any, system: str, by: str, own: str, component: str, line: _Line, event: str,
+            op: str, asked: Mapping[str, Any]) -> None:
+    """Run `op` on one record as a step of an event of `own`, in the place of the step that did it
+    before, and name what it made a source of that event, tagged with the record it is of."""
+    theirs = project[system]._source(line.event, line.record)
+    again, k = _derivation_of(project, own, event, component, op), None
     if line.product:
         held = ce.mapped_by(project, own, line.product)
         assert held is not None
         again, k = held.derivation, held.step
     with doing_again(k):
-        run_operation(project, APPLY, {'source': line.matrix, 'map': by, 'derivation': again})
+        run_operation(project, op, {'source': line.matrix, **asked, 'derivation': again})
     record: DerivationRecord = project[again]
     made = record.steps[-1 if k is None else k]['produced'][0]['name']
     made = record.aliases.get(made, made)
@@ -384,9 +400,15 @@ def _mapped(project: Any, system: str, by: str, own: str, component: str, line: 
             {'class': 'default', **_carried(theirs.get('chosen', {}), (*values, 'label'))},
             theirs.get('unit', ''), next((said for said, each in ORIGINS.items() if each == label), ''))
     _edited(project, own, 'map_source', event, made, line.record, line.matrix, by,
-            project[by].reached(*_ends(project, made)), {
+            project[by].reached(*_ends(project, made)) if op == APPLY else how_mapped(project[made]), {
                 'sha256': content_hash(project[line.record]), **{
-                    key: theirs.get(key, '') for key in values}})
+                    key: theirs.get(key, '') for key in values}},
+            **({} if op == APPLY else _of({'of': ce._system_record(theirs)})))
+
+
+def _of(said: Mapping[str, Any]) -> dict[str, str]:
+    """The system's record behind a source of one axis, where there is one to say."""
+    return {'of': said['of']} if said.get('of') else {}
 
 
 def _ends(project: Any, made: str) -> tuple[float, float]:
@@ -437,7 +459,8 @@ def _said_only(project: Any, own: str, system: str, lines: Sequence[_Line]) -> N
         digits = content_hash(project[line.record])
         if now != said['taken'] or digits != said['sha256']:
             _edited(project, own, 'map_source', there['name'], line.product, line.record,
-                    line.matrix, said['map'], said['reached'], {'sha256': digits, **now})
+                    line.matrix, said['map'], said['reached'], {'sha256': digits, **now},
+                    **_of(said))
 
 
 def _later(project: Any, own: str) -> list[str]:
