@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { namesApart } from './segments';
-	import { keptRange, niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
+	import { bandEdges, keptRange, niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
 	import LinLog from './LinLog.svelte';
 	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
@@ -364,14 +364,14 @@
 		const within = home && xs ? shownCols(cols).map((col) => Array.from(col, (value, i) => (xs[i] >= home[0] && xs[i] <= home[1] ? value : null))) : shownCols(cols);
 		// a decimated series drawn with its smallest values (a band or a second line) is ranged on them too
 		const lows = envelope || lowLine ? view.series.filter((sr, i) => sr.y_min && styled[i]?.kept !== false && sr.autoscale !== false).map((sr) => sr.y_min as ArrayLike<number>) : [];
-		const ext = finiteExtent([...within, ...lows], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
+		const ext = finiteExtent([...within, ...lows, ...bandEdges(view.bands, home)], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
 		// worked out aside and set once: read back here, it would run this effect again
 		let opens: number | null = null;
 		if (logY && !live && !showsAll) {
 			// (a `limit` is computed from the records and falls away with them)
 			const whole = (i: number) => ['reference', 'tolerance', 'abort'].includes(view.series[i]?.role ?? '');
 			const at = view.series.map((_, i) => i).filter((i) => styled[i]?.kept !== false && view.series[i].autoscale !== false);
-			opens = openingFoot(within.filter((_, k) => !whole(at[k])), within.filter((_, k) => whole(at[k])));
+			opens = openingFoot(within.filter((_, k) => !whole(at[k])), [...within.filter((_, k) => whole(at[k])), ...bandEdges(view.bands, home)]);
 			if (opens !== null) ext[0] = opens;
 		}
 		foot = opens;
@@ -1909,6 +1909,8 @@
 	const LEGEND_FOLD = 8;
 	let legendOpen = $state(false);
 	const legendFolds = $derived(legendEntries.length > LEGEND_FOLD);
+	/** A legend under a plot at rest that may have more rows than its box shows: it says how many it holds, and lists them all when asked. */
+	const capped = $derived(!live && !named && legendFolds);
 	const limitKeys = $derived(limitKey(styled));
 
 	/** The marks' readout sits in a top corner the legend does not take. */
@@ -2105,11 +2107,14 @@
 		</div>
 	{/if}
 	{@const folds = live && legendFolds}
-	<ul class="legend" class:open={folds && legendOpen} aria-label="Legend" data-testid="spectrum-legend">
+	<ul class="legend" class:open={folds && legendOpen} class:whole={capped && listAll} aria-label="Legend" data-testid="spectrum-legend">
 		{#if live && readout}<li class="xline num" class:linked={xReadout !== null && !cursorIsLocal}>{view.x.label} <span class="xval">{xReadout ?? '-'}</span> {view.x.unit ?? ''}</li>{/if}
 		{#if folds}
 			<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
 			{#if !legendOpen}{@render limitsNamed(true)}{/if}
+		{/if}
+		{#if capped}
+			<li class="count">{legendEntries.length} curves <button class="btn ghost sm" aria-expanded={listAll} data-testid="spectrum-legend-all" onclick={() => (listAll = !listAll)}>{listAll ? 'List Fewer' : 'List All'}</button></li>
 		{/if}
 		{#each crowds as { what, all }, i (i)}
 			<li>{@render swatch(all[0])}<span class="name">{all.length} curves: {what}</span> <span class="style">{all[0].styleWords}</span></li>
@@ -2272,6 +2277,14 @@
 
 	.legend .fold {
 		font-weight: var(--weight-strong);
+	}
+
+	.legend.whole {
+		max-height: none;
+	}
+
+	.legend .count {
+		flex: 0 0 100%;
 	}
 
 	/* named: nothing is cut or scrolled out of sight, and the plot keeps its height */

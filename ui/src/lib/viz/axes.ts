@@ -155,3 +155,12 @@ export function keptRange(was: { shown: { min?: number | null; max?: number | nu
 	if (was.followX || !was.zoomedX || !was.sameTitle || shown?.min == null || shown.max == null) return null;
 	return { min: shown.min, max: shown.max };
 }
+
+/**
+ * The edges of a view's alarm and abort zones, one column each, for the y range to take in: a
+ * limit the legend names is on the plot. `within` leaves out what is off the x the plot opens on.
+ */
+export function bandEdges(bands: readonly { x: readonly (number | null)[]; lower: readonly (number | null)[] | null; upper: readonly (number | null)[] | null }[] | undefined, within?: readonly [number, number]): (number | null)[][] {
+	const inside = (x: number | null) => !within || (x !== null && x >= within[0] && x <= within[1]);
+	return (bands ?? []).flatMap((b) => [b.lower, b.upper].flatMap((edge) => (edge ? [edge.map((v, i) => (inside(b.x[i]) ? v : null))] : [])));
+}

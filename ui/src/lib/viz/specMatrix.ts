@@ -73,15 +73,18 @@ export function readMatrix(magnitude: SpectrumView, phase: SpectrumView): SpecMa
 	return names.length === n ? out : null;
 }
 
+/** Under this coherence a line's phase is noise, and is not drawn. */
+export const PHASE_COHERENCE = 0.1;
+
 /** What the cell at row r, column c draws, line by line; NaN where there is none. */
 export function cellValues(m: SpecMatrix, r: number, c: number): Float64Array {
 	const n = m.names.length;
 	const kind = quantityAt(r, c);
-	if (kind === 'phase') return Float64Array.from(m.phase[r * n + c]);
 	const g = m.magnitude[r * n + c];
 	if (kind === 'level') return Float64Array.from(g, (v) => (v > 0 ? v : NaN));
 	const [a, b] = [m.magnitude[r * n + r], m.magnitude[c * n + c]];
-	return Float64Array.from(g, (v, k) => (a[k] > 0 && b[k] > 0 ? (v * v) / (a[k] * b[k]) : NaN));
+	const coherence = Float64Array.from(g, (v, k) => (a[k] > 0 && b[k] > 0 ? (v * v) / (a[k] * b[k]) : NaN));
+	return kind === 'phase' ? Float64Array.from(m.phase[r * n + c], (v, k) => (coherence[k] >= PHASE_COHERENCE ? v : NaN)) : coherence;
 }
 
 /** A coherence averaged over `band`, the whole of it unless one is given, each line by the part of its bin inside; null with none. */
@@ -186,7 +189,7 @@ export function largeView(m: SpecMatrix, r: number, c: number): SpectrumView {
 		const level = kind === 'level';
 		return { view: 'spectrum', title: level ? `Level of ${row}` : `Coherence of ${row} and ${column}`, x: axis, y: level ? { label: m.label, unit: m.units[r], scale: 'log' } : { label: 'Coherence', unit: null, scale: 'linear' }, series: [{ name: level ? row : `${row} and ${column}`, role: 'measured', x: m.x, y: values }] };
 	}
-	return { view: 'spectrum', title: `Phase of ${column} relative to ${row}`, x: axis, y: { label: 'Phase', unit: '°', scale: 'linear' }, series: wrapped(m.x, values).runs.map((run) => ({ name: `${column} relative to ${row}`, role: 'measured', x: Float64Array.from(run, (p) => p[0]), y: Float64Array.from(run, (p) => p[1]) })) };
+	return { view: 'spectrum', title: `Phase of ${column} relative to ${row}`, x: axis, y: { label: 'Phase', unit: '°', scale: 'linear' }, series: (values.some(Number.isFinite) ? wrapped(m.x, values).runs : [Array.from(m.x, (x): [number, number] => [x, NaN])]).map((run) => ({ name: `${column} relative to ${row}`, role: 'measured', x: Float64Array.from(run, (p) => p[0]), y: Float64Array.from(run, (p) => p[1]) })) };
 }
 
 // ---- where things go ------------------------------------------------------------------------

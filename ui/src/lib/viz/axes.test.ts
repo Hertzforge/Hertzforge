@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { along, keptRange, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
+import { along, bandEdges, keptRange, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
 import { logRange } from './logTicks';
+
+describe('the y range of a plot with alarm and abort bands', () => {
+	const bands = [
+		{ kind: 'warning' as const, x: [10, 100, 1000], lower: [0.5, 0.5, 0.5], upper: [2, 2, 2] },
+		{ kind: 'over' as const, x: [10, 100, 1000], lower: [4, 4, 40], upper: null },
+		{ kind: 'under' as const, x: [10, 100, 1000], lower: null, upper: [0.25, 0.25, null] }
+	];
+	it('takes in the edges of its bands, so a limit the legend names is on the plot', () => {
+		expect(bandEdges(bands).flat().filter((v) => v !== null).sort((a, b) => (a as number) - (b as number))).toEqual([0.25, 0.25, 0.5, 0.5, 0.5, 2, 2, 2, 4, 4, 40]);
+		expect(bandEdges(undefined)).toEqual([]);
+	});
+	it('takes in only the part of them the plot opens on', () => {
+		expect(bandEdges(bands, [10, 100]).flat()).not.toContain(40);
+	});
+});
 
 describe('the x range a rebuilt plot opens on', () => {
 	const shown = { min: 1, max: 10 };
