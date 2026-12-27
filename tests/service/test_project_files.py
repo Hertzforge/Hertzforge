@@ -3,6 +3,8 @@ units it was shown in come back, an import is named for its file, says when the 
 before, and is refused without the path of this service's copy."""
 
 import asyncio
+import copy
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +14,7 @@ import hertzforge as hz
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.runs import RunIdentity
-from hertzforge.io import import_file, matlab
+from hertzforge.io import import_file, matlab, run_convert
 from hertzforge.service import acting, projects
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import Connection, Service
@@ -230,6 +232,34 @@ def test_an_import_says_when_the_file_came_in_before(tmp_path):
     _state, added = imported_again(state, other)
     (said,) = projects.again_notes(state.project, added)
     assert said.startswith('Spaced holds exactly what Mount holds')
+
+
+def test_two_runs_are_not_one_file_brought_in_twice(tmp_path):
+    golden = PLATE.parents[1] / 'schema' / 'golden' / 'runs' / 'random'
+    folder = tmp_path / 'random'
+    shutil.copytree(golden, folder)
+    record = hz.Project.open(run_convert.convert(str(folder)).path)['Run Record']
+    project = hz.Project()
+    for number in ('', ' (2)'):
+        project.add(f'inputs{number}', history())
+        project.add(f'Run Record{number}', copy.deepcopy(record))
+        project.object_groups.append({'name': f'Run{number}', 'members': [f'inputs{number}',
+                                                                      f'Run Record{number}']})
+    assert projects.again_notes(project, ['inputs (2)', 'Run Record (2)']) == []
+
+
+def test_what_a_derivation_made_unchanged_is_not_taken_for_a_second_import():
+    from hertzforge.core.derivation import DerivationRecord
+    from hertzforge.service.ops_specify_names import twin_of
+
+    project = hz.Project()
+    project.add('Climb', history())
+    project.add('Climb Screened', history())
+    assert twin_of(project, 'Climb') == 'Climb Screened'
+    project.add('Record', DerivationRecord('Life', 'Ascent'))
+    project.append_step('Record', 'screen', 'project.screen_data', {}, {},
+                        ['Climb'], ['Climb Screened'])
+    assert twin_of(project, 'Climb') == ''
 
 
 def imported_again(state, path):

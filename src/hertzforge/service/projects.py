@@ -578,6 +578,7 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of a file brought in before: the same file, by its checksum, or one
     that holds the same data as an object the project has."""
     from hertzforge.core.environment import holds_data
+    from hertzforge.core.run_record import RunRecord
 
     from .ops_specify_names import twin_of
 
@@ -603,8 +604,12 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
             out.append(f'{entry["name"]}: the same file, byte for byte, as the one {before[0]} '
                        'came from')
             said.update(mine)
+    # two runs of one setup are two runs, whatever a simulator repeats in the second
+    of_runs = {name for group in project.object_groups for name in group['members']
+               if any(isinstance(project.get(each), RunRecord) for each in group['members'])}
     out += [f'{name} holds exactly what {twin} holds: the same data may have been brought in twice'
-            for name in added if name not in said and holds_data(project[name])
+            for name in added if name not in said and name not in of_runs
+            and holds_data(project[name])
             and (twin := twin_of(project, name))
             and twin not in added]
     return out

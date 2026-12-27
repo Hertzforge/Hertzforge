@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core.data import DataArray, TimeHistory, channel_quantities
+from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.environment import UNIT_NOT_STATED as NOT_STATED
 from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.person_name import named
@@ -161,12 +162,15 @@ def twin_of(project: Any, name: str) -> str:
     same samples on the same channels is the same, whatever a reader wrote beside it of the file
     it came in."""
     obj = project[name]
+    # what a step of a derivation made of it, unchanged, was brought in by nobody
+    made = {each['name'] for record in project.values() if isinstance(record, DerivationRecord)
+            for step in record.steps for each in step['produced']}
     if isinstance(obj, DataArray):
         return next((other for other, held in project.items() if other != name
-                     and type(held) is type(obj) and _same_samples(held, obj)), '')
+                     and other not in made and type(held) is type(obj) and _same_samples(held, obj)), '')
     digest = content_hash(obj)
     return next((other for other, held in project.items() if other != name
-                 and type(held) is type(obj)
+                 and other not in made and type(held) is type(obj)
                  and getattr(held, 'num_records', 0) == getattr(obj, 'num_records', 0)
                  and content_hash(held) == digest), '')
 
