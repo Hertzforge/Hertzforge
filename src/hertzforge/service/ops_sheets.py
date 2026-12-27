@@ -1258,7 +1258,7 @@ OPERATIONS = (
                 'profile is written with ±3 dB and ±6 dB, which are the project\'s own default '
                 'until a person states them.',
         params=(SPECIFICATION,
-                Param('alarm_db', 'Alarm, either way', 'number', unit='dB', min=0.1, max=40.0,
+                Param('alarm_db', 'Alarm (the warning band of a plot), either way', 'number', unit='dB', min=0.1, max=40.0,
                       step=0.5),
                 Param('abort_db', 'Abort, either way', 'number', unit='dB', min=0.1, max=40.0,
                       step=0.5), INSIDE),

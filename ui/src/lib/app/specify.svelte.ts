@@ -20,6 +20,7 @@ import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, produ
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
 const ADD_SOURCE = 'project.add_environment_source';
+const ALL_ADDED = 'Every object this takes is a source of the event already. Import or make another to add it.';
 /** The kinds of object each kind of event can be derived from. */
 const SERVES: Record<string, string[]> = {
 	random: ['time_history', 'psd', 'specification'],
@@ -60,6 +61,8 @@ const SAME_THING: Record<string, string> = { threshold: 'rise_db', rise_db: 'thr
 /** Fields whose lines are each of one object: what several objects keep is put together. */
 const BY_LINE = new Set(['reject', 'restore', 'weights', 'adders']);
 const SET_TOLERANCE = 'project.set_tolerance';
+/** What changes a specification itself, and makes no other: of one that is issued, a copy (`_on_its_own` in `ops_sheets.py`). */
+const EDITED_IN_PLACE = new Set(['project.edit_specification', SET_TOLERANCE]);
 /** The bands of a specification, by the field that states each. */
 const BANDS: Record<string, string> = { alarm_db: 'Alarm', abort_db: 'Abort' };
 const SCREEN_DATA = 'project.screen_data';
@@ -581,7 +584,8 @@ export class SpecifyState {
 		// what this derivation made is no source of it
 		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
 		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
-		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
+		const taken = !options.some((o) => o.value !== '') && p.options.some((o) => already.has(String(o.value)));
+		return { ...p, ...(taken ? { none_said: ALL_ADDED } : {}), options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */
@@ -708,7 +712,7 @@ export class SpecifyState {
 			else if (p.name === 'dofs' && dofs.length) out.dofs = { many: true, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (p.name === 'shared' && dofs.length) out.shared = { many: false, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (this.listOf(p).length) out[p.name] = { many: !!p.offers, heading: /shock/.test(p.offers ?? p.picks ?? '') ? 'Records of shocks' : 'Channels', options: this.listOf(p).map((each) => ({ value: each, label: each })) };
-			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Made in this derivation', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
+			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Sources of the event, and what was made of them', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
 				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
@@ -929,9 +933,13 @@ export class SpecifyState {
 		}
 		const source = this.opId === ADD_SOURCE && this.params.find((p) => p.name === 'source');
 		const held = this.event?.sources.map((each) => each.object) ?? [];
-		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: 'Every object this takes is a source of the event already. Import or make another to add it.' };
-		if (source && this.nothingToAdd) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: ALL_ADDED };
+		if (source && this.nothingToAdd && (source as { none_said?: string }).none_said !== ALL_ADDED) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
 		if (this.addable.length) out.source = { ...out.source, text: `${out.source ? `${out.source.text} ` : ''}Others of its kind can be ticked at the foot of this form, to add them in the same step.` };
+		const worked = EDITED_IN_PLACE.has(this.opId ?? '') && this.openRecord && this.issuedHere.find((each) => each.object === this.values.specification);
+		if (worked) out.specification = this.steps.some((step) => step.makes.includes(worked.object))
+			? { lead: `Issued as revision ${worked.revision}.`, text: `${this.openRecord!.name} changes a copy of its own; what is issued stays as it is.` }
+			: { lead: `Issued as revision ${worked.revision}.`, text: 'What is issued does not change. Start its next revision, or work on a copy.' };
 		if (this.orderWanted) out.order = { lead: 'Required.', text: 'No document read here gives the order for this margin and this floor.' };
 		return out;
 	}
@@ -1011,6 +1019,10 @@ export class SpecifyState {
 	/** What the last import brought in that is not a source of the event yet. */
 	private get justIn(): string[] {
 		const held = this.event?.sources.map((each) => each.object) ?? [];
+		// what came into the project after them, by another way than this window's own import, is the last there is
+		const kinds = objectKinds(this.params.find((p) => p.name === 'source') ?? ({} as ParamDescriptor));
+		const last = this.objects.filter((o) => kinds.includes(o.kind) && !(o as ProjectObject & { made_in?: string[] }).made_in?.length).at(-1);
+		if (last && !this.app.project.cameIn.includes(last.name)) return [];
 		return this.app.project.cameIn.filter((name) => !held.includes(name));
 	}
 	/** A person worked in a field. */

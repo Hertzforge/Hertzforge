@@ -2650,6 +2650,15 @@ describe('what a form of Specify opens with, and who signs', () => {
 		expect(s.values.source, 'one that is a source already is passed over').toBe('Other');
 		expect(s.notes.source).toEqual({ lead: 'DEFAULT.', text: 'It came in with the last import.' });
 	});
+	it('opens Add Source on nothing where something came in after the last import by another way', async () => {
+		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };
+		const { app, s } = await make(project(...FULL, psd('Rail Impact')));
+		app.catalog = { operations: [...app.catalog!.operations, ADD] } as never;
+		app.project.cameIn = ['Other'];
+		s.openAtSources(ADD.id);
+		expect(s.values.source).toBe('');
+		expect(s.notes.source?.lead).toBeUndefined();
+	});
 	it('opens Add Source on nothing once the derivation has steps: what came in last may be of another event', async () => {
 		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };
 		const { app, s } = await make(project(...FULL, record('Record')));

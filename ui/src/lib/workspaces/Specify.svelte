@@ -351,6 +351,7 @@
 		const whole = wrong ? wrong.closest<HTMLElement>('.param') : null;
 		// a field with a long comparison under it is found by its control, not by its middle
 		if (wrong) (wrong.focus({ preventScroll: true }), (whole && whole.offsetHeight < 260 ? whole : wrong).scrollIntoView?.({ block: 'center' }));
+		else if (s.runError && s.readsSeveral && !s.picked.length) form?.querySelector<HTMLElement>('[data-testid="reads"] input')?.focus();
 		// what was cancelled gives the focus back to its button
 		else if (!back && !homing && lost()) (form?.querySelector<HTMLElement>('[data-testid="form-title"]') ?? foot?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
 	}
@@ -829,7 +830,7 @@
 							</p>
 						{/if}
 						{#if s.again}
-							<p class="note" data-testid="again">{s.inUse ? `These are the values in use, from step ${s.again.number}.` : `These are the values step ${s.again.number} was run with.`} A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
+							<p class="note" data-testid="again">{s.restored ? `Step ${s.again.number} was run from this form.` : s.inUse ? `These are the values in use, from step ${s.again.number}.` : `These are the values step ${s.again.number} was run with.`} A value a person chose is marked under its field, and stays a person's when this is run.{#if s.gone.length}{' '}The event no longer has {s.gone.join(', ')}, which the step read.{/if}{#each s.replaced as [on, now], i (i)}{' '}It reads {now} now, which was made in place of {on}.{/each}</p>
 						{/if}
 						{#if s.byHand}<p class="note" data-testid="by-hand">{s.byHand}</p>{/if}
 						{#if s.unrecorded}<p class="note" data-testid="unrecorded">{s.unrecorded} <button class="btn sm" onclick={() => (s.startNext(), void toForm())}>{s.record ? 'Start Next Revision' : 'Start a Derivation'}</button></p>{/if}

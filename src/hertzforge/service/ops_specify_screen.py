@@ -2298,7 +2298,7 @@ OPERATIONS = all_whole((
                 'high-pass, leave as it is, or leave the channel or the record out. A repair '
                 'clears no mark it did not repair. A pyroshock takes only a high-pass, and no '
                 'shock takes one over its ceiling.',
-        params=(SCREENED, Param('findings', 'Findings', 'string'),
+        params=(SCREENED, Param('findings', 'Findings, by their numbers', 'string'),
                 Param('action', 'Action', 'enum', options=tuple(
                     Option(key, label) for key, label in ACTION_LABELS.items())),
                 Param('corner_hz', 'High-pass corner (0: the one suggested)', 'number',
