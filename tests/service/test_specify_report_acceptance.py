@@ -253,3 +253,65 @@ def test_nor_what_a_person_wrote_of_a_finding_or_named(given):
     assert register(p) == held
     assert helper.op('report_finding', **asked, cause='Loose').ok
     assert Client(p).op('report_finding', **asked, **given).ok
+
+
+def removed(p, agent):
+    return Client(p, agent).ask('project.remove', names=['Report'])
+
+
+def only_named(p):
+    run(p, 'project.report_identity', source='Report', authorized='A. Person')
+
+
+def only_edited(p):
+    assert Client(p).ask('report.operate', name='Report', op='text', at=0, value='Mine').ok
+
+
+def written_by_nobody(p):
+    p.report_finding('Report', kind='deviation', fact='It moved')
+
+
+@pytest.mark.parametrize('did', [only_named, only_edited, written_by_nobody])
+def test_an_agent_does_not_delete_a_report_that_holds_what_a_person_did(did):
+    p = service()
+    report(p, draws('Drop A'))
+    did(p)
+    held = register(p)
+    answer = removed(p, 'helper')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(p) == held
+    assert removed(p, None).ok and 'Report' not in p
+
+
+def test_an_agent_deletes_a_report_of_its_own():
+    p = service()
+    report(p, draws('Drop A'))
+    helper = Client(p, 'helper')
+    assert helper.op('report_finding', report='Report', kind='deviation', fact='It moved').ok
+    assert helper.op('report_identity', source='Report', authorized='B. Person').ok
+    assert helper.ask('report.operate', name='Report', op='text', at=0, value='Mine').ok
+    assert removed(p, 'helper').ok and 'Report' not in p
+
+
+def test_an_entry_recorded_as_nobodys_is_held_as_a_persons():
+    p = service()
+    report(p, draws('Drop A'))
+    p.report_features('Report', enable=('test_requirement', 'report_identity', 'flash_report'))
+    p.report_finding('Report', kind='deviation', fact='It moved', status='open')
+    p.report_identity('Report', authorized=['A. Person'])
+    p.report_flash('Report', opinions=[('EF', 'sound')])
+    p.accept_chronology('Report', 'Two drops.')
+    held, helper = register(p), Client(p, 'helper')
+    for op, given in (('report_finding', {'number': 'D-2', 'fact': 'It did not'}),
+                      ('report_finding', {'number': 'D-2', 'status': 'closed'}),
+                      ('report_finding', {'number': 'D-2', 'remove': True}),
+                      ('report_flash', {'opinions': 'EF: unsound'}),
+                      ('accept_chronology', {'text': 'Three drops.'})):
+        answer = helper.op(op, report='Report', **given)
+        assert not answer.ok and answer.error['reason'] == 'person_only', (op, given, answer.said)
+        assert 'who wrote it is not recorded' in answer.said
+    answer = helper.op('report_identity', source='Report', authorized='B. Person')
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert register(p) == held
+    assert helper.op('report_finding', report='Report', number='D-2', cause='Loose').ok
+    assert Client(p).op('report_finding', report='Report', number='D-2', fact='It did not').ok

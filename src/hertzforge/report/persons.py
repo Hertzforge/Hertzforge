@@ -47,32 +47,57 @@ def behind(report: Any, objects: Mapping[str, Any], runs: Sequence[str] = ()
             yield name, shared
 
 
+#: said after an entry nobody is on record for as it stands
+UNRECORDED = ' (who wrote it is not recorded)'
+
+
 def entries(report: Any) -> dict[tuple[str, ...], str]:
-    """What a person is on record for writing in a report and still stands as they wrote it, each
-    with what it is called. What nobody is on record for is not said to be a person's."""
+    """What stands in a report that an agent is not on record for writing, each with what it is
+    called: what a person wrote, and what nobody is on record for in those words, which may be a
+    person's (`UNRECORDED` after it)."""
     from . import findings, flash, identity, runs, skeleton
 
-    def theirs(done: Mapping[str, Any] | None, words: str) -> bool:
-        return done is not None and done['by'] == 'person' and done['of'] == digest(words)
+    out: dict[tuple[str, ...], str] = {}
 
-    out = {('flash', what, words): what.removesuffix(' entered').removesuffix(' said to be none')
-           for what, words, done in flash.typed_by(report) if theirs(done, words)}
-    out |= {('named', person): f'{person}, named to authorize the report'
-            for person, done in identity.named_by(report) if theirs(done, person)}
+    def add(key: tuple[str, ...], called: str, done: Mapping[str, Any] | None, words: str) -> None:
+        if done is None or done['of'] != digest(words):
+            out[key] = called + UNRECORDED
+        elif done['by'] == 'person':
+            out[key] = called
+
+    for what, words, done in flash.typed_by(report):
+        add(('flash', what, words),
+            what.removesuffix(' entered').removesuffix(' said to be none'), done, words)
+    for person, done in identity.named_by(report):
+        add(('named', person), f'{person}, named to authorize the report', done, person)
     for entry in findings.register(report):
         for part, acts_of, called in (('fact', ('fact', 'accepted'), 'fact'),
                                       ('approval', ('approval',), FOURTH[entry['kind']].lower()),
                                       ('status', ('status',), 'status')):
             last = next((each for each in reversed(entry.get('acts', ()))
                          if each['act'] in acts_of), None)
-            if entry[part] and theirs(last, entry[part]):
-                out['finding', entry['number'], part, entry[part]] = f'{entry["number"]}, its {called}'
+            if entry[part]:
+                add(('finding', entry['number'], part, entry[part]),
+                    f'{entry["number"]}, its {called}', last, entry[part])
     words = skeleton.words(report, runs.SECTION)
     accepted = [each for index in skeleton.blocks_of(report, runs.SECTION)
                 for each in acts.checked(report.blocks[index].get('acts'))]
-    if words and accepted and theirs(accepted[-1], words):
-        out['chronology', words] = 'The chronology'
+    if words:
+        add(('chronology', words), 'The chronology', accepted[-1] if accepted else None, words)
     return out
+
+
+def a_person_acted(report: Any) -> bool:
+    """Whether a person is on record anywhere in a report, for an entry written over or taken out
+    since, an edit or an amendment too."""
+    def within(held: Any) -> bool:
+        if isinstance(held, Mapping):
+            if {'act', 'by', 'at', 'of'} <= set(held):
+                return held['by'] == 'person'
+            return any(map(within, held.values()))
+        return isinstance(held, (list, tuple)) and any(map(within, held))
+
+    return within([report.identity, report.blocks])
 
 
 def not_a_persons(report: Any, objects: Mapping[str, Any]) -> tuple[list[str], list[str]]:

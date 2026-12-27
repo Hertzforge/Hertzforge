@@ -2,7 +2,8 @@
 derivation.
 
 What a person is on record for writing in a report is theirs to change or take out, by whatever
-request. An agent adds its own beside it, and changes its own.
+request, and so is the report that holds it. An entry nobody is on record for may be a person's and
+is held as one. An agent adds its own beside them, and changes its own.
 
 A report's approvals, closed findings and authorized names are a person's while it draws on a
 derivation (`ops_report`). An agent that took out the last of what ties it there could write
@@ -16,7 +17,7 @@ from typing import Any, NamedTuple
 
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.report import Report
-from hertzforge.report.persons import behind, drawn, entries
+from hertzforge.report.persons import a_person_acted, behind, drawn, entries
 
 from . import acting
 from .protocol import refused
@@ -32,7 +33,8 @@ class Tie(NamedTuple):
 
 
 class Entered(NamedTuple):
-    """A report, by its object and its name, and what a person entered in it (`entries`)."""
+    """A report a person did something in, by its object and its name, and what stands in it that
+    may be theirs (`entries`)."""
 
     report: Report
     name: str
@@ -44,7 +46,8 @@ def before(project: Any) -> tuple[list[Tie], list[Entered]]:
     if project is None or acting.agent() is None or being_replayed() is not None:
         return [], []
     entered = [Entered(report, name, theirs) for name, report in project.items()
-               if isinstance(report, Report) and (theirs := entries(report))]
+               if isinstance(report, Report)
+               and ((theirs := entries(report)) or a_person_acted(report))]
     return _ties(project), entered
 
 
@@ -62,18 +65,23 @@ def _now(held: Tie | Entered, project: Any) -> Report | None:
 
 
 def kept(held: tuple[list[Tie], list[Entered]], project: Any) -> None:
-    """Refuse an agent a request after which a report is there and what a person entered in it, or
-    one of its ties, is not. An object renamed, or made again under its name, is the one it was."""
+    """Refuse an agent a request after which what a person entered in a report is gone, by itself or
+    with the report, or the report is there and one of its ties is not. An object renamed, or made
+    again under its name, is the one it was."""
     ties, entered = held
     for each in entered:
         report = _now(each, project)
         if report is None:
-            continue
+            what = '; '.join(each.entries.values()) or 'what a person did in it'
+            raise refused(
+                f'{each.name} holds what a person entered or may have ({what}), and removing it is a '
+                f'person\'s act; agent "{acting.agent()}" may not. Tell the person: why it is to go, '
+                'and that they remove it in the project', 'person_only')
         there = entries(report)
         if lost := [called for key, called in each.entries.items() if key not in there]:
             raise refused(
-                f'{"; ".join(lost)}: a person entered this in {each.name}, and to change it or take '
-                f'it out is a person\'s act; agent "{acting.agent()}" may not. Leave it as it stands '
+                f'{"; ".join(lost)}: a person entered this in {each.name}, or may have, and to '
+                f'change it or take it out is a person\'s act; agent "{acting.agent()}" may not. Leave it as it stands '
                 'and add your own beside it. Tell the person: what you would change and why, and '
                 'that they change it in the report', 'person_only')
     for tie in ties:
