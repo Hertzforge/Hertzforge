@@ -1500,6 +1500,11 @@ def _with_plot(page: dict[str, Any], every: Sequence[list[tuple[str, str]]], eve
     first points and says that it goes on in the derivation report, which has it whole
     (`points`)."""
     laid, one = _laid_out(page), len(page['plot']['panels']) == 1
+    if one and laid['plots_left'] and not page['table']['rows']:
+        # a waveform has no table, so its plot is all the page shows of it
+        small = {**page, 'small': True}
+        small['facts'] = _facts_that_fit(small, every)
+        return page if _laid_out(small)['plots_left'] else small
     if not page['table']['rows'] or not page['plot']['panels'] or not (
             one and laid['plots_left'] or _points_left(laid) and not laid['plots_left']):
         return page
