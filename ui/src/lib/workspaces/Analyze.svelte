@@ -748,6 +748,18 @@
 		min-height: 440px;
 	}
 
+	/* a reading's plot is as tall as its title, its scale buttons and its legend need: held to a
+	   plot's 340px, the tiles after it lay over the curves' names */
+	.svviews.several:not(.panes) .view.spectrum {
+		height: auto;
+		min-height: 340px;
+	}
+
+	/* its height is its content's, so the legend's share of it is given in rows */
+	.svviews.several:not(.panes) .view.spectrum :global(.legend:not(.whole)) {
+		max-height: 7.5rem;
+	}
+
 	/* the plot under the 3-D view is given a taller plot than one in a column keeps (minHeight 360),
 	   so its box takes the height of what it holds: at a plot's 340px its plot and title ran 56px
 	   over the reading under it, and covered the titles of its boxes */
