@@ -277,6 +277,7 @@ from ..units import dimension_of, si_factor
 from .data import HARDWARE, SIM
 from .decibels import db_ratio
 from .fatigue import CAP, checked_b, exaggeration
+from .linear_program import linprog
 from .matrix_checks import (
     REALIZABLE_TOLERANCE,
     Realizability,
@@ -2061,7 +2062,7 @@ def independent_drive_coherency(levels: np.ndarray, frf: np.ndarray
     met, a matrix with this coherency and the levels asked for is not the
     response to these drives, nor to any independent ones.
     """
-    from scipy.optimize import linprog, nnls
+    from scipy.optimize import nnls
 
     y, h, power = _levels_and_response(levels, frf)
     drives = np.empty((y.shape[0], h.shape[2]))

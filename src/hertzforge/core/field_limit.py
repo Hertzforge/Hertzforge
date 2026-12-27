@@ -179,6 +179,7 @@ from numpy.typing import ArrayLike
 from .band_cover import BAND_RULE_SAID, BAND_RULES, MEAN_SQUARE, band_means, fits_over
 from .compliance import log_interpolate, log_log_area, units_check
 from .decibels import checked_db, db_ratio
+from .linear_program import linprog
 from .progress import Ticker
 from .ranges import digits, hertz
 from .wording import Needs, count_of
@@ -966,7 +967,6 @@ def _least_cover(x: np.ndarray, y: np.ndarray, points: list[int]
     straight lines that are at or above `y` at every point and stand
     least above it on average over `x`: a linear program, since the
     lines are linear in the levels and so is their area."""
-    from scipy.optimize import linprog
     from scipy.sparse import csr_matrix
 
     at = np.asarray(points)
