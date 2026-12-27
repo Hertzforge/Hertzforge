@@ -1762,7 +1762,7 @@ any data is looked at: in simulation, on the same two families, running the axes
 **Motion along the other axes.** The step holds each other axis as limited at its mapped level, or free, as
 you choose. The rotations are free. The mapped level is shown beside the published bound for a single-axis
 random test: under 50 percent of the density along the tested axis below 500 Hz, and under 100 percent above
-(MIL-STD-810H, Table 514.8-II). It is a reference, not a rule.
+(MIL-STD-810H, Method 514.8, Table 514.8-II). It is a reference, not a rule.
 
 **Time histories and tones.** An envelope and an average are of spectra. Neither is the motion of any point, so
 neither can be played, and a time history or tones are taken another way, chosen on its own:
