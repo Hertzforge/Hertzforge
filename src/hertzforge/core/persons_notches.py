@@ -58,10 +58,12 @@ class Notching(NamedTuple):
 
     @property
     def made(self) -> str:
+        """The content of the specification it made; empty where it made none."""
         return self.step['produced'][0]['sha256'] if self.step['produced'] else ''
 
     @property
     def limits(self) -> dict[str, float]:
+        """The response limits it was given, by gauge."""
         return limits_of(self.step)
 
 
@@ -126,7 +128,8 @@ def notchings(objects: Mapping[str, Any], own: DerivationRecord | None = None,
         for number, step, entry in _left(record):
             if entry['by']['by'] == 'agent' and set_by_a_person(record, step, operations):
                 out.setdefault(_key(step), Notching(name, record, number, step, False))
-    return sorted(out.values(), key=lambda each: each.step['at'])
+    # of two in one second, the one of the derivation asked about is the later
+    return sorted(out.values(), key=lambda each: (each.step['at'], each.record is own))
 
 
 class Lineage:
@@ -134,7 +137,7 @@ class Lineage:
     project keeps of its copies (`made_from`)."""
 
     def __init__(self, objects: Mapping[str, Any], own: DerivationRecord | None = None) -> None:
-        self.objects = objects
+        self.objects: Mapping[str, Any] = objects
         self.makers: dict[str, list[tuple[DerivationRecord, Mapping[str, Any]]]] = {}
         for _name, record in _records(objects, own):
             for step in (*record._steps, *(step for _n, step, _e in _left(record))):

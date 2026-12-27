@@ -137,6 +137,25 @@ def test_with_the_model_gone_a_limit_is_not_met(notched):  # noqa: F811
     assert 'cannot be checked' in found.finding and 'Bracket' in found.finding
 
 
+def test_a_limit_a_person_set_again_with_another_model_is_the_one_that_holds():
+    """Also where both were done in one second."""
+    from . import test_specify_tailor as tailor
+
+    project = tailor.issued()
+    tailor.tailored(project)
+    project.add('Refreshed', tailor.article(f0=320.0, parent=project['Bracket'].model_hash))
+    before = set(project)
+    tailor.run(project, tailor.TAILOR, derivation='Record', article_model='Refreshed',
+               limits=tailor.LIMITS)
+    (name,) = [each for each in set(project) - before if hasattr(project[each], 'steps')]
+    (made,) = [each for each in set(project) - before
+               if content_hash(project[each]) == project[name].steps[-3]['produced'][0]['sha256']]
+    for record in (each for each in project.values() if hasattr(each, 'steps')):
+        for step in record._steps:
+            step['at'] = '2099-01-01T00:00:00+00:00'     # after the issue
+    assert not undone(project, name, made)
+
+
 # ---- 3: a copy, with its channel renamed ------------------------------------------------------
 
 
