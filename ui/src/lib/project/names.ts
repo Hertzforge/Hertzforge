@@ -10,6 +10,8 @@ export function projectName(title: string | null | undefined, file: string | nul
 export const LONG_NAME = 36;
 /** How much of a long name's end stands on its second line. */
 const END = 18;
+/** How far from there the cut moves to fall between two words. */
+const NEAR = 8;
 
 /**
  * A long name in two parts, the start (cut where the row ends) and the end (always shown), since
@@ -17,5 +19,10 @@ const END = 18;
  */
 export function nameParts(name: string): [string, string] | null {
 	const letters = [...name];
-	return letters.length > LONG_NAME ? [letters.slice(0, -END).join(''), letters.slice(-END).join('')] : null;
+	if (letters.length <= LONG_NAME) return null;
+	const at = letters.length - END;
+	// the gap between words nearest the cut, when one is near: the first letter of the end follows it
+	const gaps = letters.flatMap((_, i) => (i > 0 && /[\s_]/.test(letters[i - 1]) && Math.abs(i - at) <= NEAR ? [i] : []));
+	const cut = gaps.sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || b - a)[0] ?? at;
+	return [letters.slice(0, cut).join(''), letters.slice(cut).join('')];
 }

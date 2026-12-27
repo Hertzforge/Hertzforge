@@ -15,5 +15,10 @@ describe('the names the frame shows', () => {
 		expect(two.join('')).toBe('Forward_Bulkhead_Accelerometer_Road_Survey_Run_Number_Two');
 		expect(two[1]).not.toBe(three[1]);
 		expect(nameParts('Road_Run_2 Screened (2) CPSDs')).toBeNull();
+		// cut between words where there is a gap near the cut, never inside one
+		expect(nameParts('Highway 1Z+ Limit Profile with Margin')).toEqual(['Highway 1Z+ Limit ', 'Profile with Margin']);
+		expect(nameParts('Forward_Bulkhead_Accelerometer_Road_Survey')).toEqual(['Forward_Bulkhead_Accelerometer_', 'Road_Survey']);
+		const solid = 'x'.repeat(40);
+		expect(nameParts(solid)?.join('')).toBe(solid);
 	});
 });
