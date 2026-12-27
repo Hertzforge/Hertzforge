@@ -314,7 +314,7 @@
 		flex: 1 0 100%;
 		justify-content: flex-end;
 		padding: var(--sp-2) 0;
-		background: inherit;
+		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-1);
 	}
 
 	.end.pass {
