@@ -9,7 +9,7 @@
 	import type { MimoTwrPlayRow, MimoTwrState } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
-	import { endWords, identificationWords, ladderRungs, MTWR_PHASE_WORDS, repeatWords, rungVerdict } from './mtwrWords';
+	import { endWords, identificationWords, ladderRungs, phaseWords, repeatWords, rungVerdict } from './mtwrWords';
 
 	interface Props {
 		status: MimoTwrState | null;
@@ -37,7 +37,7 @@
 
 <div class="lc" data-testid="mtwr-level-card">
 	<dl class="facts">
-		<div><dt>Phase</dt><dd data-testid="mtwr-phase">{status ? (MTWR_PHASE_WORDS[status.phase] ?? status.phase) : '-'}</dd></div>
+		<div><dt>Phase</dt><dd data-testid="mtwr-phase">{status ? phaseWords(status) : '-'}</dd></div>
 		<div><dt>Repeats</dt><dd class="num" data-testid="mtwr-repeats-done">{repeatWords(status)}</dd></div>
 		{#if identifying}<div><dt>Identification</dt><dd class="num" data-testid="mtwr-id-progress">{identifying}</dd></div>{/if}
 		{#if id}<div><dt>Identification</dt><dd>{id.passed ? 'Passed' : 'Not passed'}, {id.grid_points} points, {formatNumber(id.grid_df_hz, 3)} Hz</dd></div>{/if}

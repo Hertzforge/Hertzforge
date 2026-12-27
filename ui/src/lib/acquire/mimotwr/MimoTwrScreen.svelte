@@ -54,7 +54,7 @@
 	</div>
 	<div>
 		<dt>Plays</dt>
-		<dd class="num" data-testid="run-plays">{now ? `${now.plays.done}, ${repeatWords(now)} ${now.plays.repeats === 1 ? 'repeat' : 'repeats'}` : '-'}</dd>
+		<dd class="num" data-testid="run-plays">{now ? now.end?.outcome === 'completed' && now.plays.repeats === 0 ? `${now.plays.done}` : `${now.plays.done}, ${repeatWords(now)} ${now.plays.repeats === 1 ? 'repeat' : 'repeats'}` : '-'}</dd>
 	</div>
 {/snippet}
 

@@ -145,7 +145,7 @@
 		prefix="mtwr"
 		attrs={{ 'data-state': status?.state ?? '', 'data-phase': status?.phase ?? '', 'data-plays': status?.plays.done ?? 0 }}
 		{verbs}
-		review="The prediction is on the Identification page, and each control's unreachable part on the Prediction plot; nothing plays until you proceed."
+		review="Each control's unreachable part is in the Prediction table on the Identification page; nothing plays until you proceed."
 		{notes}
 		{cards}
 		{bodies}

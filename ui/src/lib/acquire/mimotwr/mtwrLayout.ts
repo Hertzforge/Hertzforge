@@ -7,8 +7,8 @@
  * reference with the envelope's bands), Errors (the error grid of controls by plays, and the
  * convergence plot), Drives (each drive as played, with the drives against their ceilings), Limits
  * (each limit channel against its bounds), Readings (the sortable table of each play's readings,
- * and the run's numbers), Identification (the identified gains, the coherence, the conditioning and
- * the prediction) and Law (the law's reported values).
+ * and the run's numbers), Gains (the identified gain and phase, on a page of their own: two plots a
+ * control), Identification (the coherence and the conditioning over the prediction, whose table takes the width) and Law (the law's reported values).
  */
 
 import type { MimoTwrQuantity } from '$lib/protocol/mimoTwr';
@@ -17,9 +17,9 @@ import type { PulsePageSet } from '../pulse/pulseLayout';
 import { pulsePlotTypes, type PulseScreenSpec } from '../pulse/pulseScreen';
 import type { PlotPanel } from '../screen/screen.svelte';
 
-export type MtwrPageKind = 'controls' | 'errors' | 'drives' | 'limits' | 'readings' | 'identification' | 'law';
+export type MtwrPageKind = 'controls' | 'errors' | 'drives' | 'limits' | 'readings' | 'gains' | 'identification' | 'law';
 
-export const MTWR_PAGE_KINDS: MtwrPageKind[] = ['controls', 'errors', 'drives', 'limits', 'readings', 'identification', 'law'];
+export const MTWR_PAGE_KINDS: MtwrPageKind[] = ['controls', 'errors', 'drives', 'limits', 'readings', 'gains', 'identification', 'law'];
 
 export const MTWR_PAGE_WORDS: Record<MtwrPageKind, string> = {
 	controls: 'Controls',
@@ -27,6 +27,7 @@ export const MTWR_PAGE_WORDS: Record<MtwrPageKind, string> = {
 	drives: 'Drives',
 	limits: 'Limits',
 	readings: 'Readings',
+	gains: 'Gains',
 	identification: 'Identification',
 	law: 'Law'
 };
@@ -37,7 +38,8 @@ export const MTWR_PAGE_QUANTITIES: Record<MtwrPageKind, MimoTwrQuantity[]> = {
 	drives: ['drive'],
 	limits: ['limit'],
 	readings: ['readings'],
-	identification: ['frf', 'coherence', 'condition', 'prediction'],
+	gains: ['frf'],
+	identification: ['coherence', 'condition', 'prediction'],
 	law: ['law', 'readings']
 };
 
@@ -47,6 +49,7 @@ export const MTWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = ['reference',
 
 export const MTWR_PAGES: PulsePageSet<MtwrPageKind, MimoTwrQuantity> = {
 	testType: 'mimo_twr',
+	split: ['controls'],
 	kinds: MTWR_PAGE_KINDS,
 	words: MTWR_PAGE_WORDS,
 	quantities: MTWR_PAGE_QUANTITIES,
