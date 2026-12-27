@@ -188,8 +188,8 @@ def test_the_verbs_answer_through_a_connection(validate):
 
 
 def test_a_saved_setup_selected_in_the_tree_says_what_it_holds():
-    from hertzforge.project import Project
     from hertzforge.core.test_setup import TestSetup
+    from hertzforge.project import Project
     from hertzforge.service import show
 
     project = Project()
@@ -203,8 +203,8 @@ def test_a_saved_setup_selected_in_the_tree_says_what_it_holds():
 
 def test_only_a_runs_own_specification_is_not_asked_for_its_origin():
     from hertzforge.core.data import Psd, Specification
-    from hertzforge.project import Project
     from hertzforge.core.run_record import RunRecord
+    from hertzforge.project import Project
 
     f = [20.0, 2000.0]
     project = Project()
