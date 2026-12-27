@@ -286,6 +286,7 @@ try {
 	check('and says that the level did not find the resonance itself', jumped.includes('Its own peak was not found at this level, so the movement is read from the response around it.'));
 	check('as the table does', /1 1 -5\.7 dB Not found at this level/.test(await text(page, 'model-resonances')) || (await count(page, 'model-mode-missing')) === 1);
 	check('with what it can mean', (await text(page, 'model-not-found')).startsWith('Not found: resonance 1 at level 1. There it moved too far to follow, flattened out or left the band.'));
+	const folded = async () => [await tid(page, 'project-tree-back').isVisible(), await tid(page, 'action-table-back').isVisible()].join();
 	for (const [width, height] of [[1440, 900], [1100, 700]]) {
 		await page.setViewportSize({ width, height });
 		await tid(page, 'model-tracks').scrollIntoViewIfNeeded();
@@ -295,6 +296,7 @@ try {
 			return { names: rows.length, bottom: Math.max(...rows.map((r) => r.bottom)), next: el.nextElementSibling.getBoundingClientRect().top, plot: el.querySelector('canvas').getBoundingClientRect().height };
 		});
 		check(`every resonance is named over the words below, at ${width}`, at.names >= 15 && at.bottom <= at.next && at.plot >= 120, JSON.stringify(at));
+		check(`the tree and the actions are ${width < 1300 ? 'folded' : 'there'} at ${width}`, (await folded()) === (width < 1300 ? 'true,true' : 'false,false'), await folded());
 		for (const theme of ['dark', 'light']) {
 			await themed(theme);
 			await tid(page, 'model-tracks').scrollIntoViewIfNeeded();
@@ -303,6 +305,20 @@ try {
 			await shot(page, `climb_${width}_${theme}`);
 		}
 	}
+	const wide = await page.locator('main.shown').evaluate((el) => el.getBoundingClientRect().width);
+	check('the page has the screen at 1100', wide > 900, `${wide}`);
+	await tid(page, 'project-tree-back').focus();
+	await page.keyboard.press('Enter');
+	const focus = () => page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+	await waitFor('the tree', () => tid(page, 'object-Example Bracket Model').isVisible());
+	check('the tree opens by the keyboard, which goes to what folds it', (await focus()) === 'project-tree-away', await focus());
+	await shot(page, 'tree_open_1100');
+	await tid(page, 'project-tree-away').focus();
+	await page.keyboard.press('Enter');
+	await waitFor('the tree folded', async () => (await folded()) === 'true,true');
+	check('and folds by it, which comes back to what opens it', (await focus()) === 'project-tree-back', await focus());
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await waitFor('the tree at the full width', async () => (await folded()) === 'false,false');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (err) {
 	failed = err;

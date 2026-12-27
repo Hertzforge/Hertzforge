@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { View } from '$lib/protocol/types';
-import { clickDraws, columnShare, dragDivider, lonePlot, PANE_MIN, shownForms, topColumns, twoForms } from './readingLayout';
+import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, PANE_MIN, shownForms, topColumns, twoForms } from './readingLayout';
 
 const SOURCE = readFileSync(fileURLToPath(new URL('./Analyze.svelte', import.meta.url)), 'utf-8');
 const STYLE = SOURCE.slice(SOURCE.indexOf('<style>'), SOURCE.indexOf('</style>'));
@@ -190,5 +190,14 @@ describe('the dividers in the layout', () => {
 	it('are drawn in both layouts that place a 3-D view across the top', () => {
 		expect(SOURCE.match(/data-testid="divider-columns"/g)).toHaveLength(2);
 		expect(SOURCE.match(/class="divider"/g)).toHaveLength(2);
+	});
+});
+
+describe('the tree and the action table beside a page read across', () => {
+	it('start folded on a narrow screen, and only there', () => {
+		expect(foldsBeside(1100, true)).toBe(true);
+		expect(foldsBeside(1440, true)).toBe(false);
+		// a plot or a table beside them is read in a column, at any width
+		expect(foldsBeside(1100, false)).toBe(false);
 	});
 });
