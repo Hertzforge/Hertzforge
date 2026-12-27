@@ -38,6 +38,22 @@ describe('a setup as it is sent', () => {
 		expect(files.origin.edited).toBe(false);
 	});
 
+	it('is sent again for a model loaded after a run, when Apply Setup is off: Random', async () => {
+		const words = `${NAME}, which is superseded by revision B.`;
+		const app = shell(async () => ({ origin: { ...origin, standing: { state: 'superseded', words } } }));
+		const files = setupFilesOf(app, 'random');
+		files.host.keepOrigin(origin);
+		files.origin.set(origin, files.host.key());
+		const store = app.acquire;
+		store.session = { role: 'controller' } as never;
+		Object.defineProperty(store, 'actions', { value: { apply: { enabled: false, reason: 'The service already holds this setup.' } } });
+		Object.defineProperty(store, 'setupErrorCount', { value: 0 });
+		const sent: unknown[] = [];
+		(store as unknown as { act: unknown }).act = async (_verb: string, method: string, params: { config: { notes: string } }) => (sent.push([method, params.config.notes]), null);
+		await store.model.host.applyForModel();
+		expect(sent).toEqual([['random.configure', expect.stringContaining(words)]]);
+	});
+
 	it('goes as it last stood when the project does not answer', async () => {
 		vi.useFakeTimers();
 		try {

@@ -472,7 +472,7 @@ export class AcquireState {
 			oneControl: false,
 			stop: () => self.stop(),
 			act: (verb, method, params) => self.act(verb, method, params),
-			applyForModel: async () => (!self.tableDirty || (await self.applyTable())) && (await self.apply()),
+			applyForModel: () => self.applyForModel(),
 			take: (s) => self.onState(s as RandomState),
 			setModel: (model) => {
 				if (self.run) self.run = { ...self.run, model: model as RandomModelStatus };
@@ -1711,6 +1711,22 @@ export class AcquireState {
 			await this.standNow('random');
 			if (!this.actions.apply.enabled) return false;
 		}
+		return this.send();
+	}
+
+	/**
+	 * Send the table's edits and the setup for a stored model's load. After a run has ended the
+	 * service already holds this setup and Apply Setup is off, but a model is loaded into a new run,
+	 * so it is sent again.
+	 */
+	private async applyForModel(): Promise<boolean> {
+		if (this.standNow) await this.standNow('random');
+		if (this.locked || !this.isController || this.setupErrorCount > 0) return false;
+		if (this.tableDirty && !(await this.applyTable())) return false;
+		return this.send();
+	}
+
+	private async send(): Promise<boolean> {
 		const config = this.config;
 		const key = this.setupKey;
 		const draft = $state.snapshot(this.setup) as SetupDraft;
