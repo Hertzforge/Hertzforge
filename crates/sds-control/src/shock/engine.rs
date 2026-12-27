@@ -1500,13 +1500,22 @@ impl ShockEngine for ServiceEngine {
             coherence: &v.coherence,
             band_hz: cfg.band_hz,
         };
-        vec![crate::prerun::shock::pulse_coverage(
+        let mut checks = vec![crate::prerun::shock::pulse_coverage(
             reference,
             svc.fs_hz(),
             &v.trusted,
             &ident,
             cfg.min_band_energy,
-        )]
+        )];
+        if let Some((vpk, level_db)) = svc.review_drive_vpk() {
+            checks.push(crate::prerun::shock::pulse_headroom(
+                vpk,
+                level_db,
+                cfg.drive_vpk_ceiling,
+                cfg.drive_vpk_abort,
+            ));
+        }
+        checks
     }
 
     fn ident_record(&self) -> Option<IdentRecord> {

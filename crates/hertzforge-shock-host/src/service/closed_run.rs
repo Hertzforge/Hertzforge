@@ -96,6 +96,41 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         (!run.drive.is_empty()).then(|| peak(&run.drive) * db_scale(level_db))
     }
 
+    /// At the review, before the law is built: the drive's peak, volts, that the
+    /// identification says the pulse needs at the highest level the run is scheduled
+    /// to reach, and that level, dB: the built-in law's first drive. `None` without a
+    /// closed loop, before the identification, or when the built-in has no first drive
+    /// to give.
+    pub fn review_drive_vpk(&self) -> Option<(f64, f64)> {
+        let control = self.cfg.control.as_ref()?;
+        let closed = self.closed.as_ref()?;
+        let setup = closed.setup(
+            closed.plant.as_ref()?,
+            control.drive_vpk_ceiling,
+            f64::INFINITY,
+            (control.band_lo_hz, control.band_hi_hz),
+        );
+        let mut law = build_law(&FdCorrectFactory::default(), &setup).ok()?;
+        let inputs = PulseInputs {
+            pulse_index: 0,
+            response: &[],
+            drive: &[],
+            judged: None,
+            limited: false,
+        };
+        let mut drive = law.seed(&inputs).ok()?.drive;
+        if drive.len() != closed.grid.n {
+            return None;
+        }
+        closed.grid.taper(&mut drive);
+        let level_db = if self.cfg.schedule.mode == ShockRunMode::Auto {
+            self.cfg.schedule.full_db()
+        } else {
+            self.current_level_db()
+        };
+        Some((peak(&drive) * db_scale(level_db), level_db))
+    }
+
     /// Refuse a level move whose drive would pass the drive abort.
     pub(super) fn check_level_move(&self, level_db: f64) -> Result<(), ServiceError> {
         let (Some(vpk), Some(control)) = (self.predicted_drive_vpk_at(level_db), &self.cfg.control)

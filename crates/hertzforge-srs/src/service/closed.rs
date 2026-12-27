@@ -285,6 +285,27 @@ impl SrsShockService {
         Some(peak(&engine.synthesize(self.fs_hz)) * db_scale(level_db) * self.monitor_trim)
     }
 
+    /// At the review, before the law is built: the drive's peak, volts, that the
+    /// identification says the fitted pulse needs at the highest level the run is
+    /// scheduled to reach, and that level, dB. Each component is divided by the
+    /// identified gain at its frequency, as the built-in law's seed does; limit
+    /// channels can only bring it down. `None` without `control` or before the
+    /// identification.
+    pub fn review_drive_vpk(&self) -> Option<(f64, f64)> {
+        self.cfg.control.as_ref()?;
+        let mut engine = self.model_engine.clone()?;
+        for (j, g) in self
+            .component_gains(&engine.component_freqs())?
+            .into_iter()
+            .enumerate()
+        {
+            engine.scale_amplitude(j, 1.0 / g);
+        }
+        let level_db = self.top_level_db();
+        let vpk = peak(&engine.synthesize(self.fs_hz)) * db_scale(level_db);
+        Some((vpk, level_db))
+    }
+
     /// Refuse a level move whose drive would pass the drive abort.
     pub(super) fn check_level_move(&self, level_db: f64) -> Result<(), ServiceError> {
         let (Some(vpk), Some(control)) = (self.predicted_drive_vpk_at(level_db), &self.cfg.control)
