@@ -30,6 +30,8 @@ export interface PulseScreenHost extends RunBarHost, NoticesHost {
 	/** Findings by the editor's key; `setup` is the setup as a whole. */
 	readonly fieldErrors: Record<string, string[]>;
 	readonly fieldWarnings: Record<string, string[]>;
+	/** The setup as text: a refusal of another setup is taken down. */
+	readonly key?: string;
 }
 
 /** How a quantity is offered as a plot type. */
@@ -38,6 +40,8 @@ export interface QuantityWords {
 	help: string;
 	group: PlotType['group'];
 	families?: LineFamily[];
+	/** What the plot does not show by itself, said under it on every page (`PlotType.note`). */
+	note?: string;
 	/** What a plot on every channel is titled for its channels (`PlotType.allWords`). */
 	allWords?: string;
 }
@@ -62,6 +66,7 @@ export function pulsePlotTypes<K extends string, Q extends string>(spec: PulseSc
 		const channels = spec.pages.channelQuantities?.includes(id) ?? false;
 		const t: PlotType = { id, words: w.words, help: w.help, group: w.group, channels, time: spec.pages.timeQuantities.includes(id) };
 		if (w.families) t.families = [...w.families];
+		if (w.note) t.note = w.note;
 		if (channels && spec.selectors) t.selectors = [...spec.selectors];
 		if (channels && w.allWords) t.allWords = w.allWords;
 		return t;
