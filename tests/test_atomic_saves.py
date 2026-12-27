@@ -458,3 +458,79 @@ def test_a_lock_that_another_process_is_removing_is_taken_once_it_is_gone(tmp_pa
     assert file is not None and os.path.exists(lock)
     atomic._let_go(lock, file)
     assert not os.listdir(tmp_path)
+
+
+@pytest.mark.parametrize('wait', [0.0, 30.0])
+def test_a_lock_refused_while_it_is_there_and_gone_when_it_is_read_is_made_anew(
+        wait, tmp_path, monkeypatch):
+    lock = str(tmp_path / '.T.hforge.lock')
+    really, asked = os.open, []
+
+    def going(path, flags, *mode):
+        if path == lock:
+            asked.append(flags)
+            if len(asked) == 1:
+                raise PermissionError(13, 'Access is denied', path)
+            if len(asked) == 2:
+                os.remove(path)
+        return really(path, flags, *mode)
+
+    (tmp_path / '.T.hforge.lock').write_bytes(b'')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', wait)
+    monkeypatch.setattr(atomic.os, 'open', going)
+    file = atomic._taken(lock)
+    assert file is not None and os.path.samestat(os.fstat(file), os.stat(lock))
+    assert len(asked) == 3 and not asked[1] & os.O_CREAT
+    atomic._let_go(lock, file)
+    assert not os.listdir(tmp_path)
+
+
+def test_a_lock_refused_for_a_moment_however_it_is_opened_is_taken_and_cleaned(
+        tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    for take in (lambda: atomic._let_go(lock, atomic._taken(lock)), lambda: atomic.clean(path)):
+        with open(lock, 'wb'):
+            pass
+        with monkeypatch.context() as patch:
+            patch.setattr(atomic.os, 'open', refusing(os.open, 4, lambda each, *_: each == lock))
+            take()
+        assert not os.listdir(tmp_path)
+
+
+@pytest.mark.parametrize('there', [True, False])
+@pytest.mark.parametrize('wait', [0.0, 0.05])
+def test_a_lock_refused_for_good_is_refused_before_the_wait_for_another_save(
+        there, wait, tmp_path, monkeypatch):
+    """An unreadable lock of another user, and a folder this user may not write in."""
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    if there:
+        with open(lock, 'wb'):
+            pass
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', wait)
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 20.0)
+    monkeypatch.setattr(atomic.os, 'open', refusing(
+        os.open, 10**6, lambda each, flags, *_: each == lock and (there or flags & os.O_CREAT)))
+    began = time.monotonic()
+    with pytest.raises(PermissionError), atomic.only_here(path):
+        raise AssertionError('the lock was taken')
+    assert atomic.clean(path) == []
+    assert time.monotonic() - began < 10.0
+    assert os.listdir(tmp_path) == ([os.path.basename(lock)] if there else [])
+
+
+def test_another_users_lock_that_can_be_read_holds_a_save_back(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    theirs = atomic._taken(lock)
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 0.1)
+    monkeypatch.setattr(atomic.os, 'open', refusing(
+        os.open, 10**6, lambda each, flags, *_: each == lock and flags & os.O_CREAT))
+    with pytest.raises(atomic.FileBusy), atomic.only_here(path):
+        raise AssertionError('the lock was taken')
+    os.close(theirs)                                   # as when their process ends
+    with atomic.only_here(path):
+        assert atomic._taken(lock) is None
+    assert not os.listdir(tmp_path)

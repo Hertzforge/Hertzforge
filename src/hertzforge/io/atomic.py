@@ -257,16 +257,28 @@ def _once_free(call: Callable[..., Any], *args: Any) -> Any:
         time.sleep(0.01)
 
 
+def _opened(lock: str) -> int:
+    """The lock file at `lock` open, made where there is none, and open only to read where it is
+    another user's. One that another process is removing is there and refused at one moment and gone
+    at the next, so a refusal is asked about again, once at least and for up to `OPEN_WAIT_S`. What
+    is refused still, as in a folder not to write in, is a PermissionError."""
+    until, again = time.monotonic() + OPEN_WAIT_S, False
+    while True:
+        try:
+            return os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
+        except PermissionError:
+            with contextlib.suppress(PermissionError, FileNotFoundError):
+                return os.open(lock, os.O_RDONLY)
+            if again and time.monotonic() >= until:
+                raise
+        again = True
+        time.sleep(0.01)
+
+
 def _taken(lock: str) -> int | None:
     """The lock file at `lock` opened and held by this process; None while another holds it. One
     that was removed while it was being taken is no lock any more, and is left."""
-    try:
-        file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
-    except PermissionError:                            # another user's, or one about to go
-        if os.path.exists(lock):
-            file = os.open(lock, os.O_RDONLY)
-        else:                                          # gone since, or a folder not to write in
-            file = _once_free(os.open, lock, os.O_RDWR | os.O_CREAT, 0o666)
+    file = _opened(lock)
     try:
         if _locked(file) and os.path.samestat(os.fstat(file), os.stat(lock)):
             return file
