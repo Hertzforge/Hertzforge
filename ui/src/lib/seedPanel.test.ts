@@ -121,7 +121,9 @@ describe('the seed panel', () => {
 		expect(seed()).not.toMatch(/setup-seed-to-typed|class="actions still/);
 	});
 
-	it('has the width of the screen on Random, not the column beside the setup', () => {
+	it('has the width of the screen on every test, over the section and never in the column beside it', () => {
+		const screens = ['mimo/MimoRandom', 'mimomixed/MimoMixed', 'mimoshock/MimoShock', 'mimosine/MimoSine', 'mimotwr/MimoTwr', 'twr/Twr', 'explorer/Explorer', 'playback/Playback', 'recorder/Recorder', 'modal_test/ModalTest', 'modelfinder/ModelFinder', 'mixed/Mixed', 'sine/Sine', 'shock/Shock', 'srs/Srs'];
+		for (const each of screens) expect(read(`${each}Screen.svelte`), each).toMatch(/\{#snippet files\(\)\}\s*<SetupFileBar [^>]*\/>\s*\{\/snippet\}[\s\S]*\n\t\{files\}\n/);
 		const screen = read('RandomScreen.svelte');
 		expect(screen.indexOf('<SetupFileBar')).toBeGreaterThan(-1);
 		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="withsum">'));
@@ -140,12 +142,10 @@ describe('the seed panel', () => {
 		for (const file of ['RandomScreen.svelte', 'pulse/PulseScreen.svelte']) expect(rule(read(file).split('<style>')[1], '.body'), file).toMatch(/padding: [^;]* var\(--sp-6\);[\s\S]*--foot: var\(--sp-6\);/);
 	});
 
-	it('stands, beside a setup, in a column as tall as what is in view, and first in a narrow window', () => {
+	it('leaves the column beside a setup as tall as what is in view', () => {
 		const style = read('pulse/PulseScreen.svelte').split('<style>')[1];
 		expect(rule(style, '.side')).toContain('max-height: calc(var(--room)');
 		expect(style).not.toMatch(/100vh/);
-		const narrow = style.split('@media (max-width: 1100px)')[1];
-		expect(narrow).toMatch(/\.side:has\(:global\(\.pending\)\) \{\s*order: -1;/);
 	});
 });
 

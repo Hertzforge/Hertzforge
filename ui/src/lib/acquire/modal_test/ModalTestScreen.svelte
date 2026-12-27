@@ -68,10 +68,13 @@
 	{/if}
 {/snippet}
 
+{#snippet files()}
+	<SetupFileBar {app} module="modal_test" />
+{/snippet}
+
 {#snippet summary(open: (id: string) => void)}
 	<!-- One column beside the section: the frame's grid has a single cell for the summary. -->
 	<div class="side">
-		<SetupFileBar {app} module="modal_test" />
 		<ModalSummary {modal} onopen={(s: ModalSection) => open(s)} />
 	</div>
 {/snippet}
@@ -89,6 +92,7 @@
 	{sections}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}
