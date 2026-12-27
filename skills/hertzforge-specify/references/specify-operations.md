@@ -312,7 +312,7 @@ Check Feasibility. A specification's peak acceleration, velocity, travel and for
 
 - `specification` (the name of an object: `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; required): Specification.
 - `acceleration` (number; default `0.0`): Acceleration (0: none). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
 - `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
@@ -353,20 +353,20 @@ Suggest Gauges and Controls. Where to put field gauges and lab control points so
 Combine Sources. The limit over the records of one or more sources, by a named statistic, as a spectrum of its own. Weights and uncertainty are the event's unless given, as "Name: number; Name: number". Records "12" is read from every source, and a limit is over the records of one channel unless they are said to be pooled.
 
 - `source` (the name of an object: `psd`; required): Measured.
-- `records` (string; default `""`): Records.
-- `more` (string; default `""`): With.
-- `more_records` (string; default `""`): Records of the more.
+- `records` (string; default `""`): Records (blank: all).
+- `more` (string; default `""`): With (blank: the first alone).
+- `more_records` (string; default `""`): Records of the more (blank: all).
 - `statistic` (one of `P95/50`, `P99/90`, `P99/50`, `tolerance`, `distribution_free`, `envelope`, `mean_k`, `mean_db`; default `"P95/50"`): Limit.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
 - `above_db` (number; default `3.0`): Above the mean. Units: a bare number is in dB; or type it, "3 dB".
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
-- `weights` (string; default `""`): Weight per source.
-- `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
+- `weights` (string; default `""`): Weight per source (blank: the event's).
+- `adders` (string; default `""`): Uncertainty per source or class [dB] (blank: the event's). Units: a bare number is in dB; or type it, "Run 1: 3 dB".
 - `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
-- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF.
+- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF (blank: the source's).
 - `pool_channels` (boolean; default `false`): Pool different channels.
 - `keep` (boolean; default `false`): Keep.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
@@ -491,10 +491,10 @@ It only shows what it would make until `keep` is true.
 
 ### `project.derive_limit_rebuild`
 
-Rebuild Matrix at a Limit (This Project's Own Proposal). This project's own proposal, not standard practice: a statistical limit of the measured levels, with the averaged coherence and phase put back. It claims nothing of how coherence and phase spread between records, and the coverage stated holds at each control and each linear combination of them, one at a time, and is not a statement about whole flights. The published method is Derive Reference Matrix. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
+Rebuild Matrix at a Limit (This Project's Own Proposal). This project's own proposal, not standard practice: a statistical limit of the measured levels, with the averaged coherence and phase put back. It claims nothing of how coherence and phase spread between records. Where the limit states a coverage, the coverage stated holds at each control and each linear combination of them, one at a time, and is not a statement about whole flights. The published method is Derive Reference Matrix. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
 
 - `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `quantity` (one of `acceleration`, `velocity`, `displacement`, `force`; default `"acceleration"`): Quantity.
 - `weights` (string; default `""`): Weights, one per matrix (blank: the event's).
 - `adders` (string; default `""`): Uncertainty, one per matrix [dB] (blank: the event's). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
@@ -521,7 +521,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Derive Reference Matrix. A reference matrix for several shakers from measured cross-spectral matrices, by the outline of MIL-STD-810H Method 527.2 Annex E. The records' matrices are averaged with their weights, the levels compressed in time and given a margin, and held to 3 dB above the highest measured. A pair whose coherence cannot be told from noise is set to zero, and a matrix that is not positive definite is repaired; each is reported. The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Going past the cap needs a person's acceptance with a reason, recorded in the derivation first. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
 
 - `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `quantity` (one of `acceleration`, `velocity`, `displacement`, `force`; default `"acceleration"`): Quantity.
 - `weights` (string; default `""`): Weights, one per matrix (blank: the event's).
 - `adders` (string; default `""`): Uncertainty, one per matrix [dB] (blank: the event's). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
@@ -550,14 +550,14 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Derive Specification. A test specification from measured PSDs or SRSs: the statistical limit over the records, the straight-line envelope over it, and a margin. Records "1-8"; blank for the largest group of one quantity. A set over several DOFs is written at the DOF named. Several sources are read as one set. Run as a step of a derivation, it is recorded there. With Keep off it is only drawn, with what each count of breakpoints costs.
 
 - `source` (the name of an object: `psd` or `srs`; required): Measured.
-- `records` (string; default `""`): Records.
-- `more` (string; default `""`): With.
-- `more_records` (string; default `""`): Records of the more.
+- `records` (string; default `""`): Records (blank: all).
+- `more` (string; default `""`): With (blank: the first alone).
+- `more_records` (string; default `""`): Records of the more (blank: all).
 - `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `max_overshoot_db` (number; default `3.0`): Overshoot. Units: a bare number is in dB; or type it, "3 dB".
 - `rms` (one of `exceed`, `conserve`; default `"exceed"`): RMS of the profile against the limit's.
 - `band_rule` (one of `mean_square`, `steps`; default `"mean_square"`): Over a limit of bands, the profile holds.
@@ -565,9 +565,9 @@ Derive Specification. A test specification from measured PSDs or SRSs: the stati
 - `max_breakpoints` (integer; may be left out; needed when the profile is kept; preview without it to see what each count costs): Breakpoints, at most.
 - `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
-- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF.
-- `weights` (string; default `""`): Weight per source.
-- `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
+- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF (blank: the source's).
+- `weights` (string; default `""`): Weight per source (blank: the event's).
+- `adders` (string; default `""`): Uncertainty per source or class [dB] (blank: the event's). Units: a bare number is in dB; or type it, "Run 1: 3 dB".
 - `keep` (boolean; default `true`): Keep.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -578,10 +578,10 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.derive_table_reference`
 
-Reference in Table Coordinates. The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is not enforced in the test: the random module for several shakers does not read its ceiling, which is written with its weights and unit in a side file beside the reference. Watch it on a measured channel, or specify the motion. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.
+Reference in Table Coordinates. The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.
 
 - `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `combine_events` (string; default `""`): Combine these events of the environment (one to a line; blank: only the matrices named). Suggested by `project.suggest_events`.
 - `geometry` (the name of an object: `geometry`; required): Geometry of the sensors.
 - `reference_point` (string; default `""`): Reference point (x, y, z; blank: the centroid of the control points, which the preview gives). Units: bare coordinates are in the project's display unit of length, in unless `units.system` has set another, or are the geometry's own numbers where its units are not defined; or type the unit, "0, -73, 38.1 mm".
@@ -635,7 +635,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Detect Shocks. Mark the shocks in a time history, which Compute SRS reads.
 
 - `source` (enum; required): Source.
-- `records` (string; default `""`): Records.
+- `records` (string; default `""`): Records (blank: all).
 
 ### `project.drive_prediction`
 
@@ -650,7 +650,7 @@ Predict Drive. The drives a specification asks for through an FRF's regularized 
 - `weight` (number; default `0.001`): Tikhonov weight.
 - `duration` (number; default `60.0`): Duration. Units: a bare number is in s, whatever the project displays.
 - `drive_limit` (number; default `0.0`): Drive limit (0: none). Units: a bare number is in V for a drive that is a voltage; a force is typed with its unit where the project does not display newtons, "50 lbf".
-- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
 - `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
@@ -755,12 +755,12 @@ Fatigue. The extreme response and fatigue damage spectra of one acceleration rec
 Field Limit. The statistical limit over a set of measured PSDs or SRSs and the straight-line envelope over it, before a specification is derived. A stated deviation of 0 is estimated from the records.
 
 - `source` (the name of an object: `psd` or `srs`; required): Measured.
-- `records` (string; default `""`): Records.
+- `records` (string; default `""`): Records (blank: all).
 - `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `low` (number; default `0.0`): From (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `high` (number; default `0.0`): To (0: the band the sources share). Units: a bare number is in Hz, whatever the project displays.
 - `max_overshoot_db` (number; default `3.0`): Overshoot. Units: a bare number is in dB; or type it, "3 dB".
@@ -781,18 +781,18 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Find Tones. Lines that stand over the broadband floor of an event's records, each with what tells a sine from a narrow band of random: its width, its kurtosis and how its level spreads. The same tone is matched over the records. Past a filter's roll-off nothing is judged; a structure that rolls off like a filter needs its band stated. Give each a class: sine, narrowband, not a tone or separate sines. A specification is not issued while one is undecided.
 
 - `source` (the name of an object: `time_history`; required): Record.
-- `records` (string; default `""`): Records.
-- `more` (string; default `""`): With.
-- `more_records` (string; default `""`): Records of the more.
-- `resolution` (number; default `0.0`): Line spacing (0, the record's own, or one its length allows). Units: a bare number is in Hz, whatever the project displays.
+- `records` (string; default `""`): Records (blank: all).
+- `more` (string; default `""`): With (blank: the first alone).
+- `more_records` (string; default `""`): Records of the more (blank: all).
+- `resolution` (number; default `0.0`): Line spacing (0: the record's own, or one its length allows). Units: a bare number is in Hz, whatever the project displays.
 - `rise_db` (number; default `6.0`): Over the floor. Units: a bare number is in dB; or type it, "3 dB".
 - `band` (string; default `""`): Band read, Hz ("20-2000"). Suggested by `project.suggest_tone_band`.
-- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9").
+- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9"; blank: nothing).
 - `match_percent` (number; default `2.5`): Same tone within. Units: a bare number is in %; or type it, "3 %".
 - `statistic` (one of `envelope`, `mean`, `tolerance`; default `"envelope"`): Level over the records.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
 - `classes` (string; default `""`; needed when a tone found has no class yet): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". Suggested by `project.suggest_tone_classes`.
@@ -935,22 +935,22 @@ It only shows what it would make until `keep` is true.
 Lift Tones. Take the tones a person gave a class off each record's spectrum. The floors left are combined and shaped as any random spectra; the sines and narrow bands are kept for the mixed specification. Name several controls in Written at DOF, separated by commas, to write the tones at each, at its own level there. A tone for several controls has its own level at each. Its phase between controls is the records' own where they agree within 20°, and is written with the tone. Otherwise the tone is written in phase, and a finding says that this was assumed. In phase depends on the axis directions chosen. The floor under the tones is an estimate: within about 1 dB in the mean for most filter shapes tried, up to about 2 dB on a single line, nearly 3 dB on a line at a 20 Hz high-pass corner, and about 5 dB at the lowest lines of a gentle second-order high-pass.
 
 - `source` (the name of an object: `time_history`; required): Record.
-- `records` (string; default `""`): Records.
-- `more` (string; default `""`): With.
-- `more_records` (string; default `""`): Records of the more.
-- `resolution` (number; default `0.0`): Line spacing (0, the record's own, or one its length allows). Units: a bare number is in Hz, whatever the project displays.
+- `records` (string; default `""`): Records (blank: all).
+- `more` (string; default `""`): With (blank: the first alone).
+- `more_records` (string; default `""`): Records of the more (blank: all).
+- `resolution` (number; default `0.0`): Line spacing (0: the record's own, or one its length allows). Units: a bare number is in Hz, whatever the project displays.
 - `rise_db` (number; default `6.0`): Over the floor. Units: a bare number is in dB; or type it, "3 dB".
 - `band` (string; default `""`): Band read, Hz ("20-2000"). Suggested by `project.suggest_tone_band`.
-- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9").
+- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9"; blank: nothing).
 - `match_percent` (number; default `2.5`): Same tone within. Units: a bare number is in %; or type it, "3 %".
 - `statistic` (one of `envelope`, `mean`, `tolerance`; default `"envelope"`): Level over the records.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
 - `classes` (string; default `""`; needed when a tone found has no class yet): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". Suggested by `project.suggest_tone_classes`.
-- `dof` (string; default `""`): Written at DOF.
+- `dof` (string; default `""`): Written at DOF (blank: the source's).
 - `level_at` (one of `own`, `one`; default `"own"`): Level at each control.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -962,12 +962,12 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Shock Limit. The limit over every event and channel by the statistic chosen, held to a published floor when asked for. Records to leave out, or to use although rejected, are named "event, channel" a line each. One used although rejected takes a person's acceptance in the derivation. A shock response spectrum read from a table may be taken with the measured ones. Weights and uncertainty are the event's unless given, as "Name: number; Name: number".
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
 - `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate; a fifth of it at most). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
 - `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
@@ -978,14 +978,14 @@ Shock Limit. The limit over every event and channel by the statistic chosen, hel
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
 - `floor` (one of `''`, `SMC-S-016`; default `""`): Floor.
 - `reject` (string; default `""`): Leave out.
 - `restore` (string; default `""`): Use although rejected.
 - `band_low` (number; default `0.0`): Limit from (0: the widest valid band). Units: a bare number is in Hz, whatever the project displays.
 - `band_high` (number; default `0.0`): Limit to (0: the widest valid band). Units: a bare number is in Hz, whatever the project displays.
-- `weights` (string; default `""`): Weight per source.
-- `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
+- `weights` (string; default `""`): Weight per source (blank: the event's).
+- `adders` (string; default `""`): Uncertainty per source or class [dB] (blank: the event's). Units: a bare number is in dB; or type it, "Run 1: 3 dB".
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -997,15 +997,15 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Sine Limit. One amplitude against frequency over several tables, tracked levels or one-tone specifications: the largest at each frequency, or a statistical limit in decibels of acceleration. Others are named one a line. Weights and uncertainty are the event's unless given, as "Name: number; Name: number".
 
 - `source` (the name of an object: `sine_level` or `sine_level_set` or `sine_sweep_specification`; required): Amplitude against frequency.
-- `more` (string; default `""`): With.
-- `amplitude` (one of `stated`, `peak`, `rms`, `peak to peak`; default `"stated"`): A table that does not say is.
+- `more` (string; default `""`): With (blank: the first alone).
+- `amplitude` (one of `stated`, `peak`, `rms`, `peak to peak`; default `"stated"`): Amplitudes of a table that does not say.
 - `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
-- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated. Units: a bare number is in dB; or type it, "3 dB".
-- `weights` (string; default `""`): Weight per source.
-- `adders` (string; default `""`): Uncertainty per source or class [dB]. Units: a bare number is in dB; or type it, "Run 1: 3 dB".
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
+- `weights` (string; default `""`): Weight per source (blank: the event's).
+- `adders` (string; default `""`): Uncertainty per source or class [dB] (blank: the event's). Units: a bare number is in dB; or type it, "Run 1: 3 dB".
 - `band_low` (number; default `0.0`): Limit from (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
 - `band_high` (number; default `0.0`): Limit to (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
 - `dof` (string; default `""`; needed when the source is of more than one channel): Written at DOF (blank: the source's).
@@ -1058,10 +1058,10 @@ Add Tones to Floor. A sine-on-random or random-on-random specification: the shap
 - `narrowbands` (the name of an object: `specification`; default `""`): Narrow bands of.
 - `seconds` (number; default `60.0`): Test time. Units: a bare number is in s, whatever the project displays.
 - `sweep` (one of `linear`, `log`; default `"linear"`): Sweep.
-- `sweep_seconds` (number; default `0.0`): One pass (0, the test time). Units: a bare number is in s, whatever the project displays.
+- `sweep_seconds` (number; default `0.0`): One pass (0: the test time). Units: a bare number is in s, whatever the project displays.
 - `fixed_hz` (number; default `1.0`): Fixed when it moves no more than. Units: a bare number is in Hz, whatever the project displays.
 - `exclusion` (number; default `2.0`): Left out of the floor beside a tone. Units: a bare number is in Hz, whatever the project displays.
-- `tolerance_db` (number; default `0.0`): Tolerance on each sine, either way (0, none stated). Units: a bare number is in dB; or type it, "3 dB".
+- `tolerance_db` (number; default `0.0`): Tolerance on each sine, either way (0: none stated). Units: a bare number is in dB; or type it, "3 dB".
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1088,8 +1088,8 @@ Make Test Series. The tests to run for a service life, one for each specificatio
 - `name` (string; default `""`): Name.
 - `title` (string; default `""`): Title.
 - `notes` (string; default `""`): Notes.
-- `on_drifted` (one of `step`, `person`; default `"step"`): After a check that reads Drifted.
-- `on_compared` (one of `step`, `person`; default `"step"`): After a check that reads Compared Only.
+- `on_drifted` (one of `step`, `person`; default `"person"`): After a check that reads Drifted.
+- `on_compared` (one of `step`, `person`; default `"person"`): After a check that reads Compared Only.
 - `run_by` (one of `person`, `runner`; default `"person"`): Run by.
 
 ### `project.notch_prediction`
@@ -1128,7 +1128,7 @@ Octave Bands. A PSD or specification integrated onto proportional octave bands, 
 
 - `spectrum` (the name of an object: `psd` or `specification`; required): Spectrum.
 - `per_octave` (one of `1`, `2`, `3`, `6`, `12`, `24`; default `6`): Spacing.
-- `records` (string; default `""`): Records.
+- `records` (string; default `""`): Records (blank: all).
 - `keep` (boolean; default `false`): Add the banded object (else the preview).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1230,7 +1230,7 @@ Read Test Series. Read a series from its file.
 Reduce Data. The spectra the later stages read, over what the mask leaves of each record: power spectral densities with the matrix of their cross terms, the maximax of a changing level, or the shock response spectra of each event. With no record named, every time history of the event is reduced. How much of each was used is recorded with the step.
 
 - `source` (the name of an object: `time_history`; default `""`): Record.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `spectrum` (one of `''`, `random`, `density`, `matrix`, `maximax`, `shock`; default `""`): Spectrum.
 - `frame_s` (number; default `0.0`): Frame length (0: the record's own). Units: a bare number is in s, whatever the project displays. Suggested by `project.frame_length`.
 - `overlap` (number; default `50.0`): Overlap, with a frame length given. Units: a bare number is in %; or type it, "3 %".
@@ -1246,12 +1246,12 @@ Reduce Data. The spectra the later stages read, over what the mask leaves of eac
 Reduce Shocks. The maximax SRS of every valid event and channel at the Q and grid chosen, all over one band, with the effective durations. A rejected record is drawn and left out of the set.
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
 - `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate; a fifth of it at most). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
 - `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
@@ -1352,21 +1352,21 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Replication Reference. One field record as the waveform a replication test follows, by the steps asked for: a part kept, mean, taper, filters, sample rate, ends at rest. It keeps its level, its length and its peaks: a random level does not stand for a record that is not Gaussian, and this does. A scale needs a reason and a person's acceptance. A gap is refused, never closed up. The peaks say whether a shaker can follow it.
 
 - `source` (the name of an object: `time_history`; required): Record.
-- `records` (string; default `""`): Records.
-- `trim` (string; default `""`): Part kept, s ("2-9.5").
-- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9").
+- `records` (string; default `""`): Records (blank: all).
+- `trim` (string; default `""`): Part kept, s ("2-9.5"; blank: all).
+- `leave_out` (string; default `""`): Leave out, s ("2-2.5; 8-9"; blank: nothing).
 - `remove_mean` (boolean; default `false`): Remove the mean.
-- `taper_s` (number; default `0.0`): Taper at each end (0, what rest needs). Units: a bare number is in s, whatever the project displays. Suggested by `project.suggest_taper`.
-- `high_pass` (number; default `0.0`): High-pass (0, none). Units: a bare number is in Hz, whatever the project displays.
-- `low_pass` (number; default `0.0`): Low-pass (0, none). Units: a bare number is in Hz, whatever the project displays.
+- `taper_s` (number; default `0.0`): Taper at each end (0: what rest needs). Units: a bare number is in s, whatever the project displays. Suggested by `project.suggest_taper`.
+- `high_pass` (number; default `0.0`): High-pass (0: none). Units: a bare number is in Hz, whatever the project displays.
+- `low_pass` (number; default `0.0`): Low-pass (0: none). Units: a bare number is in Hz, whatever the project displays.
 - `filter_order` (integer; default `4`): Filter order.
-- `sample_rate` (number; default `0.0`): Controller's sample rate (0, the record's). Units: a bare number is in Hz, whatever the project displays.
+- `sample_rate` (number; default `0.0`): Controller's sample rate (0: the record's). Units: a bare number is in Hz, whatever the project displays.
 - `at_rest` (boolean; default `true`): Put both ends at rest.
 - `scale` (number; default `1.0`): Scale.
 - `scale_reason` (string; default `""`; needed when the scale is not 1): Reason for a scale.
-- `most_acceleration` (number; default `0.0`): Station's acceleration (0, not judged). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `most_velocity` (number; default `0.0`): Station's velocity (0, not judged). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
-- `most_displacement` (number; default `0.0`): Station's displacement, one way (0, not judged). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `most_acceleration` (number; default `0.0`): Station's acceleration (0: not judged). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `most_velocity` (number; default `0.0`): Station's velocity (0: not judged). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
+- `most_displacement` (number; default `0.0`): Station's displacement, one way (0: not judged). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1394,14 +1394,14 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 Screen Data. Check measured records for lost, flat and clipped samples, offsets, spikes, level and noise. With no record named, every time history of the event is checked. Each gets a copy with its mask and findings; the record itself is not changed. Spikes are for you to judge and are never masked here. Screening again keeps what a person stated and decided; start afresh to undo it.
 
 - `source` (the name of an object: `time_history`; default `""`): Record.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `signal` (one of `''`, `random`, `tones`, `shock`, `pyroshock`, `sweep`, `waveform`; default `""`): Read as.
-- `lowest_hz` (number; default `0.0`): Lowest frequency of interest. Units: a bare number is in Hz, whatever the project displays.
-- `highest_hz` (number; default `0.0`): Highest frequency of a shock. Units: a bare number is in Hz, whatever the project displays.
-- `quiet_from_s` (number; default `0.0`): Quiet from. Units: a bare number is in s, whatever the project displays.
-- `quiet_to_s` (number; default `0.0`): Quiet to. Units: a bare number is in s, whatever the project displays.
-- `full_scale` (number; default `0.0`): Range either way. Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
-- `interval_s` (number; default `0.0`): Sample interval, if stated. Units: a bare number is in s, whatever the project displays.
+- `lowest_hz` (number; default `0.0`): Lowest frequency of interest (0: not given). Units: a bare number is in Hz, whatever the project displays.
+- `highest_hz` (number; default `0.0`): Highest frequency of a shock (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `quiet_from_s` (number; default `0.0`): Quiet from (0: none named). Units: a bare number is in s, whatever the project displays.
+- `quiet_to_s` (number; default `0.0`): Quiet to (0: none named). Units: a bare number is in s, whatever the project displays.
+- `full_scale` (number; default `0.0`): Range either way (0: not given). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
+- `interval_s` (number; default `0.0`): Sample interval (0: as recorded). Units: a bare number is in s, whatever the project displays.
 - `shared` (string; default `""`): Channels with one signal ("1Z+, 2Z+" to a line). Units: two channels of the record to a line, by name or by number, with a comma between.
 - `afresh` (boolean; default `false`): Start afresh: drop what was stated and decided before.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -1417,12 +1417,12 @@ Show Findings. What a screened record holds: each finding with its size, its def
 Screen Shocks. Check every marked event of the records for lost samples, clipping, a zero shift, a velocity that does not come back, polarity and noise. Each finding has its size and what may be done. The range is read from the channel table.
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `dofs` (string; default `""`): Channels (blank: all).
 - `per_octave` (one of `12`, `6`; required): Frequency grid.
 - `q` (number; default `10.0`): Q.
 - `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate; a fifth of it at most). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
 - `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
@@ -1507,7 +1507,7 @@ Set Origin. State whether a source of an event was measured or simulated, where 
 - `environment` (the name of an object: `environment`; required): Environment.
 - `event` (string; required): Event.
 - `name` (string; required): Source.
-- `origin` (one of `''`, `measured`, `simulated`; default `""`; needed when it is stated): Origin, where the source does not say.
+- `origin` (one of `''`, `measured`, `simulated`; default `""`; needed when the source does not say it itself): Origin, where the source does not say.
 
 ### `project.set_test_duration`
 
@@ -1545,7 +1545,7 @@ Shape Profile. A profile over a limit in at most the breakpoints allowed, over t
 - `over_db` (number; default `1.5`): List where over by. Units: a bare number is in dB; or type it, "3 dB".
 - `damage_b` (number; may be left out): Added damage read at exponent b.
 - `damage_q` (number; may be left out): Added damage read at Q.
-- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF.
+- `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF (blank: the source's).
 - `keep` (boolean; default `false`): Keep.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1613,7 +1613,7 @@ Start Derivation. Start the record of how a specification is derived for an even
 Suggest Settings. How to average each record and which to leave out, with the reason for each. Nothing is changed.
 
 - `source` (the name of an object: `time_history`; default `""`): Record.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 ### `project.suggest_shock_settings`
@@ -1621,11 +1621,11 @@ Suggest Settings. How to average each record and which to leave out, with the re
 Suggest Shock Settings. The frequency grid, the band, the highest high-pass corner and the records to leave out that the measured shocks suggest, each with why. Nothing is applied.
 
 - `source` (the name of an object: `time_history`; required): Measured shocks.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `dofs` (string; default `""`): Channels (blank: all).
 - `q` (number; default `10.0`): Q.
 - `low` (number; default `0.0`): From (0: the lowest the events hold). Units: a bare number is in Hz, whatever the project displays.
-- `high` (number; default `0.0`): To (0: a tenth of the sample rate). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: a tenth of the sample rate; a fifth of it at most). Units: a bare number is in Hz, whatever the project displays.
 - `pyroshock` (boolean; default `false`): Pyroshock.
 - `full_scale` (number; default `0.0`): Range where the channel table states none (0: not known). Units: a bare number is in the project's display unit of acceleration, g unless `units.system` has set another; or type the unit, "100 m/s²".
 - `known_change` (string; default `""`): Velocity change the event had (blank: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 in/s", or "1Z+ 100 in/s, 2Z+ -1 m/s".
@@ -1670,7 +1670,7 @@ Synthesize Shock Pulse. A pulse of wavelets that meets a shock specification, wi
 - `duration_low` (number; default `80.0`): Duration allowed, at least. Units: a bare number is in %; or type it, "3 %".
 - `duration_high` (number; default `120.0`): Duration allowed, at most. Units: a bare number is in %; or type it, "3 %".
 - `crest` (number; default `3.0`): Crest factor of the duration.
-- `stroke` (number; default `0.0`): Stroke (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
+- `stroke` (number; default `0.0`): Stroke, peak to peak (0: none). Units: a bare number is in the project's display unit of length, in unless `units.system` has set another; or type the unit, "100 m".
 - `velocity` (number; default `0.0`): Velocity (0: none). Units: a bare number is in the project's display unit of velocity, in/s unless `units.system` has set another; or type the unit, "100 m/s".
 - `force` (number; default `0.0`): Force (0: none). Units: a bare number is in the project's display unit of force, lbf unless `units.system` has set another; or type the unit, "100 N".
 - `moving_mass` (number; default `0.0`): Moving mass (0: none). Units: a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, "100 kg".
@@ -1788,7 +1788,7 @@ Test Series. The tests of a series in order, what nobody has said of each yet, a
 Track Sine Sweep. The peak acceleration of a measured sine sweep against its frequency, read through a tracking filter, from each record named. The ends, the rate and the way of the sweep are stated; where it begins is found, or stated too.
 
 - `source` (the name of an object: `time_history`; required): Record of the sweep.
-- `more` (string; default `""`): With.
+- `more` (string; default `""`): With (blank: the first alone).
 - `channel` (string; default `""`): Channel (blank: the only one).
 - `low_hz` (number; default `0.0`; needed when no earlier step of the derivation says it): Sweep between. Units: a bare number is in Hz, whatever the project displays.
 - `high_hz` (number; default `0.0`; needed when no earlier step of the derivation says it): And. Units: a bare number is in Hz, whatever the project displays.
@@ -1829,7 +1829,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.write_reference_folder`
 
-Write Reference Folder. A reference a derivation made, as the folder the random module for several shakers reads, its response transformation with it. A limited motion is not enforced in the test: the random module for several shakers does not read its ceiling, which is written with its weights and unit in a side file beside the reference. Watch it on a measured channel, or specify the motion. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.
+Write Reference Folder. A reference a derivation made, as the folder the random module for several shakers reads, its response transformation with it. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.
 
 - `derivation` (the name of an object: `derivation_record`; required): Derivation.
 - `specification` (the name of an object: `specification`; required): Reference.
@@ -1837,7 +1837,7 @@ Write Reference Folder. A reference a derivation made, as the folder the random 
 
 ### `project.write_test_series`
 
-Write Test Series. Write a series, with its policy's name, envelope and signatures and each test's setup whole, as a JSON file.
+Write Test Series. Write a series, with its policy's name, envelope and signatures and each test's setup whole, as a JSON file. The Test Series board does not load this file yet: build the series there from the saved setups of its tests.
 
 - `series` (the name of an object: `test_series`; required): Test series.
 - `path` (string; required): File.
