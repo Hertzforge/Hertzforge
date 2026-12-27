@@ -267,6 +267,13 @@ def entered_by(report: Any) -> list[str]:
     return [acts.line(each['act'], each) for each in acts.checked(held(report).get('acts'))]
 
 
+def typed_by(report: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
+    """(what was typed on the page, its words, who typed it; None where not recorded)."""
+    page = held(report)
+    done = {(each['act'], each['of']): each for each in acts.checked(page.get('acts'))}
+    return [(what, words, done.get((what, digest(words)))) for what, words, _who in _stated(page)]
+
+
 def not_recorded(report: Any) -> str:
     """The parts typed on the page that nobody is on record for, in one line."""
     page = held(report)

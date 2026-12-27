@@ -11,6 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from ..core import acts
+from ..core.canonical import digest
 from ..core.derivation import DerivationRecord
 from ..core.findings import FOURTH
 
@@ -44,6 +45,34 @@ def behind(report: Any, objects: Mapping[str, Any], runs: Sequence[str] = ()
     for name, record in records:
         if shared := on & {name, *record.rests_on()}:
             yield name, shared
+
+
+def entries(report: Any) -> dict[tuple[str, ...], str]:
+    """What a person is on record for writing in a report and still stands as they wrote it, each
+    with what it is called. What nobody is on record for is not said to be a person's."""
+    from . import findings, flash, identity, runs, skeleton
+
+    def theirs(done: Mapping[str, Any] | None, words: str) -> bool:
+        return done is not None and done['by'] == 'person' and done['of'] == digest(words)
+
+    out = {('flash', what, words): what.removesuffix(' entered').removesuffix(' said to be none')
+           for what, words, done in flash.typed_by(report) if theirs(done, words)}
+    out |= {('named', person): f'{person}, named to authorize the report'
+            for person, done in identity.named_by(report) if theirs(done, person)}
+    for entry in findings.register(report):
+        for part, acts_of, called in (('fact', ('fact', 'accepted'), 'fact'),
+                                      ('approval', ('approval',), FOURTH[entry['kind']].lower()),
+                                      ('status', ('status',), 'status')):
+            last = next((each for each in reversed(entry.get('acts', ()))
+                         if each['act'] in acts_of), None)
+            if entry[part] and theirs(last, entry[part]):
+                out['finding', entry['number'], part, entry[part]] = f'{entry["number"]}, its {called}'
+    words = skeleton.words(report, runs.SECTION)
+    accepted = [each for index in skeleton.blocks_of(report, runs.SECTION)
+                for each in acts.checked(report.blocks[index].get('acts'))]
+    if words and accepted and theirs(accepted[-1], words):
+        out['chronology', words] = 'The chronology'
+    return out
 
 
 def not_a_persons(report: Any, objects: Mapping[str, Any]) -> tuple[list[str], list[str]]:

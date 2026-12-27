@@ -157,6 +157,9 @@ name and what is new in it.
   written, is said to be no person's, and keeps the report from being issued until a person clears it
   and enters it.
 - An opinion an agent enters on a flash report is printed as the agent's, whatever name it types.
+- What a person is on record for writing in a report (an opinion or another part of a flash report, an
+  authorized name, a finding's fact, approval or status, an accepted chronology) an agent may not change
+  or take out, in any report. A list an agent sends has to hold a person's entries as they stand.
 - On an issued report such an act is recorded in the project and the issued report stands as it was. The
   answer says so at once: the page changes, and is exported again, only through an amendment.
 - Taking an event or a source out of a service life is a line in the project's journal, with the

@@ -195,3 +195,61 @@ def test_what_an_agent_settled_before_is_no_persons_once_a_derivation_is_drawn_o
     run(p, 'project.report_identity', source='Report', authorized='')
     run(p, 'project.report_identity', source='Report', authorized='B. Person')
     assert len(said()) == 2
+
+
+def said_in_flash(p, agent, **given):
+    return Client(p, agent).op('report_flash', report='Report', **given)
+
+
+@pytest.fixture
+def flash():
+    """A flash report that draws on no derivation, with a person's opinion and an agent's."""
+    p = service()
+    report(p, draws('Drop A'))
+    p.report_features('Report', enable=('test_requirement', 'report_identity', 'flash_report'))
+    assert said_in_flash(p, None, opinions='EF: sound', condition='No damage').ok
+    assert said_in_flash(p, 'helper', opinions='EF: sound; me: loose').ok
+    return p
+
+
+def opinions(p):
+    return [(each['by'], each['text']) for each in p['Report'].identity['flash']['opinions']]
+
+
+@pytest.mark.parametrize('given', [
+    {'opinions': 'me: loose'}, {'opinions': 'EF: unsound; me: loose'},
+    {'opinions': 'GH: sound'}, {'condition': 'Cracked'}])
+def test_an_agent_does_not_drop_or_alter_what_a_person_entered(flash, given):
+    held = register(flash)
+    answer = said_in_flash(flash, 'helper', **given)
+    assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert 'Tell the person: ' in answer.said and register(flash) == held
+    assert said_in_flash(flash, None, **given).ok
+
+
+def test_an_agent_changes_its_own_entry_and_a_person_any(flash):
+    (_, (mine, _text)) = opinions(flash)
+    assert said_in_flash(flash, 'helper', opinions='EF: sound; me: tight').ok
+    assert opinions(flash) == [('EF', 'sound'), (mine, 'tight')]
+    assert said_in_flash(flash, 'helper', opinions='EF: sound', next_steps='Review').ok
+    assert opinions(flash) == [('EF', 'sound')]
+    assert said_in_flash(flash, 'helper', opinions='EF: sound; me: loose').ok
+    assert said_in_flash(flash, None, opinions='GH: sound').ok
+    assert opinions(flash) == [('GH', 'sound')]
+
+
+@pytest.mark.parametrize('given', [
+    {'fact': 'It did not'}, {'approval': 'B. Person'}, {'status': 'open'}, {'remove': True}])
+def test_nor_what_a_person_wrote_of_a_finding_or_named(given):
+    p = service()
+    entered(p, draws('Drop A'))
+    asked = {'report': 'Report', 'number': 'D-1'}
+    run(p, 'project.report_finding', **asked, fact='It moved', approval='A. Person',
+        status='closed')
+    helper, held = Client(p, 'helper'), register(p)
+    for answer in (helper.op('report_finding', **asked, **given),
+                   helper.op('report_identity', source='Report', authorized='B. Person')):
+        assert not answer.ok and answer.error['reason'] == 'person_only', answer.said
+    assert register(p) == held
+    assert helper.op('report_finding', **asked, cause='Loose').ok
+    assert Client(p).op('report_finding', **asked, **given).ok
