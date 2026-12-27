@@ -192,8 +192,9 @@ def test_a_tone_whose_tests_disagree_waits_for_a_person():
 @pytest.mark.parametrize(('seconds', 'amplitude', 'weak', 'unreliable'), [
     # looks at a band of random 0.1 Hz wide: 0.8 in 8 s, 1.2 in 12 s
     (8, 3.0, True, False), (12, 3.0, False, False),
-    # against the floor's rms in the four or so lines read: about 2.1 times and 12 times
-    (30, 0.5, False, True)])
+    # by hand, in 4 Hz of a floor of 0.01: rms 0.2, and a sine's is its amplitude over root two,
+    # so 0.5 is 1.77 times it and 1.0 is 3.54 times
+    (30, 0.5, False, True), (30, 1.0, False, False)])
 def test_a_class_on_weak_evidence_says_so(seconds, amplitude, weak, unreliable):
     x = (noise(4) + amplitude * np.sin(2 * np.pi * 100.0 * T))[..., :int(seconds * FS)]
     p = lived(('Run', history(x)))
@@ -202,6 +203,21 @@ def test_a_class_on_weak_evidence_says_so(seconds, amplitude, weak, unreliable):
     assert held['kind'] == 'tones_assumed'
     assert ('weak evidence of a sine' in held['effect']) == weak
     assert ('not reliable' in held['effect']) == unreliable
+
+
+def test_a_level_the_spectrum_does_not_give_is_not_cautioned_about():
+    quiet = noise(4) + 0.5 * np.sin(2 * np.pi * 100.0 * T)
+    for x, resolution in ((quiet, 2.0),                 # lines too coarse
+                          (quiet + 0.5 * np.sin(2 * np.pi * 105.0 * T), 0.5)):
+        p = lived(('Run', history(x)))
+        run(p, 'project.find_tones', source='Run', derivation='Record', resolution=resolution)
+        said = [each['effect'] for each in p['Record'].steps[-1]['quality'][0]['findings']
+                if each['kind'] == 'tones_assumed']
+        assert said and ('not reliable' in said[0]) == (resolution == 0.5)
+    # one 2 Hz away reaches into the band, 2 Hz to each side, and one 5 Hz away does not
+    p = lived(('Run', history(quiet + 0.5 * np.sin(2 * np.pi * 102.0 * T))))
+    views = run(p, 'project.find_tones', source='Run', derivation='Record', resolution=0.5)
+    assert len(table(views, 'Candidates')['rows']) == 2 and 'not reliable' not in notes(views)
 
 
 def test_a_step_recorded_before_a_class_was_assumed_is_done_again_as_it_was(project, monkeypatch):

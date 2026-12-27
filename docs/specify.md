@@ -880,8 +880,9 @@ finding *Class of a tone assumed from its tests* says it is the software's sugge
 nothing waits. Give the tone another class at any time; what was made from it is then out of date until it is
 done again. Where the signs disagree, a person gives the class. Two cautions, which rest on simulated trials,
 are said with a class: a sine in a record of 10 s or less is weak evidence, since a band of random 0.1 Hz wide
-can pass for one there, and a longer record would firm it up; and under 2.5 times the floor's rms in the band
-read, the class is not reliable. Lift Tones then takes them off, the floor is combined and
+can pass for one there, and a longer record would firm it up; and under 2.5 times the floor's rms in the 4 Hz
+around the tone, the class is not reliable. The second is left out where the spectrum does not give that ratio:
+its lines are coarser than about 1 Hz, the band runs past what was read, or another tone is in it. Lift Tones then takes them off, the floor is combined and
 shaped as any random spectrum, and Add Tones to Floor lays them back.
 
 What to expect, on synthetic records:

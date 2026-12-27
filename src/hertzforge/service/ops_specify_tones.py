@@ -83,9 +83,10 @@ AS_CLASS = {SINE: 'a sine', NARROWBAND: 'a narrow band of random'}
 WORDS = {SINE: 'sine', NARROWBAND: 'narrowband', UNRESOLVED: PARTS}
 
 #: the narrowest band of random looked out for, Hz, and the looks at it (the record's length times
-#: its width) up to which it can read as a sine; and how many times the floor's rms a tone's is
-#: under which its class is not to be relied on. From simulated records; this project's own
-LEAST_BAND_HZ, ONE_LOOK, LOW_LEVEL = 0.1, 1.0, 2.5
+#: its width) up to which it can read as a sine; how many times the floor's rms a tone's is, in a
+#: band this wide centered on it, Hz, under which its class is not to be relied on; and the
+#: coarsest line spacing that is read at. From simulated records; this project's own
+LEAST_BAND_HZ, ONE_LOOK, LOW_LEVEL, LEVEL_BAND_HZ, LEVEL_LINES_HZ = 0.1, 1.0, 2.5, 4.0, 1.05
 #: what an assumed class is, and how a person takes the tone otherwise
 SUGGESTED = ('Nobody chose this: it is the software\'s suggestion. To take a tone otherwise, give '
              'its class in Find Tones, or in Lift Tones if it was lifted already.')
@@ -650,13 +651,37 @@ def _cautions(worked: Worked, k: int) -> list[str]:
                    f'{lasting(longest)}, one short look at a narrow band of random '
                    f'{LEAST_BAND_HZ:g} Hz wide, which can pass for a sine in so short a record. '
                    'A longer record would firm it up.')
-    share = _best(worked, k).evidence.tone_share
-    if _suggested(worked, k) in (SINE, NARROWBAND) \
-            and share < (over := LOW_LEVEL ** 2) / (1.0 + over):
-        out.append(f'Its rms is {np.sqrt(share / (1.0 - share)):.2g} times that of the floor in '
-                   f'the band read, and under {LOW_LEVEL:g} times the class the tests give is not '
+    level = _over_the_floor(worked, k)
+    if _suggested(worked, k) in (SINE, NARROWBAND) and level is not None and level < LOW_LEVEL:
+        out.append(f'Its rms is {level:.2g} times that of the floor in the {LEVEL_BAND_HZ:g} Hz '
+                   f'around it, and under {LOW_LEVEL:g} times the class the tests give is not '
                    'reliable. Look at the evidence.')
     return out
+
+
+def _over_the_floor(worked: Worked, k: int) -> float | None:
+    """A candidate's rms over the floor's in `LEVEL_BAND_HZ` centered on it, where it stands
+    highest; None where the spectrum does not give it: lines too coarse, a band past what was
+    read, or another candidate in it."""
+    r, i = max(worked.candidates[k].members,
+               key=lambda at: worked.raw[at[0]].tones[at[1]].candidate.rise_db)
+    finding = worked.raw[r]
+    center, spacing = finding.tones[i].frequency, finding.tones[i].candidate.spacing
+    low, high = center - LEVEL_BAND_HZ / 2.0, center + LEVEL_BAND_HZ / 2.0
+    f = np.asarray(finding.psd.abscissa, dtype=float)
+    if spacing > LEVEL_LINES_HZ or low < f[0] or high > f[-1] or any(
+            each.candidate.low < high and each.candidate.high > low
+            for j, each in enumerate(finding.tones) if j != i):
+        return None
+    # each line stands for one spacing about it, and counts by what of that is in the band
+    within = np.clip(np.minimum(f + spacing / 2.0, high) - np.maximum(f - spacing / 2.0, low),
+                     0.0, None)
+    held = within > 0.0
+    under = float(np.sum(finding.floor[held] * within[held]))
+    whole = float(np.sum(np.real(finding.psd.ordinate[0, held]) * within[held]))
+    if not (np.isfinite(under) and under > 0.0):          # the floor is read in the usable band
+        return None
+    return float(np.sqrt(max(whole - under, 0.0) / under))
 
 
 def _assumed(worked: Worked, name: str) -> list[SpecifyFinding]:
