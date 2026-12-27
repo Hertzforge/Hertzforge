@@ -30,7 +30,7 @@
 			<select id="si-n" class="field num" bind:value={id.nfft} disabled={locked} data-testid="shock-id-nfft">
 				{#each NFFT as n (n)}<option value={n}>{n} points</option>{/each}
 			</select>
-			<p class="help">The estimate is averaged over blocks this long.</p>
+			<p class="help">The estimate is averaged over blocks this long. Usual: 8192 points.</p>
 		</div>
 		<NumberField id="si-lo" label="Band from" unit="Hz" step={1} min={0} value={id.band_hz[0]} onchange={(v) => (id.band_hz[0] = v ?? NaN)} errors={errs('identification.band_hz')} disabled={locked} testid="shock-id-lo" />
 		<NumberField id="si-hi" label="Band to" unit="Hz" step={100} min={0} value={id.band_hz[1]} onchange={(v) => (id.band_hz[1] = v ?? NaN)} disabled={locked} testid="shock-id-hi" help="At most 0.4 times the sample rate." />
