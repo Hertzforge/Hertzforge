@@ -182,5 +182,27 @@ def test_one_point_of_a_structure_measured_at_several_is_said_to_leave_motion_ou
     held = told.content(p['Record'], environment=p['Life'], objects=p)
     row = dict(told.sheet_facts(held)).get('Known differences', '')
     limits = ' '.join(held['limits'])
-    assert ('simulated study' in row and 'about 7 dB on a box' in row) is said
-    assert ('measured at 2 locations' in limits and 'rotations' in limits) is said
+    # the event says neither shock nor vibration, so the numbers cover both
+    assert ("one axis at a time, which in a simulated study read a component's stress low on average, "
+            'by about 6 to 7 dB on a box and about 4 to 6 dB on frames.' in row) is said
+    assert 'varied widely' not in row, 'the sheet has the one sentence'
+    assert ('measured at 2 locations, one axis at a time. In a simulated study that read' in limits
+            and 'part from running the axes in turn; single cases varied widely.' in limits) is said
+
+
+@pytest.mark.parametrize('kind, operation, numbers', [
+    ('shock', 'replicate_shock', "peak stress low on average, by about 7 dB on a box and about 6 dB on"),
+    ('replication', 'replicate_shock', "peak stress low on average, by about 7 dB on a box and about 6"),
+    ('random', 'replication_reference', "'s stress low on average, by about 6 dB on a box and about 4 dB"),
+    ('sine', 'replication_reference', "'s stress low on average, by about 6 to 7 dB on a box and about 4 to"),
+    ('replication', 'replication_reference', "by about 6 to 7 dB on a box and about 4 to 6 dB on frames")])
+def test_the_numbers_are_those_of_what_the_record_says_was_replicated(kind, operation, numbers):
+    from types import SimpleNamespace
+
+    from hertzforge.report import derivation_kinds as kinds
+
+    record = SimpleNamespace(specification={'name': 'Made'}, steps=[
+        {'operation': f'project.{operation}', 'produced': [{'name': 'Made'}]}])
+    (said,) = kinds._one_point(record, [{'role': '', 'locations': 3}], kind,
+                               SimpleNamespace(response_dof=['1Z+']))
+    assert numbers in said and 'measured at 3 locations' in said

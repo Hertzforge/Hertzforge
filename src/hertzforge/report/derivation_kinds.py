@@ -661,20 +661,35 @@ def _model_differences(record: DerivationRecord, objects: Mapping[str, Any] | No
                   for each in notes if each.startswith(of_level)]
 
 
+#: where the two sentences a sheet has of one replicated point meet, and as it joins them in one
+_STUDY, _STUDY_JOINED = '. In a simulated study that read ', ', which in a simulated study read '
+
+
 def _one_point(record: DerivationRecord, inputs: Sequence[Mapping[str, Any]], kind: str | None,
                spec: Any) -> list[str]:
-    """That a replication of one point of a structure measured at several leaves out the rotations
-    and the non-rigid motion there, and what a simulated study read that to cost."""
-    if kind != 'replication' and not _replicated(record.steps, record.specification['name']):
+    """That a replication of one point of a structure measured at several leaves motion out, and
+    what a simulated study read that to cost on average. Its numbers are those of a shock or of
+    random vibration where the event's kind or the step says which was replicated, and cover both
+    for an event of the kind replication, which says neither."""
+    name = record.specification['name']
+    if kind != 'replication' and not _replicated(record.steps, name):
         return []
     controls = set(map(str, getattr(spec, 'response_dof', None) or ()))
     most = max((each.get('locations', 0) for each in inputs if not each['role']), default=0)
     if len(controls) != 1 or most < 2:
         return []
-    return [(f'This replicates one reference point of a source measured at {most} locations, one axis at '
-             "a time, which in a simulated study gave a component's peak stress low: by about 7 dB "
-             'on a box and about 6 dB on frames. Most of that is from the rotations and the '
-             'non-rigid motion that one point leaves out.')]
+    made = next((step['operation'] for step in reversed(record.steps) if any(
+        entry['name'] == name for entry in step['produced'])), None)
+    shock = kind == 'shock' or made == 'project.replicate_shock'
+    stress, box, frames = (
+        ('peak stress', '7 dB', '6 dB') if shock else
+        ('stress', '6 dB', '4 dB') if kind in ('random', 'random_and_tones') else
+        ('stress', '6 to 7 dB', '4 to 6 dB'))
+    return [(f'This replicates one reference point of a source measured at {most} locations, one '
+             f"axis at a time{_STUDY}a component's {stress} low on "
+             f'average, by about {box} on a box and about {frames} on frames. Part is from the '
+             'rotations and non-rigid motion that one point leaves out and part from running the '
+             'axes in turn; single cases varied widely.')]
 
 
 def known_differences(record: DerivationRecord, objects: Mapping[str, Any] | None,
@@ -688,7 +703,7 @@ def known_differences(record: DerivationRecord, objects: Mapping[str, Any] | Non
 
 def differences_said(held: Mapping[str, Any]) -> str:
     """The known differences as the one page has them: the first sentence of each."""
-    return ' '.join(re.split(r'(?<=\.) (?=[A-Z])', each)[0].rstrip('.') + '.'
+    return ' '.join(re.split(r'(?<=\.) (?=[A-Z])', each.replace(_STUDY, _STUDY_JOINED))[0].rstrip('.') + '.'
                     for each in held['known_differences'])
 
 
