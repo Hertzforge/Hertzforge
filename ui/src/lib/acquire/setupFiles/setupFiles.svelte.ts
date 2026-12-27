@@ -221,6 +221,14 @@ export class SetupFiles {
 		}
 	}
 
+	/** The title last put in as the name to save by. */
+	private offered = '';
+	/** Offer the setup's title as the name to save it by, in place of nothing or of the title it had before: a name typed stays. */
+	offerName(title: string): void {
+		if (this.saveName && this.saveName !== this.offered) return;
+		this.saveName = this.offered = title;
+	}
+
 	/** Save the draft's setup into the project under `saveName` (`project.save_setup`). */
 	async save(replace = false): Promise<boolean> {
 		const why = this.saveBlocked;

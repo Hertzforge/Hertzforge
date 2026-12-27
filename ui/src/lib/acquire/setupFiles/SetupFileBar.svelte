@@ -63,7 +63,7 @@
 		files.refused = null;
 		if (!(await files.cancel())) return;
 		open = open === which ? null : which;
-		if (open === 'save' && !files.saveName) files.saveName = host.title();
+		if (open === 'save') files.offerName(host.title());
 		if (open === 'seed') await files.refreshSeeds();
 		else if (open) await files.refresh();
 	}

@@ -368,7 +368,7 @@
 					<div class="aq-head"><h2 id="pe-title">Engage</h2></div>
 					{#if review}<Findings items={concerns.map((message) => ({ level: 'warning' as const, message }))} testid="predict-concerns" />{/if}
 					{#if !review}
-						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? (s.loop ? 'The run ended. This is the prediction it engaged on.' : 'The run ended before it engaged: nothing drove at test level on this prediction.') : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the header.'}{#if s?.overrides?.length} Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
+						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? (s.loop ? 'The run ended. This is the prediction it engaged on.' : 'The run ended before it engaged: nothing drove at test level on this prediction.') : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the header.'}{#if s?.overrides?.length}{' '}Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
 					{:else if gateFailed}
 						<p class="aq-small">A gate failed, so going on is an override: your decision, in your own words, kept with the run. If the prediction then asks a drive for more than its ceiling, that needs its own acknowledgement.</p>
 						<div class="aq-actions">

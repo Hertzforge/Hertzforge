@@ -71,6 +71,7 @@ import {
 import { headed } from '../setupFiles/setupFile';
 import { broughtBy, endBrought, originNow, replacedWords, takeBrought } from '../setupFiles/brought';
 import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
+import type { Count } from './summary';
 import { noMoreBursts } from '../model/model';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 
@@ -477,9 +478,13 @@ export class MimoState {
 	}
 
 	/** Errors and warnings per section. */
-	get counts(): Record<MimoSection, { errors: number; warnings: number }> {
-		const out = Object.fromEntries(MIMO_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<MimoSection, { errors: number; warnings: number }>;
-		for (const [k, v] of Object.entries(this.fieldErrors)) out[sectionOf(k)].errors += v.length;
+	get counts(): Record<MimoSection, Count> {
+		const out = Object.fromEntries(MIMO_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<MimoSection, Count>;
+		for (const [k, v] of Object.entries(this.fieldErrors)) {
+			const at = out[sectionOf(k)];
+			at.errors += v.length;
+			at.first ??= v[0];
+		}
 		for (const [k, v] of Object.entries(this.fieldWarnings)) out[sectionOf(k)].warnings += v.length;
 		out.channels.errors += this.acq.tableErrorCount;
 		return out;
