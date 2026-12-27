@@ -12911,8 +12911,15 @@ class Project(dict):
             The revision issued. The record keeps every finding that was open
             or accepted (`issued['findings']`, `core.derivation.findings_at_issue`).
         """
+        from .core import assumptions
         from .core.brought_in import refuse_waiting
-        from .core.derivation import findings_at_issue, next_revision, open_findings, products
+        from .core.derivation import (
+            findings_at_issue,
+            next_revision,
+            open_findings,
+            products,
+            standing_at_issue,
+        )
         from .core.derivation_inputs import chain_of
         from .core.tailored import tailoring_of
 
@@ -13003,8 +13010,10 @@ class Project(dict):
                 tones = self._tones_issued(record, specification)
             if name_with_revision and (called or entry is not None):
                 specification = self._named_for(specification, f'{family} Revision {revision}')
+        standing = standing_at_issue(self, record, held, event, specification)
         kept = {'findings': findings_at_issue(self, record, held, event, specification,
-                                              by if approve_agent else ''),
+                                              by if approve_agent else '', standing),
+                'assumptions': assumptions.at_issue(self, record, specification, standing),
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,

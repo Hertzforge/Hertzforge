@@ -1389,7 +1389,8 @@ class DerivationRecord:
               earlier: Mapping[str, Any] | None = None,
               tailoring: Mapping[str, Any] | None = None,
               chain: Iterable[Mapping[str, Any]] | None = None,
-              at_station: str = '') -> str:
+              at_station: str = '',
+              assumptions: Iterable[Mapping[str, Any]] | None = None) -> str:
         """Freeze the record as an issued revision.
 
         Parameters
@@ -1426,6 +1427,10 @@ class DerivationRecord:
         at_station : str, optional
             The name the person at the station gave there, kept as
             `issued['at_station']` only where it is another than `by`.
+        assumptions : iterable of mapping, optional
+            Each sentence the specification sheet lists under Assumptions and
+            Known Differences (`core.assumptions.at_issue`), kept as
+            `issued['assumptions']`; absent where there is none.
 
         Returns
         -------
@@ -1456,7 +1461,8 @@ class DerivationRecord:
                        **({} if findings is None else {'findings': plain(list(findings))}),
                        **({} if earlier is None else {'earlier': plain(earlier)}),
                        **({} if tailoring is None else {'tailoring': plain(tailoring)}),
-                       **({'chain': plain(list(chain))} if chain else {})}
+                       **({'chain': plain(list(chain))} if chain else {}),
+                       **({'assumptions': plain(list(assumptions))} if assumptions else {})}
         self._seal = self.sha256
         return revision
 
@@ -1757,6 +1763,12 @@ class OpenFinding(NamedTuple):
     issued_as : str
         The revision that was issued with it open, for a finding of an issued
         record; '' for any other. It is settled in the next revision.
+    sheet : str
+        Its sentence for the specification sheet's Assumptions and Known Differences
+        (`core.assumptions`), the finding's `details['sheet']`; '' for one that has none, and for
+        one of another derivation, which is told from there.
+    known_difference : bool
+        Whether that sentence is of a difference that is known, and not of an assumption.
 
     Notes
     -----
@@ -1780,6 +1792,8 @@ class OpenFinding(NamedTuple):
     said: str = ''
     about: str = ''
     issued_as: str = ''
+    sheet: str = ''
+    known_difference: bool = False
 
     @property
     def id(self) -> str:
@@ -1941,7 +1955,8 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
                             f'{proposed}, with Apply Action, finding {number} of {name}' if proposed
                             else f'Look at finding {number} of {name}', True, step=k,
                             of=(read(content_hash(objects[name])),),
-                            said=finding.in_words(named(finding, name)), kind=finding.kind)
+                            said=finding.in_words(named(finding, name)), kind=finding.kind,
+                            **_for_sheet(finding))
                 for number, finding, proposed in unsettled(screen)]
     return list(dict.fromkeys(out))
 
@@ -2842,10 +2857,38 @@ class _Stand(dict):
             self.names_behind: Callable[[str], list[str]] = objects.names_behind
 
 
+def standing_at_issue(objects: Mapping[str, Any], record: DerivationRecord, environment: Any,
+                      event: Mapping[str, Any] | None, specification: str
+                      ) -> list[tuple[OpenFinding, dict[str, Any] | None]]:
+    """Each finding of what an open record made that is open now, with None, and each a person
+    accepted, with the acceptance."""
+    left = {each.finding for each in open_findings(objects, record, environment, event,
+                                                   specification)}
+    bare = copy.deepcopy(record)
+    bare._acceptances = []
+    out: list[tuple[OpenFinding, dict[str, Any] | None]] = []
+    for each in open_findings(_Stand(objects, record, bare), bare, environment, event,
+                              specification):
+        given = None if each.finding in left else next(
+            (held for held in reversed(record.acceptances)
+             if accepts(held, each.finding, each.of)), None)
+        if each.finding in left or given is not None:
+            out.append((each, given))
+    return out
+
+
+def acceptance_kept(given: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What an issue keeps of an acceptance: who, when, why, and the revision it came from."""
+    return None if given is None else {
+        key: given[key] for key in ('by', 'at', 'text', 'carried_from') if key in given}
+
+
 def findings_at_issue(objects: Mapping[str, Any], record: DerivationRecord, environment: Any,
-                      event: Mapping[str, Any] | None, specification: str,
-                      approved_by: str = '') -> list[dict[str, Any]]:
+                      event: Mapping[str, Any] | None, specification: str, approved_by: str = '',
+                      standing: Iterable[tuple[OpenFinding, dict[str, Any] | None]] | None = None
+                      ) -> list[dict[str, Any]]:
     """Everything an issue knows of: each finding open now, and each a person accepted.
+    `standing` is `standing_at_issue` of the same, where the caller has it.
 
     Returns
     -------
@@ -2855,27 +2898,17 @@ def findings_at_issue(objects: Mapping[str, Any], record: DerivationRecord, envi
         `text`, why in their words, with `carried_from` for one of an earlier revision. What an
         agent chose and `approved_by` approves with the issue has that name as `approved_by`.
     """
-    left = {each.finding for each in open_findings(objects, record, environment, event,
-                                                   specification)}
-    bare = copy.deepcopy(record)
-    bare._acceptances = []
+    if standing is None:
+        standing = standing_at_issue(objects, record, environment, event, specification)
     out = []
-    for each in open_findings(_Stand(objects, record, bare), bare, environment, event,
-                              specification):
-        given = None
-        if each.finding not in left:
-            given = next((held for held in reversed(record.acceptances)
-                          if accepts(held, each.finding, each.of)), None)
-            if given is None:
-                continue
+    for each, given in standing:
         out.append({
             'id': each.id, 'kind': each.kind, 'stage': each.stage,
             'step': each.step, 'steps': list(each.steps), 'finding': str(each.finding),
             **({'key': key} if (key := getattr(each.finding, 'key', '')) else {}),
             'said': each.words, 'effect': each.effect,
             'action': each.action, 'severity': each.severity,
-            'accepted': None if given is None else {
-                key: given[key] for key in ('by', 'at', 'text', 'carried_from') if key in given},
+            'accepted': acceptance_kept(given),
             **({'approved_by': approved_by} if approved_by and each.kind == 'agent_chose'
                else {})})
     return out
@@ -3294,8 +3327,14 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                            f'do step {k + 1} again{CLEARED_BY.get(found.kind, "")}'),
                     True, found.severity, k, '' if found.measured is None else found.effect,
                     _content_of(step, entry['record'], name), kind=found.kind,
-                    said=found.in_words(name)))
+                    said=found.in_words(name), **_for_sheet(found)))
     return out
+
+
+def _for_sheet(found: SpecifyFinding) -> dict[str, Any]:
+    """What a finding says of itself for a specification sheet, as members of an `OpenFinding`."""
+    return {'sheet': str(found.details.get('sheet') or ''),
+            'known_difference': bool(found.details.get('known_difference'))}
 
 
 def _said_from(step: Mapping[str, Any], k: int) -> list[str] | None:
@@ -4351,7 +4390,8 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     if error is not None:
         out.append(OpenFinding(
             'margin_duration', error.name, 'Add an allowance for the error of the map, or make the map '
-            'again with another route', True, error.severity, effect=error.effect, kind=error.kind))
+            'again with another route', True, error.severity, effect=error.effect, kind=error.kind,
+            **_for_sheet(error)))
     out = _told_apart(out)
     out = [each for each in out if not (each.accepts and any(
         accepts(held, each.finding, each.of) for held in record.acceptances))]

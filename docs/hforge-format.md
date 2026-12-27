@@ -769,7 +769,11 @@ the environment held it when issued), `revision` (null until issued),
 `supersedes`, `specification`, `issued`, `created`, `software`, `steps`
 and `acceptances`. `issued` has `by` and `at`, who issued it and when, and
 `at_station`, the name the person at the station gave, only where that is
-another than `by`. `supersedes` is `{"specification", "revision",
+another than `by`. It has `assumptions` only where a finding has a sentence for
+the specification sheet: a list, each with `sheet` (the sentence),
+`known_difference`, `kind`, `severity`, `finding`, `steps`, `derivation` (the
+one it is of, "" for this record), `records` and `accepted` (null, or `by`,
+`at` and `text`). `supersedes` is `{"specification", "revision",
 "sha256"}` of the record a revision was started from, and, where that
 record was not as issued, also `intact` (false), `found` (its hash as it
 was) and `revised_by`. Each step is `{"stage", "operation",

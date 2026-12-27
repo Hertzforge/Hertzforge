@@ -85,7 +85,7 @@ from ..core.tone_phase import phases_told
 from ..units import SI, UNKNOWN, UnitSystem, dimension_of, from_si, pretty_unit
 from . import derivation_body as body
 from . import derivation_kinds as kinds
-from . import labels, measured_behind, one_page, points_file, shown
+from . import labels, measured_behind, one_page, points_file, sheet_lists, shown
 from .derivation_figures import NARROW
 from .markdown import exactly
 from .recorded import (
@@ -361,6 +361,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         `in_use`, how leaving its record out or restoring it settled it, as
         `core.derivation.settled_in_use` says it, or None),
         `chain` (every other derivation it rests on, `core.derivation_inputs.chain_of`),
+        `lists` (what the sheet lists after its one page, `sheet_lists.of`),
         `stages` (every step, by stage), `statistics` (the combine
         stage's parameters), `margin` (the margin and duration stage's),
         `environment_choices` (`of` the event or a source, `param`,
@@ -568,7 +569,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 for revision in entry['revisions']
                 if revision['record_sha256'] == record.sha256), ''),
             'change': None if objects is None else change_since(objects, record)},
-        'chain': chain, 'tailoring': tailoring,
+        'chain': chain, 'tailoring': tailoring, 'lists': sheet_lists.of(record.issued),
         'inputs': inputs, 'quality': quality, 'findings': found, 'stages': stages,
         'orders': [{'step': k + 1, 'order': order} for k, order in orders_of(steps)],
         **{key: [{'step': each['step'], 'operation': each['operation'],
@@ -1416,7 +1417,7 @@ def _sheet_of(held: Mapping[str, Any], record: DerivationRecord,
     # one that states no limits is drawn in the bands the app draws it in
     usual = same and isinstance(spec, Specification) and not spec.has_limits
     page = {
-        'usual_limits': usual,
+        'usual_limits': usual, 'lists': held['lists'],
         'title': title, 'specified': specified, 'table': table, 'points': listed,
         'points_block': kept,
         'limits_even': _limits_even(spec),
@@ -2462,6 +2463,7 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
             if each['step'] in {step['step'] for step in _led_to(held)}])) else []),
         ('Data in it', _marks_said(held, most)),
         ('Findings', _findings_said(held)),
+        *sheet_lists.fact(held['lists']),
         ('The rest', ('See the derivation report: Derivation of '
                       f'{_name_of(_family(title), most)}, Revision {title["revision"]}. '
                       f'Its record begins `{held["reproduce"]["sha256"][:12]}`'))]
@@ -2699,7 +2701,8 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     """`sheet` as a report's blocks, one printed page in all: what the specification is and
     where it came from, then its plots and its tables. It begins a new page, so it can be handed
     on alone. Where the page has no room for all of them it says which it left out and where they
-    are; it never cuts a table, a legend or a caption short."""
+    are; it never cuts a table, a legend or a caption short. What it rests on that has a sentence of
+    its own is on a page after it (`sheet_lists`), and the lines to sign are there."""
     title, laid = held['title'], _laid_out(held)
     lines = '\n'.join(f'| {name} | {line.replace("|", "\\|")} |'
                       for name, line in _facts_with(held, laid))
@@ -2716,8 +2719,11 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
                     'text': '\n\n'.join(
             (f'### {heading}\n\n' if heading else f'{laid["note"]}\n\n' if laid['note'] else '')
             + _pipes(columns, rows) for heading, columns, rows in laid['tables'])})
-    # the foot of the page, for whoever prepared it and whoever approves it
-    if laid['tables']:
+    lists = sheet_lists.blocks(held['lists'], _title_said(title))
+    out += lists
+    # the foot of the sheet, for whoever prepared it and whoever approves it: under everything the
+    # signature covers
+    if laid['tables'] or lists:
         out[-1]['sign'] = True
     else:
         out.append({'kind': 'text', 'text': '', 'tables': True, 'exact': True, 'sign': True})
@@ -3404,9 +3410,9 @@ def _read(records: Sequence[tuple[str, DerivationRecord]], objects: Mapping[str,
 @with_names
 def sheet_report(objects: Mapping[str, Any], specification: str | None = None,
                  revision: str | None = None) -> Report:
-    """The specification sheet alone, as a report of one printed page: `sheet_blocks` and nothing
-    else, under its own heading, which is the report's title and is not drawn twice
-    (`report.standing`). It prints as any report does (`Project.export_report_pdf`).
+    """The specification sheet alone, as a report of one printed page, and of the lists after it
+    where it has any (`sheet_lists`): `sheet_blocks` and nothing else, under its own heading, which
+    is the report's title and is not drawn twice (`report.standing`). It prints as any report does (`Project.export_report_pdf`).
 
     `specification` names the one it is of, and may be left out where a project has issued one. A
     name that cannot be found as it was issued, and none given where there is not one, is a

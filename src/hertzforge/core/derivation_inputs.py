@@ -148,7 +148,7 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
             out += [each._replace(
                 stage=stage, finding=_from(called, each.finding), step=steps[0], steps=steps,
                 said=f'{called}: {each.said or each.finding}', cleared_at='',
-                accepts=each.accepts or bool(each.issued_as), issued_as='',
+                accepts=each.accepts or bool(each.issued_as), issued_as='', sheet='',
                 action=(f'Look at it: revision {each.issued_as} of {called} was issued with it open'
                         if each.issued_as else
                         f'In {called}, {each.action[:1].lower()}{each.action[1:]}'))

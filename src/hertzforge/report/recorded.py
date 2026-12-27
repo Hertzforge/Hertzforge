@@ -18,5 +18,8 @@ PRESET_LABEL = 'label'
 #: of a record's `issued`: every other derivation the specification rests on, back to the field
 #: records (`core.derivation_inputs.chain_of`)
 CHAIN = 'chain'
+#: of a record's `issued`: each sentence the sheet lists under Assumptions and Known Differences,
+#: as a finding says it (`core.assumptions.at_issue`); absent where none had one
+ASSUMPTIONS = 'assumptions'
 #: of a step's quality entry: each event combined, with its `seconds` of service and its `share`
 EVENTS_COUNTED = 'events_counted'
