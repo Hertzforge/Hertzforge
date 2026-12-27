@@ -642,7 +642,8 @@ def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None
                 if laid is not None:
                     entry['grid'] = laid[1]
                 if built.get('panels'):
-                    entry['panels'] = built['panels']
+                    # the printed page draws a line's marker too; the shell has its words and pattern
+                    entry['panels'] = [each[:2] for each in built['panels']]
             else:
                 views = block_views(built, source_block, objects, length, object_groups,
                                     first_form)

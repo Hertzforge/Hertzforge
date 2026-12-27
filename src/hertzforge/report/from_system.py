@@ -16,6 +16,7 @@ from ..core.environment import content_hash
 from . import derivation_body as body
 from . import shown, system_lines
 from .markdown import exactly
+from .measured_behind import kept
 
 HEADING = 'From the System to the Component'
 #: how many characters of a hash name the content of an object beside its name
@@ -165,11 +166,50 @@ def text(entries: Sequence[Mapping[str, Any]], objects: Mapping[str, Any]) -> st
     return '\n\n'.join(out)
 
 
+def _drawn(objects: Mapping[str, Any], held: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """(the figures of a map's checks, a plot a check point, the lab tests nothing is drawn of)."""
+    from ..service.ops_specify_map_check import levels_beside
+    from ..service.protocol import ProtocolError
+    from .derivation import PLOTS_A_FIGURE
+
+    made, out, undrawn = _as_issued(objects, held), [], []
+    for check in held['checks']:
+        name, sha256 = check['with'], check['sha256']
+        if not check['points']:
+            continue                                    # it judged the gauges alone, and has no level to draw
+        try:
+            there = name in objects and content_hash(objects[name]) == sha256
+            lines, levels = levels_beside(objects, made, held['name'], name) if there and made else ((), {})
+        except (ProtocolError, ValueError):
+            levels = {}
+        if not levels:
+            undrawn.append(name)
+            continue
+        panels = [{'label': point, 'quantity': cm.quantity_of(point), 'lab': kept(lines, lab),
+                   'map': kept(lines, given)} for point, (lab, given) in levels.items()]
+        out += [{'kind': 'plot', 'source': name, 'sha256': sha256, 'mode': 'checked',
+                 'simulated': check['simulated'], 'panels': panels[k:k + PLOTS_A_FIGURE],
+                 'caption': f'{held["name"]} against {name}: the level at each check point'}
+                for k in range(0, len(panels), PLOTS_A_FIGURE)]
+    return out, undrawn
+
+
 def blocks(entries: Sequence[Mapping[str, Any]], objects: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The section as a report's blocks; none for a specification that rests on no map."""
+    """The section as a report's blocks, its tables and then the figures of its checks; none for a
+    specification that rests on no map."""
     said = text(entries, objects)
+    if not said:
+        return []
+    figures, undrawn = [], []
+    for held in {each['name']: each for entry in entries for each in entry['maps']}.values():
+        drawn, left = _drawn(objects, held)
+        figures += drawn
+        undrawn += left
+    if undrawn:
+        said += ('\n\nNot drawn, since the map or the lab test is not in the project as it was: the check '
+                 f'against {", ".join(map(exactly, undrawn))}.')
     return [{'kind': 'text', 'tables': True, 'exact': True, 'entry': 3,
-             'text': f'### {HEADING}\n\n{shown.readings(said)}'}] if said else []
+             'text': f'### {HEADING}\n\n{shown.readings(said)}'}, *figures]
 
 
 __all__ = ['HEADING', 'blocks', 'text']

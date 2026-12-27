@@ -4,12 +4,21 @@ simulated."""
 
 from __future__ import annotations
 
+import time
+
+import numpy as np
+import pytest
+
 from hertzforge.core import component_map as cm
 from hertzforge.core import system_data
 from hertzforge.core.data import SIM
 from hertzforge.core.environment import content_hash
+from hertzforge.core.report import Report
+from hertzforge.record import RecordError, _Chrome, find_chrome
 from hertzforge.report import derivation as told
-from hertzforge.report import from_system
+from hertzforge.report import derivation_figures as figures
+from hertzforge.report import from_system, render_html
+from hertzforge.report.views import page_blocks
 from hertzforge.service import acting
 
 from .specify_states import done, state
@@ -19,6 +28,7 @@ from .test_specify_frf_map import made as by_frfs
 from .test_specify_frf_map import mapped, with_one_more
 from .test_specify_map_check import SPLIT, bends
 from .test_specify_map_check import checked as really_checked
+from .test_specify_report_every_kind import INCHES
 from .test_specify_sheet_lists import _limited, issue, limited  # noqa: F401  (two fixtures)
 from .test_specify_single_axis import _flown  # noqa: F401  (a fixture)
 
@@ -119,6 +129,95 @@ def test_a_check_against_a_simulated_lab_test_is_called_simulated():
     assert 'Against `Bends`, which is simulated, at 4X+, 4Y+, 4Z+' in said
     wrong = rows(said, 'The Check Against a Lab Test')['100 to 200 Hz']
     assert wrong['Worst (dB)'] == '6.02' and wrong['Within what is allowed'] == 'no'
+
+
+@pytest.fixture
+def bent():
+    """A map checked against a lab test whose fourth foot moves twice as much as a rigid body from
+    100 Hz up."""
+    p, _names = state('map')
+    done(p, 'make_component_map', give='interface_points', bands=SPLIT, name='Two', **KEPT)
+    really_checked(p, against=bends(p, 2.0))
+    return p
+
+
+def test_each_check_point_is_drawn_with_two_lines_told_apart_without_their_color(bent):
+    _text, block = from_system.blocks([entry(bent, 'Two')], bent)
+    assert [each['label'] for each in block['panels']] == bent['Two'].checks[-1]['points']
+    built = figures.checked_block(block, INCHES)
+    cells = [cell for row in built['rows'] for (cell,) in row['cells']]
+    for cell in cells:
+        lab, given = cell['curves']
+        assert (lab['dash'], lab['marker']) != (given['dash'], given['marker'])
+        assert lab['dash'] != given['dash'] and lab['marker'] != given['marker']
+    assert built['panels'] == [['Measured in the lab test', '', 'circle'],
+                               ['Given by the map', 'dashed', 'square']]
+    # the levels are the ones the check compared: apart by 6.02 dB from 100 Hz, and not under it
+    (foot,) = [each for each in block['panels'] if each['label'] == '4Z+']
+    (f, lab), (_f, given) = (np.asarray(foot[of]) for of in ('lab', 'map'))
+    off = 10.0 * np.log10(lab / given)
+    np.testing.assert_allclose(off[f >= 100.0], 20.0 * np.log10(2.0), atol=1e-3)
+    np.testing.assert_allclose(off[f < 100.0], 0.0, atol=1e-3)
+    np.testing.assert_allclose(10.0 ** np.array(cells[-1]['curves'][0]['y']).max(),
+                               INCHES.from_si(lab.max(), 'acceleration**2/frequency'), rtol=1e-3)
+
+
+def test_a_simulated_lab_test_is_drawn_as_simulated_and_the_page_names_the_markers(bent):
+    bent['Bends'].source = SIM
+    bent['Two'].checks.clear()
+    really_checked(bent, against='Bends')
+    blocks = from_system.blocks([entry(bent, 'Two')], bent)
+    assert figures.checked_block(blocks[1], INCHES)['panels'][0][0] == 'Simulated, in the lab test'
+    page_of = render_html(Report('Check', blocks), bent, INCHES)
+    assert '"marker": "square"' in page_of or '"marker":"square"' in page_of
+    assert 'curveMarks(g, curve' in page_of
+    # what the shell is sent of a line is its words and its pattern, as of every other figure
+    (figure,) = [each for each in page_blocks(Report('Check', blocks), bent, INCHES)
+                 if each['kind'] == 'figure']
+    assert [len(each) for each in figure['panels']] == [2, 2]
+
+
+#: counts the open markers a page's plots draw, before any is drawn
+COUNTED = """window.marks = {circle: 0, square: 0};
+const of = CanvasRenderingContext2D.prototype, arc = of.arc, rect = of.rect;
+of.arc = function (x, y, r, ...more) { if (r === 3.2) marks.circle++; return arc.call(this, x, y, r, ...more); };
+of.rect = function (x, y, w, h) { if (w === 6 && h === 6) marks.square++; return rect.call(this, x, y, w, h); };
+"""
+
+
+def test_the_page_draws_both_markers_on_every_plot_and_says_which_is_which(bent, tmp_path):
+    try:
+        chrome = find_chrome()
+    except RecordError as error:
+        pytest.skip(str(error))
+    page_of = tmp_path / 'page.html'
+    page_of.write_text(render_html(Report('Check', from_system.blocks([entry(bent, 'Two')], bent)),
+                                   bent, INCHES), encoding='utf-8')
+    browser = _Chrome(chrome, 1000, 1400)
+    try:
+        browser.call('Page.enable')
+        browser.call('Page.addScriptToEvaluateOnNewDocument', {'source': COUNTED})
+        browser.call('Page.navigate', {'url': page_of.as_uri()})
+        deadline, last = time.monotonic() + 30, None
+        while (now := browser.evaluate('window.marks && {...window.marks, key: '
+                                       '(document.querySelector(".legend.lines") || {}).innerText}')
+               ) != last or not now or not now['circle']:
+            assert time.monotonic() < deadline, f'the page did not draw: {now}'
+            last = now
+            time.sleep(0.4)
+    finally:
+        browser.close()
+    points = len(bent['Two'].checks[-1]['points'])
+    assert min(now['circle'], now['square']) >= 3 * points
+    assert 'Measured in the lab test, solid with circles' in now['key']
+    assert 'Given by the map, dashed with squares' in now['key']
+
+
+def test_a_check_that_cannot_be_drawn_as_it_was_is_said_not_to_be(bent):
+    held = entry(bent, 'Two')
+    bent['Bends'].ordinate[:] *= 2.0
+    (block,) = from_system.blocks([held], bent)
+    assert 'Not drawn' in block['text'] and '`Bends`' in block['text'].split('Not drawn')[1]
 
 
 def test_the_share_of_the_field_a_map_by_frfs_carries_is_by_record_and_band(_held):  # noqa: F811

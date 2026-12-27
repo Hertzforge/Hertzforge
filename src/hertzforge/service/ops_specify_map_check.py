@@ -142,6 +142,39 @@ def _measured(project: Any, held: cm.ComponentMap, lab: _Matrix
     return points, through(fitted.matrix[points][None], lab.at(labels)) if points else None, said
 
 
+class _Beside(NamedTuple):
+    """What a map gives at its check points from a lab test's own matrix, and what that test measured
+    there: the lines (`given.frequency`), the targets `at` (none measured: `want` is zero) and what is
+    said of it."""
+
+    given: cm.Applied
+    at: list[int]
+    got: np.ndarray
+    want: np.ndarray
+    notes: list[str]
+
+
+def _beside(project: Any, held: cm.ComponentMap, map_name: str, lab: _Matrix, lab_name: str) -> _Beside:
+    missing = [each for each in held.inputs if each not in lab.dofs]
+    if missing:
+        raise Needs(f'{lab_name} does not have {first_few(missing)}, which {map_name} reads', 'against')
+    given = held.apply(lab.f, lab.at(held.inputs))
+    if given.frequency.size < 2:
+        raise Needs(f'{map_name} holds {count_of(given.frequency.size, "line")} of {lab_name}', 'against')
+    at, want, notes = _measured(project, held, lab)
+    got = given.density[:, at][:, :, at]
+    return _Beside(given, at, got, np.zeros_like(got) if want is None else want[given.kept], notes)
+
+
+def levels_beside(project: Any, held: cm.ComponentMap, map_name: str, lab_name: str
+                  ) -> tuple[np.ndarray, dict[str, tuple[np.ndarray, np.ndarray]]]:
+    """(the lines, {check point: (the level the lab test measured, the level the map gives)}), in SI, as
+    Check Map Against the Lab Test compares them."""
+    each = _beside(project, held, map_name, _read(project, lab_name, 'against'), lab_name)
+    return each.given.frequency, {held.targets[k]: (np.real(each.want[:, n, n]), np.real(each.got[:, n, n]))
+                                  for n, k in enumerate(each.at)}
+
+
 # ---- what the check rests on --------------------------------------------------------------------
 
 
@@ -388,18 +421,8 @@ def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     held: cm.ComponentMap = project[map_name]
     with core_refusals():
         lab = _read(project, lab_name, 'against')
-        missing = [each for each in held.inputs if each not in lab.dofs]
-        if missing:
-            raise Needs(f'{lab_name} does not have {first_few(missing)}, which {map_name} reads',
-                        'against')
-        given = held.apply(lab.f, lab.at(held.inputs))
-        if given.frequency.size < 2:
-            raise Needs(f'{map_name} holds {count_of(given.frequency.size, "line")} of {lab_name}',
-                        'against')
-        at, want, notes = _measured(project, held, lab)
+        given, at, got, want, notes = _beside(project, held, map_name, lab, lab_name)
         over = mc.spans(given.frequency, held.bands, given.band)
-        got = given.density[:, at][:, :, at]
-        want = np.zeros_like(got) if want is None else want[given.kept]
         points = [held.targets[k] for k in at]
         bands = mc.compare(given.frequency, got, want, points, over, params['allowed_db']) \
             if points else []

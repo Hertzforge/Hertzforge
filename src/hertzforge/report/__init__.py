@@ -996,6 +996,10 @@ def _build_block(block, objects, us, object_groups=None):
             geometry = objects.get(
                 resolve_binding('@basis:Geometry', objects, object_groups) or '')
             built = _grid_block(block, drawn, objects, us, geometry)
+        elif block.get('mode') == 'checked':
+            from .derivation_figures import checked_block
+
+            built = checked_block(block, us)
         elif block.get('mode') in ('derived', 'tones', 'mixed', 'coherence_map'):
             from . import derivation_figures as figures
 
