@@ -218,6 +218,7 @@ const MODULES = {
 			await fill(a.locator('#acq-fs'), 12800);
 			await a.locator('#acq-npts').selectOption('2048');
 			await fill(a.locator('#acq-navg'), 4);
+			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
 			await fill(a.locator('#lv-0-dw'), 2);
 			await fill(a.locator('#lv-1-dw'), 2);
@@ -225,8 +226,9 @@ const MODULES = {
 			await section(a, 'control');
 			const review = tid(a, 'ctl-review');
 			if (await review.isChecked()) await review.uncheck({ force: true });
-			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await fill(a.locator('#ctl-pre-max'), 0.2);
+			await section(a, 'limits');
+			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await section(a, 'test');
 			await until(a, 'the dry run', async (p) => /Checked by the control service/.test(await text(p, 'setup-check')), 15_000);
 		},
