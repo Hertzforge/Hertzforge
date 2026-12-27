@@ -24,7 +24,7 @@ from . import views as v
 from .descriptors import Operation, Param
 from .made_names import of_several
 from .ops_environment import INSIDE, step_of
-from .protocol import bad_request, core_refusals, of_param
+from .protocol import bad_request, core_refusals, of_param, refused
 from .whole_steps import all_whole
 
 LIMITS = 'project.response_limits'
@@ -85,7 +85,8 @@ def response_limits(project: Any, params: dict[str, Any]) -> list[dict]:
             held = _points(params, records[0].channels)
             at = [records[0].channels.index(dof) for dof in held]
             if any(each.channels != records[0].channels for each in records):
-                raise ValueError('the matrices are not all at the same points: name those that are')
+                raise refused('the matrices are not all at the same points: name those that are',
+                              detail=of_param('source', 'more'))
             combined = rm.combine([replace(each, matrix=each.matrix[:, at][:, :, at],
                                            channels=tuple(held),
                                            unit=tuple(each.unit[k] for k in at))

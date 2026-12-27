@@ -446,15 +446,18 @@ def _basis(band: Mapping[str, Any]) -> str:
     return f'a lab run, {held["read"]}'
 
 
+#: why a map says little of a pyroshock, whatever the record: nothing was measured to say it
+NEAR_ITS_SOURCE = ('Near its source a pyroshock is a stress wave in the structure at frequencies far above '
+                   'its first modes, and a map between points of a structure in vibration says little of it')
+
+
 def on_a_pyroshock(name: str) -> SpecifyFinding:
     """That a record marked a pyroshock came to the component through a map."""
-    what = ('Near its source a pyroshock is a stress wave in the structure at frequencies far above its '
-            'first modes, and a map between points of a structure in vibration says little of it')
     return SpecifyFinding.of(
         'map_on_pyroshock', record_name=name,
-        effect=f'{what}. Measure at the component, or take the mapped shock as an estimate.',
+        effect=f'{NEAR_ITS_SOURCE}. Measure at the component, or take the mapped shock as an estimate.',
         details={'sheet': (
-            f'The shock is a pyroshock and was taken to the component by a map. {what}.')})
+            f'The shock is a pyroshock and was taken to the component by a map. {NEAR_ITS_SOURCE}.')})
 
 
 def outside(name: str, held: tuple[float, float], low: float, high: float) -> SpecifyFinding | None:

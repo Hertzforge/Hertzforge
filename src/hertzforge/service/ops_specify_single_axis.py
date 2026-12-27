@@ -29,7 +29,7 @@ from hertzforge.core.environment import REACHED, content_hash, how_mapped
 from hertzforge.core.ranges import hertz
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.tone_readout import density_label
-from hertzforge.core.wording import count_of
+from hertzforge.core.wording import Needs, count_of
 from hertzforge.units import pretty_unit, si_factor
 
 from . import acting, band_ends, display_units
@@ -105,8 +105,8 @@ def _interface(project: Any, component: str, name: str) -> tuple[sa.Interface, l
     f = np.asarray(data.abscissa, dtype=float)
     f, matrix = mimo._filled(f[f > 0], matrix[f > 0], band_ends.ends_of(project, name).band)
     if f.size < 2:
-        raise ValueError(f'{name} has {count_of(f.size, "line")} its data fills, and a spectrum '
-                         'needs two')
+        raise Needs(f'{name} has {count_of(f.size, "line")} its data fills, and a spectrum needs two: '
+                    'name a matrix of a wider band', 'source')
     shape, said = shape_of(project, component, dofs, turned, f, matrix)
     return shape, [*notes, *said]
 
