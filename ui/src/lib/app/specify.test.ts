@@ -1700,6 +1700,19 @@ describe('what the forms are answered with and sent', () => {
 		expect(runs[0].params).toEqual({ derivation: 'Record', specification: 'Spec', name: 'Life Cruise 2', revises: 'Roof, aft', by: 'A. Person', with_open: true });
 	});
 
+	it('stays on the derivation that was issued, whichever other is open', async () => {
+		const open = project(...FULL, specOf('Spec'), record('Other'), record('Record'));
+		const { app, s } = await make(open, () => ({ views: [], project: project(...FULL, specOf('Spec'), record('Other'), record('Record', 'A')) }));
+		app.catalog = { operations: [...ops, ISSUE] } as never;
+		expect(s.record?.name).toBe('Record');
+		s.stage = 2;
+		s.openOp(ISSUE.id);
+		s.knowing = true;
+		s.values = { ...s.values, specification: 'Spec', by: 'A. Person' };
+		await s.run();
+		expect([s.runError, s.record?.name, s.record?.derives?.revision]).toEqual([null, 'Record', 'A']);
+	});
+
 	it('asks whether a revision is issued though nothing was changed only where nothing was', async () => {
 		const REPEATS = { ...ISSUING, params: [...ISSUING.params, { name: 'unchanged', label: 'Issue it though nothing was changed', type: 'boolean', default: false }] };
 		const asks = (said: string) => table(['Param', 'Opens with', 'Said'], ['specification', 'Spec', ''], ['name', 'Life Cruise', ''], ['unchanged', '', said]);
@@ -2076,6 +2089,35 @@ describe('the form after an undo', () => {
 		expect([s.again, s.inUse]).toEqual([null, false]);
 		s.doStepAgain('1');
 		expect([s.again?.number, s.inUse]).toEqual(['1', false]);
+	});
+
+	const CHECK = { id: 'project.check_feasibility', title: 'Check Feasibility', params: [enumOf('specification', 'objects:specification'), INSIDE] };
+	const checked = async (more: View[] = [], op = CHECK) => {
+		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'Done', '', '', ''], ['Combine', 'Done', '', `${DERIVE}, project.tailor_reference`, ''], ['Check and issue', 'Not started', '', CHECK.id, '']), ...margin('6').slice(1, 3), table(['Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'], ['1', 'Combine', 'Derive', DERIVE, 'Flight 1', 'Spec', ''], ['2', 'Check and issue', 'Check', CHECK.id, 'Spec', '', '']), table(['Step', 'Parameter', 'Value', 'Chosen by', 'Name', 'Param'], ['2', 'Specification', 'Spec', 'PERSON', '', 'specification']), ...more];
+		const { app, s } = await make(project(...FULL, specOf('Theirs'), specOf('Spec'), specOf('Spec (2)'), record('Record')), undefined, stages);
+		app.catalog = { operations: [...ops, op] } as never;
+		return s;
+	};
+
+	it('opens a check done again on what took the place of what it read', async () => {
+		const s = await checked([table(['Step', 'It read', 'Now'], ['2', 'Spec', 'Spec (2)'])]);
+		s.doStepAgain('2');
+		expect([s.values.specification, s.again?.number]).toEqual(['Spec (2)', '2']);
+	});
+
+	it('opens a check from the list on what would be issued', async () => {
+		const s = await checked([table(['Specification', 'Name', 'Revision', 'Duration'], ['Spec (2)', 'Life Cruise', 'B', '60 s'])]);
+		s.stage = 2;
+		s.openOp(CHECK.id);
+		expect(s.values.specification).toBe('Spec (2)');
+	});
+
+	it('offers a tailoring only the levels the derivation in hand made', async () => {
+		const FILL = { ...CHECK, id: 'project.tailor_reference', title: 'Fill Cross Terms' };
+		const s = await checked([], FILL);
+		s.stage = 1;
+		s.openOp(FILL.id);
+		expect(s.formParams.find((p) => p.name === 'specification')?.options?.map((o) => o.value)).toEqual(['Spec']);
 	});
 
 	it('shows the values in use, and not the defaults, after everything is brought up to date', async () => {

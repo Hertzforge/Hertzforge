@@ -70,7 +70,7 @@ const ANOTHER_PAIR = 'name_another_pair';
 const ORDER_ASKED = /state the order of margin and floor/i;
 /** The title of the reading an answer ends with that says each value back with its unit. */
 const UNDERSTOOD = 'Values as understood';
-const NOTHING: Stages = { stages: [], accepted: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
+const NOTHING: Stages = { stages: [], accepted: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], readsNow: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
 const APPLY_ACTION = 'project.apply_finding_action';
 /** The action of a finding that changes nothing: the record is used as it was measured. */
 const LEAVE = 'keep';
@@ -79,6 +79,9 @@ const PICKED_FROM_RECORDS = new Set(['record', 'records', 'source_records', 'dof
 const RENAME = 'project.rename_dof';
 const REPLAY = 'project.replay_derivation';
 const SAME = 'project.same_channels';
+const CHECK = 'project.check_feasibility';
+/** The steps of a tailoring, which work on what the open derivation made and refuse any other (`ops_specify_tailor`). */
+const TAILORS = new Set(['project.attach_article_model', 'project.tailor_notches', 'project.tailor_feasibility', 'project.tailor_response', 'project.tailor_controls', 'project.tailor_reference', 'project.tailor_levels']);
 /** What a derivation issues. */
 const ISSUED_KINDS = new Set(['specification', 'shock_specification', 'transient_specification', 'sine_sweep_specification']);
 const RUN_ALL = 'project.run_all_stages';
@@ -521,7 +524,7 @@ export class SpecifyState {
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
 		const several = this.opId === ADD_SOURCE ? ['more'] : this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects))))))))));
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyMadeHere(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
@@ -584,6 +587,13 @@ export class SpecifyState {
 		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
 		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
 		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
+	}
+
+	/** What this derivation made, for a step that refuses the levels of any other. */
+	private onlyMadeHere(p: ParamDescriptor): ParamDescriptor {
+		if (!TAILORS.has(this.opId ?? '') || p.name !== 'specification' || !this.openRecord || !p.options) return p;
+		const made = new Set([...this.steps.flatMap((step) => step.makes), ...this.toIssue.map((each) => each.specification)]);
+		return { ...p, options: p.options.filter((o) => o.value === '' || made.has(String(o.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */
@@ -1599,6 +1609,12 @@ export class SpecifyState {
 		const read = new Set(step.reads.flatMap((name) => [name, rests.get(name) ?? name]));
 		if (opens.length && !opens.some((name) => read.has(name))) return;
 		this.fillFrom(step);
+		// a check is of what would be issued, and not of what an earlier revision ended in
+		const ends = this.opId === CHECK ? this.toIssue.map((each) => each.specification) : [];
+		if (ends.length && !ends.includes(String(this.values.specification ?? ''))) {
+			this.values = { ...this.values, specification: ends.at(-1)! };
+			this.settledAs = this.asked();
+		}
 		// where the step does not say what it read, or none of it is there to read, the form keeps what it opens on
 		if (this.readsSeveral && !this.picked.length) {
 			this.picked = this.openedOn = opens;
@@ -1869,7 +1885,8 @@ export class SpecifyState {
 		this.tickedByApp = false;
 		const was = this.recall();
 		// what it read and a later step has made again is read as it is now
-		this.newer = new Map(((stale?.step === step.number ? stale : this.stale.get(step.number))?.rests ?? []).map((each) => [each.on, each.now]));
+		const rests = (stale?.step === step.number ? stale : this.stale.get(step.number))?.rests ?? [];
+		this.newer = new Map([...this.read.readsNow.filter((each) => each.step === step.number), ...rests].map((each) => [each.on, each.now]));
 		for (const [name, value] of Object.entries(was)) if (typeof value === 'string') was[name] = this.asNow(value);
 		this.held = new Set(Object.keys(was));
 		this.values = { ...this.values, ...Object.fromEntries(Object.entries(was).filter(([name]) => !this.filled.has(name) && !EACH_TIME[step.again]?.includes(name))) };
@@ -2512,6 +2529,8 @@ export class SpecifyState {
 		const preselected = this.nobodys(params);
 		const of = this.asked();
 		const was = { values: { ...this.values }, picked: JSON.stringify(this.picked) };
+		// issued, a derivation is not the open one any more, and the screen stays on it all the same
+		if (op.id === ISSUE && !preview) this.recordName = this.record?.name ?? null;
 		const where = this.place(op.id);
 		if (!preview && this.previewFirst) return;
 		// a step opened to be done again, and one a person has just said may be replaced, are not asked of
