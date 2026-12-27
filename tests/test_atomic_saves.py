@@ -397,7 +397,7 @@ def test_one_file_has_one_key_and_one_lock_however_it_is_spelled(tmp_path):
 @pytest.mark.parametrize('tells_apart', [True, False])
 def test_two_files_that_differ_in_case_have_two_keys_where_the_disk_tells_them_apart(
         tells_apart, monkeypatch):
-    def stat(path):
+    def stat(path, **_how):                            # pytest asks too, of a test that failed
         said = str(path) if tells_apart else unicodedata.normalize('NFC', str(path)).casefold()
         if said not in there:
             raise FileNotFoundError(path)

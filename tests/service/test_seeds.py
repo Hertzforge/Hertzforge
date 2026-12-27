@@ -565,7 +565,9 @@ def test_two_workers_writing_the_seeds_at_once_never_leave_one_missing(tmp_path)
     looked = 0
     while work.is_alive() or not looked:
         for name, held in whole.items():
-            assert (kept / name).read_bytes() == held
+            # Windows opens no file in the moment another process replaces it, so that refusal
+            # alone is asked again; a missing file or other bytes fail at once
+            assert atomic._once_free((kept / name).read_bytes) == held
         _in_place(made, kept)
         looked += 1
     work.join()
