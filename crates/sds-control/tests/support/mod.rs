@@ -1,5 +1,7 @@
 //! Shared test support: a protocol client over a real loopback WebSocket, a service
-//! started with test options, and the schema checker.
+//! started with test options, and the schema checker. A test's data folder is removed when the
+//! test passes and kept when it fails; `HERTZFORGE_KEEP_TEST_FOLDERS` keeps them all
+//! ([`temp_folder`]).
 #![allow(dead_code)]
 
 pub mod finder;
@@ -12,6 +14,7 @@ pub mod msine_golden;
 pub mod schema;
 pub mod stored_kinds;
 pub mod stored_model;
+pub mod temp_folder;
 pub mod traffic;
 
 use futures_util::{SinkExt, StreamExt};
@@ -100,7 +103,7 @@ pub fn options(
     timeout: Duration,
     heartbeat: Duration,
 ) -> ServiceOptions {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = temp_folder::removed_after(std::env::temp_dir().join(format!(
         "sds-control-test-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -114,7 +117,7 @@ pub fn options(
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             NEXT.fetch_add(1, Ordering::Relaxed)
         }
-    ));
+    )));
     ServiceOptions {
         heartbeat,
         timeout,
