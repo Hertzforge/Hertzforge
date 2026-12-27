@@ -4,6 +4,8 @@ no count offered as enough."""
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -97,6 +99,21 @@ def test_the_trade_gives_overshoot_level_and_damage_alike(project, shape):
     assert 'Within' not in ' '.join(said)
     numbers = np.array([[float(cell) for cell in row[2:]] for row in rows_of(trade)])
     assert np.all(np.isfinite(numbers)) and np.all(np.diff(numbers[:, 0]) <= 0.0)
+
+
+def test_what_was_shaped_shows_its_breakpoints_and_overall_level_and_each_profile_once(project):
+    limit, _ = combine(project)
+    for keep in (False, True):
+        views = run(project, rnd.SHAPE, limit=limit, derivation='Record', max_breakpoints=8,
+                    keep=keep)
+        drawn = views[0]['series'][-1]
+        points = table(views, f'{limit} Profile, breakpoints')
+        assert [float(row[0]) for row in rows_of(points)] == pytest.approx(
+            list(drawn['x']), rel=1e-4)
+        rows = {row['label']: row for row in views[-1]['rows']}
+        assert float(rows['Overall rms']['value']) > 0.0 and rows['Overall rms']['unit']
+        told = [row[1:] for row in rows_of(table(views, TRADE))]
+        assert all(one != other for one, other in itertools.pairwise(told))
 
 
 def test_the_slopes_say_what_they_cost_beside_a_free_fit(project):

@@ -906,6 +906,38 @@ describe('what waits for a press on the page', () => {
 		app.specify.flow = { preview: true, sentence: 'Nothing was run.', ran: [], stopped: 'Check and issue', why: '', supplies: '', finding: '', found: [], unread: '' } as Flow;
 		expect(text('<' + part(html(), 'flow-changed').split('</p>')[0])).toContain('Flight has changed on disk since it was imported');
 	});
+	it('marks a changed file in the list of stages, in words', async () => {
+		const { app, html } = await opened();
+		const stage = () => text('<' + part(html(), 'stage-1').split('</button>')[0]);
+		expect(stage()).toContain('Done');
+		Object.assign(app.specify, { read: { ...app.specify['read'], changedFiles: [{ source: 'Flight', file: '/data/flight1.unv', todo: 'Import the file again' }] } });
+		expect(stage()).toContain('1 file changed on disk');
+		expect(stage()).not.toContain('Done');
+	});
+	it('says on its row that a source is not in the project', async () => {
+		const { app, html } = await opened();
+		expect(html()).not.toContain('source-missing');
+		app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.filter((each) => each.name !== 'Flight') };
+		expect(text('<' + part(html(), 'source-Flight').split('</button>')[0])).toContain('Not in the project');
+	});
+	it('does not send a finding that only says what a step did back to that step', async () => {
+		const { app, html } = await opened();
+		const read = app.specify['read'];
+		const only = (action: string) => Object.assign(app.specify, { read: { ...read, findings: [{ ...read.findings[0], actions: [], action }] } });
+		only('Do step 1 again');
+		expect(part(html(), 'findings')).toContain('Do step 1 again</button>');
+		only('Nothing to do: the data do not fill those bands');
+		expect(part(html(), 'findings')).not.toContain('Do step 1 again</button>');
+	});
+	it('folds the acceptances that count no longer, and keeps the others in sight', async () => {
+		const { app, html } = await opened();
+		const held = [{ finding: 'Old', by: 'J. Doe', text: '', at: '2026-12-23T10:00:00Z', void: 'It was of revision A' }, { finding: 'New', by: 'J. Doe', text: '', at: '2026-12-24T10:00:00Z' }];
+		app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.map((each) => (each.derives ? { ...each, derives: { ...each.derives, accepted: held } } : each)) };
+		const [before, folded] = part(html(), 'accepted').split('</section>')[0].split('data-testid="accepted-void"');
+		expect(text(before)).toContain('ACCEPTED New');
+		expect(text(before)).not.toContain('VOID Old');
+		expect(text('<' + folded)).toMatch(/1 acceptance no longer counted.*VOID Old/);
+	});
 	it('puts what was selected away when another stage is picked, and shows it once it is picked again', async () => {
 		const { app, html } = await opened(null, true);
 		app.project.selection = { ...app.project.selection, objects: ['Flight'], records: {} };

@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from hertzforge.core.derivation import (
+    LEFT,
     MARKING,
     TAKEN_OUT,
     DerivationRecord,
@@ -22,6 +23,7 @@ from hertzforge.core.derivation import (
     kept_as_recorded,
     made_before,
     marked_again,
+    nothing_left,
     open_findings,
     resting,
     resting_on,
@@ -49,11 +51,13 @@ from .ops_environment import (
 )
 from .protocol import ProtocolError, refused
 from .redo import doing_again, in_place_of
-from .stale_together import KIND, STALE
+from .sources_left import without
+from .stale_together import KIND, STALE, together
 from .whole_steps import all_whole
 
 BRING, REMOVE, UNDO = ('project.bring_up_to_date', 'project.remove_derivation_step',
                        'project.undo_last_step')
+ADD_SOURCE = 'project.add_environment_source'
 SCREEN, APPLY = 'project.screen_data', 'project.apply_finding_action'
 #: whether what runs now is part of what is undone as one, which holds what there was before it
 _IN_ONE: ContextVar[bool] = ContextVar('in_one_act', default=False)
@@ -141,10 +145,130 @@ def to_run(project: Any, record: DerivationRecord, found: Sequence[OpenFinding]
     """A row for each step `out_of_date` gives: its number, its title, and why it cannot be run
     by itself, blank where it can."""
     steps, runs = record.steps, out_of_date(project, record, found)
-    missing = _not_there(project, record, runs)
+    missing = {**_not_there(project, record, runs), **{
+        k: f'{why[0].upper()}{why[1:]}. {todo[0].upper()}{todo[1:]}'
+        for k, (why, todo, _remove) in _not_by_rule(project, record, runs).items()}}
     return [[str(k + 1), _called(steps[k]), missing.get(k) or (
         '' if marked_sources.marks_of(steps[k]) else _done_again_by(project, steps[k])[1])]
         for k in runs]
+
+
+def _not_by_rule(project: Any, record: DerivationRecord, runs: Sequence[int]
+                 ) -> dict[int, tuple[str, str, bool]]:
+    """{step: (why, what the person does, whether that is to remove it)} of each of these that no
+    rule can run on the sources the event has now: all it read left the event, a person did it by
+    hand on one that did, or what is left is too few for what a person chose."""
+    if not runs:
+        return {}
+    out, stands, steps = {}, what_stands(project, record), record.steps
+    event = _of_event(project, record)
+    sources = [] if event is None else [each['object'] for each in event['sources']]
+    lost = [k for k in runs if nothing_left(steps[k], stands[k])]
+    # where nothing goes on without them, the steps are done again on something else, and kept
+    other = any(k not in lost and steps[k]['produced'] for k in runs)
+    # what the others of a chain are made from
+    first = [k for k in lost if not any(each.by in lost and each.by != k for each in stands[k])]
+    begin = f'do step{"s" * (len(first) > 1)} {" and ".join(str(k + 1) for k in first)} again from '
+    for k in runs:
+        of = list(dict.fromkeys(name for each in stands[k] for name in each.of))
+        if not of:
+            continue
+        said, one = first_few(of, 'sources'), len(of) == 1
+        if k in lost and not sources:
+            out[k] = (f'{said}, all it read, left the event, which has no source now',
+                      f'add a source to the event, and {begin}it', False)
+        elif k in lost and not other:
+            out[k] = (f'{said}, all it read, left the event',
+                      f'{begin}a source the event has', False)
+        elif k in lost:
+            out[k] = (f'{said}, all it read, left the event', f'remove step {k + 1}', True)
+        elif not marked_sources.marks_of(steps[k]) and _done_again_by(project, steps[k])[1]:
+            out[k] = (f'it was recorded by hand on {said}, which left the event',
+                      (f'remove step {k + 1}, and record it again without '
+                       f'{"it" if one else "them"} if it is still so'), True)
+        elif _no_scatter(steps[k], stands[k]):
+            out[k] = ((f'{said} left the event, and the one record left has no scatter for the '
+                       'tolerance limit that was chosen'),
+                      (f'do step {k + 1} again with a standard deviation stated, or with another '
+                       'statistic'), False)
+    return out
+
+
+def _of_event(project: Any, record: DerivationRecord) -> Mapping[str, Any] | None:
+    life = project.get(record.aliases.get(record.environment, record.environment))
+    return next((each for each in life.events if each['name'] == record.event), None) \
+        if isinstance(life, Environment) else None
+
+
+def _no_scatter(step: Mapping[str, Any], rests: Sequence[Rest]) -> bool:
+    """Whether a tolerance limit a person chose has one record left, and no scatter stated."""
+    from .ops_specify_random import COMBINE
+
+    params = step['params']
+    if step['operation'] != COMBINE or params.get('statistic') != 'tolerance' \
+            or params.get('sigma_db') or step['chosen'].get('statistic', {}).get('by') == 'default':
+        return False
+    held, _of = _without_left(step, rests)
+    return not held.get('more') and len(str(held.get('records', '')).split(',')) == 1 \
+        and '-' not in str(held.get('records', ''))
+
+
+def _without_left(step: Mapping[str, Any], rests: Sequence[Rest]) -> tuple[dict[str, Any], list[str]]:
+    """The params of a step without what left the event, and the sources that did."""
+    gone = [each for each in rests if each.state == LEFT]
+    return without(step['params'], [each.name for each in gone]), \
+        list(dict.fromkeys(name for each in gone for name in each.of))
+
+
+def listed_findings(project: Any, record: DerivationRecord, found: Sequence[OpenFinding]
+                    ) -> tuple[list[OpenFinding], list[OpenFinding]]:
+    """The open findings as a person is shown them, everywhere they are: the stale ones as one
+    (`together`), which says to bring them up to date only where that can be done, and what to do
+    first where it cannot."""
+    shown, held = together(found)
+    if record.frozen or not any(each.kind == KIND or each.kind in STALE for each in shown):
+        return shown, held
+    waits = _not_by_rule(project, record, out_of_date(project, record, found))
+    if not waits:
+        return shown, held
+    action = _said_of(waits) + ', then bring everything up to date'
+    return [each._replace(action=action) if each.kind == KIND or each.kind in STALE
+            and each.step in waits else each for each in shown], held
+
+
+def _said_of(waits: Mapping[int, tuple[str, str, bool]]) -> str:
+    """What the person does of the steps no rule can run (`_not_by_rule`), and why, each thing
+    once."""
+    said = '; '.join(f'{todo}, since {why}' for why, todo in dict.fromkeys(
+        (why, todo) for why, todo, _remove in waits.values()))
+    return said[0].upper() + said[1:]
+
+
+def removals(project: Any, name: str, record: DerivationRecord, found: Sequence[OpenFinding],
+             each: OpenFinding) -> list[dict[str, Any]]:
+    """What a screen offers, as `offers_of` does, beside a finding of steps no rule can run on the
+    sources left: to remove each that has nothing left to be of. The last goes first, so the
+    numbers said of the others hold."""
+    if record.frozen or each.kind != KIND and each.kind not in STALE:
+        return []
+    of = set(each.steps or (() if each.step is None else (each.step,)))
+    return [{'label': f'Remove step {k + 1}, {_op_title(record.steps[k]["operation"])}',
+             'operation': REMOVE, 'params': {'derivation': name, 'step': k + 1}}
+            for k, (_why, _todo, remove) in sorted(_not_by_rule(
+                project, record, out_of_date(project, record, found)).items(), reverse=True)
+            if remove and k in of]
+
+
+def adds_source(project: Any, record: DerivationRecord, each: OpenFinding) -> list[dict[str, Any]]:
+    """The form that adds a source, as `opens_of` gives it, beside a finding of steps whose every
+    source left an event that has none now."""
+    event = _of_event(project, record)
+    if record.frozen or event is None or event['sources'] or each.kind != KIND \
+            and each.kind not in STALE:
+        return []
+    return [{'label': _op_title(ADD_SOURCE), 'operation': ADD_SOURCE, 'stage': 'sources',
+             'params': {'environment': record.aliases.get(record.environment, record.environment),
+                        'event': record.event}}]
 
 
 def _not_there(project: Any, record: DerivationRecord, runs: Sequence[int]) -> dict[int, str]:
@@ -155,6 +279,8 @@ def _not_there(project: Any, record: DerivationRecord, runs: Sequence[int]) -> d
     out, stands = {}, what_stands(project, record)
     for k in runs:
         for each in stands[k]:
+            if each.state == LEFT:
+                continue                        # it is run again without it
             read = each.name if each.now is None else each.now[0]
             called = record.aliases.get(read, read)
             if called not in project and each.by is not None and each.by not in runs:
@@ -334,6 +460,10 @@ def bring_up_to_date(project: Any, params: dict[str, Any]) -> list[dict]:
     if not params.get('keep', True):
         return _foreseen(project, name, record, found())
     first = out_of_date(project, record, found())
+    if waits := _not_by_rule(project, record, first):
+        raise refused(f'{_said_of(waits)}, then bring everything up to date. Nothing was changed')
+    gone = {k: _without_left(record.steps[k], rests)[1]
+            for k, rests in enumerate(what_stands(project, record)) if k in first}
     held = _Before(project, record, life)
     taken = [] if life is None or event is None else _sources_as_they_are(project, record, life)
     if not first and not taken:
@@ -366,6 +496,11 @@ def bring_up_to_date(project: Any, params: dict[str, Any]) -> list[dict]:
         _edited(project, name, 'as_one_act', start)
     held.keep(project, name, record, taken)
     said = [v.row('Sources taken as they are now', ', '.join(taken), None, 'info')] if taken else []
+    if left := list(dict.fromkeys(name for names in gone.values() for name in names)):
+        without_it = [str(k + 1) for k, names in gone.items() if names]
+        said.append(v.row('Sources left out', f'{" and ".join(left)} left the event: '
+                          f'step{"s" * (len(without_it) > 1)} {", ".join(sorted(without_it, key=int))} '
+                          f'ran again without {"it" if len(left) == 1 else "them"}', None, 'info'))
     not_run = left_out(project, record)
     steps = record.steps
     if numbers:
@@ -436,8 +571,10 @@ def _brought(project: Any, name: str, record: DerivationRecord, step: Mapping[st
     now = next((j for j, each in enumerate(record.steps) if same_step(each, step)), None)
     if now is None:
         return None
+    rests = what_stands(project, record)[now]
+    left = _without_left(step, rests)[1]
     reads = [(each.name if each.now is None else each.now[0], each.by)
-             for each in what_stands(project, record)[now]]
+             for each in rests if each.state != LEFT]
     gone = [(record.aliases.get(each, each), made) for each, made in reads
             if record.aliases.get(each, each) not in project]
     if gone:
@@ -460,7 +597,8 @@ def _brought(project: Any, name: str, record: DerivationRecord, step: Mapping[st
     before_its_own(project, record, step, now, title)
     held = len(record.history)
     try:
-        with doing_again(now), by_rules(AGAIN, step['chosen']):
+        why = AGAIN if not left else f'{AGAIN}, without {" and ".join(left)}, which left the event'
+        with doing_again(now), by_rules(why, step['chosen']):
             _run_again(project, name, record, op_id, step, now)
     except ProtocolError as error:
         raise refused(f'step {k + 1}, {title}, cannot be run again as it was recorded: '
@@ -507,10 +645,13 @@ def before_its_own(project: Any, record: DerivationRecord, step: Mapping[str, An
 def current_params(project: Any, record: DerivationRecord, step: Mapping[str, Any],
                    at: int | None = None) -> dict[str, Any]:
     """The params a step was run with, each object it read by the name of what stands for it now
-    (`what_stands`): of step `at` of the record, or of one the history holds."""
-    called = {}
+    (`what_stands`), without what left the event: of step `at` of the record, or of one the
+    history holds."""
+    called, params = {}, step['params']
     if at is not None:
-        stands = {each.name: each.now for each in what_stands(project, record)[at]}
+        rests = what_stands(project, record)[at]
+        stands = {each.name: each.now for each in rests if each.state != LEFT}
+        params = _without_left(step, rests)[0]
     else:
         stands = {entry['name']: record.replaced(entry['name'], entry['sha256'])
                   for entry in step['reads']}
@@ -518,7 +659,7 @@ def current_params(project: Any, record: DerivationRecord, step: Mapping[str, An
         name = held if now is None else now[0]
         called[held] = record.aliases.get(name, name)
     out = {}
-    for key, value in step['params'].items():
+    for key, value in params.items():
         if isinstance(value, str) and value:
             value = '\n'.join(called.get(line.strip(), line) for line in value.split('\n'))
         out[key] = value
@@ -533,6 +674,10 @@ def _run_again(project: Any, name: str, record: DerivationRecord, op_id: str,
              if key in known}
     values = op.resolve({**given, 'derivation': name},
                         objects={each: projects.kind_of(obj) for each, obj in project.items()})
+    if at is not None and any(each.state == LEFT for each in what_stands(project, record)[at]):
+        # of other sources than it was, what nobody chose is worked out as it is the first time
+        values = values.unsent_all([key for key, each in step['chosen'].items()
+                                    if each.get('by') == 'default'])
     op.run(project, values)
 
 
@@ -608,9 +753,12 @@ def _put_back(project: Any, record: DerivationRecord, k: int) -> None:
         # the marks it put in place of an earlier step's
         read |= {entry['name']: entry['sha256'] for each in record.steps[:k]
                  if each['operation'] in MARKING for entry in each['produced']}
+    # a source that left the event and the project has nothing to be put back in
+    gone = {each.name for each in what_stands(project, record)[k] if each.state == LEFT
+            and record.aliases.get(each.name, each.name) not in project}
     _restored(project, _made_before(project, record, {
         entry['name']: read[entry['name']] for entry in step['produced']
-        if entry['name'] in read}, k))
+        if entry['name'] in read and entry['name'] not in gone}, k))
 
 
 def remove_step(project: Any, params: dict[str, Any]) -> list[dict]:

@@ -110,8 +110,12 @@ TAILORED_BY = {'policy': 'tailoring policy', 'article_model': 'article model'}
 CLEARED_BY = {
     'outside_policy': ' inside the policy',
     'gaps_filled': ' without the line',
+    'ends_held': ' over a band the data cover',
     'model_not_current': ', once Update Model Checks has taken a check that reads current',
     'model_band': ' with an article model that holds these lines'}
+
+#: what doing the step again, with any value, only says once more
+SAID_ONLY = {'end_bands_left_out': 'Nothing to do: the data do not fill those bands'}
 
 #: what a replay says of a step beside the four verdicts of a comparison
 #: (`IDENTICAL`, `WITHIN`, `UNCONFIRMED` and `DIFFERS`, the worst of its
@@ -262,6 +266,12 @@ def _renamed_event(line: str, old: str, new: str, known: Collection[str]) -> str
     of = max((name for name in {old, *known} if said == name
               or said.startswith((f'{name} event ', f'{name}, '))), key=len, default=None)
     return new + said[len(old):] if of == old else line
+
+
+def line_names(line: str, name: str, known: Collection[str]) -> bool:
+    """Whether a line that names an event or a channel of a record, as `_renamed_event` reads it,
+    names this record."""
+    return _renamed_event(line, name, '\0', known).startswith('\0')
 
 
 def _renamed_text(said: str, old: str, new: str, known: Collection[str]) -> str:
@@ -1002,7 +1012,7 @@ class DerivationRecord:
         self._steps.insert(at, made)
         self._history.append({
             'what': 'done_again', 'number': number + 1, 'by': checked_choice(by), 'at': now(),
-            'step': old, 'instead': _instead(old, made)})
+            'step': old, 'instead': _instead(old, made, self.replaced)})
         self._follow(self._history[-1]['instead'])
         order = self._after(at, number, old)
         if order is not None:
@@ -1200,7 +1210,7 @@ class DerivationRecord:
             self._steps, stood = _unordered(self._steps, stands, was.get('order'))
             made = self._steps.pop(stood)
             self._steps.insert(place, old)
-            instead = _instead(made, old)
+            instead = _instead(made, old, self.replaced)
             self._history.append({'what': 'undone', 'number': stands + 1, 'by': who, 'at': at,
                                   'step': made, 'instead': instead, 'back': j + 1})
             self._follow(instead)
@@ -1686,14 +1696,33 @@ def same_step(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     return one is other or said(one) == said(other)
 
 
-def _instead(old: Mapping[str, Any], made: Mapping[str, Any]) -> list[list[str]]:
+def _instead(old: Mapping[str, Any], made: Mapping[str, Any],
+             stands: Callable[[str, str], tuple[str, str] | None]) -> list[list[str]]:
     """What stands for each product of a step in those of the step that did it again: that of the
-    same name, or, where both made as many, the one in its place."""
+    same name; or the one made of the same things, by what `stands` for each now, though they and
+    it have other names since; or, where both made as many, the one in its place."""
+    def by_origin(step: Mapping[str, Any], but: Collection[str]) -> dict[tuple, list[int]]:
+        read = {entry['name']: entry['sha256'] for entry in step['reads']}
+        out: dict[tuple, list[int]] = {}
+        for k, entry in enumerate(step['produced']):
+            if entry['name'] not in but:
+                out.setdefault(tuple(sorted(
+                    (stands(name, read.get(name, '')) or (name,))[0]
+                    for name in made_from(step, k))), []).append(k)
+        return out
+
     now_made = {entry['name']: entry for entry in made['produced']}
     alike = len(old['produced']) == len(made['produced'])
+    was_made = {entry['name'] for entry in old['produced']}
+    theirs, ours = by_origin(old, now_made), by_origin(made, was_made)
+    same = {k: j for of, held in theirs.items() if len(held) == len(ours.get(of, ()))
+            for k, j in zip(held, ours[of], strict=True)}
     out = []
     for k, entry in enumerate(old['produced']):
-        new = now_made.get(entry['name']) or (made['produced'][k] if alike else None)
+        new = now_made.get(entry['name']) or (
+            made['produced'][same[k]] if k in same else None)
+        if new is None and alike and made['produced'][k]['name'] not in was_made:
+            new = made['produced'][k]           # one of a name of its own stands for no other
         if new is not None:
             out.append([entry['name'], entry['sha256'], new['name'], new['sha256']])
     return out
@@ -2332,8 +2361,9 @@ def _superseded(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
 
 
 #: how a thing a step rests on stands now (`what_stands`)
-STANDS, SUPERSEDED, REPLACED, SINCE_CHANGED, TAKEN_OUT, SCREENED_SINCE, GONE = (
-    'stands', 'superseded', 'replaced', 'since_changed', 'taken_out', 'screened_since', 'gone')
+STANDS, SUPERSEDED, REPLACED, SINCE_CHANGED, TAKEN_OUT, SCREENED_SINCE, GONE, LEFT = (
+    'stands', 'superseded', 'replaced', 'since_changed', 'taken_out', 'screened_since', 'gone',
+    'left')
 
 
 class Rest(NamedTuple):
@@ -2347,12 +2377,15 @@ class Rest(NamedTuple):
         `STANDS`; `SUPERSEDED`, a later step made what takes its place; `REPLACED`, its own step
         was done again and gave something else; `SINCE_CHANGED`, it is the replaced product as a
         step changed it afterwards; `TAKEN_OUT`, its step was; `SCREENED_SINCE`, Screen worked on
-        the record again under its name; `GONE`, a step made it and it is not in the project.
+        the record again under its name; `GONE`, a step made it and it is not in the project;
+        `LEFT`, it is a source that was taken out of the event since, or was made of such alone.
     now : (str, str) or None
         The name and hash of what stands in its place, which is itself while it stands; None
         where nothing does.
     by : int or None
         The step, from 0, that made what stands; None for what no step here made.
+    of : tuple of str
+        Of one that `LEFT`, the sources that were taken out of the event.
     """
 
     name: str
@@ -2360,6 +2393,80 @@ class Rest(NamedTuple):
     state: str
     now: tuple[str, str] | None
     by: int | None
+    of: tuple[str, ...] = ()
+
+
+def _left_the_event(objects: Mapping[str, Any], record: DerivationRecord
+                    ) -> tuple[Callable[[Mapping[str, Any], str], bool],
+                               dict[tuple[str, str], tuple[str, ...]]]:
+    """Whether what a step read was a source of the event then and is none now, and {(name, hash):
+    the sources} of each product, of a step in the record or in its history, that was made of
+    nothing but such ones. One the event never listed while a step read it left nothing: whoever
+    read it chose to."""
+    life = objects.get(record.aliases.get(record.environment, record.environment))
+    event = None if record.frozen else next(
+        (each for each in getattr(life, 'events', ()) if each['name'] == record.event), None)
+    listed = None if event is None else {source['object'] for source in event['sources']}
+
+    every = [*(each['step'] for each in record._history if 'step' in each), *record._steps]
+    once = {name for step in every for name in step.get('environment', {}).get('sources', ())}
+
+    def gone(step: Mapping[str, Any], name: str) -> bool:
+        return (listed is not None and name in once
+                and any(entry['name'] == name for entry in step['reads'])
+                and record.aliases.get(name, name) not in listed and name not in listed)
+
+    if listed is None:
+        return gone, {}
+
+    def made_of_gone(stands_for: Collection[tuple[str, str]] | None
+                     ) -> dict[tuple[str, str], tuple[str, ...]]:
+        """The products made of nothing else; not those of what has another in its place that is
+        not one of `stands_for`, on which their steps are done again."""
+        products: dict[tuple[str, str], tuple[str, ...]] = {}
+
+        def of_read(step: Mapping[str, Any], name: str, sha256: str) -> tuple[str, ...]:
+            if gone(step, name):
+                return (name,)
+            now_is = None if stands_for is None else record.replaced(name, sha256)
+            return () if now_is is not None and now_is != (name, sha256) \
+                and now_is not in stands_for else products.get((name, sha256), ())
+
+        more = True
+        while more:
+            more = False
+            for step in every:
+                read = {entry['name']: entry['sha256'] for entry in step['reads']}
+                for k, entry in enumerate(step['produced']):
+                    key = entry['name'], entry['sha256']
+                    if key in products or _left_as_read(step, entry):
+                        continue
+                    of = [of_read(step, name, read.get(name, '')) for name in made_from(step, k)]
+                    if of and all(of):
+                        products[key] = tuple(dict.fromkeys(name for each in of for name in each))
+                        more = True
+        return products
+
+    products = made_of_gone(None)
+    if products:
+        products = made_of_gone(products)
+    return gone, products
+
+
+def sources_left(objects: Mapping[str, Any], record: DerivationRecord, step: Mapping[str, Any]
+                 ) -> list[str]:
+    """The sources a step read that were taken out of the event since."""
+    gone, _products = _left_the_event(objects, record)
+    return [name for name in dict.fromkeys(entry['name'] for entry in step['reads'])
+            if gone(step, name)]
+
+
+def nothing_left(step: Mapping[str, Any], rests: Iterable[Rest]) -> bool:
+    """Whether all the data a step read left the event (`LEFT`), so that there is nothing to do it
+    again on."""
+    beside = {entry['name'] for entry in step['reads'] if _beside(entry)}
+    data = [each for each in rests if each.name not in beside]
+    return bool(data) and all(each.state == LEFT for each in data)
 
 
 def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[list[Rest]]:
@@ -2403,6 +2510,8 @@ def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[li
             line = [each for each in line if each.step is None or each.step < k] or line
         return (line[-1].name, line[-1].sha256) if line else stands
 
+    gone_from, made_of_gone = _left_the_event(objects, record)
+
     out: list[list[Rest]] = []
     last: dict[str, str] = {}
     #: what the steps before made: a step that leaves its input as it was does not make its own
@@ -2437,7 +2546,11 @@ def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[li
                 by = maker.get(now_is)
             elif by is not None and by < k and called not in objects:
                 state, now_is = GONE, None
-            rests.append(Rest(name, sha256, state, now_is, by))
+            of = (name,) if gone_from(step, name) else made_of_gone.get(read, ()) \
+                if now_is is None or now_is in made_of_gone else ()
+            if of:
+                state, now_is = LEFT, None
+            rests.append(Rest(name, sha256, state, now_is, by, of))
         out.append(rests)
         last.update({entry['name']: entry['sha256'] for entry in step['produced']})
         before.update({(entry['name'], entry['sha256']): k for entry in step['produced']})
@@ -2477,8 +2590,8 @@ def _stale_steps(objects: Mapping[str, Any], record: DerivationRecord,
     record made. It names the step, what it read and what stands in its place. What Screen changed
     in place under one name is told where that is (`_screened_since`), and a product that is not in
     the project by `_products_deleted`."""
-    steps = record._steps
-    _later, again = _superseded(_by_first_names(objects, record), steps, gone=record._gone())
+    steps, was_made = record._steps, record._gone()
+    _later, again = _superseded(_by_first_names(objects, record), steps, gone=was_made)
     out, since = [], []
 
     def said_of(each: Rest) -> str:
@@ -2527,6 +2640,11 @@ def _stale_steps(objects: Mapping[str, Any], record: DerivationRecord,
                             f'({each.now[1][:8]})')
                 facts.append((each.name, each.sha256, each.now[1]))
                 clears.append(f'Do step {k + 1} again')
+            elif each.state == LEFT and (each.name, each.sha256) in was_made:
+                said.append(f'{each.name} ({each.sha256[:8]}), made of '
+                            f'{" and ".join(each.of)}, which left the event')
+                facts.append((each.name, each.sha256, 'left'))
+                clears.append(f'Do step {k + 1} again without {each.name}')
         if said:
             kind = 'input_taken_out' if any(each.state == TAKEN_OUT for each in held) \
                 else 'step_stale'
@@ -3287,8 +3405,8 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                 name = _finding_name(step, found)
                 out.append(OpenFinding(
                     step['stage'], name,
-                    as_one(ways_out(found),
-                           f'do step {k + 1} again{CLEARED_BY.get(found.kind, "")}'),
+                    SAID_ONLY.get(found.kind) or as_one(
+                        ways_out(found), f'do step {k + 1} again{CLEARED_BY.get(found.kind, "")}'),
                     True, found.severity, k, '' if found.measured is None else found.effect,
                     _content_of(step, entry['record'], name), kind=found.kind,
                     said=found.in_words(name)))
@@ -3851,7 +3969,9 @@ def _not_listed(record: DerivationRecord, held: DerivationRecord, step: int, nam
         effect='No event lists it and no step here made it, so what it is of is not recorded.')
     if any(accepts(given, found.name, (sha256,)) for given in held.acceptances):
         return []
-    return [OpenFinding('sources', found.name, 'List it as a source of the event', True,
+    return [OpenFinding('sources', found.name, 'List it as a source of the event'
+                        + (f', or do step {step + 1} again without it' if held is record else ''),
+                        True,
                         found.severity, step if held is record else None, found.effect, (sha256,),
                         kind=found.kind, said=found.in_words(found.name))]
 

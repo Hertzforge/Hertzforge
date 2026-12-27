@@ -65,7 +65,6 @@ from .ops_environment import (
 from .ops_sine_shock import STROKE_RATINGS
 from .ops_specify_screen import actions_open, effects_open
 from .protocol import core_refusals, of_param, refused, refusing
-from .stale_together import together
 from .station_limits import (
     DRIVE_LIMIT,
     RUNS,
@@ -166,7 +165,12 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
     the step in its place, and neither counts nor blocks."""
     name = params['derivation']
     record: DerivationRecord = project[name]
-    from .ops_specify_redo import accepting  # it reads the screens' operations
+    from .ops_specify_redo import (  # it reads these
+        accepting,
+        adds_source,
+        listed_findings,
+        removals,
+    )
 
     life = project.get(record.aliases.get(record.environment, record.environment))
     life = life if isinstance(life, Environment) else None
@@ -176,7 +180,7 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
     if of and of not in project:
         raise refused(f'{of} is not in the project')
     all_open = open_findings(project, record, life, event, of or None)
-    found, held_as_one = together(all_open)
+    found, held_as_one = listed_findings(project, record, all_open)
     blocks = sum(1 for each in found if each.severity == 'blocks')
     answers, effects = actions_open(project, record), effects_open(project, record)
     history = [[STAGE_LABELS[each.stage], each.finding,
@@ -191,8 +195,10 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
              'Yes' if accepts else 'No', '' if each.step is None else str(each.step + 1),
              *answers.get(each.finding, ('', '', '')), alike.get(each.finding, ''), each.id,
              each.words, ', '.join(str(k + 1) for k in each.steps), why_not,
-             json.dumps(offers) if (offers := offers_of(name, each, held_as_one)) else '',
-             json.dumps(opens) if (opens := opens_of(name, record, each)) else '',
+             json.dumps(offers) if (offers := offers_of(name, each, held_as_one)
+                                   + removals(project, name, record, all_open, each)) else '',
+             json.dumps(opens) if (opens := opens_of(name, record, each)
+                                  + adds_source(project, record, each)) else '',
              json.dumps(field) if (field := field_of(record, each)) else '']
             for each in found
             for accepts, why_not in [accepting(project, record, all_open, each)]]

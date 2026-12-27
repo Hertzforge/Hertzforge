@@ -32,7 +32,10 @@ def together(found: Sequence[OpenFinding]) -> tuple[list[OpenFinding], list[Open
     held = [each for each in found if each.kind in _WITH]
     numbers = sorted({k for each in held for k in (
         each.steps or (() if each.step is None else (each.step,)))})
-    if len(held) < 2 or not numbers:
+    # one of an event that says something else now says by itself all there is to say of its steps;
+    # what is not listed any more is to be left out of them, which is one thing to do
+    if not numbers or len(held) < 2 and (len(numbers) < 2 or held[0].kind == 'life_changed'
+                                         and 'not listed now' not in held[0].words):
         return list(found), []
     named = [each.words for each in held if each.kind == 'source_changed']
     many = len(numbers) > 1

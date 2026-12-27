@@ -298,6 +298,9 @@ export function byKind(findings: Finding[]): Finding[][] {
 /** What clears a finding, its steps left to the list beside it where there are several. */
 export const clears = (finding: Finding): string => (finding.steps.length > 1 ? finding.action.replace(AGAIN, '$1o each of these steps again') : finding.action);
 
+/** Whether a finding only says what a step did, which doing the step again would say once more. */
+export const asksNothing = (finding: Finding): boolean => /^nothing to do\b/i.test(finding.action);
+
 /** What a stale step rests on that a later step has made again, as its finding says it. */
 export interface Stale {
 	/** The number of the stale step. */
