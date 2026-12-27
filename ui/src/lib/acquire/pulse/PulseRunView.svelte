@@ -108,7 +108,7 @@
 						<PreRunChecks {feasibility} />
 					</div>
 					{#if !compact}
-						<button class="btn primary" aria-disabled={!proceed.enabled} class:off={!proceed.enabled} title={proceed.reason ?? undefined} onclick={() => proceed.enabled && host.proceed()} data-testid="review-proceed">Proceed</button>
+						<div class="go"><button class="btn primary" aria-disabled={!proceed.enabled} class:off={!proceed.enabled} title={proceed.reason ?? undefined} onclick={() => proceed.enabled && host.proceed()} data-testid="review-proceed">Proceed</button></div>
 					{/if}
 				</div>
 			{/if}
@@ -248,11 +248,15 @@
 		flex: 1 1 calc(100% - 32px);
 	}
 
-	/* in a low window the button stays in reach while the warnings above it scroll */
-	.hold .btn {
+	/* in a low window the button stays in reach, on a row of its own, while the warnings above it scroll */
+	.hold .go {
 		position: sticky;
-		bottom: var(--sp-2);
-		margin-left: auto;
+		bottom: 0;
+		display: flex;
+		flex: 1 0 100%;
+		justify-content: flex-end;
+		padding: var(--sp-2) 0;
+		background: inherit;
 	}
 
 	.end {
