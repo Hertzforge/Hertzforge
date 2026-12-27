@@ -114,6 +114,17 @@ def joined(parts: Iterable[str]) -> str:
                     for k, each in enumerate(held))
 
 
+def day_said(at: Any) -> str:
+    """The day of a recorded time on the clock of this machine, '2026-12-26': the day `when_said`
+    gives it, and not the one the time is stored in, which has turned by the evening west of
+    Greenwich. One that is no time is given as it was recorded."""
+    try:
+        datetime.fromisoformat(str(at))
+    except ValueError:
+        return str(at)
+    return when_said(at).partition(' ')[0]
+
+
 def when_said(at: Any) -> str:
     """A recorded time as a person reads it, to the minute, on the clock of this machine and with
     its zone: '2026-12-24 03:24 MST (UTC-7)', or '2026-12-24 10:24 UTC' where that is the clock. The

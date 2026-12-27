@@ -82,6 +82,9 @@ export function momentSaid(at: string): string {
 	return `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())} ${name ? `${name} (${offset})` : offset}`;
 }
 
+/** The label of an issued revision ("Ascent, revision B, 2026-12-26, in force"), its day said as the moment on the clock on the wall. */
+export const localLabel = (issued: { at: string; label: string }): string => (issued.at ? issued.label.replace(/, \d{4}-\d\d-\d\d(?=, (?:in force|superseded by [^,]+)$)/, () => `, ${momentSaid(issued.at)}`) : issued.label);
+
 /** A text with each moment in it, which a service writes in UTC, as the clock on the wall said it. */
 export const clockSaid = (text: string): string =>
 	typeof text !== 'string' ? text : text.replace(/\b\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)| \d\d:\d\d(?::\d\d)? UTC)/g, (at) => {

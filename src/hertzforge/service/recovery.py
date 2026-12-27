@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 from hertzforge.core.derivation import DerivationRecord
+from hertzforge.core.wording import when_said
 from hertzforge.io import atomic
 from hertzforge.io.atomic import Held, key_of
 
@@ -52,8 +53,12 @@ def _folder() -> str:
     return os.path.join(data_root(), RECOVERY)
 
 
+def _iso(when: float) -> str:
+    return datetime.fromtimestamp(when, UTC).isoformat()
+
+
 def at_words(when: float) -> str:
-    """A time as a person reads it: 2026-12-24 12:02 UTC."""
+    """A time as a page is sent it, which says it on its own clock: 2026-12-24 12:02 UTC."""
     return datetime.fromtimestamp(when, UTC).strftime('%Y-%m-%d %H:%M UTC')
 
 
@@ -213,7 +218,7 @@ def _held() -> list[dict[str, Any]]:
 
 
 def _said(held: Mapping[str, Any]) -> str:
-    when = at_words(held['when'])
+    when = when_said(_iso(held['when']))
     last = f' The last step done in it is {held["last"]}.' if held['last'] else ''
     if held['agent'] is None:
         by = f' by {held["by"]}' if held['by'] else ''
@@ -226,7 +231,7 @@ def _said(held: Mapping[str, Any]) -> str:
         return said
     by = f' by {held["saved_by"]}' if held['saved_by'] else ''
     return (f'{said} {os.path.basename(held["file"])} was saved{by} after that, at '
-            f'{at_words(held["saved"])}. Restoring opens this copy as a project not saved yet, '
+            f'{when_said(_iso(held["saved"]))}. Restoring opens this copy as a project not saved yet, '
             'beside the file, and replaces nothing.')
 
 
@@ -272,7 +277,7 @@ def restore(params: Mapping[str, Any]) -> tuple[Any, Aside]:
         project = hz.Project.open(held['copy'])
     except Exception as error:
         raise refused(f'the recovery copy of {held["title"]} cannot be read '
-                      f'({at_words(held["when"])})') from error
+                      f'({when_said(_iso(held["when"]))})') from error
     project.file = (held['file'] or None) if held['saved'] is None else None
     project._known_files.clear()
     if project.file and held['known'] is not None:

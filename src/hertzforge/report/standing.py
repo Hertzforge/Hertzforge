@@ -14,7 +14,7 @@ from typing import Any
 
 from ..core.derivation import DerivationRecord, since_issue
 from ..core.environment import Environment
-from ..core.wording import when_said
+from ..core.wording import day_said
 from .identity import MARGINS, _css_string
 
 
@@ -53,7 +53,7 @@ def superseded_by(record: DerivationRecord, objects: Mapping[str, Any]) -> tuple
 
 def superseded_words(revision: str, at: str) -> str:
     """`superseded by revision C on 2026-12-25`: the day alone, in the time zone of the reader."""
-    return f'superseded by revision {revision}' + (f' on {when_said(at).split(" ")[0]}' if at else '')
+    return f'superseded by revision {revision}' + (f' on {day_said(at)}' if at else '')
 
 
 def since_words(changed: Sequence[str]) -> str:

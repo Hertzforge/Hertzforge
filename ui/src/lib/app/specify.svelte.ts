@@ -13,7 +13,7 @@ import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
 import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
-import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, momentSaid, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
+import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
 import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded } from './specifyStages';
 
@@ -90,8 +90,6 @@ const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
-/** The label of an issued revision, the day in it as the moment it is on the clock of this machine. */
-const localLabel = (issued: { at: string; label: string }): string => (issued.at ? issued.label.replace(issued.at.slice(0, 10), () => momentSaid(issued.at)) : issued.label);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
